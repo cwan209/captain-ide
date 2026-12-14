@@ -342,7 +342,7 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 
 ### 5.7 git 快照
 
-`cap export`（以及每次 checkpoint 时自动）把以下内容写到快照目录：
+`cap events export`（以及每次 checkpoint 时自动）把以下内容写到快照目录：
 
 - `tasks.json`（整棵树，稳定排序，便于 diff）
 - `PLAN.tree.json` + 生成的 `PLAN.md`（每个顶层任务一份）
@@ -412,7 +412,7 @@ pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
 
 最初的设计会往 agent 里打一句"请运行 `cap heartbeat`"来探活。review 指出两个问题：它污染对话上下文，
 而且盲目注入按键可能误点权限对话框。既然 Claude Code 的 hooks 已经给出确定信号，就去掉了主动探活。
-`cap heartbeat` 命令仍保留，agent 在长时间安静操作（大编译）前可以自己调用。
+`cap run heartbeat` 命令仍保留，agent 在长时间安静操作（大编译）前可以自己调用。
 
 ## 7. captaind：daemon 生命周期
 
