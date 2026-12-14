@@ -1171,7 +1171,7 @@ export interface Adapter {
 **Supervisor 规则**（对所有 adapter 成立，spike §4、§3、§9）：
 - 同一 `sessionRef` 同时只允许一个活进程。Claude 允许两个进程同时 resume 同一会话且不报错，Supervisor 是唯一的锁。
 - 只用 `LaunchPlan.env` 启动，不继承 daemon 的环境。
-- 先满足 `preconditions`，满足不了就生成 ask，不 spawn。`workspace_trust` 怎么满足（写 `~/.claude.json` 的信任记录还是别的办法）**待 Luke 决定**。
+- 先满足 `preconditions`，满足不了就生成 ask，不 spawn。`workspace_trust` 的满足方式见 §8.2“工作区信任”。
 - 长驻 headless 在 stdin 关闭后退出码是 1，按正常结束处理。
 - 只用自己指定的 `inboxPath`，不读 Claude 的 `/tmp/cc-socks` 和 `~/.claude/sessions` 注册表。
 
@@ -1228,6 +1228,17 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
 里对 Claude 而言最痛的部分（daemon 升级不再打断 Claude agent）。代价是对 Claude 的行为多一层依赖。
 **结论（M0 spike，`docs/spikes/M0.md` §1）：不用 `--bg`。** 它忽略 `--session-id`，带参数 resume 会 fork 出新会话。
 captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headless`。
+
+**工作区信任（Luke 12/15 定：由 daemon 写信任记录）。** Claude Code 对每个新目录（每个 worktree）都会弹信任对话框，默认选项是退出
+（spike §8），`-p` 跳过它但不记住。做法：
+- Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktree 路径>].hasTrustDialogAccepted` 设为 `true`。
+- 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）写，不碰其他路径和其他字段；worktree 删除时（§5.9）把这一项去掉。
+- 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
+- 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`cap doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
+  Claude Code 升级后先跑。
+- 兜底：写了之后如果屏幕上仍出现信任对话框，adapter 发 `blocked{kind:'workspace_trust'}`，daemon 生成 ask，**绝不按键**。
+- 风险（诚实版）：Claude Code 自己也会频繁写 `~/.claude.json`，两边同时写可能丢掉对方的改动。缓解：写入放在 spawn 之前、
+  紧挨着读，窗口很短；写后校验其他字段没变。这个风险不能完全消除。
 
 ### 8.3 成本
 
