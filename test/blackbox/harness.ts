@@ -139,6 +139,8 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
   const daemonEnv: Record<string, string> = {
     ...baseEnv,
     CAPTAIN_TEST: '1',
+    // Runs work in this world's repo, never in whatever directory the test runner started in.
+    CAPTAIN_WORKSPACE: repo,
     CAPTAIN_CAP_PATH: capShim,
     // Fake adapter contract: the daemon runs FAKE_AGENT instead of claude, with the script for the role.
     CAPTAIN_TEST_FAKE_AGENT: FAKE_AGENT,
@@ -153,7 +155,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     ...opts.env,
   };
 
-  const daemon = kind === 'stub' ? stubHandle(home, userKey) : realHandle(daemonEnv);
+  const daemon = kind === 'stub' ? stubHandle(home, userKey) : realHandle(daemonEnv, repo);
 
   const capArgv = (
     argv: readonly string[],
@@ -281,7 +283,7 @@ function stubHandle(home: string, userKey: string): DaemonHandle {
   };
 }
 
-function realHandle(env: Readonly<Record<string, string>>): DaemonHandle {
+function realHandle(env: Readonly<Record<string, string>>, cwd: string): DaemonHandle {
   let child: ChildProcess | null = null;
   let output = '';
   const exited = (c: ChildProcess): Promise<void> =>
@@ -298,7 +300,11 @@ function realHandle(env: Readonly<Record<string, string>>): DaemonHandle {
     pid: () => child?.pid ?? null,
     output: () => output,
     async start() {
-      const c = spawn(process.execPath, [DAEMON_ENTRY], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const c = spawn(process.execPath, [DAEMON_ENTRY], {
+        env,
+        cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
       child = c;
       const collect = (d: Buffer): void => {
         output += d.toString();
