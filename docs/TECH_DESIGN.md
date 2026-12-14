@@ -280,7 +280,7 @@ captain-ide/
         kinds/ githubPr.ts  httpJson.ts  command.ts  file.ts  prometheus.ts  logTail.ts  captain.ts
       subscriptions/              # §14.4，匹配和动作都是纯代码
         match.ts                  # JSON 谓词求值（纯函数）
-        actions.ts                # set_task / ask_user / notify / wake_run / spawn_run / notify_captain
+        actions.ts                # set_task / ask_user / notify / wake_leader / wake_run / spawn_run / notify_captain
         coalesce.ts               # 合并窗口、限速、风暴保护
       code/                       # §18：只读代码阅读
         git.ts  gh.ts  search.ts  prRevisions.ts
@@ -1308,21 +1308,25 @@ CREATE TABLE subscriptions (
 | `set_task` | 改任务状态，比如 `pr.merged` → intent 改为 `verify`；`pr.closed` 未合并 → `blocked` | 无 |
 | `ask_user` | 在 Needs you 里生成一条带链接的 ask | 无 |
 | `notify` | 只在任务卡片上显示徽标 | 无 |
-| `wake_run` | 把模板化的消息投递给**这个任务当前负责的 run**；run 已退出就恢复会话再投，恢复不了降级为 `ask_user` | 终点 agent 处理 |
+| `wake_leader` | **v1 默认**：把模板化的消息投递给该任务的 leader（任务自己的 leader，没有就沿祖先链找最近的 leader）；leader 已退出就恢复会话再投；整条链上都没有 leader 或恢复失败 → 降级为 `ask_user` | 终点 leader 处理 |
+| `wake_run` | 直接投递给这个任务当前负责的 run（不经过 leader），需要显式声明 | 终点 agent 处理 |
 | `spawn_run` | 用模板 brief 为该任务起一个新 run（如"CI 失败，修复它"），带上事件内容 | 终点 agent 处理 |
 | `notify_captain` | 作为 `origin='watcher'` 的输入给 Captain | Captain 是订阅者之一，不是中转 |
 
 **默认订阅**（可在配置里改）：
-- PR 挂到任务上时（§12），自动为该任务加：`ci_failed`、`changes_requested`、`conflict`、`commented` → `wake_run`；
-  `merged` → `set_task(verify)`；`closed` 未合并 → `set_task(blocked)` + `ask_user`。
+- PR 挂到任务上时（§12），自动为该任务加：`ci_failed`、`changes_requested`、`conflict`、`commented` → `wake_leader`；
+  `merged` → `set_task(verify)` + `wake_leader`；`closed` 未合并 → `set_task(blocked)` + `ask_user`。
+- **为什么是 leader 而不是 worker（Luke 12/14 定）**：订阅挂在任务上，事件由负责这个任务的 leader 接收。leader 知道整棵子树的
+  上下文，由它决定是让原来的 worker 修、开一个新 run，还是调整计划；worker 只管把活干完，不被外部事件随意打断。
+  leader 往下派活走的是 `cap run send` / `cap run start`，这是 leader 的显式动作，会被记录。
 - 全局：我开的、没挂在任务上的 PR，`ci_failed`/`changes_requested`/`approved` → `ask_user`。这是 Luke 现在 PR Watcher 的
   等价物，只是落到 Needs you，而不是靠 Captain 转述。
 
 ### 14.5 合并、限速、防风暴
 
-- **合并窗口**：投给同一个 run 的事件先缓冲 60 秒（配置），合成一条消息，例如"PR #12：CI 失败（2 个 job），新增 3 条评论"。
+- **合并窗口**：投给同一个 leader（或 run）的事件先缓冲 60 秒（配置），合成一条消息，例如"PR #12：CI 失败（2 个 job），新增 3 条评论"。
   `set_task`、`ask_user`、`notify` 不等窗口，立即执行（它们是幂等的）。
-- **限速**：同一个 run 每 5 分钟最多被唤醒一次，期间的事件继续合并。
+- **限速**：同一个 leader（或 run）每 5 分钟最多被唤醒一次，期间的事件继续合并。
 - **风暴保护**：单轮同一个源产生超过 N 个事件（默认 10），对 LLM 的动作改为一条摘要 ask，不逐条唤醒。
 
 ### 14.6 外部文本是不可信输入
@@ -1352,7 +1356,7 @@ cap watch list --task t_9c1d --json
 - `daemon/src/subscriptions/`：`match.ts`（谓词求值，纯函数）、`actions.ts`、`coalesce.ts`。
 - Dashboard（§17）不再有自己的数据源实现，直接读 `sources/` 的最新快照。
 - **M2 末尾**：通用层 + `github-pr` + 全局订阅（`ask_user`），直接替代现在的 PR Watcher。
-- **M3**：任务级订阅，`wake_run` / `spawn_run` / `set_task`，和 PR 自动挂接一起；`http-json`、`command`、`file`。
+- **M3**：任务级订阅，`wake_leader`（默认）/ `wake_run` / `spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`、`file`。
 - **以后**：文档类预设。
 
 ### 14.9 限制
