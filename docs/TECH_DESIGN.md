@@ -2341,6 +2341,25 @@ cap trial stats --size M --since 30d --json   # 历史汇总：按 模型 × eff
   Luke 在任务详情里能看到为什么选了它，也能改选。
 - 两个变体的改动可以直接 diff（§19.2），任务详情里有并排的对比表。
 
+**界面上一键发起（Luke 12/14）**：在首页或任务树里右键一个叶子任务 → “Eval”，用默认预设直接跑，不用填表：
+
+```json
+// ~/.captain/config.json
+"trials": {
+  "defaultPreset": "quick",
+  "presets": {
+    "quick": { "variants": ["opus:high", "sonnet:high", "sonnet:medium"], "verifier": "sonnet", "budgetUsd": 5 },
+    "cheap": { "variants": ["sonnet:medium", "haiku:high"], "verifier": "sonnet", "budgetUsd": 2 }
+  },
+  "dailyBudgetUsd": 30, "agentMaxBudgetUsd": 5
+}
+```
+
+- 右键菜单里是 “Eval（quick）” 加一个子菜单列出其他预设，最后一项 “Eval…” 打开一个小面板，可以临时改变体、verifier、预算。
+- 点下去之前先显示预估成本（同 `--dry-run`）；超过预设预算或当天剩余额度就不让跑。
+- 预设和 CLI 共用：`cap trial start t_9c1d --preset quick`。agent 也用同一组预设，免得各自乱配。
+- 有子任务的任务右键时 “Eval” 是灰的（§21.4：只对叶子做执行对比）。
+
 ### 21.4 预算和权限
 
 - **每个 trial 必须给预算**（`--budget`，单位美元）。daemon 把预算平分成每个变体的 `--max-budget-usd`；超了的变体标 `over_budget`
@@ -2576,6 +2595,7 @@ SQLite 换成服务端数据库（事件表结构可以照搬）。
 - **前提：可比性**。不同任务的结果不能直接放在一起比。要先有统一的任务类型（比如 `bugfix`、`feature`、`refactor`、`ui`，
   加上尺寸 S/M/L）和统一的评判标准（`verify.commands` 是否全过、verifier 的 passed/total、是否需要人介入、返工次数）。
   任务类型写在任务定义上，计划期就定。
+- **入口**：就是 §21.3 的右键 “Eval” 和预设；eval 集只是把多次 trial 攒起来。
 - **eval 集**：把选过的 trial 的冻结任务定义（brief 快照 + `base_sha` + 验收标准）收进一个 eval 集，以后新模型出来，
   一条命令重跑整个集合（`cap eval run <set> --variants …`），出一张按任务类型分组的对比表。
 - **报告**：按 模型 × effort × 任务类型 × 尺寸 汇总通过率、成本、耗时，标样本数和置信区间；样本少就明说。
