@@ -629,12 +629,13 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
 模式下可用；而设计要求 worker 终端可交互、可接管，必须是交互式 TUI。两者不能同时有。
 
 v1：
-- **交互式 run（Captain、leader、worker）**：成本和上下文占用来自 statusLine 的 JSON
+- **交互式 run（leader、worker）**：成本和上下文占用来自 statusLine 的 JSON
   （`cost.total_cost_usd`、`context_window.used_percentage`），这是 Claude Code 文档化的接口，比自己解析
   transcript JSONL 稳（transcript 格式未文档化，且官方说明它是异步写入、可能滞后）。不需要价格表。
   这是 Claude Code 的客户端估算，不是账单，UI 标注"估算"。
-- **verifier 不需要 TUI**：用 `claude -p --output-format stream-json`（`LaunchPlan.kind='headless'`），
-  拿到精确的结构化输出，还能用 `--max-budget-usd`、`--max-turns` 给它封顶。
+- **headless run（Captain、verifier）**：用 `claude -p --output-format stream-json`（`LaunchPlan.kind='headless'`），
+  成本和用量来自流里的事件，是准确值。verifier 还能用 `--max-budget-usd`、`--max-turns` 封顶。Captain 是
+  长寿进程（`--input-format stream-json`），见 §11。
 
 ## 9. IPC
 
@@ -706,6 +707,7 @@ cap run screen r_42 --lines 60 --json       # 该 run 当前屏幕纯文本（�
 cap wait --any r_42:idle r_43:idle a_13:answered --timeout 90s   # 任一满足即返回
 cap ask list --open --json
 cap ask answer a_13 --text "用 Postgres"    # 自动生成 wiki 决定
+cap captain say "r_42 的 PR 需要你看一下"   # 仅 Captain：在对话坞里显示为气泡
 cap events tail --since 1200 --limit 200 --json  # 分页拿事件，返回 next_cursor
 cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意方法的逃生口
 ```
@@ -784,14 +786,54 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 
 **Captain**
 
-- 一个 `role='captain'` 的长寿 run，在 daemon 里，和窗口无关。交互式 Claude Code，通过 `cap` 管理任务。
+- 一个 `role='captain'` 的长寿 run，在 daemon 里，和窗口无关。**无界面（headless）的 Claude Code**（见下面的“对话坞”），通过 `cap` 管理任务。
 - "只协调不实现"的机械保证：用 `--tools` 白名单（Bash、Read、Grep、Glob），再在 settings 里给 Bash
   加允许规则（只允许 `cap`、只读的 `git`、`gh` 查询等）。只禁 Edit/Write 不够：Bash 里 `sed -i`、
   `cat >` 一样能写文件。
-- **对话坞 v1 就是这个 run 的终端**，停靠在任务列表下方。做成聊天气泡需要结构化输出（headless 模式），
-  和"可接管终端"冲突，v1 不做（见 R2）。
 - 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_used/ctx_limit`
-  （statusLine）和 `meta.last_checkpoint_at`。
+  （stream-json 里的 usage）和 `meta.last_checkpoint_at`。
+
+**对话坞：聊天气泡（Luke 12/14 决定）**
+
+目的：Luke 只看到和 Captain 的对话，Captain 跟子 agent 打交道产生的噪音（`cap` 调用、工具输出、agent
+事件）默认看不到。
+
+- **怎么跑**：Captain 不在 pty 里，而是一个常驻的 `claude -p --input-format stream-json
+  --output-format stream-json --verbose --session-id <uuid>` 进程（`LaunchPlan.kind='headless'`）。
+  stdin 一行一条用户消息，stdout 一行一个事件。工作中收到的消息会排队到下一轮，不需要我们自己排队。
+  权限：`--permission-mode dontAsk` + 上面的工具白名单和 Bash 允许规则，不存在会卡住的权限对话框。
+  进程由 Supervisor 用普通子进程（管道而非 pty）持有，日志、对账、`--resume` 恢复和 worker 完全一样。
+- **消息来源打标**：所有写进 Captain stdin 的消息都先在 daemon 里记一条 `captain_messages`，带
+  `origin`：`luke`（对话坞里打的字）、`agent`（路由给 Captain 的 ask、worker 完成/失败等事件）、
+  `system`（对账摘要、checkpoint 提醒）。stdout 的每个事件归到触发它的那一轮。
+- **渲染规则**（确定性的，不靠模型判断）：
+  - `origin=luke` 的轮次：Luke 的消息和 Captain 的文字回复显示为气泡；其中的工具调用和结果折叠成一行
+    （“运行了 3 条 cap 命令”），可展开。
+  - `origin=agent/system` 的轮次：整轮折叠成一行灰色事件（“处理了 r_42 的完成事件”），默认不展开。
+    Captain 想让 Luke 看到什么，必须显式调用 `cap captain say "<文本>"`，这条会作为气泡出现在对话里
+    （必要时同时发 macOS 通知）。“要不要打扰 Luke”是 Captain 明确做出的动作，而不是 UI 猜的。
+  - 一个“显示全部”开关，展开所有折叠内容。
+- **原始视图（逃生口）**：
+  - 便宜的那个（v1 做）：只读的原始事件视图，按时间列出 stream-json 的每一个事件（含工具调用和完整输出），
+    数据就是 run 的日志文件。
+  - “在终端里打开”：daemon 停掉 headless 进程，用 `claude --resume <uuid>` 在 pty 里起交互式 TUI，Luke 可以
+    直接接管；关掉后再用 `--resume` 回到 headless。同一会话，不丢上下文。切换期间排队的 agent 事件在回到
+    headless 后投递。复用 worker 的 pty 那一套，放 M2 末尾，时间不够就推后。
+- **好处**：成本和上下文占用直接来自 stream-json（`result` 事件的 `total_cost_usd`、assistant 消息的 usage），
+  是准确值；状态也是确定的（一轮的开始和 `result` 事件），Captain 不需要启发式。
+- **代价**：Captain 平时没有 TUI，斜杠命令之类的交互功能只能在“在终端里打开”时用。
+
+```sql
+CREATE TABLE captain_messages (
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
+  turn_id TEXT NOT NULL,          -- 一次输入及其引发的全部输出
+  origin TEXT NOT NULL,           -- 'luke' | 'agent' | 'system' | 'captain_say'
+  kind TEXT NOT NULL,             -- 'user_text' | 'assistant_text' | 'tool_group' | 'event'
+  body TEXT NOT NULL,             -- 渲染用的精简内容；完整原始事件在 run 日志里
+  raw_from INTEGER, raw_to INTEGER, -- 对应日志里的原始事件范围，供“展开”和原始视图
+  created_at TEXT NOT NULL
+);
+```
 - Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `cap captain checkpoint`：写 digest（树摘要 +
   未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `cap captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。
@@ -859,7 +901,7 @@ shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh
 第一天：`claude --bg` spike（§8.2 决策点）和会话消息 socket 能否投递。
 之后：pnpm workspace；daemon 用固定 Node 跑 node-pty + better-sqlite3 + 迁移；launchd 安装/拉起/崩溃重启；
 socket 握手；`cap` 冷启动；Electron 里一个 xterm attach 到 daemon 里的 `claude`，关窗再开屏幕正确。
-**实测**：Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
+**实测**：Captain 的 headless 长寿进程（stdin stream-json 持续喂消息、排队行为）以及 headless ⇄ pty 交替 `--resume`；Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
 Claude TUI 的效果、kill daemon 后 `--resume` 恢复、launchd 下钥匙串登录是否可用。任何一项不成立先改设计。
 
 **M1 · 最小闭环（约 1 周）**
@@ -870,7 +912,7 @@ UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管�
 → 能建任务、点 Run、关窗口、过会儿再开看到它干完。
 
 **M2 · Captain + Needs you + 恢复（约 1 周）**
-对账 + 会话恢复 + hook spool；护栏表和令牌；`--dry-run`、幂等键；Captain 长寿 run + 对话坞；
+对账 + 会话恢复 + hook spool；护栏表和令牌；`--dry-run`、幂等键；Captain 长寿 headless run + 聊天气泡对话坞（含原始事件视图；“在终端里打开”时间够就做）；
 `asks` 收件箱（列表形式，含 route_to）；首页徽标聚合；Reaper；成本和上下文；checkpoint/prime；
 已结束 run 的回放；决定自动入 wiki（先只存）。
 → 到这里应该能替代旧 Captain 的日常用法。
@@ -897,8 +939,10 @@ M0 的 `--bg` spike 成功，把 Claude 进程交给 Claude Code 自己的监管
 worker_threads，所有异步回调兜底 catch，未捕获异常记录后退出让 launchd 重启。开发 Captain 自身时 daemon
 会频繁重启，要习惯 drain。
 
-**R2 · 交互式 TUI 和结构化输出二选一。** 可接管的终端和聊天气泡式对话坞不能兼得。v1 选终端，对话坞是
-终端。如果 Luke 心里的对话坞是聊天气泡，这里需要重新讨论。（成本已经不受影响：statusLine 给了。）
+**R2 · 交互式 TUI 和结构化输出二选一。** 同一个进程不能既是可接管的 TUI 又输出 stream-json。已决定：
+Captain 用 headless + 聊天气泡，leader/worker 用 TUI。Captain 要接管时靠“在终端里打开”（停 headless、
+`--resume` 进 pty）。两种模式交替 resume 同一会话是否稳定没有文档承诺，M0 实测；headless 长寿进程靠 stdin
+持续喂消息，长时间运行的稳定性也要实测。
 
 **R3 · 依赖 Claude Code 的接口和外观。** hooks、statusLine 有文档，但字段会演进；TUI 外观（启发式、
 "是否在输入提示符"判断）没有任何承诺。缓解：解析集中在 adapter，zod 校验，解析失败降为 `guessed`
@@ -931,7 +975,6 @@ adapter 来时一定还要改。别把 v1 当作已经模型无关。
 - Q2：快照放哪：工作仓库的单独分支、单独的状态仓库，还是只在 checkpoint 时手动 commit？
   我倾向单独的状态仓库。
 - Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
-- Q4：对话坞是终端还是聊天气泡（R2）？
 
 ## 17. 未来方向：云端与多人（v1 不做）
 
@@ -994,6 +1037,8 @@ SQLite 换成服务端数据库（事件表结构可以照搬）。
 - 回放进度条会很慢 → 采纳：运行期间存关键帧。
 - Wiki 模型比界面窄 → 采纳：扩 kind、加 author/labels、通用链接表带角色、产物加 state。
 - "接管时 agent 暂停"做不到 → 文案改为"自动消息已暂停"（§6.2）。
+
+（Review 之后，Luke 决定对话坞用聊天气泡，用来过滤 Captain 和子 agent 交互的噪音。§11、§8.3、R2 随之修改。）
 
 **5. CLI 作为 agent 控制面**
 - "CLI 先读后写"让 CAS 失效 → 采纳：agent 必须显式传 version。
