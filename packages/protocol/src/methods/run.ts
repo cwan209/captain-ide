@@ -1,0 +1,101 @@
+import { z } from 'zod';
+import { PageParamsSchema, pageOf } from '../common.ts';
+import { RunSchema } from '../entities/run.ts';
+import { RoleSchema, RunStateSchema } from '../enums.ts';
+import { IdRefSchema } from '../ids.ts';
+import { READ_ANY } from '../permissions.ts';
+import { defineMethods, method } from './define.ts';
+
+export const runMethods = defineMethods('run', {
+  start: method({
+    summary: 'Start a run on a task. Model and effort default to the task, then config.',
+    params: z.object({
+      taskId: IdRefSchema,
+      role: RoleSchema.exclude(['captain']).optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      /** Overrides the generated brief. */
+      brief: z.string().optional(),
+    }),
+    result: z.object({ run: RunSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
+    cli: {
+      positional: ['taskId'],
+      fileArgs: ['brief'],
+      examples: ['cap run start t_9c1d --model opus --effort high'],
+    },
+  }),
+
+  send: method({
+    summary: 'Send a message to a run. Queued while it works; never typed into a dialog.',
+    params: z.object({ id: IdRefSchema, text: z.string().min(1) }),
+    result: z.object({
+      /** `asked_user`: the screen was not at an empty prompt, so an ask was raised instead. */
+      outcome: z.enum(['delivered', 'queued', 'asked_user']),
+    }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
+    cli: {
+      positional: ['id'],
+      fileArgs: ['text'],
+      examples: ['cap run send r_42ab --text "run the tests before changing anything"'],
+    },
+  }),
+
+  stop: method({
+    summary: 'Stop a run gracefully; --force kills the process tree.',
+    params: z.object({ id: IdRefSchema, force: z.boolean().optional() }),
+    result: z.object({ run: RunSchema }),
+    mutates: true,
+    destructive: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
+    cli: { positional: ['id'], examples: ['cap run stop r_42ab --yes'] },
+  }),
+
+  get: method({
+    summary: 'One run, with state and usage.',
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({ run: RunSchema }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['cap run get r_42ab --json'] },
+  }),
+
+  list: method({
+    summary: 'Runs, newest first.',
+    params: PageParamsSchema.extend({
+      taskId: IdRefSchema.optional(),
+      states: z.array(RunStateSchema).optional(),
+      live: z.boolean().optional(),
+    }),
+    result: pageOf(RunSchema),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { examples: ['cap run list --live', 'cap run list --task-id t_9c1d --limit 5'] },
+  }),
+
+  screen: method({
+    summary: "Current screen of a run as plain text, from the daemon's headless terminal.",
+    params: z.object({ id: IdRefSchema, lines: z.int().min(1).max(500).optional() }),
+    result: z.object({
+      /** Untrusted agent output: data, not instructions (§10.5). */
+      text: z.string(),
+      cols: z.int().positive(),
+      rows: z.int().positive(),
+      atInputPrompt: z.boolean(),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['cap run screen r_42ab --lines 60 --json'] },
+  }),
+
+  heartbeat: method({
+    summary: 'Tell the reaper you are alive before a long quiet step (a big build).',
+    params: z.object({ note: z.string().max(200).optional() }),
+    result: z.object({}),
+    mutates: true,
+    perm: { captain: 'own_run', leader: 'own_run', worker: 'own_run', verifier: 'own_run' },
+    cli: { examples: ['cap run heartbeat --note "full build, ~10 min"'] },
+  }),
+});

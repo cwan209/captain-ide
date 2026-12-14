@@ -1,0 +1,71 @@
+import { z } from 'zod';
+import { TimestampSchema } from '../common.ts';
+import { DisplayStateSchema, SizeSchema, TaskIntentSchema, TaskPhaseSchema } from '../enums.ts';
+import { RunIdSchema, TaskIdSchema } from '../ids.ts';
+
+/** A task definition (§5.2). Runs are separate (run.ts): one task, many runs. */
+export const TaskSchema = z.object({
+  id: TaskIdSchema,
+  parentId: TaskIdSchema.nullable(),
+  ord: z.number(),
+  title: z.string().min(1).max(200),
+  brief: z.string(),
+  acceptance: z.string(),
+  phase: TaskPhaseSchema,
+  intent: TaskIntentSchema,
+  archivedAt: TimestampSchema.nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  size: SizeSchema.nullable(),
+  leaderRunId: RunIdSchema.nullable(),
+  pickedRunId: RunIdSchema.nullable(),
+  /** CAS version: every write increments it; writers must pass the version they read. */
+  version: z.int().nonnegative(),
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+});
+export type Task = z.infer<typeof TaskSchema>;
+
+/** "blocker blocks blocked". */
+export const TaskDepSchema = z.object({
+  blockerId: TaskIdSchema,
+  blockedId: TaskIdSchema,
+});
+export type TaskDep = z.infer<typeof TaskDepSchema>;
+
+/** Aggregates over a subtree, for home-page badges. */
+export const TaskBadgesSchema = z.object({
+  total: z.int().nonnegative(),
+  done: z.int().nonnegative(),
+  running: z.int().nonnegative(),
+  failed: z.int().nonnegative(),
+  asksForUser: z.int().nonnegative(),
+});
+export type TaskBadges = z.infer<typeof TaskBadgesSchema>;
+
+/** A task plus everything core derives about it. Derived fields are read-only. */
+export const TaskNodeSchema = TaskSchema.extend({
+  displayState: DisplayStateSchema,
+  ready: z.boolean(),
+  wave: z.int().nonnegative().nullable(),
+  onCriticalPath: z.boolean(),
+  currentRunId: RunIdSchema.nullable(),
+  childCount: z.int().nonnegative(),
+  badges: TaskBadgesSchema,
+});
+export type TaskNode = z.infer<typeof TaskNodeSchema>;
+
+/** Fields a caller may change with task.update. Structure (parent, order, deps) has its own methods. */
+export const TaskPatchSchema = z
+  .object({
+    title: TaskSchema.shape.title,
+    brief: z.string(),
+    acceptance: z.string(),
+    intent: TaskIntentSchema,
+    model: z.string().nullable(),
+    effort: z.string().nullable(),
+    size: SizeSchema.nullable(),
+  })
+  .partial()
+  .refine((p) => Object.keys(p).length > 0, 'patch is empty');
+export type TaskPatch = z.infer<typeof TaskPatchSchema>;

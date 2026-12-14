@@ -1,0 +1,80 @@
+import { z } from 'zod';
+
+/** Role of an agent run. */
+export const RoleSchema = z.enum(['captain', 'leader', 'worker', 'verifier']);
+export type Role = z.infer<typeof RoleSchema>;
+
+/** Who is calling: a run's role, the human, an outside session, or the daemon itself. */
+export const ActorKindSchema = z.enum([
+  'user',
+  'captain',
+  'leader',
+  'worker',
+  'verifier',
+  'external',
+  'system',
+]);
+export type ActorKind = z.infer<typeof ActorKindSchema>;
+
+/** §6.1. Transitions live in transitions.ts. */
+export const RunStateSchema = z.enum([
+  'queued',
+  'starting',
+  'working',
+  'idle',
+  'waiting_permission',
+  'errored',
+  'stuck',
+  'exited',
+  'killed',
+  'interrupted',
+]);
+export type RunState = z.infer<typeof RunStateSchema>;
+
+export const ConfidenceSchema = z.enum(['certain', 'guessed']);
+export type Confidence = z.infer<typeof ConfidenceSchema>;
+
+export const TaskPhaseSchema = z.enum(['draft', 'approved']);
+export type TaskPhase = z.infer<typeof TaskPhaseSchema>;
+
+/** Only what a person or agent wrote. Display state is derived (§5.2), never stored. */
+export const TaskIntentSchema = z.enum(['todo', 'blocked', 'verify', 'done', 'cancelled']);
+export type TaskIntent = z.infer<typeof TaskIntentSchema>;
+
+/** Derived by core for display. Nobody writes it. */
+export const DisplayStateSchema = z.enum([
+  'draft',
+  'todo',
+  'ready',
+  'running',
+  'failed',
+  'blocked',
+  'verify',
+  'done',
+  'cancelled',
+  'archived',
+]);
+export type DisplayState = z.infer<typeof DisplayStateSchema>;
+
+export const SizeSchema = z.enum(['S', 'M', 'L']);
+export type Size = z.infer<typeof SizeSchema>;
+
+export const AskKindSchema = z.enum([
+  'question',
+  'verify_fail',
+  'stuck',
+  'plan_review',
+  'permission',
+  'interrupted',
+]);
+export type AskKind = z.infer<typeof AskKindSchema>;
+
+export const AskStateSchema = z.enum(['open', 'answered', 'dismissed']);
+export type AskState = z.infer<typeof AskStateSchema>;
+
+export const VerdictResultSchema = z.enum(['pass', 'partial', 'fail']);
+export type VerdictResult = z.infer<typeof VerdictResultSchema>;
+
+/** Where a message to an agent came from (captain_messages.origin, §11). */
+export const OriginSchema = z.enum(['user', 'agent', 'system', 'captain_say']);
+export type Origin = z.infer<typeof OriginSchema>;
