@@ -26,7 +26,7 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 - daemon 重启后能自己对账：DB 里的状态和真实进程一致。
 - 全部状态可回放（事件日志），可导出到 git。
 - **对 agent 友好**：UI 能做的事 CLI 都能做（`--json`、非交互、明确退出码），AI 能完整驱动系统（§10）。
-- **可扩展**：Luke 或 agent 能通过插件加、改 UI 面板和命令，热加载，坏了能安全模式启动（§16）。
+- **可扩展的 Dashboard**：一个专门的面板，Luke 或 agent 能自由接入服务的 metrics、日志等外部数据，热加载；核心界面固定不开放（§16）。
 
 **非目标（v1）**
 
@@ -937,82 +937,134 @@ UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管�
 React Flow + ELK；父任务双击打开树（运行态）；wave/关键路径在 core 里派生；leader；Scheduler 自动派叶子；
 headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接。
 
+**M3.5 · Dashboard（约 3–4 天）**
+内置 widget 和数据源、钥匙串密钥、热加载、`cap dashboard`、批准流程（§16.6）。
+
 **M4 · 计划评审**
 可编辑计划树（模型/effort、右键菜单、拖拽改父）；`plans` 散文 + 生成 PLAN.md；锚定评论；Approve 物化。
 
 **M5 · Wiki 与产物**
 Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；多次运行对比和 ★ 选定。
-插件机制 v1（§16）：面板/标签页/斜杠命令、热加载、iframe 隔离、安全模式；产物面板用插件方式实现。
+Dashboard 的自定义 widget、status、embed（§16.6）。
 
 **M6 · 加固**
 drain 升级做完整（之前手动）；回滚和回放工具；第二个 adapter（验证接口是否真的模型无关）；
 可选：方法表暴露成 MCP server、对端进程校验（R10）、拆 `ptyd`（§7.6）。
 
-## 16. 扩展性：agent 能改 UI
+## 16. 扩展性：Dashboard
 
-Luke 喜欢 Herdr 的开放性：agent 能从内部改 UI。Captain 也要这样：Luke 或 agent 能加、改面板、视图和命令，
-不用改 Captain 本身的代码、不用重新构建应用。
+Luke 喜欢 Herdr 那种 agent 能从内部改 UI 的开放性，但**只限定在一个叫 Dashboard 的面板里**。核心界面
+（首页、任务树、任务详情、计划、wiki、对话坞）是固定的，不开放修改。Dashboard 用来自由接入外部数据，
+比如他服务的 metrics、日志。
 
-### 16.1 机制
+### 16.1 组成
 
-- **插件目录**：`~/.captain/plugins/<id>/`，每个插件一个 `plugin.json` 清单加源码。这个目录本身是一个 git
-  仓库，daemon 每次重新加载插件前自动 commit，任何改动都能一键回到上一版。
-- **清单声明贡献点**：
-  ```json
-  {
-    "id": "pr-board", "version": "0.1.0", "apiVersion": 1,
-    "contributes": {
-      "panels":   [{ "id": "board", "title": "PR 看板", "location": "right" }],
-      "taskTabs": [{ "id": "deps", "title": "依赖" }],
-      "commands": [{ "id": "open-board", "title": "打开 PR 看板", "slash": "/prs" }]
-    },
-    "permissions": ["read", "task.update"]
-  }
-  ```
-  `location` 可以是首页左栏、右栏、任务详情的标签页、首页任务行上的徽标。
-- **面板 = 一个小 React 组件**，用 `@captain/plugin-sdk` 写：`useQuery(method, params)`、`useEvents(topic)`、
-  `call(method, params)`，外加一套和主界面同风格的基础组件。读写状态**只走方法表**（§10.1），和 UI、CLI
-  是同一个 API，插件没有任何特殊通道。
-- **热加载**：daemon 监视插件目录，有改动就用 esbuild 打包，推一个 `plugin.reloaded` 事件，应用重新挂载
-  那一个面板，不用重启。打包失败时面板位置显示错误信息，其他部分不受影响。
-- **隔离**：每个插件面板跑在一个 sandbox iframe 里（不给 `allow-same-origin`，CSP 默认禁止网络），通过
-  postMessage 桥调用 SDK。桥用插件身份（actor `plugin:<id>`）调方法，只放行清单里声明的权限，所有调用都
-  记进事件表。一个插件写崩了或卡死，只影响它自己的 iframe。
-- **agent 怎么改 UI**：Luke 对 Captain 说"加一个 PR 看板"，Captain 建一个任务，worker 在插件目录里写代码，
-  热加载后马上能看到。`cap plugin list/enable/disable/reload/logs` 让 agent 自己看构建错误和运行时报错、迭代。
-- **新插件或权限变多时要 Luke 点头**：agent 新建的插件、或者把 `permissions` 加多了的改动，加载后先处于
-  "待启用"，在 Needs you 里给 Luke 一条带 diff 的 ask。只改代码、不加权限的更新直接生效。
+Dashboard 是应用里的一个独立页面（也可以停靠在首页右栏），由三样东西组成，全部是 `~/.captain/dashboard/`
+下的文件：
 
-### 16.2 安全模式
+```
+~/.captain/dashboard/        # 一个 git 仓库，daemon 每次重新加载前自动 commit
+  dashboard.json             # 布局和 widget
+  sources.json               # 数据源
+  widgets/*.tsx              # 可选：自定义 widget
+```
 
-- 主界面（首页、任务树、任务详情、计划、wiki、对话坞）**不依赖任何插件**，永远能用。
-- 启动时按住 Shift，或 `cap ui safe-mode`，或命令行 `--safe`：不加载任何插件。
-- 自动进入：插件加载后 1 分钟内应用崩溃 2 次，下次启动自动进安全模式，并在 Needs you 里说明是哪个插件
-  最后改过。
-- 回滚：`cap plugin rollback <id>` 回到插件目录 git 里的上一版。
+**数据源（在 daemon 里跑）**。网络请求、执行命令、拿密钥都在 daemon 端完成，前端只拿到结果：
 
-### 16.3 v1 做什么，以后做什么
-
-| v1（M5，核心界面稳定之后） | 以后 |
+| 类型 | 做什么 |
 |---|---|
-| 面板、任务详情标签页、斜杠命令三种贡献点 | 改写现有视图（比如换掉任务卡片的渲染）、主题 |
-| 前端插件，只能调现有方法 | daemon 端插件：插件自己定义新方法、新事件、新策略（需要在 daemon 里执行插件代码，风险高得多） |
-| 插件目录 + git + 热加载 + 安全模式 | 插件分享和安装（开源后社区插件），签名 |
-| 至少用一个内置面板（比如产物面板）按插件方式实现，验证 API 够用 | 把更多内置面板改成插件 |
+| `http-json` | 按间隔请求一个 URL，用 JSONPath 取值 |
+| `prometheus` | PromQL 查询（instant / range） |
+| `log-tail` | 跟踪本地日志文件，或一个命令的输出流（比如 `kubectl logs -f`、`docker logs -f`） |
+| `command` | 按间隔执行一条命令，输出 JSON |
+| `captain` | Captain 自己的数据（今日成本、各任务进度、run 数），走方法表 |
 
-**为什么不放进 M1–M4：** 插件 API 一旦有人（或 agent）在用，就成了要维护的契约。核心界面还在变的时候
-就冻结 API，代价最大。M5 时核心数据模型和方法表已经稳定，正好。
+**widget（在前端渲染）**。先用声明式的内置类型，覆盖大多数需求，agent 也最容易写对：
 
-### 16.4 风险（诚实版）
+| 类型 | 用途 |
+|---|---|
+| `stat` | 一个数字加阈值颜色（QPS、错误率） |
+| `timeseries` | 折线图 |
+| `table` | 表格 |
+| `logs` | 日志流，可过滤、暂停 |
+| `status` | 一组服务的健康灯 |
+| `markdown` | 说明文字、链接 |
+| `embed` | 嵌入一个外部页面（比如已有的 Grafana 面板） |
+| `custom` | 自定义 React 组件（`widgets/*.tsx`），跑在 sandbox iframe 里 |
 
-- **agent 把 UI 搞坏**：iframe 隔离 + 安全模式 + git 回滚能兜住"插件自己坏了"，但兜不住"插件看起来正常、
-  实际在悄悄做错事"，比如一个有 `task.update` 权限的插件改错了任务。缓解只有权限声明、事件审计和 Luke 对
-  新权限的确认。
-- **加载 agent 写的代码**：iframe 沙箱防的是 bug 和意外，不是恶意。能写插件的 agent 本来就在这台机器上有
-  shell，它想做坏事不需要通过插件。所以插件安全的上限就是 agent 本身的安全（R10、R11），这里不假装更安全。
-- **开源后的第三方插件**才真正需要签名、权限审核这些，v1 不做；在那之前文档写明"只装你信任的插件"。
-- **性能**：每个面板一个 iframe，开十几个会吃内存。v1 的规模下可以接受。
-- **API 演进**：清单里的 `apiVersion` 不匹配时插件不加载并提示，而不是带病运行。
+```json
+{
+  "widgets": [
+    { "id": "api-qps", "type": "timeseries", "title": "API QPS",
+      "source": "prom", "query": "sum(rate(http_requests_total{job=\"api\"}[1m]))",
+      "layout": { "x": 0, "y": 0, "w": 6, "h": 4 } },
+    { "id": "api-logs", "type": "logs", "source": "api-log", "filter": "level>=warn",
+      "layout": { "x": 6, "y": 0, "w": 6, "h": 8 } }
+  ]
+}
+```
+
+- 布局是网格，可以拖拽调整，拖完写回 `dashboard.json`。
+- **热加载**：daemon 监视目录，文件一变就校验（zod）并重新加载；校验失败时那个 widget 显示错误，其他照常。
+  自定义 widget 用 esbuild 打包。
+
+### 16.2 agent 怎么改
+
+- 全部经 CLI，和其他功能一样：`cap dashboard widget add/update/remove`、`cap dashboard source add/test`、
+  `cap dashboard reload`、`cap dashboard errors`。agent 也可以直接改文件，效果相同。
+- `cap dashboard read <widget> --json`：**agent 也能读 Dashboard 的数据**。比如 worker 部署完后自己看一眼
+  错误率有没有升，这比让人盯着更有用。
+- 典型流程：Luke 对 Captain 说"把 api 服务的 QPS 和 warn 以上的日志放到 dashboard"，Captain 派一个 worker，
+  worker 加数据源、加 widget、用 `source test` 验证、热加载后 Luke 马上能看到。
+
+### 16.3 密钥
+
+服务的 metrics 和日志往往要凭据，而 Dashboard 文件会被 agent 编辑、进 git，项目还要开源。所以：
+
+- 密钥**不写进任何 Dashboard 文件**，存在 macOS 钥匙串（daemon 调系统的 `security` 命令，不需要原生模块）。
+  文件里只写引用：`"headers": { "Authorization": "Bearer {{secret:prom_token}}" }`。
+- 每个密钥定义时绑定允许使用的主机：`cap secret set prom_token --hosts prom.internal:9090 --from-stdin`。
+  daemon 只在发往这些主机的请求里替换它，防止一个被改过的数据源把密钥发到别处。`command` 类型通过环境变量拿密钥。
+- 只有 `user` 能设置、查看、删除密钥（§10.4）。agent 只能按名字引用，读不到值。前端和自定义 widget 永远
+  拿不到密钥，只拿到数据源返回的结果。
+
+### 16.4 需要 Luke 点头的改动
+
+Dashboard 大部分改动直接生效，但以下几种会先进入"待批准"，在 Needs you 里给 Luke 一条带 diff 的 ask：
+
+- 新增或修改 `command` / `log-tail` 命令数据源（它们是 daemon 以 Luke 身份定时执行的 shell 命令）；
+- 数据源访问一个新的主机；
+- 新增或修改自定义 widget 的代码。
+
+改布局、改声明式 widget、改查询语句、改阈值，都直接生效。
+
+### 16.5 安全模式与隔离
+
+- Dashboard 坏了不影响任何核心界面。
+- 自定义 widget 跑在 sandbox iframe 里（不给 `allow-same-origin`，CSP 禁止网络），只能通过 postMessage 拿到
+  它声明的数据源的数据。
+- `--safe` 启动或 `cap dashboard safe-mode`：不执行任何数据源、不加载自定义 widget。
+- `cap dashboard rollback`：回到 git 里的上一版。
+
+### 16.6 什么时候做
+
+范围缩小之后，它和任务系统几乎没有耦合，不必等到 M5：
+
+- **M3 之后（约 3–4 天）**：内置 widget 里的 stat / timeseries / table / logs / markdown；数据源里的 http-json /
+  prometheus / log-tail / command / captain；钥匙串密钥；热加载；CLI；批准流程。
+- **M5**：`custom` 自定义 widget（iframe）、`status`、`embed`。
+
+不建议放到 M2 之前：替代旧 Captain 的主线优先。
+
+### 16.7 风险（诚实版）
+
+- **会滑向重写 Grafana。** 时间序列存储、告警、复杂查询编辑器都不做。重需求用 `embed` 嵌已有的 Grafana，
+  或者让 Prometheus 自己存历史。daemon 只在内存里保留最近的数据点用于画图。
+- **`command` 数据源是定时执行的任意 shell 命令。** 批准流程防的是 agent 改错，不是恶意（能改这个目录的 agent
+  本来就有 shell，见 R10）。
+- **日志量大**时 `log-tail` 会占内存和 IPC 带宽：每个日志 widget 只保留最近 N 行（默认 5000），前端按需拉取，
+  超速时丢弃并提示。
+- **密钥用钥匙串**意味着只支持 macOS；以后上云（§18）要换成服务端的密钥存储。
 
 ## 17. 风险与开放问题（诚实版）
 
