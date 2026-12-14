@@ -1,6 +1,6 @@
 # Captain 技术方案（v0.2 草稿）
 
-> 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §18），待 Luke review。日期 2026-12-14。
+> 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §19），待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
 > 本文是"怎么造"，UI 长什么样以 `design/` 为准。
 
@@ -26,11 +26,12 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 - daemon 重启后能自己对账：DB 里的状态和真实进程一致。
 - 全部状态可回放（事件日志），可导出到 git。
 - **对 agent 友好**：UI 能做的事 CLI 都能做（`--json`、非交互、明确退出码），AI 能完整驱动系统（§10）。
+- **可扩展**：Luke 或 agent 能通过插件加、改 UI 面板和命令，热加载，坏了能安全模式启动（§16）。
 
 **非目标（v1）**
 
 - 不做商业产品：不做多用户、账号、云同步、权限系统。只支持 macOS。一个 daemon 只管一个工作区（仓库）。
-- 不做云端和多人协作（留了接缝，见 §17）。
+- 不做云端和多人协作（留了接缝，见 §18）。
 - 不做第二个 adapter（只按接口写好 Claude Code 一个）。
 - 不做设置 UI：一个配置文件。
 - 不存任何 API key：复用 Claude Code 自己的登录。
@@ -543,7 +544,7 @@ export interface SpawnSpec {
 }
 
 export interface LaunchPlan {   // adapter 只算"怎么启动"，真正 spawn 在 Supervisor
-  kind: 'pty' | 'headless' | 'remote';   // remote：云端 agent，没有本地进程（§17）
+  kind: 'pty' | 'headless' | 'remote';   // remote：云端 agent，没有本地进程（§18）
   file?: string; args?: string[]; env?: Record<string, string>;
   sessionRef?: string;          // 能预先分配就给（Claude 可以）；否则 spawn 后用 discoverSession 取
   setupFiles?: { path: string; content: string }[];  // 如每个 run 的 settings 文件
@@ -654,7 +655,7 @@ v1：
   后续帧并标记"落后"，客户端收到后重新 attach 拿新快照。agent 不受慢客户端影响。
 - 认证：socket 文件权限（同一 macOS 用户）+ 每个 run 的令牌，见 §10.4。
 - **传输无关**：协议是"帧 + JSON 消息"，不依赖 Unix socket 的任何特性（不传 fd、不看对端 pid）。以后把
-  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§17）。
+  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§18）。
 
 ### 9.2 Electron 内部
 
@@ -941,12 +942,79 @@ headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产
 
 **M5 · Wiki 与产物**
 Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；多次运行对比和 ★ 选定。
+插件机制 v1（§16）：面板/标签页/斜杠命令、热加载、iframe 隔离、安全模式；产物面板用插件方式实现。
 
 **M6 · 加固**
 drain 升级做完整（之前手动）；回滚和回放工具；第二个 adapter（验证接口是否真的模型无关）；
 可选：方法表暴露成 MCP server、对端进程校验（R10）、拆 `ptyd`（§7.6）。
 
-## 16. 风险与开放问题（诚实版）
+## 16. 扩展性：agent 能改 UI
+
+Luke 喜欢 Herdr 的开放性：agent 能从内部改 UI。Captain 也要这样：Luke 或 agent 能加、改面板、视图和命令，
+不用改 Captain 本身的代码、不用重新构建应用。
+
+### 16.1 机制
+
+- **插件目录**：`~/.captain/plugins/<id>/`，每个插件一个 `plugin.json` 清单加源码。这个目录本身是一个 git
+  仓库，daemon 每次重新加载插件前自动 commit，任何改动都能一键回到上一版。
+- **清单声明贡献点**：
+  ```json
+  {
+    "id": "pr-board", "version": "0.1.0", "apiVersion": 1,
+    "contributes": {
+      "panels":   [{ "id": "board", "title": "PR 看板", "location": "right" }],
+      "taskTabs": [{ "id": "deps", "title": "依赖" }],
+      "commands": [{ "id": "open-board", "title": "打开 PR 看板", "slash": "/prs" }]
+    },
+    "permissions": ["read", "task.update"]
+  }
+  ```
+  `location` 可以是首页左栏、右栏、任务详情的标签页、首页任务行上的徽标。
+- **面板 = 一个小 React 组件**，用 `@captain/plugin-sdk` 写：`useQuery(method, params)`、`useEvents(topic)`、
+  `call(method, params)`，外加一套和主界面同风格的基础组件。读写状态**只走方法表**（§10.1），和 UI、CLI
+  是同一个 API，插件没有任何特殊通道。
+- **热加载**：daemon 监视插件目录，有改动就用 esbuild 打包，推一个 `plugin.reloaded` 事件，应用重新挂载
+  那一个面板，不用重启。打包失败时面板位置显示错误信息，其他部分不受影响。
+- **隔离**：每个插件面板跑在一个 sandbox iframe 里（不给 `allow-same-origin`，CSP 默认禁止网络），通过
+  postMessage 桥调用 SDK。桥用插件身份（actor `plugin:<id>`）调方法，只放行清单里声明的权限，所有调用都
+  记进事件表。一个插件写崩了或卡死，只影响它自己的 iframe。
+- **agent 怎么改 UI**：Luke 对 Captain 说"加一个 PR 看板"，Captain 建一个任务，worker 在插件目录里写代码，
+  热加载后马上能看到。`cap plugin list/enable/disable/reload/logs` 让 agent 自己看构建错误和运行时报错、迭代。
+- **新插件或权限变多时要 Luke 点头**：agent 新建的插件、或者把 `permissions` 加多了的改动，加载后先处于
+  "待启用"，在 Needs you 里给 Luke 一条带 diff 的 ask。只改代码、不加权限的更新直接生效。
+
+### 16.2 安全模式
+
+- 主界面（首页、任务树、任务详情、计划、wiki、对话坞）**不依赖任何插件**，永远能用。
+- 启动时按住 Shift，或 `cap ui safe-mode`，或命令行 `--safe`：不加载任何插件。
+- 自动进入：插件加载后 1 分钟内应用崩溃 2 次，下次启动自动进安全模式，并在 Needs you 里说明是哪个插件
+  最后改过。
+- 回滚：`cap plugin rollback <id>` 回到插件目录 git 里的上一版。
+
+### 16.3 v1 做什么，以后做什么
+
+| v1（M5，核心界面稳定之后） | 以后 |
+|---|---|
+| 面板、任务详情标签页、斜杠命令三种贡献点 | 改写现有视图（比如换掉任务卡片的渲染）、主题 |
+| 前端插件，只能调现有方法 | daemon 端插件：插件自己定义新方法、新事件、新策略（需要在 daemon 里执行插件代码，风险高得多） |
+| 插件目录 + git + 热加载 + 安全模式 | 插件分享和安装（开源后社区插件），签名 |
+| 至少用一个内置面板（比如产物面板）按插件方式实现，验证 API 够用 | 把更多内置面板改成插件 |
+
+**为什么不放进 M1–M4：** 插件 API 一旦有人（或 agent）在用，就成了要维护的契约。核心界面还在变的时候
+就冻结 API，代价最大。M5 时核心数据模型和方法表已经稳定，正好。
+
+### 16.4 风险（诚实版）
+
+- **agent 把 UI 搞坏**：iframe 隔离 + 安全模式 + git 回滚能兜住"插件自己坏了"，但兜不住"插件看起来正常、
+  实际在悄悄做错事"，比如一个有 `task.update` 权限的插件改错了任务。缓解只有权限声明、事件审计和 Luke 对
+  新权限的确认。
+- **加载 agent 写的代码**：iframe 沙箱防的是 bug 和意外，不是恶意。能写插件的 agent 本来就在这台机器上有
+  shell，它想做坏事不需要通过插件。所以插件安全的上限就是 agent 本身的安全（R10、R11），这里不假装更安全。
+- **开源后的第三方插件**才真正需要签名、权限审核这些，v1 不做；在那之前文档写明"只装你信任的插件"。
+- **性能**：每个面板一个 iframe，开十几个会吃内存。v1 的规模下可以接受。
+- **API 演进**：清单里的 `apiVersion` 不匹配时插件不加载并提示，而不是带病运行。
+
+## 17. 风险与开放问题（诚实版）
 
 **R1 · daemon 是新的单点。** 窗口关闭不再影响 agent，但 daemon 崩溃或升级仍会打断所有 agent（除非
 M0 的 `--bg` spike 成功，把 Claude 进程交给 Claude Code 自己的监管）。会话恢复能接上对话，进行中的工具
@@ -991,7 +1059,7 @@ adapter 来时一定还要改。别把 v1 当作已经模型无关。
   我倾向单独的状态仓库。
 - Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
 
-## 17. 未来方向：云端与多人（v1 不做）
+## 18. 未来方向：云端与多人（v1 不做）
 
 Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端持久化、agent 用云端的 agent、规划时和别人协作
 （Google 登录、多人同时编辑计划，大概率用 Yjs 之类的 CRDT）。v1 不扩范围，但现在留几个几乎零成本的接缝：
@@ -1008,7 +1076,7 @@ Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端
 真正上云时还要面对的事（现在不解决）：多用户权限、终端流跨网络的延迟、云端 agent 访问本地代码仓库、
 SQLite 换成服务端数据库（事件表结构可以照搬）。
 
-## 18. Review 记录（v0.1 → v0.2）
+## 19. Review 记录（v0.1 → v0.2）
 
 草稿完成后，5 个 agent 各自独立读了最终版文档（不看我的结论），分别从 5 个方向 review。
 大部分意见被采纳；拒绝或部分采纳的写了理由。
