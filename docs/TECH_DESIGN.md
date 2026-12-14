@@ -1,6 +1,6 @@
 # Captain 技术方案（v0.1 草稿）
 
-> 状态：草稿，待 Luke review。日期 2026-12-14。
+> 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §18），待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
 > 本文是"怎么造"，UI 长什么样以 `design/` 为准。
 
@@ -29,7 +29,8 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 
 **非目标（v1）**
 
-- 不做产品：不做多用户、账号、云同步、权限系统。只支持 macOS。
+- 不做产品：不做多用户、账号、云同步、权限系统。只支持 macOS。一个 daemon 只管一个工作区（仓库）。
+- 不做云端和多人协作（留了接缝，见 §17）。
 - 不做第二个 adapter（只按接口写好 Claude Code 一个）。
 - 不做设置 UI：一个配置文件。
 - 不存任何 API key：复用 Claude Code 自己的登录。
@@ -125,8 +126,12 @@ captain-ide/
 
 ## 5. 数据模型
 
-数据库：`~/.captain/captain.db`。WAL 模式，所有写用 `BEGIN IMMEDIATE`（虽然只有一个进程，
-但 daemon 内部有并发的异步处理，事务边界仍要明确）。
+数据库：`~/.captain/captain.db`。WAL 模式。better-sqlite3 是同步 API，所以**每个命令是一个同步的
+`db.transaction()` 函数，内部不允许 `await`**（lint 规则强制）。这样"读 → await → 写"的竞态根本写不出来；
+需要外部 IO 的命令拆成"先做 IO，再进一个同步事务"。
+
+**id**：全部是带类型前缀的 UUIDv7（`t_0193…`、`r_0193…`），全局唯一，以后搬到云端或合并多台机器不冲突；
+CLI 和 UI 接受唯一前缀（像 git 短 hash），输出时默认显示 8 位。
 
 ### 5.1 事件日志（追加写，永不修改）
 
@@ -142,12 +147,19 @@ CREATE TABLE events (
   cmd_id     TEXT                        -- 同一命令产生的多条事件共享，用于整体回滚
 );
 CREATE INDEX events_entity ON events(entity, entity_id, seq);
+
+CREATE TABLE idempotency (               -- 与 cmd_id 分开：no-op 命令也要能记住结果
+  actor TEXT NOT NULL, key TEXT NOT NULL, method TEXT NOT NULL,
+  params_hash TEXT NOT NULL, result TEXT NOT NULL, ts TEXT NOT NULL,
+  PRIMARY KEY (actor, key)               -- 同 key 不同参数 → 报错；保留 7 天
+);
+CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);  -- daemon_epoch、崩溃计数、last_checkpoint_at、schema 版本
 ```
 
 **取舍：不做纯事件溯源。** 当前状态表和事件在同一事务里写，读永远读状态表。事件用于：
-历史、审计、回放（`cap replay` 从空库重建状态表，用作测试和修复）、回滚，以及给客户端推增量
-（客户端记住自己看到的最后 `seq`，重连时从那里续）。update 事件存 `{before, after}`，
-回滚 = 生成反向事件。
+历史、审计，以及给客户端推增量（客户端记住自己看到的最后 `seq`，重连时从那里续）。update 事件存
+`{before, after}`，所以以后的回滚 = 生成反向事件、回放（`cap events replay`）= 从空库重建状态表。
+**回滚和回放的工具放到 M6**，v1 只保证事件里有足够信息。
 
 **回滚的边界：** 只回滚 Captain 自己的状态（树、字段、评论、wiki 元数据）。已经发生的外部副作用
 （git 提交、PR、文件改动）不会被撤销。UI 的回滚按钮要写明这一点。
@@ -163,12 +175,12 @@ CREATE TABLE tasks (
   brief       TEXT NOT NULL DEFAULT '',  -- 给 agent 的说明（markdown）
   acceptance  TEXT NOT NULL DEFAULT '',  -- 验收标准，verifier 用
   phase       TEXT NOT NULL,             -- 'draft'（计划中）| 'approved' | 'archived'
-  state       TEXT NOT NULL,             -- 'todo'|'ready'|'running'|'blocked'|'verify'|'done'|'failed'|'cancelled'
+  intent      TEXT NOT NULL,             -- 只存人/agent 写的意图：'todo'|'blocked'|'verify'|'done'|'cancelled'
   model       TEXT,                      -- 默认模型，run 可覆盖
   effort      TEXT,
   size        TEXT,                      -- 'S'|'M'|'L'，计划期信息
-  wave        INTEGER,                   -- 计划期信息
-  lead_run_id TEXT,                      -- 当前负责的 run
+  leader_run_id TEXT,                    -- 父任务的 leader run（见 §11）
+  picked_run_id TEXT,                    -- 多次运行时选中作为结果的那个（任务详情的 ★）
   version     INTEGER NOT NULL DEFAULT 0,-- CAS：每次写 +1
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
@@ -180,20 +192,31 @@ CREATE TABLE task_deps (                 -- "A blocks B"
 );
 ```
 
-- **CAS**：改任务的命令带 `expectVersion`（CLI 默认先读后写，冲突时报错让 agent 重读）。
-  只有一个 writer 不代表不需要 CAS：两个 agent 可能基于各自读到的旧值改同一个任务。
-- **计划和执行是同一棵树。** 计划期节点 `phase='draft'`，"Approve" 把子树改成 `approved`、
-  算出 `ready`，即"物化成任务卡"。不建两套表，自然满足"树是真相源"。
-- `ready` 是派生状态：`approved`、所有 blocker 已 `done`、且是叶子（无未完成子任务）。
-  由 core 在相关事件后重算，不让任何人直接写。
+```sql
+CREATE TABLE plans (                     -- 每个顶层任务一份计划的"散文部分"
+  root_task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+  prose        TEXT NOT NULL DEFAULT '', -- TL;DR、Contract、Done when 等手写部分（markdown）
+  version      INTEGER NOT NULL DEFAULT 1,  -- 计划评审页的 v2
+  approved_at  TEXT, approved_by TEXT
+);
+```
+
+- **CAS**：改任务的命令带 `expectVersion`。**agent 调用时必须显式传**（读到什么 version 就传什么），
+  CLI 不替它"先读后写"，否则 CAS 形同虚设。冲突时退出码 4，并返回当前值。每次读都返回 `version`，
+  每次写返回新 `version`。
+- **计划和执行是同一棵树。** 计划期节点 `phase='draft'`，"Approve" 把子树改成 `approved`，即"物化成
+  任务卡"。PLAN.md = `plans.prose` + 从树生成的任务部分。
+- **显示状态全部派生，不存**：`ready`（approved、blocker 全 done、是叶子）、`running`/`failed`（看
+  当前 run）、`wave`（按依赖分层）、关键路径（依赖图上按 size 权重 S/M/L = 1/2/3 的最长路径）、
+  子树徽标。core 在相关事件后重算，缓存在内存，经 `task.tree` 返回。没人能写它们，也就不会和 runs 不一致。
 
 ### 5.3 运行（run）
 
 ```sql
 CREATE TABLE runs (
   id            TEXT PRIMARY KEY,
-  task_id       TEXT REFERENCES tasks(id),  -- Captain 自己的 run 为 NULL
-  role          TEXT NOT NULL,              -- 'captain' | 'worker' | 'verifier'
+  task_id       TEXT REFERENCES tasks(id),  -- Captain 的 run 为 NULL；leader 指向它负责的父任务
+  role          TEXT NOT NULL,              -- 'captain' | 'leader' | 'worker' | 'verifier'
   adapter       TEXT NOT NULL,              -- 'claude-code'
   model         TEXT NOT NULL,
   effort        TEXT,
@@ -202,26 +225,40 @@ CREATE TABLE runs (
   resumed_from  TEXT REFERENCES runs(id),   -- 由会话恢复产生的 run 指向前一个
   pid           INTEGER,
   pgid          INTEGER,
+  sid           INTEGER,                    -- 会话 id，杀进程树时用
   pid_start     TEXT,                       -- 进程启动时间，防 pid 复用误杀
   daemon_epoch  INTEGER,                    -- 哪一次 daemon 启动 spawn 的
   state         TEXT NOT NULL,              -- 见 §6.1
   confidence    TEXT NOT NULL,              -- 'certain' | 'guessed'
   taken_over    INTEGER NOT NULL DEFAULT 0,
-  last_signal   TEXT,                       -- 最近一次确定信号（hook/心跳）
+  run_token     TEXT NOT NULL,              -- 随机令牌，注入 env，CLI 身份校验用（§10.4）
+  last_signal   TEXT,                       -- 最近一次 hook 信号
   last_output   TEXT,                       -- 最近一次 pty 输出
   log_path      TEXT NOT NULL,              -- pty 原始输出文件
   tokens_in     INTEGER DEFAULT 0,
   tokens_out    INTEGER DEFAULT 0,
-  cost_usd      REAL,                       -- 估算值，见 §8.3
+  cost_usd      REAL,                       -- 见 §8.3
+  ctx_used      INTEGER, ctx_limit INTEGER, -- 上下文占用（首页 Captain 状态、任务详情的 41% ctx）
+  diff_stat     TEXT,                       -- 运行结束时 git diff --stat 摘要（多次运行对比用）
   exit_code     INTEGER,
   started_at    TEXT, ended_at TEXT
 );
 ```
 
 - pty 原始字节**不进 DB**，写到 `~/.captain/runs/<run_id>.log`（带时间戳分块）。
-  已结束 run 的"只读回放"就是把这个文件喂给一个只读 xterm。
+  已结束 run 的"只读回放"就是把这个文件喂给一个只读 xterm。为了让回放进度条能快速拖动，
+  运行期间每 5 分钟把 headless 终端序列化一次存为关键帧（`<run_id>.kf/`），拖动时从最近的关键帧开始重放。
 - 重跑 = 同一 `task_id` 新建一行 run，模型/effort 可以不同。
 - `daemon_epoch`：daemon 每次启动在 `meta` 表里自增。对账时用它区分"本次启动的进程"和"上次留下的"。
+
+```sql
+CREATE TABLE verdicts (                  -- verifier 的结论（任务详情的 PASS / PARTIAL 10/12）
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),   -- 被验的 run
+  verifier_run_id TEXT REFERENCES runs(id),
+  result TEXT NOT NULL,                  -- 'pass' | 'partial' | 'fail'
+  passed INTEGER, total INTEGER, evidence_ref TEXT, created_at TEXT NOT NULL
+);
+```
 
 ### 5.4 Needs you（收件箱）
 
@@ -231,6 +268,8 @@ CREATE TABLE asks (
   task_id    TEXT REFERENCES tasks(id),
   run_id     TEXT REFERENCES runs(id),
   kind       TEXT NOT NULL,     -- 'question' | 'verify_fail' | 'stuck' | 'plan_review' | 'permission' | 'interrupted'
+  route_to   TEXT NOT NULL,     -- 'user' | 'captain' | 'leader:<run_id>'：谁来回答
+  author     TEXT NOT NULL,     -- 提问的 actor，UI 和 CLI 都显示来源
   body       TEXT NOT NULL,
   answer     TEXT,
   state      TEXT NOT NULL,     -- 'open' | 'answered' | 'dismissed'
@@ -238,7 +277,8 @@ CREATE TABLE asks (
 );
 ```
 
-首页父任务的徽标（`2 asks you`、`1 FAIL`）= 对子树聚合 `asks.state='open'`，递归 CTE。
+首页父任务的徽标（`2 asks you`、`1 FAIL`）= 对子树聚合 `asks.state='open' AND route_to='user'`，递归 CTE。
+worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes to the task's leader"），leader 答不了再升级给用户。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
 
 ### 5.5 评论（计划评审）
@@ -253,7 +293,8 @@ DECISIONS.md 写的是 `PLAN.comments.json` 侧车文件。既然现在有 SQLit
 ```sql
 CREATE TABLE comment_threads (
   id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-  field TEXT NOT NULL,            -- 'title' | 'brief' | 'acceptance' | 'plan_note'
+  field TEXT NOT NULL,            -- 'title' | 'brief' | 'acceptance' | 'plan_prose'（plan_prose 时 task_id 是根任务）
+  route_to TEXT,                  -- 回复给谁（设计稿：回复给 owner/leader 而不是 Captain）
   quote TEXT NOT NULL, prefix TEXT, suffix TEXT,
   state TEXT NOT NULL,            -- 'open' | 'resolved' | 'orphaned'
   created_at TEXT NOT NULL
@@ -271,7 +312,8 @@ CREATE TABLE comments (
 ```sql
 CREATE TABLE wiki_pages (
   id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, title TEXT NOT NULL,
-  kind TEXT NOT NULL,             -- 'doc' | 'decision' | 'report' | 'digest'
+  kind TEXT NOT NULL,             -- 'spec' | 'plan' | 'decision' | 'evidence' | 'research' | 'digest' | 'design'
+  author TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '[]',
   body TEXT NOT NULL,             -- markdown
   state TEXT NOT NULL,            -- 'current' | 'superseded'
   superseded_by TEXT REFERENCES wiki_pages(id), superseded_reason TEXT,
@@ -280,12 +322,14 @@ CREATE TABLE wiki_pages (
 CREATE TABLE artifacts (          -- PR、计划、报告、证据
   id TEXT PRIMARY KEY, kind TEXT NOT NULL,   -- 'pr' | 'plan' | 'report' | 'wiki' | 'evidence'
   ref TEXT NOT NULL,              -- URL、路径或 wiki_pages.id
-  title TEXT, created_at TEXT NOT NULL
+  title TEXT, state TEXT NOT NULL DEFAULT 'final',  -- 'draft' | 'final'
+  created_at TEXT NOT NULL
 );
-CREATE TABLE links (              -- 双向链接：任务 ↔ wiki/产物
-  task_id TEXT NOT NULL REFERENCES tasks(id),
-  target_kind TEXT NOT NULL, target_id TEXT NOT NULL,
-  PRIMARY KEY (task_id, target_kind, target_id)
+CREATE TABLE links (              -- 通用双向链接：任务、wiki、产物之间任意两两
+  src_kind TEXT NOT NULL, src_id TEXT NOT NULL,
+  dst_kind TEXT NOT NULL, dst_id TEXT NOT NULL,
+  role TEXT NOT NULL,             -- 'source'（由它产生）| 'uses'（引用它）| 'supersedes'
+  PRIMARY KEY (src_kind, src_id, dst_kind, dst_id, role)
 );
 CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 ```
@@ -302,56 +346,69 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 - `wiki/*.md`（带 front matter：state、superseded_by、links）
 
 不导出 events 表（太大、太吵）；它在 DB 里，由 Time Machine 之类的备份兜底。另外 daemon 每天
-用 SQLite 的 `VACUUM INTO` 留一份 DB 备份。**快照放哪、是否自动 commit** 见开放问题 Q2。
+用 better-sqlite3 的在线 `db.backup()`（分步进行，不阻塞事件循环）留一份 DB 备份。**快照放哪、是否自动 commit** 见开放问题 Q2。
 
 ## 6. 进程生命周期（agent）
 
 ### 6.1 Run 状态机
 
 ```
-queued → starting → working ⇄ idle → exited(done|failed)
-                       │        │
-                       └→ stuck ←┘      killed / interrupted（daemon 重启时发现进程已死）
+queued → starting → working ⇄ idle ──→ exited
+            │          │  ⇅            killed（我们杀的）
+            │          │  waiting_permission
+            │          └→ errored（StopFailure，如限流）→ working
+            └──────────┴→ stuck                       interrupted（对账发现进程已死）
 ```
+
+状态枚举和所有转移规则只定义一次，在 `protocol` 包里，daemon、UI、CLI 共用。
 
 | 状态 | 进入条件 | 置信度 |
 |---|---|---|
-| starting | pty 已 spawn，未收到 SessionStart hook | guessed |
-| working | UserPromptSubmit hook；或 pty 有持续输出 | certain / guessed |
-| idle | **Stop hook**（确定）；或回退启发式：N 秒无输出 + 末屏像提示符 + CPU 低 | certain / guessed |
-| waiting_permission | Notification hook（`permission_prompt`），同时生成 `asks(kind='permission')` | certain |
+| queued | run 已建，等并发名额 | certain |
+| starting | pty 已 spawn，未收到 SessionStart；超过 60 秒 → `stuck`（常见原因：新 worktree 的目录信任对话框） | guessed |
+| working | UserPromptSubmit / PostToolUse hook；或 pty 有持续输出 | certain / guessed |
+| idle | **Stop hook**。注意 Stop 里的 `background_tasks` 非空时只是"本轮结束"，不等于"活干完" | certain |
+| waiting_permission | PermissionRequest hook（或 Notification `permission_prompt`）；生成 `asks(kind='permission')`。下一个 PostToolUse / Stop 时离开 | certain |
+| errored | StopFailure hook（限流、API 错误）；Interrupt hook 表示被 Esc/Ctrl+C 打断 | certain |
 | stuck | Reaper 判定（§6.3） | guessed |
-| exited | pty `onExit` | certain |
+| exited / killed | pty `onExit`；我们主动 kill 的记 `killed` | certain |
 | interrupted | 对账发现 DB 说在跑但进程不在 | certain |
 
-**置信度是一等字段。** UI 对 `guessed` 状态用虚线/斜体，让人知道这是猜的。
-
-启发式里"末屏像提示符"读的是 daemon 端 headless xterm 的当前屏幕（§7.4），而不是原始字节流，
-这样不用自己解析 ANSI。
+**置信度是一等字段。** UI 对 `guessed` 状态用虚线/斜体。v1 只有 Claude Code，hooks 覆盖了几乎所有
+状态，所以 `guessed` 只出现在 starting 和"hook 丢失"时；启发式（读 headless 终端的当前屏幕，§7.4）
+保持最小，主要留给以后没有 hooks 的 adapter。
 
 ### 6.2 Spawn / send / kill
 
 - Spawn：Supervisor 调 adapter 得到 `{file, args, env, cwd}` → `pty.spawn`。注入环境变量
   `CAPTAIN_RUN_ID`、`CAPTAIN_TASK_ID`、`CAPTAIN_SOCK`，`PATH` 前置 `cap`。
-  node-pty 会让子进程成为新会话的 leader，记录 `pid`、`pgid`、`pid_start`（`ps -o lstart=`）。
-  同时写 `~/.captain/runs/<run_id>.pid`，供对账时发现 DB 外的孤儿。
+  另注入随机的 `CAPTAIN_RUN_TOKEN`（§10.4）。
+  node-pty 会让子进程成为新会话的首进程，记录 `pid`、`pgid`、`sid`、`pid_start`（`ps -o lstart=`）。
+  同时写 `~/.captain/runs/<run_id>.pid`，并每 30 秒把该 run 的**整棵进程树**（按 ppid/sid 收集，
+  带启动时间）刷进去：脱离进程组的后代（`nohup`、dev server）也能在对账时被找到。
 - 输出：pty `onData` → (1) 追加到 run 的 log 文件；(2) 写入该 run 的 headless xterm；
   (3) 推给所有已 attach 的客户端；(4) 更新内存 `last_output`（每 5 秒刷一次 DB）。
-- Send（"给 agent 发消息"）：adapter 决定编码。Claude Code：bracketed paste 写入 pty 再回车。
-  **agent 正在 working 时排队，等 Stop 后再投**，除非用户选"立即打断"。
+- Send（"给 agent 发消息"）：adapter 决定投递方式（§8.1 的 `SendAction`）。Claude Code 优先用会话的
+  消息 socket（working 时会在工具调用之间送达，idle 时开启新一轮），M0 验证；不行才退回往 pty 写
+  bracketed paste。**往 pty 注入任何按键（消息、`/exit`）前，必须先确认 headless 屏幕处于空的输入
+  提示符**；如果屏幕上是权限对话框、信任对话框或选择器，一个回车就可能批准某个操作，此时不注入，
+  改为生成一条 ask。消息文本里的 ESC 和其他控制字符一律剥掉（否则 `ESC[201~` 能提前结束粘贴、
+  往 TUI 里敲任意键）。
 - Take over（"接管终端"）：客户端键盘直接写 pty；run 标 `taken_over=1`，期间 Scheduler/Reaper
-  不碰它。客户端断开不会自动取消接管，需要显式"交还"（防止窗口一关 Scheduler 就往里塞消息）。
-- Kill：adapter 的优雅退出（Claude：`/exit`），5 秒后对进程组 SIGTERM，再 5 秒 SIGKILL。
+  不碰它，排队的自动消息也暂停投递（设计稿里写的 "agent is paused" 实际含义是这个：我们无法暂停
+  Claude 本身，UI 文案要改成"自动消息已暂停"）。客户端断开不会自动取消接管，需要显式"交还"。
+  会话恢复产生的新 run 不继承 `taken_over`。
+- Kill：adapter 的优雅退出，5 秒后对进程组 SIGTERM，再 5 秒 SIGKILL，最后按 `.pid` 里记录的进程树
+  逐个确认清理（校验启动时间，防 pid 复用）。
 
 ### 6.3 Reaper（卡死检测）
 
-每 60 秒一轮，只看同时满足的 run：`confidence='guessed'`、`last_signal` 超过 10 分钟、看起来空闲
-（无输出 > 2 分钟）。对它们：
+每 60 秒一轮，一条规则：run 处于 `working` 或 `starting`，且超过 N 分钟（默认 15）既没有 hook 信号也没有
+pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
 
-1. 发一条心跳请求（通过 send 投一句固定文本，要求 agent 运行 `cap heartbeat`）。
-2. 5 分钟内没有 `cap heartbeat` → 标 `stuck`，生成 `asks(kind='stuck')`。
-
-`certain` 的 run 不打扰。心跳请求会进入 agent 的对话上下文，这是代价，所以只对"不确定 + 像空闲"的发。
+最初的设计会往 agent 里打一句"请运行 `cap heartbeat`"来探活。review 指出两个问题：它污染对话上下文，
+而且盲目注入按键可能误点权限对话框。既然 Claude Code 的 hooks 已经给出确定信号，就去掉了主动探活。
+`cap heartbeat` 命令仍保留，agent 在长时间安静操作（大编译）前可以自己调用。
 
 ## 7. captaind：daemon 生命周期
 
@@ -362,8 +419,9 @@ queued → starting → working ⇄ idle → exited(done|failed)
   stdout/stderr 写 `~/.captain/logs/`。`ProcessType=Interactive` 避免被 App Nap 降频。
 - `cap daemon install | uninstall | start | stop | restart | status` 管理 plist 和 `launchctl`
   （`bootstrap gui/$UID`、`kickstart -k`、`bootout`）。
-- 单实例：启动时 `flock` 住 `~/.captain/captaind.lock`；拿不到就退出码 0（防止 launchd 和手动
-  启动打架）。拿到后再删掉残留 socket 文件并 bind。
+- 单实例：Node 没有内置 `flock`。做法是用 socket 本身当锁：先尝试 connect 已有 socket，能连上
+  且握手成功说明另一个 daemon 活着，本进程退出码 0；连不上说明是残留文件，unlink 后 bind。
+  再加一道：DB 里 `meta.daemon_pid` + 启动时间，二者都匹配一个活进程时拒绝启动。
 - Electron 启动时连 socket；连不上就调用 `launchctl kickstart`，等 3 秒再连，还不行就在 UI 上
   显示"daemon 未运行"和日志路径。CLI 同理，但不自动拉起，只报错。
 - **运行时**：daemon 不用系统 Node（Homebrew 升级会换 ABI，原生模块直接坏）。安装时下载固定版本的
@@ -371,20 +429,27 @@ queued → starting → working ⇄ idle → exited(done|failed)
 
 ### 7.2 启动顺序
 
-1. 拿锁 → 打开 DB → 跑迁移（迁移前自动 `VACUUM INTO` 备份）。
-2. `daemon_epoch += 1`。
-3. **对账**（§7.3），完成前 socket 只接受 `status` 请求。
-4. 启动 Scheduler、Reaper。
-5. 开放 socket。
+1. 单实例检查 → 打开 DB → 跑迁移（迁移前自动备份）。
+2. `daemon_epoch += 1`；崩溃计数记在 `meta`（每次崩溃都是新进程，内存计数没用）。
+3. **开放 socket**，但只服务 `status` 和 `hook.*`（hook 事件先入库，此时 run 可能还在对账中）。
+4. 回灌 hook 暂存目录（下面），然后**对账**（§7.3）并恢复会话（§7.5）。恢复出来的 run 的 hooks
+   这时已经能被接收。
+5. 开放全部方法，启动 Scheduler、Reaper。
+
+**hook 不能丢。** `cap hook` 连不上 daemon（daemon 在重启、升级）时，把事件追加到
+`~/.captain/spool/<run_id>.jsonl` 后退出码 0；daemon 启动第 4 步按时间顺序回灌。否则一个丢掉的 Stop
+就能让 drain 永远等不到 idle。
 
 ### 7.3 对账（Reconciler）
 
 1. 读出所有 `state ∉ {exited, killed, interrupted}` 的 run。它们一定来自之前的 epoch（本次还没 spawn 过）。
 2. 对每个：检查 `pid` 存活且 `pid_start` 匹配。
    - **存活**：daemon 已经没有它的 pty 主端，无法重新接上（Node 里没有把 pty fd 交接给新进程的
-     实用办法）。→ 对 `pgid` SIGTERM/SIGKILL，标 `interrupted`。
+     实用办法）。→ 杀，标 `interrupted`。
    - **不存活** → 标 `interrupted`。
-3. 扫描 `~/.captain/runs/*.pid`，DB 里没有对应活跃 run 的进程 → 校验 `pid_start` 后杀。
+   - **无论首进程死活**，都对 `pgid` 和 `.pid` 里记录的整棵进程树做清理（校验启动时间）。首进程死了
+     但它起的 dev server 还占着端口，是最常见的泄漏。
+3. 扫描 `~/.captain/runs/*.pid`，DB 里没有对应活跃 run 的进程 → 校验启动时间后杀。
 4. 恢复（§7.5）。
 5. 写 `system.reconciled` 事件，把摘要发给 Captain 作为第一条消息，例如：
    "daemon 重启：3 个 run 中断，已恢复 Captain 和 2 个 worker 的会话，1 个需要你确认"。
@@ -400,7 +465,9 @@ queued → starting → working ⇄ idle → exited(done|failed)
 
 1. daemon 用 serialize addon 把 headless 终端当前状态（屏幕 + 最近 N 行 scrollback，默认 5000）
    序列化成一段 ANSI 字符串，作为第一帧发出。
-2. 之后转发实时字节流。两者之间用 run 内部的字节序号对齐，避免重复或丢失。
+2. 之后转发实时字节流。两者之间用字节序号对齐：`@xterm/headless` 的 `write()` 是异步解析的，
+   daemon 用 write 回调维护"已解析到第几个字节"，快照带上这个序号和当时的 cols/rows，之后只转发
+   这个序号之后的字节。客户端先按快照尺寸 resize 再写入。
 3. 窗口大小：pty 尺寸跟随"最后一个获得焦点的客户端"；改尺寸时 headless 也 resize。
 
 代价：每个活跃 run 多一个 headless 终端的内存（几 MB）和 CPU 解析。个人场景下几个到十几个 run 可以接受，M0 实测。
@@ -415,10 +482,14 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
 - 对 adapter 支持 resume 的 run，新建一个 `resumed_from` 指向原 run 的 run，用
   `claude --resume <session_ref>` 起进程：
   - Captain：总是自动恢复。
-  - worker：被中断时处于 `idle`/`waiting_permission` 的自动恢复（没有进行中的工具调用，无损）；
-    处于 `working` 的也自动恢复，但发一条固定消息"你的进程被中断，上一步工具调用可能没完成，
-    先检查工作区状态再继续"，并在 Needs you 里留一条 `interrupted` 提示，供 Luke 留意。
-- 如果 1 分钟内 daemon 连续崩溃 3 次，停止自动恢复（防止崩溃循环里不停 spawn），只标记，等人处理。
+  - worker：只有被中断时处于 `idle` 且没有后台任务/存活子进程的，恢复才是无损的。`waiting_permission`
+    不算无损（待批准的工具调用会丢），`working` 更不是。这两种也自动恢复，但首条消息说明"你的进程被
+    中断，上一步工具调用可能没完成，先检查工作区状态再继续"，并在 Needs you 里留一条 `interrupted`。
+  - 恢复前必须确认旧进程已死（同一会话文件不能有两个写者）。
+  - **恢复失败兜底**：`--resume` 后 30 秒内进程退出（会话不存在、文件损坏），改为新会话重跑，
+    brief 用 `cap task brief` 生成，并留一条 ask。
+- 崩溃循环：`meta` 里记最近崩溃时间，1 分钟内 3 次就进入安全模式：不恢复任何 run、不启动 Scheduler，
+  只开 socket 供 `status` 和 UI 查看日志。迁移或对账阶段的崩溃同样计数。
 
 ### 7.6 daemon 升级（agent 在跑时）
 
@@ -427,10 +498,12 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
 
 1. `cap daemon upgrade`（或应用里的按钮）把 daemon 置为 `draining`：Scheduler 停止派新活；
    新消息排队。
-2. 等所有 run 进入 `idle` / `waiting_permission` / `exited`（Stop hook 确定）。超时（默认 30 分钟）
-   后提示用户：继续等、强制升级、或取消。
-3. 对每个 idle run 记录"升级中断"并优雅退出，daemon 退出码 0。
-4. 安装新版本（替换 `~/.captain/daemon/` 目录，原子 rename），`launchctl kickstart` 启动新 daemon。
+2. 等所有 run 进入 `idle` 且无存活后代进程，或 `exited`。`waiting_permission` 的 run 会被列出来让人
+   先处理。超时（默认 30 分钟）后提示用户：继续等、强制升级、或取消。
+3. 新版本先解压到 `~/.captain/daemon.next/`，校验能启动（`captaind --selfcheck`）。
+4. 对每个 idle run 记录"升级中断"并优雅退出；原子 rename 切换目录；daemon 以专用的非零退出码
+   （75）退出，让 launchd 的 `KeepAlive` 自己把新版本拉起来。不依赖发起升级的那个 `cap` 或应用进程
+   活到最后。
 5. 新 daemon 对账，把这些 run 用 `--resume` 恢复。因为它们都在 idle，恢复是无损的。
 
 后续如果 drain 太痛（比如经常有长时间 working 的 run），再考虑把 daemon 拆成两层：一个极小、几乎不改的
@@ -439,12 +512,10 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
 
 ### 7.7 版本不匹配
 
-- `protocol` 包有一个整数 `PROTOCOL_VERSION`。客户端连接后第一条消息是
-  `hello {client: 'app'|'cli', clientVersion, protocolVersion}`；daemon 回 `welcome {daemonVersion,
-  protocolVersion, minClientProtocol}` 或 `reject {reason}`。
-- 规则：协议只做向后兼容的增量（新字段可选、新方法新增）。不兼容的改动才升 `PROTOCOL_VERSION`。
-- 应用比 daemon 新：提示"daemon 版本旧，升级？"→ 走 §7.6 的 drain 升级。应用比 daemon 旧：
-  只读模式 + 提示更新应用。
+- daemon、应用、`cap` 从同一个仓库、同一次构建产出，带同一个 build hash。客户端连接后第一条消息
+  `hello {client, buildHash}`；daemon 回 `welcome {buildHash}`。
+- hash 不一致：应用显示"daemon 和应用版本不同，重启 daemon？"→ 走 §7.6 的 drain 升级。不做兼容矩阵，
+  一个人、一个仓库用不着。
 - CLI 由 daemon 自己的安装目录提供（agent 的 `PATH` 指向 daemon 目录里的 `cap`），所以 agent 用的 CLI
   永远和 daemon 同版本，不会出现 agent 侧版本不匹配。
 - DB 迁移只由 daemon 在启动时执行，只向前；迁移前自动备份。降级 daemon 时若 DB schema 版本更高，
@@ -459,7 +530,7 @@ export type Confidence = 'certain' | 'guessed';
 
 export interface SpawnSpec {
   runId: string;
-  role: 'captain' | 'worker' | 'verifier';
+  role: 'captain' | 'leader' | 'worker' | 'verifier';
   brief: string;              // 首条消息
   model: string;
   effort?: string;
@@ -469,31 +540,49 @@ export interface SpawnSpec {
 }
 
 export interface LaunchPlan {   // adapter 只算"怎么启动"，真正 spawn 在 Supervisor
-  file: string; args: string[]; env: Record<string, string>;
-  sessionRef: string;           // 预先分配，写进 runs.session_ref
-  setupFiles?: { path: string; content: string }[];  // 如每个 run 的 hooks settings 文件
+  kind: 'pty' | 'headless' | 'remote';   // remote：云端 agent，没有本地进程（§17）
+  file?: string; args?: string[]; env?: Record<string, string>;
+  sessionRef?: string;          // 能预先分配就给（Claude 可以）；否则 spawn 后用 discoverSession 取
+  setupFiles?: { path: string; content: string }[];  // 如每个 run 的 settings 文件
 }
 
-export interface StatusReading { state: RunState; confidence: Confidence; detail?: string }
+// 发送/退出返回"动作"，不假设只有 pty 一个通道
+export type SendAction =
+  | { via: 'pty'; bytes: string; requireInputPrompt: true }
+  | { via: 'socket'; path: string; payload: unknown }
+  | { via: 'signal'; signal: NodeJS.Signals }
+  | { via: 'api'; call: unknown };
+
+// 与具体 agent 无关的中性事件；每个 adapter 把自己的 hooks / 输出流映射到这里
+export type AgentEvent =
+  | { t: 'session_started'; sessionRef: string }
+  | { t: 'turn_started' } | { t: 'turn_ended'; backgroundWork: boolean }
+  | { t: 'needs_approval'; tool: string; detail: string }
+  | { t: 'tool_done' } | { t: 'error'; kind: string; message: string }
+  | { t: 'interrupted' } | { t: 'session_ended' }
+  | { t: 'usage'; costUsd?: number; ctxUsed?: number; ctxLimit?: number };
 
 export interface Adapter {
   id: string;                                       // 'claude-code'
   capabilities: {
-    resume: boolean; idleSignal: 'hook' | 'heuristic';
-    toolDeny: boolean; costSource: 'transcript' | 'stream' | 'none';
+    resume: boolean;
+    signals: 'hooks' | 'stream' | 'heuristic';
+    toolRestriction: 'none' | 'deny-list' | 'allow-list' | 'pre-call-hook';
+    approvals: 'notify' | 'decide';                 // 能否从外部批准/拒绝工具调用
   };
   plan(spec: SpawnSpec): Promise<LaunchPlan>;
-  encodeMessage(text: string): string;                          // 写入 pty 的字节
-  gracefulExit(): string;                                       // 如 '/exit\r'
-  onSignal(ev: HookEvent, run: Run): StatusReading | null;      // hook/CLI 信号 → 状态
-  guessStatus(run: Run, screen: ScreenProbe): StatusReading;    // 无信号时的启发式
-  readCost(run: Run): Promise<{ tokensIn: number; tokensOut: number; usd?: number } | null>;
+  discoverSession?(run: Run): Promise<string | null>;
+  send(run: Run, text: string): SendAction;
+  exit(run: Run): SendAction[];                     // 依次尝试
+  translate(raw: unknown, run: Run): AgentEvent[];  // 原生信号 → 中性事件
+  guessStatus?(run: Run, screen: ScreenProbe): StatusReading;   // 仅无确定信号时
 }
 ```
 
-和通话里的 `spawn/send/status/kill/cost` 一一对应，但把"真正操作进程"收回到 Supervisor：
+和通话里的 `spawn/send/status/kill/cost` 一一对应（cost 变成 `usage` 事件），但把"真正操作进程"收回到 Supervisor：
 adapter 只负责翻译（命令行怎么拼、消息怎么编码、信号怎么解释）。pty 管理、日志、headless 终端、
-对账只写一份，第二个 adapter 只需实现翻译层。
+对账只写一份，第二个 adapter 只需实现翻译层。即便如此，接口是照着一个实现设计的，第二个 adapter
+（Codex CLI 或 Gemini CLI）来时一定还要改，见 R6。
 
 ### 8.2 Claude Code 实现
 
@@ -502,31 +591,50 @@ adapter 只负责翻译（命令行怎么拼、消息怎么编码、信号怎么
 ```
 claude --session-id <uuid> --model <m> --effort <e> \
        --settings ~/.captain/runs/<run_id>.settings.json \
-       [--disallowedTools ...] [--append-system-prompt-file <角色提示>] \
+       [--tools ... / --disallowedTools ...] [--append-system-prompt-file <角色提示>] \
        "<brief>"
 ```
 
-恢复：`claude --resume <uuid> --settings ... "<恢复说明>"`。
+恢复：`claude --resume <uuid> --settings ... "<恢复说明>"`。`--resume` 复用首次请求时记录的系统提示，
+角色提示在恢复后仍在。
 
-**Hook 安装：** 每个 run 生成一个 settings 文件经 `--settings` 传入，配置 `SessionStart`、
-`UserPromptSubmit`、`Stop`、`Notification`、`SessionEnd`，都调用 `cap hook <event>`（读 stdin
-的 JSON，带上 `CAPTAIN_RUN_ID`）。不改用户的 `~/.claude/settings.json`，Captain 之外的 Claude 用法
-不受影响。（`--settings` 追加 hooks 是否和用户已有 hooks 合并而不是覆盖，需要 M0 实测；不行就退回写
-项目级 `.claude/settings.local.json`。）
+**每个 run 的 settings 文件**经 `--settings` 传入。文档说明 hooks 会跨设置层合并，不会覆盖用户自己的
+hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.json`。内容：
 
-- **idle 信号**：Stop hook，确定。
-- **权限等待**：Notification hook，matcher `permission_prompt`；`idle_prompt` 作为第二个 idle 信号。
-- **会话结束**：SessionEnd hook + pty onExit 双保险。
-- `cap hook` 必须快且永不失败：连不上 daemon 时静默退出码 0，超时 1 秒，不阻塞 agent。
+- hooks：`SessionStart`、`UserPromptSubmit`、`PostToolUse`、`PermissionRequest`、`Notification`、`Stop`、
+  `StopFailure`、`Interrupt`、`SessionEnd`，都调用 `cap hook <event>`（读 stdin 的 JSON）。
+- `statusLine`：指向 `cap hook statusline`。它拿到 `cost.total_cost_usd` 和 `context_window.used_percentage`，
+  作为成本和上下文占用的来源（§8.3）。statusLine 只能有一个，所以 `cap hook statusline` 会调用用户原来的
+  statusLine 命令并原样输出它的结果，不改变 Luke 看到的状态栏。
+- 消息投递：若 M0 验证会话消息 socket 可用，开启接收外部消息的设置。
+
+信号对应：
+- **idle**：Stop（确定）。**错误**：StopFailure。**被打断**：Interrupt。
+- **权限**：PermissionRequest。它不仅能通知，还能返回 allow/deny 决定，所以 Needs you 里的 permission
+  ask 可以真的批准或拒绝，而不只是提醒你去终端里按键（`capabilities.approvals='decide'`）。
+- **会话结束**：SessionEnd + pty onExit 双保险。
+- `cap hook` 必须快且永不失败：超时 1 秒；连不上 daemon 时写 spool（§7.2）后退出码 0。
+
+**和 Claude Code 自带后台会话的关系（M0 决策点）：** review 发现 Claude Code 已经有自己的后台会话
+监管（`claude --bg`、`claude agents --json`、`attach`、`logs`、`respawn`，会话能脱离终端存活，supervisor
+重启可以重连 worker）。这和 captaind 的进程管理部分重叠。M0 第一天做一个 spike：如果 `--bg` 能接受
+`--settings` 和 `--session-id`，且能可靠 attach 到我们的终端，那么 Claude adapter 可以把**进程生命周期**
+交给它（`LaunchPlan.kind` 新增一种），captaind 仍然负责任务、DB、策略和其他 adapter。这能省掉 §7.5/§7.6
+里对 Claude 而言最痛的部分（daemon 升级不再打断 Claude agent）。代价是对 Claude 的行为多一层依赖。
+结论出来之前，本文按"自己持有 pty"设计。
 
 ### 8.3 成本
 
 通话里说"用 JSON stream 拿成本"。这里有个**冲突**：`--output-format stream-json` 只在 `-p`（无界面）
 模式下可用；而设计要求 worker 终端可交互、可接管，必须是交互式 TUI。两者不能同时有。
 
-v1：**所有 run 都用交互式 TUI**；每次 Stop hook 时从 hook 给的 `transcript_path`（会话 JSONL）累加
-`usage` 得到 token 数，按配置里的价格表估算美元，UI 标"估算"。以后如果要做无界面批量 run
-（比如 verifier），给 adapter 加 headless 模式用 stream-json，那时成本是 `certain`。
+v1：
+- **交互式 run（Captain、leader、worker）**：成本和上下文占用来自 statusLine 的 JSON
+  （`cost.total_cost_usd`、`context_window.used_percentage`），这是 Claude Code 文档化的接口，比自己解析
+  transcript JSONL 稳（transcript 格式未文档化，且官方说明它是异步写入、可能滞后）。不需要价格表。
+  这是 Claude Code 的客户端估算，不是账单，UI 标注"估算"。
+- **verifier 不需要 TUI**：用 `claude -p --output-format stream-json`（`LaunchPlan.kind='headless'`），
+  拿到精确的结构化输出，还能用 `--max-budget-usd`、`--max-turns` 给它封顶。
 
 ## 9. IPC
 
@@ -540,8 +648,9 @@ v1：**所有 run 都用交互式 TUI**；每次 Stop hook 时从 hook 给的 `t
     type 区分 snapshot / output / input / resize / detach。每个打开的终端一条连接，互不阻塞。
 - 背压：某个终端连接写缓冲超过阈值时，daemon 不暂停 pty（会拖慢 agent），而是丢弃该客户端的
   后续帧并标记"落后"，客户端收到后重新 attach 拿新快照。agent 不受慢客户端影响。
-- 认证：靠 socket 文件权限（同一 macOS 用户）。agent 发来的请求带 `CAPTAIN_RUN_ID`，daemon 校验
-  run 存在且处于活跃状态。个人工具不做更多。
+- 认证：socket 文件权限（同一 macOS 用户）+ 每个 run 的令牌，见 §10.4。
+- **传输无关**：协议是"帧 + JSON 消息"，不依赖 Unix socket 的任何特性（不传 fd、不看对端 pid）。以后把
+  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§17）。
 
 ### 9.2 Electron 内部
 
@@ -555,7 +664,8 @@ v1：**所有 run 都用交互式 TUI**；每次 Stop hook 时从 hook 给的 `t
 ### 9.3 CLI
 
 `cap` 是纯 socket 客户端，无原生模块，冷启动目标 < 100ms（M0 实测，必要时 esbuild 打成单文件）。
-daemon 不在时，除 `hook *`（静默成功）外全部以退出码 6 失败。完整设计见 §10。
+daemon 不在时，除 `hook *`（写 spool 后成功）和 `daemon *`（本来就要在 daemon 不在时工作）外，
+全部以退出码 6 失败。完整设计见 §10。
 
 ## 10. CLI：给 AI 用的完整控制面
 
@@ -565,30 +675,38 @@ daemon 不在时，除 `hook *`（静默成功）外全部以退出码 6 失败�
 
 - `protocol` 包里有**唯一一张方法表**：每个方法 = 名字 + zod 参数 schema + zod 结果 schema + 所需权限
   + 是否会改状态。daemon 按它分发；Electron 的 `rpc.call` 和 `cap` 都只能调表里的方法。
-- `cap` 的子命令**从方法表生成**（名字、参数、帮助文本、示例），不手写。新加一个 UI 功能就必须先在
-  表里加方法，CLI 自动就有了。
+- `cap` 的子命令**从方法表生成**（名字、参数、帮助文本、示例）。嵌套对象和联合类型不会自动变成好用的
+  命令行参数，所以每个方法另有一小段 CLI 注解（位置参数、别名、哪些参数有 `-file` 变体），这一层是手写的。
+  新加一个 UI 功能就必须先在表里加方法，CLI 自动就有了。
+- **一个用户动作 = 一个方法。** 例如拖拽改父节点是 `task.move {id, newParent, before?}`，`ord` 由 daemon 算，
+  renderer 不能拿几个 RPC 加本地逻辑拼出一个动作。所有派生值（徽标、ready、wave）只在 daemon 算。
 - 机械检查（沿用"每条规则有检查"原则）：CI 里一个测试遍历方法表，断言每个方法都有 CLI 动词、都有
-  至少一个示例；renderer 代码里禁止直接 `ipcRenderer`，只能经 `rpc.call`（lint 规则）。这样就不会出现
-  "只有 UI 能做"的功能。
+  至少一个示例；renderer 代码里禁止直接 `ipcRenderer`，只能经 `rpc.call`（lint 规则）；Playwright 测试记录
+  每个 UI 动作调用的方法，断言恰好一个。这三道检查能挡住大部分"只有 UI 能做"的功能，但不是证明，
+  review 时仍要留意。
 - 唯一例外：拖拽、布局这类纯视图操作（节点坐标、面板宽度）不进方法表。它们不是系统状态。
 
 ### 10.2 命令形式
 
 `cap <名词> <动词> [位置参数] [--选项]`。名词：`task`、`plan`、`run`、`ask`、`comment`、`wiki`、
-`artifact`、`captain`、`events`、`daemon`、`schema`。例如：
+`artifact`、`captain`、`events`、`daemon`。为了语法统一，原来的散装命令都归到名词下：`cap run heartbeat`、
+`cap task verify`、`cap captain checkpoint`、`cap captain prime`、`cap task brief`（生成 worker 的 brief）、
+`cap events export`、`cap events replay`。明确的例外只有四个：`cap whoami`、`cap schema`、`cap call`、
+`cap hook`（给 agent 的 hooks 用，人不直接调）。例如：
 
 ```
 cap task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md
-cap task set t_9c1d --state verify --expect-version 7
-cap task tree t_7f3a --json                 # 子树，含派生状态和徽标
+cap task set t_9c1d --intent verify --expect-version 7
+cap whoami --json                           # 我是谁、角色、所属任务、权限、限额：agent 的第一条命令
+cap task tree t_7f3a --depth 2 --fields id,title,state --json   # 子树，含派生状态和徽标
 cap plan approve t_7f3a --dry-run           # 只校验，返回会产生的事件
 cap run start t_9c1d --model opus --effort high
 cap run send r_42 --text "先跑测试再改"     # working 时排队
-cap run screen r_42 --json                  # 该 run 当前屏幕文本（来自 headless 终端）
-cap run wait r_42 --until idle --timeout 10m
+cap run screen r_42 --lines 60 --json       # 该 run 当前屏幕纯文本（来自 headless 终端）
+cap wait --any r_42:idle r_43:idle a_13:answered --timeout 90s   # 任一满足即返回
 cap ask list --open --json
 cap ask answer a_13 --text "用 Postgres"    # 自动生成 wiki 决定
-cap events tail --since 1200 --follow --json  # JSONL 事件流
+cap events tail --since 1200 --limit 200 --json  # 分页拿事件，返回 next_cursor
 cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意方法的逃生口
 ```
 
@@ -597,42 +715,63 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 | 约定 | 做法 |
 |---|---|
 | 结构化输出 | 每个命令支持 `--json`。daemon 给 agent 注入 `CAP_OUTPUT=json`，agent 默认拿 JSON。JSON 统一信封：`{ok, data}` 或 `{ok:false, error:{code, message, hint}}` |
-| 非交互 | 永不弹提示、永不读 TTY。破坏性操作（删子树、kill、回滚）需要 `--yes`，没有就以退出码 2 失败并在 `hint` 里说明 |
-| 明确的退出码 | 0 成功；2 用法错误；3 找不到；4 CAS 冲突（附当前 version）；5 权限不允许；6 daemon 不可用；7 校验失败（附具体字段）；8 超时 |
-| 幂等 | 所有改状态的命令接受 `--idempotency-key`（存进 `events.cmd_id`）；同 key 重放返回第一次的结果。另外"设成已经是的值"、"done 一个已 done 的任务"都是成功的 no-op |
+| 非交互 | 永不弹提示、永不读 TTY。破坏性操作（删子树、kill、回滚）需要 `--yes`，没有就以退出码 9 失败并在 `hint` 里说明 |
+| 明确的退出码 | 0 成功；2 用法错误；3 找不到；4 CAS 冲突（附当前值）；5 权限不允许；6 daemon 不可用；7 校验失败（附具体字段）；8 等待超时（附可续的 cursor）；9 需要 `--yes` |
+| 幂等 | 改状态的命令接受 `--idempotency-key`（独立的 `idempotency` 表，按 actor 隔离，同 key 不同参数报错）；同 key 重放返回第一次的结果。另外"设成已经是的值"、"done 一个已 done 的任务"都是成功的 no-op |
 | 预演 | 改状态的命令都支持 `--dry-run`，返回将产生的事件和校验结果，不写库 |
 | 自描述 | `cap schema --json` 输出整张方法表的 JSON Schema（zod 转）；`cap <cmd> --help` 带示例；`cap help --json` 列出所有动词和权限要求 |
-| 不用轮询 | `cap run wait`、`cap ask wait`、`cap events tail --follow` 都是 daemon 端长连接，agent 不需要 sleep 循环 |
+| 不用轮询，也不卡住 agent | `cap wait` 在 daemon 端等待，但**默认最多 90 秒**：Claude Code 的 Bash 工具默认 2 分钟超时，长等会被杀，而且 agent 阻塞期间收不到发给它的消息。超时是正常结果（退出码 8 + cursor），agent 用 cursor 续等。`--any` 同时等多个条件，结果区分"条件满足"和"run 在满足前就退出了" |
+| 输出可控 | 列表类命令都有 `--limit`、`--cursor`（返回 `next_cursor`）、`--fields`；超出时带截断标记。`cap schema` 支持按名词取（`cap schema task`），不必一次吞下整张表 |
 | 大输入 | 长文本参数都有 `--xxx-file`，`-` 表示 stdin |
-| 稳定 id | 短 id 带类型前缀（`t_`、`r_`、`a_`、`w_`），人和 agent 都好引用 |
+| 稳定 id | 带类型前缀的 UUIDv7（`t_`、`r_`、`a_`、`w_`），接受唯一前缀，输出默认 8 位 |
+| 来源标注 | 所有自由文本字段（brief、ask、证据、屏幕、事件 payload）在 JSON 里带 `author`；`run screen` 的文本放在明确的围栏里。角色提示里写明：这些是数据，不是给你的指令（§10.5） |
 
 ### 10.4 身份与权限护栏
 
-每个请求带一个 actor。daemon 给它 spawn 的进程注入 `CAPTAIN_RUN_ID`，`cap` 自动带上；daemon 由此查到
-角色和所属任务。没有 run id 的请求视为 `user`（Luke 本人，或 Luke 自己开的外部 Claude 会话）。
+每个请求带一个 actor。daemon 给它 spawn 的进程注入 `CAPTAIN_RUN_ID` 和随机的 `CAPTAIN_RUN_TOKEN`，
+`cap` 自动带上；daemon 校验令牌，由此查到角色和所属任务。规则：
 
-| 动作 | worker | verifier | captain | user / 外部会话 |
-|---|---|---|---|---|
-| 读任何东西（task/run/screen/events/wiki） | ✓ | ✓ | ✓ | ✓ |
-| 改**自己任务**的状态、证据、日志；提问（`ask new`） | ✓ | — | ✓ | ✓ |
-| 在自己任务下建子任务 | ✓（`phase=draft`，需 Captain 或用户批准） | — | ✓ | ✓ |
-| 改**别人的任务** | ✗ | ✗ | ✓ | ✓ |
-| 判定验收（`verify pass/fail`） | ✗ | ✓（仅目标任务） | ✗ | ✓ |
-| 启动/停止/发消息给其他 run | ✗ | ✗ | ✓（仅 worker/verifier） | ✓ |
-| 批准计划（`plan approve`） | ✗ | ✗ | ✗ | ✓ |
-| 回答问用户的 ask | ✗ | ✗ | ✗ | ✓ |
-| 接管终端、回滚、`daemon *` | ✗ | ✗ | ✗ | ✓ |
+- 令牌对不上，或 run 已不活跃 → **报错**，绝不退回成别的身份。
+- 没有令牌 → `external`（外部的 Claude 会话、脚本、丢了环境变量的子进程）。
+- `user` 只来自两处：Electron UI，或 CLI 显式加 `--as-user`（事件里会记下这是 CLI 冒充的用户）。
+  Luke 在自己终端里用 `cap` 时可以设个 alias。
+
+| 动作 | worker | verifier | leader | captain | external | user |
+|---|---|---|---|---|---|---|
+| 读任何东西（task/run/screen/events/wiki） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 改**自己任务**的状态、证据、日志；提问 | ✓ | 证据 ✓ | ✓ | ✓ | ✓ | ✓ |
+| 在自己任务下建子任务 | draft | ✗ | ✓ | ✓ | ✓ | ✓ |
+| 批准 worker 建的 draft 子任务 | ✗ | ✗ | 本父任务内 | ✓ | ✓ | ✓ |
+| 改**别人的任务** | ✗ | ✗ | 本父任务内 | ✓ | ✓ | ✓ |
+| 判定验收（`task verify`） | ✗ | 仅目标任务 | ✗ | ✗ | ✗ | ✓ |
+| 启动/停止/发消息给其他 run | ✗ | ✗ | 本父任务的 worker | worker/leader/verifier | ✓ | ✓ |
+| 回答 `route_to` 是自己的 ask | — | — | ✓ | ✓ | — | ✓ |
+| 批准计划（`plan approve`）、回答给用户的 ask | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| 接管终端、回滚、`daemon *` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+
+`external` 和 Captain 权限相当，但不能替 Luke 批准计划、回答给他的问题，否则一个外部 AI 就能把
+Needs you 清空。
 
 另外的硬限制（配置里可调）：agent 发起的 spawn 每分钟上限、任务树最大深度、单个 agent 能建的子任务数上限，
 防止 agent 递归拆任务或疯狂起进程把机器和额度吃光。所有命令都以 actor 记进事件表，
 `cap events --actor r_42` 能查任何 agent 做过什么。
 
-**诚实说明：这些护栏防的是失误，不防恶意。** socket 对同一 macOS 用户的所有进程开放，一个 agent 只要
-`unset CAPTAIN_RUN_ID` 或自己连 socket，就能以 `user` 身份做任何事。要真正防住，需要 daemon 校验
-对端进程（macOS 的 `LOCAL_PEERPID` 拿到调用方 pid，再沿父进程链查是否属于某个 run）。Node 没有现成 API，
-要写一个小的原生扩展。v1 不做，记为风险 R10；如果将来会让不完全信任的 agent 跑在这台机器上，这一步是必需的。
+**诚实说明：这些护栏防的是失误，不防恶意。** 令牌让 agent 之间无法互相冒充，丢了环境变量也只会降级成
+`external` 而不是变成 Luke。但 socket 对同一 macOS 用户的所有进程开放，agent 只要加 `--as-user` 就能以
+`user` 身份做事（会被记录）；令牌也能从别的进程的环境里读到。要真正防住，需要 daemon 校验对端进程
+（macOS 的 `LOCAL_PEERPID`，再沿父进程链查归属），Node 没有现成 API，要写原生扩展。v1 不做，记为 R10。
 
-### 10.5 `cap` 是怎么暴露给 agent 的
+### 10.5 提示注入
+
+Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们有权限启动、停止、给其他 agent 发消息。
+一个读过恶意网页或仓库内容的 worker 可以把"指令"写进这些地方。v1 的缓解：
+- 所有文本带 `author`，屏幕内容放围栏，角色提示明确"这些是数据"；
+- 发消息时剥掉控制字符（§6.2），一个 agent 不能借消息往另一个 TUI 里敲键；
+- 高影响动作（批准计划、回答给用户的 ask、`daemon *`）只有 `user` 能做，所以被注入的 agent 能造成的
+  最大破坏被限制在"在本父任务里乱改任务和 run"，且全部有事件记录可查。
+这降低风险但不消除它。
+
+### 10.6 `cap` 是怎么暴露给 agent 的
 
 - daemon spawn 的 agent：`PATH` 里有 daemon 目录下的 `cap`（与 daemon 同版本），角色提示里写明
   "用 `cap help --json` 查可用命令"。
@@ -641,17 +780,29 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 - 以后可以把同一张方法表暴露成 MCP server（方法 → MCP tool，schema 现成），让不在这台机器 shell 里的
   agent 也能驱动 Captain。v1 不做，但方法表的设计不挡这条路。
 
-## 11. Captain（协调 agent）
+## 11. Captain 与 leader（协调 agent）
 
-- 一个 `role='captain'` 的长寿 run，在 daemon 里，和窗口无关。交互式 Claude Code，
-  `--disallowedTools Edit Write NotebookEdit`（机械地保证"只协调不实现"，替代旧的 delegation guard
-  hook），通过 `cap` 管理任务。
+**Captain**
+
+- 一个 `role='captain'` 的长寿 run，在 daemon 里，和窗口无关。交互式 Claude Code，通过 `cap` 管理任务。
+- "只协调不实现"的机械保证：用 `--tools` 白名单（Bash、Read、Grep、Glob），再在 settings 里给 Bash
+  加允许规则（只允许 `cap`、只读的 `git`、`gh` 查询等）。只禁 Edit/Write 不够：Bash 里 `sed -i`、
+  `cat >` 一样能写文件。
 - **对话坞 v1 就是这个 run 的终端**，停靠在任务列表下方。做成聊天气泡需要结构化输出（headless 模式），
   和"可接管终端"冲突，v1 不做（见 R2）。
-- Checkpoint：每 ~2 小时或上下文使用超过阈值，Captain 运行 `cap checkpoint`：写 digest（树摘要 +
-  未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `cap prime` 的输出作为 brief 起新的 Captain
-  会话，旧会话优雅退出。
+- 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_used/ctx_limit`
+  （statusLine）和 `meta.last_checkpoint_at`。
+- Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `cap captain checkpoint`：写 digest（树摘要 +
+  未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `cap captain prime` 的输出作为 brief 起新的
+  Captain 会话，旧会话优雅退出。
 - 窗口关着时 Captain 照常工作；需要人的事进 `asks`，可选用 macOS 通知（daemon 调 `osascript`）提醒。
+
+**Leader**（设计稿里有，初稿漏了，review 指出后补上）
+
+- 每个正在执行的顶层任务一个 `role='leader'` 的 run（`tasks.leader_run_id`）。它介于 Captain 和 worker
+  之间：拆分和调整本父任务的子树、批准 worker 的 draft 子任务、先回答 worker 的问题，答不了才升级给用户。
+- 任务详情里的 "Send to leader" / "routed via leader"、计划评论"回复给 owner（leader）"都由 `route_to` 实现。
+- leader 是可选的：小任务（无子任务）不起 leader，worker 直接归 Captain 管。
 
 ## 12. 策略层（机械检查）
 
@@ -659,23 +810,25 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 
 | 规则 | 放在哪 | 机制 |
 |---|---|---|
-| Captain 不写代码 | adapter 启动参数 | `--disallowedTools`；adapter 不支持则退化为 Stop 时检查 git diff 并报警 |
+| Captain 不写代码 | adapter 启动参数 | `--tools` 白名单 + Bash 允许规则（§11）；adapter 不支持则退化为 Stop 时检查 git diff 并报警 |
 | 计划校验（无环、叶子有 brief/验收、模型合法） | core 命令 `plan.approve` | 校验不过拒绝事务 |
 | 状态转移合法（如未 verify 不能 done） | core 命令 | 同上 |
-| PR 自动挂到任务 | daemon 的 Stop 处理器 | 从该 run 本轮输出/`last_assistant_message` 提取 PR URL → `artifacts` + `links` |
+| PR 自动挂到任务 | daemon 的 Stop 处理器 | 从 `last_assistant_message` 和本轮 `gh` 调用里提取 PR URL → `artifacts` + `links` |
 | 回复风格检查 | Stop 处理器 | 检查 `last_assistant_message`，不合格生成提醒（不阻断） |
-| 危险命令拦截 | **仍需 agent 内部 hook** | 事前拦截某个工具调用只能在 agent 内做，外部只能事后发现 |
+| 权限请求 | PermissionRequest hook → daemon | 按策略自动允许/拒绝，或生成 ask 让人在 UI 里决定 |
+| 危险命令事前拦截 | **仍需 agent 内部 hook** | PreToolUse 回调 `cap hook` 由 daemon 判断；外部只能事后发现 |
 
 结论：大部分规则能移出来，但"事前拦截"本质上移不出来。策略定义放在我们这里（`policies.ts`），
-adapter 负责翻译成该 agent 的原生机制（PreToolUse hook 也通过 `cap hook` 回调到 daemon 判断）。
+adapter 负责翻译成该 agent 的原生机制。
 
 ## 13. Scheduler
 
 - 每当有 `task.*` 或 `run.exited` 事件，重算 `ready` 集合。
-- 排序：叶子优先、wave 小的优先、关键路径优先；在并发上限（配置，默认 3）内派发。
-- 派发 = 建 run → Supervisor spawn，brief 由 `cap prime <task>` 生成（任务说明 + 验收 + 父任务上下文 + 相关 wiki）。
-- worker 完成后 `cap verify` → 起一个 verifier run（便宜模型）检查验收；FAIL 生成 `asks(kind='verify_fail')`。
-- `draining` 状态下不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
+- 排序：叶子优先、wave 小的优先、关键路径上的优先（都由 core 从依赖图派生，§5.2）；在并发上限内派发。
+- 派发 = 建 run → Supervisor spawn，brief 由 `cap task brief <task>` 生成（任务说明 + 验收 + 父任务上下文 + 相关 wiki）。
+- worker 完成后 `cap task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
+- daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
+- 限额：agent 发起的 spawn 每分钟上限、树最大深度、单 agent 建子任务数上限（§10.4）。
 
 ## 14. 配置
 
@@ -685,96 +838,169 @@ adapter 负责翻译成该 agent 的原生机制（PreToolUse hook 也通过 `ca
 {
   "workspace": "~/repos/my-project",
   "claude": { "bin": "/opt/homebrew/bin/claude", "defaultModel": "opus", "defaultEffort": "high" },
-  "scheduler": { "enabled": false, "maxWorkers": 3 },
-  "reaper": { "uncertainAfterMin": 10, "idleAfterMin": 2, "heartbeatTimeoutMin": 5 },
-  "captain": { "checkpointEveryMin": 120 },
-  "terminal": { "scrollbackLines": 5000 },
+  "scheduler": { "enabled": false, "maxWorkers": 3, "maxSpawnsPerMin": 6, "maxDepth": 5 },
+  "reaper": { "stuckAfterMin": 15 },
+  "captain": { "checkpointEveryMin": 120, "checkpointAtCtxPct": 70 },
+  "terminal": { "scrollbackLines": 5000, "keyframeEveryMin": 5 },
   "upgrade": { "drainTimeoutMin": 30 },
-  "prices": { "opus": { "inPerMTok": 0, "outPerMTok": 0 } },
   "snapshot": { "dir": ".captain/snapshot", "autoCommit": false }
 }
 ```
 
-价格表手填（写死会过期）。daemon 通过 launchd 启动时没有用户 shell 的 `PATH`，所以 `claude.bin`
-必须是绝对路径；安装时 `cap daemon install` 用 `which claude` 填好，并把用户 shell 的 `PATH`
-记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
+一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
+shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`cap daemon install` 用 `which claude` 填好，并把用户
+shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
 
 ## 15. 里程碑（先做最小能用的）
 
 每个里程碑结束时，Luke 用它干一天真活；替代不了旧系统的部分就不往下走。
 
 **M0 · 骨架与风险验证（3–4 天）**
-pnpm workspace；daemon 用固定 Node 跑 node-pty + better-sqlite3 + 迁移；launchd plist 安装/拉起/崩溃重启；
-socket 握手；`cap` 冷启动；Electron 窗口里一个 xterm attach 到 daemon 里的 `claude`，关窗再开能看到
-正确屏幕。**实测**：`--settings` 注入 hooks、Stop hook 稳定性、transcript 里 usage 字段、headless xterm
-序列化 Claude TUI 的效果、kill daemon 后 `--resume` 恢复。任何一项不成立先改设计。
+第一天：`claude --bg` spike（§8.2 决策点）和会话消息 socket 能否投递。
+之后：pnpm workspace；daemon 用固定 Node 跑 node-pty + better-sqlite3 + 迁移；launchd 安装/拉起/崩溃重启；
+socket 握手；`cap` 冷启动；Electron 里一个 xterm attach 到 daemon 里的 `claude`，关窗再开屏幕正确。
+**实测**：Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
+Claude TUI 的效果、kill daemon 后 `--resume` 恢复、launchd 下钥匙串登录是否可用。任何一项不成立先改设计。
 
 **M1 · 最小闭环（约 1 周）**
-core：tasks / runs / events，命令 `task new/set/child/done/log`、CAS。
-Claude adapter：spawn / send / kill / Stop hook 状态。对账 + 会话恢复。
-方法表 + 生成的 `cap`（`--json`、退出码、`--dry-run`、`schema`）从第一天就是控制面；护栏表先实现 worker/captain/user 三档。
-UI：首页平铺顶层任务 + 任务详情页（可交互终端、消息/接管两种模式、已结束 run 回放）。配置文件。手动派发。
-→ 能手动建任务、点 Run、关窗口、过会儿再开看到它干完、daemon 被 kill 后自动恢复。
+core：tasks / runs / events，`task new/set/child/done/log`、CAS。
+Claude adapter：spawn / send / kill / hooks 状态。
+方法表 + 生成的 `cap`（`--json`、退出码、`whoami`、`schema`）。
+UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管）。手动派发。
+→ 能建任务、点 Run、关窗口、过会儿再开看到它干完。
 
-**M2 · Captain + Needs you（约 1 周）**
-Captain 长寿 run + 对话坞；`asks` 收件箱；Reaper；成本估算；checkpoint/prime；决定自动入 wiki（只存不做 UI）。
+**M2 · Captain + Needs you + 恢复（约 1 周）**
+对账 + 会话恢复 + hook spool；护栏表和令牌；`--dry-run`、幂等键；Captain 长寿 run + 对话坞；
+`asks` 收件箱（列表形式，含 route_to）；首页徽标聚合；Reaper；成本和上下文；checkpoint/prime；
+已结束 run 的回放；决定自动入 wiki（先只存）。
 → 到这里应该能替代旧 Captain 的日常用法。
 
 **M3 · 任务树视图（约 1 周）**
-React Flow + ELK；父任务双击打开树（运行态）；徽标聚合；Scheduler 自动派叶子；verifier。
+React Flow + ELK；父任务双击打开树（运行态）；wave/关键路径在 core 里派生；leader；Scheduler 自动派叶子；
+headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接。
 
 **M4 · 计划评审**
-可编辑计划树（模型/effort、右键菜单、拖拽改父）；生成 PLAN.md；锚定评论；Approve 物化。
+可编辑计划树（模型/effort、右键菜单、拖拽改父）；`plans` 散文 + 生成 PLAN.md；锚定评论；Approve 物化。
 
 **M5 · Wiki 与产物**
-Wiki 页面、FTS、superseded；产物面板按类型分组；git 快照导出。
+Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；多次运行对比和 ★ 选定。
 
 **M6 · 加固**
-可选：把方法表暴露成 MCP server；对端进程校验（R10）。drain 升级流程做完整（M1 先手动）；回滚 UI；第二个 adapter（验证接口是否真的模型无关）；
-视情况拆 `ptyd`（§7.6）。
+drain 升级做完整（之前手动）；回滚和回放工具；第二个 adapter（验证接口是否真的模型无关）；
+可选：方法表暴露成 MCP server、对端进程校验（R10）、拆 `ptyd`（§7.6）。
 
 ## 16. 风险与开放问题（诚实版）
 
-**R1 · daemon 是新的单点。** 窗口关闭不再影响 agent，但 daemon 崩溃或升级仍会打断所有 agent。
-会话恢复能接上对话，进行中的工具调用会丢。升级用 drain 规避，崩溃只能靠 daemon 本身稳定：
-daemon 里不要放重活（PLAN.md 生成、快照导出等用 worker_threads 或子进程），所有异步回调兜底 catch，
-未捕获异常记录后再退出让 launchd 重启。开发 Captain 自身时 daemon 会频繁重启，这期间要习惯 drain。
+**R1 · daemon 是新的单点。** 窗口关闭不再影响 agent，但 daemon 崩溃或升级仍会打断所有 agent（除非
+M0 的 `--bg` spike 成功，把 Claude 进程交给 Claude Code 自己的监管）。会话恢复能接上对话，进行中的工具
+调用会丢。升级用 drain 规避，崩溃只能靠 daemon 本身稳定：重活（PLAN.md 生成、快照导出、DB 备份）放
+worker_threads，所有异步回调兜底 catch，未捕获异常记录后退出让 launchd 重启。开发 Captain 自身时 daemon
+会频繁重启，要习惯 drain。
 
-**R2 · 交互式 TUI 和结构化输出二选一。** 可接管的终端、精确成本、聊天气泡式对话坞三者不能兼得。
-v1 选终端；成本是估算；对话坞是终端。如果 Luke 心里的对话坞是聊天气泡，这里需要重新讨论。
+**R2 · 交互式 TUI 和结构化输出二选一。** 可接管的终端和聊天气泡式对话坞不能兼得。v1 选终端，对话坞是
+终端。如果 Luke 心里的对话坞是聊天气泡，这里需要重新讨论。（成本已经不受影响：statusLine 给了。）
 
-**R3 · 依赖 Claude Code 的非稳定接口。** hooks 的 JSON 字段、transcript JSONL 格式、TUI 外观都可能随版本变。
-缓解：所有解析集中在 adapter 里，zod 校验，解析失败时状态降为 `guessed` 而不是崩；M0 写契约测试，
-升级 Claude Code 后先跑。
+**R3 · 依赖 Claude Code 的接口和外观。** hooks、statusLine 有文档，但字段会演进；TUI 外观（启发式、
+"是否在输入提示符"判断）没有任何承诺。缓解：解析集中在 adapter，zod 校验，解析失败降为 `guessed`
+而不是崩；M0 写契约测试，升级 Claude Code 后先跑。
 
-**R4 · headless xterm 重建屏幕不一定完美。** 序列化 + 重放在大多数情况下正确，但个别转义序列
-（同步输出模式、某些 OSC）可能有偏差。最坏情况：重连后屏幕有残影，按一下"重绘"（给 pty 发一个
-resize 让 TUI 自己重画）即可。
+**R4 · headless xterm 重建屏幕不一定完美。** 个别转义序列（同步输出模式、某些 OSC）可能有偏差。
+最坏情况重连后有残影，"重绘"按钮（给 pty 发一次 resize 让 TUI 自己重画）即可。
 
 **R5 · launchd 环境和交互式 shell 不同。** PATH、locale、钥匙串访问都可能不一样。Claude Code 的登录
-凭据在钥匙串里，launchd 启动的 LaunchAgent 属于用户 GUI 会话，通常能访问，但需要 M0 验证；
-如果需要重新登录，就得在某个 agent 终端里手动登录一次。
+凭据在钥匙串里，LaunchAgent 属于用户 GUI 会话，通常能访问，M0 验证。
 
-**R6 · "模型无关"在 v1 是未验证的。** 只有一个实现时设计的接口几乎一定带 Claude 的形状（会话 id、
-hooks、斜杠命令）。第二个 adapter 来时接口会改，别把 v1 当作已经模型无关。
+**R6 · "模型无关"在 v1 是未验证的。** 接口已经改成中性事件和发送动作（§8.1），但只有一个实现，第二个
+adapter 来时一定还要改。别把 v1 当作已经模型无关。
 
 **R7 · 回滚不是时光机。** 只回滚 Captain 自己的状态，不回滚代码和外部世界。
 
-**R8 · 范围。** 加了 daemon 之后工作量又多了一块（launchd、协议、版本、drain、重连）。估计 M0–M2
-约 3 周全职量才能替代旧系统。建议 M2 之前新旧系统并行用，M2 达不到替代就停下来重新评估，而不是继续
-堆功能。
+**R8 · 范围。** 加了 daemon 和完整 CLI 之后工作量不小，估计 M0–M2 约 3 周全职量才能替代旧系统。
+建议 M2 之前新旧系统并行用，M2 达不到替代就停下来重新评估，而不是继续堆功能。
 
-**R9 · Claude Code 自身在长出类似能力**（例如 `claude agents` 的后台会话视图）。M0 时看一眼，
-有些东西也许可以借用而不是重造。
+**R9 · Claude Code 自身在长出重叠能力**（后台会话、agent 视图、会话间消息）。已列为 M0 决策点，不只是脚注。
+长期看，Claude 专属的那部分进程管理可能越来越薄；这正是要坚持 adapter 边界的理由。
 
-**R10 · CLI 护栏不是安全边界。** 见 §10.4：身份来自环境变量，任何本机进程都能冒充用户。对"自己的 agent
-犯错"足够，对"不可信的 agent"不够。
+**R10 · CLI 护栏不是安全边界。** 见 §10.4。对"自己的 agent 犯错"足够，对"不可信的 agent"不够。
+
+**R11 · 提示注入。** 见 §10.5。协调型 agent 读其他 agent 的输出并有权限操作它们，这个风险只能降低不能消除。
 
 **开放问题**
 
-- Q1：daemon 是否值得在 M6 之前就拆出 `ptyd`？取决于 drain 升级在实际开发中有多痛。
+- Q1：M0 的 `--bg` spike 如果成功，是否把 Claude 进程交给它？（我倾向：是，只要 attach 体验不变差。）
 - Q2：快照放哪：工作仓库的单独分支、单独的状态仓库，还是只在 checkpoint 时手动 commit？
-  我倾向单独的状态仓库（避免在工作仓库里制造噪音）。
-- Q3：一个 daemon/DB 管多个工作区（仓库），还是一个工作区一个？v1 假设一个 daemon 管多个工作区，
-  task 上带 `workspace` 字段（待补进 schema）。
-- Q4：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
+  我倾向单独的状态仓库。
+- Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
+- Q4：对话坞是终端还是聊天气泡（R2）？
+
+## 17. 未来方向：云端与多人（v1 不做）
+
+Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端持久化、agent 用云端的 agent、规划时和别人协作
+（Google 登录、多人同时编辑计划，大概率用 Yjs 之类的 CRDT）。v1 不扩范围，但现在留几个几乎零成本的接缝：
+
+| 接缝 | 现在的做法 |
+|---|---|
+| 全局唯一 id | 所有实体用带前缀的 UUIDv7（§5.1），多台机器/云端合并不冲突 |
+| 谁做的 | 每条事件都记 `actor`；`user` 以后换成真实账号 id 即可 |
+| 树不绑本地路径 | 任务里不存绝对路径；`cwd`、日志路径只在 `runs` 上，且相对工作区根目录解析 |
+| API 与传输无关 | 方法表 + JSON 帧，不依赖 Unix socket 特性（§9.1）；以后 daemon 放到服务器后面换 WebSocket + 令牌 |
+| 云端 agent | `LaunchPlan.kind='remote'`、`SendAction.via='api'`、中性 `AgentEvent`（§8.1），adapter 可以对接没有本地进程的 agent |
+| 计划协作 | 计划编辑已经是"一个动作一个方法"（§10.1），以后可以在方法层之上加 CRDT 同步，或把 `plans.prose` 换成 Yjs 文档 |
+
+真正上云时还要面对的事（现在不解决）：多用户权限、终端流跨网络的延迟、云端 agent 访问本地代码仓库、
+SQLite 换成服务端数据库（事件表结构可以照搬）。
+
+## 18. Review 记录（v0.1 → v0.2）
+
+草稿完成后，5 个 agent 各自独立读了最终版文档（不看我的结论），分别从 5 个方向 review。
+大部分意见被采纳；拒绝或部分采纳的写了理由。
+
+**1. 架构与简洁**
+- M1 不是最小闭环 → 采纳：对账/恢复、护栏、dry-run、回放移到 M2。
+- 状态检测两套机制（hooks + 启发式 + 心跳探活）→ 部分采纳：去掉往 agent 里打字的心跳探活，Reaper 简化为一条规则，启发式保持最小。**保留** `confidence` 字段：这是 12/14 通话里定下的，而且 starting、hook 丢失时确实需要。
+- 任务状态存两份 → 采纳：只存意图，`ready/running/failed/wave` 全部派生。
+- 写安全机制太多、`cmd_id` 一字两用 → 部分采纳：幂等键单独建表；回滚/回放推到 M6。**保留**幂等键：agent 等待超时后重试很常见，表很小。
+- 版本协商过度 → 采纳：改为同一构建的 build hash 比对。
+- 工作区数量自相矛盾 → 采纳：v1 一个 daemon 一个工作区。
+- 状态机不一致、`cap prime` 一词两义、`daemon *` 不该受退出码 6 限制 → 采纳。
+
+**2. 进程生命周期与故障**
+- 对账期间 socket 未开，恢复出来的 run 的 hooks 被丢 → 采纳：先开 socket 收 hook，加 hook spool 回灌。
+- 孤儿进程泄漏（脱离进程组的 dev server）→ 采纳：记录整棵进程树，无论首进程死活都清理。
+- 盲目往屏幕敲键可能批准权限对话框 → 采纳：注入前确认空输入提示符，starting 加超时。
+- "idle/waiting_permission 恢复无损"不成立 → 采纳。
+- 崩溃计数需持久化、恢复失败无兜底 → 采纳：计数入 `meta`，安全模式，恢复失败改为新会话。
+- better-sqlite3 是同步的，`BEGIN IMMEDIATE` 防不了异步竞态；`VACUUM INTO` 阻塞事件循环 → 采纳：同步事务函数 + lint，在线 backup。
+- headless 快照与实时流可能错位 → 采纳：按"已解析字节序号"对齐。
+- Node 无 `flock`；升级时旧 daemon 退出码 0 不会被拉起 → 采纳：socket 当锁；专用非零退出码让 launchd 拉起新版。
+
+**3. Adapter 与 Claude Code 集成**（reviewer 对照了 code.claude.com 文档，flag 和 hook 字段都确认存在）
+- Claude Code 已有后台会话监管（`claude --bg` 等），和 captaind 重叠 → 采纳为 **M0 第一天的决策点**（§8.2、Q1）。这是本轮 review 最重要的发现。
+- bracketed paste 发消息最脆弱 → 采纳：优先会话消息 socket（M0 验证），paste 兜底且必须先确认屏幕状态。
+- 只禁 Edit/Write 拦不住 Captain 用 Bash 写文件 → 采纳：`--tools` 白名单 + Bash 允许规则。
+- 漏了 StopFailure、Interrupt、PermissionRequest、PostToolUse → 采纳；PermissionRequest 还让 permission ask 能真正批准/拒绝。
+- 从 transcript 算成本脆弱 → 采纳：改用 statusLine，顺带解决上下文占用。
+- `--settings` 合并 hooks 已有文档说明 → 采纳，降为简单确认。
+- 接口带 Claude 形状 → 采纳：中性事件、发送动作、会话 id 可事后发现、能力分级。
+- verifier 不需要 TUI → 采纳：headless + 预算封顶。
+
+**4. UX 对齐（对照 design/）**
+- 设计稿里的 leader 角色被悄悄去掉了 → 采纳：补回 `leader` 角色和 `route_to`。这是初稿的真错误。
+- 上下文占用没建模 → 采纳（statusLine → `ctx_used/ctx_limit`，`meta.last_checkpoint_at`）。
+- 计划散文没有归属、评论无法锚定 → 采纳：`plans` 表 + `field='plan_prose'`。
+- 关键路径和 wave 没定义 → 采纳：从依赖图派生。
+- 里程碑顺序让部分界面难做 → 采纳：徽标和列表版 Needs you 进 M2，逐棵树 review、PR 挂接进 M3。
+- 多次运行对比/★ 选定/验收结论没建模 → 采纳：`picked_run_id`、`verdicts`、`diff_stat`。
+- 回放进度条会很慢 → 采纳：运行期间存关键帧。
+- Wiki 模型比界面窄 → 采纳：扩 kind、加 author/labels、通用链接表带角色、产物加 state。
+- "接管时 agent 暂停"做不到 → 文案改为"自动消息已暂停"（§6.2）。
+
+**5. CLI 作为 agent 控制面**
+- "CLI 先读后写"让 CAS 失效 → 采纳：agent 必须显式传 version。
+- 身份默认回落为 user、run 可互相冒充、外部 AI 能清空 Needs you → 采纳：run 令牌、`external` 角色、`--as-user` 显式。
+- 提示注入、粘贴转义逃逸 → 采纳：剥控制字符、来源标注、围栏，新增 §10.5。
+- `wait --timeout 10m` 会被 agent 的 Bash 工具超时杀掉 → 采纳：默认 90 秒 + cursor + `wait --any`。
+- 权限表自相矛盾、asks 没有收件人、`--yes` 与用法错误共用退出码 → 采纳。
+- 幂等不应复用 `cmd_id` → 采纳。
+- 输出可能撑爆上下文、缺 `whoami`、语法不统一 → 采纳。
+- "全自动生成"和"没有只有 UI 能做的事"说过头了 → 采纳：承认手写注解层，加"一个动作一个方法"规则和 Playwright 检查。
