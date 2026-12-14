@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
   stripControls,
@@ -13,10 +13,12 @@ import {
   CaptainError,
   isLive,
   isTerminal,
-  newId,
+  type Actor,
   type AgentEvent,
   type IdRef,
   type Origin,
+  type ParsedParamsOf,
+  type ResultOf,
   type Role,
   type Run,
   type RunId,
@@ -25,7 +27,7 @@ import {
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import { stateAfter } from './reduce.ts';
-import type { RunStore } from './store.ts';
+import type { RunRepo } from './repo.ts';
 import type { ExitInfo, Supervisor } from './supervisor.ts';
 
 export interface StartRunRequest {
@@ -44,7 +46,9 @@ export interface StartRunRequest {
 export type SendOutcome = 'delivered' | 'queued' | 'asked_user';
 
 export interface RunsServiceDeps {
-  store: RunStore;
+  repo: RunRepo;
+  /** This daemon start's epoch (§5.3), recorded on every process it spawns. */
+  epoch: () => number;
   supervisor: Supervisor;
   adapters: ReadonlyMap<string, Adapter>;
   bus: Bus;
@@ -69,7 +73,6 @@ const BRACKETED_PASTE = (text: string) => `\u001b[200~${stripControls(text)}\u00
  */
 export class RunsService {
   private readonly plans = new Map<RunId, LaunchPlan>();
-  private readonly tokens = new Map<RunId, Buffer>();
   private readonly queued = new Map<RunId, { text: string; msgId: string }[]>();
   private readonly probeTimers = new Map<RunId, NodeJS.Timeout>();
   private readonly d: RunsServiceDeps;
@@ -92,76 +95,58 @@ export class RunsService {
     return { run, plan };
   }
 
-  private save(id: RunId, patch: Partial<Omit<Run, 'id'>>): Run {
-    const run = this.d.store.update(id, patch);
-    this.d.bus.emit('run.changed', run);
-    return run;
-  }
-
   get(ref: IdRef): Run {
-    return this.d.store.resolve(ref);
+    return this.d.repo.get(ref);
   }
 
-  list(filter?: Parameters<RunStore['list']>[0]): Run[] {
-    return this.d.store.list(filter);
+  list(p: ParsedParamsOf<'run.list'>): ResultOf<'run.list'> {
+    return this.d.repo.list(p);
   }
 
-  /** Constant-time check of a run credential (§10.4). Only live runs authenticate. */
+  liveCount(): number {
+    return this.d.repo.active().filter((r) => isLive(r.state)).length;
+  }
+
+  /** A run credential (§10.4): the token must belong to this run, and the run must be live. */
   verifyToken(runId: RunId, token: string): Run | null {
-    const expected = this.tokens.get(runId);
-    const run = this.d.store.get(runId);
-    if (expected === undefined || run === undefined || isTerminal(run.state)) return null;
-    const given = Buffer.from(token);
-    return given.length === expected.length && timingSafeEqual(given, expected) ? run : null;
+    const rec = this.d.repo.byToken(token);
+    return rec?.id === runId ? this.d.repo.get(runId) : null;
   }
 
-  async startRun(req: StartRunRequest): Promise<Run> {
+  async startRun(req: StartRunRequest, actor: Actor = 'system'): Promise<Run> {
     const adapterId = req.adapter ?? 'claude-code';
     const adapter = this.d.adapters.get(adapterId);
     if (adapter === undefined) throw new CaptainError('validation', `unknown adapter ${adapterId}`);
 
     let sessionRef: string = randomUUID();
     if (req.resume !== undefined) {
-      const prev = this.d.store.get(req.resume.from);
-      if (prev?.sessionRef === null || prev === undefined) {
-        throw new CaptainError('not_found', `run ${req.resume.from} has no session to resume`);
+      const prev = this.d.repo.get(req.resume.from);
+      if (prev.sessionRef === null) {
+        throw new CaptainError('not_found', `run ${prev.id} has no session to resume`);
       }
       // One process per session: the previous run must be over before its session is reopened.
       if (isLive(prev.state)) throw new CaptainError('conflict', `run ${prev.id} is still live`);
       sessionRef = prev.sessionRef;
     }
 
-    const id = newId('run') as RunId;
     const token = randomBytes(24).toString('base64url');
-    const run = this.d.store.create({
-      id,
-      taskId: req.taskId,
-      role: req.role,
-      adapter: adapterId,
-      model: req.model,
-      effort: req.effort ?? null,
-      cwd: req.cwd,
-      sessionRef,
-      resumedFrom: req.resume?.from ?? null,
-      state: 'queued',
-      confidence: 'certain',
-      takenOver: false,
-      lastSignal: null,
-      lastSignalAt: null,
-      tokensIn: 0,
-      tokensOut: 0,
-      costUsd: null,
-      costIsEstimate: true,
-      ctxTokens: null,
-      ctxWindow: null,
-      ctxPct: null,
-      diffStat: null,
-      exitCode: null,
-      createdAt: this.now(),
-      startedAt: null,
-      endedAt: null,
-    });
-    this.d.bus.emit('run.changed', run);
+    const rec = this.d.repo.create(
+      {
+        taskId: req.taskId,
+        role: req.role,
+        adapter: adapterId,
+        model: req.model,
+        effort: req.effort ?? null,
+        cwd: req.cwd,
+        sessionRef,
+        resumedFrom: req.resume?.from ?? null,
+        runToken: token,
+        // Relative to the run's directory (runs/<id>/), which only exists once the id does.
+        logPath: 'output.log',
+      },
+      actor,
+    );
+    const id = rec.id;
 
     const plan = adapter.plan({
       runId: id,
@@ -188,25 +173,54 @@ export class RunsService {
       ...(this.d.env.agentPath === undefined ? {} : { agentPath: this.d.env.agentPath }),
     });
     this.plans.set(id, plan);
-    this.tokens.set(id, Buffer.from(token));
 
     const result = await this.d.supervisor.start(id, plan);
     if (!result.ok) {
       // Not answered by keystroke and not written to ~/.claude.json: a person decides (spike §8).
-      this.d.bus.emit('run.needs_user', {
-        runId: id,
-        kind: 'workspace_trust',
-        detail: `Claude has not been trusted in ${result.path}. Open \`claude\` there once and choose "Yes, I trust this folder", then start the run again.`,
-      });
-      return this.save(id, { lastSignal: 'blocked:workspace_trust', lastSignalAt: this.now() });
+      this.d.repo.touch(id, { signal: 'blocked:workspace_trust' });
+      this.needsUser(
+        rec,
+        'workspace_trust',
+        `Claude has not been trusted in ${result.path}. Open \`claude\` there once and choose "Yes, I trust this folder", then start the run again.`,
+      );
+      return this.d.repo.get(id);
     }
-    return this.save(id, { state: 'starting', confidence: 'guessed', startedAt: this.now() });
+    this.d.repo.started({
+      id,
+      pid: result.pid,
+      // pty and detached children lead their own session and group.
+      pgid: result.pid,
+      sid: result.pid,
+      pidStart: result.pidStart,
+      daemonEpoch: this.d.epoch(),
+      sessionRef,
+    });
+    // Output that arrived while the row was still `queued` was not probed; look once now.
+    this.onScreenChanged(id);
+    return this.d.repo.get(id);
+  }
+
+  private needsUser(
+    run: Pick<Run, 'id' | 'taskId'>,
+    kind: 'workspace_trust' | 'message_not_delivered' | 'permission',
+    detail: string,
+  ): void {
+    if (kind !== 'permission') this.d.bus.emit('run.needs_user', { runId: run.id, kind, detail });
+    this.d.repo.ask({
+      body: detail,
+      kind:
+        kind === 'permission' ? 'permission' : kind === 'workspace_trust' ? 'stuck' : 'question',
+      runId: run.id,
+      taskId: run.taskId,
+    });
   }
 
   /** One native signal (hook, stream line, screen probe) → neutral events → run state. */
   ingest(runId: RunId, raw: RawSignal, at: string = this.now()): readonly AgentEvent[] {
-    const run = this.d.store.get(runId);
-    if (run === undefined) {
+    let run: Run;
+    try {
+      run = this.d.repo.get(runId);
+    } catch {
       this.d.log.warn('signal for unknown run dropped', {
         runId,
         source: raw.source,
@@ -216,6 +230,7 @@ export class RunsService {
     }
     if (isTerminal(run.state)) return [];
     const plan = this.plans.get(runId);
+    // No plan: the process belongs to an earlier daemon (e.g. a spooled hook), already interrupted.
     if (plan === undefined) return [];
     let events: readonly AgentEvent[];
     try {
@@ -224,43 +239,52 @@ export class RunsService {
       this.d.log.error('adapter.translate threw', { runId, name: raw.name, ...errorFields(err) });
       return [];
     }
-    let current = run;
+    const confidence = raw.source === 'screen' ? 'guessed' : 'certain';
     for (const event of events) {
-      this.d.bus.emit('run.agent_event', {
-        runId,
-        ts: at,
-        source: raw.source,
-        confidence: raw.source === 'screen' ? 'guessed' : 'certain',
-        event,
-      });
-      const patch: Partial<Omit<Run, 'id'>> = {
-        lastSignal: event.t === 'blocked' ? `blocked:${event.kind}` : event.t,
-        lastSignalAt: at,
-      };
-      const next = stateAfter(current.state, event);
-      if (next !== null) {
-        patch.state = next;
-        patch.confidence = raw.source === 'screen' ? 'guessed' : 'certain';
+      this.d.bus.emit('run.agent_event', { runId, ts: at, source: raw.source, confidence, event });
+      const signal = event.t === 'blocked' ? `blocked:${event.kind}` : `${raw.source}:${raw.name}`;
+      const next = stateAfter(run.state, event);
+      if (next === null || this.d.repo.transition(runId, next, confidence, signal) === null) {
+        this.d.repo.touch(runId, { signal });
       }
       if (event.t === 'usage') {
-        if (event.costUsd !== undefined) patch.costUsd = event.costUsd;
-        patch.costIsEstimate = event.estimate;
-        if (event.ctxTokens !== undefined) patch.ctxTokens = event.ctxTokens;
-        if (event.ctxWindow !== undefined) patch.ctxWindow = event.ctxWindow;
-        if (event.ctxPct !== undefined) patch.ctxPct = event.ctxPct;
-      }
-      if (event.t === 'session_started') patch.sessionRef = event.sessionRef;
-      current = this.save(runId, patch);
-      if (event.t === 'blocked') {
-        this.d.bus.emit('run.needs_user', {
-          runId,
-          kind: 'workspace_trust',
-          detail: `Claude is showing its workspace trust dialog in ${plan.cwd}. Captain does not answer it; take over the terminal and choose, or stop the run.`,
+        this.d.repo.usage({
+          id: runId,
+          costIsEstimate: event.estimate,
+          ...(event.costUsd === undefined ? {} : { costUsd: event.costUsd }),
+          ...(event.ctxTokens === undefined ? {} : { ctxTokens: event.ctxTokens }),
+          ...(event.ctxWindow === undefined ? {} : { ctxWindow: event.ctxWindow }),
+          ...(event.ctxPct === undefined ? {} : { ctxPct: event.ctxPct }),
         });
       }
+      if (event.t === 'session_started' && event.sessionRef !== run.sessionRef) {
+        this.d.repo.update({ id: runId, sessionRef: event.sessionRef });
+      }
+      if (event.t === 'needs_approval') {
+        this.needsUser(
+          run,
+          'permission',
+          `${event.tool} wants approval: ${event.detail}. Answer it in the run's terminal.`,
+        );
+      }
+      if (event.t === 'blocked') {
+        this.needsUser(
+          run,
+          'workspace_trust',
+          `Claude is showing its workspace trust dialog in ${plan.cwd}. Captain does not answer it; take over the terminal and choose, or stop the run.`,
+        );
+      }
+      run = this.d.repo.get(runId);
       if (event.t === 'session_started') void this.flushQueued(runId);
     }
     return events;
+  }
+
+  /** `cap run heartbeat`: liveness for the reaper, no state change. */
+  heartbeat(runId: RunId, note?: string): void {
+    this.d.repo.touch(runId, {
+      signal: note === undefined ? 'heartbeat' : `heartbeat:${note.slice(0, 80)}`,
+    });
   }
 
   /** `cap hook <event>` → run.signal. */
@@ -277,8 +301,9 @@ export class RunsService {
 
   /** Probe the screen of runs that have not started a session yet: that is where dialogs appear. */
   onScreenChanged(runId: RunId): void {
-    const run = this.d.store.get(runId);
-    if (run?.state !== 'starting' || this.probeTimers.has(runId)) return;
+    if (this.probeTimers.has(runId)) return;
+    const run = this.d.repo.get(runId);
+    if (run.state !== 'starting') return;
     const timer = setTimeout(() => {
       this.probeTimers.delete(runId);
       const probe = this.d.supervisor.probe(runId);
@@ -293,15 +318,15 @@ export class RunsService {
     if (t !== undefined) clearTimeout(t);
     this.probeTimers.delete(runId);
     this.queued.delete(runId);
-    this.tokens.delete(runId);
-    const run = this.d.store.get(runId);
-    if (run === undefined || isTerminal(run.state)) return;
+    this.plans.delete(runId);
     // A long-lived headless run exits 1 after its stdin closes; that is a normal end (spike §3).
-    this.save(runId, {
-      state: info.stoppedByUs ? 'killed' : 'exited',
-      exitCode: info.exitCode,
-      endedAt: this.now(),
-    });
+    this.d.repo.transition(
+      runId,
+      info.stoppedByUs ? 'killed' : 'exited',
+      'certain',
+      'process:exit',
+      info.exitCode,
+    );
   }
 
   async sendToRun(ref: IdRef, text: string, origin: Origin): Promise<SendOutcome> {
@@ -338,11 +363,11 @@ export class RunsService {
       if ((await this.d.supervisor.deliver(run.id, fallback, atPrompt)) === 'delivered')
         return 'delivered';
     }
-    this.d.bus.emit('run.needs_user', {
-      runId: run.id,
-      kind: 'message_not_delivered',
-      detail: `A message could not be delivered safely (the agent was not at an empty prompt): ${text.slice(0, 200)}`,
-    });
+    this.needsUser(
+      run,
+      'message_not_delivered',
+      `A message could not be delivered safely (the agent was not at an empty prompt): ${text.slice(0, 200)}`,
+    );
     return 'asked_user';
   }
 
@@ -351,15 +376,18 @@ export class RunsService {
     if (q === undefined) return;
     this.queued.delete(runId);
     for (const m of q) {
-      const run = this.d.store.get(runId);
-      if (run === undefined || !isLive(run.state)) return;
+      const run = this.d.repo.get(runId);
+      if (!isLive(run.state)) return;
       await this.deliver(run, m.text, m.msgId);
     }
   }
 
   async stopRun(ref: IdRef, opts: { force?: boolean } = {}): Promise<Run> {
     const run = this.get(ref);
-    if (run.state === 'queued') return this.save(run.id, { state: 'killed', endedAt: this.now() });
+    if (run.state === 'queued') {
+      this.d.repo.transition(run.id, 'killed', 'certain', 'user:stop');
+      return this.get(run.id);
+    }
     if (isTerminal(run.state)) return run;
     const adapter = this.adapterFor(run);
     const plan = this.plans.get(run.id);

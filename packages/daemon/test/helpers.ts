@@ -24,6 +24,7 @@ export function tmpHome(): string {
 }
 
 export function testConfig(home: string, extra: NodeJS.ProcessEnv = {}): DaemonConfig {
+  // Runs work in a scratch dir unless a test names one.
   return loadConfig({
     CAPTAIN_HOME: home,
     CAPTAIN_CAP_PATH: CAP,
@@ -37,9 +38,9 @@ export const quietLog = createLogger({ level: 'error', write: () => undefined })
 
 export async function startTest(
   home = tmpHome(),
-  opts: Partial<StartOptions> = {},
+  opts: Partial<StartOptions> & { workspace?: string } = {},
 ): Promise<{ daemon: Daemon; config: DaemonConfig; home: string; cleanup(): Promise<void> }> {
-  const config = testConfig(home);
+  const config = testConfig(home, { CAPTAIN_WORKSPACE: opts.workspace ?? '/tmp' });
   const outcome = await startDaemon(config, {
     log: quietLog,
     hostEnv: { ...process.env, ...opts.hostEnv },
@@ -64,6 +65,9 @@ export function userCredential(config: DaemonConfig): Credential {
 
 export interface Client {
   welcome: Record<string, unknown>;
+  /** Frames that are not responses (evt, lagged). */
+  onFrame(fn: (f: Record<string, unknown>) => void): void;
+  send(frame: unknown): void;
   call(
     method: string,
     params?: unknown,
@@ -91,11 +95,13 @@ export async function controlClient(
   const dec = new FrameDecoder();
   const waiting: ((f: Record<string, unknown>) => void)[] = [];
   const byId = new Map<number, (f: Record<string, unknown>) => void>();
+  const others: ((f: Record<string, unknown>) => void)[] = [];
   sock.on('data', (chunk: Buffer) => {
     for (const f of dec.push(chunk) as Record<string, unknown>[]) {
       const id = f['id'];
       if (f['t'] === 'res' && typeof id === 'number') byId.get(id)?.(f);
-      else waiting.shift()?.(f);
+      else if (waiting.length > 0) waiting.shift()?.(f);
+      else for (const o of others) o(f);
     }
   });
   const first = new Promise<Record<string, unknown>>((r) => waiting.push(r));
@@ -113,6 +119,8 @@ export async function controlClient(
   let next = 1;
   return {
     welcome,
+    onFrame: (fn) => others.push(fn),
+    send: (frame) => sock.write(encodeFrame(frame)),
     call: (method, params = {}, opts) =>
       new Promise((r) => {
         const id = next++;

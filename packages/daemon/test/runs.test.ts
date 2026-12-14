@@ -31,8 +31,12 @@ async function setup(trust: 'trusted' | 'untrusted' | 'unknown' = 'trusted') {
   t.daemon.bus.on('run.agent_event', (e) => events.push(e));
   t.daemon.bus.on('run.needs_user', (e) => needs.push(e));
   const svc = t.daemon.runs.service;
+  const { task } = t.daemon.core.cmd.tasks.create(
+    { actor: 'user', now: new Date().toISOString() },
+    { title: 'a task' },
+  ).result;
   const start = (cwd = workdir()) =>
-    svc.startRun({ taskId: null, role: 'worker', brief: 'first task', model: 'opus', cwd });
+    svc.startRun({ taskId: task.id, role: 'worker', brief: 'first task', model: 'opus', cwd });
   return { ...t, svc, events, needs, start };
 }
 
@@ -74,7 +78,7 @@ describe('a worker run with a fake claude in a pty', () => {
     });
     expect(await c.call('run.get', { id: run.id.slice(-8).replace(/^/, 'r_') })).toMatchObject({
       ok: true,
-      result: { run: { id: run.id, state: 'idle', lastSignal: 'turn_ended' } },
+      result: { run: { id: run.id, state: 'idle', lastSignal: 'hook:Stop' } },
     });
     // Graceful stop types /exit, which only happens at an empty prompt.
     await until(() => svc.screen(run.id).atInputPrompt, 3000, 'prompt before stop');
@@ -137,7 +141,7 @@ describe('workspace trust (spike §8): never answered by keystroke, never writte
     const run = await start();
     expect(run.state).toBe('queued');
     expect(run.lastSignal).toBe('blocked:workspace_trust');
-    expect(svc.list({ live: true })).toEqual([]);
+    expect(svc.list({ live: true }).items).toEqual([]);
     expect(needs).toMatchObject([{ runId: run.id, kind: 'workspace_trust' }]);
   });
 

@@ -21,9 +21,12 @@ if [ -f .fake-untrusted ]; then
 fi
 hook SessionStart "{\"session_id\":\"$session\",\"source\":\"startup\"}"
 turn() {
-  hook UserPromptSubmit "{\"session_id\":\"$session\",\"prompt\":\"$1\"}"
+  # A brief has newlines and quotes: let node write the JSON, as Claude would.
+  json=$(node -e "process.stdout.write(JSON.stringify({session_id:process.argv[1],prompt:process.argv[2]}))" "$session" "$1")
+  hook UserPromptSubmit "$json"
   printf 'working on: %s\r\n' "$1"
-  hook Stop "{\"session_id\":\"$session\",\"last_assistant_message\":\"did $1\",\"background_tasks\":[]}"
+  json=$(node -e "process.stdout.write(JSON.stringify({session_id:process.argv[1],last_assistant_message:'did '+process.argv[2],background_tasks:[]}))" "$session" "$1")
+  hook Stop "$json"
 }
 [ -n "$prompt" ] && turn "$prompt"
 while :; do

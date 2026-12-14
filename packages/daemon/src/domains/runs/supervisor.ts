@@ -63,7 +63,8 @@ export interface SupervisorOptions {
 }
 
 export type StartResult =
-  { ok: true; pid: number } | { ok: false; reason: 'workspace_trust'; path: string };
+  | { ok: true; pid: number; pidStart: string }
+  | { ok: false; reason: 'workspace_trust'; path: string };
 
 export type DeliverResult = 'delivered' | 'not_at_prompt' | 'failed';
 
@@ -253,7 +254,10 @@ export class Supervisor {
       return final;
     });
 
-    return { ok: true, pid };
+    // The start time is what tells this process apart from a later one with the same pid (§7.3).
+    const pidStart =
+      (await listProcesses().catch(() => [])).find((p) => p.pid === pid)?.start ?? 'unknown';
+    return { ok: true, pid, pidStart };
   }
 
   private async refreshProcRecord(m: Managed): Promise<void> {

@@ -1,14 +1,15 @@
-import type { AgentEventEnvelope, Run } from '@captain/protocol';
+import type { AgentEventEnvelope, Event, Run } from '@captain/protocol';
 
 /**
  * In-process notifications between domains and to the server (§4.4). Reverse dependencies
  * (runs → orchestration, runs → clients) go through here instead of imports.
- * When core lands, its committed events are published here too.
  */
 export interface BusEvents {
+  /** Events core committed, in seq order; client subscriptions stream these. */
+  'core.events': readonly Event[];
   'run.changed': Run;
   'run.agent_event': AgentEventEnvelope;
-  /** The run cannot proceed without a person (e.g. workspace trust). Becomes an ask once core lands. */
+  /** The run cannot proceed without a person (e.g. workspace trust). An ask is created as well. */
   'run.needs_user': {
     runId: Run['id'];
     kind: 'workspace_trust' | 'message_not_delivered';

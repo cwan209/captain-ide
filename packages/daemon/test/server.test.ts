@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { METHODS, METHOD_NAMES } from '@captain/protocol';
+import { METHOD_NAMES } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { probeDaemon } from '../src/lifecycle/singleInstance.ts';
-import { PENDING_ON_CORE, createHandlers } from '../src/server/handlers.ts';
+import { PENDING, createHandlers } from '../src/server/handlers.ts';
 import { controlClient, startTest, testConfig, tmpHome, until, userCredential } from './helpers.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -93,8 +93,7 @@ describe('handshake and dispatch', () => {
     cleanups.push(() => {
       user.close();
     });
-    const noParams = PENDING_ON_CORE.find((m) => METHODS[m].params.safeParse({}).success) ?? '';
-    expect(await user.call(noParams)).toMatchObject({
+    expect(await user.call('task.delete', { id: 't_1234' }, { confirmed: true })).toMatchObject({
       ok: false,
       error: { code: 'internal', message: /not implemented/ },
     });
@@ -112,11 +111,18 @@ describe('handshake and dispatch', () => {
 
   test('handler table: every method has a handler or is pending on core, never both', () => {
     const handlers = Object.keys(
-      createHandlers({ runs: {} as never, status: () => ({}) as never }),
+      createHandlers({
+        core: () => ({}) as never,
+        runs: () => ({}) as never,
+        bus: {} as never,
+        workspace: '/tmp',
+        defaultModel: 'opus',
+        status: () => ({}) as never,
+      }),
     );
     for (const h of handlers) expect(METHOD_NAMES).toContain(h);
-    expect(handlers.filter((h) => (PENDING_ON_CORE as string[]).includes(h))).toEqual([]);
-    expect([...handlers, ...PENDING_ON_CORE].sort()).toEqual([...METHOD_NAMES].sort());
+    expect(handlers.filter((h) => (PENDING as string[]).includes(h))).toEqual([]);
+    expect([...handlers, ...PENDING].sort()).toEqual([...METHOD_NAMES].sort());
   });
 });
 

@@ -1,11 +1,12 @@
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import type { DaemonPhase } from '@captain/protocol';
+import { mkdir, unlink } from 'node:fs/promises';
+import { createCore, openDb, type Core } from '@captain/core';
+import { CaptainError, type DaemonPhase } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import type { DaemonConfig } from '../config.ts';
 import {
   createRunsDomain,
-  reapOrphans,
   replaySpool,
+  type RunsDomain,
   type RunsDomainOptions,
 } from '../domains/runs/index.ts';
 import { errorFields, type Logger } from '../log.ts';
@@ -18,7 +19,8 @@ import { acquireSocket, stillOwner } from './singleInstance.ts';
 export interface Daemon {
   readonly phase: DaemonPhase;
   readonly epoch: number;
-  readonly runs: ReturnType<typeof createRunsDomain>;
+  readonly runs: RunsDomain;
+  readonly core: Core;
   readonly bus: Bus;
   /** Resolves with the exit code the process should use. */
   readonly done: Promise<number>;
@@ -31,28 +33,20 @@ export type StartOutcome =
 export interface StartOptions {
   log: Logger;
   hostEnv: Readonly<Record<string, string | undefined>>;
-  /** Overrides for tests (fake adapters, trust checks, timings). */
-  runs?: Partial<RunsDomainOptions>;
+  /** Overrides for tests (adapters, trust checks, timings). */
+  runs?: Partial<Omit<RunsDomainOptions, 'core' | 'bus' | 'log' | 'epoch'>>;
   ownerCheckMs?: number;
 }
 
-async function bumpEpoch(path: string): Promise<number> {
-  let prev = 0;
-  try {
-    prev = Number.parseInt(await readFile(path, 'utf8'), 10) || 0;
-  } catch {
-    /* first start */
-  }
-  // Moves to meta.daemon_epoch once core lands.
-  const next = prev + 1;
-  await writeFile(path, `${next}\n`, { mode: 0o600 });
-  return next;
+/** Filled in once the DB is open; until then only system.status answers (with phase `starting`). */
+interface Live {
+  core: Core;
+  runs: RunsDomain;
 }
 
 /**
- * Startup order (§7.2): single instance → epoch → socket open for status and hooks only → replay
- * spooled hooks → reconcile → serve everything. DB open and migrations slot in before the socket
- * once core lands.
+ * Startup order (§7.2): single instance (the socket) → open DB and migrate → epoch → serve status
+ * and hooks only → replay spooled hooks → reconcile → serve everything.
  */
 export async function startDaemon(config: DaemonConfig, opts: StartOptions): Promise<StartOutcome> {
   const log = opts.log;
@@ -61,39 +55,61 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   }
   const userKey = await loadOrCreateUserKey(config.userKeyPath);
   const bus = new Bus();
-  const runs = createRunsDomain({
-    runsDir: config.runsDir,
-    home: config.home,
-    socketPath: config.socketPath,
-    capPath: config.capPath,
-    agentPath: config.claudePath,
-    hostEnv: opts.hostEnv,
-    bus,
-    log,
-    ...opts.runs,
-  });
-
   let phase: DaemonPhase = 'starting';
   let epoch = 0;
+  let live: Live | null = null;
+  const need = (): Live => {
+    if (live === null)
+      throw new CaptainError('daemon_unavailable', 'daemon is starting', 'retry in a few seconds');
+    return live;
+  };
   const startedAt = new Date().toISOString();
+
   const dispatcher = createDispatcher(
     createHandlers({
-      runs: runs.service,
+      core: () => need().core,
+      runs: () => need().runs.service,
+      bus,
+      workspace: config.workspace,
+      defaultModel: config.defaultModel,
       status: () => ({
         buildHash: config.buildHash,
         daemonEpoch: epoch,
         phase,
         pid: process.pid,
         startedAt,
+        liveRuns: live === null ? 0 : live.runs.service.liveCount(),
       }),
     }),
     () => phase,
     log,
+    {
+      task: (ref) => need().core.query.tasks.get({ id: ref }).task,
+      taskOfRun: (ref) => need().core.query.runs.get({ id: ref }).run.taskId,
+    },
   );
   const server = createSocketServer({
     dispatcher,
-    identity: { userKey, verifyRunToken: (id, token) => runs.service.verifyToken(id, token) },
-    terminal: runs.terminal,
+    identity: {
+      userKey,
+      verifyRunToken: (id, token) =>
+        live === null ? null : live.runs.service.verifyToken(id, token),
+    },
+    terminal: {
+      attach: (...a) => need().runs.terminal.attach(...a),
+      input: (...a) => need().runs.terminal.input(...a),
+      resize: (...a) => {
+        need().runs.terminal.resize(...a);
+      },
+      setTakenOver: (...a) => {
+        need().runs.terminal.setTakenOver(...a);
+      },
+      has: (...a) => need().runs.terminal.has(...a),
+    },
+    events: {
+      read: (since) => need().core.query.events.read({ since, limit: 1000 }),
+      onCommitted: (fn) => bus.on('core.events', fn),
+    },
     buildHash: config.buildHash,
     daemonEpoch: () => epoch,
     log,
@@ -105,7 +121,33 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     return { started: false, reason: 'another_daemon' };
   }
   await restrictSocket(config.socketPath);
-  epoch = await bumpEpoch(config.epochPath);
+
+  // Migrations run inside openDb; the backup-before-migrate step (§7.2) comes with core's backup.
+  const db = openDb(config.dbPath);
+  const core = createCore(db);
+  const startOut = core.cmd.meta.startDaemon(
+    { actor: 'system', now: new Date().toISOString() },
+    { version: config.buildHash },
+  );
+  epoch = startOut.result.epoch;
+  bus.emit('core.events', startOut.events);
+  const runs = createRunsDomain({
+    core,
+    runsDir: config.runsDir,
+    home: config.home,
+    socketPath: config.socketPath,
+    capPath: config.capPath,
+    agentPath: config.claudePath,
+    hostEnv: opts.hostEnv,
+    bus,
+    log,
+    epoch: () => epoch,
+    ...(config.fakeAgent === undefined
+      ? {}
+      : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),
+    ...opts.runs,
+  });
+  live = { core, runs };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -125,6 +167,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       clearInterval(ownerTimer);
       server.close();
       await runs.stop('shutdown');
+      db.close();
       // Never unlink a socket another daemon has bound in our place.
       if ((await stillOwner(config.socketPath, acquired.inode)) === 'yes') {
         await unlink(config.socketPath).catch(() => undefined);
@@ -152,8 +195,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       },
       log,
     );
-    const orphans = await reapOrphans(config.runsDir, log, { graceMs: opts.runs?.graceMs ?? 5000 });
-    log.info('reconciled', { spooledSignals: replayed, orphanedRuns: orphans.length });
+    const rec = await runs.reconcile();
+    log.info('reconciled', { spooledSignals: replayed, ...rec });
   } catch (err) {
     log.error('startup reconciliation failed', errorFields(err));
   }
@@ -170,6 +213,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
         return epoch;
       },
       runs,
+      core,
       bus,
       done,
       shutdown,
