@@ -1,4 +1,4 @@
-# Captain 技术方案（v0.1 草稿）
+# Captain 技术方案（v0.2 草稿）
 
 > 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §18），待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
