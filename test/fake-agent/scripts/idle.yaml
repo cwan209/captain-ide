@@ -1,0 +1,2 @@
+# Starts, answers every message with an empty turn, never does anything.
+steps: []

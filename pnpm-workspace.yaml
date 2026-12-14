@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - test
 
 # Packages allowed to run install scripts. Native modules (better-sqlite3, node-pty, electron) join this list
 # when their packages are added.

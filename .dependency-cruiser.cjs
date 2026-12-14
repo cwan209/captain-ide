@@ -149,6 +149,16 @@ module.exports = {
       to: { path: '^packages/daemon/src/domains/(?!runs/)' },
     },
     {
+      name: 'blackbox-from-outside',
+      comment:
+        'Black-box tests and the fake agent drive Captain through cap and the socket only (§17.2): protocol, no internals.',
+      severity: 'error',
+      from: { path: '^test/' },
+      to: {
+        path: [pkg('core'), pkg('daemon'), pkg('adapters'), pkg('cli'), pkg('ui'), pkg('desktop')],
+      },
+    },
+    {
       name: 'daemon-captain-deps',
       severity: 'error',
       from: { path: dom('captain') },
