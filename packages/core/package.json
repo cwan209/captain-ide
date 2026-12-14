@@ -11,9 +11,12 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@captain/protocol": "workspace:*"
+    "@captain/protocol": "workspace:*",
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
-    "@types/node": "^22.19.0"
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.19.0",
+    "fast-check": "^4.11.0"
   }
 }
