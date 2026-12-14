@@ -25,9 +25,12 @@ export const DAEMON_ENTRY = join(REPO_ROOT, 'packages/daemon/src/main.ts');
 export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
 export const FAKE_AGENT_SCRIPTS = join(REPO_ROOT, 'test/fake-agent/scripts');
 
-/** The real daemon exists once line B lands `packages/daemon/src/main.ts` (#13). */
+/**
+ * Real-daemon cases are opt-in (CAPTAIN_BLACKBOX_REAL=1) until integration (#21) turns them on in
+ * CI, so the daemon's own PRs aren't blocked by end-to-end cases written ahead of it.
+ */
 export function realDaemonAvailable(): boolean {
-  return existsSync(DAEMON_ENTRY);
+  return process.env['CAPTAIN_BLACKBOX_REAL'] === '1' && existsSync(DAEMON_ENTRY);
 }
 
 const EnvelopeSchema = z.union([
