@@ -1,6 +1,6 @@
 # Captain 技术方案（v0.2 草稿）
 
-> 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §20），待 Luke review。日期 2026-12-14。
+> 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §21），待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
 > 本文是"怎么造"，UI 长什么样以 `design/` 为准。
 
@@ -27,12 +27,13 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 - 全部状态可回放（事件日志），可导出到 git。
 - **对 agent 友好**：UI 能做的事 CLI 都能做（`--json`、非交互、明确退出码），AI 能完整驱动系统（§10）。
 - **感知外部事件**：轮询 GitHub PR 等外部状态，变化转成内部事件；任务声明订阅，daemon 用代码匹配并直接执行动作（改状态、唤醒负责的 agent、进 Needs you），LLM 不在路由路径上（§14）。
+- **轻量读代码**：只读查看、git / PR diff（含 PR 版本之间对比）、跳转到定义和引用，不做重 IDE（§18）。
 - **可扩展的 Dashboard**：一个专门的面板，Luke 或 agent 能自由接入服务的 metrics、日志等外部数据，热加载；核心界面固定不开放（§17）。
 
 **非目标（v1）**
 
 - 不做商业产品：不做多用户、账号、云同步、权限系统。只支持 macOS。一个 daemon 只管一个工作区（仓库）。
-- 不做云端和多人协作（留了接缝，见 §19）。
+- 不做云端和多人协作（留了接缝，见 §20）。
 - 不做第二个 adapter（只按接口写好 Claude Code 一个）。
 - 不做设置 UI：一个配置文件。
 - 不存任何 API key：复用 Claude Code 自己的登录。
@@ -178,7 +179,7 @@ captain-ide/
         define.ts                 # defineMethod()：名字、参数/结果 schema、权限、是否改状态、CLI 注解
         index.ts                  # METHODS：汇总所有方法的唯一方法表
         task.ts  plan.ts  run.ts  ask.ts  comment.ts  wiki.ts  artifact.ts
-        captain.ts  events.ts  dashboard.ts  secret.ts  daemon.ts  system.ts  watch.ts  pr.ts
+        captain.ts  events.ts  dashboard.ts  secret.ts  daemon.ts  system.ts  watch.ts  pr.ts  code.ts
       wire/
         frames.ts                 # 控制帧（长度前缀 JSON）与终端二进制帧编解码
         handshake.ts              # hello / welcome / reject
@@ -280,6 +281,10 @@ captain-ide/
         match.ts                  # 事件 × 订阅 → 命中列表（纯函数）
         actions.ts                # set_task / ask_user / notify / wake_run / spawn_run / notify_captain
         coalesce.ts               # 合并窗口、限速、风暴保护
+      code/                       # §18：只读代码阅读
+        git.ts  gh.ts  search.ts  prRevisions.ts
+        symbols/treesitter.ts     # WASM 符号索引
+        lsp/manager.ts  lsp/proxy.ts   # 可选 LSP，只代理 4 个请求
       workers/
         snapshot.worker.ts        # 快照导出、PLAN.md 生成，放 worker_thread
         backup.worker.ts
@@ -318,6 +323,7 @@ captain-ide/
           wiki/          WikiList.tsx  WikiPage.tsx  SupersededBanner.tsx
           captain-dock/  ChatView.tsx  TurnGroup.tsx  SlashInput.tsx  RawEventsView.tsx
           dashboard/     Grid.tsx  widgets/  CustomWidgetFrame.tsx
+          code/          CodeView.tsx  DiffView.tsx  FileTree.tsx  QuickOpen.tsx  monacoSetup.ts  providers.ts
     app/electron-builder.yml
 
     dashboard-sdk/                # M5：自定义 widget 用的 hooks 和组件
@@ -820,7 +826,7 @@ export interface SpawnSpec {
 }
 
 export interface LaunchPlan {   // adapter 只算"怎么启动"，真正 spawn 在 Supervisor
-  kind: 'pty' | 'headless' | 'remote';   // remote：云端 agent，没有本地进程（§19）
+  kind: 'pty' | 'headless' | 'remote';   // remote：云端 agent，没有本地进程（§20）
   file?: string; args?: string[]; env?: Record<string, string>;
   sessionRef?: string;          // 能预先分配就给（Claude 可以）；否则 spawn 后用 discoverSession 取
   setupFiles?: { path: string; content: string }[];  // 如每个 run 的 settings 文件
@@ -931,7 +937,7 @@ v1：
   后续帧并标记"落后"，客户端收到后重新 attach 拿新快照。agent 不受慢客户端影响。
 - 认证：socket 文件权限（同一 macOS 用户）+ 每个 run 的令牌，见 §10.4。
 - **传输无关**：协议是"帧 + JSON 消息"，不依赖 Unix socket 的任何特性（不传 fd、不看对端 pid）。以后把
-  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§19）。
+  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§20）。
 
 ### 9.2 Electron 内部
 
@@ -1336,7 +1342,7 @@ UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管�
 
 **M3 · 任务树视图（约 1 周）**
 React Flow + ELK；父任务双击打开树（运行态）；wave/关键路径在 core 里派生；leader；Scheduler 自动派叶子；
-headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接；任务级事件订阅（§14.3）。
+headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接；任务级事件订阅（§14.3）；代码阅读第一步：run 改动 diff、PR diff、文件查看、搜索（§18.5）。
 
 **M3.5 · Dashboard（约 3–4 天）**
 内置 widget 和数据源、钥匙串密钥、热加载、`cap dashboard`、批准流程（§17.6）。
@@ -1346,11 +1352,11 @@ headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产
 
 **M5 · Wiki 与产物**
 Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；多次运行对比和 ★ 选定。
-Dashboard 的自定义 widget、status、embed（§17.6）。
+Dashboard 的自定义 widget、status、embed（§17.6）。代码阅读：PR 版本对比、tree-sitter 跳转、大纲、路径链接（§18.5）。
 
 **M6 · 加固**
 drain 升级做完整（之前手动）；回滚和回放工具；第二个 adapter（验证接口是否真的模型无关）；
-可选：方法表暴露成 MCP server、对端进程校验（R10）、拆 `ptyd`（§7.6）。
+可选：方法表暴露成 MCP server、对端进程校验（R10）、拆 `ptyd`（§7.6）、LSP 精确跳转（§18）。
 
 ## 17. 扩展性：Dashboard
 
@@ -1465,9 +1471,74 @@ Dashboard 大部分改动直接生效，但以下几种会先进入"待批准"�
   本来就有 shell，见 R10）。
 - **日志量大**时 `log-tail` 会占内存和 IPC 带宽：每个日志 widget 只保留最近 N 行（默认 5000），前端按需拉取，
   超速时丢弃并提示。
-- **密钥用钥匙串**意味着只支持 macOS；以后上云（§19）要换成服务端的密钥存储。
+- **密钥用钥匙串**意味着只支持 macOS；以后上云（§20）要换成服务端的密钥存储。
 
-## 18. 风险与开放问题（诚实版）
+## 18. 代码阅读（轻量，只读）
+
+Luke 要在应用里能简单地读代码：看 git diff、看 PR diff（包括 PR 不同版本之间的对比）、在代码之间跳转。
+目标是"审阅 agent 的产出够用"，**不是**做 IntelliJ / GoLand 那样的 IDE。
+
+### 18.1 选型
+
+| 需求 | 选择 | 理由 |
+|---|---|---|
+| 查看器 | **Monaco**，只读模式 | 自带 peek 定义、查找引用、迷你地图、多光标浏览，接 LSP 有现成的 provider 接口 |
+| diff | **Monaco DiffEditor**（并排 / 行内切换） | 和查看器同一套，跳转在 diff 里也能用 |
+| 语法高亮 | **Shiki**（TextMate 语法）接到 Monaco | Monaco 自带的 Monarch 高亮质量一般，Shiki 和 VS Code 一致 |
+| git 数据 | daemon 里调用系统 `git` 命令 | 不引入 nodegit 这类原生模块 |
+| PR 数据 | `gh` + 本地 `git fetch` PR 的 ref，然后本地 diff | 本地 diff 有完整文件上下文，跳转也能用；只用 API 的 patch 做不到 |
+| 跳转（默认） | **tree-sitter**（`web-tree-sitter`，WASM，无原生模块）建符号索引 + **ripgrep** 找引用 | 零配置，任何语言有语法就能用，但是启发式 |
+| 跳转（精确，可选） | **LSP**：daemon 按需启动已安装的语言服务器（typescript-language-server、gopls、pyright…），只代理 definition / references / hover / documentSymbol 四个请求 | 精确，但每种语言要装各自的服务器 |
+| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT） | 快 |
+
+Monaco 的 bundle 不小（几 MB），在 Electron 里本地加载没有网络问题，可以接受；需要按 Electron 的 CSP 配好它的 web worker。
+
+### 18.2 能看什么
+
+- **文件浏览**：`git ls-files` 构成的文件树，加全文搜索（ripgrep）和按文件名模糊打开（⌘P）。
+- **run 的改动**：任务详情里新增"改动"标签页，显示该 run 的 worktree 相对基线的 diff（`runs.diff_stat` 是它的摘要）。多次运行对比时可以直接 diff 两个 run 的结果。
+- **PR diff**：从产物面板或任务里点开 PR，显示 PR 相对 base 的 diff。
+- **PR 版本之间对比**：§14 的 watcher 每次看到 PR 的 head sha 变化，就在本地仓库存一个 ref
+  `refs/captain/pr/<n>/rev-<k>`（防止 force-push 后旧提交被 gc 掉）。界面上可以选"第 2 版 vs 第 3 版"，
+  本质是两个 sha 之间的 `git diff`。这对"agent 按 review 意见改了什么"特别有用。
+- **任意两个提交 / 分支对比**。
+- **跳转**：⌘ 点击跳到定义、⇧F12 找引用、悬停看签名、大纲（文件内符号）。用的是 tree-sitter 还是 LSP 在界面角落标出来，
+  启发式结果和精确结果不混在一起冒充。
+- **可链接**：所有位置都可以写成 `path:line@sha` 的链接。对话、ask、wiki、agent 输出里出现的文件路径都识别成链接，点开就在查看器里定位。
+
+### 18.3 和其他部分怎么接
+
+- 全部经方法表（§10.1）：`code.tree`、`code.read`、`code.search`、`code.diff`、`code.prRevisions`、`code.definition`、
+  `code.references`、`code.symbols`。所以 agent 也能用（`cap code diff --pr owner/repo#12 --rev 2..3 --json`），
+  虽然 agent 一般直接用 shell。
+- 代码位置：`daemon/src/code/`（`git.ts`、`gh.ts`、`search.ts`、`symbols/treesitter.ts`、`lsp/manager.ts`、`lsp/proxy.ts`），
+  `app/src/renderer/features/code/`（`CodeView.tsx`、`DiffView.tsx`、`FileTree.tsx`、`QuickOpen.tsx`、`monacoSetup.ts`、`providers.ts`）。
+- LSP 服务器由 Supervisor 以普通子进程管理（不是 agent run，不进 runs 表），按工作区和语言各起一个，空闲 10 分钟关闭。
+- 大文件和二进制：超过 1 MB 的文件默认不渲染，diff 里二进制只显示"已修改"。
+
+### 18.4 不做什么
+
+- **不编辑**。只读。需要改就点"在编辑器中打开"（调用配置里的编辑器，比如 `code -g path:line`），或者让 agent 改。
+- 不做补全、重构、调试、运行/测试面板、插件市场、多根工作区。
+- 不做合并冲突解决界面。
+- 不在应用里往 GitHub 发 review 评论（以后可以考虑，属于外部写操作，要单独设计）。
+- 不做 blame 视图（v1；以后加很便宜，`git blame --porcelain` 就够）。
+
+### 18.5 什么时候做
+
+- **M3**：run 改动的 diff 视图（任务详情的"改动"标签）、PR diff、文件查看、ripgrep 搜索。审阅 agent 产出从 M3 起就需要。
+- **M5**：PR 版本之间对比、tree-sitter 跳转、大纲、路径链接识别。
+- **M6（可选）**：LSP 精确跳转。
+
+### 18.6 风险（诚实版）
+
+- **滑向重 IDE**：每加一个"顺手"的功能都离 VS Code 更近。18.4 的边界就是为了挡这个；真需要重功能时直接跳到外部编辑器。
+- **tree-sitter 跳转是启发式**：同名符号、重载、动态语言里会跳错。界面上标注来源，需要精确时开 LSP。
+- **LSP 配置琐碎**：每种语言的服务器要自己装、项目要能被它正确识别（tsconfig、go.mod）。v1 不承诺"开箱即用"，只承诺"装了就能用"。
+- **PR 旧版本取不到**：如果 watcher 没来得及在 force-push 前看到某个版本，那个版本就没有本地 ref；GitHub 上它可能已经不可达。
+  轮询间隔 5 分钟意味着两次快速 push 之间的版本可能缺失，界面上如实显示"中间有版本未捕获"。
+
+## 19. 风险与开放问题（诚实版）
 
 **R1 · daemon 是新的单点。** 窗口关闭不再影响 agent，但 daemon 崩溃或升级仍会打断所有 agent（除非
 M0 的 `--bg` spike 成功，把 Claude 进程交给 Claude Code 自己的监管）。会话恢复能接上对话，进行中的工具
@@ -1512,7 +1583,7 @@ adapter 来时一定还要改。别把 v1 当作已经模型无关。
   我倾向单独的状态仓库。
 - Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
 
-## 19. 未来方向：云端与多人（v1 不做）
+## 20. 未来方向：云端与多人（v1 不做）
 
 Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端持久化、agent 用云端的 agent、规划时和别人协作
 （Google 登录、多人同时编辑计划，大概率用 Yjs 之类的 CRDT）。v1 不扩范围，但现在留几个几乎零成本的接缝：
@@ -1529,7 +1600,7 @@ Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端
 真正上云时还要面对的事（现在不解决）：多用户权限、终端流跨网络的延迟、云端 agent 访问本地代码仓库、
 SQLite 换成服务端数据库（事件表结构可以照搬）。
 
-## 20. Review 记录（v0.1 → v0.2）
+## 21. Review 记录（v0.1 → v0.2）
 
 草稿完成后，5 个 agent 各自独立读了最终版文档（不看我的结论），分别从 5 个方向 review。
 大部分意见被采纳；拒绝或部分采纳的写了理由。
