@@ -1,0 +1,26 @@
+# git hooks (docs/TECH_DESIGN.md §4.10). Same hooks run in agent worktrees.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: prettier
+      glob: '*.{ts,tsx,js,cjs,mjs,json,yml,yaml,md}'
+      run: pnpm exec prettier --write --ignore-unknown {staged_files}
+      stage_fixed: true
+    - name: eslint
+      glob: '*.{ts,tsx,js,cjs,mjs}'
+      run: pnpm exec eslint --max-warnings 0 {staged_files}
+
+commit-msg:
+  jobs:
+    - name: commitlint
+      run: pnpm exec commitlint --edit {1}
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: typecheck
+      run: pnpm typecheck
+    - name: depcruise
+      run: pnpm depcruise
+    - name: unit
+      run: pnpm test:unit
