@@ -822,6 +822,8 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 - **好处**：成本和上下文占用直接来自 stream-json（`result` 事件的 `total_cost_usd`、assistant 消息的 usage），
   是准确值；状态也是确定的（一轮的开始和 `result` 事件），Captain 不需要启发式。
 - **代价**：Captain 平时没有 TUI，斜杠命令之类的交互功能只能在“在终端里打开”时用。
+- **退路（Luke 已同意）**：如果 M0 实测 headless 长寿进程或 headless ⇄ pty 切换不可靠，Captain 退回和 worker
+  一样的交互式终端会话，对话坞显示它的终端。`captain_messages`、`cap captain say` 保留，过滤做不到的部分就先不做。
 
 ```sql
 CREATE TABLE captain_messages (
@@ -901,7 +903,7 @@ shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh
 第一天：`claude --bg` spike（§8.2 决策点）和会话消息 socket 能否投递。
 之后：pnpm workspace；daemon 用固定 Node 跑 node-pty + better-sqlite3 + 迁移；launchd 安装/拉起/崩溃重启；
 socket 握手；`cap` 冷启动；Electron 里一个 xterm attach 到 daemon 里的 `claude`，关窗再开屏幕正确。
-**实测**：Captain 的 headless 长寿进程（stdin stream-json 持续喂消息、排队行为）以及 headless ⇄ pty 交替 `--resume`；Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
+**实测**：Captain 的 headless 长寿进程（stdin stream-json 持续喂消息、排队行为）以及 headless ⇄ pty 交替 `--resume`（不通过则 Captain 退回终端会话，见 §11）；Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
 Claude TUI 的效果、kill daemon 后 `--resume` 恢复、launchd 下钥匙串登录是否可用。任何一项不成立先改设计。
 
 **M1 · 最小闭环（约 1 周）**
