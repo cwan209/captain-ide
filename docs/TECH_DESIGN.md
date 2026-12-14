@@ -113,20 +113,288 @@ flowchart LR
 
 ## 4. 代码结构
 
-```
-captain-ide/
-  packages/
-    protocol/    # 消息 schema（zod）、协议版本号、共享类型
-    core/        # 纯 TS：schema、迁移、命令、事件、投影、PLAN.md 生成。只被 daemon 使用
-    adapters/    # Adapter 接口 + claude-code 实现
-    daemon/      # captaind：socket 服务、Supervisor、Reconciler、Scheduler、Reaper、Policy
-    cli/         # cap：socket 客户端
-    app/         # Electron：main/、preload/、renderer/
-  docs/TECH_DESIGN.md
-  design/        # UI 设计稿（已存在）
+### 4.1 包与依赖方向
+
+pnpm workspace，6 个运行时包 + 1 个后期的 SDK 包。依赖**只能朝一个方向**：
+
+```mermaid
+flowchart BT
+  protocol[protocol<br/>类型 · schema · 方法表]
+  core[core<br/>DB · 命令 · 派生 · 渲染]
+  adapters[adapters<br/>翻译层]
+  daemon[daemon<br/>captaind]
+  cli[cli<br/>cap]
+  app[app<br/>Electron]
+  sdk[dashboard-sdk<br/>M5]
+  core --> protocol
+  adapters --> protocol
+  daemon --> core & adapters & protocol
+  cli --> protocol
+  app --> protocol
+  sdk --> protocol
 ```
 
-`core` 不依赖 daemon 的进程部分，事件回放和命令测试可以直接跑在内存 SQLite 上。
+| 包 | 职责 | 可以依赖 | 不可以依赖 | 运行在 |
+|---|---|---|---|---|
+| `protocol` | 所有共享类型、zod schema、方法表、权限矩阵、状态转移表、线协议编码 | 只有 zod | 任何别的包、任何 Node API | daemon / CLI / Electron main / renderer |
+| `core` | SQLite schema 与迁移、命令（唯一写路径）、查询、派生计算、PLAN.md 与快照渲染 | protocol、better-sqlite3 | adapters、daemon、任何进程/网络/文件监视 | 只在 daemon（和测试）里 |
+| `adapters` | 每种 agent 的"翻译"：命令行怎么拼、hook/流怎么解析成中性事件、消息怎么投递 | protocol | core、daemon、node-pty（不碰进程） | 只在 daemon 里 |
+| `daemon` | 把以上组装成常驻服务：socket、进程、对账、调度、策略、Dashboard 数据源 | core、adapters、protocol、node-pty、@xterm/headless | cli、app | launchd 下的固定版本 Node |
+| `cli` | `cap`：方法表 → 命令行；少量不需要 daemon 的本地命令 | protocol | core、daemon、任何原生模块 | 任意 Node（随 daemon 安装） |
+| `app` | Electron：main 只做 socket 客户端和桥接，renderer 是全部 UI | protocol | core、daemon、adapters | Electron |
+
+**机械检查**（沿用"每条规则有检查"）：
+- `dependency-cruiser` 在 CI 里检查上表的依赖方向，以及"`protocol` 不 import 任何 `node:` 模块"。
+- ESLint 自定义规则：`core/commands/**` 里禁止 `await`（§5 同步事务）；`app/src/renderer/**` 里禁止 `electron`、`ipcRenderer`，只能用 preload 暴露的 API；`adapters/**` 里禁止 `child_process`、`node-pty`。
+- 原生模块只出现在 `core` 和 `daemon` 的 `package.json` 里，CI 检查。
+
+### 4.2 目录树（到文件级）
+
+```
+captain-ide/
+  package.json                    # workspace 根：build / test / lint / e2e 脚本
+  pnpm-workspace.yaml
+  tsconfig.base.json              # strict、ES2022、moduleResolution bundler
+  eslint.config.js                # 含上面的自定义规则
+  .dependency-cruiser.cjs         # 依赖方向
+  scripts/
+    build.ts                      # 一次构建全部包，生成并注入同一个 BUILD_HASH（§7.7）
+    install-runtime.ts            # 下载固定版本 Node 到 ~/.captain/runtime/
+    license-check.ts              # 依赖许可证必须与 Apache-2.0 兼容
+  packages/
+    protocol/src/
+      index.ts
+      version.ts                  # BUILD_HASH 占位，构建时替换
+      ids.ts                      # 带前缀 UUIDv7：newId('t')、kindOf(id)、前缀匹配
+      enums.ts                    # Role、RunState、TaskIntent、AskKind、Origin …
+      transitions.ts              # run 状态转移表（§6.1），唯一定义处
+      entities.ts                 # Task、Run、Ask、Comment、WikiPage … 的 zod schema 与推导类型
+      events.ts                   # 事件类型联合：'task.created' | 'run.started' | …
+      agent-events.ts             # 中性 AgentEvent（§8.1）
+      permissions.ts              # 角色 × 方法 权限矩阵（§10.4）
+      errors.ts                   # 错误码 ↔ CLI 退出码（§10.3）
+      methods/
+        define.ts                 # defineMethod()：名字、参数/结果 schema、权限、是否改状态、CLI 注解
+        index.ts                  # METHODS：汇总所有方法的唯一方法表
+        task.ts  plan.ts  run.ts  ask.ts  comment.ts  wiki.ts  artifact.ts
+        captain.ts  events.ts  dashboard.ts  secret.ts  daemon.ts  system.ts
+      wire/
+        frames.ts                 # 控制帧（长度前缀 JSON）与终端二进制帧编解码
+        handshake.ts              # hello / welcome / reject
+
+    core/src/
+      index.ts                    # createCore(db) → { cmd, query }，唯一出口
+      db/
+        open.ts                   # 打开库、WAL、pragma
+        migrate.ts                # 按序执行 migrations/，记录 schema 版本
+        migrations/0001_init.sql  # §5 全部表
+        backup.ts                 # db.backup() 在线备份
+      tx.ts                       # command() 包装：同步事务、写事件、CAS、幂等、dry-run
+      events/
+        append.ts                 # 追加事件，返回 seq
+        read.ts                   # 按 seq / entity / actor 读
+        inverse.ts                # 生成反向事件（M6 回滚用）
+      commands/                   # 每个文件一组命令，全部是同步函数
+        task.ts  plan.ts  run.ts  ask.ts  comment.ts  wiki.ts  artifact.ts
+        captainMessages.ts  dashboard.ts  meta.ts
+      queries/
+        tree.ts                   # 子树、递归 CTE、带派生字段
+        inbox.ts                  # Needs you，按 route_to 聚合
+        runs.ts  wiki.ts  search.ts
+      derive/                     # 纯函数，无 DB 访问，最好测
+        ready.ts                  # 哪些任务 ready
+        waves.ts                  # 依赖分层
+        criticalPath.ts           # S/M/L 权重最长路径
+        badges.ts                 # 子树的 asks / FAIL 聚合
+        displayState.ts           # intent + 当前 run → 显示状态
+      render/
+        planMd.ts                 # plans.prose + 树 → PLAN.md
+        snapshot.ts               # tasks.json / PLAN.tree.json / comments / wiki md
+      anchors.ts                  # 评论锚点模糊匹配（quote + prefix + suffix）
+    core/test/                    # 内存 SQLite；命令、派生、回放测试
+
+    adapters/src/
+      types.ts                    # Adapter、LaunchPlan、SendAction、StatusReading（§8.1）
+      registry.ts                 # id → Adapter
+      claude-code/
+        index.ts                  # 组装出 Adapter 实现
+        launch.ts                 # pty / headless 两种命令行
+        settings.ts               # 每个 run 的 settings.json：hooks、statusLine、工具白名单、Bash 规则
+        hook-schemas.ts           # 各 hook stdin 的 zod schema
+        stream-schemas.ts         # stream-json 事件的 zod schema
+        translate.ts              # hook / stream 事件 → AgentEvent
+        send.ts                   # 选择投递方式；剥控制字符；bracketed paste 编码
+        screen.ts                 # "是否在空输入提示符"判断（读 ScreenProbe）
+        statusline.ts             # 解析 statusLine JSON，转发用户原来的 statusLine
+    adapters/test/fixtures/       # 真实 hook / stream 样本，契约测试（R3）
+
+    daemon/src/
+      main.ts                     # 入口：按 §7.2 的顺序启动
+      config.ts                   # 读 ~/.captain/config.json，zod 校验，热加载
+      log.ts                      # 结构化日志 → ~/.captain/logs/
+      lifecycle/
+        singleInstance.ts         # 用 socket 当锁（§7.1）
+        startup.ts                # 启动顺序编排
+        crashLoop.ts              # meta 里的崩溃计数、安全模式
+        drain.ts  upgrade.ts      # §7.6
+        launchd.ts                # 生成 plist、launchctl bootstrap / kickstart / bootout
+      server/
+        socketServer.ts           # 监听、连接管理
+        connection.ts             # 握手、帧读写
+        identity.ts               # run token 校验 → actor（§10.4）
+        dispatch.ts               # 查方法表 → 权限 → 调 core / supervisor → 回包
+        subscriptions.ts          # 事件订阅、sinceSeq 补发
+        terminalStream.ts         # 终端连接：快照 + 实时字节、背压丢帧
+      supervisor/
+        supervisor.ts             # spawn / send / kill 的总入口，持有所有活跃 run
+        ptyProcess.ts             # node-pty 封装
+        pipeProcess.ts            # headless（Captain、verifier）子进程封装
+        procTree.ts               # 定时采样进程树写 .pid 文件
+        screen.ts                 # 每个 run 一个 @xterm/headless + serialize，维护 parsedSeq
+        logWriter.ts  keyframes.ts
+      reconcile/
+        reconciler.ts             # §7.3
+        resume.ts                 # §7.5，含恢复失败兜底
+        spool.ts                  # 回灌 hook 暂存
+      scheduler/
+        scheduler.ts              # 派发 ready 叶子
+        reaper.ts                 # stuck 判定
+        limits.ts                 # spawn 速率、深度、子任务数
+      policy/
+        policies.ts               # 规则定义
+        onStop.ts                 # PR 挂接、风格检查
+        onPermission.ts           # PermissionRequest 的允许 / 拒绝 / 转 ask
+      captain/
+        chat.ts                   # captain_messages 打标、轮次归并（§11）
+        checkpoint.ts             # checkpoint / prime
+      dashboard/
+        loader.ts                 # 监视 ~/.captain/dashboard/，校验、热加载、自动 commit
+        approvals.ts              # 需要 Luke 批准的改动（§16.4）
+        secrets.ts                # 钥匙串读写、按主机绑定替换
+        sources/ http.ts  prometheus.ts  logTail.ts  command.ts  captain.ts
+      workers/
+        snapshot.worker.ts        # 快照导出、PLAN.md 生成，放 worker_thread
+        backup.worker.ts
+
+    cli/src/
+      main.ts                     # argv → 找方法 → 调 daemon → 输出 → 退出码
+      build-commands.ts           # 从 METHODS + 注解生成命令树和帮助
+      args.ts                     # 参数解析、-file / stdin、--expect-version
+      output.ts                   # JSON 信封、人类可读格式、截断、分页
+      client.ts                   # socket 客户端、握手、超时
+      local/                      # 不需要 daemon 的命令
+        daemon.ts                 # install / start / stop / status / upgrade
+        hook.ts                   # cap hook：转发给 daemon，失败写 spool
+        statusline.ts
+    cli/bin/cap                   # #!/usr/bin/env node 薄壳
+
+    app/src/
+      main/
+        index.ts                  # 创建窗口、菜单、快捷键
+        daemonClient.ts           # 到 daemon 的控制连接、重连、build hash 比对
+        terminalBridge.ts         # 每个终端：daemon 终端连接 ↔ MessageChannelMain
+        kickstart.ts              # 连不上时 launchctl kickstart
+      preload/
+        index.ts                  # contextBridge 暴露 rpc.call / events.subscribe / terminal.open
+      renderer/
+        main.tsx  App.tsx  routes.tsx
+        api/      rpc.ts  useQuery.ts  useEvents.ts  useMutation.ts
+        store/    tasks.ts  runs.ts  asks.ts  captain.ts  ui.ts      # zustand，只存视图状态
+        terminal/ XtermView.tsx   # WebGL renderer，port.onmessage → term.write，不经 React state
+        ui/       # 基础组件、主题、快捷键提示
+        features/
+          home/          TaskList.tsx  ParentRow.tsx  Badges.tsx  CaptainStatus.tsx  NeedsYou.tsx  ArtifactsPanel.tsx
+          tree/          TreeView.tsx  elkLayout.ts  nodes/  edges/
+          task-detail/   TaskDetail.tsx  RunsTable.tsx  TerminalPane.tsx  ReplayScrubber.tsx  VerdictBadge.tsx
+          plan-review/   PlanTree.tsx  PlanProse.tsx  CommentThreads.tsx  NodeContextMenu.tsx
+          wiki/          WikiList.tsx  WikiPage.tsx  SupersededBanner.tsx
+          captain-dock/  ChatView.tsx  TurnGroup.tsx  SlashInput.tsx  RawEventsView.tsx
+          dashboard/     Grid.tsx  widgets/  CustomWidgetFrame.tsx
+    app/electron-builder.yml
+
+    dashboard-sdk/                # M5：自定义 widget 用的 hooks 和组件
+  e2e/                            # Playwright（Electron）：UI 动作 ↔ 方法一一对应的检查等
+  docs/  design/
+```
+
+### 4.3 关键接口
+
+**方法定义**（`protocol/methods/define.ts`）。方法表是 daemon 分发、权限检查、CLI 生成、renderer 调用的共同来源：
+
+```ts
+export interface MethodDef<P extends z.ZodTypeAny, R extends z.ZodTypeAny> {
+  name: `${Noun}.${string}`;          // 'task.update'
+  params: P; result: R;
+  mutates: boolean;                   // true → 支持 dryRun、idempotencyKey、写事件
+  perm: Permission;                   // 查 permissions.ts 的矩阵
+  target?: 'core' | 'supervisor' | 'dashboard' | 'daemon';   // dispatch 交给谁
+  cli: { verb: string; positional?: (keyof z.infer<P>)[]; fileArgs?: string[];
+         aliases?: Record<string, string>; examples: string[] };
+}
+export const defineMethod = <P extends z.ZodTypeAny, R extends z.ZodTypeAny>(m: MethodDef<P, R>) => m;
+```
+
+**命令包装**（`core/tx.ts`）。所有写都经过它，保证"一次事务 = 状态表更新 + 事件 + 幂等记录"：
+
+```ts
+export interface Ctx { actor: Actor; now: string; dryRun: boolean; idempotencyKey?: string }
+export type Command<P, R> = (db: Db, ctx: Ctx, params: P, emit: (e: EventInput) => void) => R;
+
+export function command<P, R>(name: string, fn: Command<P, R>) {
+  return (db: Db, ctx: Ctx, params: P): { result: R; events: Event[] } => {
+    // 1. 幂等命中 → 直接返回记录的结果
+    // 2. db.transaction(() => { fn(...)；追加事件；写幂等记录 })()
+    // 3. dryRun → 同样执行后抛出特殊异常回滚，返回本应产生的事件
+  };
+}
+```
+
+**Supervisor**（`daemon/supervisor/supervisor.ts`）。daemon 里唯一碰进程的地方：
+
+```ts
+export interface Supervisor {
+  start(runId: RunId, plan: LaunchPlan): Promise<void>;
+  send(runId: RunId, text: string, opts?: { interrupt?: boolean }): Promise<SendResult>;
+  stop(runId: RunId, opts?: { force?: boolean }): Promise<void>;
+  attach(runId: RunId, sink: TerminalSink): { snapshot: Snapshot; detach(): void };
+  screen(runId: RunId, lines?: number): string;           // 给 cap run screen 和 adapter 的 ScreenProbe
+  onAgentEvent(fn: (runId: RunId, ev: AgentEvent) => void): void;
+  active(): RunId[];
+}
+```
+
+**dispatch 流程**（`daemon/server/dispatch.ts`），一个请求走过的路径：
+
+```
+帧解码 → identity（token → actor）→ METHODS[name] 校验 params
+  → permissions(actor, method, target 资源) → 按 target 交给 core.cmd / supervisor / dashboard
+  → 结果按 result schema 校验 → 回包；mutates 的方法把新事件推给订阅者
+```
+
+### 4.4 三个进程各自怎么组织
+
+- **daemon**：`main.ts` 只做编排，不含业务逻辑。业务分三层：`server/`（进来的请求）→ `core`（数据）/`supervisor/`（进程）→ `adapters`（翻译）。后台循环（scheduler、reaper、procTree 采样、dashboard 数据源轮询）各自一个模块，由 `startup.ts` 统一启动和停止，drain 时按相反顺序停。重活放 `workers/`，保证事件循环不被阻塞（R1）。
+- **Electron**：`main/` 不持有任何业务状态，只有两件事：一条到 daemon 的控制连接（rpc、事件订阅透传给 renderer），以及每个打开终端的字节桥。`renderer/` 按页面分 `features/`，每个 feature 只通过 `api/` 的 hooks 读写，`store/` 只放视图状态（选中项、展开状态、缓存的查询结果），真正的状态永远以 daemon 为准。终端组件独立于 React 状态。
+- **CLI**：`main.ts` 是一个通用解释器：根据方法表和注解把参数翻译成请求，几乎没有按命令写的代码。按命令手写的只有 `local/` 里那几个必须在 daemon 不在时工作的命令。CLI 打包成单文件，随 daemon 安装在同一目录，保证版本一致（§7.7）。
+
+### 4.5 测试分布
+
+| 包 | 测什么 | 怎么测 |
+|---|---|---|
+| protocol | schema、转移表、权限矩阵的完整性（每个方法都有权限、有 CLI 注解、有示例） | vitest，纯函数 |
+| core | 每个命令；派生函数；从事件回放重建状态表与原表一致 | vitest + 内存 SQLite |
+| adapters | hook / stream 样本 → AgentEvent；命令行拼接；控制字符清洗 | vitest + fixtures（Claude Code 升级后先跑） |
+| daemon | 启动顺序、对账、恢复、spool、drain；用一个假 agent（脚本模拟 hooks 和输出）代替 Claude | vitest + 真 pty 的集成测试 |
+| cli | 方法表生成的命令、退出码、JSON 信封 | 起一个测试 daemon 跑真实命令 |
+| app | 关键页面；每个 UI 动作恰好调一个方法（§10.1） | Playwright（Electron） |
+
+### 4.6 构建与安装产物
+
+- `scripts/build.ts` 一次产出三样东西，带同一个 `BUILD_HASH`：
+  - `dist/daemon/`：esbuild 打包的 daemon + CLI 单文件 + 原生模块（针对固定 Node 版本编译）。安装到 `~/.captain/daemon/<hash>/`，`~/.captain/daemon/current` 指向它（升级时原子切换，§7.6）。
+  - `dist/app/`：electron-builder 产出的 `.app`。Electron 不含任何原生模块。
+  - `cap` 的 shim：`~/.local/bin/cap` → `~/.captain/daemon/current/cap`。
+- 开发模式：`pnpm dev` 起一个用开发目录（`~/.captain-dev/`）的 daemon 和带热更新的 Electron，不碰正在日常使用的那套。这一点很重要：用 Captain 开发 Captain 时，开发版崩了不能把日用版的 agent 带走。
 
 ## 5. 数据模型
 
