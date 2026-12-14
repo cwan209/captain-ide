@@ -216,7 +216,8 @@ export class RunsService {
 
     const result = await this.d.supervisor.start(id, plan);
     if (!result.ok) {
-      // Not answered by keystroke and not written to ~/.claude.json: a person decides (spike §8).
+      // Never answered by keystroke. Trust is written only for Captain's own worktrees (Luke, 12/14);
+      // any other directory is the person's call (spike §8).
       this.d.repo.touch(id, { signal: 'blocked:workspace_trust' });
       this.needsUser(
         rec,

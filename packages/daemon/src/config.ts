@@ -6,6 +6,10 @@ export interface DaemonConfig {
   home: string;
   socketPath: string;
   runsDir: string;
+  /** Worktrees Captain creates (M2); only these get Claude trust written for them. */
+  worktreesDir: string;
+  /** Copies of files Captain changes outside its home, taken before each write. */
+  backupsDir: string;
   spoolDir: string;
   logsDir: string;
   userKeyPath: string;
@@ -35,6 +39,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     home,
     socketPath: join(home, 'captaind.sock'),
     runsDir: join(home, 'runs'),
+    worktreesDir: join(home, 'worktrees'),
+    backupsDir: join(home, 'backups'),
     spoolDir: join(home, 'spool'),
     logsDir: join(home, 'logs'),
     userKeyPath: join(home, 'user.key'),
