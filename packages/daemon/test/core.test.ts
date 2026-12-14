@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { listProcesses } from '../src/domains/runs/supervisor.ts';
 import { controlClient, startTest, tmpHome, until, userCredential } from './helpers.ts';
@@ -55,6 +56,25 @@ describe('daemon on core', () => {
     const stopped = await c.call('run.stop', { id: runId, force: true }, { confirmed: true });
     expect(stopped).toMatchObject({ ok: true, result: { run: { state: 'killed' } } });
     await until(() => evts.some((e) => e.type === 'run.ended'), 3000, 'run.ended');
+
+    // Delete (§5.9): a dry run frees nothing; the real one removes the run's directory too.
+    const runDir = join(t.config.runsDir, runId);
+    expect(existsSync(runDir)).toBe(true);
+    const preview = await c.call('task.delete', { id: taskId }, { dryRun: true });
+    expect(preview).toMatchObject({ ok: true, result: { tasks: 1, runs: 1 } });
+    expect((preview['result'] as { bytesFreed: number }).bytesFreed).toBeGreaterThan(0);
+    expect(existsSync(runDir)).toBe(true);
+    expect(await c.call('task.delete', { id: taskId })).toMatchObject({
+      ok: false,
+      error: { code: 'confirm_required' },
+    });
+    const deleted = await c.call('task.delete', { id: taskId }, { confirmed: true });
+    expect(deleted).toMatchObject({ ok: true, result: { tasks: 1, runs: 1 } });
+    expect(existsSync(runDir)).toBe(false);
+    expect(await c.call('task.get', { id: taskId })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found' },
+    });
   }, 30_000);
 
   test('restart: a run the old daemon left live is killed, interrupted, and asked about', async () => {

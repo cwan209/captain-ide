@@ -202,6 +202,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   }
   phase = 'ready';
   log.info('ready');
+  // Deletes that committed before a crash still owe their file removal (§5.9 step 3).
+  runs.service.runCleanups().catch((err: unknown) => {
+    log.error('cleanup retry failed', errorFields(err));
+  });
 
   return {
     started: true,

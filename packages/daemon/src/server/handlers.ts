@@ -32,10 +32,7 @@ export type Handlers = { [M in MethodName]?: Handler<M> };
  * Methods with no handler yet. The handler-table test keeps this list exact, so a method can't
  * silently stay unimplemented or be implemented twice.
  */
-export const PENDING: readonly MethodName[] = [
-  // Hard delete with tombstones and cleanup jobs (§5.9) is not in core yet.
-  'task.delete',
-];
+export const PENDING: readonly MethodName[] = [];
 
 export interface HandlerDeps {
   core(): Core;
@@ -90,6 +87,24 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.unarchive': (p, h) => ({
       restored: run(d.core().cmd.tasks.unarchive(ctx(h), p), h).restored.length,
     }),
+
+    // §5.9: core deletes rows and purges events in one transaction; the run directories go after.
+    'task.delete': async (p, h) => {
+      const r = run(d.core().cmd.tasks.delete(ctx(h), { id: p.id }), h);
+      const bytesFreed = await d.runs().logBytes(r.logPaths);
+      if (h.opts.dryRun !== true && r.cleanupJobId !== null) {
+        await d.runs().runCleanups(r.cleanupJobId);
+      }
+      // Worktrees, branches and PRs arrive with the git domain (M2).
+      return {
+        tasks: r.tasks,
+        runs: r.runs,
+        bytesFreed,
+        dirtyWorktrees: [],
+        unmergedBranches: [],
+        openPrs: [],
+      };
+    },
 
     'ask.create': (p, h) =>
       run(

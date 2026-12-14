@@ -1,4 +1,4 @@
-import { canTransition, RunStateSchema, type RunState } from '@captain/protocol';
+import { canTransition, newId, RunStateSchema, type RunState } from '@captain/protocol';
 import fc from 'fast-check';
 import { describe, expect, test } from 'vitest';
 import { makeCore, newToken, type TestCore } from './helpers.ts';
@@ -31,6 +31,26 @@ const PATH: Record<RunState, RunState[]> = {
 };
 
 describe('runs', () => {
+  test('create takes an id chosen by the daemon, once', () => {
+    const c = makeCore();
+    const task = c.cmd.tasks.create(c.ctx(), { title: 't' }).result.task;
+    const id = newId('run');
+    const params = {
+      id,
+      taskId: task.id,
+      role: 'worker' as const,
+      adapter: 'claude-code',
+      model: 'sonnet',
+      cwd: '/w',
+      runToken: newToken(),
+      logPath: `/runs/${id}/output.log`,
+    };
+    expect(c.cmd.runs.create(c.ctx(), params).result.run.id).toBe(id);
+    expect(() => c.cmd.runs.create(c.ctx(), { ...params, runToken: newToken() })).toThrow(
+      /already exists/,
+    );
+  });
+
   test('the transition command accepts exactly the protocol table', { timeout: 60_000 }, () => {
     const states = RunStateSchema.options;
     fc.assert(

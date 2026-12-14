@@ -65,7 +65,7 @@ describe('handshake and dispatch', () => {
     expect(fakeRun.welcome).toMatchObject({ t: 'reject', error: { code: 'forbidden' } });
   });
 
-  test('errors: unknown method, bad params, permissions, unimplemented, confirmation', async () => {
+  test('errors: unknown method, bad params, permissions, not found, confirmation', async () => {
     const { config } = await daemon();
     const ext = await controlClient(config);
     cleanups.push(() => {
@@ -95,7 +95,7 @@ describe('handshake and dispatch', () => {
     });
     expect(await user.call('task.delete', { id: 't_1234' }, { confirmed: true })).toMatchObject({
       ok: false,
-      error: { code: 'internal', message: /not implemented/ },
+      error: { code: 'not_found' },
     });
     expect(await user.call('run.stop', { id: 'r_1234' })).toMatchObject({
       ok: false,
