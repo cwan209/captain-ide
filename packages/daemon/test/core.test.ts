@@ -124,4 +124,29 @@ describe('daemon on core', () => {
     const asks = b.daemon.core.query.asks.list({});
     expect(asks.items).toMatchObject([{ kind: 'interrupted', runId: run.id }]);
   }, 20_000);
+
+  test('restart: a run left queued (never spawned) is killed, not counted as interrupted', async () => {
+    const home = tmpHome();
+    const a = await startTest(home);
+    const ctx = { actor: 'user' as const, now: new Date().toISOString() };
+    const { task } = a.daemon.core.cmd.tasks.create(ctx, { title: 't' }).result;
+    const { run } = a.daemon.core.cmd.runs.create(ctx, {
+      taskId: task.id,
+      role: 'worker',
+      adapter: 'claude-code',
+      model: 'opus',
+      cwd: '/tmp',
+      runToken: 'y'.repeat(32),
+      logPath: 'output.log',
+    }).result;
+    await a.daemon.shutdown('test');
+
+    const b = await startTest(home);
+    cleanups.push(() => b.cleanup());
+    expect(b.daemon.core.query.runs.get({ id: run.id }).run).toMatchObject({
+      state: 'killed',
+      lastSignal: 'reconciler:never_started',
+    });
+    expect(b.daemon.core.query.asks.list({}).items).toEqual([]);
+  }, 20_000);
 });

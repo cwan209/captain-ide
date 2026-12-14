@@ -150,6 +150,23 @@ describe('a worker run with a fake claude in a pty', () => {
   }, 30_000);
 });
 
+describe('spawn failure', () => {
+  test('the run leaves queued (killed, spawn_failed) and the error reaches the caller', async () => {
+    // Anything supervisor.start throws counts, e.g. node-pty's "posix_spawnp failed".
+    const t = await startTest(undefined, {
+      runs: { trust: () => Promise.reject(new Error('posix_spawnp failed.')) },
+    });
+    cleanups.push(() => t.cleanup());
+    const ctx = { actor: 'user' as const, now: new Date().toISOString() };
+    const { task } = t.daemon.core.cmd.tasks.create(ctx, { title: 't' }).result;
+    const svc = t.daemon.runs.service;
+    await expect(
+      svc.startRun({ taskId: task.id, role: 'worker', brief: 'b', model: 'opus', cwd: workdir() }),
+    ).rejects.toThrow('posix_spawnp');
+    expect(svc.list({}).items).toMatchObject([{ state: 'killed', lastSignal: 'spawn_failed' }]);
+  });
+});
+
 describe('workspace trust (spike §8): never answered by keystroke, never written', () => {
   test('known-untrusted directory: no spawn, run stays queued, a person is asked', async () => {
     const { start, needs, svc } = await setup('untrusted');

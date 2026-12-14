@@ -51,7 +51,14 @@ export async function interruptPreviousRuns(
   opts: { graceMs: number },
 ): Promise<number> {
   const stale = repo.active();
+  let interrupted = 0;
   for (const run of stale) {
+    if (run.state === 'queued') {
+      // Never spawned (the daemon stopped between the row and the spawn): nothing to resume.
+      repo.transition(run.id, 'killed', 'certain', 'reconciler:never_started');
+      log.warn('queued run dropped at daemon restart', { runId: run.id });
+      continue;
+    }
     if (run.pid !== null && run.pidStart !== null) {
       signalGroup(run.pgid ?? run.pid, 'SIGTERM');
       await killRecorded([{ pid: run.pid, start: run.pidStart }], {
@@ -68,6 +75,7 @@ export async function interruptPreviousRuns(
       });
       log.warn('run interrupted by daemon restart', { runId: run.id, was: run.state });
     }
+    interrupted++;
   }
-  return stale.length;
+  return interrupted;
 }
