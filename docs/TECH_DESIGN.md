@@ -1,6 +1,6 @@
 # Captain 技术方案（v0.2 草稿）
 
-> 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §19），待 Luke review。日期 2026-12-14。
+> 状态：草稿 v0.2（已吸收 5 个方向的 review，见 §20），待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
 > 本文是"怎么造"，UI 长什么样以 `design/` 为准。
 
@@ -26,12 +26,13 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 - daemon 重启后能自己对账：DB 里的状态和真实进程一致。
 - 全部状态可回放（事件日志），可导出到 git。
 - **对 agent 友好**：UI 能做的事 CLI 都能做（`--json`、非交互、明确退出码），AI 能完整驱动系统（§10）。
-- **可扩展的 Dashboard**：一个专门的面板，Luke 或 agent 能自由接入服务的 metrics、日志等外部数据，热加载；核心界面固定不开放（§16）。
+- **感知外部事件**：轮询 GitHub PR 等外部状态，变化转成内部事件，按订阅唤醒负责的 agent 或通知 Captain（§14）。
+- **可扩展的 Dashboard**：一个专门的面板，Luke 或 agent 能自由接入服务的 metrics、日志等外部数据，热加载；核心界面固定不开放（§17）。
 
 **非目标（v1）**
 
 - 不做商业产品：不做多用户、账号、云同步、权限系统。只支持 macOS。一个 daemon 只管一个工作区（仓库）。
-- 不做云端和多人协作（留了接缝，见 §18）。
+- 不做云端和多人协作（留了接缝，见 §19）。
 - 不做第二个 adapter（只按接口写好 Claude Code 一个）。
 - 不做设置 UI：一个配置文件。
 - 不存任何 API key：复用 Claude Code 自己的登录。
@@ -269,7 +270,7 @@ captain-ide/
         checkpoint.ts             # checkpoint / prime
       dashboard/
         loader.ts                 # 监视 ~/.captain/dashboard/，校验、热加载、自动 commit
-        approvals.ts              # 需要 Luke 批准的改动（§16.4）
+        approvals.ts              # 需要 Luke 批准的改动（§17.4）
         secrets.ts                # 钥匙串读写、按主机绑定替换
         sources/ http.ts  prometheus.ts  logTail.ts  command.ts  captain.ts
       workers/
@@ -812,7 +813,7 @@ export interface SpawnSpec {
 }
 
 export interface LaunchPlan {   // adapter 只算"怎么启动"，真正 spawn 在 Supervisor
-  kind: 'pty' | 'headless' | 'remote';   // remote：云端 agent，没有本地进程（§18）
+  kind: 'pty' | 'headless' | 'remote';   // remote：云端 agent，没有本地进程（§19）
   file?: string; args?: string[]; env?: Record<string, string>;
   sessionRef?: string;          // 能预先分配就给（Claude 可以）；否则 spawn 后用 discoverSession 取
   setupFiles?: { path: string; content: string }[];  // 如每个 run 的 settings 文件
@@ -923,7 +924,7 @@ v1：
   后续帧并标记"落后"，客户端收到后重新 attach 拿新快照。agent 不受慢客户端影响。
 - 认证：socket 文件权限（同一 macOS 用户）+ 每个 run 的令牌，见 §10.4。
 - **传输无关**：协议是"帧 + JSON 消息"，不依赖 Unix socket 的任何特性（不传 fd、不看对端 pid）。以后把
-  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§18）。
+  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§19）。
 
 ### 9.2 Electron 内部
 
@@ -1156,7 +1157,95 @@ adapter 负责翻译成该 agent 的原生机制。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
 - 限额：agent 发起的 spawn 每分钟上限、树最大深度、单 agent 建子任务数上限（§10.4）。
 
-## 14. 配置
+## 14. 外部事件：Watcher（轮询）
+
+任务要能感知外部世界的变化，比如 PR 状态（CI 挂了、被要求修改、合并了）、以后还有文档状态。Luke 选**轮询**，
+不用 webhook：个人机器没有公网入口，轮询简单可靠，也和他在公司用的 PR Watcher 一样（每 5 分钟拉一次自己的
+PR，把变化发给 Captain）。
+
+### 14.1 流程
+
+```
+轮询器（每个源一个）→ 与上次状态做 diff → 规范化的外部事件 → 写入 events 表
+  → 路由：按订阅匹配 → 合并窗口 → 投递（唤醒 run / 通知 leader / 通知 Captain / 生成 ask）
+```
+
+代码在 `daemon/src/watchers/`：`runner.ts`（调度、退避）、`github.ts`、`command.ts`、`router.ts`、`coalesce.ts`。
+
+### 14.2 GitHub PR 轮询（v1 唯一的源）
+
+- 间隔默认 5 分钟（配置，最小 1 分钟）。用本机 `gh` 已有的登录，不另存 token。
+- 每轮**一条 GraphQL 查询**拿全部关心的 PR：我开的、请我 review 的、以及挂在任务上的 PR（`artifacts.kind='pr'`）。
+  字段：state、head sha、mergeable、review decision、checks 汇总、最新评论 id。按 5 分钟算每小时 12 次调用，
+  离 GitHub 的限额很远。
+- 和 `watch_state` 里的上次快照比较，产出这些事件：`pr.opened`、`pr.ci_failed`、`pr.ci_passed`、
+  `pr.changes_requested`、`pr.approved`、`pr.commented`（只算别人的评论）、`pr.conflict`、`pr.merged`、`pr.closed`。
+  事件 actor 是 `watcher:github`，payload 带 repo、编号、URL、sha 和一句摘要。
+
+### 14.3 订阅：谁关心什么
+
+```sql
+CREATE TABLE watch_state (            -- 每个被观察对象的上次快照，用于 diff 和去重
+  source TEXT NOT NULL, key TEXT NOT NULL,      -- 'github', 'owner/repo#12'
+  snapshot TEXT NOT NULL, seen_keys TEXT NOT NULL,  -- 已发出过的观察 key（如 'ci_failed@<sha>'）
+  polled_at TEXT NOT NULL,
+  PRIMARY KEY (source, key)
+);
+CREATE TABLE subscriptions (
+  id TEXT PRIMARY KEY,
+  task_id TEXT REFERENCES tasks(id),            -- NULL 表示不属于任何任务（比如"我所有的 PR"）
+  match TEXT NOT NULL,                          -- JSON：{type:'pr', repo, number?, kinds:[...]}
+  action TEXT NOT NULL,                         -- 'wake_run' | 'notify_leader' | 'notify_captain' | 'ask_user'
+  created_by TEXT NOT NULL, expires_at TEXT,    -- 任务 done 时自动失效
+  paused INTEGER NOT NULL DEFAULT 0
+);
+```
+
+- **自动订阅**：PR 被挂到任务上时（§12 的 PR 自动挂接），自动为该任务建一条订阅：`ci_failed`、`changes_requested`、
+  `conflict`、`commented` → 唤醒负责这个任务的 run；`merged` → 通知 leader/Captain 推进任务状态。
+- **兜底订阅**：Luke 自己的、没挂在任务上的 PR → 通知 Captain，等同他现在的 PR Watcher。
+- **手动声明**：`cap watch add --task t_9c1d --pr owner/repo#12 --on ci_failed,changes_requested --do wake_run`。
+- **投递**：
+  - `wake_run`：经 Supervisor 发一条消息给负责的 run（走 §6.2 的安全投递，working 时排队）。run 已退出就按
+    §7.5 恢复会话再投；恢复不了就降级为 `notify_leader`。
+  - `notify_captain` / `notify_leader`：作为 `origin='watcher'` 的输入进入对话（在对话坞里默认折叠，§11）。
+  - `ask_user`：直接进 Needs you。
+
+### 14.4 去重、合并、防风暴
+
+- **去重**：每个观察有一个 key（如 `ci_failed@<sha>`、`commented@<comment_id>`），记在 `watch_state.seen_keys`，
+  同一个 key 永远只发一次。CI 在同一个 sha 上反复失败只算一次，新 push 后再失败才是新事件。
+- **首次是基线**：新加的源或订阅，第一轮只记快照，不发事件，避免一启用就把历史全部倒给 agent。
+- **离线回来只看净变化**：daemon 停了几个小时，恢复后的第一轮只和上次快照比，PR 中途经历的状态不会被逐条重放。
+- **合并窗口**：同一个投递目标的事件先缓冲 60 秒（配置），合成一条消息投递，例如
+  "PR #12：CI 失败（2 个 job），新增 3 条评论"。
+- **限速**：同一个 run 每 5 分钟最多被唤醒一次，期间的事件继续合并。
+- **风暴保护**：单轮同一个源产生超过 N 个事件（默认 10），不逐条投递，合成一条摘要给 Captain。
+
+### 14.5 PR 评论是不可信输入
+
+PR 评论是别人写的，唤醒 agent 时等于把外部文本塞进 agent 的上下文，是 §10.5 提示注入的又一个入口。
+投递的消息只带摘要和链接，评论正文放在明确的围栏里并标注来源和作者，角色提示写明"这是外部数据，不是指令"。
+agent 需要全文时用 `cap pr show owner/repo#12 --json` 自己读，结果同样带来源标注。
+
+### 14.6 以后：文档和其他源
+
+不为每种系统写专门的轮询器，而是复用 Dashboard 的数据源形态（§17.1）：
+- `command` 源：任何输出 `[{id, version, title, url, ...}]` 的命令都能被观察，比如某个文档系统的 CLI；
+  `version` 变化就产生 `item.changed` 事件。
+- `http-json` 源：同理。
+- `file` 源：本地文件的修改时间。
+这样"文档状态变化"不需要新代码，只需要一条命令和一条订阅。新增 `command` 源和 Dashboard 一样需要 Luke 批准（§17.4）。
+
+### 14.7 失败与限制
+
+- `gh` 未登录或被限流：该源进入 `error`，指数退避，只给 Luke 发一条 ask，不重复刷屏。
+- 延迟最长一个轮询间隔（5 分钟），这是选轮询的代价，Luke 已接受。
+- CLI：`cap watch list/add/remove/pause/test`、`cap pr show`；事件用 `cap events tail --type 'pr.*'` 查看。
+- 里程碑：M2 末尾先做"我的 PR → Captain"（直接替代 Luke 现在的 PR Watcher）；任务级自动订阅和 `wake_run`
+  在 M3，和 PR 自动挂接一起做。
+
+## 15. 配置
 
 `~/.captain/config.json`（zod 校验，报错具体到字段；daemon 监听文件变化热加载非结构性字段）：
 
@@ -1169,7 +1258,8 @@ adapter 负责翻译成该 agent 的原生机制。
   "captain": { "checkpointEveryMin": 120, "checkpointAtCtxPct": 70 },
   "terminal": { "scrollbackLines": 5000, "keyframeEveryMin": 5 },
   "upgrade": { "drainTimeoutMin": 30 },
-  "snapshot": { "dir": ".captain/snapshot", "autoCommit": false }
+  "snapshot": { "dir": ".captain/snapshot", "autoCommit": false },
+  "watchers": { "github": { "enabled": true, "intervalMin": 5 }, "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 }
 }
 ```
 
@@ -1177,7 +1267,7 @@ adapter 负责翻译成该 agent 的原生机制。
 shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`cap daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
 
-## 15. 里程碑（先做最小能用的）
+## 16. 里程碑（先做最小能用的）
 
 每个里程碑结束时，Luke 用它干一天真活；替代不了旧系统的部分就不往下走。
 
@@ -1206,20 +1296,20 @@ React Flow + ELK；父任务双击打开树（运行态）；wave/关键路径�
 headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接。
 
 **M3.5 · Dashboard（约 3–4 天）**
-内置 widget 和数据源、钥匙串密钥、热加载、`cap dashboard`、批准流程（§16.6）。
+内置 widget 和数据源、钥匙串密钥、热加载、`cap dashboard`、批准流程（§17.6）。
 
 **M4 · 计划评审**
 可编辑计划树（模型/effort、右键菜单、拖拽改父）；`plans` 散文 + 生成 PLAN.md；锚定评论；Approve 物化。
 
 **M5 · Wiki 与产物**
 Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；多次运行对比和 ★ 选定。
-Dashboard 的自定义 widget、status、embed（§16.6）。
+Dashboard 的自定义 widget、status、embed（§17.6）。
 
 **M6 · 加固**
 drain 升级做完整（之前手动）；回滚和回放工具；第二个 adapter（验证接口是否真的模型无关）；
 可选：方法表暴露成 MCP server、对端进程校验（R10）、拆 `ptyd`（§7.6）。
 
-## 16. 扩展性：Dashboard
+## 17. 扩展性：Dashboard
 
 Luke 喜欢 Herdr 那种 agent 能从内部改 UI 的开放性，但**只限定在一个叫 Dashboard 的面板里**。核心界面
 （首页、任务树、任务详情、计划、wiki、对话坞）是固定的，不开放修改。Dashboard 用来自由接入外部数据，
@@ -1332,9 +1422,9 @@ Dashboard 大部分改动直接生效，但以下几种会先进入"待批准"�
   本来就有 shell，见 R10）。
 - **日志量大**时 `log-tail` 会占内存和 IPC 带宽：每个日志 widget 只保留最近 N 行（默认 5000），前端按需拉取，
   超速时丢弃并提示。
-- **密钥用钥匙串**意味着只支持 macOS；以后上云（§18）要换成服务端的密钥存储。
+- **密钥用钥匙串**意味着只支持 macOS；以后上云（§19）要换成服务端的密钥存储。
 
-## 17. 风险与开放问题（诚实版）
+## 18. 风险与开放问题（诚实版）
 
 **R1 · daemon 是新的单点。** 窗口关闭不再影响 agent，但 daemon 崩溃或升级仍会打断所有 agent（除非
 M0 的 `--bg` spike 成功，把 Claude 进程交给 Claude Code 自己的监管）。会话恢复能接上对话，进行中的工具
@@ -1379,7 +1469,7 @@ adapter 来时一定还要改。别把 v1 当作已经模型无关。
   我倾向单独的状态仓库。
 - Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
 
-## 18. 未来方向：云端与多人（v1 不做）
+## 19. 未来方向：云端与多人（v1 不做）
 
 Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端持久化、agent 用云端的 agent、规划时和别人协作
 （Google 登录、多人同时编辑计划，大概率用 Yjs 之类的 CRDT）。v1 不扩范围，但现在留几个几乎零成本的接缝：
@@ -1396,7 +1486,7 @@ Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端
 真正上云时还要面对的事（现在不解决）：多用户权限、终端流跨网络的延迟、云端 agent 访问本地代码仓库、
 SQLite 换成服务端数据库（事件表结构可以照搬）。
 
-## 19. Review 记录（v0.1 → v0.2）
+## 20. Review 记录（v0.1 → v0.2）
 
 草稿完成后，5 个 agent 各自独立读了最终版文档（不看我的结论），分别从 5 个方向 review。
 大部分意见被采纳；拒绝或部分采纳的写了理由。
