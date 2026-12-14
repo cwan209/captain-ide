@@ -1,11 +1,22 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
+import { loadConfig } from '../src/config.ts';
 import { removalTarget } from '../src/domains/runs/cleanup.ts';
 import { stateAfter } from '../src/domains/runs/reduce.ts';
 import { replaySpool } from '../src/domains/runs/spool.ts';
 import { quietLog } from './helpers.ts';
+
+describe('loadConfig', () => {
+  test('the default cap path exists and is executable, so agents run from a checkout find cap', () => {
+    const { capPath } = loadConfig({ CAPTAIN_HOME: '/tmp/cpt-config' });
+    expect(capPath).toMatch(/packages\/cli\/bin\/cap$/);
+    expect(() => {
+      accessSync(capPath, constants.X_OK);
+    }).not.toThrow();
+  });
+});
 
 describe('stateAfter', () => {
   test('hooks drive §6.1; illegal or no-op moves give null', () => {

@@ -218,7 +218,16 @@ export class RunsService {
     });
     this.plans.set(id, plan);
 
-    const result = await this.d.supervisor.start(id, plan);
+    let result: Awaited<ReturnType<typeof this.d.supervisor.start>>;
+    try {
+      result = await this.d.supervisor.start(id, plan);
+    } catch (err) {
+      // No process was ever created. queued → killed is the only way out of `queued` (§6.1);
+      // without it the row would sit in `queued` for good and every restart would "interrupt" it.
+      this.d.repo.transition(id, 'killed', 'certain', 'spawn_failed');
+      this.plans.delete(id);
+      throw err;
+    }
     if (!result.ok) {
       // Never answered by keystroke. Trust is written only for Captain's own worktrees (Luke, 12/14);
       // any other directory is the person's call (spike §8).
