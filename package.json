@@ -9,20 +9,25 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint --max-warnings 0 .",
-    "typecheck": "pnpm -r --parallel run typecheck",
+    "lint": "NODE_OPTIONS=--max-old-space-size=6144 eslint --max-warnings 0 .",
+    "typecheck": "pnpm -r --parallel run typecheck && tsc -p e2e",
     "depcruise": "depcruise packages test --config .dependency-cruiser.cjs",
     "test:unit": "vitest run",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm depcruise && pnpm test:unit",
     "prepare": "lefthook install || true",
-    "test:blackbox": "vitest run -c vitest.blackbox.config.js"
+    "test:blackbox": "vitest run -c vitest.blackbox.config.js",
+    "e2e": "pnpm --filter @captain/desktop build && pnpm --filter @captain/desktop build:mock-daemon && playwright test -c e2e"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.20.8",
     "dependency-cruiser": "^18.9.1",
+    "electron": "^45.7.0",
     "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
     "lefthook": "^2.3.3",
     "prettier": "^3.10.3",

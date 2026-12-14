@@ -4,3 +4,5 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 .captain-dev/
+test-results/
+playwright-report/

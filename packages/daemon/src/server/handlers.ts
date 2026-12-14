@@ -35,7 +35,9 @@ export const PENDING_ON_CORE: readonly MethodName[] = METHOD_NAMES.filter(
     m.startsWith('ask.') ||
     m.startsWith('events.') ||
     m === 'run.start' ||
-    m === 'run.heartbeat',
+    m === 'run.heartbeat' ||
+    // Added by line D (ui); line B wires it to the Supervisor's take-over flag.
+    m === 'run.takeover',
 );
 
 export interface HandlerDeps {

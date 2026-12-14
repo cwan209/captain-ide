@@ -4,17 +4,27 @@
   "private": true,
   "type": "module",
   "description": "Thin Electron shell: socket client, byte bridge, preload Transport.",
-  "exports": {
-    ".": "./src/index.ts"
-  },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "build:main": "esbuild --bundle --platform=node --format=cjs --target=node22 --external:electron --sourcemap --define:__CAPTAIN_BUILD__='\"dev\"' src/main/index.ts --outfile=dist/main.cjs",
+    "build:preload": "esbuild --bundle --platform=node --format=cjs --target=node22 --external:electron --sourcemap src/preload/index.ts --outfile=dist/preload.cjs",
+    "build:renderer": "vite build -c vite.renderer.config.ts",
+    "build": "pnpm build:main && pnpm build:preload && pnpm build:renderer",
+    "start": "pnpm build && electron .",
+    "typecheck": "tsc -p tsconfig.json",
+    "mock-daemon": "pnpm build:mock-daemon && node dist/mockDaemon.cjs",
+    "start:mock": "CAPTAIN_HOME=${CAPTAIN_HOME:-/tmp/captain-mock} electron .",
+    "build:mock-daemon": "esbuild --bundle --platform=node --format=cjs --target=node22 dev/mockDaemon.ts --outfile=dist/mockDaemon.cjs --log-level=warning"
   },
   "dependencies": {
     "@captain/protocol": "workspace:*",
     "@captain/ui": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^22.19.0"
-  }
+    "@types/node": "^22.19.0",
+    "electron": "^45.7.0",
+    "esbuild": "^0.28.2",
+    "vite": "^8.4.3",
+    "@vitejs/plugin-react": "^6.3.1"
+  },
+  "main": "dist/main.cjs"
 }

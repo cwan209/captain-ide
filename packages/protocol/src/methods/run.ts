@@ -3,7 +3,7 @@ import { PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
 import { RunSchema } from '../entities/run.ts';
 import { RoleSchema, RunStateSchema } from '../enums.ts';
 import { IdRefSchema } from '../ids.ts';
-import { READ_ANY } from '../permissions.ts';
+import { READ_ANY, USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
 export const runMethods = defineMethods('run', {
@@ -51,6 +51,20 @@ export const runMethods = defineMethods('run', {
     destructive: true,
     perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
     cli: { positional: ['id'], examples: ['cap run stop r_42ab --yes'] },
+  }),
+
+  takeover: method({
+    summary:
+      "Take over a run's terminal (your keystrokes go to the pty) or hand it back. Not undone by disconnecting.",
+    params: z.object({ id: IdRefSchema, on: z.boolean() }),
+    result: z.object({ run: RunSchema }),
+    mutates: true,
+    // §10.4: only the person may type into an agent's terminal.
+    perm: USER_ONLY,
+    cli: {
+      positional: ['id'],
+      examples: ['cap run takeover r_42ab --on', 'cap run takeover r_42ab --no-on'],
+    },
   }),
 
   get: method({
