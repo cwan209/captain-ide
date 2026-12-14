@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { connect } from 'node:net';
 import { FrameDecoder, PROTOCOL_VERSION, encodeFrame } from '@captain/protocol';
@@ -92,11 +93,22 @@ export function daemonPaths(env: NodeJS.ProcessEnv = process.env): DaemonPaths {
     home,
     socketPath: join(home, 'captaind.sock'),
     logsDir: join(home, 'logs'),
-    // Repo layout until the installed layout (§4.9) exists.
-    entry:
-      env['CAPTAIN_DAEMON_ENTRY'] ?? resolve(import.meta.dirname, '../../../daemon/src/main.ts'),
+    entry: env['CAPTAIN_DAEMON_ENTRY'] ?? repoDaemonEntry(import.meta.dirname),
     buildHash: env['CAPTAIN_BUILD_HASH'] ?? 'dev',
   };
+}
+
+/**
+ * captaind's entry in the repo layout, until the installed layout (§4.9) exists. `here` is
+ * packages/cli/src/local when run from source but packages/cli/dist in the bundled `cap`, so walk
+ * up to the directory that holds packages/daemon instead of counting levels.
+ */
+export function repoDaemonEntry(here: string): string {
+  const rel = join('packages', 'daemon', 'src', 'main.ts');
+  for (let dir = here; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, rel))) return join(dir, rel);
+    if (dirname(dir) === dir) return resolve(here, '../../../daemon/src/main.ts');
+  }
 }
 
 /** The dev daemon (~/.captain-dev) gets its own label so it runs beside the real one. */

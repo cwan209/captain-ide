@@ -111,7 +111,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     throw new Error(`cap is not built: run pnpm --filter @captain/cli build`);
 
   // Short paths: Unix socket paths are limited to ~104 bytes on macOS.
-  const root = mkdtempSync(join(tmpdir(), 'capw-'));
+  // macOS's tmpdir() (/var/folders/…) is long enough to push a run's inbox socket over the 104-byte
+  // Unix socket path limit; /tmp is short on both platforms.
+  const root = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'capw-'));
   const home = join(root, 'h');
   const bin = join(root, 'bin');
   const logs = join(root, 'agent-logs');

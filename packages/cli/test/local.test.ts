@@ -1,9 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { newId } from '@captain/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { buildPlist, labelFor } from '../src/local/daemon.ts';
+import { buildPlist, labelFor, repoDaemonEntry } from '../src/local/daemon.ts';
 import { runHook } from '../src/local/hook.ts';
 
 afterEach(() => {
@@ -64,6 +64,12 @@ describe('cap daemon', () => {
     expect(xml).toContain('<string>Interactive</string>');
     expect(xml).toContain('<string>a&amp;b&lt;c&gt;</string>');
     expect(xml).toContain('<string>/Users/me/.captain/logs/captaind.err.log</string>');
+  });
+
+  test('daemon entry is found from the source tree and from the bundled cap in dist/', () => {
+    const daemonMain = resolve(import.meta.dirname, '../../daemon/src/main.ts');
+    expect(repoDaemonEntry(resolve(import.meta.dirname, '../src/local'))).toBe(daemonMain);
+    expect(repoDaemonEntry(resolve(import.meta.dirname, '../dist'))).toBe(daemonMain);
   });
 
   test('dev home gets its own label', () => {

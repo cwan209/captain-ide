@@ -62,10 +62,13 @@ export function summarizeTool(
     subject = `${oneLine(subject)} → ${firstPr.value.replace('https://github.com/', '').replace('/pull/', '#')}`;
   }
 
-  let ok: boolean | undefined;
-  if (resp['is_error'] === true || resp['success'] === false || resp['interrupted'] === true)
-    ok = false;
-  else if (resp['success'] === true) ok = true;
+  // Claude sends PostToolUse only for calls that succeeded (failures go to PostToolUseFailure), and
+  // most tools carry no success flag (Edit has none), so only an explicit error marker means failed.
+  // A call with no response at all (PermissionRequest) has no outcome yet.
+  const ok =
+    response === undefined
+      ? undefined
+      : !(resp['is_error'] === true || resp['success'] === false || resp['interrupted'] === true);
 
   return {
     summary: subject === undefined ? name : `${name}: ${oneLine(subject)}`,
