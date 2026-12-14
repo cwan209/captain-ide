@@ -80,6 +80,21 @@ describe('a worker run with a fake claude in a pty', () => {
       ok: true,
       result: { run: { id: run.id, state: 'idle', lastSignal: 'hook:Stop' } },
     });
+    // Take-over: the person's keystrokes reach the pty, and the flag is on the run row.
+    expect(await c.call('run.takeover', { id: run.id, on: true })).toMatchObject({
+      ok: true,
+      result: { run: { id: run.id, takenOver: true } },
+    });
+    const typing = await terminalClient(config, run.id);
+    await typing.next('snapshot');
+    typing.send(encodeTerminalFrame('input', new TextEncoder().encode('typed by hand\r')));
+    await until(() => svc.screen(run.id).text.includes('working on: typed by hand'), 8000, 'typed');
+    typing.close();
+    expect(await c.call('run.takeover', { id: run.id, on: false })).toMatchObject({
+      ok: true,
+      result: { run: { takenOver: false } },
+    });
+
     // Graceful stop types /exit, which only happens at an empty prompt.
     await until(() => svc.screen(run.id).atInputPrompt, 3000, 'prompt before stop');
     const stopped = await c.call('run.stop', { id: run.id }, { confirmed: true });

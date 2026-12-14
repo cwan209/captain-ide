@@ -1,2 +1,2 @@
-// Placeholder. See docs/TECH_DESIGN.md §4 for what lives in this package.
-export {};
+export { mountApp } from './mount.tsx';
+export { CSP_NONCE_PLACEHOLDER, contentSecurityPolicy, injectNonce } from './csp.ts';

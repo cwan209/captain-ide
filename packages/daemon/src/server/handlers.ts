@@ -149,6 +149,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.stop': async (p) => ({
       run: await d.runs().stopRun(p.id, p.force === undefined ? {} : { force: p.force }),
     }),
+    'run.takeover': (p, { caller }) => ({ run: d.runs().takeover(p.id, p.on, caller.actor) }),
     'run.get': (p) => ({ run: d.runs().get(p.id) }),
     'run.list': (p) => d.runs().list(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),

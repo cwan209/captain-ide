@@ -99,6 +99,17 @@ export class RunsService {
     return this.d.repo.get(ref);
   }
 
+  /** `cap run takeover`: the person's keystrokes reach the pty only while this is on (§7.3). */
+  takeover(ref: IdRef, on: boolean, actor: Actor): Run {
+    const run = this.d.repo.get(ref);
+    if (on && !this.d.supervisor.has(run.id)) {
+      throw new CaptainError('validation', `run ${run.id} has no live terminal to take over`);
+    }
+    const updated = this.d.repo.update({ id: run.id, takenOver: on }, actor);
+    this.d.supervisor.setTakenOver(run.id, on);
+    return this.d.repo.get(updated.id);
+  }
+
   list(p: ParsedParamsOf<'run.list'>): ResultOf<'run.list'> {
     return this.d.repo.list(p);
   }
