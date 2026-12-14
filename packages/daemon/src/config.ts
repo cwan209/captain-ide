@@ -1,0 +1,41 @@
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+/** Where everything lives. Dev daemons use ~/.captain-dev so they never touch real data (§7.1). */
+export interface DaemonConfig {
+  home: string;
+  socketPath: string;
+  runsDir: string;
+  spoolDir: string;
+  logsDir: string;
+  userKeyPath: string;
+  epochPath: string;
+  buildHash: string;
+  /** `cap` that agents and hooks call: the copy installed with this daemon (§7.7). */
+  capPath: string;
+  /** Agent executable for the Claude adapter (default `claude` on the agent's PATH). */
+  claudePath: string | undefined;
+  /** CAPTAIN_TEST=1: test-only methods and short timeouts. */
+  test: boolean;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
+  const home = resolve(
+    env['CAPTAIN_HOME'] ??
+      join(homedir(), env['CAPTAIN_DEV'] === '1' ? '.captain-dev' : '.captain'),
+  );
+  const repoBin = resolve(import.meta.dirname, '../../cli/bin/cap');
+  return {
+    home,
+    socketPath: join(home, 'captaind.sock'),
+    runsDir: join(home, 'runs'),
+    spoolDir: join(home, 'spool'),
+    logsDir: join(home, 'logs'),
+    userKeyPath: join(home, 'user.key'),
+    epochPath: join(home, 'daemon.epoch'),
+    buildHash: env['CAPTAIN_BUILD_HASH'] ?? 'dev',
+    capPath: env['CAPTAIN_CAP_PATH'] ?? repoBin,
+    claudePath: env['CAPTAIN_CLAUDE_PATH'],
+    test: env['CAPTAIN_TEST'] === '1',
+  };
+}
