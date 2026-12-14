@@ -5,3 +5,4 @@ packages:
 # when their packages are added.
 onlyBuiltDependencies:
   - lefthook
+  - node-pty

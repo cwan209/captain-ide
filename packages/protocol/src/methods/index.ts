@@ -6,7 +6,14 @@ import { systemMethods } from './system.ts';
 import { taskMethods } from './task.ts';
 
 export * from './define.ts';
-export { IdentitySchema, type Identity } from './system.ts';
+export {
+  DaemonPhaseSchema,
+  DaemonStatusSchema,
+  IdentitySchema,
+  type DaemonPhase,
+  type DaemonStatus,
+  type Identity,
+} from './system.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
 /**

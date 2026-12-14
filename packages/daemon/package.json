@@ -13,7 +13,10 @@
   "dependencies": {
     "@captain/adapters": "workspace:*",
     "@captain/core": "workspace:*",
-    "@captain/protocol": "workspace:*"
+    "@captain/protocol": "workspace:*",
+    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/headless": "^6.0.0",
+    "node-pty": "1.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.19.0"
