@@ -9,7 +9,7 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint --max-warnings 0 .",
+    "lint": "NODE_OPTIONS=--max-old-space-size=6144 eslint --max-warnings 0 .",
     "typecheck": "pnpm -r --parallel run typecheck && tsc -p e2e",
     "depcruise": "depcruise packages test --config .dependency-cruiser.cjs",
     "test:unit": "vitest run",
