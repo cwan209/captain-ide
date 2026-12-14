@@ -11,10 +11,12 @@ import { z } from 'zod';
 import { errorFields, type Logger } from '../log.ts';
 import type { Handler, Handlers } from './handlers.ts';
 import type { Caller } from './identity.ts';
-import { authorize } from './permissions.ts';
+import { authorize, type ScopeLookup } from './permissions.ts';
 
 /** While starting, hooks must still land (spool order) and clients may ask how far along we are (§7.2). */
 const SERVED_WHILE_STARTING = new Set(['system.status', 'run.signal']);
+
+const CORE_WRITES = /^(task|ask)\./;
 
 export type DispatchResult = { ok: true; result: unknown } | { ok: false; error: ErrorBody };
 
@@ -36,6 +38,7 @@ export function createDispatcher(
   handlers: Handlers,
   phase: () => DaemonPhase,
   log: Logger,
+  scope: ScopeLookup,
 ): Dispatcher {
   return {
     async dispatch(caller, method, params, opts = {}) {
@@ -64,11 +67,17 @@ export function createDispatcher(
             z.treeifyError(parsed.error),
           );
         }
-        authorize(caller, def, parsed.data);
-        if (opts.dryRun === true && def.mutates) {
-          throw new CaptainError('validation', `${method}: dry runs need the task store (not yet)`);
+        authorize(caller, def, parsed.data, scope);
+        // Only core commands can preview a write; run.* methods act on processes.
+        if (opts.dryRun === true && def.mutates && !CORE_WRITES.test(method)) {
+          throw new CaptainError('validation', `${method} has no dry run`);
         }
-        if (def.destructive === true && opts.confirmed !== true && caller.kind === 'user') {
+        if (
+          def.destructive === true &&
+          opts.confirmed !== true &&
+          opts.dryRun !== true &&
+          caller.kind === 'user'
+        ) {
           throw new CaptainError('confirm_required', `${method} needs confirmation`, 'pass --yes');
         }
         const handler = handlers[method] as Handler<typeof method> | undefined;

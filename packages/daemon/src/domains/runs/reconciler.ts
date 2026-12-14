@@ -1,7 +1,8 @@
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Logger } from '../../log.ts';
-import { killRecorded, readProcRecord } from './procTree.ts';
+import { killRecorded, readProcRecord, signalGroup } from './procTree.ts';
+import type { RunRepo } from './repo.ts';
 import { listProcesses } from './supervisor.ts';
 
 /**
@@ -36,4 +37,37 @@ export async function reapOrphans(
     await rm(path, { force: true });
   }
   return out;
+}
+
+/**
+ * Runs the DB still calls live all belong to an earlier daemon (§7.3): this one has spawned
+ * nothing yet. Their pty masters died with that daemon, so whatever survives is killed (pid and
+ * start time checked) and the run is marked `interrupted`. Resuming them (§7.5) comes later; for
+ * now each gets an ask so nothing is silently dropped.
+ */
+export async function interruptPreviousRuns(
+  repo: RunRepo,
+  log: Logger,
+  opts: { graceMs: number },
+): Promise<number> {
+  const stale = repo.active();
+  for (const run of stale) {
+    if (run.pid !== null && run.pidStart !== null) {
+      signalGroup(run.pgid ?? run.pid, 'SIGTERM');
+      await killRecorded([{ pid: run.pid, start: run.pidStart }], {
+        graceMs: opts.graceMs,
+        list: listProcesses,
+      });
+    }
+    if (repo.transition(run.id, 'interrupted', 'certain', 'reconciler:daemon_restart') !== null) {
+      repo.ask({
+        body: `Run ${run.id} was ${run.state} when the daemon stopped; its process is gone. Start it again (its session can be resumed).`,
+        kind: 'interrupted',
+        runId: run.id,
+        taskId: run.taskId,
+      });
+      log.warn('run interrupted by daemon restart', { runId: run.id, was: run.state });
+    }
+  }
+  return stale.length;
 }

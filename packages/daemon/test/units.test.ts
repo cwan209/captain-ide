@@ -10,7 +10,10 @@ describe('stateAfter', () => {
   test('hooks drive §6.1; illegal or no-op moves give null', () => {
     expect(
       stateAfter('starting', { t: 'session_started', sessionRef: 's', source: 'startup' }),
-    ).toBe('idle');
+    ).toBeNull();
+    expect(stateAfter('starting', { t: 'user_input', text: 'brief', midTurn: false })).toBe(
+      'working',
+    );
     expect(stateAfter('idle', { t: 'user_input', text: 'x', midTurn: false })).toBe('working');
     expect(
       stateAfter('working', { t: 'needs_approval', requestId: 'r', tool: 'Bash', detail: '' }),

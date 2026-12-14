@@ -1,19 +1,21 @@
 import { claudeCodeAdapter, type Adapter } from '@captain/adapters';
+import type { Core } from '@captain/core';
 import type { Bus } from '../../bus.ts';
 import type { Logger } from '../../log.ts';
+import { withFakeAgent } from './fakeAgent.ts';
+import { interruptPreviousRuns, reapOrphans } from './reconciler.ts';
+import { RunRepo } from './repo.ts';
 import { RunsService } from './service.ts';
-import { MemoryRunStore, type RunStore } from './store.ts';
 import { Supervisor } from './supervisor.ts';
 import { claudeTrust, type TrustState } from './trust.ts';
 
-export { reapOrphans } from './reconciler.ts';
 export { RunsService, type SendOutcome, type StartRunRequest } from './service.ts';
 export { replaySpool, SpoolLineSchema, type SpoolLine } from './spool.ts';
-export { MemoryRunStore, type RunStore } from './store.ts';
 export type { Snapshot } from './screen.ts';
 export type { ExitInfo, TerminalSink } from './supervisor.ts';
 
 export interface RunsDomainOptions {
+  core: Core;
   runsDir: string;
   home: string;
   socketPath: string;
@@ -22,41 +24,54 @@ export interface RunsDomainOptions {
   hostEnv: Readonly<Record<string, string | undefined>>;
   bus: Bus;
   log: Logger;
-  store?: RunStore;
+  epoch: () => number;
+  /** Test mode: run the harness's fake agent instead of claude. */
+  fakeAgent?: { entry: string; nodePath: string } | undefined;
   adapters?: ReadonlyMap<string, Adapter>;
   trust?: (dir: string) => Promise<TrustState>;
   graceMs?: number;
   probeDelayMs?: number;
+  now?: () => string;
 }
 
 export interface RunsDomain {
   service: RunsService;
   /** Terminal attach for the server's terminal connections. */
   terminal: Pick<Supervisor, 'attach' | 'input' | 'resize' | 'setTakenOver' | 'has'>;
+  /** Startup step 4 (§7.2): orphans from proc records, then runs the DB still calls live. */
+  reconcile(): Promise<{ orphanedProcs: number; interruptedRuns: number }>;
   stop(reason: 'drain' | 'shutdown'): Promise<void>;
 }
 
 export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
+  const now = opts.now ?? (() => new Date().toISOString());
+  const log = opts.log.child({ domain: 'runs' });
+  const repo = new RunRepo(opts.core, opts.bus, now);
+  const graceMs = opts.graceMs ?? 5000;
   // Supervisor hooks call into the service, which needs the supervisor: break the cycle late.
   const ref: { service?: RunsService } = {};
   const hostHome = opts.hostEnv['HOME'] ?? '';
   const supervisor = new Supervisor({
     runsDir: opts.runsDir,
-    log: opts.log.child({ domain: 'runs' }),
+    log,
     trust: opts.trust ?? ((dir) => claudeTrust(dir, hostHome)),
-    ...(opts.graceMs === undefined ? {} : { graceMs: opts.graceMs }),
+    graceMs,
     hooks: {
       streamLine: (runId, data) => ref.service?.onStreamLine(runId, data),
       screenChanged: (runId) => ref.service?.onScreenChanged(runId),
       exited: (runId, info) => ref.service?.onExited(runId, info),
     },
   });
+  let claude: Adapter = claudeCodeAdapter;
+  if (opts.fakeAgent !== undefined)
+    claude = withFakeAgent(claude, { ...opts.fakeAgent, hostEnv: opts.hostEnv });
   const service = new RunsService({
-    store: opts.store ?? new MemoryRunStore(),
+    repo,
+    epoch: opts.epoch,
     supervisor,
-    adapters: opts.adapters ?? new Map([[claudeCodeAdapter.id, claudeCodeAdapter]]),
+    adapters: opts.adapters ?? new Map([[claude.id, claude]]),
     bus: opts.bus,
-    log: opts.log.child({ domain: 'runs' }),
+    log,
     env: {
       home: opts.home,
       socketPath: opts.socketPath,
@@ -64,12 +79,18 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       agentPath: opts.agentPath,
       hostEnv: opts.hostEnv,
     },
+    now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
   });
   ref.service = service;
   return {
     service,
     terminal: supervisor,
+    reconcile: async () => {
+      const orphans = await reapOrphans(opts.runsDir, log, { graceMs });
+      const interruptedRuns = await interruptPreviousRuns(repo, log, { graceMs });
+      return { orphanedProcs: orphans.length, interruptedRuns };
+    },
     stop: async () => {
       await supervisor.stopAll();
     },

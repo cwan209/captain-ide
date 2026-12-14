@@ -13,8 +13,10 @@ export function stateAfter(state: RunState, event: AgentEvent): RunState | null 
 function targetOf(state: RunState, event: AgentEvent): RunState | null {
   switch (event.t) {
     case 'session_started':
-      // An interactive run with a brief submits it right away and goes to working next.
-      return state === 'starting' ? 'idle' : null;
+      // Every launch carries a first message (the brief or the resume note), and its
+      // UserPromptSubmit moves the run to working (§6.1: starting → working). Going idle here
+      // would let `wait idle` return before the agent has read its brief.
+      return null;
     case 'turn_started':
     case 'user_input':
     case 'assistant_text':

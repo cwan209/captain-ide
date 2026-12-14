@@ -12,6 +12,8 @@ import {
   encodeTerminalFrame,
   decodeResize,
   type ErrorBody,
+  type Event,
+  type Topic,
   type RunId,
   type ServerFrame,
 } from '@captain/protocol';
@@ -26,6 +28,11 @@ const MAX_TERMINAL_BACKLOG = 1024 * 1024;
 
 export interface ConnectionDeps {
   dispatcher: Dispatcher;
+  /** Event subscriptions (§9.1): replay from the events table, then live batches. */
+  events: {
+    read(since: number): readonly Event[];
+    onCommitted(fn: (events: readonly Event[]) => void): () => void;
+  };
   identity: IdentityDeps;
   terminal: RunsDomain['terminal'];
   buildHash: string;
@@ -49,6 +56,58 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
   let detach: (() => void) | null = null;
   let runIdForInput: RunId | null = null;
   let chain = Promise.resolve();
+  const subs = new Map<number, () => void>();
+
+  /**
+   * Replay what the client missed, then forward live batches. Live events that arrive during the
+   * replay are skipped by seq, so nothing is sent twice. A client too far behind gets `lagged`
+   * and resubscribes from lastSeq.
+   */
+  const subscribe = (
+    id: number,
+    topics: readonly Topic[],
+    sinceSeq: number | null,
+  ): (() => void) => {
+    const wants = (e: Event) =>
+      topics.some((t) => {
+        const [entity, entityId] = t.split(':');
+        return e.entity === entity && (entityId === undefined || e.entityId === entityId);
+      });
+    let lastSent = sinceSeq ?? Number.MAX_SAFE_INTEGER;
+    // An object, not a `let`: forward() flips it from inside a callback, which narrowing can't see.
+    const state = { closed: false };
+    const forward = (events: readonly Event[]) => {
+      for (const event of events) {
+        if (state.closed) return;
+        if (event.seq <= lastSent && sinceSeq !== null) continue;
+        lastSent = event.seq;
+        if (!wants(event)) continue;
+        if (sock.writableLength > MAX_TERMINAL_BACKLOG) {
+          send({ t: 'lagged', sub: id, lastSeq: event.seq - 1 });
+          state.closed = true;
+          off();
+          subs.delete(id);
+          return;
+        }
+        send({ t: 'evt', sub: id, event });
+      }
+    };
+    const off = deps.events.onCommitted(forward);
+    if (sinceSeq !== null) {
+      // Page through the backlog; each page is at most 1000 events.
+      while (!state.closed) {
+        const page = deps.events.read(lastSent);
+        if (page.length === 0) break;
+        forward(page);
+      }
+    } else {
+      lastSent = 0;
+    }
+    return () => {
+      state.closed = true;
+      off();
+    };
+  };
 
   const send = (frame: ServerFrame) => {
     if (!sock.destroyed) sock.write(encodeFrame(frame));
@@ -171,15 +230,14 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
         });
         return;
       }
-      case 'sub':
+      case 'sub': {
+        subs.get(f.id)?.();
+        subs.set(f.id, subscribe(f.id, f.topics, f.sinceSeq ?? null));
+        return;
+      }
       case 'unsub':
-        // Event subscriptions replay from the events table, which arrives with core (line A).
-        send({
-          t: 'res',
-          id: f.id,
-          ok: false,
-          error: { code: 'internal', message: 'event subscriptions are not implemented yet' },
-        });
+        subs.get(f.id)?.();
+        subs.delete(f.id);
         return;
       case 'hello':
       case 'attach': {
@@ -238,6 +296,8 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
   sock.on('error', () => undefined);
   sock.on('close', () => {
     clearTimeout(helloTimer);
+    for (const off of subs.values()) off();
+    subs.clear();
     detach?.();
   });
 }

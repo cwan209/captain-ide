@@ -17,6 +17,12 @@ export interface DaemonConfig {
   claudePath: string | undefined;
   /** CAPTAIN_TEST=1: test-only methods and short timeouts. */
   test: boolean;
+  dbPath: string;
+  /** The one directory runs work in (§15: one workspace per daemon). Worktrees per task come in M2. */
+  workspace: string;
+  defaultModel: string;
+  /** Test mode only: the black-box harness's fake agent replaces claude. */
+  fakeAgent: string | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
@@ -37,5 +43,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     capPath: env['CAPTAIN_CAP_PATH'] ?? repoBin,
     claudePath: env['CAPTAIN_CLAUDE_PATH'],
     test: env['CAPTAIN_TEST'] === '1',
+    dbPath: join(home, 'captain.db'),
+    // config.json (§15) arrives later; until then env, else the directory the daemon started in.
+    workspace: resolve(env['CAPTAIN_WORKSPACE'] ?? process.cwd()),
+    defaultModel: env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
+    fakeAgent: env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_TEST_FAKE_AGENT'] : undefined,
   };
 }

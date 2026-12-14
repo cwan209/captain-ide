@@ -23,7 +23,7 @@ describe.skipIf(!realDaemonAvailable())('runs: fake agent completes a task', () 
     const history = await w.capJson<{
       items: { type: string; text: string }[];
     }>`task history ${task.id}`;
-    expect(history.items.map((i) => i.text)).toContain('fake agent: all checks pass');
+    expect(history.items.map((i) => i.text)).toContain('evidence: fake agent: all checks pass');
 
     await w.capJson`task set ${task.id} --intent done --expect-version ${after.task.version}`;
     expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');

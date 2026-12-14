@@ -1,15 +1,18 @@
+import type { CommandOutput, Core, Ctx } from '@captain/core';
 import {
   CaptainError,
   METHOD_NAMES,
-  idMatches,
   METHODS,
   PROTOCOL_VERSION,
+  isTerminal,
   type CallOptions,
-  type DaemonPhase,
+  type DaemonStatus,
   type MethodName,
   type ParsedParamsOf,
   type ResultOf,
+  type WaitCondition,
 } from '@captain/protocol';
+import type { Bus } from '../bus.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
 
@@ -26,38 +29,39 @@ export type Handler<M extends MethodName> = (
 export type Handlers = { [M in MethodName]?: Handler<M> };
 
 /**
- * Methods with no handler yet, each waiting on another line of work. The handler-table test keeps
- * this list exact, so a method can't silently stay unimplemented or be implemented twice.
+ * Methods with no handler yet. The handler-table test keeps this list exact, so a method can't
+ * silently stay unimplemented or be implemented twice.
  */
-export const PENDING_ON_CORE: readonly MethodName[] = METHOD_NAMES.filter(
-  (m) =>
-    m.startsWith('task.') ||
-    m.startsWith('ask.') ||
-    m.startsWith('events.') ||
-    m === 'run.start' ||
-    m === 'run.heartbeat' ||
-    // Added by line D (ui); line B wires it to the Supervisor's take-over flag.
-    m === 'run.takeover',
-);
+export const PENDING: readonly MethodName[] = [
+  // Hard delete with tombstones and cleanup jobs (§5.9) is not in core yet.
+  'task.delete',
+];
 
 export interface HandlerDeps {
-  runs: RunsService;
-  status(): {
-    buildHash: string;
-    daemonEpoch: number;
-    phase: DaemonPhase;
-    pid: number;
-    startedAt: string;
-  };
+  core(): Core;
+  runs(): RunsService;
+  bus: Bus;
+  workspace: string;
+  defaultModel: string;
+  status(): Omit<DaemonStatus, 'protocol'>;
 }
 
-/** Method name → domain service call (§4.6). Thin: parsing, auth and result checks live in dispatch. */
+/** Method name → domain service or core call (§4.6). Parsing, auth and result checks live in dispatch. */
 export function createHandlers(d: HandlerDeps): Handlers {
+  const ctx = ({ caller, opts }: HandlerCtx): Ctx => ({
+    actor: caller.actor,
+    now: new Date().toISOString(),
+    ...(opts.dryRun === undefined ? {} : { dryRun: opts.dryRun }),
+    ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
+  });
+  /** Core command → result, with its events published for subscribers (none for a dry run). */
+  const run = <R>(out: CommandOutput<R>, h: HandlerCtx): R => {
+    if (h.opts.dryRun !== true && out.events.length > 0) d.bus.emit('core.events', out.events);
+    return out.result;
+  };
+
   return {
-    'system.status': () => {
-      const s = d.status();
-      return { protocol: PROTOCOL_VERSION, ...s, liveRuns: d.runs.list({ live: true }).length };
-    },
+    'system.status': () => ({ protocol: PROTOCOL_VERSION, ...d.status() }),
     'system.whoami': (_p, { caller }) => ({
       actor: caller.actor,
       kind: caller.kind,
@@ -68,32 +72,128 @@ export function createHandlers(d: HandlerDeps): Handlers {
       // Defaults until config and the orchestration limits (§10.4) exist.
       limits: { spawnsPerMinute: 6, maxTreeDepth: 4, maxChildrenPerAgent: 8 },
     }),
+
+    'task.create': (p, h) => run(d.core().cmd.tasks.create(ctx(h), p), h),
+    'task.get': (p) => d.core().query.tasks.get(p),
+    'task.tree': (p) => d.core().query.tasks.tree(p),
+    'task.update': (p, h) => run(d.core().cmd.tasks.update(ctx(h), p), h),
+    'task.move': (p, h) => run(d.core().cmd.tasks.move(ctx(h), p), h),
+    'task.addDep': (p, h) => run(d.core().cmd.tasks.addDep(ctx(h), p), h),
+    'task.removeDep': (p, h) => run(d.core().cmd.tasks.removeDep(ctx(h), p), h),
+    'task.log': (p, h) => run(d.core().cmd.tasks.log(ctx(h), p), h),
+    'task.history': (p) => d.core().query.tasks.history(p),
+    // Worktrees per task arrive with the git domain (M2), so there is nothing to remove yet.
+    'task.archive': (p, h) => ({
+      archived: run(d.core().cmd.tasks.archive(ctx(h), p), h).archived.length,
+      worktreesRemoved: 0,
+    }),
+    'task.unarchive': (p, h) => ({
+      restored: run(d.core().cmd.tasks.unarchive(ctx(h), p), h).restored.length,
+    }),
+
+    'ask.create': (p, h) =>
+      run(
+        d.core().cmd.asks.create(ctx(h), {
+          body: p.body,
+          taskId: p.taskId,
+          routeTo: p.routeTo,
+          ...(h.caller.run === null ? {} : { runId: h.caller.run.id }),
+        }),
+        h,
+      ),
+    'ask.list': (p) => d.core().query.asks.list(p),
+    'ask.answer': (p, h) => run(d.core().cmd.asks.answer(ctx(h), p), h),
+    'ask.dismiss': (p, h) => run(d.core().cmd.asks.dismiss(ctx(h), p), h),
+
+    'events.tail': (p) => d.core().query.events.tail(p),
+    'events.wait': (p) => waitFor(d, p.any, p.timeoutMs ?? 30_000),
+
+    'run.start': async (p, h) => {
+      if (h.opts.dryRun === true)
+        throw new CaptainError('validation', 'run.start has no dry run: it starts a process');
+      const { task } = d.core().query.tasks.get({ id: p.taskId });
+      const brief =
+        p.brief ??
+        [task.title, task.brief, task.acceptance === '' ? '' : `Done when:\n${task.acceptance}`]
+          .filter((s) => s !== '')
+          .join('\n\n');
+      const effort = p.effort ?? task.effort;
+      const run = await d.runs().startRun(
+        {
+          taskId: task.id,
+          role: p.role ?? 'worker',
+          brief,
+          model: p.model ?? task.model ?? d.defaultModel,
+          ...(effort === null ? {} : { effort }),
+          cwd: d.workspace,
+        },
+        h.caller.actor,
+      );
+      return { run };
+    },
     'run.signal': (p, { caller }) => {
       if (caller.run === null)
         throw new CaptainError('forbidden', 'run.signal is for agent runs only');
-      d.runs.ingestHook(caller.run.id, p.event, p.payload, p.at);
+      d.runs().ingestHook(caller.run.id, p.event, p.payload, p.at);
+      return {};
+    },
+    'run.heartbeat': (p, { caller }) => {
+      if (caller.run === null)
+        throw new CaptainError('forbidden', 'run.heartbeat is for agent runs only');
+      d.runs().heartbeat(caller.run.id, p.note);
       return {};
     },
     'run.send': async (p, { caller }) => ({
-      outcome: await d.runs.sendToRun(p.id, p.text, caller.kind === 'user' ? 'user' : 'agent'),
+      outcome: await d.runs().sendToRun(p.id, p.text, caller.kind === 'user' ? 'user' : 'agent'),
     }),
     'run.stop': async (p) => ({
-      run: await d.runs.stopRun(p.id, p.force === undefined ? {} : { force: p.force }),
+      run: await d.runs().stopRun(p.id, p.force === undefined ? {} : { force: p.force }),
     }),
-    'run.get': (p) => ({ run: d.runs.get(p.id) }),
-    'run.list': (p) => {
-      let items = d.runs.list({
-        ...(p.live === undefined ? {} : { live: p.live }),
-        ...(p.states === undefined ? {} : { states: p.states }),
-      });
-      if (p.taskId !== undefined) {
-        const ref = p.taskId;
-        items = items.filter(
-          (r) => r.taskId !== null && (r.taskId === ref || idMatches(r.taskId, ref)),
-        );
-      }
-      return { items: items.slice(0, p.limit ?? 50), nextCursor: null };
-    },
-    'run.screen': (p) => d.runs.screen(p.id, p.lines),
+    'run.takeover': (p, { caller }) => ({ run: d.runs().takeover(p.id, p.on, caller.actor) }),
+    'run.get': (p) => ({ run: d.runs().get(p.id) }),
+    'run.list': (p) => d.runs().list(p),
+    'run.screen': (p) => d.runs().screen(p.id, p.lines),
   };
+}
+
+/**
+ * events.wait (§10.3): resolve when any condition holds, checking now and after every committed
+ * batch of events; a run that ends in another state resolves as run_ended_first.
+ */
+function waitFor(
+  d: HandlerDeps,
+  any: readonly WaitCondition[],
+  timeoutMs: number,
+): Promise<ResultOf<'events.wait'>> {
+  const core = d.core();
+  const check = (): ResultOf<'events.wait'> | null => {
+    const cursor = core.query.events.lastSeq();
+    for (const [index, c] of any.entries()) {
+      if (c.kind === 'run') {
+        const { run } = core.query.runs.get({ id: c.id });
+        if (c.states.includes(run.state)) return { outcome: 'met', index, cursor };
+        if (isTerminal(run.state)) return { outcome: 'run_ended_first', index, cursor };
+      } else {
+        const ask = core.query.asks.get(c.id).ask;
+        if (c.states.includes(ask.state)) return { outcome: 'met', index, cursor };
+      }
+    }
+    return null;
+  };
+  const now = check();
+  if (now !== null) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const finish = (r: ResultOf<'events.wait'>) => {
+      clearTimeout(timer);
+      off();
+      resolve(r);
+    };
+    const off = d.bus.on('core.events', () => {
+      const r = check();
+      if (r !== null) finish(r);
+    });
+    const timer = setTimeout(() => {
+      finish({ outcome: 'timeout', index: null, cursor: core.query.events.lastSeq() });
+    }, timeoutMs);
+  });
 }
