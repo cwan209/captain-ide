@@ -21,6 +21,7 @@ function parse(line: string): { method: string; params: unknown } {
 describe('generated commands', () => {
   test('every example in the method table parses into valid params for its own method', () => {
     for (const m of Object.values(METHODS) as MethodDef[]) {
+      if (m.cli.hidden === true) continue;
       for (const ex of m.cli.examples) {
         expect(parse(ex).method, ex).toBe(m.name);
       }

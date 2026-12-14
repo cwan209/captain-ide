@@ -1,0 +1,412 @@
+import { execFile, spawn as spawnChild, type ChildProcess } from 'node:child_process';
+import { createWriteStream, type WriteStream } from 'node:fs';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import type { LaunchPlan, ScreenProbe, SendAction } from '@captain/adapters';
+import type { RunId } from '@captain/protocol';
+import { spawn as spawnPty, type IPty } from 'node-pty';
+import { errorFields, type Logger } from '../../log.ts';
+import { deliverToInbox } from './inbox.ts';
+import {
+  collectTree,
+  killRecorded,
+  parsePs,
+  signalGroup,
+  writeProcRecord,
+  type ProcRecord,
+  type ProcRow,
+} from './procTree.ts';
+import { Screen, type Snapshot } from './screen.ts';
+import type { TrustState } from './trust.ts';
+
+const execFileAsync = promisify(execFile);
+
+/** Every process with its start time. Lives here because the Supervisor is the only spawner. */
+export async function listProcesses(): Promise<ProcRow[]> {
+  const { stdout } = await execFileAsync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,lstart='], {
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return parsePs(stdout);
+}
+
+export interface TerminalSink {
+  output(data: string): void;
+  ended(info: ExitInfo): void;
+}
+
+export interface ExitInfo {
+  exitCode: number | null;
+  signal: number | null;
+  /** We asked it to stop (stop()), so the run is `killed`, not `exited`. */
+  stoppedByUs: boolean;
+}
+
+export interface SupervisorHooks {
+  /** A parsed stdout line of a headless run (stream-json). */
+  streamLine(runId: RunId, data: unknown): void;
+  /** New output reached the screen; the service decides whether to probe it. */
+  screenChanged(runId: RunId): void;
+  exited(runId: RunId, info: ExitInfo): void;
+}
+
+export interface SupervisorOptions {
+  runsDir: string;
+  log: Logger;
+  hooks: SupervisorHooks;
+  /** Claude workspace trust, read-only (trust.ts). Injected for tests. */
+  trust: (dir: string) => Promise<TrustState>;
+  /** Stop: wait for a graceful exit, then SIGTERM, then SIGKILL (§6.2). */
+  graceMs?: number;
+  procRefreshMs?: number;
+  initialSize?: { cols: number; rows: number };
+}
+
+export type StartResult =
+  { ok: true; pid: number } | { ok: false; reason: 'workspace_trust'; path: string };
+
+export type DeliverResult = 'delivered' | 'not_at_prompt' | 'failed';
+
+interface Managed {
+  runId: RunId;
+  plan: LaunchPlan;
+  pid: number;
+  pty?: IPty;
+  child?: ChildProcess;
+  screen: Screen;
+  log: WriteStream;
+  sinks: Set<TerminalSink>;
+  stopping: boolean;
+  exited: Promise<ExitInfo>;
+  /** Resolves after cleanup and hooks.exited ran: the state the service records is final. */
+  finished?: Promise<ExitInfo>;
+  procTimer: NodeJS.Timeout;
+  takenOver: boolean;
+  lastRecord?: ProcRecord;
+}
+
+/**
+ * The only code in the daemon that touches agent processes (§4.4). Owns the pty (or pipes), the
+ * headless screen, the raw log and the process-tree record. Knows nothing about tasks or the DB.
+ */
+export class Supervisor {
+  private readonly runs = new Map<RunId, Managed>();
+  /** sessionRef → run: one live process per session, the only lock Claude has (spike §4). */
+  private readonly sessions = new Map<string, RunId>();
+  private readonly opts: Required<Omit<SupervisorOptions, 'initialSize'>> & {
+    initialSize: { cols: number; rows: number };
+  };
+
+  constructor(opts: SupervisorOptions) {
+    this.opts = {
+      graceMs: 5000,
+      procRefreshMs: 30_000,
+      initialSize: { cols: 120, rows: 40 },
+      ...opts,
+    };
+  }
+
+  runDir(runId: RunId): string {
+    return join(this.opts.runsDir, runId);
+  }
+
+  async start(runId: RunId, plan: LaunchPlan): Promise<StartResult> {
+    if (this.runs.has(runId)) throw new Error(`run ${runId} already has a process`);
+    const holder = this.sessions.get(plan.sessionRef);
+    if (holder !== undefined) {
+      throw new Error(
+        `session ${plan.sessionRef} is held by live run ${holder}; one process per session`,
+      );
+    }
+    // workspace_trust is the only precondition kind; a new kind fails typechecking here first.
+    for (const pre of plan.preconditions) {
+      // Only a definite "untrusted" blocks; "unknown" spawns and the screen probe catches the dialog.
+      if ((await this.opts.trust(pre.path)) === 'untrusted') {
+        return { ok: false, reason: pre.kind, path: pre.path };
+      }
+    }
+
+    const dir = this.runDir(runId);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    for (const f of plan.setupFiles) {
+      await mkdir(dirname(f.path), { recursive: true, mode: 0o700 });
+      await writeFile(f.path, f.content, { mode: f.mode ?? 0o600 });
+      await chmod(f.path, f.mode ?? 0o600);
+    }
+    if (plan.inboxPath !== undefined) await rm(plan.inboxPath, { force: true });
+
+    const { cols, rows } = this.opts.initialSize;
+    const screen = new Screen(cols, rows);
+    const log = createWriteStream(join(dir, 'output.log'), { flags: 'a', mode: 0o600 });
+    const sinks = new Set<TerminalSink>();
+
+    let pty: IPty | undefined;
+    let child: ChildProcess | undefined;
+    let resolveExit: (info: ExitInfo) => void = () => undefined;
+    const exited = new Promise<ExitInfo>((r) => {
+      resolveExit = r;
+    });
+
+    const onOutput = (data: string) => {
+      log.write(data);
+      screen.write(data);
+      for (const s of sinks) s.output(data);
+      this.opts.hooks.screenChanged(runId);
+    };
+
+    let pid: number;
+    if (plan.kind === 'pty') {
+      // node-pty makes the child a session and group leader, so -pid reaches its whole group.
+      pty = spawnPty(plan.file, [...plan.args], {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd: plan.cwd,
+        env: { ...plan.env },
+      });
+      pid = pty.pid;
+      pty.onData(onOutput);
+      pty.onExit(({ exitCode, signal }) => {
+        resolveExit({ exitCode, signal: signal ?? null, stoppedByUs: false });
+      });
+    } else {
+      child = spawnChild(plan.file, [...plan.args], {
+        cwd: plan.cwd,
+        env: { ...plan.env },
+        detached: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      if (child.pid === undefined) {
+        const err = await new Promise<Error>((r) => child?.once('error', r));
+        log.end();
+        screen.dispose();
+        throw err;
+      }
+      pid = child.pid;
+      let partial = '';
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk: string) => {
+        onOutput(chunk.replaceAll('\n', '\r\n'));
+        partial += chunk;
+        const lines = partial.split('\n');
+        partial = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.trim() === '') continue;
+          try {
+            this.opts.hooks.streamLine(runId, JSON.parse(line) as unknown);
+          } catch {
+            /* not JSON: already in the log */
+          }
+        }
+      });
+      child.stderr?.setEncoding('utf8');
+      child.stderr?.on('data', (chunk: string) => {
+        onOutput(chunk.replaceAll('\n', '\r\n'));
+      });
+      child.stdin?.on('error', () => undefined);
+      child.on('exit', (code, sig) => {
+        resolveExit({ exitCode: code, signal: sig === null ? null : 1, stoppedByUs: false });
+      });
+      for (const line of plan.stdinLines ?? []) child.stdin?.write(`${JSON.stringify(line)}\n`);
+    }
+
+    const m: Managed = {
+      runId,
+      plan,
+      pid,
+      ...(pty === undefined ? {} : { pty }),
+      ...(child === undefined ? {} : { child }),
+      screen,
+      log,
+      sinks,
+      stopping: false,
+      exited,
+      procTimer: setInterval(() => {
+        void this.refreshProcRecord(m);
+      }, this.opts.procRefreshMs),
+      takenOver: false,
+    };
+    m.procTimer.unref();
+    this.runs.set(runId, m);
+    this.sessions.set(plan.sessionRef, runId);
+    void this.refreshProcRecord(m);
+
+    m.finished = exited.then(async (info) => {
+      const final = { ...info, stoppedByUs: m.stopping };
+      clearInterval(m.procTimer);
+      // Leftover children of a finished agent (dev servers, watchers) are leaks (§7.3).
+      signalGroup(m.pid, 'SIGTERM');
+      if (m.lastRecord !== undefined) {
+        void killRecorded(
+          m.lastRecord.tree.filter((p) => p.pid !== m.pid),
+          { graceMs: this.opts.graceMs, list: listProcesses },
+        );
+      }
+      await screen.flush();
+      this.runs.delete(runId);
+      this.sessions.delete(plan.sessionRef);
+      for (const s of sinks) s.ended(final);
+      sinks.clear();
+      log.end();
+      await rm(join(dir, 'proc.json'), { force: true });
+      this.opts.hooks.exited(runId, final);
+      return final;
+    });
+
+    return { ok: true, pid };
+  }
+
+  private async refreshProcRecord(m: Managed): Promise<void> {
+    try {
+      const rows = await listProcesses();
+      const tree = collectTree(rows, m.pid, m.pid);
+      const root = tree.find((p) => p.pid === m.pid);
+      if (root === undefined || !this.runs.has(m.runId)) return;
+      m.lastRecord = {
+        runId: m.runId,
+        root: { pid: root.pid, start: root.start },
+        pgid: m.pid,
+        tree: tree.map((p) => ({ pid: p.pid, start: p.start })),
+        updatedAt: new Date().toISOString(),
+      };
+      await writeProcRecord(join(this.runDir(m.runId), 'proc.json'), m.lastRecord);
+    } catch (err) {
+      this.opts.log.warn('proc record refresh failed', { runId: m.runId, ...errorFields(err) });
+    }
+  }
+
+  has(runId: RunId): boolean {
+    return this.runs.has(runId);
+  }
+
+  active(): RunId[] {
+    return [...this.runs.keys()];
+  }
+
+  probe(runId: RunId): ScreenProbe | null {
+    return this.runs.get(runId)?.screen.probe() ?? null;
+  }
+
+  text(runId: RunId, lines: number): { text: string; cols: number; rows: number } | null {
+    const m = this.runs.get(runId);
+    if (m === undefined) return null;
+    return { text: m.screen.text(lines), ...m.screen.size };
+  }
+
+  /**
+   * Deliver one SendAction. pty bytes go in only when `atPrompt` says the screen is an empty input
+   * prompt: a keystroke in a permission or trust dialog can approve something (§6.2).
+   */
+  async deliver(
+    runId: RunId,
+    action: SendAction,
+    atPrompt: (s: ScreenProbe) => boolean,
+  ): Promise<DeliverResult> {
+    const m = this.runs.get(runId);
+    if (m === undefined) return 'failed';
+    switch (action.via) {
+      case 'socket':
+        try {
+          await deliverToInbox(action.path, action.frame);
+          return 'delivered';
+        } catch (err) {
+          this.opts.log.warn('inbox delivery failed', { runId, ...errorFields(err) });
+          return 'failed';
+        }
+      case 'stdin': {
+        const stdin = m.child?.stdin;
+        if (stdin === undefined || stdin === null || stdin.destroyed) return 'failed';
+        stdin.write(`${JSON.stringify(action.line)}\n`);
+        return 'delivered';
+      }
+      case 'pty': {
+        if (m.pty === undefined) return 'failed';
+        await m.screen.flush();
+        if (!atPrompt(m.screen.probe())) return 'not_at_prompt';
+        m.pty.write(action.bytes);
+        return 'delivered';
+      }
+    }
+  }
+
+  /** Keystrokes from a client that has taken the run over. Ignored otherwise. */
+  input(runId: RunId, data: string): boolean {
+    const m = this.runs.get(runId);
+    if (m?.pty === undefined || !m.takenOver) return false;
+    m.pty.write(data);
+    return true;
+  }
+
+  setTakenOver(runId: RunId, on: boolean): void {
+    const m = this.runs.get(runId);
+    if (m !== undefined) m.takenOver = on;
+  }
+
+  resize(runId: RunId, cols: number, rows: number): void {
+    const m = this.runs.get(runId);
+    if (m === undefined) return;
+    m.pty?.resize(cols, rows);
+    m.screen.resize(cols, rows);
+  }
+
+  /** Snapshot, then live output (§7.4). The pending part is output the snapshot does not include yet. */
+  attach(
+    runId: RunId,
+    sink: TerminalSink,
+  ): { snapshot: Snapshot; pending: string; detach(): void } | null {
+    const m = this.runs.get(runId);
+    if (m === undefined) return null;
+    const { snapshot, pending } = m.screen.snapshot();
+    m.sinks.add(sink);
+    return { snapshot, pending, detach: () => m.sinks.delete(sink) };
+  }
+
+  /**
+   * Graceful exit actions first (adapter.exit), then SIGTERM to the group, then SIGKILL, then every
+   * recorded descendant (§6.2). Resolves when the process has exited.
+   */
+  async stop(
+    runId: RunId,
+    opts: {
+      force?: boolean;
+      exitActions?: readonly SendAction[];
+      atPrompt?: (s: ScreenProbe) => boolean;
+    } = {},
+  ): Promise<ExitInfo | null> {
+    const m = this.runs.get(runId);
+    if (m === undefined) return null;
+    m.stopping = true;
+    const grace = this.opts.graceMs;
+    const waitExit = (ms: number) =>
+      Promise.race([
+        m.exited.then(() => true),
+        new Promise<boolean>((r) =>
+          setTimeout(() => {
+            r(false);
+          }, ms),
+        ),
+      ]);
+
+    if (opts.force !== true) {
+      for (const action of opts.exitActions ?? []) {
+        await this.deliver(runId, action, opts.atPrompt ?? (() => false));
+      }
+      if (m.child !== undefined) m.child.stdin?.end();
+      if ((opts.exitActions?.length ?? 0) > 0 || m.child !== undefined) await waitExit(grace);
+    }
+    if (this.runs.has(runId)) {
+      signalGroup(m.pid, 'SIGTERM');
+      if (!(await waitExit(grace))) {
+        signalGroup(m.pid, 'SIGKILL');
+        m.pty?.kill('SIGKILL');
+        m.child?.kill('SIGKILL');
+      }
+    }
+    return (await m.finished) ?? { ...(await m.exited), stoppedByUs: true };
+  }
+
+  /** Daemon shutdown: every run goes (its pty master closes with us anyway, §7.5). */
+  async stopAll(): Promise<void> {
+    await Promise.all(this.active().map((id) => this.stop(id, { force: true })));
+  }
+}

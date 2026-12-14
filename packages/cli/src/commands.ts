@@ -18,10 +18,9 @@ export function commandPath(m: MethodDef): readonly string[] {
   return m.cli.path ?? m.name.split('.');
 }
 
-// `hidden` is optional on CliSpec (internal plumbing such as hook delivery); read it structurally so
-// the table works before and after the field exists.
+// Internal plumbing such as hook delivery (run.signal) is not a command.
 function isHidden(m: MethodDef): boolean {
-  return 'hidden' in m.cli && m.cli.hidden === true;
+  return m.cli.hidden ?? false;
 }
 
 /**

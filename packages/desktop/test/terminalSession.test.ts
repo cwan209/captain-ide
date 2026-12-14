@@ -1,4 +1,4 @@
-import { encodeTerminalFrame } from '@captain/protocol';
+import { encodeSnapshot, encodeTerminalFrame } from '@captain/protocol';
 import { afterEach, expect, test } from 'vitest';
 import { TerminalSession, snapshotAnsi, splitFirstJsonFrame } from '../src/main/terminalSession.ts';
 import type { PortToPage } from '../src/shared/bridge.ts';
@@ -11,15 +11,7 @@ afterEach(async () => {
   for (const f of fakes.splice(0)) await f.close();
 });
 
-function snapshotPayload(ansi: string): Uint8Array {
-  const header = enc.encode(JSON.stringify({ cols: 80, rows: 24, seq: 10 }));
-  const body = enc.encode(ansi);
-  const out = new Uint8Array(4 + header.length + body.length);
-  new DataView(out.buffer).setUint32(0, header.length, false);
-  out.set(header, 4);
-  out.set(body, 4 + header.length);
-  return out;
-}
+const snapshotPayload = (data: string) => encodeSnapshot({ cols: 80, rows: 24, seq: 10, data });
 
 test('snapshotAnsi drops the header; splitFirstJsonFrame keeps trailing binary bytes', () => {
   expect(dec.decode(snapshotAnsi(snapshotPayload('hello')))).toBe('hello');

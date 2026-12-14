@@ -7,10 +7,13 @@
 export class ConfirmGate {
   private readonly grants = new Map<string, number>();
 
-  constructor(
-    private readonly ttlMs = 30_000,
-    private readonly now: () => number = Date.now,
-  ) {}
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(ttlMs = 30_000, now: () => number = Date.now) {
+    this.ttlMs = ttlMs;
+    this.now = now;
+  }
 
   grant(method: string): void {
     this.grants.set(method, this.now() + this.ttlMs);

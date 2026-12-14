@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { CALLER_KINDS, METHOD_NAMES, METHODS, type MethodDef } from '../src/index.ts';
 
 const all = Object.values(METHODS) as MethodDef[];
+/** Called by a run about itself; a person has nothing to send. */
+const AGENT_ONLY = new Set(['run.heartbeat', 'run.signal']);
 const cliPath = (m: MethodDef) => m.cli.path ?? m.name.split('.');
 
 describe('method table', () => {
@@ -41,7 +43,7 @@ describe('method table', () => {
       const callers = Object.keys(m.perm);
       expect(callers.length, m.name).toBeGreaterThan(0);
       for (const c of callers) expect(CALLER_KINDS, `${m.name}: ${c}`).toContain(c);
-      if (m.name !== 'run.heartbeat') expect(m.perm.user, m.name).toBe('any');
+      if (!AGENT_ONLY.has(m.name)) expect(m.perm.user, m.name).toBe('any');
     }
   });
 

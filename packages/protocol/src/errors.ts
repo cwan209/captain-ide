@@ -28,13 +28,16 @@ export type ErrorBody = z.infer<typeof ErrorBodySchema>;
 
 export class CaptainError extends Error {
   override readonly name = 'CaptainError';
-  constructor(
-    readonly code: ErrorCode,
-    message: string,
-    readonly hint?: string,
-    readonly data?: unknown,
-  ) {
+  readonly code: ErrorCode;
+  readonly hint: string | undefined;
+  readonly data: unknown;
+
+  // Plain fields, not parameter properties: Node runs these sources with type stripping only.
+  constructor(code: ErrorCode, message: string, hint?: string, data?: unknown) {
     super(message);
+    this.code = code;
+    this.hint = hint;
+    this.data = data;
   }
 
   get exitCode(): number {

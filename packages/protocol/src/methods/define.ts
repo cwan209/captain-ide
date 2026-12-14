@@ -12,6 +12,8 @@ export interface CliSpec<P> {
   aliases?: Readonly<Record<string, keyof P & string>>;
   /** At least one; the method-table test enforces it. */
   examples: readonly [string, ...string[]];
+  /** Plumbing for Captain's own processes (e.g. hook delivery): not generated as a `cap` command. */
+  hidden?: boolean;
 }
 
 export interface MethodSpec<P extends z.ZodType, R extends z.ZodType> {

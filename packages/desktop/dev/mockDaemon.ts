@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   TerminalFrameDecoder,
   encodeFrame,
+  encodeSnapshot,
   encodeTerminalFrame,
   isMethodName,
   type ParamsOf,
@@ -29,6 +30,7 @@ if (existsSync(sockPath)) rmSync(sockPath);
 
 const mock = createMockTransport({ latencyMs: 30 });
 const enc = new TextEncoder();
+const dec = new TextDecoder();
 let epoch = 1;
 
 function welcome(sock: Socket) {
@@ -41,15 +43,6 @@ function welcome(sock: Socket) {
       daemonEpoch: epoch,
     }),
   );
-}
-
-function snapshotPayload(ansi: Uint8Array, cols: number, rows: number): Uint8Array {
-  const header = enc.encode(JSON.stringify({ cols, rows, seq: 0 }));
-  const out = new Uint8Array(4 + header.length + ansi.length);
-  new DataView(out.buffer).setUint32(0, header.length, false);
-  out.set(header, 4);
-  out.set(ansi, 4 + header.length);
-  return out;
 }
 
 const server = createServer((sock) => {
@@ -131,7 +124,12 @@ const server = createServer((sock) => {
           mock.openTerminal(f.runId, { cols, rows }).then(
             (ch) => {
               ch.onSnapshot((d) =>
-                sock.write(encodeTerminalFrame('snapshot', snapshotPayload(d, cols, rows))),
+                sock.write(
+                  encodeTerminalFrame(
+                    'snapshot',
+                    encodeSnapshot({ cols, rows, seq: 0, data: dec.decode(d) }),
+                  ),
+                ),
               );
               ch.onOutput((d) => sock.write(encodeTerminalFrame('output', d)));
               ch.onEnded((i) =>

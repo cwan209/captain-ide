@@ -39,7 +39,11 @@ export class FakePty {
   private timers: ReturnType<typeof setTimeout>[] = [];
   ended = false;
 
-  constructor(private readonly isTakenOver: () => boolean) {}
+  private readonly isTakenOver: () => boolean;
+
+  constructor(isTakenOver: () => boolean) {
+    this.isTakenOver = isTakenOver;
+  }
 
   emit(text: string): void {
     this.log += text;

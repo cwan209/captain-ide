@@ -6,7 +6,7 @@ import { MAX_FRAME_BYTES, concat } from './codec.ts';
  * [type: u8][len: u32 BE][bytes]. One connection per open terminal so a busy one never blocks another.
  */
 export const TerminalFrameType = {
-  /** daemon → client: serialized screen to start from. */
+  /** daemon → client: serialized screen to start from; payload format in encodeSnapshot. */
   snapshot: 1,
   /** daemon → client: raw pty output. */
   output: 2,
@@ -83,4 +83,42 @@ export class TerminalFrameDecoder {
     }
     return out;
   }
+}
+
+export interface TerminalSnapshot {
+  cols: number;
+  rows: number;
+  /** Output position the snapshot includes; output frames continue from here. */
+  seq: number;
+  /** ANSI that redraws screen and scrollback on a fresh terminal of cols × rows. */
+  data: string;
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+/** Snapshot payload: [headerLen: u32 BE][header JSON {cols, rows, seq}][ANSI data, UTF-8]. */
+export function encodeSnapshot(s: TerminalSnapshot): Uint8Array {
+  const header = textEncoder.encode(JSON.stringify({ cols: s.cols, rows: s.rows, seq: s.seq }));
+  const body = textEncoder.encode(s.data);
+  const out = new Uint8Array(4 + header.length + body.length);
+  new DataView(out.buffer).setUint32(0, header.length, false);
+  out.set(header, 4);
+  out.set(body, 4 + header.length);
+  return out;
+}
+
+export function decodeSnapshot(payload: Uint8Array): TerminalSnapshot {
+  if (payload.length < 4) throw new CaptainError('validation', 'snapshot payload too short');
+  const len = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, false);
+  if (4 + len > payload.length)
+    throw new CaptainError('validation', 'snapshot header overruns payload');
+  const header: unknown = JSON.parse(textDecoder.decode(payload.subarray(4, 4 + len)));
+  const h =
+    typeof header === 'object' && header !== null ? (header as Record<string, unknown>) : {};
+  const { cols, rows, seq } = h;
+  if (typeof cols !== 'number' || typeof rows !== 'number' || typeof seq !== 'number') {
+    throw new CaptainError('validation', 'snapshot header must have cols, rows, seq');
+  }
+  return { cols, rows, seq, data: textDecoder.decode(payload.subarray(4 + len)) };
 }

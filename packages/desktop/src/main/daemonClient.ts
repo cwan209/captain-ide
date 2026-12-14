@@ -60,7 +60,10 @@ export class DaemonClient {
   private readonly backoff: (n: number) => number;
   private readonly connectFn: (path: string) => Socket;
 
-  constructor(private readonly opts: DaemonClientOptions) {
+  private readonly opts: DaemonClientOptions;
+
+  constructor(opts: DaemonClientOptions) {
+    this.opts = opts;
     this.backoff = opts.backoffMs ?? defaultBackoff;
     this.connectFn = opts.connect ?? ((p) => createConnection(p));
   }

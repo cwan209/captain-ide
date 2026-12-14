@@ -11,7 +11,11 @@ export class FakeDaemon {
   readonly sockets: Socket[] = [];
   private server: Server | null = null;
 
-  constructor(private readonly onFrame: (frame: Record<string, unknown>, sock: Socket) => void) {}
+  private readonly onFrame: (frame: Record<string, unknown>, sock: Socket) => void;
+
+  constructor(onFrame: (frame: Record<string, unknown>, sock: Socket) => void) {
+    this.onFrame = onFrame;
+  }
 
   listen(): Promise<void> {
     this.server = createServer((sock) => {

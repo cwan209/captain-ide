@@ -2,6 +2,7 @@ import { createConnection, type Socket } from 'node:net';
 import {
   PROTOCOL_VERSION,
   TerminalFrameDecoder,
+  decodeSnapshot,
   encodeFrame,
   encodeResize,
   encodeTerminalFrame,
@@ -24,16 +25,11 @@ export interface TerminalSessionOptions {
 
 const dec = new TextDecoder();
 
-/**
- * Snapshot payload, as captaind writes it: [headerLen u32 BE][JSON {cols, rows, seq}][ANSI].
- * Only the ANSI part goes to the page. Mirrors protocol's decodeSnapshot from line B's PR; switch
- * to that once it is on main.
- */
+const enc = new TextEncoder();
+
+/** Only the screen goes to the page; xterm fits itself to its pane and sends a resize. */
 export function snapshotAnsi(payload: Uint8Array): Uint8Array {
-  if (payload.length < 4) return payload;
-  const len = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, false);
-  if (4 + len > payload.length) return payload;
-  return payload.subarray(4 + len);
+  return enc.encode(decodeSnapshot(payload).data);
 }
 
 /**
@@ -61,7 +57,10 @@ export class TerminalSession {
   private size: { cols: number; rows: number };
   private readonly connectFn: (path: string) => Socket;
 
-  constructor(private readonly opts: TerminalSessionOptions) {
+  private readonly opts: TerminalSessionOptions;
+
+  constructor(opts: TerminalSessionOptions) {
+    this.opts = opts;
     this.size = { cols: opts.cols, rows: opts.rows };
     this.connectFn = opts.connect ?? ((p) => createConnection(p));
   }

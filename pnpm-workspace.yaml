@@ -9,3 +9,4 @@ onlyBuiltDependencies:
   - electron
   - esbuild
   - lefthook
+  - node-pty
