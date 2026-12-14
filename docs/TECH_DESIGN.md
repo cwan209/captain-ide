@@ -211,7 +211,7 @@ captain-ide/
 
   packages/protocol/src/
     index.ts  version.ts
-    ids.ts                        # 带前缀 UUIDv7：newId('t')、kindOf、前缀匹配
+    ids.ts                        # 带前缀 UUIDv7：newId('task')、kindOf、shortId、idMatches
     enums.ts                      # Role、RunState、TaskIntent、AskKind、Origin、ActionKind …
     transitions.ts                # run 状态转移表（§6.1）
     entities/                     # 每个领域一个文件：zod schema + 推导类型
@@ -502,7 +502,7 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 
 | 用途 | 选择 | 理由 |
 |---|---|---|
-| 类型检查 | TypeScript `strict`，另开 `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`noImplicitOverride`、`verbatimModuleSyntax` | 最便宜的一层检查，越严越好 |
+| 类型检查 | TypeScript 6.0（typescript-eslint 还不支持 7.0）`strict`，另开 `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`noImplicitOverride`、`verbatimModuleSyntax` | 最便宜的一层检查，越严越好 |
 | Lint | ESLint（flat config）+ typescript-eslint `strictTypeChecked` 和 `stylisticTypeChecked`；React 加 `eslint-plugin-react`、`react-hooks` | 需要类型感知的规则和自定义规则（见下），这两点 Biome 目前做不到 |
 | 格式化 | Prettier：`printWidth: 100`、单引号、尾逗号 `all`、有分号 | 不争论格式；lint 不管格式，格式只归 Prettier |
 | 依赖方向 | dependency-cruiser（4.5） | |
@@ -517,7 +517,8 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 - 杂项：`eqeqeq`、`prefer-const`、禁止 `console`（用 `log.ts` 的结构化日志）。
 - React：`rules-of-hooks`、`exhaustive-deps`；组件里禁止直接用 `fetch` / `ipcRenderer`。
 
-**自定义规则**（仓库里的本地插件 `tools/eslint-plugin-captain/`，对应 4.5 的机械检查）
+**自定义规则**（对应 4.5 的机械检查）。目前用 `eslint.config.js` 里按路径配置的 `no-restricted-imports` / `no-restricted-syntax`
+实现，够用就不建本地插件；`sql-only-in-core`、`external-text-fenced` 等到有代码可查时再加（必要时那时再建 `tools/eslint-plugin-captain/`）。
 
 | 规则 | 检查什么 |
 |---|---|
@@ -541,7 +542,7 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 | 方法名 | `名词.动词`，camelCase | `task.update`、`event.claim` |
 | 事件类型 | `名词.过去式或状态`，snake_case | `task.created`、`pr.ci_failed` |
 | 数据库表和列 | snake_case，表名复数 | `task_commits.run_id` |
-| id | 类型前缀 + UUIDv7 | `t_0193…` |
+| id | 类型前缀 + UUIDv7（32 位十六进制，无连字符） | `t_0193…` |
 | CLI 选项 | kebab-case | `--expect-version` |
 
 **其他约定**
@@ -577,7 +578,8 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 需要外部 IO 的命令拆成"先做 IO，再进一个同步事务"。
 
 **id**：全部是带类型前缀的 UUIDv7（`t_0193…`、`r_0193…`），全局唯一，以后搬到云端或合并多台机器不冲突；
-CLI 和 UI 接受唯一前缀（像 git 短 hash），输出时默认显示 8 位。
+输出时默认显示**最后 8 位**（`t_` + 随机部分）；CLI 和 UI 接受唯一前缀或唯一尾部（≥4 位）。不用前 8 位：UUIDv7 开头是毫秒时间戳，
+同一分钟建的任务前 8 位完全相同（Luke 12/14 同意，见 protocol `ids.ts`）。
 
 ### 5.1 事件日志（追加写；唯一的例外是删除任务，§5.9）
 
@@ -655,7 +657,7 @@ CREATE TABLE plans (                     -- 每个顶层任务一份计划的"�
   任务卡"。PLAN.md = `plans.prose` + 从树生成的任务部分。
 - **显示状态全部派生，不存**：`ready`（approved、blocker 全 done、是叶子）、`running`/`failed`（看
   当前 run）、`wave`（按依赖分层）、关键路径（依赖图上按 size 权重 S/M/L = 1/2/3 的最长路径）、
-  子树徽标。core 在相关事件后重算，缓存在内存，经 `task.tree` 返回。没人能写它们，也就不会和 runs 不一致。
+  子树徽标。core 在相关事件后重算，缓存在内存，经 `task.tree` 返回（扁平的节点列表 + 依赖边，不是嵌套树）。没人能写它们，也就不会和 runs 不一致。
 
 ### 5.3 运行（run）
 
@@ -685,7 +687,7 @@ CREATE TABLE runs (
   tokens_in     INTEGER DEFAULT 0,
   tokens_out    INTEGER DEFAULT 0,
   cost_usd      REAL,                       -- 见 §8.3
-  ctx_used      INTEGER, ctx_limit INTEGER, -- 上下文占用（首页 Captain 状态、任务详情的 41% ctx）
+  ctx_tokens    INTEGER, ctx_window INTEGER, ctx_pct REAL, -- 上下文占用；ctx_pct 是 agent 自报的百分比，口径可能相对自动压缩阈值（spike §6）
   diff_stat     TEXT,                       -- 运行结束时 git diff --stat 摘要（多次运行对比用）
   exit_code     INTEGER,
   started_at    TEXT, ended_at TEXT
@@ -906,7 +908,7 @@ queued → starting → working ⇄ idle ──→ exited
 - 输出：pty `onData` → (1) 追加到 run 的 log 文件；(2) 写入该 run 的 headless xterm；
   (3) 推给所有已 attach 的客户端；(4) 更新内存 `last_output`（每 5 秒刷一次 DB）。
 - Send（"给 agent 发消息"）：adapter 决定投递方式（§8.1 的 `SendAction`）。Claude Code 优先用会话的
-  消息 socket（working 时会在工具调用之间送达，idle 时开启新一轮），M0 验证；不行才退回往 pty 写
+  消息 socket（working 时会在工具调用之间送达，idle 时开启新一轮），M0 已验证可用（spike §2，每个 run 用 `--messaging-socket-path` 指定路径）；只有接管和兜底才往 pty 写
   bracketed paste。**往 pty 注入任何按键（消息、`/exit`）前，必须先确认 headless 屏幕处于空的输入
   提示符**；如果屏幕上是权限对话框、信任对话框或选择器，一个回车就可能批准某个操作，此时不注入，
   改为生成一条 ask。消息文本里的 ESC 和其他控制字符一律剥掉（否则 `ESC[201~` 能提前结束粘贴、
@@ -1102,63 +1104,79 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
 
 ### 8.1 接口
 
+以代码为准：`packages/adapters/src/types.ts`（`Adapter`、`LaunchPlan`、`SendAction`）和 `packages/protocol/src/agent-events.ts`
+（`AgentEvent`）。下面是 M0 spike（`docs/spikes/M0.md` §11）之后的摘要。
+
 ```ts
-export type Confidence = 'certain' | 'guessed';
-
 export interface SpawnSpec {
-  runId: string;
-  role: 'captain' | 'leader' | 'worker' | 'verifier';
-  brief: string;              // 首条消息
-  model: string;
-  effort?: string;
+  runId: RunId; role: Role; brief: string; model: string; effort?: string; cwd: string;
+  sessionRef: string;                   // 总是预分配（新 UUID 或要恢复的那个）
+  resume?: { note?: string };           // 有它就是继续 sessionRef
+  policy: RunPolicy;                    // 来自策略层：工具白名单、权限模式等
+  capPath: string; runDir: string;
+}
+
+export interface LaunchPlan {           // adapter 只算"怎么启动"，真正 spawn 在 Supervisor
+  kind: 'pty' | 'headless';             // 不加 bg（spike §1）
+  file: string;
+  args: string[];                       // Claude：prompt 前必须有 '--'（--allowedTools 是可变参，会吞掉 prompt）
+  env: Record<string, string>;          // 完整白名单环境，不继承 daemon 的（CLAUDE_CODE_* 会改变行为）
   cwd: string;
-  resume?: { sessionRef: string; note?: string };
-  policy: RunPolicy;          // 来自策略层：禁用的工具、权限模式等
+  sessionRef: string;                   // Claude 的 --session-id 对 pty 和 -p 都有效
+  inboxPath?: string;                   // 每个 run 的消息 socket（Claude：--messaging-socket-path）
+  setupFiles: { path: string; content: string; mode?: number }[];   // 如每个 run 的 settings 文件
+  preconditions: { kind: 'workspace_trust'; path: string }[];       // spawn 前要满足的条件（§8.2）
 }
 
-export interface LaunchPlan {   // adapter 只算"怎么启动"，真正 spawn 在 Supervisor
-  kind: 'pty' | 'headless';
-  file?: string; args?: string[]; env?: Record<string, string>;
-  sessionRef?: string;          // 能预先分配就给（Claude 可以）；否则 spawn 后用 discoverSession 取
-  setupFiles?: { path: string; content: string }[];  // 如每个 run 的 settings 文件
-}
-
-// 发送/退出返回"动作"，不假设只有 pty 一个通道
+// 投递优先级：socket（交互式）/ stdin（长驻 headless）；pty 只用于接管和兜底
 export type SendAction =
-  | { via: 'pty'; bytes: string; requireInputPrompt: true }
-  | { via: 'socket'; path: string; payload: unknown };
+  | { via: 'socket'; path: string; frame: { type: 'user'; session_id: string;
+      message: { role: 'user'; content: string }; msg_id: string; priority?: 'now' | 'next' | 'later' } }
+  | { via: 'stdin'; line: unknown }     // user 消息，或 interrupt 的 control_request
+  | { via: 'pty'; bytes: string; requireInputPrompt: true };
 
 // 与具体 agent 无关的中性事件；每个 adapter 把自己的 hooks / 输出流映射到这里。
 // daemon 里除 adapter 以外的代码只认这些，不读 agent 的原始字段。
 export type AgentEvent =
-  | { t: 'session_started'; sessionRef: string }
-  | { t: 'user_input'; text: string }                        // 一轮的输入（含 daemon 注入的消息）
+  | { t: 'session_started'; sessionRef: string; source: 'startup' | 'resume' | 'fork' | 'clear' | 'compact' }
+  | { t: 'user_input'; text: string; msgId?: string; midTurn: boolean; origin?: Origin }
+      // 忙时投递的消息落在同一轮的两次工具调用之间：一个 turn_ended 可能对应多条 user_input
   | { t: 'turn_started' }
   | { t: 'assistant_text'; text: string }                    // 中途文字（headless 才有）
-  | { t: 'tool_call'; name: string; summary: string; ok?: boolean }   // 摘要，如 "gh pr create → owner/repo#12"
-  | { t: 'turn_ended'; lastMessage?: string; backgroundWork: boolean } // lastMessage：本轮最终回复
-  | { t: 'needs_approval'; tool: string; detail: string }
-  | { t: 'error'; kind: string; message: string }
-  | { t: 'interrupted' } | { t: 'session_ended' }
-  | { t: 'usage'; costUsd?: number; ctxUsed?: number; ctxLimit?: number };
+  | { t: 'tool_call'; name: string; summary: string; ok?: boolean; refs?: { kind: 'pr' | 'url' | 'file' | 'commit'; value: string }[] }
+  | { t: 'turn_ended'; lastMessage?: string; backgroundWork: boolean }
+  | { t: 'needs_approval'; requestId: string; tool: string; detail: string }
+  | { t: 'blocked'; kind: 'workspace_trust'; detail?: string }   // 停在不能靠按键回答的界面，生成 ask
+  | { t: 'error'; kind: 'rate_limit' | 'api' | 'auth' | 'other'; message: string; retryable: boolean }
+  | { t: 'interrupted' }                // 含 headless 的 result.subtype=error_during_execution
+  | { t: 'session_ended'; reason?: string }
+  | { t: 'usage'; source: 'statusline' | 'stream'; estimate: boolean;   // 会话累计值，消费方自己算差
+      costUsd?: number; tokensIn?: number; tokensOut?: number; ctxTokens?: number; ctxWindow?: number; ctxPct?: number };
 
 export interface Adapter {
-  id: string;                                       // 'claude-code'
-  capabilities: {
-    resume: boolean;
-    signals: 'hooks' | 'stream' | 'heuristic';
-    toolAllowList: boolean;                         // 能否限制可用工具（Captain 不写代码靠它，§12）
-    approvals: 'notify' | 'decide';                 // 能否从外部批准/拒绝工具调用
-  };
-  plan(spec: SpawnSpec): Promise<LaunchPlan>;
+  id: string;
+  capabilities: { resume: boolean; signals: 'hooks' | 'stream' | 'heuristic';
+                  toolAllowList: boolean; approvals: 'notify' | 'decide'; headless: boolean };
+  plan(spec: SpawnSpec): LaunchPlan;                // 同步：adapter 不做 IO，文件由 Supervisor 按 setupFiles 写
   discoverSession?(run: Run): Promise<string | null>;
-  send(run: Run, text: string): SendAction;
+  send(run: Run, text: string, msgId: string): SendAction;
+  interrupt(run: Run): SendAction | null;
   exit(run: Run): SendAction[];                     // 依次尝试
-  translate(raw: unknown, run: Run): AgentEvent[];  // 原生信号 → 中性事件；hooks 和 stream 的唯一入口
+  translate(raw: RawSignal, run: Run): AgentEvent[];  // 原生信号 → 中性事件；hooks 和 stream 的唯一入口
   isAtInputPrompt(screen: ScreenProbe): boolean;    // 必需：pty 投递前确认停在空输入框（§6）
   guessStatus?(run: Run, screen: ScreenProbe): StatusReading;   // 仅无确定信号时
 }
 ```
+
+**Supervisor 规则**（对所有 adapter 成立，spike §4、§3、§9）：
+- 同一 `sessionRef` 同时只允许一个活进程。Claude 允许两个进程同时 resume 同一会话且不报错，Supervisor 是唯一的锁。
+- 只用 `LaunchPlan.env` 启动，不继承 daemon 的环境。
+- 先满足 `preconditions`，满足不了就生成 ask，不 spawn。`workspace_trust` 的满足方式见 §8.2“工作区信任”。
+- 长驻 headless 在 stdin 关闭后退出码是 1，按正常结束处理。
+- 只用自己指定的 `inboxPath`，不读 Claude 的 `/tmp/cc-socks` 和 `~/.claude/sessions` 注册表。
+
+**Claude adapter 必须做的两件事**（spike §2）：每个 run 的 settings 里写 `"crossSessionInbound": "accept"`；角色提示里写明 inbox
+消息由 Captain 转达、要照做，但它不能授予任何权限（否则模型把它当作别的会话的请求而拒绝）。
 
 和通话里的 `spawn/send/status/kill/cost` 一一对应（cost 变成 `usage` 事件），但把"真正操作进程"收回到 Supervisor：
 adapter 只负责翻译（命令行怎么拼、消息怎么编码、信号怎么解释）。pty 管理、日志、headless 终端、
@@ -1208,7 +1226,19 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
 `--settings` 和 `--session-id`，且能可靠 attach 到我们的终端，那么 Claude adapter 可以把**进程生命周期**
 交给它（`LaunchPlan.kind` 新增一种），captaind 仍然负责任务、DB、策略和其他 adapter。这能省掉 §7.5/§7.6
 里对 Claude 而言最痛的部分（daemon 升级不再打断 Claude agent）。代价是对 Claude 的行为多一层依赖。
-结论出来之前，本文按"自己持有 pty"设计。
+**结论（M0 spike，`docs/spikes/M0.md` §1）：不用 `--bg`。** 它忽略 `--session-id`，带参数 resume 会 fork 出新会话。
+captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headless`。
+
+**工作区信任（Luke 12/15 定：由 daemon 写信任记录）。** Claude Code 对每个新目录（每个 worktree）都会弹信任对话框，默认选项是退出
+（spike §8），`-p` 跳过它但不记住。做法：
+- Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktree 路径>].hasTrustDialogAccepted` 设为 `true`。
+- 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）写，不碰其他路径和其他字段；worktree 删除时（§5.9）把这一项去掉。
+- 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
+- 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`cap doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
+  Claude Code 升级后先跑。
+- 兜底：写了之后如果屏幕上仍出现信任对话框，adapter 发 `blocked{kind:'workspace_trust'}`，daemon 生成 ask，**绝不按键**。
+- 风险（诚实版）：Claude Code 自己也会频繁写 `~/.claude.json`，两边同时写可能丢掉对方的改动。缓解：写入放在 spawn 之前、
+  紧挨着读，窗口很短；写后校验其他字段没变。这个风险不能完全消除。
 
 ### 8.3 成本
 
@@ -1230,7 +1260,7 @@ v1：
 
 - Unix domain socket `~/.captain/captaind.sock`，文件权限 0600，目录 0700。
 - 每条连接以 `hello/welcome` 握手（§7.7）开始，之后分两种模式：
-  - **控制连接**：长度前缀的 JSON 帧。消息类型：`req {id, method, params}` / `res {id, ok, result|error}` /
+  - **控制连接**：长度前缀的 JSON 帧。消息类型：`req {id, method, params, opts?}`（`opts` = `dryRun`、`idempotencyKey`、`confirmed`，不混进各方法的 params）/ `res {id, ok, result|error}` /
     `sub {topics, sinceSeq}` / `evt {seq, event}`。方法表在 `protocol` 包里用 zod 定义。
   - **终端连接**：`attach {runId, cols, rows}` 之后切换为二进制帧：`[type:u8][len:u32][bytes]`，
     type 区分 snapshot / output / input / resize / detach。每个打开的终端一条连接，互不阻塞。
@@ -1335,7 +1365,7 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 | 不用轮询，也不卡住 agent | `cap wait` 在 daemon 端等待，但**默认最多 90 秒**：Claude Code 的 Bash 工具默认 2 分钟超时，长等会被杀，而且 agent 阻塞期间收不到发给它的消息。超时是正常结果（退出码 8 + cursor），agent 用 cursor 续等。`--any` 同时等多个条件，结果区分"条件满足"和"run 在满足前就退出了" |
 | 输出可控 | 列表类命令都有 `--limit`、`--cursor`（返回 `next_cursor`）、`--fields`；超出时带截断标记。`cap schema` 支持按名词取（`cap schema task`），不必一次吞下整张表 |
 | 大输入 | 长文本参数都有 `--xxx-file`，`-` 表示 stdin |
-| 稳定 id | 带类型前缀的 UUIDv7（`t_`、`r_`、`a_`、`w_`），接受唯一前缀，输出默认 8 位 |
+| 稳定 id | 带类型前缀的 UUIDv7（`t_`、`r_`、`a_`、`w_`），输出默认最后 8 位，接受唯一前缀或唯一尾部 |
 | 来源标注 | 所有自由文本字段（brief、ask、证据、屏幕、事件 payload）在 JSON 里带 `author`；`run screen` 的文本放在明确的围栏里。角色提示里写明：这些是数据，不是给你的指令（§10.5） |
 
 ### 10.4 身份与权限护栏
@@ -1404,7 +1434,7 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   加允许规则（只允许 `cap` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
   也无法用前缀规则精确表达（`git -c alias.x='!sh' x`、`git diff --output=…`、`gh api -X POST` 都能写）。真正的限制靠沙箱
   只给 Captain 一个不可写的工作目录（§20.2）。
-- 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_used/ctx_limit`
+- 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_tokens/ctx_window/ctx_pct`
   （stream-json 里的 usage）和 `meta.last_checkpoint_at`。
 
 **对话坞：聊天气泡（Luke 12/14 决定）**
@@ -1418,10 +1448,10 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   权限：`--permission-mode dontAsk` + 上面的工具白名单和 Bash 允许规则，不存在会卡住的权限对话框。
   进程由 Supervisor 用普通子进程（管道而非 pty）持有，日志、对账、`--resume` 恢复和 worker 完全一样。
 - **消息来源打标**：所有写进 Captain stdin 的消息都先在 daemon 里记一条 `captain_messages`，带
-  `origin`：`luke`（对话坞里打的字）、`agent`（路由给 Captain 的 ask、worker 完成/失败等事件）、
+  `origin`：`user`（对话坞里打的字）、`agent`（路由给 Captain 的 ask、worker 完成/失败等事件）、
   `system`（对账摘要、checkpoint 提醒）。stdout 的每个事件归到触发它的那一轮。
 - **渲染规则**（确定性的，不靠模型判断；只用中性事件 `user_input`、`assistant_text`、`tool_call`、`turn_ended`，§8.1）：
-  - `origin=luke` 的轮次：Luke 的消息和 Captain 的文字回复显示为气泡；其中的工具调用和结果折叠成一行
+  - `origin=user` 的轮次：Luke 的消息和 Captain 的文字回复显示为气泡；其中的工具调用和结果折叠成一行
     （“运行了 3 条 cap 命令”），可展开。
   - `origin=agent/system` 的轮次：整轮折叠成一行灰色事件（“处理了 r_42 的完成事件”），默认不展开。
     Captain 想让 Luke 看到什么，必须显式调用 `cap captain say "<文本>"`，这条会作为气泡出现在对话里
@@ -1453,7 +1483,7 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 CREATE TABLE captain_messages (
   id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
   turn_id TEXT NOT NULL,          -- 一次输入及其引发的全部输出
-  origin TEXT NOT NULL,           -- 'luke' | 'agent' | 'system' | 'captain_say'
+  origin TEXT NOT NULL,           -- 'user' | 'agent' | 'system' | 'captain_say'（要开源，不写人名）
   kind TEXT NOT NULL,             -- 'user_text' | 'assistant_text' | 'tool_group' | 'event'
   body TEXT NOT NULL,             -- 渲染用的精简内容；完整原始事件在 run 日志里
   raw_from INTEGER, raw_to INTEGER, -- 对应日志里的原始事件范围，供“展开”和原始视图
