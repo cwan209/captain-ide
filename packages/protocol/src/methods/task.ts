@@ -1,0 +1,210 @@
+import { z } from 'zod';
+import { PageParamsSchema } from '../common.ts';
+import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
+import { SizeSchema } from '../enums.ts';
+import { IdRefSchema, TaskIdSchema } from '../ids.ts';
+import { READ_ANY } from '../permissions.ts';
+import { defineMethods, method } from './define.ts';
+
+const ExpectVersion = z.int().nonnegative();
+
+export const taskMethods = defineMethods('task', {
+  create: method({
+    summary: 'Create a task. Under a parent, a worker creates draft children only.',
+    params: z.object({
+      title: z.string().min(1).max(200),
+      parentId: IdRefSchema.optional(),
+      brief: z.string().optional(),
+      acceptance: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      size: SizeSchema.optional(),
+      /** Insert before this sibling; default is last. */
+      before: IdRefSchema.optional(),
+    }),
+    result: z.object({ task: TaskSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', worker: 'own_task', external: 'token' },
+    cli: {
+      path: ['task', 'new'],
+      positional: ['title'],
+      fileArgs: ['brief', 'acceptance'],
+      aliases: { parent: 'parentId' },
+      examples: [
+        'cap task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md',
+      ],
+    },
+  }),
+
+  get: method({
+    summary: 'One task with its dependencies.',
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({
+      task: TaskNodeSchema,
+      blockers: z.array(TaskIdSchema),
+      blocks: z.array(TaskIdSchema),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['cap task get t_9c1d --json'] },
+  }),
+
+  tree: method({
+    summary: 'A subtree (or all top-level tasks) with derived state and badges, as a flat list.',
+    params: z.object({
+      rootId: IdRefSchema.optional(),
+      depth: z.int().min(0).max(32).optional(),
+      includeArchived: z.boolean().optional(),
+    }),
+    result: z.object({ nodes: z.array(TaskNodeSchema), deps: z.array(TaskDepSchema) }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      positional: ['rootId'],
+      examples: ['cap task tree', 'cap task tree t_7f3a --depth 2 --json'],
+    },
+  }),
+
+  update: method({
+    summary: 'Change task fields. Requires the version you read (CAS); conflict exits 4.',
+    params: z.object({ id: IdRefSchema, expectVersion: ExpectVersion, patch: TaskPatchSchema }),
+    result: z.object({ task: TaskSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', worker: 'own_task', external: 'token' },
+    cli: {
+      path: ['task', 'set'],
+      positional: ['id'],
+      examples: ['cap task set t_9c1d --intent verify --expect-version 7'],
+    },
+  }),
+
+  move: method({
+    summary: 'Re-parent or reorder a task. The daemon computes ord.',
+    params: z.object({
+      id: IdRefSchema,
+      expectVersion: ExpectVersion,
+      newParentId: IdRefSchema.nullable(),
+      before: IdRefSchema.optional(),
+    }),
+    result: z.object({ task: TaskSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
+    cli: { positional: ['id', 'newParentId'], examples: ['cap task move t_9c1d t_7f3a'] },
+  }),
+
+  addDep: method({
+    summary: 'Record that one task blocks another. Rejects cycles.',
+    params: z.object({ blockerId: IdRefSchema, blockedId: IdRefSchema }),
+    result: z.object({ dep: TaskDepSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
+    cli: {
+      path: ['task', 'block'],
+      positional: ['blockerId', 'blockedId'],
+      examples: ['cap task block t_1111 t_2222   # t_1111 blocks t_2222'],
+    },
+  }),
+
+  removeDep: method({
+    summary: 'Remove a dependency.',
+    params: z.object({ blockerId: IdRefSchema, blockedId: IdRefSchema }),
+    result: z.object({ removed: z.boolean() }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
+    cli: {
+      path: ['task', 'unblock'],
+      positional: ['blockerId', 'blockedId'],
+      examples: ['cap task unblock t_1111 t_2222'],
+    },
+  }),
+
+  log: method({
+    summary: 'Append a progress note or a piece of evidence to a task.',
+    params: z.object({
+      id: IdRefSchema,
+      kind: z.enum(['note', 'evidence']),
+      text: z.string().min(1),
+    }),
+    result: z.object({ seq: z.int().positive() }),
+    mutates: true,
+    perm: {
+      user: 'any',
+      captain: 'any',
+      leader: 'subtree',
+      worker: 'own_task',
+      verifier: 'own_task',
+      external: 'token',
+    },
+    cli: {
+      positional: ['id'],
+      fileArgs: ['text'],
+      examples: ['cap task log t_9c1d --kind evidence --text "all 42 tests pass"'],
+    },
+  }),
+
+  history: method({
+    summary: 'Notes, evidence and changes of one task, newest last.',
+    params: PageParamsSchema.extend({ id: IdRefSchema }),
+    result: z.object({
+      items: z.array(
+        z.object({
+          seq: z.int().positive(),
+          ts: z.string(),
+          actor: z.string(),
+          type: z.string(),
+          text: z.string(),
+        }),
+      ),
+      nextCursor: z.string().nullable(),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['cap task history t_9c1d --limit 20'] },
+  }),
+
+  archive: method({
+    summary: 'Archive a subtree (reversible). Removes worktrees, keeps logs and branches.',
+    params: z.object({
+      id: IdRefSchema,
+      stopRuns: z.boolean().optional(),
+      force: z.boolean().optional(),
+    }),
+    result: z.object({ archived: z.int().nonnegative(), worktreesRemoved: z.int().nonnegative() }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any' },
+    cli: { positional: ['id'], examples: ['cap task archive t_7f3a --stop-runs'] },
+  }),
+
+  unarchive: method({
+    summary: 'Restore an archived subtree.',
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({ restored: z.int().nonnegative() }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any' },
+    cli: { positional: ['id'], examples: ['cap task unarchive t_7f3a'] },
+  }),
+
+  delete: method({
+    summary: 'Permanently delete a subtree, its runs, logs and events (§5.9). Use --dry-run first.',
+    params: z.object({
+      id: IdRefSchema,
+      deleteBranches: z.boolean().optional(),
+      force: z.boolean().optional(),
+    }),
+    result: z.object({
+      tasks: z.int().nonnegative(),
+      runs: z.int().nonnegative(),
+      bytesFreed: z.int().nonnegative(),
+      dirtyWorktrees: z.array(z.string()),
+      unmergedBranches: z.array(z.string()),
+      openPrs: z.array(z.string()),
+    }),
+    mutates: true,
+    destructive: true,
+    perm: { user: 'any' },
+    cli: {
+      positional: ['id'],
+      examples: ['cap task delete t_7f3a --dry-run', 'cap task delete t_7f3a --yes'],
+    },
+  }),
+});

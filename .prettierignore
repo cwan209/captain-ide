@@ -1,0 +1,5 @@
+pnpm-lock.yaml
+design/
+docs/
+dist/
+coverage/

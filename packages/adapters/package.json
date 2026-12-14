@@ -1,0 +1,19 @@
+{
+  "name": "@captain/adapters",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Per-agent translation layer: launch plans, message delivery, hook/stream -> AgentEvent.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@captain/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0"
+  }
+}

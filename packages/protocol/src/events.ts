@@ -1,0 +1,60 @@
+import { z } from 'zod';
+import { ActorSchema, TimestampSchema } from './common.ts';
+
+/**
+ * Internal events (§5.1): appended in the same transaction as the state change. Clients use them
+ * for history and incremental updates (resume from the last seen seq). Naming: `noun.past_tense`.
+ *
+ * v0 keeps payloads loosely typed; update events carry `{ before, after }` field diffs.
+ */
+export const EVENT_TYPES = [
+  'task.created',
+  'task.updated',
+  'task.moved',
+  'task.deps_changed',
+  'task.logged',
+  'task.archived',
+  'task.unarchived',
+  'task.deleted', // tombstone (§5.9)
+  'plan.updated',
+  'plan.approved',
+  'run.created',
+  'run.started',
+  'run.state_changed',
+  'run.message_sent',
+  'run.usage',
+  'run.ended',
+  'ask.created',
+  'ask.answered',
+  'ask.dismissed',
+  'daemon.started',
+  'daemon.reconciled',
+] as const;
+
+export const EventTypeSchema = z.enum(EVENT_TYPES);
+export type EventType = z.infer<typeof EventTypeSchema>;
+
+export const EntityKindSchema = z.enum(['task', 'plan', 'run', 'ask', 'daemon']);
+export type EntityKind = z.infer<typeof EntityKindSchema>;
+
+export const EventSchema = z.object({
+  seq: z.int().positive(),
+  ts: TimestampSchema,
+  actor: ActorSchema,
+  type: EventTypeSchema,
+  entity: EntityKindSchema,
+  entityId: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  /** Events from one command share it, so the command can be undone as a unit. */
+  cmdId: z.string().nullable(),
+});
+export type Event = z.infer<typeof EventSchema>;
+
+/** Subscription topic: a whole entity kind (`run`) or one entity (`run:r_…`). */
+export const TopicSchema = z
+  .string()
+  .regex(
+    /^(task|plan|run|ask|daemon)(:[a-z]{1,2}_[0-9a-f]{32})?$/,
+    'expected <entity> or <entity>:<id>',
+  );
+export type Topic = z.infer<typeof TopicSchema>;
