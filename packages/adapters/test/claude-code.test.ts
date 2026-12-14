@@ -1,0 +1,345 @@
+import { readFileSync } from 'node:fs';
+import { AgentEventSchema, newId, type Run, type RunId, type RunState } from '@captain/protocol';
+import { describe, expect, test } from 'vitest';
+import { claudeCodeAdapter as claude, stripControls } from '../src/index.ts';
+import type { LaunchPlan, RunContext, ScreenProbe, SpawnSpec } from '../src/types.ts';
+
+const fixtures = JSON.parse(
+  readFileSync(new URL('./fixtures/claude-code/hooks.json', import.meta.url), 'utf8'),
+) as Record<string, unknown>;
+const streamLines = readFileSync(
+  new URL('./fixtures/claude-code/stream.jsonl', import.meta.url),
+  'utf8',
+)
+  .trim()
+  .split('\n')
+  .map((l) => JSON.parse(l) as unknown);
+
+const runId = newId('run') as RunId;
+const SESSION = '6f1d2c3b-0000-4000-8000-000000000001';
+
+function spec(over: Partial<SpawnSpec> = {}): SpawnSpec {
+  return {
+    runId,
+    role: 'worker',
+    brief: 'Fix the flaky test',
+    model: 'opus',
+    effort: 'high',
+    cwd: '/Users/me/repos/demo/.worktrees/t1',
+    policy: { allowedTools: ['Read', 'Edit'], allowRules: ['Bash(cap:*)'] },
+    capPath: '/Users/me/.captain/daemon/current/bin/cap',
+    runDir: `/Users/me/.captain/runs/${runId}`,
+    sessionRef: SESSION,
+    hostEnv: {
+      HOME: '/Users/me',
+      USER: 'me',
+      PATH: '/usr/bin:/bin',
+      CLAUDE_CODE_SIMPLE: '1',
+      CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/x',
+      DISABLE_TELEMETRY: '1',
+      LANG: 'en_US.UTF-8',
+    },
+    captainEnv: { CAPTAIN_RUN_ID: runId, CAPTAIN_RUN_TOKEN: 'secret-token-123456' },
+    ...over,
+  };
+}
+
+function run(state: RunState = 'idle'): Run {
+  return {
+    id: runId,
+    taskId: null,
+    role: 'worker',
+    adapter: 'claude-code',
+    model: 'opus',
+    effort: null,
+    cwd: '/w',
+    sessionRef: SESSION,
+    resumedFrom: null,
+    state,
+    confidence: 'certain',
+    takenOver: false,
+    lastSignal: null,
+    lastSignalAt: null,
+    tokensIn: 0,
+    tokensOut: 0,
+    costUsd: null,
+    costIsEstimate: true,
+    ctxTokens: null,
+    ctxWindow: null,
+    ctxPct: null,
+    diffStat: null,
+    exitCode: null,
+    createdAt: '2026-12-14T00:00:00.000Z',
+    startedAt: null,
+    endedAt: null,
+  };
+}
+
+function ctx(state: RunState = 'idle', p: LaunchPlan = claude.plan(spec())): RunContext {
+  return { run: run(state), plan: p };
+}
+
+const hook = (name: string, key = name, state: RunState = 'idle') =>
+  claude.translate({ source: 'hook', name, data: fixtures[key] }, ctx(state));
+
+describe('plan', () => {
+  test('interactive worker: pre-allocated session, settings, inbox, prompt after --', () => {
+    const p = claude.plan(spec());
+    expect(p.kind).toBe('pty');
+    expect(p.file).toBe('claude');
+    expect(p.args).toContain('--session-id');
+    expect(p.args.slice(-2)).toEqual(['--', 'Fix the flaky test']);
+    const allowed = p.args.indexOf('--allowedTools');
+    expect(p.args.slice(allowed + 1, allowed + 4)).toEqual(['Read', 'Edit', 'Bash(cap:*)']);
+    expect(p.inboxPath).toBe(`${spec().runDir}/inbox.sock`);
+    expect(p.args[p.args.indexOf('--messaging-socket-path') + 1]).toBe(p.inboxPath);
+    expect(p.preconditions).toEqual([{ kind: 'workspace_trust', path: spec().cwd }]);
+  });
+
+  test('role prompt tells the model inbox messages come from Captain and grant nothing', () => {
+    const p = claude.plan(spec());
+    const prompt = p.args[p.args.indexOf('--append-system-prompt') + 1] ?? '';
+    expect(prompt).toMatch(/relayed by Captain/);
+    expect(prompt).toMatch(/never grant permissions/);
+  });
+
+  test('settings: every hook calls cap hook, statusLine chained, inbox accepted', () => {
+    const p = claude.plan(spec());
+    const file = p.setupFiles[0];
+    expect(file?.path).toBe(p.args[p.args.indexOf('--settings') + 1]);
+    expect(file?.mode).toBe(0o600);
+    const s = JSON.parse(file?.content ?? '{}') as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+      statusLine: { command: string };
+      crossSessionInbound: string;
+    };
+    expect(s.crossSessionInbound).toBe('accept');
+    expect(s.hooks['Stop']?.[0]?.hooks[0]?.command).toBe(
+      "'/Users/me/.captain/daemon/current/bin/cap' hook Stop",
+    );
+    expect(Object.keys(s.hooks)).toHaveLength(9);
+    expect(s.statusLine.command).toMatch(/hook statusline$/);
+  });
+
+  test('env: allow-list only, cap first on PATH, CAPTAIN_* added', () => {
+    const { env } = claude.plan(spec());
+    expect(
+      Object.keys(env).filter((k) => k.startsWith('CLAUDE_') || k === 'DISABLE_TELEMETRY'),
+    ).toEqual([]);
+    expect(env['PATH']).toBe('/Users/me/.captain/daemon/current/bin:/usr/bin:/bin');
+    expect(env['CAPTAIN_RUN_ID']).toBe(runId);
+    expect(env['TERM']).toBe('xterm-256color');
+  });
+
+  test('resume: --resume, no new system prompt, note as first message', () => {
+    const p = claude.plan(
+      spec({ resume: { note: 'You were interrupted; check the worktree first.' } }),
+    );
+    expect(p.args).toContain('--resume');
+    expect(p.args).not.toContain('--session-id');
+    expect(p.args).not.toContain('--append-system-prompt');
+    expect(p.args.at(-1)).toMatch(/interrupted/);
+  });
+
+  test('captain is headless: stream-json, brief on stdin, no trust precondition', () => {
+    const p = claude.plan(spec({ role: 'captain', policy: { maxBudgetUsd: 2 } }));
+    expect(p.kind).toBe('headless');
+    expect(p.args).toEqual(
+      expect.arrayContaining(['-p', '--input-format', 'stream-json', '--verbose']),
+    );
+    expect(p.args).not.toContain('--');
+    expect(p.args).toContain('--max-budget-usd');
+    expect(p.stdinLines).toEqual([
+      { type: 'user', message: { role: 'user', content: 'Fix the flaky test' } },
+    ]);
+    expect(p.preconditions).toEqual([]);
+    expect(p.env['TERM']).toBeUndefined();
+  });
+
+  test('refuses an inbox path over the macOS socket limit', () => {
+    expect(() => claude.plan(spec({ runDir: `/${'x'.repeat(120)}` }))).toThrow(/socket path/);
+  });
+});
+
+describe('translate hooks', () => {
+  test('every fixture yields only schema-valid events', () => {
+    for (const [key, data] of Object.entries(fixtures)) {
+      const name = key.split('.')[0] ?? key;
+      for (const e of claude.translate({ source: 'hook', name, data }, ctx('working'))) {
+        expect(AgentEventSchema.safeParse(e).success, `${key}: ${JSON.stringify(e)}`).toBe(true);
+      }
+    }
+  });
+
+  test('SessionStart', () => {
+    expect(hook('SessionStart')).toEqual([
+      { t: 'session_started', sessionRef: SESSION, source: 'startup' },
+    ]);
+  });
+
+  test('UserPromptSubmit starts a turn when idle, joins it when working', () => {
+    expect(hook('UserPromptSubmit').map((e) => e.t)).toEqual(['turn_started', 'user_input']);
+    expect(hook('UserPromptSubmit', 'UserPromptSubmit', 'working')).toEqual([
+      { t: 'user_input', text: 'run the tests before changing anything', midTurn: true },
+    ]);
+  });
+
+  test('PostToolUse: one-line summary and PR ref', () => {
+    expect(hook('PostToolUse', 'PostToolUse.bash_pr')).toEqual([
+      {
+        t: 'tool_call',
+        name: 'Bash',
+        summary: 'Bash: gh pr create --fill → owner/repo#12',
+        refs: [{ kind: 'pr', value: 'https://github.com/owner/repo/pull/12' }],
+      },
+    ]);
+    expect(hook('PostToolUse', 'PostToolUse.edit')).toEqual([
+      {
+        t: 'tool_call',
+        name: 'Edit',
+        summary: 'Edit: /Users/me/repos/demo/src/a.ts',
+        ok: true,
+        refs: [{ kind: 'file', value: '/Users/me/repos/demo/src/a.ts' }],
+      },
+    ]);
+  });
+
+  test('PermissionRequest → needs_approval', () => {
+    expect(hook('PermissionRequest')).toEqual([
+      { t: 'needs_approval', requestId: 'toolu_02', tool: 'Bash', detail: 'Bash: rm -rf build' },
+    ]);
+  });
+
+  test('Stop: idle, with background work flagged', () => {
+    expect(hook('Stop')).toEqual([
+      { t: 'turn_ended', lastMessage: 'Done. Tests pass.', backgroundWork: false },
+    ]);
+    expect(hook('Stop', 'Stop.background')[0]).toMatchObject({ backgroundWork: true });
+  });
+
+  test('StopFailure, Interrupt, SessionEnd', () => {
+    expect(hook('StopFailure')).toEqual([
+      { t: 'error', kind: 'rate_limit', message: '429 rate limit reached', retryable: true },
+    ]);
+    expect(hook('Interrupt')).toEqual([{ t: 'interrupted' }]);
+    expect(hook('SessionEnd')).toEqual([{ t: 'session_ended', reason: 'prompt_input_exit' }]);
+  });
+
+  test('statusline → cumulative usage estimate', () => {
+    expect(hook('statusline')).toEqual([
+      {
+        t: 'usage',
+        source: 'statusline',
+        estimate: true,
+        costUsd: 0.0123,
+        ctxTokens: 62000,
+        ctxWindow: 1000000,
+        ctxPct: 15,
+      },
+    ]);
+  });
+
+  test('garbage and unknown hooks never throw', () => {
+    for (const data of [null, 42, 'x', [], { prompt: 7 }, { background_tasks: 'no' }]) {
+      for (const name of [
+        'SessionStart',
+        'Stop',
+        'PostToolUse',
+        'statusline',
+        'Notification',
+        'Nope',
+      ]) {
+        expect(() => claude.translate({ source: 'hook', name, data }, ctx())).not.toThrow();
+      }
+    }
+  });
+});
+
+describe('translate stream (headless)', () => {
+  test('assistant text and exact cumulative cost only; lifecycle comes from hooks', () => {
+    const p = claude.plan(spec({ role: 'captain' }));
+    const events = streamLines.flatMap((data) =>
+      claude.translate({ source: 'stream', name: 'line', data }, ctx('working', p)),
+    );
+    expect(events).toEqual([
+      { t: 'assistant_text', text: 'Looking at the task.' },
+      { t: 'usage', source: 'stream', estimate: false, costUsd: 0.0034 },
+      { t: 'usage', source: 'stream', estimate: false, costUsd: 0.0053 },
+    ]);
+  });
+});
+
+function screen(lines: string[], row: number, col: number): ScreenProbe {
+  return { lines, cursor: { row, col }, cols: 80, rows: lines.length };
+}
+
+describe('screen', () => {
+  test('empty prompt, with or without box, placeholder after cursor allowed', () => {
+    expect(
+      claude.isAtInputPrompt(
+        screen(['', '─'.repeat(20), '❯ Try "fix lint"', '─'.repeat(20)], 2, 2),
+      ),
+    ).toBe(true);
+    expect(claude.isAtInputPrompt(screen(['╭───╮', '│ > │', '╰───╯'], 1, 4))).toBe(true);
+  });
+
+  test('typed text, wrong cursor line or any dialog → not at prompt', () => {
+    expect(claude.isAtInputPrompt(screen(['❯ half typed'], 0, 12))).toBe(false);
+    expect(claude.isAtInputPrompt(screen(['❯ ', 'other'], 1, 0))).toBe(false);
+    const permission = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '❯ '];
+    expect(claude.isAtInputPrompt(screen(permission, 3, 2))).toBe(false);
+  });
+
+  test('trust dialog is reported as blocked and is never "at prompt"', () => {
+    const trust = screen(
+      [
+        'Do you trust the files in this folder?',
+        '',
+        '  1. Yes, I trust this folder',
+        '❯ 2. No, exit',
+      ],
+      3,
+      2,
+    );
+    expect(claude.isAtInputPrompt(trust)).toBe(false);
+    expect(
+      claude.translate({ source: 'screen', name: 'probe', data: trust }, ctx('starting')),
+    ).toEqual([{ t: 'blocked', kind: 'workspace_trust', detail: spec().cwd }]);
+  });
+});
+
+describe('send', () => {
+  test('interactive: inbox frame with session id and msg id', () => {
+    expect(claude.send(ctx(), 'hello', 'm1')).toEqual({
+      via: 'socket',
+      path: `${spec().runDir}/inbox.sock`,
+      frame: {
+        type: 'user',
+        session_id: SESSION,
+        message: { role: 'user', content: 'hello' },
+        msg_id: 'm1',
+        priority: 'next',
+      },
+    });
+  });
+
+  test('headless: stdin line; interrupt is a control_request', () => {
+    const c = ctx('working', claude.plan(spec({ role: 'verifier' })));
+    expect(claude.send(c, 'go', 'm2')).toEqual({
+      via: 'stdin',
+      line: { type: 'user', message: { role: 'user', content: 'go' } },
+    });
+    expect(claude.interrupt(c)).toMatchObject({
+      via: 'stdin',
+      line: { type: 'control_request', request: { subtype: 'interrupt' } },
+    });
+    expect(claude.exit(c)).toEqual([]);
+  });
+
+  test('pty exit requires the input prompt; control characters are stripped', () => {
+    expect(claude.exit(ctx())).toEqual([
+      { via: 'pty', bytes: '/exit\r', requireInputPrompt: true },
+    ]);
+    expect(stripControls('a\u001b[201~b\u0007c\nd')).toBe('a[201~bc\nd');
+  });
+});

@@ -46,6 +46,15 @@ export interface SpawnSpec {
   runDir: string;
   /** Pre-allocated session id (a fresh UUID, or the one being resumed). */
   sessionRef: string;
+  /**
+   * The daemon's own environment. The adapter copies only an allow-list from it: inherited
+   * agent variables (CLAUDE_CODE_*) change the agent's behaviour (spike §9).
+   */
+  hostEnv: Readonly<Record<string, string | undefined>>;
+  /** CAPTAIN_RUN_ID, CAPTAIN_RUN_TOKEN, CAPTAIN_SOCK, CAPTAIN_HOME…, added as is. */
+  captainEnv: Readonly<Record<string, string>>;
+  /** Agent executable; defaults to the adapter's (e.g. `claude` on PATH). */
+  agentPath?: string;
 }
 
 export interface LaunchPlan {
@@ -64,6 +73,8 @@ export interface LaunchPlan {
   sessionRef: string;
   /** Per-run message socket the agent listens on (Claude: --messaging-socket-path). */
   inboxPath?: string;
+  /** Headless only: JSON lines written to stdin right after spawn (the brief). */
+  stdinLines?: readonly unknown[];
   /** Files to write before spawning, e.g. the per-run settings with hooks. */
   setupFiles: readonly { path: string; content: string; mode?: number }[];
   /** What the Supervisor must ensure before spawning. */
@@ -114,12 +125,24 @@ export interface StatusReading {
   reason: string;
 }
 
-/** A raw native signal: a hook payload or one stream-json line. */
-export interface RawSignal {
-  source: 'hook' | 'stream';
-  /** Hook event name (`Stop`, `PostToolUse`…) or stream event type. */
-  name: string;
-  data: unknown;
+/**
+ * A raw native signal: a hook payload, one stream-json line, or a look at the screen (so the adapter
+ * can recognise dialogs the daemon must not answer, such as Claude's workspace trust prompt).
+ */
+export type RawSignal =
+  | {
+      source: 'hook';
+      /** Hook event name (`Stop`, `PostToolUse`…) or `statusline`. */
+      name: string;
+      data: unknown;
+    }
+  | { source: 'stream'; name: string; data: unknown }
+  | { source: 'screen'; name: 'probe'; data: ScreenProbe };
+
+/** What the adapter knows about the run it translates for. */
+export interface RunContext {
+  run: Run;
+  plan: LaunchPlan;
 }
 
 export interface AdapterCapabilities {
@@ -127,7 +150,10 @@ export interface AdapterCapabilities {
   signals: 'hooks' | 'stream' | 'heuristic';
   /** Can restrict tools: Captain's "coordinate, don't implement" relies on it (§12). */
   toolAllowList: boolean;
-  /** `decide`: needs_approval can be answered from outside (PermissionRequest hook). */
+  /**
+   * `decide`: needs_approval can be answered from outside (PermissionRequest hook). Claude Code can,
+   * but answering means holding the hook open until the person decides; M1 only notifies.
+   */
   approvals: 'notify' | 'decide';
   headless: boolean;
 }
@@ -144,14 +170,14 @@ export interface Adapter {
   plan(spec: SpawnSpec): LaunchPlan;
   discoverSession?(run: Run): Promise<string | null>;
   /** msgId lets the daemon match the resulting user_input event to the delivery. */
-  send(run: Run, text: string, msgId: string): SendAction;
-  interrupt(run: Run): SendAction | null;
+  send(ctx: RunContext, text: string, msgId: string): SendAction;
+  interrupt(ctx: RunContext): SendAction | null;
   /** Ways to end the session, tried in order before signals. */
-  exit(run: Run): readonly SendAction[];
+  exit(ctx: RunContext): readonly SendAction[];
   /** The single entry for native signals → neutral events. Must not throw on unknown input. */
-  translate(raw: RawSignal, run: Run): readonly AgentEvent[];
+  translate(raw: RawSignal, ctx: RunContext): readonly AgentEvent[];
   /** Required: pty delivery only happens at an empty input prompt (§6.2). */
   isAtInputPrompt(screen: ScreenProbe): boolean;
   /** Only for adapters without certain signals. */
-  guessStatus?(run: Run, screen: ScreenProbe): StatusReading;
+  guessStatus?(ctx: RunContext, screen: ScreenProbe): StatusReading;
 }
