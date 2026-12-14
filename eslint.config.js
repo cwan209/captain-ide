@@ -2,6 +2,7 @@
 // Lint rules from docs/TECH_DESIGN.md §4.5 and §4.10. Everything is `error`: a warning is a rule nobody follows.
 import js from '@eslint/js';
 import globals from 'globals';
+import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 const NODE_BUILTINS = [
@@ -88,6 +89,19 @@ export default tseslint.config(
         },
       ],
     },
+  },
+
+  // React rules of hooks for the UI.
+  {
+    files: ['packages/ui/**/*.tsx', 'packages/ui/src/**/*.ts'],
+    plugins: { 'react-hooks': reactHooks },
+    rules: { ...reactHooks.configs.recommended.rules },
+  },
+
+  // Tool configs (vite, playwright) must default-export.
+  {
+    files: ['**/vite.config.ts', '**/playwright.config.ts'],
+    rules: { 'no-restricted-exports': 'off' },
   },
 
   // ui must run in Electron and in a plain browser: only Transport, never electron or node.

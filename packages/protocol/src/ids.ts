@@ -105,7 +105,13 @@ export interface IdGeneratorOptions {
  */
 export function createIdGenerator(opts: IdGeneratorOptions = {}) {
   const now = opts.now ?? Date.now;
-  const random = opts.random ?? ((b: Uint8Array) => globalThis.crypto.getRandomValues(b));
+  const random =
+    opts.random ??
+    ((b: Uint8Array): Uint8Array => {
+      // DOM's lib types getRandomValues more narrowly than Node's; the ui typechecks with DOM.
+      globalThis.crypto.getRandomValues(b as Uint8Array<ArrayBuffer>);
+      return b;
+    });
   let lastMs = -1;
   let counter = 0;
 
