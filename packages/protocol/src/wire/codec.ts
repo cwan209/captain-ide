@@ -32,29 +32,44 @@ export class FrameDecoder {
   private buf: Uint8Array = new Uint8Array(0);
 
   push(chunk: Uint8Array): unknown[] {
-    this.buf = concat(this.buf, chunk);
+    this.feed(chunk);
     const out: unknown[] = [];
-    for (;;) {
-      if (this.buf.length < 4) break;
-      const len = new DataView(this.buf.buffer, this.buf.byteOffset, 4).getUint32(0, false);
-      if (len > MAX_FRAME_BYTES) {
-        throw new CaptainError(
-          'validation',
-          `incoming frame of ${len} bytes exceeds ${MAX_FRAME_BYTES}`,
-        );
-      }
-      if (this.buf.length < 4 + len) break;
-      const body = this.buf.subarray(4, 4 + len);
-      this.buf = this.buf.slice(4 + len);
-      let text: string;
-      try {
-        text = decoder.decode(body);
-        out.push(JSON.parse(text));
-      } catch {
-        throw new CaptainError('validation', 'frame is not valid UTF-8 JSON');
-      }
-    }
+    for (let msg = this.next(); msg !== undefined; msg = this.next()) out.push(msg);
     return out;
+  }
+
+  feed(chunk: Uint8Array): void {
+    this.buf = concat(this.buf, chunk);
+  }
+
+  /**
+   * The next complete message, or undefined. Reading one at a time lets a terminal connection
+   * switch to binary frames right after `attach` (see takeRest).
+   */
+  next(): unknown {
+    if (this.buf.length < 4) return undefined;
+    const len = new DataView(this.buf.buffer, this.buf.byteOffset, 4).getUint32(0, false);
+    if (len > MAX_FRAME_BYTES) {
+      throw new CaptainError(
+        'validation',
+        `incoming frame of ${len} bytes exceeds ${MAX_FRAME_BYTES}`,
+      );
+    }
+    if (this.buf.length < 4 + len) return undefined;
+    const body = this.buf.subarray(4, 4 + len);
+    this.buf = this.buf.slice(4 + len);
+    try {
+      return JSON.parse(decoder.decode(body)) as unknown;
+    } catch {
+      throw new CaptainError('validation', 'frame is not valid UTF-8 JSON');
+    }
+  }
+
+  /** Hand over the unread bytes and stop decoding (the connection switches framing). */
+  takeRest(): Uint8Array {
+    const rest = this.buf;
+    this.buf = new Uint8Array(0);
+    return rest;
   }
 
   /** Bytes received but not yet forming a complete frame. */
