@@ -13,9 +13,19 @@ import { asRecord, insertRow, toColumns, updateRow } from '../sql.ts';
  * columns written by `run.touch` (last_signal*, last_output_at), which are not history.
  */
 export function replay(db: Db, events: Iterable<Event>): void {
-  db.transaction(() => {
-    for (const e of events) apply(db, e);
-  })();
+  // A surviving row's early events can name rows a later task.delete removed (a task created under
+  // a deleted parent, then moved out). Only the end state has to be consistent, so foreign keys are
+  // checked once at the end instead of after every event.
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      for (const e of events) apply(db, e);
+      const broken: unknown[] = db.pragma('foreign_key_check') as unknown[];
+      if (broken.length > 0) throw new Error(`replay left ${broken.length} dangling reference(s)`);
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
 }
 
 function apply(db: Db, e: Event): void {
@@ -82,6 +92,8 @@ function apply(db: Db, e: Event): void {
     case 'run.message_sent':
       return;
     case 'task.deleted':
+      // The tombstone: the subtree's own events were purged with it, so there is nothing to undo.
+      return;
     case 'plan.updated':
     case 'plan.approved':
       throw new Error(`replay of ${e.type} is not implemented yet`);

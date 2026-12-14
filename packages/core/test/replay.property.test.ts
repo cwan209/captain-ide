@@ -43,6 +43,7 @@ const op = fc.oneof(
   w(2, fc.record({ k: fc.constant('dep'), a: fc.nat(), b: fc.nat(), remove: fc.boolean() })),
   w(1, fc.record({ k: fc.constant('log'), i: fc.nat() })),
   w(1, fc.record({ k: fc.constant('archive'), i: fc.nat(), undo: fc.boolean() })),
+  w(1, fc.record({ k: fc.constant('delete'), i: fc.nat() })),
   w(2, fc.record({ k: fc.constant('run'), i: fc.nat() })),
   // Mostly legal steps, so runs travel the whole machine; sometimes any state, to hit refusals.
   w(
@@ -128,6 +129,12 @@ function exec(c: TestCore, o: Op, tasks: Task[], runs: Run[], asks: Ask[]): void
       if (t === undefined) return;
       if (o.undo) c.cmd.tasks.unarchive(c.ctx(), { id: t.id });
       else c.cmd.tasks.archive(c.ctx(), { id: t.id });
+      return;
+    }
+    case 'delete': {
+      const t = task(o.i);
+      if (t === undefined) return;
+      c.cmd.tasks.delete(c.ctx(), { id: t.id });
       return;
     }
     case 'run': {
