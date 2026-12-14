@@ -1,4 +1,5 @@
 import type {
+  CleanupJob,
   Core,
   CommandOutput,
   CreateRunParams,
@@ -121,5 +122,14 @@ export class RunRepo {
         ...(p.taskId === null ? {} : { taskId: p.taskId }),
       }),
     );
+  }
+
+  /** Cleanup jobs left by task.delete (§5.9): files are removed after the delete commits. */
+  pendingCleanups(): CleanupJob[] {
+    return this.core.query.cleanup.pending();
+  }
+
+  reportCleanup(id: string, results: readonly { target: string; error?: string }[]): CleanupJob {
+    return this.core.cmd.cleanup.report(this.ctx(), { id, results }).result.job;
   }
 }

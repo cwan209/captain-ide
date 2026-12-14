@@ -107,6 +107,10 @@ export class Supervisor {
     };
   }
 
+  get runsDir(): string {
+    return this.opts.runsDir;
+  }
+
   runDir(runId: RunId): string {
     return join(this.opts.runsDir, runId);
   }

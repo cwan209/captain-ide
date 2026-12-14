@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
+import { removalTarget } from '../src/domains/runs/cleanup.ts';
 import { stateAfter } from '../src/domains/runs/reduce.ts';
 import { replaySpool } from '../src/domains/runs/spool.ts';
 import { quietLog } from './helpers.ts';
@@ -56,5 +57,27 @@ describe('replaySpool', () => {
     expect(seen).toEqual(['a:SessionStart', 'b:UserPromptSubmit', 'a:Stop']);
     expect(readdirSync(dir)).toEqual([]);
     rmSync(dir, { recursive: true });
+  });
+});
+
+describe('removalTarget', () => {
+  test('a log in its own run directory takes the directory; anything else only the file', () => {
+    expect(removalTarget('/h/runs/r_1/output.log', '/h/runs')).toEqual({
+      path: '/h/runs/r_1',
+      dir: true,
+    });
+    expect(removalTarget('/h/runs/output.log', '/h/runs')).toEqual({
+      path: '/h/runs/output.log',
+      dir: false,
+    });
+    expect(removalTarget('/h/runs/a/b/output.log', '/h/runs')).toEqual({
+      path: '/h/runs/a/b/output.log',
+      dir: false,
+    });
+    expect(removalTarget('/etc/output.log', '/h/runs')).toEqual({
+      path: '/etc/output.log',
+      dir: false,
+    });
+    expect(removalTarget('output.log', '/h/runs')).toEqual({ path: 'output.log', dir: false });
   });
 });

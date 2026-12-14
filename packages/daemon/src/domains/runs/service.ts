@@ -13,6 +13,8 @@ import {
   CaptainError,
   isLive,
   isTerminal,
+  newId,
+  RunIdSchema,
   type Actor,
   type AgentEvent,
   type IdRef,
@@ -26,6 +28,7 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
+import { bytesOf, purge } from './cleanup.ts';
 import { stateAfter } from './reduce.ts';
 import type { RunRepo } from './repo.ts';
 import type { ExitInfo, Supervisor } from './supervisor.ts';
@@ -99,6 +102,30 @@ export class RunsService {
     return this.d.repo.get(ref);
   }
 
+  /** Bytes task.delete would free for these run logs (their run directories). */
+  logBytes(logPaths: readonly string[]): Promise<number> {
+    return bytesOf(logPaths, this.d.supervisor.runsDir);
+  }
+
+  /**
+   * Remove the files of every cleanup job still pending, or of one job (§5.9 step 3). Runs after
+   * task.delete commits and again at startup, so a crash in between only delays the removal.
+   */
+  async runCleanups(onlyJob?: string): Promise<void> {
+    for (const job of this.d.repo.pendingCleanups()) {
+      if (onlyJob !== undefined && job.id !== onlyJob) continue;
+      const results = await purge(job, this.d.supervisor.runsDir);
+      if (results.length === 0) continue;
+      const after = this.d.repo.reportCleanup(job.id, results);
+      if (after.state === 'needs_attention') {
+        this.d.log.warn('cleanup job needs attention', {
+          job: job.id,
+          errors: after.items.filter((i) => i.error !== undefined).map((i) => i.target),
+        });
+      }
+    }
+  }
+
   /** `cap run takeover`: the person's keystrokes reach the pty only while this is on (§7.3). */
   takeover(ref: IdRef, on: boolean, actor: Actor): Run {
     const run = this.d.repo.get(ref);
@@ -141,8 +168,10 @@ export class RunsService {
     }
 
     const token = randomBytes(24).toString('base64url');
+    const newRunId = RunIdSchema.parse(newId('run'));
     const rec = this.d.repo.create(
       {
+        id: newRunId,
         taskId: req.taskId,
         role: req.role,
         adapter: adapterId,
@@ -152,8 +181,8 @@ export class RunsService {
         sessionRef,
         resumedFrom: req.resume?.from ?? null,
         runToken: token,
-        // Relative to the run's directory (runs/<id>/), which only exists once the id does.
-        logPath: 'output.log',
+        // In the run's own directory, so deleting the task can remove the directory (§5.9).
+        logPath: join(this.d.supervisor.runDir(newRunId), 'output.log'),
       },
       actor,
     );
