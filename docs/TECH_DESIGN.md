@@ -464,6 +464,82 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 - 开发模式：`pnpm dev` 起一个用开发目录（`~/.captain-dev/`）的 daemon 和带热更新的 Electron，不碰正在日常使用的那套。
   用 Captain 开发 Captain 时，开发版崩了不能把日用版的 agent 带走。
 
+### 4.10 Linter 与代码风格
+
+适用于 Captain 自己的仓库。人写的代码和 agent 写的代码同样受约束，规则都是机械检查，不靠自觉。
+
+**工具选型**
+
+| 用途 | 选择 | 理由 |
+|---|---|---|
+| 类型检查 | TypeScript `strict`，另开 `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`noImplicitOverride`、`verbatimModuleSyntax` | 最便宜的一层检查，越严越好 |
+| Lint | ESLint（flat config）+ typescript-eslint `strictTypeChecked` 和 `stylisticTypeChecked`；React 加 `eslint-plugin-react`、`react-hooks` | 需要类型感知的规则和自定义规则（见下），这两点 Biome 目前做不到 |
+| 格式化 | Prettier：`printWidth: 100`、单引号、尾逗号 `all`、有分号 | 不争论格式；lint 不管格式，格式只归 Prettier |
+| 依赖方向 | dependency-cruiser（4.5） | |
+| 提交信息 | Conventional Commits（`feat:`、`fix:`、`refactor:` …），commitlint 检查 | 开源后生成 changelog |
+| git hooks | lefthook | 快，配置在仓库里，worktree 里同样生效 |
+
+**重点规则**（全部 error，不用 warn，warn 等于没有）
+
+- 异步：`no-floating-promises`、`no-misused-promises`、`await-thenable`。daemon 里漏掉的 promise 就是吞掉的错误。
+- 类型：禁止 `any`（外部数据一律 `unknown` + zod 解析）；禁止非空断言 `!`；`switch-exhaustiveness-check`（状态机、事件类型的 switch 必须穷尽）；`consistent-type-imports`。
+- 模块：禁止 default export，只用具名导出；只在包和领域的 `index.ts` 做汇总导出；import 顺序固定（node 内置 → 外部 → workspace 包 → 相对路径）。
+- 杂项：`eqeqeq`、`prefer-const`、禁止 `console`（用 `log.ts` 的结构化日志）。
+- React：`rules-of-hooks`、`exhaustive-deps`；组件里禁止直接用 `fetch` / `ipcRenderer`。
+
+**自定义规则**（仓库里的本地插件 `tools/eslint-plugin-captain/`，对应 4.5 的机械检查）
+
+| 规则 | 检查什么 |
+|---|---|
+| `no-await-in-command` | `core/**/commands.ts` 里禁止 `await`（同步事务） |
+| `renderer-no-electron` | renderer 里禁止 import `electron` |
+| `adapters-no-process` | adapters 里禁止 `child_process`、node-pty |
+| `git-only-via-module` | daemon 里只有 `git/git.ts`、`git/gh.ts` 能 spawn `git` / `gh` |
+| `sql-only-in-core` | SQL 字符串只能出现在 `core` |
+| `external-text-fenced` | 投递给 agent 的消息模板里，外部文本字段必须经过 `fence()`（§10.5、§14.6） |
+
+**命名约定**
+
+| 对象 | 约定 | 例 |
+|---|---|---|
+| 模块文件 | camelCase | `supervisor.ts`、`taskDiff.ts` |
+| React 组件文件 | PascalCase | `TaskDetail.tsx` |
+| 类型、接口 | PascalCase，不加 `I` 前缀 | `RunState`、`Supervisor` |
+| zod schema | `XxxSchema`，类型用 `z.infer` 推导 | `TaskSchema` → `type Task` |
+| 函数 | camelCase，动词开头 | `startRun`、`computeWaves` |
+| 常量 | 只有真正的常量用 UPPER_SNAKE | `PROTOCOL_VERSION` |
+| 方法名 | `名词.动词`，camelCase | `task.update`、`event.claim` |
+| 事件类型 | `名词.过去式或状态`，snake_case | `task.created`、`pr.ci_failed` |
+| 数据库表和列 | snake_case，表名复数 | `task_commits.run_id` |
+| id | 类型前缀 + UUIDv7 | `t_0193…` |
+| CLI 选项 | kebab-case | `--expect-version` |
+
+**其他约定**
+- 错误：抛带错误码的 `CaptainError(code, message, hint)`，错误码在 `protocol/errors.ts` 统一定义，直接映射 CLI 退出码。
+- 时间：内部一律 UTC ISO 字符串；只在 UI 渲染时转本地时区。
+- 优先函数，不用类；只有持有生命周期状态的东西（Supervisor、各领域 service）才用类或闭包对象。
+- 代码、标识符、注释、提交信息用英文（项目要开源）；界面文案集中在 `renderer/shared/strings.ts`，以后可以做多语言。
+- 注释只写"为什么"，不复述代码在做什么。
+
+**怎么强制**
+
+| 时机 | 跑什么 |
+|---|---|
+| pre-commit（lefthook） | 对暂存文件跑 Prettier（自动修）和 ESLint；commitlint |
+| pre-push（lefthook） | 全量类型检查、dependency-cruiser、单元测试 |
+| CI（必须通过才能合并） | 全量 Prettier 检查、ESLint、类型检查、dependency-cruiser、许可证检查、单元 + 黑盒测试 |
+
+**agent 写的代码**
+- agent 的 worktree 是同一个仓库，lefthook 的 hooks 同样生效。
+- Bash 权限规则里拒绝 `git commit --no-verify` 和 `git push --no-verify`（§11 的允许规则同一套机制）；即使绕过，CI 也会拦住。
+- **验收门槛**：`cap task verify` 先跑工作区配置的检查命令（对这个仓库就是 `pnpm lint && pnpm typecheck && pnpm test:unit`），
+  不通过就不会进入 verifier，任务也不能 `done`。这是策略层的一条规则（§12），不是给 agent 的建议。
+- 仓库根目录放 `CLAUDE.md` 和 `CONTRIBUTING.md`，写明上面这些约定，worker 的角色提示指向它们。
+
+**Captain 管理的其他仓库**：上面这些是 Captain 仓库自己的规则。Captain 管别的仓库时，用那个仓库自己的 lint 和测试命令，
+配置在工作区的 `verify.commands` 里（§15），验收门槛的机制相同。
+
+
 ## 5. 数据模型
 
 数据库：`~/.captain/captain.db`。WAL 模式。better-sqlite3 是同步 API，所以**每个命令是一个同步的
@@ -1224,6 +1300,7 @@ CREATE TABLE captain_messages (
 | Captain 不写代码 | adapter 启动参数 | `--tools` 白名单 + Bash 允许规则（§11）；adapter 不支持则退化为 Stop 时检查 git diff 并报警 |
 | 计划校验（无环、叶子有 brief/验收、模型合法） | core 命令 `plan.approve` | 校验不过拒绝事务 |
 | 状态转移合法（如未 verify 不能 done） | core 命令 | 同上 |
+| 代码通过 lint / 类型检查 / 单元测试才能验收 | `task.verify` | 先跑工作区的 `verify.commands`，失败则不进入 verifier（§4.10） |
 | PR 自动挂到任务 | daemon 的 Stop 处理器 | 从 `last_assistant_message` 和本轮 `gh` 调用里提取 PR URL → `artifacts` + `links` |
 | 回复风格检查 | Stop 处理器 | 检查 `last_assistant_message`，不合格生成提醒（不阻断） |
 | 权限请求 | PermissionRequest hook → daemon | 按策略自动允许/拒绝，或生成 ask 让人在 UI 里决定 |
@@ -1461,6 +1538,7 @@ cap watch list --task t_9c1d --json
   "terminal": { "scrollbackLines": 5000, "keyframeEveryMin": 5 },
   "upgrade": { "drainTimeoutMin": 30 },
   "snapshot": { "dir": ".captain/snapshot", "autoCommit": false },
+  "verify": { "commands": ["pnpm lint", "pnpm typecheck", "pnpm test:unit"] },
   "sources": { "defaultIntervalSec": 300, "minIntervalSec": 60, "jitterPct": 10 },
   "subscriptions": { "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 }
 }
