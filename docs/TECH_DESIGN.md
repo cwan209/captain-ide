@@ -1,6 +1,6 @@
 # Captain 技术方案（v0.3 草稿）
 
-> 状态：草稿 v0.3（v0.2 吸收了 5 个方向的 review，见 §23；v0.3 吸收了 SOLID 和安全 review，并加了 curl 安装、浏览器版、任务清理，见 §24），待 Luke review。日期 2026-12-14。
+> 状态：草稿 v0.3（v0.2 吸收了 5 个方向的 review，见 §24；v0.3 吸收了 SOLID 和安全 review，并加了 curl 安装、浏览器版、任务清理，见 §25），内嵌浏览器（§20）在 v0.3 合并后加入。待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
 > 本文是"怎么造"，UI 长什么样以 `design/` 为准。
 
@@ -35,7 +35,7 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 **非目标（v1）**
 
 - 不做商业产品：不做多用户、账号、云同步、权限系统。只支持 macOS。一个 daemon 只管一个工作区（仓库）。
-- 不做云端和多人协作（留了接缝，见 §22）。
+- 不做云端和多人协作（留了接缝，见 §23）。
 - 不做第二个 adapter（只按接口写好 Claude Code 一个）。
 - 不做设置 UI：一个配置文件。
 - 不存任何 API key：复用 Claude Code 自己的登录。
@@ -192,6 +192,7 @@ flowchart BT
 | code | `code.ts` | — | `code/` | `code/` |
 | dashboard | `dashboard.ts` | `dashboard/` | `dashboard/` | `dashboard/` |
 | secrets | `secret.ts` | — | `secrets/` | — |
+| browser | `browser.ts` | `browser/` | `browser/` | `browser/` |
 | wiki / artifacts | `wiki.ts`、`artifact.ts` | `wiki/`、`artifacts/` | — | `wiki/`、`home/ArtifactsPanel` |
 | system | `daemon.ts`、`events.ts`、`system.ts` | `meta/`、`events/` | `lifecycle/`、`server/` | — |
 
@@ -226,7 +227,7 @@ captain-ide/
       define.ts                   # defineMethod()
       index.ts                    # METHODS：唯一方法表
       task.ts plan.ts comment.ts run.ts ask.ts captain.ts git.ts source.ts watch.ts
-      code.ts dashboard.ts secret.ts wiki.ts artifact.ts events.ts daemon.ts system.ts
+      code.ts dashboard.ts secret.ts browser.ts wiki.ts artifact.ts events.ts daemon.ts system.ts
     wire/ frames.ts  handshake.ts
 
   packages/core/src/
@@ -311,6 +312,7 @@ captain-ide/
         symbols/treesitter.ts
       dashboard/  loader.ts  approvals.ts
       secrets/    keychain.ts  binding.ts           # 按主机绑定替换
+      browser/    service.ts  chrome.ts  sessions.ts  screencast.ts  snapshot.ts  guards.ts   # 内嵌浏览器（§20）
     workers/  snapshot.worker.ts  backup.worker.ts  symbols.worker.ts
 
   packages/cli/src/
@@ -334,6 +336,7 @@ captain-ide/
       code/          CodeView  DiffView  TaskDiffView  FileTree  QuickOpen  providers
       wiki/          WikiList  WikiPage  SupersededBanner
       dashboard/     Grid  widgets/
+      browser/       BrowserPane  TabStrip  TakeOverBar
   packages/desktop/src/           # Electron 外壳，很薄
     main/      index.ts  daemonClient.ts  terminalBridge.ts  kickstart.ts  confirm.ts（原生确认框）
     preload/   index.ts           # 实现 ui 的 Transport（IPC + MessagePort）
@@ -793,7 +796,7 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 - `wiki/*.md`（带 front matter：state、superseded_by、links）
 
 不导出 events 表（太大、太吵）；它在 DB 里，由 Time Machine 之类的备份兜底。另外 daemon 每天
-用 better-sqlite3 的在线 `db.backup()`（分步进行，不阻塞事件循环）留一份 DB 备份。快照放在仓库外的 `~/.captain/snapshots/<workspace>/`，不进工作仓库（§20.9）。
+用 better-sqlite3 的在线 `db.backup()`（分步进行，不阻塞事件循环）留一份 DB 备份。快照放在仓库外的 `~/.captain/snapshots/<workspace>/`，不进工作仓库（§21.9）。
 
 ### 5.8 其他章节定义的表
 
@@ -821,12 +824,13 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 |---|---|---|
 | 谁能做 | `user`、`captain`（Luke 在对话里让 Captain 归档） | 只有 `user` |
 | 能否恢复 | 能：`cap task unarchive <id>` | 不能（只剩每日 DB 备份，§5.7） |
-| 前提 | 子树里没有活跃 run（否则退出码 5，加 `--stop-runs` 先停掉） | 同左；另外 UI 要求先归档再删除，CLI 要 `--yes` |
+| 前提 | 子树里没有活跃 run（否则退出码 7 校验失败，加 `--stop-runs` 先停掉） | 同左；另外 UI 要求先归档再删除，CLI 要 `--yes` |
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
 | worktree | 删除（`git worktree remove`）。有未提交改动的拒绝并列出来，`--force` 才删 | 同左 |
 | 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 已合并的删除；未合并的保留并列出，`--delete-branches` 才删 |
 | run 日志、关键帧、settings 文件 | 保留（回放要用） | 删除 |
+| 浏览器 profile（§20.2） | 关掉浏览器，保留 profile | 删除 |
 | 远端分支、PR | 不碰 | 不碰（外部副作用，只在摘要里列出，Luke 自己决定） |
 
 **删除时 DB 里删什么**：子树的 `tasks`、`task_deps`、`plans`、`runs`、`verdicts`、`asks`、`comments`、`subscriptions`、`deliveries`、
@@ -842,7 +846,7 @@ git 快照目录（§5.7）的历史里仍然有它，下次导出时 `tasks.jso
 
 **确认与执行顺序**：
 1. `cap task delete <id> --dry-run`（UI 的删除按钮先调它）给出摘要：几个任务、几个 run、日志多大、哪些 worktree 有未提交改动、
-   哪些分支未合并、哪些远端 PR 还开着。UI 在这份摘要上要求确认（属于 §20.6 的高危确认）。
+   哪些分支未合并、哪些远端 PR 还开着。UI 在这份摘要上要求确认（属于 §21.6 的高危确认）。
 2. core 命令在一个事务里删行、写墓碑，同时写一条 `cleanup_jobs` 记录（要删的文件、worktree、分支）。
 3. daemon 异步执行文件清理，逐项完成后更新记录。daemon 中途崩了，重启后接着做（幂等）。
 4. 启动对账（§7.3）顺带扫孤儿：`~/.captain/runs/` 里没有对应 run 的日志、`~/.captain/worktrees/` 里没有对应 run 的 worktree，
@@ -1078,7 +1082,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   - 代价：没有任务树图、diff 查看器、Dashboard；计划评审只能看生成的 `PLAN.md`。v1 不做全屏 TUI，真成了主要用法再考虑。
   - 前提：daemon 本身得能跑（官方 Node + 原生模块）。如果连这个都被拦，Captain 在那台电脑上就用不了，只能在 Mac mini 上跑。
 - 另外，公司是否允许在公司电脑上跑这类工具、让 agent 碰公司代码，是 Luke 要自己确认的事，文档不替他判断。
-- ad-hoc 签名每次构建都变，钥匙串访问控制和 macOS 隐私授权（如自动化权限）会在升级后重新询问（§20.9）。
+- ad-hoc 签名每次构建都变，钥匙串访问控制和 macOS 隐私授权（如自动化权限）会在升级后重新询问（§21.9）。
   开源后再考虑买开发者账号做正式签名和公证。
 
 **完整性校验**（结合安全 review）：
@@ -1167,7 +1171,7 @@ adapter 只负责翻译（命令行怎么拼、消息怎么编码、信号怎么
 **单一入口**：hooks（`cap hook` → socket 或 spool）和 headless 的 stream-json 都只进 `adapter.translate()`。
 daemon 里其他代码（策略 §12、对话坞 §11、成本、PR 挂接）只消费 `AgentEvent`，不读 Claude 的原始字段
 （`last_assistant_message`、stream-json 的事件类型）。原始数据只进 run 日志，给原始视图和回放用。
-云端 agent（§22）需要的 `remote` 启动方式、`api` 投递方式**不预先放进类型**，到时候加一个联合成员即可。
+云端 agent（§23）需要的 `remote` 启动方式、`api` 投递方式**不预先放进类型**，到时候加一个联合成员即可。
 即便如此，接口是照着一个实现设计的，第二个 adapter
 （Codex CLI 或 Gemini CLI）来时一定还要改，见 R6。
 
@@ -1238,7 +1242,7 @@ v1：
   后续帧并标记"落后"，客户端收到后重新 attach 拿新快照。agent 不受慢客户端影响。
 - 认证：socket 文件权限（同一 macOS 用户）+ 每个 run 的令牌，见 §10.4。
 - **传输无关**：协议是"帧 + JSON 消息"，不依赖 Unix socket 的任何特性（不传 fd、不看对端 pid）。以后把
-  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§22）。
+  daemon 放到服务器后面，换成 WebSocket + 登录令牌即可（§23）。
 
 ### 9.2 Electron 内部
 
@@ -1265,14 +1269,14 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
 - **daemon 端**：`server/web/` 在 `127.0.0.1:<port>`（默认 4797，可配置）提供 `dist/ui/` 静态文件和一个 WebSocket 入口。
   WebSocket 上跑的是 §9.1 同一套帧：控制帧走同一个 dispatch 和权限检查，终端帧（二进制）走同一个终端流和背压规则。
   没有第二套 API。
-- **打开方式**：`cap open` 让 daemon 生成一次性登录链接并用默认浏览器打开（§20.6）。也可以装成浏览器的“应用”窗口（Chrome
+- **打开方式**：`cap open` 让 daemon 生成一次性登录链接并用默认浏览器打开（§21.6）。也可以装成浏览器的“应用”窗口（Chrome
   的“安装为应用”），没有地址栏，体验接近桌面应用。
 - **和 Electron 的差别**（如实）：
   - 浏览器占用了一些快捷键（⌘W、⌘T、⌘L、⌘N），这些动作在浏览器版换成别的键位；``Ctrl+` `` 不受影响。
-  - 没有原生对话框：高危确认改用 daemon 在另一个 origin 上提供的确认页（§20.6）。
+  - 没有原生对话框：高危确认改用 daemon 在另一个 origin 上提供的确认页（§21.6）。
   - 通知用 Web Notifications，要先授权；关掉标签页就收不到（daemon 的 macOS 通知照常）。
   - 浏览器扩展能读到页面内容。公司电脑上的管控扩展（DLP 等）会看到任务、代码和终端输出。
-- **不做**：监听非回环地址、远程访问、多人。这些属于 §22，到时要换成真正的登录和 TLS。
+- **不做**：监听非回环地址、远程访问、多人。这些属于 §23，到时要换成真正的登录和 TLS。
 
 
 
@@ -1298,7 +1302,7 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
 ### 10.2 命令形式
 
 `cap <名词> <动词> [位置参数] [--选项]`。名词：`task`、`plan`、`run`、`ask`、`comment`、`wiki`、
-`artifact`、`captain`、`events`、`source`、`watch`、`code`、`dashboard`、`secret`、`token`、`web`、`daemon`。为了语法统一，原来的散装命令都归到名词下：`cap run heartbeat`、
+`artifact`、`captain`、`events`、`source`、`watch`、`code`、`dashboard`、`secret`、`token`、`web`、`browser`、`daemon`。为了语法统一，原来的散装命令都归到名词下：`cap run heartbeat`、
 `cap task verify`、`cap captain checkpoint`、`cap captain prime`、`cap task brief`（生成 worker 的 brief）、
 `cap events export`、`cap events replay`。明确的例外：`cap whoami`、`cap schema`、`cap call`、
 `cap hook`（给 agent 的 hooks 用，人不直接调），以及安装相关的 `cap open`、`cap doctor`、`cap self-update`、`cap uninstall`（§7.8、§9.4）。例如：
@@ -1344,8 +1348,8 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 `cap` 自动带上；daemon 校验令牌，由此查到角色和所属任务。规则：
 
 - 令牌对不上，或 run 已不活跃 → **报错**，绝不退回成别的身份。
-- 没有令牌 → `external`，**默认只读**；需要写的外部会话由 Luke 发有范围和期限的令牌（`cap token create`，§20.3）。
-- `user` 只认用户凭据 `~/.captain/user.key`（Electron 和 Luke 自己的终端使用），没有 flag 式的提权（§20.3）。
+- 没有令牌 → `external`，**默认只读**；需要写的外部会话由 Luke 发有范围和期限的令牌（`cap token create`，§21.3）。
+- `user` 只认用户凭据 `~/.captain/user.key`（Electron 和 Luke 自己的终端使用），没有 flag 式的提权（§21.3）。
 
 | 动作 | worker | verifier | leader | captain | external | user |
 |---|---|---|---|---|---|---|
@@ -1360,12 +1364,14 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 | 设置密钥、批准 command 源、写 `decision` wiki | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | 回答 `route_to` 是自己的 ask | — | — | ✓ | ✓ | — | ✓ |
 | 批准计划（`plan approve`）、回答给用户的 ask | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| 浏览器：读页面（snapshot / screenshot / console） | 本任务树 | 本任务树 | 本任务树 | ✓ | ✗ | ✓ |
+| 浏览器：操作页面（click / type / goto），限 `allow_hosts`（§20.4） | 本任务树 | ✗ | 本任务树 | ✗ | ✗ | ✓ |
 | 归档 / 取消归档任务（§5.9） | ✗ | ✗ | ✗ | ✓ | ✗ | ✓ |
 | 删除任务（§5.9） | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | 接管终端、回滚、`daemon *` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 
 `external` 没有令牌时只读，有令牌时也不能替 Luke 批准计划、回答给他的问题，否则一个外部 AI 就能把 Needs you 清空。
-这张表是摘要；权限矩阵覆盖方法表里的每一个方法（§20.7）。矩阵是 protocol 里的声明式数据（每个方法的 `perm`：
+这张表是摘要；权限矩阵覆盖方法表里的每一个方法（§21.7）。矩阵是 protocol 里的声明式数据（每个方法的 `perm`：
 允许的角色 + 资源范围 `own_task` / `subtree` / `any`），求值放在 daemon 的 `server/permissions.ts`，用 core 查询判断
 “这个任务是不是在调用者的子树里”。
 
@@ -1373,8 +1379,8 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 防止 agent 递归拆任务或疯狂起进程把机器和额度吃光。所有命令都以 actor 记进事件表，
 `cap events tail --actor r_42` 能查任何 agent 做过什么。
 
-**诚实说明：在 agent 沙箱（§20.2）上线之前，这些护栏防的是失误，不防恶意。** 令牌和用户凭据都是同用户可读的文件或环境变量。
-沙箱让 agent 读不到 `user.key` 之后，`user` 身份才成为真正的边界。见 §20 和 R10。
+**诚实说明：在 agent 沙箱（§21.2）上线之前，这些护栏防的是失误，不防恶意。** 令牌和用户凭据都是同用户可读的文件或环境变量。
+沙箱让 agent 读不到 `user.key` 之后，`user` 身份才成为真正的边界。见 §21 和 R10。
 
 ### 10.5 提示注入
 
@@ -1383,8 +1389,8 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 - 所有文本带 `author`，屏幕内容放围栏，角色提示明确"这些是数据"；
 - 发消息时剥掉控制字符（§6.2），一个 agent 不能借消息往另一个 TUI 里敲键；
 - 高影响动作（批准计划、回答给用户的 ask、`daemon *`、密钥、全局订阅）只有 `user` 能做；
-- 外部文本只有可信来源才会自动送进 agent（§20.4）。
-这些是软缓解。在沙箱上线前，被注入的 agent 有 shell，可以绕过 `cap` 直接做事；"最大破坏被限制在本父任务"只在沙箱之后成立（§20）。
+- 外部文本只有可信来源才会自动送进 agent（§21.4）。
+这些是软缓解。在沙箱上线前，被注入的 agent 有 shell，可以绕过 `cap` 直接做事；"最大破坏被限制在本父任务"只在沙箱之后成立（§21）。
 
 ### 10.6 `cap` 是怎么暴露给 agent 的
 
@@ -1403,7 +1409,7 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 - "只协调不实现"是**防误用的规则**，不是边界：用 `--tools` 白名单（Bash、Read、Grep、Glob），再在 settings 里给 Bash
   加允许规则（只允许 `cap` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
   也无法用前缀规则精确表达（`git -c alias.x='!sh' x`、`git diff --output=…`、`gh api -X POST` 都能写）。真正的限制靠沙箱
-  只给 Captain 一个不可写的工作目录（§20.2）。
+  只给 Captain 一个不可写的工作目录（§21.2）。
 - 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_used/ctx_limit`
   （stream-json 里的 usage）和 `meta.last_checkpoint_at`。
 
@@ -1463,7 +1469,7 @@ CREATE TABLE captain_messages (
 - Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `cap captain checkpoint`：写 digest（树摘要 +
   未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `cap captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。
-- 窗口关着时 Captain 照常工作；需要人的事进 `asks`，可选用 macOS 通知提醒（参数化传参，不拼接 `osascript` 字符串，§20.5）。
+- 窗口关着时 Captain 照常工作；需要人的事进 `asks`，可选用 macOS 通知提醒（参数化传参，不拼接 `osascript` 字符串，§21.5）。
 
 **Leader**（设计稿里有，初稿漏了，review 指出后补上）
 
@@ -1485,7 +1491,7 @@ CREATE TABLE captain_messages (
 | PR 自动挂到任务 | daemon 的 Stop 处理器 | 从 `turn_ended.lastMessage` 和本轮 `tool_call` 摘要里提取 PR URL → `artifacts` + `links` |
 | 回复风格检查 | Stop 处理器 | 检查 `turn_ended.lastMessage`，不合格生成提醒（不阻断） |
 | 权限请求 | PermissionRequest hook → daemon | 按策略自动允许/拒绝，或生成 ask 让人在 UI 里决定 |
-| 危险命令事前拦截 | **仍需 agent 内部 hook** | PreToolUse 回调 `cap hook` 由 daemon 判断；外部只能事后发现。防误操作，不是安全边界（§20） |
+| 危险命令事前拦截 | **仍需 agent 内部 hook** | PreToolUse 回调 `cap hook` 由 daemon 判断；外部只能事后发现。防误操作，不是安全边界（§21） |
 
 结论：大部分规则能移出来，但"事前拦截"本质上移不出来。策略定义放在我们这里（`policies.ts`），
 adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，所以换 adapter 不用改策略。
@@ -1649,7 +1655,7 @@ CREATE TABLE subscriptions (
 **默认订阅**（可在配置里改）：
 - PR 挂到任务上时（§12），自动为该任务加：
   - `ci_failed`、`changes_requested`、`conflict`、`commented` → `wake_run`（产出这个 PR 的子任务 agent，**负责处理**）
-    + `wake_leader`（**知会**）；但评论和 review 的作者不可信时（§20.4），改为 `ask_user`，不自动唤醒；
+    + `wake_leader`（**知会**）；但评论和 review 的作者不可信时（§21.4），改为 `ask_user`，不自动唤醒；
   - `merged` → `set_task(verify)` + `wake_leader`；`closed` 未合并 → `set_task(blocked)` + `ask_user`。
 - **两边都收到（Luke 12/14 定）**：订阅挂在任务上，事件同时发给产出 PR 的子任务 agent 和负责的 leader。子任务 agent 最了解
   这段代码，leader 知道整棵子树的上下文。
@@ -1659,7 +1665,7 @@ CREATE TABLE subscriptions (
   消息写"知会：r_42 正在处理，除非需要介入否则不用动作"。
 - **分支租约**：每个任务分支同一时间只有一个持有者（默认是该子任务的 run）。worktree 里装一个 `pre-push` hook，通过 `cap`
   校验租约，不是持有者的 push 会被拒。这是**协作约定**，挡的是两个正常工作的 agent 撞车；agent 用 `--no-verify` 或删 hook
-  就能绕过（§20.5）。
+  就能绕过（§21.5）。
 - **leader 接手**：leader 认为需要介入时（比如修复要跨多个子任务、或者应该改计划），执行 `cap events claim <event-id>`：
   租约转给 leader 指定的 run，原 handler 收到"已由 leader 接手，停止处理这个事件"的消息。这是显式的、会被记录的动作。
 - **自动升级**：handler 在规定时间内（默认 30 分钟）没有新的提交或回应，或者它的 run 已退出且恢复失败，事件自动升级：
@@ -1677,7 +1683,7 @@ CREATE TABLE subscriptions (
 
 ### 14.6 外部文本是不可信输入
 
-PR 评论、CI 日志、文档内容、接口返回都是外部写的，唤醒 agent 时等于把外部文本塞进它的上下文（§10.5）。规则（§20.4）：
+PR 评论、CI 日志、文档内容、接口返回都是外部写的，唤醒 agent 时等于把外部文本塞进它的上下文（§10.5）。规则（§21.4）：
 只有可信来源的事件才会自动唤醒 agent，其余走 `ask_user`；投递的消息由模板生成，只带摘要和链接，`spawn_run` 的 brief 不放外部正文；
 需要带外部文本时放进围栏并标注来源。围栏和提示是软缓解，不是防护。agent 需要全文时用
 `cap source item <source> <key> --json` 自己读，结果同样带来源标注。
@@ -1746,7 +1752,7 @@ shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh
 socket 握手；`cap` 冷启动；Electron 里一个 xterm attach 到 daemon 里的 `claude`，关窗再开屏幕正确。
 **实测**：Captain 的 headless 长寿进程（stdin stream-json 持续喂消息、排队行为）以及 headless ⇄ pty 交替 `--resume`（不通过则 Captain 退回终端会话，见 §11）；Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
 Claude TUI 的效果、kill daemon 后 `--resume` 恢复、launchd 下钥匙串登录是否可用。
-**公司电脑实测**（§7.8）：tarball 里的 ad-hoc 签名 Electron 能否启动；官方 Node 能否加载原生模块；浏览器能否访问 `127.0.0.1:<port>`。两种界面都被拦就退到纯终端（§7.8）。
+**公司电脑实测**（§7.8）：tarball 里的 ad-hoc 签名 Electron 能否启动；官方 Node 能否加载原生模块；浏览器能否访问 `127.0.0.1:<port>`；Chrome 能否以远程调试端口启动（§20.7）。两种界面都被拦就退到纯终端（§7.8）。
 任何一项不成立先改设计。
 
 **M1 · 最小闭环（约 1 周）**
@@ -1760,7 +1766,7 @@ UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管�
 对账 + 会话恢复 + hook spool；护栏表和令牌；`--dry-run`、幂等键；Captain 长寿 headless run + 聊天气泡对话坞（含原始事件视图；“在终端里打开”时间够就做）；
 `asks` 收件箱（列表形式，含 route_to）；首页徽标聚合；Reaper；手动归档 / 删除和孤儿扫描（§5.9）；成本和上下文；checkpoint/prime；
 已结束 run 的回放；决定自动入 wiki（先只存）；GitHub PR 轮询 + 全局订阅（替代现在的 PR Watcher，§14）。
-agent 沙箱和用户凭据（§20.2、§20.3）；浏览器版（WebSocket 传输、一次性登录、Host/Origin 校验，§9.4、§20.6）；`install.sh` + 离线签名 + `cap self-update`（§7.8）。
+agent 沙箱和用户凭据（§21.2、§21.3）；浏览器版（WebSocket 传输、一次性登录、Host/Origin 校验，§9.4、§21.6）；`install.sh` + 离线签名 + `cap self-update`（§7.8）。
 → 到这里应该能替代旧 Captain 的日常用法。
 
 **M3 · 任务树视图（约 1 周）**
@@ -1772,6 +1778,9 @@ headless verifier + verdicts；Needs you 的"逐棵树 review"模式；最小产
 
 **M4 · 计划评审**
 可编辑计划树（模型/effort、右键菜单、拖拽改父）；`plans` 散文 + 生成 PLAN.md；锚定评论；Approve 物化。
+
+**M4.5 · 内嵌浏览器（约 1 周）**
+daemon 管理的 Chrome、screencast 面板、`cap browser`、按任务树隔离的 profile、主机白名单、接管（§20.8）。
 
 **M5 · Wiki 与产物**
 Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；多次运行对比和 ★ 选定。
@@ -1964,12 +1973,12 @@ Dashboard 是应用里的一个独立页面（也可以停靠在首页右栏）�
 
 服务的 metrics 和日志往往要凭据，而 Dashboard 文件会被 agent 编辑、进 git，项目还要开源。所以：
 
-- 密钥**不写进任何 Dashboard 文件**，存在 macOS 钥匙串，经一个签名的小 helper 写入和读取（不走 argv，§20.8）。
+- 密钥**不写进任何 Dashboard 文件**，存在 macOS 钥匙串，经一个签名的小 helper 写入和读取（不走 argv，§21.8）。
   文件里只写引用：`"headers": { "Authorization": "Bearer {{secret:prom_token}}" }`。
 - 每个密钥定义时绑定允许使用的主机：`cap secret set prom_token --hosts prom.internal:9090 --from-stdin`。
   daemon 只在发往这些主机的请求里替换它，防止一个被改过的数据源把密钥发到别处。`command` 类型通过环境变量拿密钥。
 - 只有 `user` 能设置、查看、删除密钥。agent 通过 `cap` 只能按名字引用；前端永远拿不到密钥，只拿到数据源返回的结果。
-- **边界说明**：在 agent 沙箱禁止钥匙串访问之前，同用户进程可以直接调 helper 或钥匙串，"agent 读不到值"只是防误用（§20.8）。
+- **边界说明**：在 agent 沙箱禁止钥匙串访问之前，同用户进程可以直接调 helper 或钥匙串，"agent 读不到值"只是防误用（§21.8）。
 - 跨主机重定向不带凭据；密钥不能放进 URL query。
 
 ### 18.4 需要 Luke 点头的改动
@@ -1977,7 +1986,7 @@ Dashboard 是应用里的一个独立页面（也可以停靠在首页右栏）�
 Dashboard 大部分改动直接生效，但以下几种会先进入"待批准"，在 Needs you 里给 Luke 一条带 diff 的 ask：
 
 - 新增或修改 `command` / `log-tail` 命令数据源（它们是 daemon 以 Luke 身份定时执行的 shell 命令）。批准绑定整份源配置的 hash，
-  任何变化都回到待批准，且只能由 `user` 批准（§20.5）；
+  任何变化都回到待批准，且只能由 `user` 批准（§21.5）；
 - 数据源访问一个新的主机；
 - （以后）新增或修改自定义 widget 的代码。
 
@@ -1999,7 +2008,7 @@ Dashboard 大部分改动直接生效，但以下几种会先进入"待批准"�
   command / log-tail（流式）/ captain widget；钥匙串密钥；热加载；CLI；批准流程。
 - **M5**：`status`、`embed`。
 - **以后**：`custom` 自定义 widget（iframe）和 dashboard-sdk。声明式 widget 先用一段时间，真不够再做；
-  在 Electron 里跑 agent 写的代码是 §20 里最难守的一块。
+  在 Electron 里跑 agent 写的代码是 §21 里最难守的一块。
 
 不建议放到 M2 之前：替代旧 Captain 的主线优先。
 
@@ -2011,7 +2020,7 @@ Dashboard 大部分改动直接生效，但以下几种会先进入"待批准"�
   本来就有 shell，见 R10）。
 - **日志量大**时 `log-tail` 流会占内存和 IPC 带宽：每个日志 widget 只保留最近 N 行（默认 5000），前端按需拉取，
   超速时丢弃并提示。
-- **密钥用钥匙串**意味着只支持 macOS；以后上云（§22）要换成服务端的密钥存储。
+- **密钥用钥匙串**意味着只支持 macOS；以后上云（§23）要换成服务端的密钥存储。
 
 ## 19. 代码阅读（轻量，只读）
 
@@ -2140,7 +2149,7 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - **M3**：分支模型（集成分支、worktree、`task_commits` 扫描）；子任务和父任务的 diff 视图（§19.3）、PR diff、文件查看、ripgrep 搜索。审阅 agent 产出从 M3 起就需要。
 - **M5**：PR 版本之间对比、tree-sitter 跳转、大纲、路径链接识别。
 - **不做 LSP**：tree-sitter + ripgrep 够审阅用；要精确跳转就“在编辑器中打开”。LSP 要按语言管理一批长寿子进程，
-  而且会执行仓库代码（§20.5），对“只读审阅”不划算。
+  而且会执行仓库代码（§21.5），对“只读审阅”不划算。
 
 ### 19.7 风险（诚实版）
 
@@ -2149,20 +2158,128 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - **PR 旧版本取不到**：如果 watcher 没来得及在 force-push 前看到某个版本，那个版本就没有本地 ref；GitHub 上它可能已经不可达。
   轮询间隔 5 分钟意味着两次快速 push 之间的版本可能缺失，界面上如实显示"中间有版本未捕获"。
 
-## 20. 安全模型
+## 20. 内嵌浏览器（agent 和 Luke 共看一个浏览器）
+
+Luke 12/14 提出：应用里要有一个浏览器面板，任务的 agent 也能看到、读取它的内容。典型场景：worker 改完前端，自己打开
+本地 dev server 看效果、截图当证据；Luke 在同一个面板里看着它操作，必要时接管。**不改当前阶段的范围**，排在 M4 之后（§20.8）。
+
+### 20.1 浏览器归谁：daemon，不是 Electron
+
+| 方案 | 问题 |
+|---|---|
+| Electron 的 `WebContentsView` | 只在应用开着时存在，关窗 agent 就看不到浏览器，违背“关窗 agent 继续跑”；浏览器版里没法用（普通网页不能嵌任意网站，多数网站禁止 iframe） |
+| **daemon 用 CDP 驱动一个独立的 Chrome（选这个）** | 浏览器不依赖界面是否开着；Electron 和浏览器版用同一种方式显示；agent 和 Luke 看到的是同一个页面 |
+
+- daemon 通过 `playwright-core`（只用库，不用它的测试运行器）以 CDP 连接 Chrome。优先用本机已安装的 Google Chrome
+  （签名过，公司电脑上通常允许），没有再下载 Chrome for Testing。不用 Luke 自己的 Chrome profile。
+- Chrome 由 Supervisor 以普通子进程管理（不是 agent run），daemon 退出时一起关掉；profile 在磁盘上，登录态能保留。
+- **界面怎么显示**：daemon 用 CDP 的 `Page.startScreencast` 推 JPEG 帧，界面画在 canvas 上，键盘鼠标事件经 `Input.dispatch*`
+  发回去。走的是和终端一样的流式通道（§9.1 的二进制帧，新增 `browser` 类型）。所以 Electron、浏览器版都一样能看能点。
+- **代价（如实）**：screencast 是图像流，比原生浏览器糊、延迟高（几十到一两百毫秒），没有原生的文本选择、拖放、文件选择框。
+  看 agent 操作、偶尔点一下够用；要正经用浏览器时，按“在 Chrome 中打开”把当前 URL 交给 Luke 自己的浏览器（不带登录态）。
+
+### 20.2 会话和隔离
+
+- **一棵任务树一个浏览器 profile**：`~/.captain/browser/profiles/<顶层任务 id>/`。同一棵树的 leader、worker 共用登录态
+  （Luke 登录一次测试账号，整棵树都能用）；不同任务树互相看不到 cookie。
+- 一个 profile 同时只能被一个 Chrome 进程打开，所以同一棵树里的多个 agent 共用一个浏览器，各自开自己的标签页。
+  标签页记录归属的 run，界面上按 run 显示。
+- 同时运行的 Chrome 默认最多 3 个，空闲 10 分钟关闭；内存是主要成本。
+- 归档任务时关掉它的浏览器、保留 profile；删除任务时删 profile（§5.9 的清理任务里加一项）。
+
+```sql
+CREATE TABLE browser_sessions (
+  id TEXT PRIMARY KEY, root_task_id TEXT NOT NULL REFERENCES tasks(id),
+  profile_dir TEXT NOT NULL, pid INTEGER, state TEXT NOT NULL,   -- 'running' | 'stopped'
+  allow_hosts TEXT NOT NULL DEFAULT '[]'                         -- agent 可操作的主机（§20.4）
+);
+CREATE TABLE browser_tabs (
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES browser_sessions(id),
+  run_id TEXT REFERENCES runs(id), url TEXT, title TEXT, opened_at TEXT NOT NULL
+);
+```
+
+### 20.3 agent 接口：`cap browser`
+
+和其他功能一样进方法表，CLI 自动生成，所有操作记进事件表（actor = run）：
+
+```
+cap browser open http://localhost:5173 --json        # 新标签页，返回 tab id
+cap browser snapshot b_3 --json                       # 可访问性树的文本，每个可操作元素带 ref（e12）
+cap browser screenshot b_3 --out shot.png             # 截图存到 run 的 worktree 下，agent 用 Read 工具看图
+cap browser click b_3 e12
+cap browser type b_3 e15 --text "hello" [--submit]
+cap browser goto b_3 https://… | back | reload
+cap browser console b_3 --since 0 --json              # console 日志和页面报错
+cap browser evidence b_3                              # 截图 + URL 记成当前任务的证据（§5.6 artifacts）
+cap browser list --json                               # 本任务树的标签页
+```
+
+- **主要靠 `snapshot`，不靠截图**：可访问性树是文本，便宜、可以按 ref 精确点击；截图给需要看布局的时候。
+- 输出里的页面文本一律放进围栏、标注来源 URL（§10.5）。
+- **为什么不是 MCP**：Claude Code 的 MCP 工具调用体验更自然（截图直接是图片），但 v1 的方法表还没暴露成 MCP（§16 M6）。
+  先用 CLI，保持“一张方法表、一套权限、一份事件记录”。方法表做成 MCP 时，`browser.*` 自然跟着有。
+- 在这个里程碑之前，agent 照样可以用 Claude Code 自带或自装的浏览器工具（比如 Playwright MCP）；区别是 Luke 看不到、
+  没有按任务隔离、不进事件记录。
+
+### 20.4 安全（接 §21）
+
+浏览器是新的不可信输入来源，也是新的出口：
+
+- **页面内容是不可信输入**，和 PR 评论同级（§21.4）：围栏、标来源；页面上的文字不能触发任何 Captain 动作。
+- **agent 能去哪**：读（`snapshot`、`screenshot`）不限主机；**写操作**（`click`、`type`、`goto`）只允许任务的 `allow_hosts`
+  （默认只有 `localhost` / `127.0.0.1` 上的端口，即 dev server）。其他主机需要 Luke 在任务上加，或者在 Needs you 里批准一次。
+  防的是被注入的 agent 拿着登录态去别的网站发东西。
+- **不准碰 Captain 自己**：浏览器版的端口和确认页的端口（§9.4、§21.6）对 agent 的浏览器一律屏蔽，否则 agent 可以开着
+  Captain 的界面给自己点“批准”。`file://`、`chrome://`、`devtools://` 也屏蔽。
+- **登录态**：只在任务自己的 profile 里，Luke 手动登录；agent 不能把钥匙串里的密钥填进页面（`type` 不接受 `{{secret:…}}`）。
+  建议只登测试账号。**诚实说明**：沙箱（§21.2）上线前，同用户的 agent 能直接读 profile 目录里的 cookie 数据库，
+  “按任务隔离”只防误用；沙箱要禁止 agent 读 `~/.captain/browser/`。
+- **下载**：存到任务的临时目录，不自动打开。不允许安装扩展。密码自动填充、支付方式自动填充关掉。
+- **接管**：Luke 在面板里点“接管”后，agent 的写操作返回退出码 5（权限不允许，`hint` 说明 Luke 正在接管），直到 Luke 交还；和终端接管一个规则（§6.2）。
+  agent 在操作时面板上有明显的“agent 正在操作”标记。
+
+### 20.5 代码位置
+
+- protocol：`methods/browser.ts`、`entities/browser.ts`；wire 新增 `browser` 帧类型。
+- daemon：`domains/browser/`：`service.ts`、`chrome.ts`（找本机 Chrome、启动、CDP 连接）、`sessions.ts`、`screencast.ts`、
+  `snapshot.ts`（可访问性树 → 带 ref 的文本）、`guards.ts`（主机白名单、屏蔽 Captain 端口、接管锁）。只有 `chrome.ts` 能启动 Chrome。
+- ui：`features/browser/`：`BrowserPane`（canvas + 输入转发）、`TabStrip`、`TakeOverBar`；任务详情里多一个“浏览器”标签页。
+- 黑盒测试：用一个本地静态页面和 Chrome for Testing（CI 上 headless）；验证主机白名单、Captain 端口屏蔽、接管锁、删除任务后 profile 被清理。
+
+### 20.6 和其他部分怎么接
+
+- **证据**：`cap browser evidence` 的截图进 `artifacts`，verifier 可以拿来判断 UI 类任务是否完成。
+- **订阅**：不做“页面变化”数据源；要盯网页用 `http-json` 或 `command`（§14）。
+- **Dashboard 的 `embed`** 和这里无关，仍然是 iframe（§18）。
+
+### 20.7 风险（诚实版）
+
+- **资源**：每个 Chrome 几百 MB，多棵树同时跑时内存吃紧；所以有并发上限和空闲关闭。
+- **screencast 体验一般**：只适合“看和偶尔点”。如果 Luke 想把它当主力浏览器，这个方案不合适，到时候再考虑 Electron 里
+  加一个原生视图（只在桌面版有）。
+- **公司电脑**：用本机 Chrome 并以 `--remote-debugging-port` 启动，某些公司的管控会禁止远程调试端口；M0 的公司电脑检查脚本里顺带测一下。
+- **提示注入面变大**：agent 会读大量网页。写操作的主机白名单是主要的止损手段，围栏只是软缓解。
+
+### 20.8 什么时候做
+
+**M4.5（约 1 周，M4 之后）**：daemon 端 Chrome 管理、screencast 面板、`cap browser` 全部命令、主机白名单和 Captain 端口屏蔽、
+接管、证据。前提：任务详情页（M1）、权限表（M2）、沙箱（M2）都已就位。当前阶段（M0–M2）范围不变。
+
+## 21. 安全模型
 
 这一节集中说明 Captain 的安全前提和边界。其他章节里提到的权限、批准、租约、围栏，都以这里为准。
 
-### 20.1 威胁模型与根因
+### 21.1 威胁模型与根因
 
 - 所有 agent 和 Luke 是**同一个 macOS 用户**，agent 有 shell 和网络。agent 可能被提示注入（读到恶意网页、仓库内容、
   PR 评论），也可能只是犯错。
 - 在这个前提下，**任何只靠"同用户进程自觉"的护栏都不是安全边界**：令牌可以从别的进程环境里读到、文件可以被改、
   钥匙串条目可以被 `security` 命令读出、git hooks 可以被删。它们防误用，不防恶意。
-- 根因只有一个：**agent 和 Luke 之间没有操作系统级的隔离**。所以第一优先级是把 agent 放进沙箱（20.2）。
+- 根因只有一个：**agent 和 Luke 之间没有操作系统级的隔离**。所以第一优先级是把 agent 放进沙箱（21.2）。
   沙箱上线之前，文档里所有"agent 不能做 X"都应理解为"agent 正常情况下不会做 X，做了会被记录"。
 
-### 20.2 agent 沙箱（M2 必做）
+### 21.2 agent 沙箱（M2 必做）
 
 - 用 Claude Code 自带的沙箱（macOS 上基于 Seatbelt），通过每个 run 的 settings 打开，并关闭"沙箱外重试"
   （`allowUnsandboxedCommands: false`）。
@@ -2173,20 +2290,20 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
   - 只允许连接 `~/.captain/captaind.sock` 这一个本地 socket；
   - 写权限只给该 run 自己的 worktree 和临时目录。
 - **需要 M0 实测**：沙箱能否挡住钥匙串访问、能否阻止读取其他进程的环境变量。没有验证之前不在文档里当成事实。
-- 有了沙箱，下面这些才从"约定"变成"边界"：用户凭据（20.3）、密钥（§18.3）、Dashboard 目录（§18.1）、git hooks（20.5）。
+- 有了沙箱，下面这些才从"约定"变成"边界"：用户凭据（21.3）、密钥（§18.3）、Dashboard 目录（§18.1）、git hooks（21.5）。
 
-### 20.3 身份
+### 21.3 身份
 
 - **`user` 只认用户凭据**：`~/.captain/user.key`（0600，沙箱里的 agent 读不到）。Electron main 进程和 Luke 自己的终端
   用它连 daemon。不存在 `--as-user` 这种只靠 flag 的提权方式。
 - **沙箱上线前的过渡**：从 CLI 发起的 user 级写操作（批准计划、设置密钥、批准 command 源、`daemon *`）一律变成"待确认"，
-  由 Luke 在界面里确认（Electron 的原生对话框，或浏览器版另一个 origin 上的确认页，§20.6）。
-- **界面连接**也必须出示凭据：Electron 用 `user.key`，浏览器版用一次性码换来的会话 cookie（§20.6）；`hello {client:'app'}` 本身不代表任何身份。
+  由 Luke 在界面里确认（Electron 的原生对话框，或浏览器版另一个 origin 上的确认页，§21.6）。
+- **界面连接**也必须出示凭据：Electron 用 `user.key`，浏览器版用一次性码换来的会话 cookie（§21.6）；`hello {client:'app'}` 本身不代表任何身份。
 - **`external` 默认只读**。外部会话（Luke 另开的 Claude、脚本）需要写权限时，由 Luke 发一个有范围和期限的令牌：
   `cap token create --role leader --scope t_7f3a --ttl 2h`。这样 worker 去掉环境变量只会变成只读，而不是提权。
 - run 令牌防的是 agent 之间互相冒充；在沙箱上线前，它可以从进程环境里被读到，不是边界。
 
-### 20.4 外部文本
+### 21.4 外部文本
 
 - 外部文本（PR 评论、CI 日志、文档、接口返回）**只有来自可信来源时才会自动送进 agent**。可信 = 作者是 Luke，或在白名单里，
   或 GitHub 的 `author_association ∈ {OWNER, MEMBER, COLLABORATOR}`，或白名单里的 bot。其他来源一律走 `ask_user`，
@@ -2194,8 +2311,9 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - `spawn_run` 的 brief 只放模板和链接，不放外部正文（brief 是 agent 最信任的首条消息）。
 - 模板里的摘要也不带 PR 标题之类的外部字段，必须带时经过 `fence()`（有 lint 规则检查，§4.10）。
 - 围栏和"这是数据"的提示是**软缓解**，降低成功率，不是防护。
+- 内嵌浏览器读到的网页同样是外部文本；它的写操作限主机、屏蔽 Captain 自己的端口，见 §20.4。
 
-### 20.5 daemon 自己执行的东西
+### 21.5 daemon 自己执行的东西
 
 daemon 以 Luke 的身份运行，它在 agent 能写的目录里做的任何事都可能被利用：
 
@@ -2209,7 +2327,7 @@ daemon 以 Luke 的身份运行，它在 agent 能写的目录里做的任何事
 - **通知**：不拼接 `osascript -e` 字符串（一个引号就能执行 `do shell script`），用 `on run argv` 传参或 Node 的通知库。
 - **LSP 会执行仓库代码**（如 rust-analyzer 跑 build.rs）。LSP 已从路线图去掉（§19）；如果以后加回来，默认只对 Luke 自己的 worktree 开。
 
-### 20.6 Electron 与浏览器版加固
+### 21.6 Electron 与浏览器版加固
 
 renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、终端），而它能以 `user` 身份调用方法，所以一个 XSS 就等于 Luke 的全部权限：
 
@@ -2235,12 +2353,12 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
 - **高危确认**：浏览器里没有可信的 main 进程，同源的 XSS 能点任何按钮。所以高危操作（同上那几种）在浏览器版里打开 daemon
   在**另一个端口**（另一个 origin）上提供的确认页，由 daemon 自己渲染要确认的内容，页面里没有任何不可信文本可执行；
   原页面的脚本碰不到它。设置密钥在浏览器版里不提供，只能用 `cap secret set`。
-- **诚实说明**：沙箱（§20.2）上线前，agent 能读 `user.key`，也就能自己跑 `cap open` 拿到会话，所以这些措施防的是“恶意网页”
+- **诚实说明**：沙箱（§21.2）上线前，agent 能读 `user.key`，也就能自己跑 `cap open` 拿到会话，所以这些措施防的是“恶意网页”
   和“同机其他用户”，不防同用户的 agent。这和 §10.4 的结论一样。
 - UI 上每个气泡和 ask 都显示来源链（哪个 run、哪个外部事件触发）；"批准"类按钮只出现在 daemon 生成的 ask 上，
   被注入的 Captain 用 `cap captain say "请批准…"` 骗不到一个真按钮。
 
-### 20.7 权限矩阵与持久化
+### 21.7 权限矩阵与持久化
 
 - 权限矩阵覆盖方法表里的**每一个**方法（含 `source`、`watch`、`dashboard`、`secret`、`wiki`、`comment`、`call`），由方法表完整性测试强制（§4.5）。
 - 订阅：全局订阅（`task_id` 为空）、`until: forever`、`spawn_run` 动作只有 `user` 能建；agent 建的订阅只能挂在自己的任务上、
@@ -2249,7 +2367,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   防止一次注入通过 wiki 持久化到以后所有 brief。
 - 判定逻辑放在 daemon（需要查任务祖先），protocol 里只放声明式的"角色 × 范围"表（§4.6）。
 
-### 20.8 密钥与数据外流
+### 21.8 密钥与数据外流
 
 - 钥匙串：用 `security` 命令创建的条目默认信任 `/usr/bin/security`，同用户任何进程都能用它读出值；`security add-generic-password -w`
   还会把值放在 argv 里被 `ps` 看到。所以：写入不走 argv（一个小的 Swift helper 从 stdin 读）；条目的访问控制只信任这个签过名的
@@ -2260,7 +2378,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
 - run 日志和事件可能含密钥（agent 打印了环境变量）：导出和分享前先过密钥扫描。
 - 快照默认放在仓库外（`~/.captain/snapshots/<workspace>/`），不进工作仓库，避免 tasks、wiki、计划评论进入将来要开源的仓库（Q2 相应关闭）。
 
-### 20.9 其他
+### 21.9 其他
 
 - **socket 抢占**：daemon 不在时，同用户进程可以先 bind `captaind.sock` 冒充 daemon。客户端握手时校验 daemon 出示的凭据
   （daemon 也读 `user.key` 做双向认证）。
@@ -2272,15 +2390,16 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   不用 `pull_request_target`，fork PR 的 workflow 只有只读 token；发布的 `.app` 签名和公证（ad-hoc 签名每次构建都变，
   会影响钥匙串访问控制和 macOS 隐私授权）。
 
-### 20.10 时间安排
+### 21.10 时间安排
 
 | 时机 | 做什么 |
 |---|---|
 | M1（几乎零成本） | `external` 只读；外部文本可信来源过滤；command 源批准绑定 hash；git 加固参数；osascript 传参；快照目录移出仓库；pnpm / gitleaks / Actions 配置 |
 | M2 | agent 沙箱；用户凭据和双向认证；Electron 加固清单；浏览器版的认证与 Host/Origin 校验（和浏览器版同时上线）；发布包离线签名；权限矩阵补全与订阅、wiki 的持久化限制 |
 | M3.5（Dashboard 之前） | 钥匙串 helper 与访问控制；HTTP 重定向与密钥位置限制；`agentReadable` |
+| M4.5（内嵌浏览器） | 主机白名单、屏蔽 Captain 端口、沙箱禁止读浏览器 profile（§20.4） |
 
-## 21. 风险与开放问题（诚实版）
+## 22. 风险与开放问题（诚实版）
 
 **R1 · daemon 是新的单点。** 窗口关闭不再影响 agent，但 daemon 崩溃或升级仍会打断所有 agent（除非
 M0 的 `--bg` spike 成功，把 Claude 进程交给 Claude Code 自己的监管）。会话恢复能接上对话，进行中的工具
@@ -2316,7 +2435,7 @@ v0.3 又往 M2 加了 agent 沙箱、浏览器版、curl 安装和任务清理�
 **R9 · Claude Code 自身在长出重叠能力**（后台会话、agent 视图、会话间消息）。已列为 M0 决策点，不只是脚注。
 长期看，Claude 专属的那部分进程管理可能越来越薄；这正是要坚持 adapter 边界的理由。
 
-**R10 · 沙箱上线前没有安全边界。** agent 和 Luke 同一个 macOS 用户，令牌、批准、租约、围栏都只防误用。agent 沙箱定在 M2（§20.2），
+**R10 · 沙箱上线前没有安全边界。** agent 和 Luke 同一个 macOS 用户，令牌、批准、租约、围栏都只防误用。agent 沙箱定在 M2（§21.2），
 其能否挡住钥匙串和进程环境要 M0 实测。
 
 **R11 · 提示注入。** 见 §10.5。协调型 agent 读其他 agent 的输出并有权限操作它们，这个风险只能降低不能消除。
@@ -2324,10 +2443,10 @@ v0.3 又往 M2 加了 agent 沙箱、浏览器版、curl 安装和任务清理�
 **开放问题**
 
 - Q1：M0 的 `--bg` spike 如果成功，是否把 Claude 进程交给它？（我倾向：是，只要 attach 体验不变差。）
-- （Q2 快照位置已关闭：放仓库外，§20.9。）
+- （Q2 快照位置已关闭：放仓库外，§21.9。）
 - Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
 
-## 22. 未来方向：云端与多人（v1 不做）
+## 23. 未来方向：云端与多人（v1 不做）
 
 Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端持久化、agent 用云端的 agent、规划时和别人协作
 （Google 登录、多人同时编辑计划，大概率用 Yjs 之类的 CRDT）。v1 不扩范围，但现在留几个几乎零成本的接缝：
@@ -2344,7 +2463,7 @@ Luke 提到以后整个应用可以放到云端常驻：任务树状态在云端
 真正上云时还要面对的事（现在不解决）：多用户权限、终端流跨网络的延迟、云端 agent 访问本地代码仓库、
 SQLite 换成服务端数据库（事件表结构可以照搬）。
 
-## 23. Review 记录（v0.1 → v0.2）
+## 24. Review 记录（v0.1 → v0.2）
 
 草稿完成后，5 个 agent 各自独立读了最终版文档（不看我的结论），分别从 5 个方向 review。
 大部分意见被采纳；拒绝或部分采纳的写了理由。
@@ -2401,7 +2520,7 @@ SQLite 换成服务端数据库（事件表结构可以照搬）。
 - 输出可能撑爆上下文、缺 `whoami`、语法不统一 → 采纳。
 - "全自动生成"和"没有只有 UI 能做的事"说过头了 → 采纳：承认手写注解层，加"一个动作一个方法"规则和 Playwright 检查。
 
-## 24. Review 记录（v0.2 → v0.3）
+## 25. Review 记录（v0.2 → v0.3）
 
 v0.2 推上 PR #1 后又做了两份 review（作为 PR review 贴在 PR 上）：SOLID / 设计原则，和安全。Luke 同意按 review 修改。
 同一轮还加了 Luke 的三个新决定：curl 一行安装（§7.8）、浏览器版（§9.4）、手动归档和删除任务（§5.9）。
@@ -2425,17 +2544,17 @@ v0.2 推上 PR #1 后又做了两份 review（作为 PR review 贴在 PR 上）�
 - **拒绝**：数据源只留 github-pr + command。Luke 要通用轮询，http-json 也是按主机绑定密钥的前提。
 
 **安全 review**（全文在 PR 上）
-- 根因：agent 和 Luke 是同一个 macOS 用户，没有 OS 隔离，所以令牌、角色表、Bash 规则都只能防失误 → 采纳：新增 §20 安全模型，
+- 根因：agent 和 Luke 是同一个 macOS 用户，没有 OS 隔离，所以令牌、角色表、Bash 规则都只能防失误 → 采纳：新增 §21 安全模型，
   agent 沙箱定为 **M2 必做**；文档里不再把护栏写成安全边界（§10.4、§11、§14.4、§18.3 都改了措辞）。
 - `--as-user` 让任何进程都能自称 Luke → 采纳：删掉，`user` 只认 `~/.captain/user.key`。
 - 没有令牌的外部会话能写 → 采纳：`external` 默认只读，写要 Luke 发有范围和期限的令牌。
 - PR 评论能自动唤醒有 shell 的 agent → 采纳：只有可信作者的事件自动唤醒，其余变成 ask。
 - command 源批准可以被改了再用 → 采纳：批准绑定配置 hash，只能 `user` 批准。
 - daemon 跑 git 会执行仓库里的 hooks、fsmonitor → 采纳：daemon 的 git 调用关掉它们。
-- 钥匙串、Electron XSS、快照进仓库 → 采纳：钥匙串 helper、Electron 加固清单、快照移出仓库（§20）。
+- 钥匙串、Electron XSS、快照进仓库 → 采纳：钥匙串 helper、Electron 加固清单、快照移出仓库（§21）。
 
 **curl 安装和浏览器版**
 - 两种界面都被公司电脑拦时，退到纯终端：daemon + `cap`，`cap run attach` 进 agent 终端（Luke 定，§7.8）。
-- 新加的本地 HTTP 服务按安全 review 的思路处理：只监听回环、一次性登录码换 cookie、Host / Origin 校验、高危确认放另一个 origin（§20.6）。
+- 新加的本地 HTTP 服务按安全 review 的思路处理：只监听回环、一次性登录码换 cookie、Host / Origin 校验、高危确认放另一个 origin（§21.6）。
 - `curl | sh` 只靠同源的校验和不够 → 离线密钥签名，install.sh 写死公钥，用下载的 Node 验签（§7.8）。
 
