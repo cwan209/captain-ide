@@ -822,8 +822,18 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 - **好处**：成本和上下文占用直接来自 stream-json（`result` 事件的 `total_cost_usd`、assistant 消息的 usage），
   是准确值；状态也是确定的（一轮的开始和 `result` 事件），Captain 不需要启发式。
 - **代价**：Captain 平时没有 TUI，斜杠命令之类的交互功能只能在“在终端里打开”时用。
+- **输入框里的命令**：纯聊天气泡里执行命令不顺手，所以输入框支持斜杠命令：
+  - 我们自己的命令，直接映射到方法表（§10.1），不经过 Captain、不进它的上下文：`/tasks`、`/run t_9c1d`、
+    `/kill r_42`、`/ask`、`/raw`（原始事件视图）、`/term`（在终端里打开）。补全列表从方法表生成。
+  - 不认识的 `/xxx` 原样发给 Claude Code（headless 模式下可用的那部分斜杠命令），不可用时提示用 `/term`。
+  - 快捷键（默认 ``Ctrl+` ``）在气泡视图和真实终端之间来回切换，等同 `/term` 和关闭终端。
 - **退路（Luke 已同意）**：如果 M0 实测 headless 长寿进程或 headless ⇄ pty 切换不可靠，Captain 退回和 worker
-  一样的交互式终端会话，对话坞显示它的终端。`captain_messages`、`cap captain say` 保留，过滤做不到的部分就先不做。
+  一样的交互式终端会话。**过滤仍然要做**，对话坞变成左右（或上下）两栏：
+  - 过滤视图：由文档化的 hook 字段拼出来，而不是解析终端画面。UserPromptSubmit 的 `prompt` 给出每轮输入，
+    Stop 的 `last_assistant_message` 给出每轮最终回复，中间的工具调用天然不在里面。输入的来源（Luke / agent /
+    系统）由 daemon 对照自己注入过的消息打标，渲染规则和上面一样：agent 和系统引起的轮次折叠成一行。
+  - 原始终端：就是 Captain 的 TUI，可以直接打字、执行命令。快捷键在两栏之间切换焦点。
+  - 代价：过滤视图只有每轮的最终回复，看不到中途的文字；需要细节时看终端。
 
 ```sql
 CREATE TABLE captain_messages (
