@@ -1,6 +1,8 @@
 import type { Db } from './db/types.ts';
 import * as askCmd from './domains/asks/commands.ts';
 import * as askQuery from './domains/asks/queries.ts';
+import * as cleanupCmd from './domains/cleanup/commands.ts';
+import { pendingJobs } from './domains/cleanup/rows.ts';
 import * as metaCmd from './domains/meta/commands.ts';
 import * as runCmd from './domains/runs/commands.ts';
 import * as runQuery from './domains/runs/queries.ts';
@@ -20,6 +22,8 @@ export {
   type RunBrief,
 } from './domains/tasks/derive.ts';
 export type { RunRecord } from './domains/runs/rows.ts';
+export type { CleanupItem, CleanupJob, CleanupState } from './domains/cleanup/rows.ts';
+export type { DeleteResult } from './domains/tasks/commands.ts';
 export type {
   CreateRunParams,
   StartedParams,
@@ -66,7 +70,9 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         log: taskCmd.log,
         archive: taskCmd.archive,
         unarchive: taskCmd.unarchive,
+        delete: taskCmd.remove,
       }),
+      cleanup: bindAll(e, { report: cleanupCmd.report }),
       runs: bindAll(e, {
         create: runCmd.create,
         started: runCmd.started,
@@ -96,6 +102,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         record: bind(db, runQuery.record),
       },
       asks: { get: bind(db, askQuery.get), list: bind(db, askQuery.list) },
+      cleanup: { pending: () => pendingJobs(db) },
       events: {
         tail: bind(db, tail),
         read: bind(db, readEvents),
