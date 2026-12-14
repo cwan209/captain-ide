@@ -21,6 +21,7 @@ export const EVENT_TYPES = [
   'run.created',
   'run.started',
   'run.state_changed',
+  'run.updated', // fields other than state and usage: takenOver, sessionRef, diffStat
   'run.message_sent',
   'run.usage',
   'run.ended',

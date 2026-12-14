@@ -15,7 +15,6 @@ concurrency:
 jobs:
   checks:
     # Linux: format, lint, types, dependency rules, unit tests (docs/TECH_DESIGN.md §17.6).
-    # The macOS black-box job is added once the daemon has something to run.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,3 +29,17 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm depcruise
       - run: pnpm test:unit
+
+  blackbox:
+    # Black-box layer (§17.2): real cap processes, fake agent, isolated worlds. Linux for now; moves
+    # to macOS (or gains a macOS twin) once pty, launchd and keychain cases exist (§17.6).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:blackbox

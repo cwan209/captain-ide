@@ -1,0 +1,120 @@
+// Invariants every black-box and chaos run must end with (docs/TECH_DESIGN.md §17.5). Checked only
+// through cap and the fake agents' own logs: the test never opens the database.
+import {
+  canTransition,
+  isLive,
+  RunStateSchema,
+  type Event,
+  type Run,
+  type RunState,
+} from '@captain/protocol';
+import type { AgentLogEntry, World } from './harness.ts';
+
+export interface InvariantReport {
+  violations: string[];
+  /** Invariants that could not be checked yet, and why. Reported so nobody mistakes silence for a pass. */
+  unchecked: string[];
+}
+
+export async function checkInvariants(w: World): Promise<InvariantReport> {
+  const violations: string[] = [];
+  const unchecked: string[] = [];
+  const runs = (await w.capJson<{ items: Run[] }>`run list --limit 500`).items;
+  const events = await allEvents(w);
+  const log = w.agentLog();
+
+  // 1. Every run's state is a known state, and its recorded transitions follow the table.
+  for (const r of runs) {
+    if (!RunStateSchema.safeParse(r.state).success)
+      violations.push(`run ${r.id} has unknown state ${r.state}`);
+  }
+  for (const e of events) {
+    if (e.type !== 'run.state_changed') continue;
+    const from = e.payload['from'];
+    const to = e.payload['to'];
+    if (isState(from) && isState(to) && !canTransition(from, to)) {
+      violations.push(`run ${e.entityId}: illegal transition ${from} → ${to} (event ${e.seq})`);
+    }
+  }
+
+  // 2. No orphans: a living fake agent (or a process it detached) belongs to a live run.
+  const live = new Set(runs.filter((r) => isLive(r.state)).map((r) => r.id));
+  const runOfPid = new Map<number, string | null>();
+  for (const e of log) {
+    if (e.t === 'start') runOfPid.set(e.pid, typeof e['runId'] === 'string' ? e['runId'] : null);
+  }
+  for (const e of log) {
+    if (e.t !== 'spawned' || typeof e.pid !== 'number') continue;
+    runOfPid.set(e.pid, runOfPid.get(e.pid) ?? null);
+  }
+  for (const [pid, runId] of runOfPid) {
+    if (alive(pid) && (runId === null || !live.has(runId as Run['id']))) {
+      violations.push(`orphan process ${pid} (run ${runId ?? 'unknown'} is not live)`);
+    }
+  }
+
+  // 3. Every hook a fake agent delivered reached the event log.
+  const delivered = log.filter(
+    (e): e is AgentLogEntry & { event: string } =>
+      e.t === 'hook' &&
+      e['command'] !== null &&
+      e['exitCode'] === 0 &&
+      typeof e['event'] === 'string',
+  );
+  if (delivered.length > 0 && !events.some(isHookEvent)) {
+    unchecked.push('hooks → events: the daemon records no hook events yet (#15 defines them)');
+  } else {
+    for (const runId of new Set(delivered.map((e) => runIdOf(log, e.pid)))) {
+      if (runId === null) continue;
+      const sent = delivered.filter((e) => runIdOf(log, e.pid) === runId).length;
+      const seen = events.filter((e) => isHookEvent(e) && e.entityId === runId).length;
+      if (seen < sent)
+        violations.push(`run ${runId}: fake agent delivered ${sent} hooks, events show ${seen}`);
+    }
+  }
+
+  unchecked.push('deliveries settled: subscriptions arrive in M2');
+  unchecked.push('one lease holder per branch: leases arrive in M2');
+  unchecked.push('integrity_check and replay = tables: needs a test-only daemon method (#21)');
+  return { violations, unchecked };
+}
+
+async function allEvents(w: World): Promise<Event[]> {
+  const out: Event[] = [];
+  let since = 0;
+  for (;;) {
+    const page = await w.capJson<{
+      events: Event[];
+      nextSince: number;
+    }>`events tail --since ${since} --limit 1000`;
+    out.push(...page.events);
+    if (page.events.length === 0 || page.nextSince === since) return out;
+    since = page.nextSince;
+  }
+}
+
+// Hook events are whatever the daemon records from `run.signal`; match loosely until #15 settles the shape.
+function isHookEvent(e: Event): boolean {
+  return (
+    e.entity === 'run' &&
+    (typeof e.payload['hook'] === 'string' || typeof e.payload['signal'] === 'string')
+  );
+}
+
+function runIdOf(log: readonly AgentLogEntry[], pid: number): string | null {
+  const start = log.find((e) => e.t === 'start' && e.pid === pid);
+  return start && typeof start['runId'] === 'string' ? start['runId'] : null;
+}
+
+function isState(v: unknown): v is RunState {
+  return RunStateSchema.safeParse(v).success;
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

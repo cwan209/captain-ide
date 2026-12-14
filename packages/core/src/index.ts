@@ -1,2 +1,113 @@
-// Placeholder. See docs/TECH_DESIGN.md §4 for what lives in this package.
-export {};
+import type { Db } from './db/types.ts';
+import * as askCmd from './domains/asks/commands.ts';
+import * as askQuery from './domains/asks/queries.ts';
+import * as metaCmd from './domains/meta/commands.ts';
+import * as runCmd from './domains/runs/commands.ts';
+import * as runQuery from './domains/runs/queries.ts';
+import * as taskCmd from './domains/tasks/commands.ts';
+import * as taskQuery from './domains/tasks/queries.ts';
+import { readEvents, lastSeq, tail } from './events/read.ts';
+import { defaultEnv, type Command, type CommandOutput, type CoreEnv, type Ctx } from './tx.ts';
+
+export { openDb, type Db } from './db/open.ts';
+export { migrate, schemaVersion } from './db/migrate.ts';
+export { MIGRATIONS, type Migration } from './db/migrations/index.ts';
+export { replay } from './events/replay.ts';
+export {
+  deriveNodes,
+  displayStateOf,
+  type DeriveInput,
+  type RunBrief,
+} from './domains/tasks/derive.ts';
+export type { RunRecord } from './domains/runs/rows.ts';
+export type {
+  CreateRunParams,
+  StartedParams,
+  TransitionParams,
+  UsageParams,
+  UpdateRunParams,
+  TouchParams,
+} from './domains/runs/commands.ts';
+export type { CreateAskParams } from './domains/asks/commands.ts';
+export type { Command, CommandOutput, CoreEnv, Ctx, EventInput, NewId } from './tx.ts';
+export { command, stableStringify } from './tx.ts';
+
+type Bound<C> =
+  C extends Command<infer P, infer R> ? (ctx: Ctx, params: P) => CommandOutput<R> : never;
+type BindAll<T> = { [K in keyof T]: Bound<T[K]> };
+
+function bindAll<T extends Record<string, Command<never, unknown>>>(
+  env: CoreEnv,
+  cmds: T,
+): BindAll<T> {
+  const out: Record<string, unknown> = {};
+  for (const [name, cmd] of Object.entries(cmds)) {
+    out[name] = (ctx: Ctx, params: never) => cmd(env, ctx, params);
+  }
+  return out as BindAll<T>;
+}
+
+/**
+ * The only door into core (§4.3): `cmd.*` are the write path, `query.*` read. Every command takes the
+ * caller's Ctx (actor, clock, dryRun, idempotencyKey) and returns its result plus the events it
+ * wrote, which the daemon publishes on its bus after the call returns.
+ */
+export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
+  const e: CoreEnv = { ...defaultEnv(db), ...env };
+  return {
+    db,
+    cmd: {
+      tasks: bindAll(e, {
+        create: taskCmd.create,
+        update: taskCmd.update,
+        move: taskCmd.move,
+        addDep: taskCmd.addDep,
+        removeDep: taskCmd.removeDep,
+        log: taskCmd.log,
+        archive: taskCmd.archive,
+        unarchive: taskCmd.unarchive,
+      }),
+      runs: bindAll(e, {
+        create: runCmd.create,
+        started: runCmd.started,
+        transition: runCmd.transition,
+        usage: runCmd.usage,
+        update: runCmd.update,
+        touch: runCmd.touch,
+      }),
+      asks: bindAll(e, { create: askCmd.create, answer: askCmd.answer, dismiss: askCmd.dismiss }),
+      meta: bindAll(e, {
+        startDaemon: metaCmd.startDaemon,
+        pruneIdempotency: metaCmd.pruneIdempotency,
+      }),
+    },
+    query: {
+      tasks: {
+        get: bind(db, taskQuery.get),
+        tree: bind(db, taskQuery.tree),
+        history: bind(db, taskQuery.history),
+        nodes: () => taskQuery.nodes(db),
+      },
+      runs: {
+        get: bind(db, runQuery.get),
+        list: bind(db, runQuery.list),
+        active: () => runQuery.active(db),
+        byToken: bind(db, runQuery.byToken),
+        record: bind(db, runQuery.record),
+      },
+      asks: { get: bind(db, askQuery.get), list: bind(db, askQuery.list) },
+      events: {
+        tail: bind(db, tail),
+        read: bind(db, readEvents),
+        lastSeq: () => lastSeq(db),
+      },
+    },
+  };
+}
+
+export type Core = ReturnType<typeof createCore>;
+
+const bind =
+  <P, R>(db: Db, fn: (db: Db, p: P) => R) =>
+  (p: P): R =>
+    fn(db, p);
