@@ -94,7 +94,10 @@ export const taskMethods = defineMethods('task', {
     result: z.object({ task: TaskSchema }),
     mutates: true,
     perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
-    cli: { positional: ['id', 'newParentId'], examples: ['cap task move t_9c1d t_7f3a'] },
+    cli: {
+      positional: ['id', 'newParentId'],
+      examples: ['cap task move t_9c1d t_7f3a --expect-version 3'],
+    },
   }),
 
   addDep: method({
