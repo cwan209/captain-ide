@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { PageParamsSchema } from '../common.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
-import { SizeSchema } from '../enums.ts';
+import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
 import { IdRefSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
@@ -19,6 +19,11 @@ export const taskMethods = defineMethods('task', {
       model: z.string().optional(),
       effort: z.string().optional(),
       size: SizeSchema.optional(),
+      /**
+       * Default: the parent's phase; top-level tasks start approved (a card you can run). Planning
+       * creates draft nodes that plan approval materializes (§5.2).
+       */
+      phase: TaskPhaseSchema.optional(),
       /** Insert before this sibling; default is last. */
       before: IdRefSchema.optional(),
     }),

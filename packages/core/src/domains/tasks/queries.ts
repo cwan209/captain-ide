@@ -1,0 +1,157 @@
+import {
+  CaptainError,
+  RunSchema,
+  TaskSchema,
+  type Event,
+  type ParsedParamsOf,
+  type ResultOf,
+  type TaskDep,
+  type TaskId,
+  type TaskNode,
+} from '@captain/protocol';
+import type { Db } from '../../db/types.ts';
+import { readEvents } from '../../events/read.ts';
+import { asRecord, resolveId } from '../../sql.ts';
+import { deriveNodes, type DeriveInput, type RunBrief } from './derive.ts';
+import { allDeps, allTasks } from './rows.ts';
+
+export function deriveInput(db: Db): DeriveInput {
+  const currentRun = new Map<TaskId, RunBrief>();
+  const runRows = db
+    .prepare(
+      `SELECT r.task_id, r.id, r.state FROM runs r
+       WHERE r.task_id IS NOT NULL AND r.role <> 'verifier'
+         AND r.id = (SELECT max(id) FROM runs x WHERE x.task_id = r.task_id AND x.role <> 'verifier')`,
+    )
+    .all();
+  for (const raw of runRows) {
+    const r = asRecord(raw);
+    currentRun.set(TaskSchema.shape.id.parse(r['task_id']), {
+      id: RunSchema.shape.id.parse(r['id']),
+      state: RunSchema.shape.state.parse(r['state']),
+    });
+  }
+  const userAsks = new Map<TaskId, number>();
+  const askRows = db
+    .prepare(
+      `SELECT task_id, count(*) AS n FROM asks
+       WHERE state = 'open' AND route_to = 'user' AND task_id IS NOT NULL GROUP BY task_id`,
+    )
+    .all();
+  for (const raw of askRows) {
+    const r = asRecord(raw);
+    if (typeof r['n'] === 'number') userAsks.set(TaskSchema.shape.id.parse(r['task_id']), r['n']);
+  }
+  return { tasks: allTasks(db), deps: allDeps(db), currentRun, userAsks };
+}
+
+/** Personal scale (hundreds of tasks): derive the whole forest per read; cache when a profile says so. */
+export function nodes(db: Db): Map<TaskId, TaskNode> {
+  return deriveNodes(deriveInput(db));
+}
+
+export function get(db: Db, p: ParsedParamsOf<'task.get'>): ResultOf<'task.get'> {
+  const id = resolveId(db, 'task', p.id);
+  const all = nodes(db);
+  const task = all.get(TaskSchema.shape.id.parse(id));
+  if (task === undefined) throw new CaptainError('not_found', `no task ${id}`);
+  const deps = allDeps(db);
+  return {
+    task,
+    blockers: deps.filter((d) => d.blockedId === task.id).map((d) => d.blockerId),
+    blocks: deps.filter((d) => d.blockerId === task.id).map((d) => d.blockedId),
+  };
+}
+
+/**
+ * Without rootId: the home page, top-level tasks only (depth 0) unless depth says otherwise.
+ * With rootId: that task and its descendants (all of them unless depth limits it).
+ * Pre-order by sibling order, so a client can indent without sorting. Deps are those among the nodes.
+ */
+export function tree(db: Db, p: ParsedParamsOf<'task.tree'>): ResultOf<'task.tree'> {
+  const all = nodes(db);
+  const includeArchived = p.includeArchived === true;
+  const kids = new Map<TaskId | null, TaskNode[]>();
+  for (const n of all.values()) {
+    const list = kids.get(n.parentId);
+    if (list === undefined) kids.set(n.parentId, [n]);
+    else list.push(n);
+  }
+  for (const list of kids.values()) list.sort((a, b) => a.ord - b.ord || cmp(a.id, b.id));
+
+  const out: TaskNode[] = [];
+  const walk = (n: TaskNode, depth: number, maxDepth: number) => {
+    if (!includeArchived && n.archivedAt !== null) return;
+    out.push(n);
+    if (depth >= maxDepth) return;
+    for (const c of kids.get(n.id) ?? []) walk(c, depth + 1, maxDepth);
+  };
+  if (p.rootId === undefined) {
+    for (const top of kids.get(null) ?? []) walk(top, 0, p.depth ?? 0);
+  } else {
+    const root = all.get(TaskSchema.shape.id.parse(resolveId(db, 'task', p.rootId)));
+    if (root === undefined) throw new CaptainError('not_found', `no task ${p.rootId}`);
+    // Asking for an archived root by id is an explicit request to see it.
+    out.push(root);
+    if ((p.depth ?? Infinity) > 0) {
+      for (const c of kids.get(root.id) ?? []) walk(c, 1, p.depth ?? Infinity);
+    }
+  }
+  const ids = new Set(out.map((n) => n.id));
+  const deps: TaskDep[] = allDeps(db).filter((d) => ids.has(d.blockerId) && ids.has(d.blockedId));
+  return { nodes: out, deps };
+}
+
+export function history(db: Db, p: ParsedParamsOf<'task.history'>): ResultOf<'task.history'> {
+  const id = resolveId(db, 'task', p.id);
+  const limit = p.limit ?? 100;
+  const since = p.cursor === undefined ? 0 : parseCursor(p.cursor);
+  const events = readEvents(db, { since, limit: limit + 1, entity: 'task', entityId: id });
+  const page = events.slice(0, limit);
+  return {
+    items: page.map((e) => ({
+      seq: e.seq,
+      ts: e.ts,
+      actor: e.actor,
+      type: e.type,
+      text: describe(e),
+    })),
+    nextCursor: events.length > limit ? String(page.at(-1)?.seq ?? since) : null,
+  };
+}
+
+function parseCursor(cursor: string): number {
+  const n = Number(cursor);
+  if (!Number.isInteger(n) || n < 0) throw new CaptainError('validation', 'bad cursor');
+  return n;
+}
+
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** One line per event for humans and agents; the full payload is in `cap events tail`. */
+function describe(e: Event): string {
+  const p = e.payload;
+  if (e.type === 'task.created') return `created "${String(asRecord(p['task'])['title'])}"`;
+  if (e.type === 'task.logged') return `${String(p['kind'])}: ${String(p['text'])}`;
+  if (e.type === 'task.updated' || e.type === 'task.moved') {
+    const before = asRecord(p['before']);
+    const after = asRecord(p['after']);
+    return Object.keys(after)
+      .filter((k) => k !== 'version' && k !== 'updatedAt')
+      .map((k) => `${k}: ${short(before[k])} → ${short(after[k])}`)
+      .join('; ');
+  }
+  if (e.type === 'task.deps_changed') {
+    const added = p['added'];
+    const dep = asRecord(added ?? p['removed']);
+    return `${added === undefined ? 'unblocked by' : 'blocked by'} ${String(dep['blockerId'])}`;
+  }
+  if (e.type === 'task.archived') return 'archived';
+  if (e.type === 'task.unarchived') return 'unarchived';
+  return e.type;
+}
+
+function short(v: unknown): string {
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  return s.length > 60 ? `${s.slice(0, 57)}…` : s;
+}
