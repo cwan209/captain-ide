@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captain · Task tree</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E1014}
+a{color:#8FB8F2;text-decoration:none}a:hover{color:#B9D3F7}
+.row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;flex:1;min-width:0;padding:8px 16px 8px 6px;cursor:pointer}
+.row:hover{background:#151922}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:11px;padding:1px 5px;border:1px solid #2E333D;border-radius:4px;color:#B4BAC4}
+textarea:focus,button:focus-visible,a:focus-visible{outline:2px solid #6CA6F0;outline-offset:1px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E1014; color: #E4E7EB; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding: 10px 16px; border-bottom: 1px solid #232731; background: #12151B">
+  <div class="mono" style="font-weight: 500; font-size: 14px; letter-spacing: 0.02em">captain</div>
+  <nav style="display: flex; gap: 4px">
+    <a href="Main.dc.html" style="padding: 4px 10px; border-radius: 6px; background: #1E232D; color: #E4E7EB">Tasks</a>
+    <a href="PlanReview.dc.html" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Plans <span style="color: #E8A33D">1</span></a>
+    <a href="Wiki.dc.html" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Wiki</a>
+    <a href="#" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Agents</a>
+  </nav>
+  <button style="all: unset; cursor: text; flex: 1 1 240px; max-width: 420px; box-sizing: border-box; padding: 5px 10px; border: 1px solid #2A2F39; border-radius: 6px; color: #8A919C; display: flex; justify-content: space-between">Search tasks, wiki, runs, logs<span class="kbd">/</span></button>
+  <div style="margin-left: auto; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+    <div style="color: #9AA1AC">Today <span class="mono" style="color: #E4E7EB">$23.40</span></div>
+  </div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; min-height: 0">
+
+  <aside aria-label="Captain" style="flex: 1 1 260px; max-width: 300px; border-right: 1px solid #232731; display: flex; flex-direction: column; box-sizing: border-box; background: #11141A">
+    <div style="padding: 12px 16px; border-bottom: 1px solid #232731; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: #5FBF8A; box-shadow: 0 0 0 3px #1B2E24"></span>
+        <h2 style="margin: 0; font-size: 14px; font-weight: 600">Captain</h2>
+        <span style="font-size: 12px; color: #8A919C">running · opus · coordinates, never implements</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9AA1AC">
+        <span>ctx</span>
+        <div style="flex: 1; height: 6px; background: #232731; border-radius: 3px; overflow: hidden"><div style="width: 62%; height: 6px; background: #C9CFD8"></div></div>
+        <span class="mono" style="color: #E4E7EB">124k/200k</span>
+        <span>· checkpoint <span class="mono" style="color: #E4E7EB">38m</span></span>
+      </div>
+    </div>
+    <div style="padding: 12px 16px; border-bottom: 1px solid #232731; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; justify-content: space-between; align-items: baseline">
+        <h3 style="margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #E8A33D">Needs you · {{needCount}} in {{needTrees}} trees</h3>
+        <button onClick="{{startReview}}" style="all: unset; cursor: pointer; font-size: 12px; color: #E8A33D">Review tree by tree → <span class="kbd">n</span></button>
+      </div>
+      <sc-for list="{{inbox}}" as="it" hint-placeholder-count="3">
+        <button onClick="{{it.pick}}" style="all: unset; cursor: pointer; box-sizing: border-box; padding: 7px 10px; border: 1px solid {{it.border}}; border-radius: 6px; background: #141821; display: flex; flex-direction: column; gap: 2px">
+          <span style="display: flex; gap: 8px; font-size: 11px; color: #9AA1AC"><span style="color: {{it.color}}; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em">{{it.kind}}</span><span class="mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.slug}}</span><span class="mono" style="margin-left: auto">{{it.age}}</span></span>
+          <span style="color: #E4E7EB; font-size: 12px">{{it.text}}</span>
+        </button>
+      </sc-for>
+    </div>
+  </aside>
+
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <sc-if value="{{isList}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid #232731">
+        <sc-for list="{{filters}}" as="f" hint-placeholder-count="5">
+          <button onClick="{{f.pick}}" style="all: unset; cursor: pointer; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: {{f.bg}}; color: {{f.fg}}">{{f.label}} <span class="mono" style="opacity: 0.7">{{f.n}}</span></button>
+        </sc-for>
+        <span style="margin-left: auto; color: #8A919C; font-size: 12px">Double-click a task, or <span class="kbd">↵</span>, to open its tree</span>
+      </div>
+      <div style="display: flex; gap: 12px; padding: 6px 16px; border-bottom: 1px solid #232731; color: #8A919C; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em">
+        <span style="flex: 1 1 auto">Task</span><span style="width: 84px">Prereqs</span><span style="width: 112px">Status</span><span style="width: 220px">Where it is / next</span><span style="width: 56px; text-align: right">Cost</span><span style="width: 28px"></span>
+      </div>
+      <div style="overflow: auto">
+        <sc-for list="{{rows}}" as="t" hint-placeholder-count="5">
+          <div style="display: flex; align-items: stretch; border-bottom: 1px solid #1B1E25; background: {{t.bg}}; box-shadow: inset 2px 0 0 {{t.bar}}">
+            <button class="row" onClick="{{t.pick}}" onDoubleClick="{{t.openTree}}" style="padding-left: 16px">
+              <span style="flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px">
+                <span style="width: 8px; height: 8px; border-radius: 50%; flex: none; background: {{t.dot}}"></span>
+                <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: {{t.titleColor}}; font-weight: 500">{{t.title}}</span>
+                <sc-if value="{{t.hasBadge}}" hint-placeholder-val="{{ false }}"><span style="flex: none; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 4px; border: 1px solid {{t.badgeC}}; color: {{t.badgeC}}; white-space: nowrap">{{t.badge}}</span></sc-if>
+              </span>
+              <span style="width: 84px; flex: none; display: flex; align-items: center; gap: 6px">
+                <sc-if value="{{t.showProg}}" hint-placeholder-val="{{ true }}"><span class="mono" style="font-size: 12px; color: #B4BAC4">{{t.prog}}</span><span style="width: 28px; height: 4px; border-radius: 2px; background: #232731; overflow: hidden"><span style="display: block; height: 4px; width: {{t.pct}}; background: #5FBF8A"></span></span></sc-if>
+              </span>
+              <span style="width: 112px; flex: none; font-size: 12px; color: {{t.dot}}">{{t.status}}</span>
+              <span style="width: 220px; flex: none; font-size: 12px; color: #9AA1AC; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.where}}</span>
+              <span class="mono" style="width: 56px; flex: none; text-align: right; font-size: 12px; color: #B4BAC4">{{t.cost}}</span>
+            </button>
+            <button onClick="{{t.openTree}}" aria-label="Open tree of {{t.title}}" title="Open tree" style="all: unset; cursor: pointer; width: 36px; flex: none; text-align: center; color: #8A919C">⤢</button>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isTree}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #232731">
+        <button onClick="{{backToList}}" style="all: unset; cursor: pointer; color: #8FB8F2">← All tasks</button>
+        <span style="color: #555C67">/</span>
+        <span style="font-weight: 600">{{treeTitle}}</span>
+        <sc-if value="{{isReview}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2A2010; color: #E8A33D">Needs you review · tree {{ri}} of {{rn}} · {{litLeft}} open here</span></sc-if>
+        <span style="font-size: 12px; color: #8A919C">{{treeSummary}}</span> <a href="ParentTree.dc.html" style="font-size: 12px">Full page (example) ↗</a>
+        <sc-if value="{{isReview}}" hint-placeholder-val="{{ false }}"><span style="margin-left: auto; display: flex; gap: 6px"><button onClick="{{prevTree}}" style="all: unset; cursor: pointer; padding: 3px 10px; border: 1px solid #2A2F39; border-radius: 6px; font-size: 12px; color: #B4BAC4">← Prev tree <span class="kbd">[</span></button><button onClick="{{nextTree}}" style="all: unset; cursor: pointer; padding: 3px 10px; border-radius: 6px; font-size: 12px; background: #E8A33D; color: #1A1408; font-weight: 600">Next tree → <span class="kbd" style="color: #1A1408; border-color: #8C6A2E">]</span></button></span></sc-if>
+        <sc-if value="{{notReview}}" hint-placeholder-val="{{ true }}"><span style="margin-left: auto; font-size: 12px; color: #8A919C"><span class="kbd">esc</span> back · click a box for details · <span class="kbd">↵</span> open task</span></sc-if>
+      </div>
+      <div style="flex: 1; overflow: auto; padding: 16px; background: #0C0E12">
+        <div style="position: relative; width: {{hostW}}; height: {{hostH}}">
+          <sc-for list="{{glines}}" as="ln" hint-placeholder-count="10">
+            <div aria-hidden="true" style="position: absolute; left: {{ln.l}}; top: {{ln.t}}; width: {{ln.w}}; height: {{ln.h}}; background: #3E4553"></div>
+          </sc-for>
+          <sc-for list="{{gedges}}" as="e" hint-placeholder-count="1">
+            <div role="img" aria-label="{{e.label}}" style="position: absolute; left: {{e.l}}; top: {{e.t}}; width: {{e.w}}; height: 0; border-top: 2px dashed #B48CE0"><span aria-hidden="true" style="position: absolute; right: -6px; top: -9px; color: #B48CE0; font-size: 12px">▸</span></div>
+          </sc-for>
+          <sc-for list="{{gcards}}" as="n" hint-placeholder-count="10">
+            <button onClick="{{n.pick}}" style="all: unset; cursor: pointer; position: absolute; left: {{n.l}}; top: {{n.t}}; width: 132px; height: 72px; box-sizing: border-box; padding: 6px 8px; border: {{n.border}}; background: {{n.bg}}; opacity: {{n.op}}; box-shadow: {{n.glow}}; border-radius: 8px; display: flex; flex-direction: column; gap: 1px; font-size: 11.5px; line-height: 15px">
+              <span class="mono" style="color: #E4E7EB; font-weight: {{n.fw}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.id}}</span>
+              <span style="color: {{n.dot}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">● {{n.status}}</span>
+              <span style="color: #8A919C; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.meta}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 8px 16px; border-top: 1px solid #232731; font-size: 12px; color: #9AA1AC">
+        <span>Lines: child is a prerequisite of its parent</span><span><span style="color: #B48CE0">- - ▸</span> blocks</span><span>Same graph as plan review, now with live status</span>
+      </div>
+    </sc-if>
+    <section aria-label="Captain chat" style="margin-top: auto; border-top: 1px solid #232731; background: #11141A; display: flex; flex-direction: column">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 8px 16px 0; font-size: 12px; color: #8A919C"><span style="width: 7px; height: 7px; border-radius: 50%; background: #5FBF8A"></span><span style="color: #E4E7EB; font-weight: 600">Captain</span><span>chat · same session as the status on the left</span></div>
+    <div style="height: 200px; overflow: auto; padding: 10px 16px; display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{chat}}" as="m" hint-placeholder-count="4">
+          <div style="display: flex; flex-direction: column; gap: 4px; align-items: {{m.align}}">
+            <span style="font-size: 11px; color: #6F7783">{{m.who}} · {{m.t}}</span>
+            <span style="max-width: 92%; padding: 7px 10px; border-radius: 8px; background: {{m.bg}}; color: #D7DBE1; font-size: 12.5px; line-height: 18px">{{m.m}}</span>
+            <span style="display: flex; gap: 4px; flex-wrap: wrap">
+              <sc-for list="{{m.refs}}" as="r" hint-placeholder-count="0"><button onClick="{{r.pick}}" class="mono" style="all: unset; cursor: pointer; font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #1B2231; color: #8FB8F2">#{{r.slug}}</button></sc-for>
+            </span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="padding: 8px 16px 12px; border-top: 1px solid #1B1E25; display: flex; flex-direction: column; gap: 6px">
+        <label for="cap" style="font-size: 12px; color: #9AA1AC">Message Captain <span style="color: #6F7783">· # to reference a task</span></label>
+        <textarea id="cap" rows="2" value="{{draft}}" onChange="{{onDraft}}" placeholder="e.g. pause #side-panel, start #rerun-compare after codex lands" style="background: #0E1014; color: #E4E7EB; border: 1px solid #2A2F39; border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 12.5px; resize: vertical"></textarea>
+        <div style="display: flex; align-items: center; gap: 8px"><button onClick="{{send}}" style="all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; background: #1E232D">Send</button><span style="font-size: 12px; color: #8A919C"><span class="kbd">⌘↵</span> send · <span class="kbd">g c</span> focus Captain</span></div>
+      </div>
+    </section>
+  </main>
+
+  <sc-if value="{{isList}}" hint-placeholder-val="{{ true }}">
+  <section aria-label="Artifacts" style="flex: 1 1 320px; max-width: 380px; border-left: 1px solid #232731; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; background: #11141A">
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h2 style="margin: 0; font-size: 14px; font-weight: 600">Artifacts</h2>
+      <span style="margin-left: auto; display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: #1B1F27; font-size: 12px">
+        <button onClick="{{scopeTask}}" style="all: unset; cursor: pointer; padding: 2px 8px; border-radius: 4px; background: {{stBg}}; color: {{stFg}}">{{scopeName}}</button>
+        <button onClick="{{scopeAll}}" style="all: unset; cursor: pointer; padding: 2px 8px; border-radius: 4px; background: {{saBg}}; color: {{saFg}}">All</button>
+      </span>
+    </div>
+    <label for="af" style="position: absolute; left: -9999px">Filter artifacts</label>
+    <input id="af" placeholder="Filter by keyword, label, date…" style="background: #0E1014; color: #E4E7EB; border: 1px solid #2A2F39; border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 12px">
+    <sc-for list="{{artGroups}}" as="gr" hint-placeholder-count="4">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <h3 style="margin: 0; display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #8A919C"><span>{{gr.label}}</span><span class="mono">{{gr.n}}</span></h3>
+        <sc-for list="{{gr.items}}" as="a" hint-placeholder-count="3">
+          <div style="display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1B1E25; opacity: {{a.op}}">
+            <a href="#" style="flex: 1; min-width: 0; color: #D7DBE1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: {{a.strike}}">{{a.title}}</a>
+            <span style="flex: none; font-size: 11px; padding: 0 6px; border-radius: 4px; color: {{a.sc}}; border: 1px solid {{a.sb}}">{{a.state}}</span>
+            <button onClick="{{a.goTask}}" class="mono" style="all: unset; cursor: pointer; flex: none; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8FB8F2" title="Open its task in the tree">#{{a.task}}</button>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+    <span style="margin-top: auto; font-size: 12px; color: #6F7783">Every artifact links to its task and back. Superseded ones stay searchable.</span>
+  </section>
+  </sc-if>
+  <sc-if value="{{isTree}}" hint-placeholder-val="{{ false }}">
+  <section style="flex: 1 1 320px; max-width: 380px; border-left: 1px solid #232731; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; background: #11141A">
+    <div style="display: flex; flex-direction: column; gap: 4px">
+      <span class="mono" style="font-size: 12px; color: #8A919C">{{cur.slug}} · prereq of {{cur.parent}}</span>
+      <h1 style="margin: 0; font-size: 17px; line-height: 24px; font-weight: 600">{{cur.title}}</h1>
+      <span style="font-size: 12px; color: {{cur.dot}}">● {{cur.status}} <span style="color: #8A919C">· {{cur.workers}}</span></span>
+    </div>
+    <p style="margin: 0; color: #C9CFD8">{{cur.summary}}</p>
+    <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #8A919C; text-transform: uppercase; letter-spacing: 0.05em">Next action</span><span>{{cur.next}}</span></div>
+    <sc-if value="{{cur.hasQ}}" hint-placeholder-val="{{ true }}">
+      <div style="border: 1px solid #5A4520; background: #1C1810; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 11px; color: #E8A33D; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em">{{cur.kindLabel}}</span>
+        <span style="color: #F1E6D2">{{cur.q}}</span>
+        <sc-if value="{{cur.isReviewKind}}" hint-placeholder-val="{{ false }}"><a href="PlanReview.dc.html" style="align-self: flex-start; padding: 5px 12px; border-radius: 6px; background: #E8A33D; color: #1A1408; font-weight: 600">Open plan review</a></sc-if>
+        <sc-if value="{{cur.answerable}}" hint-placeholder-val="{{ true }}">
+          <label for="ans" style="font-size: 12px; color: #9AA1AC">Answer (goes to the task's leader, logged on the task)</label>
+          <textarea id="ans" rows="2" value="{{ansDraft}}" onChange="{{onAns}}" placeholder="{{cur.ph}}" style="background: #0E1014; color: #E4E7EB; border: 1px solid #3A3222; border-radius: 6px; padding: 6px 8px; font: inherit; resize: vertical"></textarea>
+          <div style="display: flex; gap: 8px; align-items: center"><button onClick="{{answer}}" style="all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; background: #E8A33D; color: #1A1408; font-weight: 600">Answer</button><span style="font-size: 12px; color: #8A919C"><span class="kbd">⌘↵</span> send, jumps to the next lit task</span></div>
+        </sc-if>
+      </div>
+    </sc-if>
+    <sc-if value="{{cur.wasAnswered}}" hint-placeholder-val="{{ false }}">
+      <div style="border: 1px solid #2E4A3A; background: #121C17; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #BFE3CD">Answered: {{cur.answerText}}</div>
+    </sc-if>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <span style="font-size: 11px; color: #8A919C; text-transform: uppercase; letter-spacing: 0.05em">Evidence</span>
+      <span style="color: {{cur.evColor}}">{{cur.ev}}</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 4px; font-size: 12px">
+      <span style="font-size: 11px; color: #8A919C; text-transform: uppercase; letter-spacing: 0.05em">Recent</span>
+      <sc-for list="{{cur.log}}" as="l" hint-placeholder-count="3"><span style="color: #9AA1AC"><span class="mono" style="color: #6F7783">{{l.t}}</span>  {{l.m}}</span></sc-for>
+    </div>
+    <div style="margin-top: auto; display: flex; gap: 8px; flex-wrap: wrap">
+      <a href="TaskDetail.dc.html" style="padding: 6px 12px; border-radius: 6px; background: #1E232D; color: #E4E7EB">Open task <span class="kbd">↵</span></a>
+      <a href="TaskDetail.dc.html" style="padding: 6px 12px; border-radius: 6px; border: 1px solid #2A2F39; color: #B4BAC4">Terminal <span class="kbd">t</span></a>
+    </div>
+  </section>
+  </sc-if>
+</div>
+
+<footer style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 7px 16px; border-top: 1px solid #232731; background: #12151B; font-size: 12px; color: #8A919C">
+  <span style="margin-left: auto"><span class="kbd">j</span><span class="kbd">k</span> move · <span class="kbd">↵</span> open tree · <span class="kbd">n</span> next needing you · <span class="kbd">p</span> plans</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'adapters', filter: 'all', view: 'list', root: null, review: false, answered: {}, ansDraft: '', draft: '', sent: [], artAll: false }; }
+  renderVals() {
+    const st = this.state;
+    const C = { in_progress: '#6CA6F0', waiting_user: '#E8A33D', blocked: '#E5736A', done: '#5FBF8A', todo: '#9AA1AC', standby: '#7C8490' };
+    const L = { in_progress: 'in progress', waiting_user: 'waiting on you', blocked: 'blocked', done: 'done', todo: 'todo', standby: 'standby' };
+    const T = [
+      { slug: 'adapters', title: 'Model-agnostic agent adapters', s: 'in_progress', where: '2 of 4 prereqs done', cost: '$7.30', model: 'opus', workers: 'leader opus', summary: 'One contract (spawn/send/status/kill/cost), one adapter per CLI.', next: 'Unblock codex-cost and gemini-auth (both need you).', ev: '2 of 4 prerequisites PASS.', log: [{ t: '10:58', m: 'gemini-auth asked you a question' }, { t: '10:52', m: 'codex-cost asked you a question' }] },
+      { slug: 'adapter-contract', p: 'adapters', title: 'Adapter contract', s: 'done', model: 'opus', cost: '$0.90', workers: 'closed', summary: 'Contract doc + 12 conformance tests.', next: '—', ev: 'PASS · 12 conformance tests', log: [] },
+      { slug: 'adapter-claude', p: 'adapters', title: 'Claude Code adapter', s: 'done', model: 'sonnet', cost: '$1.80', workers: 'closed', summary: 'Wraps claude CLI; cost from session usage.', next: '—', ev: 'PASS · 12/12', log: [] },
+      { slug: 'adapter-codex', p: 'adapters', title: 'Codex adapter', s: 'in_progress', model: 'opus', cost: '$2.40', workers: 'leader opus', summary: 'Spawn/send/status/kill done. Cost has no source in the Codex CLI.', next: 'Waiting on codex-cost.', ev: 'PARTIAL · 10/12', log: [] },
+      { slug: 'codex-spawn', p: 'adapter-codex', title: 'Codex spawn/send/kill', s: 'done', model: 'opus', cost: '$1.10', workers: 'closed', summary: 'Process control for codex exec.', next: '—', ev: 'PASS', log: [] },
+      { slug: 'codex-cost', p: 'adapter-codex', title: 'Codex cost()', s: 'waiting_user', model: 'opus', cost: '$0.40', workers: 'impl opus · 41% ctx', summary: 'Codex CLI reports tokens, not price.', next: 'Your answer, then implement.', need: 'q', q: 'Codex CLI exposes no cost. Estimate from token counts and mark it as an estimate, or leave cost empty for Codex runs?', ph: 'e.g. estimate from tokens × list price, show ~', ev: 'Not verified yet.', log: [{ t: '10:52', m: 'asked you a question' }] },
+      { slug: 'codex-conformance', p: 'adapter-codex', title: 'Codex conformance run', s: 'blocked', model: 'sonnet', cost: '—', workers: 'none', summary: 'Run all 12 contract tests against codex.', next: 'Waits for codex-cost.', ev: '—', log: [] },
+      { slug: 'adapter-gemini', p: 'adapters', title: 'Gemini adapter', s: 'in_progress', model: 'sonnet', cost: '$0.60', workers: 'leader sonnet', summary: 'Second non-Claude adapter, proves the contract is general.', next: 'Waiting on gemini-auth.', ev: '—', log: [] },
+      { slug: 'gemini-auth', p: 'adapter-gemini', title: 'Gemini auth setup', s: 'waiting_user', model: 'sonnet', cost: '$0.10', workers: 'impl sonnet · 9% ctx', summary: 'Gemini CLI needs an API key in env.', next: 'Your answer.', need: 'q', q: 'Gemini CLI needs GEMINI_API_KEY. Use your personal key from the keychain, or create a separate project key with a spend cap?', ph: 'e.g. separate key, cap $20/day', ev: '—', log: [{ t: '10:58', m: 'asked you a question' }] },
+      { slug: 'gemini-spawn', p: 'adapter-gemini', title: 'Gemini spawn/send/kill', s: 'blocked', model: 'sonnet', cost: '—', workers: 'none', summary: 'Process control for gemini CLI.', next: 'Waits for gemini-auth.', ev: '—', log: [] },
+      { slug: 'task-def-split', title: 'Split task definition from runs', s: 'waiting_user', where: 'PLAN.md v2 waiting for your review', cost: '$3.30', model: 'opus', workers: 'leader opus', summary: 'Task = spec. Run = one attempt by one model/effort.', next: 'You: review the plan tree.', need: 'review', q: 'PLAN.md v2 is ready: 12 tasks in 5 waves. 3 comment threads still open.', ev: 'Not started.', log: [{ t: '10:20', m: 'PLAN.md v2 ready for review' }] },
+      { slug: 'schema-v3', p: 'task-def-split', title: 'Migrate tasks.json to v3', s: 'todo', model: 'sonnet', cost: '—', workers: 'none', summary: 'Draft, from the plan.', next: 'After approval.', ev: '—', log: [] },
+      { slug: 'rerun-compare', p: 'task-def-split', title: 'Rerun across models', s: 'todo', model: 'opus', cost: '—', workers: 'none', summary: 'Draft, from the plan.', next: 'After approval.', ev: '—', log: [] },
+      { slug: 'wiki-backlinks', title: 'Wiki ↔ task backlinks + superseded', s: 'in_progress', where: 'prereq rename-keeps-links failed verify', cost: '$2.10', model: 'sonnet', workers: 'leader sonnet', summary: 'Every artifact links its tasks and back. Superseded docs stay searchable.', next: 'Your call on rename-keeps-links.', ev: '1 of 3 prerequisites PASS.', log: [{ t: '10:47', m: 'prereq FAIL' }] },
+      { slug: 'wiki-index', p: 'wiki-backlinks', title: 'Index artifacts', s: 'done', model: 'haiku', cost: '$0.70', workers: 'closed', summary: 'grep-able index, rebuilt on write.', next: '—', ev: 'PASS', log: [] },
+      { slug: 'rename-keeps-links', p: 'wiki-backlinks', title: 'Renames keep backlinks', s: 'in_progress', model: 'sonnet', cost: '$1.40', workers: 'impl sonnet · 18% ctx', summary: 'Renaming an artifact must rewrite links on both sides.', next: 'Your call.', need: 'fail', q: 'Verifier FAIL: rename drops 3 of 5 backlinks. Retry once more as is, or widen scope to store links by id instead of path?', ph: 'e.g. widen scope, links by id', ev: 'FAIL · 3 of 5 backlinks lost', evC: '#E5736A', log: [{ t: '10:47', m: 'verifier FAIL' }] },
+      { slug: 'superseded-state', p: 'wiki-backlinks', title: 'Superseded state', s: 'todo', model: 'haiku', cost: '—', workers: 'none', summary: 'Grey out, keep searchable.', next: '—', ev: '—', log: [] },
+      { slug: 'checkpoint-digest', title: 'Digest + checkpoint every 2h', s: 'done', where: 'running since 12/10', cost: '$1.10', model: 'opus', workers: 'closed', summary: 'Captain digests and checkpoints its own context.', next: '—', ev: 'PASS', log: [] },
+      { slug: 'side-panel', title: 'Herdr side panel UI', s: 'standby', where: 'parked until adapters land', cost: '$0.40', model: 'sonnet', workers: 'none', summary: 'May be superseded by this IDE.', next: '—', ev: '—', log: [] }
+    ];
+    const BL = [['codex-cost', 'codex-conformance'], ['gemini-auth', 'gemini-spawn']];
+    const get = (id) => T.find((t) => t.slug === id);
+    const kids = (id) => T.filter((t) => t.p === id);
+    const desc = (id) => { const out = []; kids(id).forEach((k) => { out.push(k); desc(k.slug).forEach((x) => out.push(x)); }); return out; };
+    const rootOf = (id) => { let n = get(id); while (n && n.p) n = get(n.p); return n ? n.slug : id; };
+    const open = (t) => !!t.need && !st.answered[t.slug];
+    const roots = T.filter((t) => !t.p);
+    const needs = T.filter(open);
+    const needRoots = roots.filter((r) => [r, ...desc(r.slug)].some(open));
+    const f = st.filter;
+    const keep = (r) => { const all = [r, ...desc(r.slug)]; return f === 'all' ? true : f === 'needs' ? all.some(open) : f === 'active' ? r.s === 'in_progress' : r.s !== 'done'; };
+    const goTree = (rid, selId, review) => this.setState({ view: 'tree', root: rid, sel: selId || rid, review: !!review, ansDraft: '' });
+    const firstNeed = (rid) => { const n = [get(rid), ...desc(rid)].find(open); return n ? n.slug : rid; };
+    const rows = roots.filter(keep).map((r) => {
+      const ds = desc(r.slug); const ks = kids(r.slug); const on = r.slug === st.sel;
+      const ask = [r, ...ds].filter((t) => open(t) && t.need !== 'fail').length; const fl = ds.filter((t) => open(t) && t.need === 'fail').length;
+      const badge = [ask ? ask + ' asks you' : '', fl ? fl + ' FAIL' : ''].filter(Boolean).join(' · ');
+      const done = ks.filter((k) => k.s === 'done').length;
+      return { ...r, status: L[r.s], dot: C[r.s], bg: on ? '#1A2130' : 'transparent', bar: on ? '#6CA6F0' : 'transparent', titleColor: r.s === 'done' ? '#8A919C' : '#E4E7EB',
+        hasBadge: !!badge, badge, badgeC: ask ? '#E8A33D' : '#E5736A', showProg: ks.length > 0, prog: done + '/' + ks.length, pct: ks.length ? Math.round(done / ks.length * 100) + '%' : '0%',
+        pick: () => this.setState({ sel: r.slug }), openTree: () => goTree(r.slug, r.slug, false) };
+    });
+    // tree view
+    let g = { glines: [], gedges: [], gcards: [], hostW: '0px', hostH: '0px' };
+    let treeTitle = '', treeSummary = '', litLeft = 0, ri = 0;
+    if (st.view === 'tree' && st.root) {
+      const W = 132, H = 72, SP = 152, DY = 112; const pos = {}; let cur = 0; let maxD = 0;
+      const place = (n, d) => { maxD = Math.max(maxD, d); const ks = kids(n.slug); let cx; if (!ks.length) { cx = cur + W / 2; cur += SP; } else { ks.forEach((k) => place(k, d + 1)); cx = (pos[ks[0].slug].cx + pos[ks[ks.length - 1].slug].cx) / 2; } pos[n.slug] = { cx, y: d * DY, d }; };
+      const R = get(st.root); place(R, 0);
+      const nodes = [R, ...desc(R.slug)];
+      nodes.forEach((n) => { const ks = kids(n.slug); if (!ks.length) return; const p = pos[n.slug]; const py = p.y + H; const mid = py + (DY - H) / 2;
+        g.glines.push({ l: p.cx + 'px', t: py + 'px', w: '1px', h: (mid - py) + 'px' });
+        const xs = ks.map((k) => pos[k.slug].cx); const x0 = Math.min(p.cx, ...xs), x1 = Math.max(p.cx, ...xs);
+        if (x1 > x0) g.glines.push({ l: x0 + 'px', t: mid + 'px', w: (x1 - x0 + 1) + 'px', h: '1px' });
+        ks.forEach((k) => g.glines.push({ l: pos[k.slug].cx + 'px', t: mid + 'px', w: '1px', h: (pos[k.slug].y - mid) + 'px' })); });
+      g.gedges = BL.filter((b) => pos[b[0]] && pos[b[1]]).map((b) => { const a = pos[b[0]], z = pos[b[1]]; const l = a.cx + W / 2, r = z.cx - W / 2; return { l: l + 'px', t: (a.y + H / 2) + 'px', w: Math.max(0, r - l) + 'px', label: b[0] + ' blocks ' + b[1] }; });
+      g.gcards = nodes.map((n) => { const lit = open(n); const on = n.slug === st.sel; const p = pos[n.slug];
+        return { id: n.slug, l: (p.cx - W / 2) + 'px', t: p.y + 'px', fw: n.p ? 400 : 600, status: n.need === 'fail' && lit ? 'FAIL · needs your call' : st.answered[n.slug] ? 'answered, resuming' : L[n.s], dot: n.need === 'fail' && lit ? '#E5736A' : st.answered[n.slug] ? '#5FBF8A' : C[n.s], meta: n.model + ' · ' + n.cost,
+          border: on ? '2px solid #6CA6F0' : lit ? '2px solid #E8A33D' : '1px solid #2E3440', bg: lit ? '#1C1810' : '#141821', op: st.review && !lit && !on ? '0.45' : '1', glow: lit ? '0 0 0 4px rgba(232,163,61,0.18)' : 'none',
+          pick: () => this.setState({ sel: n.slug, ansDraft: '' }) }; });
+      g.hostW = (cur - (SP - W)) + 'px'; g.hostH = (maxD * DY + H) + 'px';
+      treeTitle = R.title; litLeft = nodes.filter(open).length;
+      treeSummary = nodes.length + ' tasks · ' + nodes.filter((n) => n.s === 'done').length + ' done';
+      ri = needRoots.findIndex((r) => r.slug === st.root) + 1;
+    }
+    const step = (dir) => () => { if (!needRoots.length) { this.setState({ view: 'list', review: false }); return; } let i = needRoots.findIndex((r) => r.slug === st.root); i = i < 0 ? 0 : (i + dir + needRoots.length) % needRoots.length; const r = needRoots[i].slug; goTree(r, firstNeed(r), true); };
+    const c = get(st.sel) || T[0];
+    const qn = open(c) ? c : null;
+    const cur = { ...c, parent: c.p || '—', status: L[c.s], dot: C[c.s], hasQ: !!qn, q: qn ? qn.q : '', ph: c.ph || '', kindLabel: c.need === 'fail' ? 'Verifier FAIL · your call' : c.need === 'review' ? 'Plan ready for review' : 'Question for you',
+      isReviewKind: c.need === 'review', answerable: !!qn && c.need !== 'review', wasAnswered: !!st.answered[c.slug], answerText: st.answered[c.slug] || '',
+      evColor: c.evC || (c.ev.indexOf('PASS') === 0 ? '#5FBF8A' : c.ev.indexOf('PARTIAL') === 0 ? '#E8A33D' : '#C9CFD8') };
+    const answer = () => { const d = (st.ansDraft || '').trim() || 'OK, go with your suggestion.'; const ans = { ...st.answered, [c.slug]: d };
+      const rid = rootOf(c.slug); const next = [get(rid), ...desc(rid)].find((t) => t.need && !ans[t.slug] && t.slug !== c.slug);
+      this.setState({ answered: ans, ansDraft: '', sel: next ? next.slug : c.slug }); };
+    const F = [['all', 'All', roots.length], ['needs', 'Needs you', needRoots.length], ['active', 'Active', roots.filter((r) => r.s === 'in_progress').length], ['open', 'Hide done', roots.filter((r) => r.s !== 'done').length]];
+    const filters = F.map(([k, label, n]) => ({ label, n, bg: f === k ? '#E4E7EB' : '#1B1F27', fg: f === k ? '#0E1014' : '#B4BAC4', pick: () => this.setState({ filter: k }) }));
+    const K = { q: ['Question', '#E8A33D', '#5A4520'], review: ['Plan review', '#6CA6F0', '#2A3A55'], fail: ['Verifier FAIL', '#E5736A', '#4A2A28'] };
+    const AGE = { 'codex-cost': '5m', 'gemini-auth': '1m', 'task-def-split': '37m', 'rename-keeps-links': '10m' };
+    const inbox = needs.map((t) => ({ kind: K[t.need][0], color: K[t.need][1], border: K[t.need][2], slug: rootOf(t.slug) === t.slug ? t.slug : rootOf(t.slug) + ' › ' + t.slug, text: t.q, age: AGE[t.slug] || '', pick: () => goTree(rootOf(t.slug), t.slug, true) }));
+    const ref = (slug) => ({ slug, pick: () => goTree(rootOf(slug), slug, false) });
+    const chat = [
+      { who: 'Captain', t: '10:31', m: 'Digest: adapter-claude PASS. rename-keeps-links FAIL (3/5 backlinks). Spend since last digest $4.10. Checkpointed.', refs: [ref('adapter-claude'), ref('rename-keeps-links')] },
+      { who: 'You', t: '10:40', m: 'Hold side-panel until adapters is done. Keep wiki scope as is unless the fix gets big.', refs: [] },
+      { who: 'Captain', t: '10:41', m: 'Set side-panel to standby. Told wiki leader: retry once, then ask you before widening scope.', refs: [ref('side-panel'), ref('wiki-backlinks')] },
+      { who: 'Captain', t: '10:58', m: 'adapters has two questions for you now (codex-cost, gemini-auth). Both block the rest of that tree.', refs: [ref('codex-cost'), ref('gemini-auth')] }
+    ].concat(st.sent).map((x) => ({ ...x, align: x.who === 'You' ? 'flex-end' : 'flex-start', bg: x.who === 'You' ? '#1E2633' : '#161A22' }));
+    const send = () => { const d = (st.draft || '').trim(); if (!d) return; this.setState({ draft: '', sent: [...st.sent, { who: 'You', t: 'now', m: d, refs: [] }, { who: 'Captain', t: 'now', m: 'Got it. Routing to the right leader and logging it on the task.', refs: [] }] }); };
+    const ART = [
+      ['pr', 'adapters: codex spawn/send/kill #44', 'draft', 'codex-spawn'], ['pr', 'adapter contract + conformance #41', 'merged', 'adapter-contract'], ['pr', 'claude adapter #43', 'merged', 'adapter-claude'], ['pr', 'wiki index rebuild on write #39', 'merged', 'wiki-index'], ['pr', 'rename rewrites backlinks #46', 'open', 'rename-keeps-links'],
+      ['doc', 'PLAN.md v2 · task-def-split', 'in review', 'task-def-split'], ['doc', 'PLAN.md v1 · task-def-split', 'superseded', 'task-def-split'], ['doc', 'Digest 10:30', 'current', 'checkpoint-digest'], ['doc', 'Adapters plan', 'approved', 'adapters'],
+      ['wiki', 'Adapter contract v1', 'current', 'adapter-contract'], ['wiki', 'Adapter contract v0', 'superseded', 'adapter-contract'], ['wiki', 'Codex CLI notes', 'current', 'codex-cost'], ['wiki', 'Gemini CLI auth', 'current', 'gemini-auth'],
+      ['ev', 'codex conformance 10/12', 'PARTIAL', 'adapter-codex'], ['ev', 'claude conformance 12/12', 'PASS', 'adapter-claude'], ['ev', 'rename backlinks 2/5', 'FAIL', 'rename-keeps-links']
+    ];
+    const SC = { merged: ['#5FBF8A', '#2E4A3A'], open: ['#6CA6F0', '#2A3A55'], draft: ['#9AA1AC', '#2E3440'], 'in review': ['#E8A33D', '#5A4520'], superseded: ['#6F7783', '#2A2F39'], current: ['#9AA1AC', '#2E3440'], approved: ['#5FBF8A', '#2E4A3A'], PASS: ['#5FBF8A', '#2E4A3A'], PARTIAL: ['#E8A33D', '#5A4520'], FAIL: ['#E5736A', '#4A2A28'] };
+    const selRoot = rootOf(st.sel);
+    const inScope = (task) => st.artAll || rootOf(task) === selRoot;
+    const artGroups = [['pr', 'Pull requests'], ['doc', 'Plans & reports'], ['wiki', 'Wiki'], ['ev', 'Evidence']].map(([k, label]) => {
+      const items = ART.filter((a) => a[0] === k && inScope(a[3])).map((a) => ({ title: a[1], state: a[2], task: a[3], sc: SC[a[2]][0], sb: SC[a[2]][1], op: a[2] === 'superseded' ? '0.6' : '1', strike: a[2] === 'superseded' ? 'line-through' : 'none', goTask: () => goTree(rootOf(a[3]), a[3], false) }));
+      return { label, n: items.length, items };
+    }).filter((g) => g.n > 0);
+    const artVals = { artGroups, scopeName: selRoot, scopeTask: () => this.setState({ artAll: false }), scopeAll: () => this.setState({ artAll: true }),
+      stBg: st.artAll ? 'transparent' : '#2A303C', stFg: st.artAll ? '#8A919C' : '#E4E7EB', saBg: st.artAll ? '#2A303C' : 'transparent', saFg: st.artAll ? '#E4E7EB' : '#8A919C' };
+    return { ...g, ...artVals, rows, filters, inbox, chat, send, cur, answer,
+      draft: st.draft, onDraft: (e) => this.setState({ draft: e.target.value }), ansDraft: st.ansDraft, onAns: (e) => this.setState({ ansDraft: e.target.value }),
+      isList: st.view === 'list', isTree: st.view === 'tree', isReview: st.view === 'tree' && st.review, notReview: !(st.view === 'tree' && st.review),
+      treeTitle, treeSummary, litLeft, ri, rn: needRoots.length, needCount: needs.length, needTrees: needRoots.length,
+      backToList: () => this.setState({ view: 'list', review: false }), prevTree: step(-1), nextTree: step(1),
+      startReview: () => { if (needRoots.length) goTree(needRoots[0].slug, firstNeed(needRoots[0].slug), true); } };
+  }
+}
+</script>
+</body>
+</html>

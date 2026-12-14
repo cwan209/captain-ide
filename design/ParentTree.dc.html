@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captain · Parent task tree in execution</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E1014}
+a{color:#8FB8F2;text-decoration:none}a:hover{color:#B9D3F7}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:11px;padding:1px 5px;border:1px solid #2E333D;border-radius:4px;color:#B4BAC4}
+.h{margin:0;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#8A919C}
+button:focus-visible,a:focus-visible,textarea:focus,input:focus{outline:2px solid #6CA6F0;outline-offset:1px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E1014; color: #E4E7EB; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding: 10px 16px; border-bottom: 1px solid #232731; background: #12151B">
+  <a href="Main.dc.html" class="mono" style="color: #E4E7EB; font-weight: 500; font-size: 14px">captain</a>
+  <nav style="display: flex; gap: 4px">
+    <a href="Main.dc.html" style="padding: 4px 10px; border-radius: 6px; background: #1E232D; color: #E4E7EB">Tasks</a>
+    <a href="PlanReview.dc.html" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Plans</a>
+    <a href="Wiki.dc.html" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Wiki</a>
+  </nav>
+  <button style="all: unset; cursor: text; flex: 1 1 240px; max-width: 420px; box-sizing: border-box; padding: 5px 10px; border: 1px solid #2A2F39; border-radius: 6px; color: #8A919C; display: flex; justify-content: space-between">Search tasks, wiki, runs, logs<span class="kbd">/</span></button>
+  <div style="margin-left: auto; color: #9AA1AC">Today <span class="mono" style="color: #E4E7EB">$23.40</span></div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; min-height: 0">
+
+  <aside aria-label="Captain" style="flex: 1 1 240px; max-width: 260px; border-right: 1px solid #232731; display: flex; flex-direction: column; box-sizing: border-box; background: #11141A">
+    <div style="padding: 12px 16px; border-bottom: 1px solid #232731; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: #5FBF8A; box-shadow: 0 0 0 3px #1B2E24"></span>
+        <h2 style="margin: 0; font-size: 14px; font-weight: 600">Captain</h2>
+        <span style="font-size: 12px; color: #8A919C">running · opus</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9AA1AC">
+        <span>ctx</span>
+        <div style="flex: 1; height: 6px; background: #232731; border-radius: 3px; overflow: hidden"><div style="width: 64%; height: 6px; background: #C9CFD8"></div></div>
+        <span class="mono" style="color: #E4E7EB">128k</span>
+      </div>
+      <span style="font-size: 12px; color: #8A919C">checkpoint in <span class="mono" style="color: #E4E7EB">31m</span></span>
+    </div>
+    <div style="padding: 12px 16px; display: flex; flex-direction: column; gap: 8px">
+      <h3 class="h" style="color: #E8A33D">Needs you · 2 in this tree</h3>
+      <sc-for list="{{inbox}}" as="it" hint-placeholder-count="2">
+        <button onClick="{{it.pick}}" style="all: unset; cursor: pointer; box-sizing: border-box; padding: 7px 10px; border: 1px solid {{it.border}}; border-radius: 6px; background: #141821; display: flex; flex-direction: column; gap: 2px">
+          <span style="display: flex; gap: 8px; font-size: 11px"><span style="color: {{it.color}}; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em">{{it.kind}}</span><span class="mono" style="color: #9AA1AC">{{it.slug}}</span></span>
+          <span style="color: #E4E7EB; font-size: 12px">{{it.text}}</span>
+        </button>
+      </sc-for>
+      <span style="font-size: 12px; color: #6F7783">Plus 2 in other trees · <a href="Main.dc.html">review all</a></span>
+    </div>
+  </aside>
+
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #232731">
+      <a href="Main.dc.html">← All tasks</a>
+      <span style="color: #555C67">/</span>
+      <h1 style="margin: 0; font-size: 15px; font-weight: 600">Split task definition from runs</h1>
+      <span style="font-size: 12px; color: #6CA6F0">● in progress</span>
+      <span style="font-size: 12px; color: #8A919C">approved 09:40 · 3/12 done · 2 running · $6.80 so far, plan est. ~$9</span>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 16px; border-bottom: 1px solid #1B1E25; font-size: 12px; color: #8A919C">
+      <span style="display: flex; align-items: center; gap: 6px">Wave progress</span>
+      <sc-for list="{{waves}}" as="w" hint-placeholder-count="5">
+        <span style="display: flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: {{w.bg}}; color: {{w.fg}}">W{{w.n}} {{w.label}}</span>
+      </sc-for>
+      <span style="margin-left: auto">Right-click or <span class="kbd">⋯</span> to change a task · changes go through Captain</span>
+    </div>
+    <sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+      <div style="margin: 8px 16px 0; padding: 6px 10px; border-radius: 6px; background: #15261C; color: #BFE3CD; font-size: 12px">{{toast}}</div>
+    </sc-if>
+    <div style="flex: 1; min-height: 360px; overflow: auto; padding: 16px; background: #0C0E12">
+      <div style="position: relative; width: {{hostW}}; height: {{hostH}}">
+        <sc-for list="{{lines}}" as="ln" hint-placeholder-count="12">
+          <div aria-hidden="true" style="position: absolute; left: {{ln.l}}; top: {{ln.t}}; width: {{ln.w}}; height: {{ln.h}}; background: {{ln.c}}"></div>
+        </sc-for>
+        <sc-for list="{{edges}}" as="e" hint-placeholder-count="2">
+          <div role="img" aria-label="{{e.label}}" style="position: absolute; left: {{e.l}}; top: {{e.t}}; width: {{e.w}}; height: 0; border-top: 2px dashed #B48CE0"><span aria-hidden="true" style="position: absolute; right: -6px; top: -9px; color: #B48CE0; font-size: 12px">▸</span></div>
+        </sc-for>
+        <sc-for list="{{cards}}" as="n" hint-placeholder-count="12">
+          <div onContextMenu="{{n.context}}" style="position: absolute; left: {{n.l}}; top: {{n.t}}; width: 108px; height: 76px; box-sizing: border-box; border: {{n.border}}; background: {{n.bg}}; box-shadow: {{n.glow}}; border-radius: 8px">
+            <button onClick="{{n.pick}}" style="all: unset; cursor: pointer; box-sizing: border-box; width: 100%; height: 100%; padding: 5px 18px 5px 7px; display: flex; flex-direction: column; gap: 1px; font-size: 11px; line-height: 15px">
+              <span class="mono" style="color: {{n.idc}}; font-weight: {{n.fw}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.id}}</span>
+              <span style="color: {{n.dot}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">● {{n.status}}</span>
+              <span style="color: #8A919C; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.meta}}</span>
+              <span style="color: #6F7783; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.cost}}</span>
+            </button>
+            <button onClick="{{n.openMenu}}" aria-label="Actions for {{n.id}}" style="all: unset; cursor: pointer; position: absolute; right: 3px; top: 2px; color: #8A919C; font-size: 13px; padding: 0 3px">⋯</button>
+          </div>
+        </sc-for>
+        <sc-if value="{{menuOpen}}" hint-placeholder-val="{{ false }}">
+          <div role="menu" aria-label="Actions for {{menuId}}" style="position: absolute; left: {{menuL}}; top: {{menuT}}; width: 236px; padding: 4px; background: #1A1E27; border: 1px solid #343A46; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; flex-direction: column; font-size: 12.5px">
+            <span class="mono" style="padding: 4px 8px 6px; font-size: 11px; color: #8A919C">{{menuId}} · {{menuState}}</span>
+            <sc-for list="{{menuItems}}" as="mi" hint-placeholder-count="6">
+              <button role="menuitem" onClick="{{mi.run}}" style="all: unset; cursor: pointer; padding: 5px 8px; border-radius: 5px; display: flex; justify-content: space-between; color: {{mi.c}}; background: {{mi.bg}}">{{mi.label}}<span style="color: #6F7783; font-size: 11px">{{mi.note}}</span></button>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 14px; padding: 6px 16px; border-top: 1px solid #1B1E25; font-size: 12px; color: #9AA1AC">
+      <span><span style="color: #5FBF8A">●</span> done</span><span><span style="color: #6CA6F0">●</span> running</span><span><span style="color: #E8A33D">●</span> asks you</span><span><span style="color: #E5736A">●</span> FAIL</span><span><span style="color: #B48CE0">●</span> blocked (- - ▸ blocks)</span><span><span style="color: #9AA1AC">●</span> ready / todo</span><span>Bright lines: finished prerequisite edges</span>
+    </div>
+
+    <section aria-label="Captain chat" style="border-top: 1px solid #232731; background: #11141A; display: flex; flex-direction: column">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 8px 16px 0; font-size: 12px; color: #8A919C"><span style="width: 7px; height: 7px; border-radius: 50%; background: #5FBF8A"></span><span style="color: #E4E7EB; font-weight: 600">Captain</span><span>chat · scoped to this tree</span></div>
+      <div style="height: 150px; overflow: auto; padding: 8px 16px; display: flex; flex-direction: column; gap: 8px">
+        <sc-for list="{{chat}}" as="m" hint-placeholder-count="3">
+          <div style="display: flex; flex-direction: column; gap: 3px; align-items: {{m.align}}">
+            <span style="font-size: 11px; color: #6F7783">{{m.who}} · {{m.t}}</span>
+            <span style="max-width: 80%; padding: 6px 10px; border-radius: 8px; background: {{m.bg}}; color: #D7DBE1; font-size: 12.5px">{{m.m}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="padding: 8px 16px 12px; display: flex; gap: 8px; align-items: center">
+        <label for="cap" style="position: absolute; left: -9999px">Message Captain</label>
+        <input id="cap" value="{{draft}}" onChange="{{onDraft}}" placeholder="e.g. rerun #pin-verifier on opus, then continue wave 3" style="flex: 1; min-width: 0; background: #0E1014; color: #E4E7EB; border: 1px solid #2A2F39; border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 12.5px">
+        <button onClick="{{send}}" style="all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; background: #1E232D; font-size: 12px">Send <span class="kbd">↵</span></button>
+      </div>
+    </section>
+  </main>
+
+  <section aria-label="Selected task and artifacts" style="flex: 1 1 300px; max-width: 340px; border-left: 1px solid #232731; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; background: #11141A">
+    <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid #232731">
+      <span class="mono" style="font-size: 12px; color: #8A919C">{{cur.id}} · prereq of {{cur.p}}</span>
+      <span style="font-weight: 600; font-size: 14px">{{cur.title}}</span>
+      <span style="font-size: 12px; color: {{cur.dot}}">● {{cur.status}} <span style="color: #8A919C">· {{cur.meta}} · {{cur.cost}}</span></span>
+      <span style="color: #C9CFD8; font-size: 12.5px">{{cur.note}}</span>
+      <sc-if value="{{cur.hasQ}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #5A4520; background: #1C1810; border-radius: 8px">
+          <label for="ans" style="font-size: 12px; color: #E8A33D">Your answer</label>
+          <textarea id="ans" rows="2" placeholder="{{cur.ph}}" style="background: #0E1014; color: #E4E7EB; border: 1px solid #3A3222; border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 12.5px; resize: vertical"></textarea>
+          <button style="all: unset; cursor: pointer; align-self: flex-start; padding: 4px 12px; border-radius: 6px; background: #E8A33D; color: #1A1408; font-weight: 600; font-size: 12px">Answer</button>
+        </div>
+      </sc-if>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px">
+        <a href="TaskDetail.dc.html" style="padding: 4px 10px; border-radius: 6px; background: #1E232D; color: #E4E7EB">Open task <span class="kbd">↵</span></a>
+        <a href="TaskDetail.dc.html" style="padding: 4px 10px; border-radius: 6px; border: 1px solid #2A2F39; color: #B4BAC4">Terminal <span class="kbd">t</span></a>
+      </div>
+    </div>
+    <div style="display: flex; align-items: center; justify-content: space-between"><h2 class="h">Artifacts · this tree</h2><a href="Main.dc.html" style="font-size: 12px">All</a></div>
+    <sc-for list="{{artGroups}}" as="gr" hint-placeholder-count="4">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <h3 style="margin: 0; display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6F7783"><span>{{gr.label}}</span><span class="mono">{{gr.n}}</span></h3>
+        <sc-for list="{{gr.items}}" as="a" hint-placeholder-count="2">
+          <div style="display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid #1B1E25; font-size: 12.5px; opacity: {{a.op}}">
+            <a href="#" style="flex: 1; min-width: 0; color: #D7DBE1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: {{a.strike}}">{{a.title}}</a>
+            <span style="flex: none; font-size: 11px; padding: 0 5px; border-radius: 4px; color: {{a.sc}}; border: 1px solid {{a.sb}}">{{a.state}}</span>
+            <button onClick="{{a.go}}" class="mono" style="all: unset; cursor: pointer; flex: none; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8FB8F2">#{{a.task}}</button>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'pin-verifier', menu: 'pin-verifier', toast: '', draft: '', sent: [] }; }
+  renderVals() {
+    const st = this.state;
+    const S = { done: ['done', '#5FBF8A'], running: ['running', '#6CA6F0'], asks: ['asks you', '#E8A33D'], fail: ['FAIL · verifier', '#E5736A'], blocked: ['blocked', '#B48CE0'], ready: ['ready', '#9AA1AC'], waiting: ['waiting on prereqs', '#9AA1AC'] };
+    const N = [
+      { id: 'task-def-split', p: null, s: 'waiting', title: 'Split task definition from runs', model: 'opus', effort: 'high', cost: '$6.80 total', note: 'Integrates when all 4 prerequisites are done.' },
+      { id: 'schema-v3', p: 'task-def-split', s: 'done', title: 'Migrate tasks.json to v3', model: 'sonnet', effort: 'med', cost: '$0.50', note: 'PASS. Merged in PR #48.' },
+      { id: 'cli-runs', p: 'task-def-split', s: 'waiting', title: 'CLI for runs', model: 'sonnet', effort: 'med', cost: '—', note: 'Waits for rerun and pick.' },
+      { id: 'shared-verifier', p: 'task-def-split', s: 'waiting', title: 'One verifier for all runs', model: 'sonnet', effort: 'med', cost: '—', note: 'Waits for pin-verifier.' },
+      { id: 'compare-view', p: 'task-def-split', s: 'blocked', title: 'Compare runs view', model: 'sonnet', effort: 'med', cost: '—', note: 'Blocked by shared-verifier: compare is meaningless until all runs use one verifier.' },
+      { id: 'migrate', p: 'schema-v3', s: 'done', title: 'Migration script', model: 'opus', effort: 'high', cost: '$2.10', note: 'PASS on 140 real tasks.' },
+      { id: 'cas-tests', p: 'schema-v3', s: 'done', title: 'CAS write tests', model: 'sonnet', effort: 'med', cost: '$0.60', note: 'PASS on second run (first run FAIL, fixed).' },
+      { id: 'rerun', p: 'cli-runs', s: 'running', title: 'captain rerun', model: 'opus', effort: 'med', cost: '$0.90 · 34% ctx', note: 'Implementing --model/--effort flags. 22 min in.' },
+      { id: 'pick', p: 'cli-runs', s: 'asks', title: 'captain pick', model: 'opus', effort: 'high', cost: '$0.30', q: true, ph: 'e.g. leader picks, I can override', note: 'Asks: when two runs both PASS, who picks by default, you or the leader?' },
+      { id: 'pin-verifier', p: 'shared-verifier', s: 'fail', title: 'Pin verifier version per task', model: 'sonnet', effort: 'low', cost: '$0.40', note: 'Verifier FAIL: two runs were judged by different verifier prompts. Sonnet/low looks too weak for this. Suggest rerun on opus.' },
+      { id: 'runs-table', p: 'compare-view', s: 'blocked', title: 'Runs table', model: 'sonnet', effort: 'med', cost: '—', note: 'Ready to go once shared-verifier is done.' },
+      { id: 'cost-norm', p: 'compare-view', s: 'blocked', title: 'Normalize cost (~ for estimates)', model: 'haiku', effort: 'low', cost: '—', note: 'Ready to go once shared-verifier is done.' }
+    ];
+    const W = 108, H = 76, SP = 114, DY = 112;
+    const get = (id) => N.find((n) => n.id === id); const kids = (id) => N.filter((n) => n.p === id);
+    const pos = {}; let cur = 0; let maxD = 0;
+    const place = (n, d) => { maxD = Math.max(maxD, d); const ks = kids(n.id); let cx; if (!ks.length) { cx = cur + W / 2; cur += SP; } else { ks.forEach((k) => place(k, d + 1)); cx = (pos[ks[0].id].cx + pos[ks[ks.length - 1].id].cx) / 2; } pos[n.id] = { cx, y: d * DY, d }; };
+    place(N[0], 0);
+    const lines = [];
+    N.forEach((n) => { const ks = kids(n.id); if (!ks.length) return; const p = pos[n.id]; const py = p.y + H; const mid = py + (DY - H) / 2; const allDone = ks.every((k) => k.s === 'done');
+      const c = allDone ? '#5FBF8A' : '#3E4553';
+      lines.push({ l: p.cx + 'px', t: py + 'px', w: '1px', h: (mid - py) + 'px', c });
+      const xs = ks.map((k) => pos[k.id].cx); const x0 = Math.min(p.cx, ...xs), x1 = Math.max(p.cx, ...xs);
+      if (x1 > x0) lines.push({ l: x0 + 'px', t: mid + 'px', w: (x1 - x0 + 1) + 'px', h: '1px', c });
+      ks.forEach((k) => lines.push({ l: pos[k.id].cx + 'px', t: mid + 'px', w: '1px', h: (pos[k.id].y - mid) + 'px', c: k.s === 'done' ? '#5FBF8A' : '#3E4553' })); });
+    const BL = [['shared-verifier', 'compare-view']];
+    const edges = BL.map((b) => { const a = pos[b[0]], z = pos[b[1]]; const l = a.cx + W / 2, r = z.cx - W / 2; return { l: l + 'px', t: (a.y + H / 2) + 'px', w: Math.max(0, r - l) + 'px', label: b[0] + ' blocks ' + b[1] }; });
+    const say = (m) => this.setState({ menu: null, toast: 'Sent to Captain: ' + m + '. It will confirm in the chat below.' });
+    const cards = N.map((n) => { const p = pos[n.id]; const s = S[n.s]; const on = n.id === st.sel; const hot = n.s === 'asks' || n.s === 'fail';
+      return { id: n.id, l: (p.cx - W / 2) + 'px', t: p.y + 'px', status: s[0], dot: s[1], meta: n.model + ' · ' + n.effort, cost: n.cost, fw: n.p ? 400 : 600, idc: n.s === 'done' ? '#8A919C' : '#E4E7EB',
+        border: on ? '2px solid #6CA6F0' : hot ? '2px solid ' + s[1] : n.s === 'running' ? '1px solid #2A3A55' : '1px solid #2E3440',
+        bg: n.s === 'asks' ? '#1C1810' : n.s === 'fail' ? '#1F1413' : n.s === 'running' ? '#121A26' : n.s === 'done' ? '#11161A' : '#141821',
+        glow: hot ? '0 0 0 4px ' + (n.s === 'asks' ? 'rgba(232,163,61,0.16)' : 'rgba(229,115,106,0.16)') : 'none',
+        pick: () => this.setState({ sel: n.id, menu: null }), openMenu: () => this.setState({ sel: n.id, menu: n.id }),
+        context: (e) => { e.preventDefault(); this.setState({ sel: n.id, menu: n.id }); } }; });
+    const m = st.menu ? get(st.menu) : null; const mp = m ? pos[m.id] : null;
+    const started = m && m.s !== 'ready' && m.s !== 'blocked' && m.s !== 'waiting';
+    const item = (label, note, c, run, bg) => ({ label, note: note || '', c: c || '#E4E7EB', bg: bg || 'transparent', run });
+    const menuItems = !m ? [] : [
+      m.s === 'fail' ? item('Rerun with opus · high', 'new run, same task', '#1A1408', () => say('rerun ' + m.id + ' on opus/high'), '#E8A33D') : item('Rerun with…', 'new run', null, () => say('rerun ' + m.id)),
+      item('Change model / effort', started ? 'applies to next run' : 'before it starts', null, () => say('change model for ' + m.id)),
+      item('Break down further', 'adds subtasks', null, () => say('break down ' + m.id)),
+      item('Add prerequisite', '', null, () => say('add a prerequisite under ' + m.id)),
+      item('Blocks…', 'pick a task', '#D9C7F2', () => say('add a blocks edge from ' + m.id)),
+      m.s === 'running' ? item('Kill run', 'keeps transcript', '#E5736A', () => say('kill the run on ' + m.id)) : item('Delete task', started ? 'not allowed: has runs' : 'only if not started', started ? '#555C67' : '#E5736A', () => { if (!started) say('delete ' + m.id); }),
+      item('Close', 'esc', '#8A919C', () => this.setState({ menu: null }))
+    ];
+    const c = get(st.sel) || N[0]; const cs = S[c.s];
+    const curv = { id: c.id, p: c.p || '—', title: c.title, status: cs[0], dot: cs[1], meta: c.model + ' · ' + c.effort, cost: c.cost, note: c.note, hasQ: !!c.q, ph: c.ph || '' };
+    const go = (id) => () => this.setState({ sel: id, menu: null });
+    const inbox = [
+      { kind: 'Question', slug: 'pick', text: 'Two runs both PASS: who picks by default?', color: '#E8A33D', border: '#5A4520', pick: go('pick') },
+      { kind: 'Verifier FAIL', slug: 'pin-verifier', text: 'Runs judged by different verifier prompts. Rerun on opus?', color: '#E5736A', border: '#4A2A28', pick: go('pin-verifier') }
+    ];
+    const waves = [[1, 'done', '#15261C', '#5FBF8A'], [2, '1 FAIL', '#1F1413', '#E5736A'], [3, 'running', '#121A26', '#6CA6F0'], [4, 'waiting', '#1B1F27', '#9AA1AC'], [5, 'waiting', '#1B1F27', '#9AA1AC']].map(([n, label, bg, fg]) => ({ n, label, bg, fg }));
+    const SC = { merged: ['#5FBF8A', '#2E4A3A'], open: ['#6CA6F0', '#2A3A55'], draft: ['#9AA1AC', '#2E3440'], approved: ['#5FBF8A', '#2E4A3A'], superseded: ['#6F7783', '#2A2F39'], current: ['#9AA1AC', '#2E3440'], PASS: ['#5FBF8A', '#2E4A3A'], FAIL: ['#E5736A', '#4A2A28'] };
+    const ART = [['Pull requests', [['v3 schema migration #48', 'merged', 'schema-v3'], ['CAS write tests #49', 'merged', 'cas-tests'], ['captain rerun flags #51', 'draft', 'rerun']]],
+      ['Plans & reports', [['PLAN.md v2', 'approved', 'task-def-split'], ['PLAN.md v1', 'superseded', 'task-def-split']]],
+      ['Wiki', [['tasks.json v3 schema', 'current', 'schema-v3'], ['Verifier prompt versions', 'current', 'pin-verifier']]],
+      ['Evidence', [['migrate on 140 tasks', 'PASS', 'migrate'], ['cas-tests run 2', 'PASS', 'cas-tests'], ['pin-verifier', 'FAIL', 'pin-verifier']]]];
+    const artGroups = ART.map(([label, xs]) => ({ label, n: xs.length, items: xs.map(([title, state, task]) => ({ title, state, task, sc: SC[state][0], sb: SC[state][1], op: state === 'superseded' ? '0.6' : '1', strike: state === 'superseded' ? 'line-through' : 'none', go: go(task) })) }));
+    const chat = [
+      { who: 'Captain', t: '11:02', m: 'Wave 1 done: migrate PASS on 140 tasks, cas-tests PASS on second run.' },
+      { who: 'Captain', t: '11:14', m: 'pin-verifier FAIL. Leader suggests rerun on opus/high; sonnet/low missed the prompt-version drift. Your call, or I wait.' },
+      { who: 'Captain', t: '11:18', m: 'pick asks who chooses when two runs both PASS. rerun is still going (34% ctx).' }
+    ].concat(st.sent).map((x) => ({ ...x, align: x.who === 'You' ? 'flex-end' : 'flex-start', bg: x.who === 'You' ? '#1E2633' : '#161A22' }));
+    const send = () => { const d = (st.draft || '').trim(); if (!d) return; this.setState({ draft: '', sent: [...st.sent, { who: 'You', t: 'now', m: d }, { who: 'Captain', t: 'now', m: 'Got it. Routing to the task leader and logging it on the task.' }] }); };
+    return { lines, edges, cards, hostW: (cur - (SP - W)) + 'px', hostH: (maxD * DY + H + (m ? 180 : 0)) + 'px',
+      menuOpen: !!m, menuId: m ? m.id : '', menuState: m ? S[m.s][0] : '', menuItems, menuL: mp ? Math.min(mp.cx + 30, cur - 250) + 'px' : '0px', menuT: mp ? (mp.y + 30) + 'px' : '0px',
+      cur: curv, inbox, waves, artGroups, chat, send, draft: st.draft, onDraft: (e) => this.setState({ draft: e.target.value }), hasToast: !!st.toast, toast: st.toast };
+  }
+}
+</script>
+</body>
+</html>

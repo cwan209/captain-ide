@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captain · Wiki</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E1014}
+a{color:#8FB8F2;text-decoration:none}a:hover{color:#B9D3F7}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:11px;padding:1px 5px;border:1px solid #2E333D;border-radius:4px;color:#B4BAC4}
+.h{margin:0;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#8A919C}
+button:focus-visible,a:focus-visible,input:focus{outline:2px solid #6CA6F0;outline-offset:1px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E1014; color: #E4E7EB; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding: 10px 16px; border-bottom: 1px solid #232731; background: #12151B">
+  <a href="Main.dc.html" class="mono" style="color: #E4E7EB; font-weight: 500; font-size: 14px">captain</a>
+  <nav style="display: flex; gap: 4px">
+    <a href="Main.dc.html" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Tasks</a>
+    <a href="PlanReview.dc.html" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Plans</a>
+    <a href="Wiki.dc.html" style="padding: 4px 10px; border-radius: 6px; background: #1E232D; color: #E4E7EB">Wiki</a>
+  </nav>
+  <span style="font-size: 12px; color: #8A919C">Every artifact agents produce lands here, linked to the task that made it and the tasks that use it.</span>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; min-height: 0">
+
+  <aside aria-label="Filters" style="flex: 1 1 220px; max-width: 240px; border-right: 1px solid #232731; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; background: #11141A">
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <label for="q" class="h">Keyword</label>
+      <input id="q" value="{{q}}" onChange="{{onQ}}" placeholder="e.g. cost, verifier, schema" style="background: #0E1014; color: #E4E7EB; border: 1px solid #2A2F39; border-radius: 6px; padding: 6px 8px; font: inherit">
+      <span style="font-size: 11px; color: #6F7783">Searches titles, bodies, labels and task slugs. <span class="kbd">/</span></span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h2 class="h">Date</h2>
+      <div style="display: flex; flex-wrap: wrap; gap: 4px">
+        <sc-for list="{{dates}}" as="d" hint-placeholder-count="4">
+          <button onClick="{{d.pick}}" style="all: unset; cursor: pointer; padding: 2px 9px; border-radius: 999px; font-size: 12px; background: {{d.bg}}; color: {{d.fg}}">{{d.label}}</button>
+        </sc-for>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 4px">
+      <h2 class="h">Type</h2>
+      <sc-for list="{{types}}" as="t" hint-placeholder-count="7">
+        <button onClick="{{t.pick}}" style="all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 5px; background: {{t.bg}}; font-size: 12.5px">
+          <span style="width: 8px; height: 8px; border-radius: 2px; background: {{t.color}}"></span><span style="color: {{t.fg}}">{{t.label}}</span><span class="mono" style="margin-left: auto; font-size: 11px; color: #6F7783">{{t.n}}</span>
+        </button>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 4px">
+      <h2 class="h">Tree</h2>
+      <sc-for list="{{trees}}" as="t" hint-placeholder-count="4">
+        <button onClick="{{t.pick}}" class="mono" style="all: unset; cursor: pointer; padding: 3px 6px; border-radius: 5px; font-family: 'JetBrains Mono', monospace; font-size: 12px; background: {{t.bg}}; color: {{t.fg}}">{{t.label}}</button>
+      </sc-for>
+    </div>
+    <button onClick="{{toggleSup}}" style="all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #B4BAC4">
+      <span style="width: 26px; height: 14px; border-radius: 7px; background: {{supTrack}}; position: relative"><span style="position: absolute; top: 2px; left: {{supKnob}}; width: 10px; height: 10px; border-radius: 50%; background: #E4E7EB"></span></span>
+      Show superseded
+    </button>
+  </aside>
+
+  <main style="flex: 999 1 460px; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid #232731">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #232731; font-size: 12px; color: #8A919C">
+      <span><span style="color: #E4E7EB">{{count}}</span> entries</span>
+      <span>· newest first</span>
+      <span style="margin-left: auto"><span class="kbd">j</span><span class="kbd">k</span> move · <span class="kbd">↵</span> open</span>
+    </div>
+    <div style="overflow: auto">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="12">
+        <button onClick="{{r.pick}}" style="all: unset; cursor: pointer; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 8px 16px; border-bottom: 1px solid #1B1E25; background: {{r.bg}}; box-shadow: inset 2px 0 0 {{r.bar}}; opacity: {{r.op}}">
+          <span style="display: flex; align-items: center; gap: 8px">
+            <span style="flex: none; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; padding: 0 6px; border-radius: 4px; color: {{r.tc}}; border: 1px solid {{r.tb}}">{{r.type}}</span>
+            <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: {{r.strike}}">{{r.title}}</span>
+            <span class="mono" style="flex: none; font-size: 11px; color: #6F7783">{{r.date}}</span>
+          </span>
+          <span style="display: flex; gap: 10px; font-size: 12px; color: #8A919C">
+            <span>from <span class="mono" style="color: #8FB8F2">#{{r.src}}</span></span>
+            <span>used by {{r.nrefs}}</span>
+            <span style="color: {{r.statusC}}">{{r.status}}</span>
+          </span>
+        </button>
+      </sc-for>
+      <sc-if value="{{empty}}" hint-placeholder-val="{{ false }}"><div style="padding: 24px 16px; color: #8A919C">Nothing matches. Try another keyword, or turn on superseded.</div></sc-if>
+    </div>
+  </main>
+
+  <article aria-label="Open entry" style="flex: 1 1 440px; max-width: 520px; padding: 18px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; background: #11141A">
+    <sc-if value="{{e.isSup}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid #3A3F4B; background: #171A20; border-radius: 8px; font-size: 12.5px">
+        <span style="color: #C9CFD8"><b>Superseded</b> on {{e.supDate}} by <button onClick="{{e.goNewer}}" style="all: unset; cursor: pointer; color: #8FB8F2">{{e.newerTitle}} →</button></span>
+        <span style="color: #8A919C">{{e.supWhy}}</span>
+        <span style="color: #6F7783; font-size: 12px">Still searchable. Agents are pointed to the newer entry.</span>
+      </div>
+    </sc-if>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <span style="display: flex; gap: 8px; align-items: center; font-size: 12px; color: #8A919C"><span style="font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; padding: 0 6px; border-radius: 4px; color: {{e.tc}}; border: 1px solid {{e.tb}}">{{e.type}}</span><span class="mono">{{e.path}}</span></span>
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 600; text-decoration: {{e.strike}}; color: {{e.titleC}}">{{e.title}}</h1>
+      <span style="font-size: 12px; color: #8A919C">{{e.date}} · written by {{e.author}} for <a href="TaskDetail.dc.html" class="mono">#{{e.src}}</a></span>
+      <span style="display: flex; flex-wrap: wrap; gap: 4px"><sc-for list="{{e.labels}}" as="l" hint-placeholder-count="3"><span style="font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #1B1F27; color: #B4BAC4">{{l}}</span></sc-for></span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-top: 1px solid #232731; border-bottom: 1px solid #232731">
+      <sc-for list="{{e.body}}" as="b" hint-placeholder-count="4"><p style="margin: 0; color: #C9CFD8; line-height: 20px">{{b}}</p></sc-for>
+      <a href="#" style="font-size: 12px">Open full document</a>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h2 class="h">Referenced by {{e.nrefs}} tasks</h2>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <sc-for list="{{e.refs}}" as="r" hint-placeholder-count="3">
+          <a href="ParentTree.dc.html" class="mono" style="font-size: 12px; padding: 2px 8px; border-radius: 5px; background: #1B2231; color: #8FB8F2">#{{r}}</a>
+        </sc-for>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h2 class="h">Versions</h2>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px">
+        <sc-for list="{{e.versions}}" as="v" hint-placeholder-count="2">
+          <button onClick="{{v.pick}}" style="all: unset; cursor: pointer; padding: 3px 10px; border-radius: 6px; border: 1px solid {{v.border}}; color: {{v.fg}}; text-decoration: {{v.strike}}">{{v.label}}</button>
+          <span style="color: #555C67">{{v.arrow}}</span>
+        </sc-for>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h2 class="h">Links to</h2>
+      <sc-for list="{{e.links}}" as="k" hint-placeholder-count="2"><button onClick="{{k.pick}}" style="all: unset; cursor: pointer; color: #8FB8F2; font-size: 12.5px">{{k.title}}</button></sc-for>
+    </div>
+  </article>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'contract-v0', q: '', type: 'all', date: 'all', tree: 'all', sup: true }; }
+  renderVals() {
+    const st = this.state;
+    const TY = { spec: ['Spec', '#8FB8F2', '#2A3A55'], plan: ['Plan', '#C7A6F0', '#3D2F55'], decision: ['Decision', '#E8A33D', '#5A4520'], evidence: ['Evidence', '#5FBF8A', '#2E4A3A'], research: ['Research', '#9AA1AC', '#2E3440'], digest: ['Digest', '#7FC4C9', '#26474A'], design: ['Design', '#E39BB8', '#55303F'] };
+    const E = [
+      { id: 'decision-cost', type: 'decision', title: 'Cost for CLIs without a price API: estimate, mark with ~', date: '12/14 11:26', day: 0, src: 'codex-cost', tree: 'adapters', author: 'leader · opus (from your answer)', refs: ['codex-cost', 'cost-norm', 'gemini-auth'], labels: ['cost', 'adapters'], body: ['You answered on codex-cost: estimate from token counts times list price, and show it with a ~.', 'Applies to every adapter whose CLI reports tokens but no price.'], links: ['contract-v1'] },
+      { id: 'gemini-auth', type: 'research', title: 'Gemini CLI auth and spend caps', date: '12/14 10:58', day: 0, src: 'gemini-auth', tree: 'adapters', author: 'impl · sonnet', refs: ['gemini-auth', 'gemini-spawn'], labels: ['gemini', 'auth'], body: ['GEMINI_API_KEY in env; project keys support a daily cap.', 'Open question to you: personal key or a separate project key.'], links: [] },
+      { id: 'verifier-versions', type: 'decision', title: 'One verifier prompt version per task', date: '12/14 10:40', day: 0, src: 'pin-verifier', tree: 'task-def-split', author: 'leader · sonnet', refs: ['shared-verifier', 'compare-view', 'runs-table'], labels: ['verifier', 'runs'], body: ['Runs of the same task must be judged by the same verifier prompt, or comparison is meaningless.', 'Verifier version is pinned on the task when the first run starts.'], links: ['plan-v2'] },
+      { id: 'design', type: 'design', title: 'Captain IDE design', date: '12/14 10:57', day: 0, src: 'side-panel', tree: 'side-panel', author: 'you + Claude', refs: ['side-panel'], labels: ['ui'], body: ['Task-first IDE: parent list, live tree, Needs-you review, plan tree as source of truth.'], links: [] },
+      { id: 'ev-codex', type: 'evidence', title: 'codex conformance: PARTIAL 10/12', date: '12/14 10:44', day: 0, src: 'adapter-codex', tree: 'adapters', author: 'verifier · sonnet', refs: ['adapter-codex'], labels: ['conformance'], body: ['10 passed, 2 skipped (cost tests, waiting on your answer).'], links: ['contract-v1'] },
+      { id: 'digest-1030', type: 'digest', title: 'Digest 10:30', date: '12/14 10:30', day: 0, src: 'checkpoint-digest', tree: 'checkpoint-digest', author: 'Captain', refs: ['adapters', 'wiki-backlinks'], labels: ['digest'], body: ['2 done, 1 verifier FAIL, 1 plan awaiting review. $4.10 since last digest.'], links: [] },
+      { id: 'plan-v2', type: 'plan', title: 'PLAN.md v2 · Split task definition from runs', date: '12/14 10:20', day: 0, src: 'task-def-split', tree: 'task-def-split', author: 'leader · opus', refs: ['task-def-split', 'schema-v3', 'cli-runs', 'shared-verifier', 'compare-view', 'migrate', 'cas-tests', 'rerun', 'pick', 'pin-verifier', 'runs-table', 'cost-norm'], labels: ['plan', 'runs'], body: ['A task is a spec; a run is one attempt by one model at one effort.', '12 tasks in 5 waves. Tree in PLAN.tree.json is the source of truth.'], links: ['schema-v3', 'verifier-versions'], prev: 'plan-v1' },
+      { id: 'schema-v3', type: 'spec', title: 'tasks.json v3 schema', date: '12/14 09:55', day: 0, src: 'schema-v3', tree: 'task-def-split', author: 'impl · sonnet', refs: ['migrate', 'cas-tests', 'rerun'], labels: ['schema'], body: ['runs[] moves out of task into runs.json; CAS writes unchanged.'], links: ['plan-v2'] },
+      { id: 'plan-v1', type: 'plan', title: 'PLAN.md v1 · Split task definition from runs', date: '12/13 17:10', day: 1, src: 'task-def-split', tree: 'task-def-split', author: 'leader · opus', refs: ['task-def-split'], labels: ['plan'], body: ['First draft: 6 tasks, no verifier pinning.'], links: [], sup: { by: 'plan-v2', date: '12/14 10:20', why: 'Your review notes: picking runs and a shared verifier were missing.' } },
+      { id: 'contract-v1', type: 'spec', title: 'Adapter contract v1', date: '12/12 16:40', day: 2, src: 'adapter-contract', tree: 'adapters', author: 'leader · opus', refs: ['adapters', 'adapter-claude', 'adapter-codex', 'adapter-gemini', 'codex-conformance'], labels: ['adapters', 'contract'], body: ['Five calls: spawn, send, status, kill, cost.', 'kill must reap child processes. cost returns a number, or null with a reason.', '12 conformance tests every adapter must pass.'], links: ['decision-cost'], prev: 'contract-v0' },
+      { id: 'codex-notes', type: 'research', title: 'Codex CLI notes', date: '12/12 14:05', day: 2, src: 'adapter-codex', tree: 'adapters', author: 'impl · opus', refs: ['codex-spawn', 'codex-cost'], labels: ['codex'], body: ['codex exec --json streams events with usage.tokens; there is no price field.'], links: ['contract-v1'] },
+      { id: 'contract-v0', type: 'spec', title: 'Adapter contract v0', date: '12/09 11:20', day: 5, src: 'adapter-contract', tree: 'adapters', author: 'leader · opus', refs: ['adapters'], labels: ['adapters', 'contract'], body: ['Four calls: spawn, send, status, kill.', 'No cost, no rule for child processes.'], links: [], sup: { by: 'contract-v1', date: '12/12 16:40', why: 'Added cost(); kill must reap children (found by codex run r2 leaving an orphan).' } },
+      { id: 'herdr-panel', type: 'research', title: 'Herdr side panel notes', date: '12/03 09:12', day: 11, src: 'side-panel', tree: 'side-panel', author: 'impl · sonnet', refs: ['side-panel'], labels: ['ui', 'herdr'], body: ['Side panel inside the multiplexer: task list and status only.'], links: [], sup: { by: 'design', date: '12/14 10:57', why: 'Replaced by the full IDE design.' } }
+    ];
+    const get = (id) => E.find((x) => x.id === id);
+    const q = (st.q || '').toLowerCase();
+    const match = (x) => (st.sup || !x.sup) && (st.type === 'all' || x.type === st.type) && (st.tree === 'all' || x.tree === st.tree) && (st.date === 'all' || (st.date === 'today' ? x.day === 0 : x.day <= 7)) && (!q || (x.title + ' ' + x.body.join(' ') + ' ' + x.labels.join(' ') + ' ' + x.src + ' ' + x.refs.join(' ')).toLowerCase().indexOf(q) >= 0);
+    const list = E.filter(match);
+    const rows = list.map((x) => ({ title: x.title, date: x.date, src: x.src, nrefs: x.refs.length + (x.refs.length === 1 ? ' task' : ' tasks'), type: TY[x.type][0], tc: TY[x.type][1], tb: TY[x.type][2],
+      status: x.sup ? 'superseded by ' + get(x.sup.by).title : 'current', statusC: x.sup ? '#8A919C' : '#5FBF8A', strike: x.sup ? 'line-through' : 'none', op: x.sup ? '0.6' : '1',
+      bg: x.id === st.sel ? '#1A2130' : 'transparent', bar: x.id === st.sel ? '#6CA6F0' : 'transparent', pick: () => this.setState({ sel: x.id }) }));
+    const pickId = (id) => () => this.setState({ sel: id, sup: get(id).sup ? true : st.sup });
+    const types = [['all', 'All types', '#555C67']].concat(Object.keys(TY).map((k) => [k, TY[k][0], TY[k][1]])).map(([k, label, color]) => ({ label, color, n: k === 'all' ? E.length : E.filter((x) => x.type === k).length, bg: st.type === k ? '#1E232D' : 'transparent', fg: st.type === k ? '#E4E7EB' : '#B4BAC4', pick: () => this.setState({ type: k }) }));
+    const dates = [['today', 'Today'], ['week', '7 days'], ['all', 'All']].map(([k, label]) => ({ label, bg: st.date === k ? '#E4E7EB' : '#1B1F27', fg: st.date === k ? '#0E1014' : '#B4BAC4', pick: () => this.setState({ date: k }) }));
+    const trees = ['all', 'adapters', 'task-def-split', 'wiki-backlinks', 'side-panel'].map((k) => ({ label: k === 'all' ? 'All trees' : k, bg: st.tree === k ? '#1E232D' : 'transparent', fg: st.tree === k ? '#E4E7EB' : '#B4BAC4', pick: () => this.setState({ tree: k }) }));
+    const x = get(st.sel) || E[0];
+    const chain = []; const seen = {};
+    let first = x; while (first && first.prev) first = get(first.prev);
+    let cur = first; while (cur && !seen[cur.id]) { seen[cur.id] = true; chain.push(cur); const nx = E.find((w) => w.prev === cur.id) || (cur.sup && get(cur.sup.by) && get(cur.sup.by).type === cur.type ? get(cur.sup.by) : null); cur = nx; }
+    const versions = chain.map((v, i) => ({ label: v.title.replace(/ · .*/, ''), border: v.id === x.id ? '#6CA6F0' : '#2E3440', fg: v.sup ? '#8A919C' : '#E4E7EB', strike: v.sup ? 'line-through' : 'none', arrow: i < chain.length - 1 ? '→' : '', pick: pickId(v.id) }));
+    const e = { title: x.title, type: TY[x.type][0], tc: TY[x.type][1], tb: TY[x.type][2], path: 'wiki/' + x.id + '.md', date: x.date, author: x.author, src: x.src, labels: x.labels, body: x.body, refs: x.refs, nrefs: x.refs.length,
+      isSup: !!x.sup, supDate: x.sup ? x.sup.date : '', supWhy: x.sup ? x.sup.why : '', newerTitle: x.sup ? get(x.sup.by).title : '', goNewer: x.sup ? pickId(x.sup.by) : () => {},
+      strike: x.sup ? 'line-through' : 'none', titleC: x.sup ? '#9AA1AC' : '#E4E7EB', versions, links: x.links.map((id) => ({ title: get(id).title, pick: pickId(id) })) };
+    return { rows, count: list.length, empty: list.length === 0, types, dates, trees, e, q: st.q, onQ: (ev) => this.setState({ q: ev.target.value }),
+      toggleSup: () => this.setState({ sup: !st.sup }), supTrack: st.sup ? '#3B6FB0' : '#2E3440', supKnob: st.sup ? '14px' : '2px' };
+  }
+}
+</script>
+</body>
+</html>

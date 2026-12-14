@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captain · Plan review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E1014}
+a{color:#8FB8F2;text-decoration:none}a:hover{color:#B9D3F7}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:11px;padding:1px 5px;border:1px solid #2E333D;border-radius:4px;color:#B4BAC4}
+.h{margin:0;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#8A919C}
+.doc h2{margin:22px 0 8px;font-size:15px;font-weight:600;color:#E4E7EB}
+.doc p{margin:0 0 8px;color:#C9CFD8;line-height:22px}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:13px}
+.t th,.t td{padding:7px 10px;border-bottom:1px solid #1F232B;text-align:left;color:#C9CFD8}
+.t thead th{color:#8A919C;font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+button:focus-visible,a:focus-visible,textarea:focus{outline:2px solid #6CA6F0;outline-offset:1px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E1014; color: #E4E7EB; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid #232731; background: #12151B">
+  <a href="Main.dc.html" class="mono" style="color: #E4E7EB; font-weight: 500; font-size: 14px">captain</a>
+  <nav style="display: flex; gap: 4px">
+    <a href="Main.dc.html" style="padding: 4px 10px; border-radius: 6px; color: #9AA1AC">Tasks</a>
+    <a href="PlanReview.dc.html" style="padding: 4px 10px; border-radius: 6px; background: #1E232D; color: #E4E7EB">Plans</a>
+  </nav>
+  <span class="mono" style="font-size: 12px; color: #8A919C">task-def-split / PLAN.md · v2 · comments in PLAN.comments.json</span>
+  <div style="margin-left: auto; display: flex; gap: 8px; align-items: center">
+    <span style="font-size: 12px; color: #8A919C">{{openCount}} open · {{resolvedCount}} resolved · open threads move to their tasks on approve</span>
+    <button onClick="{{approve}}" style="all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; background: {{approveBg}}; color: {{approveFg}}">{{approveLabel}}</button>
+  </div>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1">
+
+  <main class="doc" style="flex: 999 1 640px; min-width: 0; max-width: 1000px; padding: 24px 32px 40px; box-sizing: border-box">
+    <h1 style="margin: 0 0 4px; font-size: 24px; line-height: 30px; font-weight: 600">Split task definition from runs</h1>
+    <p style="color: #8A919C; font-size: 12px">Owner: leader (opus) · select any text, then <span class="kbd">c</span> to comment · replies go to the owner, not to Captain</p>
+
+    <h2>TL;DR</h2>
+    <p>A task is a spec. A run is one attempt at it by one model at one effort. Reruns and side-by-side comparison fall out of that split.</p>
+
+    <h2>Contract</h2>
+    <p><span class="mono" style="font-size: 12px; color: #8FB8F2">task</span>: slug, title, brief, scope, done_when[], parent, blocks[]<br><span class="mono" style="font-size: 12px; color: #8FB8F2">run</span>: id, task, adapter, model, effort, state, cost, tokens, evidence</p>
+    <p>A task is done when <button onClick="{{pick1}}" style="all: unset; cursor: pointer; background: {{hl1}}; border-bottom: 2px solid {{ul1}}">ONE run is picked and its evidence is PASS</button>. Runs never edit the task; only the leader does, through the CLI.</p>
+    <p>Migration: <button onClick="{{pick3}}" style="all: unset; cursor: pointer; background: {{hl3}}; border-bottom: 2px solid {{ul3}}">drop the old runs[] field</button> from tasks, keep CAS writes.</p>
+
+    <h2>Task tree</h2>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12px; color: #8A919C">
+      <span>Source of truth: <span class="mono" style="color: #B4BAC4">PLAN.tree.json</span>. This section of PLAN.md is generated from it, never hand-edited.</span>
+      <span style="margin-left: auto">Right-click or <span class="kbd">⋯</span> for actions · drag a box onto another to re-parent</span>
+    </div>
+    <sc-if value="{{isLive}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid #2E4A3A; background: #121C17; border-radius: 8px; font-size: 12.5px">
+        <span style="color: #5FBF8A; font-weight: 600">Approved 11:20</span>
+        <span style="color: #C9CFD8">{{liveSummary}}</span>
+        <a href="Main.dc.html" style="margin-left: auto">Open in Tasks</a>
+        <button onClick="{{backToPlan}}" style="all: unset; cursor: pointer; color: #8A919C">Back to plan (demo)</button>
+      </div>
+    </sc-if>
+    <sc-if value="{{linking}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 10px; border: 1px dashed #B48CE0; border-radius: 8px; font-size: 12.5px; color: #D9C7F2">
+        <span>Click the task that <span class="mono">{{linkFrom}}</span> blocks.</span>
+        <button onClick="{{cancelLink}}" style="all: unset; cursor: pointer; margin-left: auto; color: #B4BAC4">Cancel</button>
+      </div>
+    </sc-if>
+    <div style="overflow: auto; border: 1px solid #1F232B; border-radius: 8px; background: #0C0E12">
+      <div style="position: relative; width: {{hostW}}; height: {{hostH}}">
+        <sc-for list="{{lines}}" as="ln" hint-placeholder-count="12">
+          <div aria-hidden="true" style="position: absolute; left: {{ln.l}}; top: {{ln.t}}; width: {{ln.w}}; height: {{ln.h}}; background: #3E4553"></div>
+        </sc-for>
+        <sc-for list="{{edges}}" as="e" hint-placeholder-count="2">
+          <div role="img" aria-label="{{e.label}}" style="position: absolute; left: {{e.l}}; top: {{e.t}}; width: {{e.w}}; height: 0; border-top: 2px dashed #B48CE0">
+            <span aria-hidden="true" style="position: absolute; {{e.side}}: -6px; top: -9px; color: #B48CE0; font-size: 12px">{{e.head}}</span>
+          </div>
+        </sc-for>
+        <sc-for list="{{cards}}" as="n" hint-placeholder-count="12">
+          <div draggable="true" onDragStart="{{n.dragStart}}" onDragOver="{{n.dragOver}}" onDrop="{{n.drop}}" onContextMenu="{{n.context}}" style="position: absolute; left: {{n.l}}; top: {{n.t}}; width: 112px; height: 76px; box-sizing: border-box; border: {{n.border}}; background: {{n.bg}}; border-radius: 8px; display: flex; flex-direction: column; align-items: stretch; font-size: 11.5px; line-height: 15px">
+            <button onClick="{{n.pick}}" style="all: unset; cursor: pointer; padding: 5px 20px 0 7px; display: flex; flex-direction: column; gap: 1px">
+              <span class="mono" style="color: #E4E7EB; font-weight: {{n.fw}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.id}}</span>
+              <span style="color: {{n.c3}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.line3}}</span>
+            </button>
+            <sc-if value="{{n.editing}}" hint-placeholder-val="{{ false }}">
+              <span style="display: flex; gap: 3px; padding: 2px 5px 0">
+                <select aria-label="Model for {{n.id}}" value="{{n.model}}" onChange="{{n.setModel}}" style="flex: 1; min-width: 0; background: #0E1014; color: #E4E7EB; border: 1px solid #3A4150; border-radius: 4px; font: inherit; font-size: 11px"><option value="opus">opus</option><option value="sonnet">sonnet</option><option value="haiku">haiku</option><option value="codex">codex</option></select>
+                <select aria-label="Effort for {{n.id}}" value="{{n.effort}}" onChange="{{n.setEffort}}" style="width: 44px; background: #0E1014; color: #E4E7EB; border: 1px solid #3A4150; border-radius: 4px; font: inherit; font-size: 11px"><option value="low">low</option><option value="med">med</option><option value="high">high</option></select>
+              </span>
+            </sc-if>
+            <sc-if value="{{n.notEditing}}" hint-placeholder-val="{{ true }}">
+              <button onClick="{{n.pick}}" style="all: unset; cursor: pointer; padding: 1px 7px 0; color: {{n.c2}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.line2}}</button>
+            </sc-if>
+            <sc-if value="{{n.canEdit}}" hint-placeholder-val="{{ true }}">
+              <button onClick="{{n.openMenu}}" aria-label="Actions for {{n.id}}" style="all: unset; cursor: pointer; position: absolute; right: 4px; top: 2px; color: #8A919C; font-size: 13px; padding: 0 3px">⋯</button>
+            </sc-if>
+            <sc-if value="{{n.hasComment}}" hint-placeholder-val="{{ false }}">
+              <button onClick="{{n.openComment}}" aria-label="Open comment on {{n.id}}" style="all: unset; cursor: pointer; position: absolute; right: -8px; top: -8px; width: 18px; height: 18px; border-radius: 50%; background: #E8A33D; color: #1A1408; font-size: 11px; font-weight: 600; text-align: center; line-height: 18px">1</button>
+            </sc-if>
+          </div>
+        </sc-for>
+        <sc-if value="{{menuOpen}}" hint-placeholder-val="{{ false }}">
+          <div role="menu" aria-label="Actions for {{menuId}}" style="position: absolute; left: {{menuL}}; top: {{menuT}}; width: 228px; padding: 4px; background: #1A1E27; border: 1px solid #343A46; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; flex-direction: column; font-size: 12.5px">
+            <span class="mono" style="padding: 4px 8px 6px; font-size: 11px; color: #8A919C">{{menuId}}</span>
+            <sc-for list="{{menuItems}}" as="mi" hint-placeholder-count="6">
+              <button role="menuitem" onClick="{{mi.run}}" style="all: unset; cursor: pointer; padding: 5px 8px; border-radius: 5px; display: flex; justify-content: space-between; color: {{mi.c}}">{{mi.label}}<span class="kbd" style="border: 0; color: #6F7783">{{mi.key}}</span></button>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 16px; margin-top: 10px; font-size: 12px; color: #9AA1AC">
+      <span><span style="display: inline-block; width: 14px; height: 10px; border: 2px solid #E8E2D0; border-radius: 3px; vertical-align: -1px"></span> critical path</span>
+      <span><span style="color: #B48CE0">- - ▸</span> blocks (whole subtree waits)</span>
+      <span>{{waveSummary}}</span>
+      <span>{{blockList}}</span>
+    </div>
+
+    <h2>Done when</h2>
+    <div style="border: 1px solid #232731; border-radius: 8px; overflow-x: auto">
+      <table class="t">
+        <thead><tr><th scope="col" style="width: 55%">Check</th><th scope="col" style="width: 45%">How</th></tr></thead>
+        <tbody>
+          <tr><td>Old tasks.json loads in v3</td><td>Migration test on 140 real tasks</td></tr>
+          <tr><td>Rerun makes a new run under the same task</td><td>CLI test</td></tr>
+          <tr><td><button onClick="{{pick2}}" style="all: unset; cursor: pointer; background: {{hl2}}; border-bottom: 2px solid {{ul2}}">Cost shown per run, ~ if estimated</button></td><td>Adapter conformance</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </main>
+
+  <aside style="flex: 1 1 360px; max-width: 440px; border-left: 1px solid #232731; padding: 18px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; background: #11141A">
+    <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 class="h">Comments</h2><button onClick="{{toggleResolved}}" style="all: unset; cursor: pointer; font-size: 12px; color: #8FB8F2">{{resolvedLabel}}</button></div>
+    <sc-for list="{{threads}}" as="th" hint-placeholder-count="3">
+      <div style="border-radius: 8px; border: 1px solid {{th.border}}; background: #141821; opacity: {{th.op}}; display: flex; flex-direction: column">
+        <button onClick="{{th.pick}}" style="all: unset; cursor: pointer; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+          <span style="display: flex; justify-content: space-between; font-size: 11px; color: #8A919C"><span style="font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px">“{{th.quote}}”</span><span style="color: {{th.sc}}">{{th.state}}</span></span>
+          <span style="color: #E4E7EB">{{th.first}}</span>
+          <sc-if value="{{th.collapsed}}" hint-placeholder-val="{{ true }}"><span style="font-size: 12px; color: #8A919C">{{th.more}}</span></sc-if>
+        </button>
+        <sc-if value="{{th.open}}" hint-placeholder-val="{{ false }}">
+          <div style="padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px">
+            <sc-for list="{{th.replies}}" as="r" hint-placeholder-count="2">
+              <div style="display: flex; gap: 8px; padding-left: 8px; border-left: 1px solid #2A2F39">
+                <span style="flex: none; width: 22px; height: 22px; border-radius: 50%; background: {{r.av}}; color: #0E1014; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{r.ini}}</span>
+                <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #9AA1AC">{{r.who}} · {{r.t}}</span><span style="color: #D7DBE1">{{r.m}}</span></span>
+              </div>
+            </sc-for>
+            <sc-if value="{{th.pending}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; color: #8A919C; padding-left: 8px">Leader (opus) is reading this thread…</span></sc-if>
+            <label for="rp" style="font-size: 12px; color: #9AA1AC">Reply</label>
+            <textarea id="rp" rows="2" value="{{draft}}" onChange="{{onDraft}}" placeholder="Reply to the thread…" style="background: #0E1014; color: #E4E7EB; border: 1px solid #2A2F39; border-radius: 6px; padding: 6px 8px; font: inherit; resize: vertical"></textarea>
+            <div style="display: flex; gap: 8px; align-items: center">
+              <button onClick="{{send}}" style="all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; background: #1E232D">Reply <span class="kbd">⌘↵</span></button>
+              <button onClick="{{th.resolve}}" style="all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; border: 1px solid #2A2F39; color: #B4BAC4">{{th.resolveLabel}}</button>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+    </sc-for>
+    <div style="margin-top: auto; padding-top: 12px; border-top: 1px solid #232731; font-size: 12px; color: #8A919C; display: flex; flex-direction: column; gap: 4px">
+      <span>Participants: you, leader (opus)</span>
+      <span>Each comment keeps author, anchor text, routing and resolve state, so more people can join later without a new model.</span>
+    </div>
+  </aside>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    this.state = { sel: 1, showResolved: true, draft: '', resolved: { 3: true }, extra: {},
+      phase: 'plan', tsel: 'pick', menu: 'pick', linkFrom: null, drag: null, nid: 1,
+      blocks: [['schema-v3', 'cli-runs'], ['shared-verifier', 'compare-view']],
+      nodes: [
+        { id: 'task-def-split', p: null, size: '', model: 'opus', effort: 'high' },
+        { id: 'schema-v3', p: 'task-def-split', size: 'S', model: 'sonnet', effort: 'med' },
+        { id: 'cli-runs', p: 'task-def-split', size: 'S', model: 'sonnet', effort: 'med' },
+        { id: 'shared-verifier', p: 'task-def-split', size: 'S', model: 'sonnet', effort: 'med' },
+        { id: 'compare-view', p: 'task-def-split', size: 'S', model: 'sonnet', effort: 'med' },
+        { id: 'migrate', p: 'schema-v3', size: 'L', model: 'opus', effort: 'high' },
+        { id: 'cas-tests', p: 'schema-v3', size: 'M', model: 'sonnet', effort: 'med' },
+        { id: 'rerun', p: 'cli-runs', size: 'M', model: 'opus', effort: 'med' },
+        { id: 'pick', p: 'cli-runs', size: 'M', model: 'sonnet', effort: 'med', comment: 4 },
+        { id: 'pin-verifier', p: 'shared-verifier', size: 'S', model: 'sonnet', effort: 'low' },
+        { id: 'runs-table', p: 'compare-view', size: 'M', model: 'sonnet', effort: 'med' },
+        { id: 'cost-norm', p: 'compare-view', size: 'S', model: 'haiku', effort: 'low' }
+      ] };
+  }
+  treeVals() {
+    const st = this.state; const N = st.nodes; const W = 112, H = 76, SP = 132, DY = 128;
+    const byP = {}; N.forEach((n) => { const k = n.p || '_root'; (byP[k] = byP[k] || []).push(n); });
+    const pos = {}; let cur = 16; let maxD = 0;
+    const place = (n, d) => { maxD = Math.max(maxD, d); const ks = byP[n.id] || []; let cx; if (!ks.length) { cx = cur + W / 2; cur += SP; } else { ks.forEach((k) => place(k, d + 1)); cx = (pos[ks[0].id].cx + pos[ks[ks.length - 1].id].cx) / 2; } pos[n.id] = { cx, y: 16 + d * DY, d }; };
+    (byP._root || []).forEach((r) => place(r, 0));
+    const get = (id) => N.find((n) => n.id === id);
+    const anc = (id) => { const out = []; let n = get(id); while (n && n.p) { out.push(n.p); n = get(n.p); } return out; };
+    const isDesc = (id, of) => anc(id).indexOf(of) >= 0;
+    const blockers = (id) => { const chain = [id, ...anc(id)]; return st.blocks.filter((b) => chain.indexOf(b[1]) >= 0 && get(b[0])).map((b) => b[0]); };
+    const deps = (id) => [...(byP[id] || []).map((k) => k.id), ...blockers(id)];
+    const memo = {}; const wave = (id, g) => { if (memo[id]) return memo[id]; if ((g || 0) > 40) return 1; const ds = deps(id); const w = ds.length ? 1 + Math.max(...ds.map((x) => wave(x, (g || 0) + 1))) : 1; memo[id] = w; return w; };
+    N.forEach((n) => wave(n.id));
+    const crit = {}; const walk = (id) => { crit[id] = true; const ds = deps(id); if (!ds.length) return; let best = ds[0]; ds.forEach((x) => { if (memo[x] > memo[best]) best = x; }); walk(best); };
+    (byP._root || []).forEach((r) => walk(r.id));
+    const live = st.phase === 'live';
+    const leaves = N.filter((n) => !deps(n.id).length);
+    const picked = {}; leaves.slice(0, 3).forEach((n, i) => { picked[n.id] = 'r' + (i + 1); });
+    const lines = [];
+    Object.keys(byP).forEach((pid) => { if (pid === '_root' || !pos[pid]) return; const ks = byP[pid]; const p = pos[pid]; const py = p.y + H; const mid = py + (DY - H) / 2;
+      lines.push({ l: p.cx + 'px', t: py + 'px', w: '1px', h: (mid - py) + 'px' });
+      const xs = ks.map((k) => pos[k.id].cx); const x0 = Math.min(p.cx, ...xs), x1 = Math.max(p.cx, ...xs);
+      if (x1 > x0) lines.push({ l: x0 + 'px', t: mid + 'px', w: (x1 - x0 + 1) + 'px', h: '1px' });
+      ks.forEach((k) => lines.push({ l: pos[k.id].cx + 'px', t: mid + 'px', w: '1px', h: (pos[k.id].y - mid) + 'px' })); });
+    const edges = st.blocks.filter((b) => pos[b[0]] && pos[b[1]] && pos[b[0]].d === pos[b[1]].d).map((b) => { const a = pos[b[0]], z = pos[b[1]]; const right = a.cx < z.cx; const l = right ? a.cx + W / 2 : z.cx + W / 2; const r = right ? z.cx - W / 2 : a.cx - W / 2;
+      return { l: l + 'px', t: (a.y + H / 2) + 'px', w: Math.max(0, r - l) + 'px', head: right ? '▸' : '◂', side: right ? 'right' : 'left', label: b[0] + ' blocks ' + b[1] }; });
+    const setNode = (id, patch) => this.setState({ nodes: st.nodes.map((n) => n.id === id ? { ...n, ...patch } : n) });
+    const cards = N.filter((n) => pos[n.id]).map((n) => {
+      const p = pos[n.id]; const sel = st.tsel === n.id; const isC = !!crit[n.id]; const ds = deps(n.id); const bl = blockers(n.id);
+      let line2 = n.model + ' · ' + n.effort, c2 = '#9AA1AC', line3 = (n.size ? n.size + ' · ' : '') + 'wave ' + memo[n.id], c3 = isC ? '#E8E2D0' : '#8A919C', bg = '#141821';
+      if (live) { line2 = n.model + ' · ' + n.effort; if (picked[n.id]) { line3 = 'picked up · ' + n.model; c3 = '#6CA6F0'; bg = '#121A26'; } else if (!ds.length) { line3 = 'ready'; c3 = '#5FBF8A'; } else if (bl.length) { line3 = '⤳ waits ' + bl[0]; c3 = '#B48CE0'; } else { line3 = 'needs ' + ds.length + (ds.length === 1 ? ' prereq' : ' prereqs'); c3 = '#9AA1AC'; } }
+      const border = sel ? '2px solid #6CA6F0' : st.linkFrom === n.id ? '2px dashed #B48CE0' : isC ? '2px solid #E8E2D0' : '1px solid #2E3440';
+      return { id: n.id, model: n.model, effort: n.effort, l: (p.cx - W / 2) + 'px', t: p.y + 'px', border, bg, fw: n.p ? 400 : 600, line2, c2, line3, c3,
+        editing: sel && !live, notEditing: !(sel && !live), canEdit: !live, hasComment: n.comment === 4,
+        setModel: (e) => setNode(n.id, { model: e.target.value }), setEffort: (e) => setNode(n.id, { effort: e.target.value }),
+        pick: () => { if (st.linkFrom && st.linkFrom !== n.id) { const ok = !isDesc(n.id, st.linkFrom) && !isDesc(st.linkFrom, n.id); this.setState({ blocks: ok ? [...st.blocks, [st.linkFrom, n.id]] : st.blocks, linkFrom: null, menu: null }); } else { this.setState({ tsel: n.id, menu: null }); } },
+        openMenu: (e) => { if (e && e.stopPropagation) e.stopPropagation(); this.setState({ menu: n.id, tsel: n.id }); },
+        context: (e) => { if (live) return; e.preventDefault(); this.setState({ menu: n.id, tsel: n.id }); },
+        openComment: () => this.setState({ sel: 4 }),
+        dragStart: () => this.setState({ drag: n.id }), dragOver: (e) => e.preventDefault(),
+        drop: (e) => { e.preventDefault(); const d = st.drag; if (!d || d === n.id || isDesc(n.id, d) || !get(d).p) return; this.setState({ nodes: st.nodes.map((x) => x.id === d ? { ...x, p: n.id } : x), drag: null }); } };
+    });
+    const m = st.menu && !live ? get(st.menu) : null; const mp = m ? pos[m.id] : null;
+    const nid = st.nid;
+    const kidsOf = (id) => st.nodes.filter((x) => x.p === id);
+    const menuItems = m ? [
+      { label: 'Break down further', key: 'b', c: '#E4E7EB', run: () => { const has = kidsOf(m.id).length; const add = has ? [{ id: m.id + '-' + nid, p: m.id, size: 'S', model: m.model, effort: 'med' }] : [{ id: m.id + '-a', p: m.id, size: 'S', model: m.model, effort: 'med' }, { id: m.id + '-b', p: m.id, size: 'S', model: m.model, effort: 'med' }]; this.setState({ nodes: [...st.nodes, ...add], menu: null, nid: nid + 1 }); } },
+      { label: 'Add prerequisite (child)', key: 'a', c: '#E4E7EB', run: () => this.setState({ nodes: [...st.nodes, { id: 'new-task-' + nid, p: m.id, size: 'S', model: 'sonnet', effort: 'med' }], menu: null, nid: nid + 1, tsel: 'new-task-' + nid }) },
+      { label: 'Blocks… (pick a task)', key: 'x', c: '#D9C7F2', run: () => this.setState({ linkFrom: m.id, menu: null }) },
+      { label: 'Edit model / effort', key: 'm', c: '#E4E7EB', run: () => this.setState({ tsel: m.id, menu: null }) },
+      { label: 'Edit brief & scope', key: 'e', c: '#E4E7EB', run: () => this.setState({ tsel: m.id, menu: null }) },
+      { label: 'Delete with subtree', key: '⌫', c: m.p ? '#E5736A' : '#555C67', run: () => { if (!m.p) return; const gone = {}; const mark = (id) => { gone[id] = true; kidsOf(id).forEach((k) => mark(k.id)); }; mark(m.id); this.setState({ nodes: st.nodes.filter((x) => !gone[x.id]), blocks: st.blocks.filter((b) => !gone[b[0]] && !gone[b[1]]), menu: null, tsel: m.p }); } },
+      { label: 'Close', key: 'esc', c: '#8A919C', run: () => this.setState({ menu: null }) }
+    ] : [];
+    const waves = {}; N.forEach((n) => { waves[memo[n.id]] = (waves[memo[n.id]] || 0) + 1; });
+    const waveSummary = 'Parallel waves: ' + Object.keys(waves).sort((a, b) => a - b).map((k) => 'W' + k + '×' + waves[k]).join('  ');
+    const cross = st.blocks.filter((b) => pos[b[0]] && pos[b[1]] && pos[b[0]].d !== pos[b[1]].d);
+    return {
+      lines, edges, cards, hostW: Math.max(cur + 8, 880) + 'px', hostH: (16 + maxD * DY + H + 16 + (m ? 200 : 0)) + 'px',
+      menuOpen: !!m, menuId: m ? m.id : '', menuItems, menuL: mp ? (mp.cx + 40) + 'px' : '0px', menuT: mp ? (mp.y + 20) + 'px' : '0px',
+      linking: !!st.linkFrom, linkFrom: st.linkFrom || '', cancelLink: () => this.setState({ linkFrom: null }),
+      isLive: live, liveSummary: N.length + ' tasks created in the task store, 1:1 with this tree. ' + leaves.length + ' leaves ready; ' + Object.keys(picked).length + ' picked up by agents (' + Object.keys(picked).join(', ') + '). Edits now go through Captain.',
+      backToPlan: () => this.setState({ phase: 'plan' }), approve: () => this.setState({ phase: 'live', menu: null, linkFrom: null }),
+      approveLabel: live ? 'Approved' : 'Approve plan', waveSummary, blockList: cross.length ? 'Also: ' + cross.map((b) => b[0] + ' ⤳ ' + b[1]).join(', ') : ''
+    };
+  }
+  renderVals() {
+    const L = { who: 'Luke', ini: 'L', av: '#C9CFD8' };
+    const A = { who: 'leader · opus', ini: 'A', av: '#8FB8F2' };
+    const base = [
+      { id: 1, quote: 'ONE run is picked and its evidence is PASS', msgs: [
+        { ...L, t: '10:24', m: 'What if two runs both PASS? Picking should be explicit, and the other kept as an alternative, not deleted.' },
+        { ...A, t: '10:29', m: 'Proposal: the picked run is the result; other PASS runs get state "alternative" and stay linked. I will add captain pick <run>.' },
+        { ...L, t: '10:33', m: 'OK. Who picks by default, you or me?' }
+      ], pending: true },
+      { id: 2, quote: 'Cost shown per run, ~ if estimated', msgs: [
+        { ...L, t: '10:35', m: 'Comparing runs needs the same verifier for all of them, otherwise the numbers are not comparable. Add that as a check.' }
+      ], pending: true },
+      { id: 4, quote: 'Task tree › pick', msgs: [
+        { ...L, t: '10:38', m: 'pick looks bigger than M: it changes the CLI and what "done" means for evidence. Make it L and opus.' },
+        { ...A, t: '10:42', m: 'Agree. Will bump to L · opus·high in v3. It is not on the critical path, so the waves do not change.' }
+      ] },
+      { id: 3, quote: 'drop the old runs[] field', msgs: [
+        { ...L, t: '09:58', m: 'Say what happens to the old runs[] field.' },
+        { ...A, t: '10:05', m: 'Added to schema-v3 scope in v2. Anchor moved with the edited line.' }
+      ] }
+    ];
+    const res = this.state.resolved; const sel = this.state.sel;
+    const threads = base.filter((t) => this.state.showResolved || !res[t.id]).map((t) => {
+      const msgs = [...t.msgs, ...(this.state.extra[t.id] || [])];
+      const isRes = !!res[t.id]; const open = t.id === sel;
+      return {
+        quote: t.quote, first: msgs[0].m, replies: msgs.slice(1), open, collapsed: !open, more: msgs.length > 1 ? (msgs.length - 1) + (msgs.length === 2 ? ' reply' : ' replies') + ' · last ' + msgs[msgs.length - 1].who : 'no replies yet',
+        state: isRes ? 'resolved' : 'open', sc: isRes ? '#5FBF8A' : '#E8A33D', border: open ? '#6CA6F0' : '#232731', op: isRes && !open ? 0.6 : 1,
+        pending: !!t.pending && !isRes, resolveLabel: isRes ? 'Reopen' : 'Resolve',
+        pick: () => this.setState({ sel: t.id, draft: '' }),
+        resolve: () => this.setState({ resolved: { ...res, [t.id]: !isRes } })
+      };
+    });
+    const mark = (id) => { const on = id === sel; const r = !!res[id]; return { hl: r ? 'transparent' : on ? '#3A3220' : '#241F15', ul: r ? '#3A404B' : '#E8A33D' }; };
+    const m1 = mark(1), m2 = mark(2), m3 = mark(3);
+    const openCount = base.filter((t) => !res[t.id]).length;
+    return {
+      ...this.treeVals(),
+      threads, openCount, resolvedCount: base.length - openCount,
+      hl1: m1.hl, ul1: m1.ul, hl2: m2.hl, ul2: m2.ul, hl3: m3.hl, ul3: m3.ul,
+      pick1: () => this.setState({ sel: 1 }), pick2: () => this.setState({ sel: 2 }), pick3: () => this.setState({ sel: 3 }), pick4: () => this.setState({ sel: 4 }), pickBd: sel === 4 ? '#6CA6F0' : (res[4] ? '#2E3440' : '#E8A33D'),
+      approveBg: this.state.phase === 'live' ? '#1B2E24' : '#5FBF8A', approveFg: this.state.phase === 'live' ? '#5FBF8A' : '#0E1014',
+      draft: this.state.draft, onDraft: (e) => this.setState({ draft: e.target.value }),
+      send: () => { const d = this.state.draft.trim(); if (!d) return; const ex = this.state.extra; this.setState({ draft: '', extra: { ...ex, [sel]: [...(ex[sel] || []), { ...L, t: 'now', m: d }] } }); },
+      toggleResolved: () => this.setState({ showResolved: !this.state.showResolved }),
+      resolvedLabel: this.state.showResolved ? 'Hide resolved' : 'Show resolved'
+    };
+  }
+}
+</script>
+</body>
+</html>

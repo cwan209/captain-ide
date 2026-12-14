@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captain IDE design · v1</title>
+<style>
+body{margin:0;background:#0E1014;color:#E4E7EB;font:14px/20px Inter,system-ui,sans-serif}
+main{max-width:880px;margin:0 auto;padding:48px 24px}
+h1{font-size:28px;line-height:34px;margin:0 0 8px}
+p{color:#9AA1AC;margin:0 0 24px}
+ol{padding:0;margin:0;list-style:none;display:grid;gap:8px}
+a{display:block;padding:14px 16px;border:1px solid #232731;border-radius:8px;background:#12151B;color:#E4E7EB;text-decoration:none}
+a:hover{border-color:#6CA6F0}
+small{display:block;color:#8A919C;margin-top:2px}
+code{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;color:#B4BAC4}
+</style>
+</head>
+<body>
+<main>
+<h1>Captain: task-first agent IDE</h1>
+<p>Design v1, 2026-12-14. Five interactive screens with fake data. Open any one; the top nav links between them. Decisions are in <code>DECISIONS.md</code>.</p>
+<ol>
+<li><a href="Main.dc.html">1 · Task tree (home)<small>Top-level tasks only, Needs-you inbox, Captain chat, artifacts panel</small></a></li>
+<li><a href="ParentTree.dc.html">2 · Parent task tree<small>What double-clicking a parent on home opens: the live tree</small></a></li>
+<li><a href="TaskDetail.dc.html">3 · Task detail<small>Live terminal: message the agent or take over</small></a></li>
+<li><a href="PlanReview.dc.html">4 · Plan review<small>Editable plan tree, inline comments, approve to materialize</small></a></li>
+<li><a href="Wiki.dc.html">5 · Wiki<small>Artifacts linked to tasks, superseded state, decisions</small></a></li>
+</ol>
+</main>
+</body>
+</html>

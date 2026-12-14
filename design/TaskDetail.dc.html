@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captain · Task detail</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E1014}
+a{color:#8FB8F2;text-decoration:none}a:hover{color:#B9D3F7}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:11px;padding:1px 5px;border:1px solid #2E333D;border-radius:4px;color:#B4BAC4}
+.h{margin:0;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#8A919C}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:12px}
+.t th,.t td{padding:7px 10px;border-bottom:1px solid #1F232B;text-align:left}
+.t thead th{color:#8A919C;font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+button:focus-visible,a:focus-visible{outline:2px solid #6CA6F0;outline-offset:1px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E1014; color: #E4E7EB; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid #232731; background: #12151B">
+  <a href="Main.dc.html" class="mono" style="color: #E4E7EB; font-weight: 500; font-size: 14px">captain</a>
+  <span class="mono" style="font-size: 12px; color: #8A919C"><a href="Main.dc.html">captain-v2</a> / <a href="Main.dc.html">adapters</a> / <span style="color: #E4E7EB">adapter-codex</span></span>
+  <div style="margin-left: auto; display: flex; align-items: center; gap: 20px; color: #9AA1AC">
+    <span>Captain ctx <span class="mono" style="color: #E4E7EB">62%</span></span>
+    <span>Today <span class="mono" style="color: #E4E7EB">$23.40</span></span>
+  </div>
+</header>
+
+<div style="padding: 18px 24px 14px; border-bottom: 1px solid #232731; display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end">
+  <div style="flex: 1 1 480px; display: flex; flex-direction: column; gap: 6px">
+    <span style="font-size: 12px; color: #E8A33D">● waiting on you <span style="color: #8A919C">· leader opus · impl opus (41% ctx) · opened 10:12 · $2.40 across 3 runs</span></span>
+    <h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">Codex adapter</h1>
+    <span style="color: #C9CFD8">Implement the adapter contract for the Codex CLI so Captain can spawn and compare Codex runs next to Claude runs.</span>
+  </div>
+  <div style="display: flex; gap: 8px; flex-wrap: wrap">
+    <button style="all: unset; cursor: pointer; padding: 6px 12px; border-radius: 6px; background: #1E232D">Rerun with… <span class="kbd">r</span></button>
+    <button style="all: unset; cursor: pointer; padding: 6px 12px; border-radius: 6px; border: 1px solid #2A2F39; color: #B4BAC4">Send to leader <span class="kbd">s</span></button>
+    <button style="all: unset; cursor: pointer; padding: 6px 12px; border-radius: 6px; border: 1px solid #4A2A28; color: #E5736A">Kill runs</button>
+  </div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1">
+
+  <div style="flex: 1 1 380px; max-width: 460px; padding: 18px 24px; border-right: 1px solid #232731; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+    <div style="border: 1px solid #5A4520; background: #1C1810; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px">
+      <h2 class="h" style="color: #E8A33D">Open question · 5m</h2>
+      <span style="color: #F1E6D2">Codex CLI exposes no cost. Estimate from token counts and mark it as an estimate, or leave cost empty for Codex runs?</span>
+      <a href="Main.dc.html" style="font-size: 12px">Answer in inbox <span class="kbd">a</span></a>
+    </div>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 class="h">Dependencies</h2>
+      <div style="position: relative; width: 408px; height: 160px; max-width: 100%">
+        <svg aria-hidden="true" width="8" height="32" viewBox="0 0 8 32" preserveAspectRatio="none" style="position: absolute; left: 48px; top: 80px; width: 8px; height: 32px; overflow: visible; fill: none; stroke: #6F7783; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M 4 0 L 4 32"></path></svg>
+        <svg aria-hidden="true" width="8" height="32" viewBox="0 0 8 32" preserveAspectRatio="none" style="position: absolute; left: 200px; top: 80px; width: 8px; height: 32px; overflow: visible; fill: none; stroke: #6F7783; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M 4 0 L 4 32"></path></svg>
+        <svg aria-hidden="true" width="8" height="32" viewBox="0 0 8 32" preserveAspectRatio="none" style="position: absolute; left: 352px; top: 80px; width: 8px; height: 32px; overflow: visible; fill: none; stroke: #6F7783; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M 4 0 L 4 32"></path></svg>
+        <svg aria-hidden="true" width="304" height="8" viewBox="0 0 304 8" preserveAspectRatio="none" style="position: absolute; left: 52px; top: 76px; width: 304px; height: 8px; overflow: visible; fill: none; stroke: #6F7783; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M 0 4 L 304 4"></path></svg>
+        <svg role="img" aria-label="From the three prerequisites up to adapters" width="8" height="31" viewBox="0 0 8 31" preserveAspectRatio="none" style="position: absolute; left: 200px; top: 49px; width: 8px; height: 31px; overflow: visible; fill: none; stroke: #6F7783; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6F7783" stroke="none" style="stroke: none; fill: #6F7783; fill: context-stroke"/></marker></defs><path d="M 4 31 L 4 4" marker-end="url(#dc-arrow-head-filled-1)"></path></svg>
+        <div style="position: absolute; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 8px; font-size: 12px; line-height: 16px; background: #161A22; border: 1px solid #2E3440; left: 124px; top: 0px; width: 160px; height: 48px"><span><b>adapters</b><br><span style="color: #9AA1AC">parent · 2/3 prereqs done</span></span></div>
+        <div style="position: absolute; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 8px; font-size: 12px; line-height: 16px; background: #161A22; border: 1px solid #2E3440; left: 0px; top: 112px; width: 104px; height: 48px"><span>contract<br><span style="color: #5FBF8A">done</span></span></div>
+        <div style="position: absolute; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 8px; font-size: 12px; line-height: 16px; background: #161A22; border: 1px solid #2E3440; left: 152px; top: 112px; width: 104px; height: 48px"><span>claude<br><span style="color: #5FBF8A">done</span></span></div>
+        <div style="position: absolute; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 8px; font-size: 12px; line-height: 16px; background: #161A22; border: 1px solid #2E3440; left: 304px; top: 112px; width: 104px; height: 48px; border: 1px solid #E8A33D; background: #1C1810"><span><b>codex</b> (this)<br><span style="color: #E8A33D">waiting on you</span></span></div>
+        <div style="position: absolute; left: 216px; top: 56px; width: 80px; font-size: 12px; line-height: 16px; color: #8A919C">prereqs of</div>
+      </div>
+      <span style="font-size: 12px; color: #9AA1AC">This task also <span class="mono">⤳</span> unblocks <a href="Main.dc.html" class="mono">rerun-compare</a> in task-def-split.</span>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <h2 class="h">Scope</h2>
+      <div style="display: flex; flex-direction: column; gap: 4px"><span><span style="color: #5FBF8A">In</span>  spawn, send, status, kill, cost for <span class="mono">codex</span> CLI</span><span><span style="color: #5FBF8A">In</span>  pass the 12 contract conformance tests</span><span><span style="color: #E5736A">Out</span>  Codex-specific UI, auth flows</span></div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <h2 class="h">Done when</h2>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="display: flex; gap: 8px"><span class="mono" style="color: #5FBF8A; width: 56px">PASS</span>spawn / send / status / kill conform</span>
+        <span style="display: flex; gap: 8px"><span class="mono" style="color: #E8A33D; width: 56px">SKIP</span>cost() returns a number or null with a reason</span>
+        <span style="display: flex; gap: 8px"><span class="mono" style="color: #5FBF8A; width: 56px">PASS</span>kill leaves no orphan process</span>
+        <span style="display: flex; gap: 8px"><span class="mono" style="color: #9AA1AC; width: 56px">—</span>PR merged, verifier evidence attached</span>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <h2 class="h">Evidence · verifier sonnet</h2>
+      <span><span class="mono" style="color: #E8A33D">PARTIAL</span>  10/12 conformance. Cost tests skipped pending your answer. Log: <a href="#" class="mono">evidence/codex-0944.md</a></span>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <h2 class="h">Linked</h2>
+      <div style="display: flex; flex-direction: column; gap: 5px">
+        <span>PR <a href="#">#44 adapters: codex (draft)</a></span>
+        <span>Wiki <a href="#">Adapter contract v1</a> <span style="color: #8A919C">· spec</span></span>
+        <span>Wiki <a href="#">Codex CLI notes</a> <span style="color: #8A919C">· research, 2d ago</span></span>
+        <span style="color: #6F7783">Wiki <s>Adapter contract v0</s> · superseded by v1</span>
+              </div>
+    </section>
+  </div>
+
+  <div style="flex: 999 1 560px; min-width: 0; padding: 18px 24px; display: flex; flex-direction: column; gap: 16px">
+    <div style="display: flex; justify-content: space-between; align-items: baseline">
+      <h2 class="h">Runs of this task · same brief, different model / effort</h2>
+      <span style="font-size: 12px; color: #8A919C">Pick one as the result; others stay for comparison</span>
+    </div>
+    <div style="overflow-x: auto; border: 1px solid #232731; border-radius: 8px">
+      <table class="t">
+        <thead><tr><th scope="col" style="width: 14%">Run</th><th scope="col" style="width: 16%">Model · effort</th><th scope="col" style="width: 14%">State</th><th scope="col" style="width: 16%">Conformance</th><th scope="col" style="width: 10%; text-align: right">Cost</th><th scope="col" style="width: 10%; text-align: right">Tokens</th><th scope="col" style="width: 10%; text-align: right">Time</th><th scope="col" style="width: 10%">Diff</th></tr></thead>
+        <tbody>
+          <tr><th scope="row" class="mono" style="font-weight: 400">r3 ★</th><td>opus · high</td><td style="color: #E8A33D">waiting on you</td><td class="mono" style="color: #E8A33D">10/12</td><td class="mono" style="text-align: right">$1.60</td><td class="mono" style="text-align: right">412k</td><td class="mono" style="text-align: right">38m</td><td class="mono">+418 −22</td></tr>
+          <tr><th scope="row" class="mono" style="font-weight: 400">r2</th><td>sonnet · high</td><td style="color: #9AA1AC">closed</td><td class="mono" style="color: #E5736A">7/12</td><td class="mono" style="text-align: right">$0.55</td><td class="mono" style="text-align: right">298k</td><td class="mono" style="text-align: right">24m</td><td class="mono">+301 −9</td></tr>
+          <tr><th scope="row" class="mono" style="font-weight: 400">r1</th><td>codex · med</td><td style="color: #9AA1AC">closed</td><td class="mono" style="color: #E5736A">6/12</td><td class="mono" style="text-align: right">~$0.25</td><td class="mono" style="text-align: right">260k</td><td class="mono" style="text-align: right">19m</td><td class="mono">+255 −4</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div style="flex: 1; min-height: 360px; border: 1px solid {{termBorder}}; border-radius: 8px; background: #0A0C10; display: flex; flex-direction: column; overflow: hidden">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #1F232B; background: #11141A">
+        <sc-for list="{{tabs}}" as="tb" hint-placeholder-count="3">
+          <button onClick="{{tb.pick}}" class="mono" style="all: unset; cursor: pointer; font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 3px 10px; border-radius: 5px; background: {{tb.bg}}; color: {{tb.fg}}">{{tb.label}}</button>
+        </sc-for>
+        <span style="margin-left: 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; padding: 1px 7px; border-radius: 4px; color: {{badgeFg}}; background: {{badgeBg}}">{{badge}}</span>
+        <span style="margin-left: auto; font-size: 12px; color: #8A919C">{{termNote}} · <span class="kbd">⌘⇧↑</span> full screen</span>
+      </div>
+      <sc-if value="{{takeover}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: #2A2010; color: #F1D9A8; font-size: 12px">
+          <span>You have the keyboard. The agent is paused and will see everything you typed when you release.</span>
+          <button onClick="{{release}}" style="all: unset; cursor: pointer; margin-left: auto; padding: 2px 10px; border-radius: 5px; background: #E8A33D; color: #1A1408; font-weight: 600">Release <span class="mono">⌃]</span></button>
+        </div>
+      </sc-if>
+      <pre class="mono" style="margin: 0; padding: 12px 14px; font-size: 12px; line-height: 19px; color: #C9CFD8; white-space: pre-wrap; overflow: auto; flex: 1">{{term}}</pre>
+      <sc-if value="{{isLive}}" hint-placeholder-val="{{ true }}">
+        <div style="border-top: 1px solid #1F232B; background: #0E1117; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; align-items: center; gap: 4px; font-size: 12px">
+            <button onClick="{{modeMsg}}" style="all: unset; cursor: pointer; padding: 2px 10px; border-radius: 5px; background: {{msgBg}}; color: {{msgFg}}">Message agent</button>
+            <button onClick="{{modeTerm}}" style="all: unset; cursor: pointer; padding: 2px 10px; border-radius: 5px; background: {{termBg}}; color: {{termFg}}">Type in terminal (take over)</button>
+            <span style="margin-left: auto; color: #6F7783">{{modeHint}}</span>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <label for="ti" class="mono" style="color: {{promptC}}; font-size: 12px">{{prompt}}</label>
+            <input id="ti" value="{{draft}}" onChange="{{onDraft}}" placeholder="{{ph}}" class="mono" style="flex: 1; min-width: 0; background: #0A0C10; color: #E4E7EB; border: 1px solid #2A2F39; border-radius: 6px; padding: 6px 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px">
+            <button onClick="{{send}}" style="all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; background: #1E232D; font-size: 12px">{{sendLabel}} <span class="kbd">↵</span></button>
+          </div>
+        </div>
+      </sc-if>
+      <sc-if value="{{isReplay}}" hint-placeholder-val="{{ false }}">
+        <div style="border-top: 1px solid #1F232B; background: #0E1117; padding: 8px 12px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: #8A919C">
+          <span>Read-only replay</span>
+          <label for="scrub" style="position: absolute; left: -9999px">Replay position</label>
+          <input id="scrub" type="range" min="0" max="100" value="100" style="flex: 1; accent-color: #8A919C">
+          <span class="mono">{{dur}}</span>
+          <a href="#">Rerun this config</a>
+        </div>
+      </sc-if>
+    </div>
+
+    <section style="display: flex; flex-direction: column; gap: 6px">
+      <h2 class="h">Event log</h2>
+      <div class="mono" style="font-size: 12px; color: #9AA1AC; display: flex; flex-direction: column; gap: 3px">
+        <span><span style="color: #6F7783">10:52</span>  r3 question → you (routed via leader)</span>
+        <span><span style="color: #6F7783">10:44</span>  verifier: PARTIAL 10/12, cost tests skipped</span>
+        <span><span style="color: #6F7783">10:31</span>  r2 closed: 7/12, context reaped</span>
+        <span><span style="color: #6F7783">10:12</span>  leader spawned r3 (opus, high) after r1/r2 compare</span>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { run: 'r3', mode: 'msg', draft: '', takeover: false, extra: '' }; }
+  renderVals() {
+    const R = {
+      r3: { note: 'opus high · 41% ctx', dur: '', term: '$ captain run adapter-codex r3\n● reading contract: docs/adapter-contract.md\n● implementing cost()\n  codex exec --json emits usage.tokens but no price\n? Asking leader: estimate from tokens or return null?\n  → leader forwarded to user (question #q-118)\n\n$ pytest tests/conformance -k codex\n  test_spawn ............ PASS\n  test_send ............. PASS\n  test_status ........... PASS\n  test_kill_no_orphan ... PASS\n  test_cost_* ........... SKIP (awaiting answer)\n  10 passed, 2 skipped in 41.2s\n\n▌ waiting for input' },
+      r2: { note: 'sonnet high · closed 10:31', dur: '24:10', term: '$ captain run adapter-codex r2\n● implementing spawn/send\n● status() polls codex process\n  test_kill_no_orphan ... FAIL  child pid 48211 still alive\n  test_cost_* ........... FAIL  NotImplemented\n  7 passed, 5 failed\n● closed by leader at 10:31 (reaped)' },
+      r1: { note: 'codex med · closed 10:05', dur: '19:02', term: '$ captain run adapter-codex r1 --model codex\n● scaffolding adapters/codex.py\n  test_status ........... FAIL  wrong state for idle\n  6 passed, 6 failed\n● cost estimated from tokens: ~$0.25\n● closed by leader at 10:05' }
+    };
+    const st = this.state; const live = st.run === 'r3'; const r = R[st.run];
+    const tabs = ['r3', 'r2', 'r1'].map((k) => ({ label: k + (k === 'r3' ? ' ●' : ''), bg: st.run === k ? '#1E232D' : 'transparent', fg: st.run === k ? '#E4E7EB' : '#8A919C', pick: () => this.setState({ run: k, draft: '' }) }));
+    const msg = st.mode === 'msg';
+    const send = () => { const d = st.draft.trim(); if (!d) return;
+      if (msg) this.setState({ draft: '', extra: st.extra + '\n\n✉ you → agent: ' + d + '\n● agent: noted. Applying on next step; logged on task.' });
+      else this.setState({ draft: '', takeover: true, extra: st.extra + '\n$ ' + d }); };
+    return {
+      tabs, term: r.term + (live ? st.extra : ''), termNote: r.note, dur: r.dur, isLive: live, isReplay: !live,
+      badge: live ? (st.takeover ? 'YOU HAVE CONTROL' : 'LIVE') : 'REPLAY', badgeFg: live ? (st.takeover ? '#1A1408' : '#5FBF8A') : '#9AA1AC', badgeBg: live ? (st.takeover ? '#E8A33D' : '#15261C') : '#1B1F27',
+      termBorder: live && st.takeover ? '#E8A33D' : '#232731', takeover: live && st.takeover,
+      release: () => this.setState({ takeover: false, mode: 'msg', extra: st.extra + '\n● control returned to agent; it read your session' }),
+      modeMsg: () => this.setState({ mode: 'msg' }), modeTerm: () => this.setState({ mode: 'term' }),
+      msgBg: msg ? '#1E232D' : 'transparent', msgFg: msg ? '#E4E7EB' : '#8A919C', termBg: msg ? 'transparent' : '#2A2010', termFg: msg ? '#8A919C' : '#F1D9A8',
+      modeHint: msg ? 'Agent keeps control. Message is logged on the task.' : 'Keystrokes go straight to the shell. Agent pauses.',
+      prompt: msg ? '✉' : '$', promptC: msg ? '#8FB8F2' : '#E8A33D', ph: msg ? 'e.g. use tokens × list price, mark as estimate' : 'e.g. pytest tests/conformance -k cost',
+      sendLabel: msg ? 'Send' : 'Run', draft: st.draft, onDraft: (e) => this.setState({ draft: e.target.value }), send
+    };
+  }
+}
+</script>
+</body>
+</html>
