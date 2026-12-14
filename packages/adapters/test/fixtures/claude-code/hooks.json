@@ -17,7 +17,10 @@
     "hook_event_name": "PostToolUse",
     "tool_name": "Bash",
     "tool_use_id": "toolu_01",
-    "tool_input": { "command": "gh pr create --fill", "description": "Open PR" },
+    "tool_input": {
+      "command": "gh pr create --fill",
+      "description": "Open PR"
+    },
     "tool_response": {
       "stdout": "https://github.com/owner/repo/pull/12\n",
       "stderr": "",
@@ -25,8 +28,12 @@
     },
     "duration_ms": 2140,
     "model": "claude-haiku-4-5",
-    "effort": "medium",
-    "context_window": { "context_window_size": 200000 }
+    "effort": {
+      "level": "medium"
+    },
+    "context_window": {
+      "context_window_size": 200000
+    }
   },
   "PostToolUse.edit": {
     "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
@@ -37,14 +44,17 @@
       "old_string": "a",
       "new_string": "b"
     },
-    "tool_response": { "filePath": "/Users/me/repos/demo/src/a.ts", "success": true }
+    "tool_response": {
+      "filePath": "/Users/me/repos/demo/src/a.ts"
+    }
   },
   "PermissionRequest": {
     "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
     "hook_event_name": "PermissionRequest",
     "tool_name": "Bash",
-    "tool_use_id": "toolu_02",
-    "tool_input": { "command": "rm -rf build" }
+    "tool_input": {
+      "command": "rm -rf build"
+    }
   },
   "Stop": {
     "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
@@ -58,7 +68,12 @@
     "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
     "hook_event_name": "Stop",
     "last_assistant_message": "Started the dev server.",
-    "background_tasks": [{ "id": "bg1", "command": "pnpm dev" }],
+    "background_tasks": [
+      {
+        "id": "bg1",
+        "command": "pnpm dev"
+      }
+    ],
     "stop_hook_active": false
   },
   "StopFailure": {
@@ -78,8 +93,13 @@
   },
   "statusline": {
     "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
-    "model": { "id": "claude-haiku-4-5" },
-    "cost": { "total_cost_usd": 0.0123, "total_duration_ms": 45000 },
+    "model": {
+      "id": "claude-haiku-4-5"
+    },
+    "cost": {
+      "total_cost_usd": 0.0123,
+      "total_duration_ms": 45000
+    },
     "context_window": {
       "total_input_tokens": 62000,
       "context_window_size": 1000000,

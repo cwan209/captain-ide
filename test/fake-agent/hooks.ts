@@ -28,7 +28,12 @@ export function loadSettings(arg: string | null): Settings {
   return SettingsSchema.parse(JSON.parse(text));
 }
 
-const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PermissionRequest']);
+const TOOL_EVENTS = new Set([
+  'PreToolUse',
+  'PostToolUse',
+  'PostToolUseFailure',
+  'PermissionRequest',
+]);
 
 export function commandsFor(
   settings: Settings,

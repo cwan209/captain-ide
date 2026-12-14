@@ -257,13 +257,12 @@ class FakeAgent {
     run?: string,
     response?: unknown,
   ): Promise<number> {
-    await this.hook('PreToolUse', {
-      tool_name: name,
-      tool_input: input,
-      tool_use_id: `toolu_${randomUUID()}`,
-    });
+    // One id for both hooks, as Claude sends it.
+    const toolUseId = `toolu_${randomUUID()}`;
+    await this.hook('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: toolUseId });
     let exitCode = 0;
     let result: unknown = response ?? {};
+    let output = '';
     if (run !== undefined) {
       this.out(`⏺ ${name}(${run})\n`);
       const r = spawnSync('sh', ['-c', run], {
@@ -274,10 +273,27 @@ class FakeAgent {
       exitCode = r.status ?? 1;
       if (r.stdout) this.out(r.stdout);
       if (r.stderr) this.out(r.stderr);
-      result = { stdout: r.stdout, stderr: r.stderr, exit_code: exitCode };
+      // Claude 2.1.347's Bash response (recorded): output without the trailing newline, no exit code.
+      result = {
+        stdout: r.stdout.replace(/\n$/, ''),
+        stderr: r.stderr.replace(/\n$/, ''),
+        interrupted: false,
+        isImage: false,
+        noOutputExpected: false,
+      };
+      output = `${r.stderr}${r.stdout}`.replace(/\n$/, '');
       this.log({ t: 'tool', name, run, exitCode, stdout: r.stdout, stderr: r.stderr });
     }
-    await this.hook('PostToolUse', { tool_name: name, tool_input: input, tool_response: result });
+    const base = { tool_name: name, tool_input: input, tool_use_id: toolUseId };
+    // A failed call gets PostToolUseFailure instead of PostToolUse (recorded from Claude 2.1.347).
+    if (exitCode === 0) await this.hook('PostToolUse', { ...base, tool_response: result });
+    else {
+      await this.hook('PostToolUseFailure', {
+        ...base,
+        error: `Exit code ${String(exitCode)}${output === '' ? '' : `\n${output}`}`,
+        is_interrupt: false,
+      });
+    }
     return exitCode;
   }
 

@@ -7,6 +7,10 @@ import type { LaunchPlan, RunContext, ScreenProbe, SpawnSpec } from '../src/type
 const fixtures = JSON.parse(
   readFileSync(new URL('./fixtures/claude-code/hooks.json', import.meta.url), 'utf8'),
 ) as Record<string, unknown>;
+// Payloads recorded from Claude Code 2.1.347 on the Mac mini (CAPTAIN_RECORD_FIXTURES=1), paths scrubbed.
+const recorded = JSON.parse(
+  readFileSync(new URL('./fixtures/claude-code/recorded-hooks.json', import.meta.url), 'utf8'),
+) as Record<string, unknown>;
 const streamLines = readFileSync(
   new URL('./fixtures/claude-code/stream.jsonl', import.meta.url),
   'utf8',
@@ -190,6 +194,7 @@ describe('translate hooks', () => {
         t: 'tool_call',
         name: 'Bash',
         summary: 'Bash: gh pr create --fill → owner/repo#12',
+        ok: true,
         refs: [{ kind: 'pr', value: 'https://github.com/owner/repo/pull/12' }],
       },
     ]);
@@ -206,7 +211,12 @@ describe('translate hooks', () => {
 
   test('PermissionRequest → needs_approval', () => {
     expect(hook('PermissionRequest')).toEqual([
-      { t: 'needs_approval', requestId: 'toolu_02', tool: 'Bash', detail: 'Bash: rm -rf build' },
+      {
+        t: 'needs_approval',
+        requestId: `${runId}:Bash`,
+        tool: 'Bash',
+        detail: 'Bash: rm -rf build',
+      },
     ]);
   });
 
@@ -252,6 +262,61 @@ describe('translate hooks', () => {
         expect(() => claude.translate({ source: 'hook', name, data }, ctx())).not.toThrow();
       }
     }
+  });
+});
+
+describe('translate recorded Claude Code payloads', () => {
+  const rec = (key: string, state: RunState = 'working') =>
+    claude.translate(
+      { source: 'hook', name: key.split('.')[0] ?? key, data: recorded[key] },
+      ctx(state),
+    );
+  const REC_SESSION = '7739c215-7aab-4cce-9538-c96d234d7c3e';
+
+  test('every recorded payload yields only schema-valid events', () => {
+    for (const key of Object.keys(recorded)) {
+      for (const e of rec(key)) {
+        expect(AgentEventSchema.safeParse(e).success, `${key}: ${JSON.stringify(e)}`).toBe(true);
+      }
+    }
+  });
+
+  test('a session: start, prompt, tools, Stop, end', () => {
+    expect(rec('SessionStart')).toEqual([
+      { t: 'session_started', sessionRef: REC_SESSION, source: 'startup' },
+    ]);
+    expect(rec('UserPromptSubmit', 'idle').map((e) => e.t)).toEqual(['turn_started', 'user_input']);
+    expect(rec('PostToolUse.bash')).toEqual([
+      expect.objectContaining({
+        t: 'tool_call',
+        name: 'Bash',
+        summary: 'Bash: echo captain-contract',
+      }),
+    ]);
+    expect(rec('PostToolUse.edit')).toEqual([
+      expect.objectContaining({ t: 'tool_call', name: 'Edit', ok: true }),
+    ]);
+    expect(rec('Stop')).toEqual([{ t: 'turn_ended', lastMessage: 'DONE', backgroundWork: false }]);
+    expect(rec('SessionEnd')).toEqual([{ t: 'session_ended', reason: 'prompt_input_exit' }]);
+  });
+
+  test('PermissionRequest carries no tool_use_id: the request id falls back to run and tool', () => {
+    expect(recorded['PermissionRequest']).not.toHaveProperty('tool_use_id');
+    expect(rec('PermissionRequest')).toEqual([
+      expect.objectContaining({ t: 'needs_approval', requestId: `${runId}:Bash`, tool: 'Bash' }),
+    ]);
+  });
+
+  test('statusline: cumulative cost and context', () => {
+    expect(rec('statusline')).toEqual([
+      expect.objectContaining({
+        t: 'usage',
+        source: 'statusline',
+        ctxTokens: 50334,
+        ctxWindow: 1000000,
+        ctxPct: 13,
+      }),
+    ]);
   });
 });
 

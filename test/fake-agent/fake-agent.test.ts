@@ -1,5 +1,12 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +20,7 @@ const EVENTS = [
   'UserPromptSubmit',
   'PreToolUse',
   'PostToolUse',
+  'PostToolUseFailure',
   'Notification',
   'Stop',
   'SessionEnd',
@@ -44,7 +52,8 @@ async function runAgent(opts: {
   matcher?: string;
   during?: (dir: string) => Promise<void>;
 }): Promise<Run> {
-  const dir = mkdtempSync(join(tmpdir(), 'fa-'));
+  // realpath: on macOS tmpdir() is under /var, a symlink to /private/var, and cwd is reported resolved.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fa-')));
   dirs.push(dir);
   const rec = join(dir, 'hooks.jsonl');
   const hooks = Object.fromEntries(
@@ -52,7 +61,7 @@ async function runAgent(opts: {
       e,
       [
         {
-          ...(opts.matcher && e.endsWith('ToolUse') ? { matcher: opts.matcher } : {}),
+          ...(opts.matcher && e.includes('ToolUse') ? { matcher: opts.matcher } : {}),
           hooks: [{ type: 'command', command: `{ cat; echo; } >> ${rec}` }],
         },
       ],
@@ -147,9 +156,20 @@ describe('fake agent', () => {
     expect(events(r)).toEqual(['SessionStart', 'PreToolUse', 'PostToolUse', 'SessionEnd']);
     expect(r.hooks[2]).toMatchObject({
       tool_name: 'Bash',
-      tool_response: { stdout: 'hello-from-tool\n', exit_code: 0 },
+      tool_response: { stdout: 'hello-from-tool', interrupted: false },
     });
+    expect(r.hooks[2]?.['tool_use_id']).toBe(r.hooks[1]?.['tool_use_id']);
     expect(r.stdout).toContain('hello-from-tool');
+  });
+
+  test('a failed command fires PostToolUseFailure, not PostToolUse', async () => {
+    const r = await runAgent({ script: '- sh: echo boom >&2; exit 3\n- exit: 0' });
+    expect(events(r)).toEqual(['SessionStart', 'PreToolUse', 'PostToolUseFailure', 'SessionEnd']);
+    expect(r.hooks[2]).toMatchObject({
+      tool_name: 'Bash',
+      error: 'Exit code 3\nboom',
+      is_interrupt: false,
+    });
   });
 
   test('wait_input and branch: messages on the inbox socket count like typed ones', async () => {

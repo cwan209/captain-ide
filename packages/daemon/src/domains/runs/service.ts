@@ -209,6 +209,10 @@ export class RunsService {
         CAPTAIN_SOCK: this.d.env.socketPath,
         CAPTAIN_HOME: this.d.env.home,
         ...(req.taskId === null ? {} : { CAPTAIN_TASK_ID: req.taskId }),
+        // The contract test records hook payloads from real Claude; the env allowlist drops it.
+        ...(this.d.env.hostEnv['CAPTAIN_RECORD_FIXTURES'] === '1'
+          ? { CAPTAIN_RECORD_FIXTURES: '1' }
+          : {}),
       },
       ...(this.d.env.agentPath === undefined ? {} : { agentPath: this.d.env.agentPath }),
     });
