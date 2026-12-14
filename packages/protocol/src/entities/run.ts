@@ -29,8 +29,10 @@ export const RunSchema = z.object({
   /** Client-side estimate for interactive runs, exact for headless (§8.3). */
   costUsd: z.number().nonnegative().nullable(),
   costIsEstimate: z.boolean(),
-  ctxUsed: z.int().nonnegative().nullable(),
-  ctxLimit: z.int().positive().nullable(),
+  ctxTokens: z.int().nonnegative().nullable(),
+  ctxWindow: z.int().positive().nullable(),
+  /** As reported by the agent; may be relative to its auto-compact threshold. */
+  ctxPct: z.number().min(0).max(100).nullable(),
   diffStat: z.string().nullable(),
   exitCode: z.int().nullable(),
   createdAt: TimestampSchema,

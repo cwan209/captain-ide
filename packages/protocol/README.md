@@ -3,9 +3,9 @@
 Shared types, zod schemas, the method table and the wire format. Runs in every process
 (daemon, CLI, Electron, browser), so it depends on zod only and never on `node:` modules.
 
-**Status: v0, not frozen.** The M0 spike (Claude Code `--bg`, session message socket, headless
-resume) may still change `AgentEvent` and the adapter `LaunchPlan`. After the freeze, changes are
-additive only; anything else needs its own PR.
+**Status: v0, not frozen.** `AgentEvent` and the adapter `LaunchPlan`/`SendAction` already reflect
+the M0 spike (`docs/spikes/M0.md` §11). It freezes with issue #10; after that, changes are additive
+only and anything else needs its own PR.
 
 | file              | what                                                               |
 | ----------------- | ------------------------------------------------------------------ |

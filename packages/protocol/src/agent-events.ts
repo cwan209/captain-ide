@@ -8,14 +8,26 @@ import { RunIdSchema } from './ids.ts';
  * screen heuristics) to these in `adapter.translate()`. Everything else in the daemon (policies,
  * chat dock, cost, PR attach) consumes only these and never reads raw agent fields.
  *
- * v0: the M0 spike (claude --bg, message socket, headless resume) may still change this.
+ * Shaped by the M0 spike (docs/spikes/M0.md §11). Freezes with issue #10.
  */
 export const AgentEventSchema = z.discriminatedUnion('t', [
-  z.object({ t: z.literal('session_started'), sessionRef: z.string(), resumed: z.boolean() }),
-  /** Input that starts or joins a turn, including messages the daemon injected. */
+  z.object({
+    t: z.literal('session_started'),
+    sessionRef: z.string(),
+    /** Claude SessionStart.source. `fork` means a resume did not continue in place. */
+    source: z.enum(['startup', 'resume', 'fork', 'clear', 'compact']),
+  }),
+  /**
+   * Input that starts or joins a turn, including messages the daemon delivered. A message sent while
+   * the agent works lands between tool calls of the *same* turn (`midTurn: true`), so one turn_ended
+   * can follow several user_input events.
+   */
   z.object({
     t: z.literal('user_input'),
     text: z.string(),
+    /** The msg_id the daemon sent through the inbox, when it can be matched. */
+    msgId: z.string().optional(),
+    midTurn: z.boolean(),
     /** Set when the daemon can match the input to a message it delivered. */
     origin: OriginSchema.optional(),
   }),
@@ -47,25 +59,45 @@ export const AgentEventSchema = z.discriminatedUnion('t', [
     tool: z.string(),
     detail: z.string(),
   }),
+  /**
+   * The agent is stopped at a screen the daemon must not answer by keystroke (e.g. Claude's
+   * workspace trust dialog, whose default choice exits). The daemon raises an ask instead.
+   */
+  z.object({
+    t: z.literal('blocked'),
+    kind: z.enum(['workspace_trust']),
+    detail: z.string().optional(),
+  }),
   z.object({
     t: z.literal('error'),
     kind: z.enum(['rate_limit', 'api', 'auth', 'other']),
     message: z.string(),
     retryable: z.boolean(),
   }),
+  /** Esc/Ctrl+C, the Interrupt hook, or a headless interrupt (result.subtype=error_during_execution). */
   z.object({ t: z.literal('interrupted') }),
   z.object({
     t: z.literal('session_ended'),
-    reason: z.enum(['exit', 'clear', 'logout', 'other']).optional(),
+    /** Agent-specific reason, e.g. Claude's `prompt_input_exit`. Informational only. */
+    reason: z.string().optional(),
   }),
+  /**
+   * Cost and context. Values are cumulative for the session; consumers diff them. Interactive runs
+   * get these from statusLine, which fires on activity only (not periodically, not while idle);
+   * headless runs get them from the stream's result events.
+   */
   z.object({
     t: z.literal('usage'),
+    source: z.enum(['statusline', 'stream']),
+    /** Client-side estimate (statusLine) rather than the stream's reported value. */
+    estimate: z.boolean(),
     costUsd: z.number().nonnegative().optional(),
-    costIsEstimate: z.boolean().optional(),
     tokensIn: z.int().nonnegative().optional(),
     tokensOut: z.int().nonnegative().optional(),
-    ctxUsed: z.int().nonnegative().optional(),
-    ctxLimit: z.int().positive().optional(),
+    ctxTokens: z.int().nonnegative().optional(),
+    ctxWindow: z.int().positive().optional(),
+    /** The agent's own percentage. It may be relative to the auto-compact threshold, not ctxWindow. */
+    ctxPct: z.number().min(0).max(100).optional(),
   }),
 ]);
 export type AgentEvent = z.infer<typeof AgentEventSchema>;

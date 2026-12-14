@@ -69,8 +69,8 @@ describe('schemas', () => {
 
   test('agent events', () => {
     const samples = [
-      { t: 'session_started', sessionRef: 'abc', resumed: false },
-      { t: 'user_input', text: 'hi', origin: 'user' },
+      { t: 'session_started', sessionRef: 'abc', source: 'resume' },
+      { t: 'user_input', text: 'hi', msgId: 'm1', midTurn: true, origin: 'user' },
       {
         t: 'tool_call',
         name: 'Bash',
@@ -81,10 +81,22 @@ describe('schemas', () => {
       { t: 'turn_ended', lastMessage: 'done', backgroundWork: false },
       { t: 'needs_approval', requestId: 'p1', tool: 'Bash', detail: 'rm -rf build' },
       { t: 'error', kind: 'rate_limit', message: '429', retryable: true },
-      { t: 'usage', costUsd: 0.12, costIsEstimate: true, ctxUsed: 1000, ctxLimit: 200000 },
+      {
+        t: 'usage',
+        source: 'statusline',
+        estimate: true,
+        costUsd: 0.12,
+        ctxTokens: 62000,
+        ctxWindow: 1000000,
+        ctxPct: 15,
+      },
+      { t: 'blocked', kind: 'workspace_trust' },
+      { t: 'session_ended', reason: 'prompt_input_exit' },
     ];
     for (const s of samples) expect(AgentEventSchema.safeParse(s).success, s.t).toBe(true);
     expect(AgentEventSchema.safeParse({ t: 'turn_ended' }).success).toBe(false);
+    expect(AgentEventSchema.safeParse({ t: 'user_input', text: 'x' }).success).toBe(false);
+    expect(AgentEventSchema.safeParse({ t: 'usage', costUsd: 1 }).success).toBe(false);
     expect(AgentEventSchema.safeParse({ t: 'raw_claude_field' }).success).toBe(false);
   });
 });
