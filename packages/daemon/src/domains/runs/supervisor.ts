@@ -54,8 +54,13 @@ export interface SupervisorOptions {
   runsDir: string;
   log: Logger;
   hooks: SupervisorHooks;
-  /** Claude workspace trust, read-only (trust.ts). Injected for tests. */
+  /** Claude workspace trust (trust.ts). Injected for tests. */
   trust: (dir: string) => Promise<TrustState>;
+  /**
+   * Record trust for a directory Captain created itself; false when it is not Captain's own or the
+   * write was refused. Everything else stays blocked for the person to decide.
+   */
+  grantTrust?: (dir: string) => Promise<boolean>;
   /** Stop: wait for a graceful exit, then SIGTERM, then SIGKILL (§6.2). */
   graceMs?: number;
   procRefreshMs?: number;
@@ -105,6 +110,7 @@ export class Supervisor {
       graceMs: 5000,
       procRefreshMs: 30_000,
       promptWaitMs: 1500,
+      grantTrust: () => Promise.resolve(false),
       initialSize: { cols: 120, rows: 40 },
       ...opts,
     };
@@ -129,7 +135,9 @@ export class Supervisor {
     // workspace_trust is the only precondition kind; a new kind fails typechecking here first.
     for (const pre of plan.preconditions) {
       // Only a definite "untrusted" blocks; "unknown" spawns and the screen probe catches the dialog.
-      if ((await this.opts.trust(pre.path)) === 'untrusted') {
+      if ((await this.opts.trust(pre.path)) !== 'untrusted') continue;
+      const granted = await this.opts.grantTrust(pre.path);
+      if (!granted || (await this.opts.trust(pre.path)) === 'untrusted') {
         return { ok: false, reason: pre.kind, path: pre.path };
       }
     }

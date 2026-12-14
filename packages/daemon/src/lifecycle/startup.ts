@@ -134,6 +134,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   const runs = createRunsDomain({
     core,
     runsDir: config.runsDir,
+    worktreesDir: config.worktreesDir,
+    backupsDir: config.backupsDir,
     home: config.home,
     socketPath: config.socketPath,
     capPath: config.capPath,

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { claudeCodeAdapter, type Adapter } from '@captain/adapters';
 import type { Core } from '@captain/core';
 import type { Bus } from '../../bus.ts';
@@ -7,7 +8,7 @@ import { interruptPreviousRuns, reapOrphans } from './reconciler.ts';
 import { RunRepo } from './repo.ts';
 import { RunsService } from './service.ts';
 import { Supervisor } from './supervisor.ts';
-import { claudeTrust, type TrustState } from './trust.ts';
+import { claudeTrust, grantClaudeTrust, isCaptainOwned, type TrustState } from './trust.ts';
 
 export { RunsService, type SendOutcome, type StartRunRequest } from './service.ts';
 export { replaySpool, SpoolLineSchema, type SpoolLine } from './spool.ts';
@@ -17,6 +18,9 @@ export type { ExitInfo, TerminalSink } from './supervisor.ts';
 export interface RunsDomainOptions {
   core: Core;
   runsDir: string;
+  /** Captain-created worktrees: Claude trust may be written for directories under it. */
+  worktreesDir?: string | undefined;
+  backupsDir?: string | undefined;
   home: string;
   socketPath: string;
   capPath: string;
@@ -55,6 +59,17 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     runsDir: opts.runsDir,
     log,
     trust: opts.trust ?? ((dir) => claudeTrust(dir, hostHome)),
+    grantTrust: async (dir) => {
+      if (hostHome === '' || opts.worktreesDir === undefined) return false;
+      if (!isCaptainOwned(dir, opts.worktreesDir)) return false;
+      const r = await grantClaudeTrust(dir, {
+        home: hostHome,
+        backupDir: opts.backupsDir ?? join(opts.home, 'backups'),
+        log,
+      });
+      if (!r.granted) log.warn('workspace trust not written', { dir, reason: r.reason });
+      return r.granted;
+    },
     graceMs,
     hooks: {
       streamLine: (runId, data) => ref.service?.onStreamLine(runId, data),

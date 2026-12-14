@@ -110,6 +110,30 @@ describe('Supervisor', () => {
       shPlan('true', { preconditions: [{ kind: 'workspace_trust', path: '/x' }] }),
     );
     expect(r).toEqual({ ok: false, reason: 'workspace_trust', path: '/x' });
+
+    // A directory Captain owns: the grant is recorded, then the run starts.
+    let trusted = false;
+    const granting = new Supervisor({
+      runsDir: mkdtempSync('/tmp/cpt-runs-'),
+      log: quietLog,
+      trust: () => Promise.resolve(trusted ? 'trusted' : 'untrusted'),
+      grantTrust: (dir) => {
+        trusted = dir === '/captain/worktrees/w1';
+        return Promise.resolve(trusted);
+      },
+      hooks: {
+        streamLine: () => undefined,
+        screenChanged: () => undefined,
+        exited: () => undefined,
+      },
+    });
+    const ok = await granting.start(
+      newId('run') as RunId,
+      shPlan('true', {
+        preconditions: [{ kind: 'workspace_trust', path: '/captain/worktrees/w1' }],
+      }),
+    );
+    expect(ok).toMatchObject({ ok: true });
   });
 
   test('headless: stdin lines in, stream lines out, closing stdin ends it normally', async () => {
