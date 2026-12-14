@@ -1309,16 +1309,28 @@ CREATE TABLE subscriptions (
 | `ask_user` | 在 Needs you 里生成一条带链接的 ask | 无 |
 | `notify` | 只在任务卡片上显示徽标 | 无 |
 | `wake_leader` | **v1 默认**：把模板化的消息投递给该任务的 leader（任务自己的 leader，没有就沿祖先链找最近的 leader）；leader 已退出就恢复会话再投；整条链上都没有 leader 或恢复失败 → 降级为 `ask_user` | 终点 leader 处理 |
-| `wake_run` | 直接投递给这个任务当前负责的 run（不经过 leader），需要显式声明 | 终点 agent 处理 |
+| `wake_run` | 投递给产出该 PR / 负责该任务的那个 run；run 已退出就恢复会话再投，恢复不了则 handler 转给 leader | 终点 agent 处理 |
 | `spawn_run` | 用模板 brief 为该任务起一个新 run（如"CI 失败，修复它"），带上事件内容 | 终点 agent 处理 |
 | `notify_captain` | 作为 `origin='watcher'` 的输入给 Captain | Captain 是订阅者之一，不是中转 |
 
 **默认订阅**（可在配置里改）：
-- PR 挂到任务上时（§12），自动为该任务加：`ci_failed`、`changes_requested`、`conflict`、`commented` → `wake_leader`；
-  `merged` → `set_task(verify)` + `wake_leader`；`closed` 未合并 → `set_task(blocked)` + `ask_user`。
-- **为什么是 leader 而不是 worker（Luke 12/14 定）**：订阅挂在任务上，事件由负责这个任务的 leader 接收。leader 知道整棵子树的
-  上下文，由它决定是让原来的 worker 修、开一个新 run，还是调整计划；worker 只管把活干完，不被外部事件随意打断。
-  leader 往下派活走的是 `cap run send` / `cap run start`，这是 leader 的显式动作，会被记录。
+- PR 挂到任务上时（§12），自动为该任务加：
+  - `ci_failed`、`changes_requested`、`conflict`、`commented` → `wake_run`（产出这个 PR 的子任务 agent，**负责处理**）
+    + `wake_leader`（**知会**）；
+  - `merged` → `set_task(verify)` + `wake_leader`；`closed` 未合并 → `set_task(blocked)` + `ask_user`。
+- **两边都收到（Luke 12/14 定）**：订阅挂在任务上，事件同时发给产出 PR 的子任务 agent 和负责的 leader。子任务 agent 最了解
+  这段代码，leader 知道整棵子树的上下文。
+
+**两边同时收到时谁动手**（规则在代码里，不靠两个 LLM 协商）：
+- 每个投递出去的事件带一个 `handler` 字段，由代码决定：默认是子任务的 run。发给子任务的消息写"由你处理"，发给 leader 的
+  消息写"知会：r_42 正在处理，除非需要介入否则不用动作"。
+- **分支租约**：每个任务分支同一时间只有一个持有者（默认是该子任务的 run）。worktree 里装一个 `pre-push` hook，通过 `cap`
+  校验租约，不是持有者的 push 直接被拒。所以即使 leader 和子任务都想修 CI，也只有一个能把改动推上去。
+- **leader 接手**：leader 认为需要介入时（比如修复要跨多个子任务、或者应该改计划），执行 `cap event claim <event-id>`：
+  租约转给 leader 指定的 run，原 handler 收到"已由 leader 接手，停止处理这个事件"的消息。这是显式的、会被记录的动作。
+- **自动升级**：handler 在规定时间内（默认 30 分钟）没有新的提交或回应，或者它的 run 已退出且恢复失败，事件自动升级：
+  handler 改为 leader，leader 收到"需要你处理"的消息。
+- 没有子任务 run（比如 PR 是 leader 自己开的）时，handler 直接是 leader。
 - 全局：我开的、没挂在任务上的 PR，`ci_failed`/`changes_requested`/`approved` → `ask_user`。这是 Luke 现在 PR Watcher 的
   等价物，只是落到 Needs you，而不是靠 Captain 转述。
 
@@ -1356,7 +1368,7 @@ cap watch list --task t_9c1d --json
 - `daemon/src/subscriptions/`：`match.ts`（谓词求值，纯函数）、`actions.ts`、`coalesce.ts`。
 - Dashboard（§17）不再有自己的数据源实现，直接读 `sources/` 的最新快照。
 - **M2 末尾**：通用层 + `github-pr` + 全局订阅（`ask_user`），直接替代现在的 PR Watcher。
-- **M3**：任务级订阅，`wake_leader`（默认）/ `wake_run` / `spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`、`file`。
+- **M3**：任务级订阅，`wake_run` + `wake_leader`（默认两边都发）、handler 与分支租约、`cap event claim`、自动升级，`spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`、`file`。
 - **以后**：文档类预设。
 
 ### 14.9 限制
