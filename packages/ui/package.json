@@ -6,7 +6,8 @@
   "description": "All UI (React). Talks to the daemon only through Transport; shell-agnostic.",
   "exports": {
     ".": "./src/index.ts",
-    "./mock": "./src/transport/mock/index.ts"
+    "./mock": "./src/transport/mock/index.ts",
+    "./csp": "./src/csp.ts"
   },
   "scripts": {
     "dev": "vite",

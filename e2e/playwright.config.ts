@@ -13,13 +13,20 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: process.env['CI'] !== undefined,
   reporter: process.env['CI'] === undefined ? 'list' : [['list'], ['github']],
-  use: {
-    baseURL: 'http://localhost:4173',
-    trace: 'off',
-    ...devices['Desktop Chrome'],
-    viewport: { width: 1440, height: 900 },
-    ...(executablePath === undefined ? {} : { launchOptions: { executablePath } }),
-  },
+  use: { trace: 'off' },
+  projects: [
+    {
+      name: 'browser-mock',
+      testIgnore: /electron\.spec\.ts/,
+      use: {
+        baseURL: 'http://localhost:4173',
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+        ...(executablePath === undefined ? {} : { launchOptions: { executablePath } }),
+      },
+    },
+    { name: 'electron', testMatch: /electron\.spec\.ts/ },
+  ],
   webServer: {
     command: 'pnpm --filter @captain/ui build:mock && pnpm --filter @captain/ui preview',
     url: 'http://localhost:4173',

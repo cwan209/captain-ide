@@ -15,7 +15,7 @@
     "test:unit": "vitest run",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm depcruise && pnpm test:unit",
     "prepare": "lefthook install || true",
-    "e2e": "playwright test -c e2e"
+    "e2e": "pnpm --filter @captain/desktop build && pnpm --filter @captain/desktop build:mock-daemon && playwright test -c e2e"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
@@ -24,6 +24,7 @@
     "@playwright/test": "^1.66.0",
     "@types/node": "^22.20.8",
     "dependency-cruiser": "^18.9.1",
+    "electron": "^45.7.0",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",

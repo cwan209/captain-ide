@@ -100,7 +100,7 @@ export default tseslint.config(
 
   // Tool configs (vite, playwright) must default-export.
   {
-    files: ['**/vite.config.ts', '**/playwright.config.ts'],
+    files: ['**/vite.config.ts', '**/vite.*.config.ts', '**/playwright.config.ts'],
     rules: { 'no-restricted-exports': 'off' },
   },
 
@@ -122,6 +122,39 @@ export default tseslint.config(
       'no-restricted-globals': [
         'error',
         { name: 'fetch', message: 'ui talks to the daemon through Transport only.' },
+      ],
+    },
+  },
+
+  // desktop renderer runs in the sandboxed page: no Node, no electron (it only sees the bridge).
+  {
+    files: ['packages/desktop/src/renderer/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            restrict(
+              ['electron', 'electron/*', ...NODE_BUILTINS],
+              'the renderer is a sandboxed page: talk to main through window.captainBridge.',
+            ),
+          ],
+        },
+      ],
+    },
+  },
+
+  // preload is sandboxed too: electron's renderer modules only, no Node built-ins.
+  {
+    files: ['packages/desktop/src/preload/**/*.ts', 'packages/desktop/src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            restrict(NODE_BUILTINS, 'sandboxed preload: Node built-ins are not available.'),
+          ],
+        },
       ],
     },
   },

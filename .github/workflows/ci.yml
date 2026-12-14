@@ -17,6 +17,9 @@ jobs:
     # Linux: format, lint, types, dependency rules, unit tests (docs/TECH_DESIGN.md §17.6).
     # The macOS black-box job is added once the daemon has something to run.
     runs-on: ubuntu-latest
+    env:
+      # Types only here; the e2e job downloads the Electron binary.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -30,3 +33,24 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm depcruise
       - run: pnpm test:unit
+
+  e2e:
+    # Playwright: the ui against the mock Transport in Chromium (with the production CSP), and the
+    # real Electron shell against the mock daemon over the socket protocol (§17.6).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: xvfb-run -a pnpm e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: test-results/
+          retention-days: 7
