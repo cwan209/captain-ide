@@ -1069,6 +1069,12 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   也可能拦 `curl | sh` 本身。这是公司策略，技术上绕不过去，也不该绕。所以浏览器版（§9.4）是正式形态：它只需要
   官方签名的 Node 和一个 localhost 端口。M0 在公司电脑上实测三件事：tarball 里的 Electron 能否启动；Node 能否加载原生模块；
   浏览器能否访问 `127.0.0.1:<port>`。
+- **再退一步：纯终端（Luke 12/14 定）**。如果 Electron 和浏览器版在公司电脑上都被拦，就只用终端：daemon + `cap`。
+  - 看状态：`cap task tree`、`cap asks`、`cap events --follow` 的文本输出；回答 ask、批准计划都有对应命令（方法表本来就覆盖全部动作，§10）。
+  - 进 agent 的终端：`cap run attach <run>` 把 daemon 里的 pty 接到当前终端（raw 模式，纯 JS，不需要原生模块），
+    `Ctrl+]` 脱离，agent 继续跑。Captain 用 §11 的终端退路（交互式会话），同样 attach 进去。
+  - 代价：没有任务树图、diff 查看器、Dashboard；计划评审只能看生成的 `PLAN.md`。v1 不做全屏 TUI，真成了主要用法再考虑。
+  - 前提：daemon 本身得能跑（官方 Node + 原生模块）。如果连这个都被拦，Captain 在那台电脑上就用不了，只能在 Mac mini 上跑。
 - 另外，公司是否允许在公司电脑上跑这类工具、让 agent 碰公司代码，是 Luke 要自己确认的事，文档不替他判断。
 - ad-hoc 签名每次构建都变，钥匙串访问控制和 macOS 隐私授权（如自动化权限）会在升级后重新询问（§20.9）。
   开源后再考虑买开发者账号做正式签名和公证。
@@ -1736,7 +1742,7 @@ shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh
 socket 握手；`cap` 冷启动；Electron 里一个 xterm attach 到 daemon 里的 `claude`，关窗再开屏幕正确。
 **实测**：Captain 的 headless 长寿进程（stdin stream-json 持续喂消息、排队行为）以及 headless ⇄ pty 交替 `--resume`（不通过则 Captain 退回终端会话，见 §11）；Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
 Claude TUI 的效果、kill daemon 后 `--resume` 恢复、launchd 下钥匙串登录是否可用。
-**公司电脑实测**（§7.8）：tarball 里的 ad-hoc 签名 Electron 能否启动；官方 Node 能否加载原生模块；浏览器能否访问 `127.0.0.1:<port>`。
+**公司电脑实测**（§7.8）：tarball 里的 ad-hoc 签名 Electron 能否启动；官方 Node 能否加载原生模块；浏览器能否访问 `127.0.0.1:<port>`。两种界面都被拦就退到纯终端（§7.8）。
 任何一项不成立先改设计。
 
 **M1 · 最小闭环（约 1 周）**
@@ -2422,6 +2428,7 @@ v0.2 推上 PR #1 后又做了两份 review（作为 PR review 贴在 PR 上）�
 - 钥匙串、Electron XSS、快照进仓库 → 采纳：钥匙串 helper、Electron 加固清单、快照移出仓库（§20）。
 
 **curl 安装和浏览器版**
+- 两种界面都被公司电脑拦时，退到纯终端：daemon + `cap`，`cap run attach` 进 agent 终端（Luke 定，§7.8）。
 - 新加的本地 HTTP 服务按安全 review 的思路处理：只监听回环、一次性登录码换 cookie、Host / Origin 校验、高危确认放另一个 origin（§20.6）。
 - `curl | sh` 只靠同源的校验和不够 → 离线密钥签名，install.sh 写死公钥，用下载的 Node 验签（§7.8）。
 
