@@ -10,7 +10,8 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 
 - **`captaind`**：常驻后台的 daemon（TypeScript/Node），拥有所有 agent 进程（node-pty）、
   SQLite 数据库和唯一的写路径。关掉窗口，agent 继续干活。
-- **Captain 应用**：Electron + React，只是 daemon 的一个客户端，通过本地 socket 连接。
+- **Captain 界面**：一套 React 前端，两种外壳：Electron 桌面版和浏览器版（daemon 在 127.0.0.1 上提供）。都只是 daemon 的客户端。
+  两种都用不了时，`cap` CLI 本身就是完整的终端界面（§7.8）。
 
 任务树是真相源；有一个常驻的协调 agent（Captain）和按需启动的 worker agent。全部 TypeScript。
 
@@ -28,6 +29,7 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 - **对 agent 友好**：UI 能做的事 CLI 都能做（`--json`、非交互、明确退出码），AI 能完整驱动系统（§10）。
 - **感知外部事件**：轮询 GitHub PR 等外部状态，变化转成内部事件；任务声明订阅，daemon 用代码匹配并直接执行动作（改状态、唤醒负责的 agent、进 Needs you），LLM 不在路由路径上（§14）。
 - **轻量读代码**：只读查看、git / PR diff（含 PR 版本之间对比）、跳转到定义和引用，不做重 IDE（§19）。
+- **公司电脑也能装**：`curl … | sh` 装到用户目录，不用 DMG、不要管理员权限（§7.8）。
 - **可扩展的 Dashboard**：一个专门的面板，Luke 或 agent 能自由接入服务的 metrics、日志等外部数据，热加载；核心界面固定不开放（§18）。
 
 **非目标（v1）**
@@ -223,7 +225,7 @@ captain-ide/
     methods/
       define.ts                   # defineMethod()
       index.ts                    # METHODS：唯一方法表
-      task.ts plan.ts comment.ts run.ts ask.ts captain.ts git.ts source.ts watch.ts event.ts
+      task.ts plan.ts comment.ts run.ts ask.ts captain.ts git.ts source.ts watch.ts
       code.ts dashboard.ts secret.ts wiki.ts artifact.ts events.ts daemon.ts system.ts
     wire/ frames.ts  handshake.ts
 
@@ -1070,7 +1072,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   官方签名的 Node 和一个 localhost 端口。M0 在公司电脑上实测三件事：tarball 里的 Electron 能否启动；Node 能否加载原生模块；
   浏览器能否访问 `127.0.0.1:<port>`。
 - **再退一步：纯终端（Luke 12/14 定）**。如果 Electron 和浏览器版在公司电脑上都被拦，就只用终端：daemon + `cap`。
-  - 看状态：`cap task tree`、`cap asks`、`cap events --follow` 的文本输出；回答 ask、批准计划都有对应命令（方法表本来就覆盖全部动作，§10）。
+  - 看状态：`cap task tree`、`cap ask list`、`cap events tail --follow` 的文本输出；回答 ask、批准计划都有对应命令（方法表本来就覆盖全部动作，§10）。
   - 进 agent 的终端：`cap run attach <run>` 把 daemon 里的 pty 接到当前终端（raw 模式，纯 JS，不需要原生模块），
     `Ctrl+]` 脱离，agent 继续跑。Captain 用 §11 的终端退路（交互式会话），同样 attach 进去。
   - 代价：没有任务树图、diff 查看器、Dashboard；计划评审只能看生成的 `PLAN.md`。v1 不做全屏 TUI，真成了主要用法再考虑。
@@ -1296,10 +1298,10 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
 ### 10.2 命令形式
 
 `cap <名词> <动词> [位置参数] [--选项]`。名词：`task`、`plan`、`run`、`ask`、`comment`、`wiki`、
-`artifact`、`captain`、`events`、`daemon`。为了语法统一，原来的散装命令都归到名词下：`cap run heartbeat`、
+`artifact`、`captain`、`events`、`source`、`watch`、`code`、`dashboard`、`secret`、`token`、`web`、`daemon`。为了语法统一，原来的散装命令都归到名词下：`cap run heartbeat`、
 `cap task verify`、`cap captain checkpoint`、`cap captain prime`、`cap task brief`（生成 worker 的 brief）、
-`cap events export`、`cap events replay`。明确的例外只有四个：`cap whoami`、`cap schema`、`cap call`、
-`cap hook`（给 agent 的 hooks 用，人不直接调）。例如：
+`cap events export`、`cap events replay`。明确的例外：`cap whoami`、`cap schema`、`cap call`、
+`cap hook`（给 agent 的 hooks 用，人不直接调），以及安装相关的 `cap open`、`cap doctor`、`cap self-update`、`cap uninstall`（§7.8、§9.4）。例如：
 
 ```
 cap task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md
@@ -1310,6 +1312,8 @@ cap plan approve t_7f3a --dry-run           # 只校验，返回会产生的事�
 cap run start t_9c1d --model opus --effort high
 cap run send r_42 --text "先跑测试再改"     # working 时排队
 cap run screen r_42 --lines 60 --json       # 该 run 当前屏幕纯文本（来自 headless 终端）
+cap run attach r_42                         # 把该 run 的终端接到当前终端，Ctrl+] 脱离（§7.8）
+cap task archive t_7f3a                     # 归档整棵子树；delete 只有 user 能做（§5.9）
 cap wait --any r_42:idle r_43:idle a_13:answered --timeout 90s   # 任一满足即返回
 cap ask list --open --json
 cap ask answer a_13 --text "用 Postgres"    # 自动生成 wiki 决定
@@ -1367,7 +1371,7 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 
 另外的硬限制（配置里可调）：agent 发起的 spawn 每分钟上限、任务树最大深度、单个 agent 能建的子任务数上限，
 防止 agent 递归拆任务或疯狂起进程把机器和额度吃光。所有命令都以 actor 记进事件表，
-`cap events --actor r_42` 能查任何 agent 做过什么。
+`cap events tail --actor r_42` 能查任何 agent 做过什么。
 
 **诚实说明：在 agent 沙箱（§20.2）上线之前，这些护栏防的是失误，不防恶意。** 令牌和用户凭据都是同用户可读的文件或环境变量。
 沙箱让 agent 读不到 `user.key` 之后，`user` 身份才成为真正的边界。见 §20 和 R10。
@@ -1656,7 +1660,7 @@ CREATE TABLE subscriptions (
 - **分支租约**：每个任务分支同一时间只有一个持有者（默认是该子任务的 run）。worktree 里装一个 `pre-push` hook，通过 `cap`
   校验租约，不是持有者的 push 会被拒。这是**协作约定**，挡的是两个正常工作的 agent 撞车；agent 用 `--no-verify` 或删 hook
   就能绕过（§20.5）。
-- **leader 接手**：leader 认为需要介入时（比如修复要跨多个子任务、或者应该改计划），执行 `cap event claim <event-id>`：
+- **leader 接手**：leader 认为需要介入时（比如修复要跨多个子任务、或者应该改计划），执行 `cap events claim <event-id>`：
   租约转给 leader 指定的 run，原 handler 收到"已由 leader 接手，停止处理这个事件"的消息。这是显式的、会被记录的动作。
 - **自动升级**：handler 在规定时间内（默认 30 分钟）没有新的提交或回应，或者它的 run 已退出且恢复失败，事件自动升级：
   handler 改为 leader，leader 收到"需要你处理"的消息。
@@ -1699,7 +1703,7 @@ cap watch list --task t_9c1d --json
 - `daemon/src/subscriptions/`：`match.ts`（谓词求值，纯函数）、`actions.ts`、`coalesce.ts`。
 - Dashboard（§18）不再有自己的数据源实现，直接读 `sources/` 的最新快照。
 - **M2 末尾**：通用层 + `github-pr` + 全局订阅（`ask_user`），直接替代现在的 PR Watcher。
-- **M3**：任务级订阅，`wake_run` + `wake_leader`（默认两边都发）、handler 与分支租约、`cap event claim`、自动升级，`spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`。
+- **M3**：任务级订阅，`wake_run` + `wake_leader`（默认两边都发）、handler 与分支租约、`cap events claim`、自动升级，`spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`。
 - **以后**：文档类预设。
 
 ### 14.9 限制
@@ -1752,11 +1756,11 @@ Claude adapter：spawn / send / kill / hooks 状态。
 UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管）。手动派发。`ui` 从第一天就只经 `Transport`（§9.4），先只接 Electron。
 → 能建任务、点 Run、关窗口、过会儿再开看到它干完。
 
-**M2 · Captain + Needs you + 恢复（约 1 周）**
+**M2 · Captain + Needs you + 恢复 + 沙箱 + 浏览器版（约 2 周）**
 对账 + 会话恢复 + hook spool；护栏表和令牌；`--dry-run`、幂等键；Captain 长寿 headless run + 聊天气泡对话坞（含原始事件视图；“在终端里打开”时间够就做）；
 `asks` 收件箱（列表形式，含 route_to）；首页徽标聚合；Reaper；手动归档 / 删除和孤儿扫描（§5.9）；成本和上下文；checkpoint/prime；
 已结束 run 的回放；决定自动入 wiki（先只存）；GitHub PR 轮询 + 全局订阅（替代现在的 PR Watcher，§14）。
-浏览器版（WebSocket 传输、一次性登录、Host/Origin 校验，§9.4、§20.6）；`install.sh` + 离线签名 + `cap self-update`（§7.8）。
+agent 沙箱和用户凭据（§20.2、§20.3）；浏览器版（WebSocket 传输、一次性登录、Host/Origin 校验，§9.4、§20.6）；`install.sh` + 离线签名 + `cap self-update`（§7.8）。
 → 到这里应该能替代旧 Captain 的日常用法。
 
 **M3 · 任务树视图（约 1 周）**
@@ -2140,7 +2144,7 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 
 ### 19.7 风险（诚实版）
 
-- **滑向重 IDE**：每加一个"顺手"的功能都离 VS Code 更近。18.4 的边界就是为了挡这个；真需要重功能时直接跳到外部编辑器。
+- **滑向重 IDE**：每加一个"顺手"的功能都离 VS Code 更近。19.5 的边界就是为了挡这个；真需要重功能时直接跳到外部编辑器。
 - **tree-sitter 跳转是启发式**：同名符号、重载、动态语言里会跳错。界面上标“启发式”，需要精确时跳到外部编辑器。
 - **PR 旧版本取不到**：如果 watcher 没来得及在 force-push 前看到某个版本，那个版本就没有本地 ref；GitHub 上它可能已经不可达。
   轮询间隔 5 分钟意味着两次快速 push 之间的版本可能缺失，界面上如实显示"中间有版本未捕获"。
@@ -2176,8 +2180,8 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - **`user` 只认用户凭据**：`~/.captain/user.key`（0600，沙箱里的 agent 读不到）。Electron main 进程和 Luke 自己的终端
   用它连 daemon。不存在 `--as-user` 这种只靠 flag 的提权方式。
 - **沙箱上线前的过渡**：从 CLI 发起的 user 级写操作（批准计划、设置密钥、批准 command 源、`daemon *`）一律变成"待确认"，
-  由 Luke 在 Electron 里点确认（带外确认）。
-- **Electron 连接**也必须出示用户凭据，`hello {client:'app'}` 本身不代表任何身份。
+  由 Luke 在界面里确认（Electron 的原生对话框，或浏览器版另一个 origin 上的确认页，§20.6）。
+- **界面连接**也必须出示凭据：Electron 用 `user.key`，浏览器版用一次性码换来的会话 cookie（§20.6）；`hello {client:'app'}` 本身不代表任何身份。
 - **`external` 默认只读**。外部会话（Luke 另开的 Claude、脚本）需要写权限时，由 Luke 发一个有范围和期限的令牌：
   `cap token create --role leader --scope t_7f3a --ttl 2h`。这样 worker 去掉环境变量只会变成只读，而不是提权。
 - run 令牌防的是 agent 之间互相冒充；在沙箱上线前，它可以从进程环境里被读到，不是边界。
@@ -2306,6 +2310,8 @@ adapter 来时一定还要改。别把 v1 当作已经模型无关。
 
 **R8 · 范围。** 加了 daemon 和完整 CLI 之后工作量不小，估计 M0–M2 约 3 周全职量才能替代旧系统。
 建议 M2 之前新旧系统并行用，M2 达不到替代就停下来重新评估，而不是继续堆功能。
+v0.3 又往 M2 加了 agent 沙箱、浏览器版、curl 安装和任务清理，M0–M2 现实估计是 4 周左右。如果要压缩，
+先推迟“在终端里打开”，以及（公司电脑上 Electron 能用的话）浏览器版；沙箱不推迟。
 
 **R9 · Claude Code 自身在长出重叠能力**（后台会话、agent 视图、会话间消息）。已列为 M0 决策点，不只是脚注。
 长期看，Claude 专属的那部分进程管理可能越来越薄；这正是要坚持 adapter 边界的理由。
@@ -2318,6 +2324,7 @@ adapter 来时一定还要改。别把 v1 当作已经模型无关。
 **开放问题**
 
 - Q1：M0 的 `--bg` spike 如果成功，是否把 Claude 进程交给它？（我倾向：是，只要 attach 体验不变差。）
+- （Q2 快照位置已关闭：放仓库外，§20.9。）
 - Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
 
 ## 22. 未来方向：云端与多人（v1 不做）
