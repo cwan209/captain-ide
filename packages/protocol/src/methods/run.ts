@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PageParamsSchema, pageOf } from '../common.ts';
+import { PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
 import { RunSchema } from '../entities/run.ts';
 import { RoleSchema, RunStateSchema } from '../enums.ts';
 import { IdRefSchema } from '../ids.ts';
@@ -97,5 +97,27 @@ export const runMethods = defineMethods('run', {
     mutates: true,
     perm: { captain: 'own_run', leader: 'own_run', worker: 'own_run', verifier: 'own_run' },
     cli: { examples: ['cap run heartbeat --note "full build, ~10 min"'] },
+  }),
+
+  signal: method({
+    summary:
+      "Deliver one native agent signal (a hook payload or statusLine input) for the caller's own run.",
+    params: z.object({
+      /** Hook event name as the agent names it (`Stop`, `PostToolUse`…) or `statusline`. */
+      event: z.string().min(1).max(64),
+      /** Raw payload from the agent; only the adapter interprets it. */
+      payload: z.unknown(),
+      /** When the hook fired; spooled signals replay later and keep their original time. */
+      at: TimestampSchema,
+    }),
+    result: z.object({}),
+    mutates: true,
+    perm: { captain: 'own_run', leader: 'own_run', worker: 'own_run', verifier: 'own_run' },
+    cli: {
+      // `cap hook <event>` is the hand-written entry (cli/src/local/hook.ts); this is its transport.
+      path: ['run', 'signal'],
+      hidden: true,
+      examples: ['cap run signal --event Stop'],
+    },
   }),
 });

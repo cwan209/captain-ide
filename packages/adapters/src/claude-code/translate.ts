@@ -1,0 +1,159 @@
+import type { AgentEvent } from '@captain/protocol';
+import type { RawSignal, RunContext } from '../types.ts';
+import {
+  PermissionRequestSchema,
+  PostToolUseSchema,
+  SessionEndSchema,
+  SessionStartSchema,
+  StatusLineSchema,
+  StopFailureSchema,
+  StopSchema,
+  UserPromptSubmitSchema,
+} from './hook-schemas.ts';
+import { isTrustDialog } from './screen.ts';
+import { StreamAssistantSchema, StreamResultSchema } from './stream-schemas.ts';
+import { summarizeTool } from './tool-summary.ts';
+
+/**
+ * Hooks fire for both interactive and headless runs (the settings file applies to both), so hooks are
+ * the lifecycle source everywhere. The headless stream adds only what hooks lack: intermediate
+ * assistant text and the exact cost. Translating lifecycle from both would double every turn_ended.
+ */
+export function translate(raw: RawSignal, ctx: RunContext): readonly AgentEvent[] {
+  switch (raw.source) {
+    case 'hook':
+      return translateHook(raw.name, raw.data, ctx);
+    case 'stream':
+      return translateStream(raw.data);
+    case 'screen':
+      return isTrustDialog(raw.data)
+        ? [{ t: 'blocked', kind: 'workspace_trust', detail: ctx.plan.cwd }]
+        : [];
+  }
+}
+
+function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent[] {
+  switch (name) {
+    case 'SessionStart': {
+      const p = SessionStartSchema.safeParse(data);
+      if (!p.success) return [];
+      return [
+        {
+          t: 'session_started',
+          sessionRef: p.data.session_id ?? ctx.plan.sessionRef,
+          source: p.data.source,
+        },
+      ];
+    }
+    case 'UserPromptSubmit': {
+      const p = UserPromptSubmitSchema.safeParse(data);
+      if (!p.success) return [];
+      // A message delivered while the agent works joins the current turn (spike §2).
+      const midTurn = ctx.run.state === 'working' || ctx.run.state === 'waiting_permission';
+      const input: AgentEvent = { t: 'user_input', text: p.data.prompt, midTurn };
+      return midTurn ? [input] : [{ t: 'turn_started' }, input];
+    }
+    case 'PostToolUse': {
+      const p = PostToolUseSchema.safeParse(data);
+      if (!p.success) return [];
+      return [
+        {
+          t: 'tool_call',
+          name: p.data.tool_name,
+          ...summarizeTool(p.data.tool_name, p.data.tool_input, p.data.tool_response),
+        },
+      ];
+    }
+    case 'PermissionRequest': {
+      const p = PermissionRequestSchema.safeParse(data);
+      if (!p.success) return [];
+      const { summary } = summarizeTool(p.data.tool_name, p.data.tool_input, undefined);
+      return [
+        {
+          t: 'needs_approval',
+          requestId: p.data.tool_use_id ?? `${ctx.run.id}:${p.data.tool_name}`,
+          tool: p.data.tool_name,
+          detail: summary,
+        },
+      ];
+    }
+    case 'Stop': {
+      const p = StopSchema.safeParse(data);
+      if (!p.success) return [];
+      return [
+        {
+          t: 'turn_ended',
+          ...(p.data.last_assistant_message === undefined
+            ? {}
+            : { lastMessage: p.data.last_assistant_message }),
+          // Idle, not finished: background tasks keep working after the turn (§6.1).
+          backgroundWork: (p.data.background_tasks ?? []).length > 0,
+        },
+      ];
+    }
+    case 'StopFailure': {
+      const p = StopFailureSchema.safeParse(data);
+      if (!p.success) return [];
+      const message =
+        p.data.message ??
+        (typeof p.data.error === 'string' ? p.data.error : JSON.stringify(p.data.error ?? null));
+      const text = `${p.data.error_type ?? ''} ${message}`;
+      const kind = /rate.?limit|429|overloaded/i.test(text)
+        ? 'rate_limit'
+        : /auth|401|403|login/i.test(text)
+          ? 'auth'
+          : /api|5\d\d/i.test(text)
+            ? 'api'
+            : 'other';
+      return [{ t: 'error', kind, message, retryable: kind === 'rate_limit' || kind === 'api' }];
+    }
+    case 'Interrupt':
+      return [{ t: 'interrupted' }];
+    case 'SessionEnd': {
+      const p = SessionEndSchema.safeParse(data);
+      if (!p.success) return [{ t: 'session_ended' }];
+      return [
+        { t: 'session_ended', ...(p.data.reason === undefined ? {} : { reason: p.data.reason }) },
+      ];
+    }
+    case 'statusline': {
+      const p = StatusLineSchema.safeParse(data);
+      if (!p.success) return [];
+      const cw = p.data.context_window;
+      return [
+        {
+          t: 'usage',
+          source: 'statusline',
+          estimate: true,
+          ...(p.data.cost?.total_cost_usd === undefined
+            ? {}
+            : { costUsd: p.data.cost.total_cost_usd }),
+          ...(cw?.total_input_tokens === undefined ? {} : { ctxTokens: cw.total_input_tokens }),
+          ...(cw?.context_window_size === undefined ? {} : { ctxWindow: cw.context_window_size }),
+          ...(cw?.used_percentage === undefined ? {} : { ctxPct: cw.used_percentage }),
+        },
+      ];
+    }
+    default:
+      // Notification and anything newer: kept in the run log, no neutral meaning yet.
+      return [];
+  }
+}
+
+function translateStream(data: unknown): AgentEvent[] {
+  const assistant = StreamAssistantSchema.safeParse(data);
+  if (assistant.success) {
+    const out: AgentEvent[] = [];
+    for (const block of assistant.data.message.content) {
+      if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') {
+        out.push({ t: 'assistant_text', text: block.text });
+      }
+    }
+    return out;
+  }
+  const result = StreamResultSchema.safeParse(data);
+  if (result.success && result.data.total_cost_usd !== undefined) {
+    return [{ t: 'usage', source: 'stream', estimate: false, costUsd: result.data.total_cost_usd }];
+  }
+  return [];
+}

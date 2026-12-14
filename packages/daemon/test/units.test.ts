@@ -1,0 +1,57 @@
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { newId } from '@captain/protocol';
+import { describe, expect, test } from 'vitest';
+import { stateAfter } from '../src/domains/runs/reduce.ts';
+import { replaySpool } from '../src/domains/runs/spool.ts';
+import { quietLog } from './helpers.ts';
+
+describe('stateAfter', () => {
+  test('hooks drive §6.1; illegal or no-op moves give null', () => {
+    expect(
+      stateAfter('starting', { t: 'session_started', sessionRef: 's', source: 'startup' }),
+    ).toBe('idle');
+    expect(stateAfter('idle', { t: 'user_input', text: 'x', midTurn: false })).toBe('working');
+    expect(
+      stateAfter('working', { t: 'needs_approval', requestId: 'r', tool: 'Bash', detail: '' }),
+    ).toBe('waiting_permission');
+    expect(stateAfter('waiting_permission', { t: 'tool_call', name: 'Bash', summary: '' })).toBe(
+      'working',
+    );
+    expect(stateAfter('working', { t: 'turn_ended', backgroundWork: true })).toBe('idle');
+    expect(stateAfter('starting', { t: 'blocked', kind: 'workspace_trust' })).toBe('stuck');
+    expect(stateAfter('stuck', { t: 'turn_ended', backgroundWork: false })).toBe('idle');
+    // A late hook after the run ended changes nothing.
+    expect(stateAfter('exited', { t: 'turn_ended', backgroundWork: false })).toBeNull();
+    expect(stateAfter('idle', { t: 'usage', source: 'statusline', estimate: true })).toBeNull();
+    expect(stateAfter('idle', { t: 'turn_ended', backgroundWork: false })).toBeNull();
+  });
+});
+
+describe('replaySpool', () => {
+  test('replays in time order across files, skips torn lines, deletes files', async () => {
+    const dir = mkdtempSync('/tmp/cpt-spool-');
+    const a = newId('run');
+    const b = newId('run');
+    const line = (runId: string, event: string, at: string) =>
+      JSON.stringify({ runId, event, payload: {}, at });
+    writeFileSync(
+      join(dir, `${a}.jsonl`),
+      `${line(a, 'Stop', '2026-12-14T10:00:03.000Z')}\n${line(a, 'SessionStart', '2026-12-14T10:00:01.000Z')}\n{"torn`,
+    );
+    writeFileSync(
+      join(dir, `${b}.jsonl`),
+      `${line(b, 'UserPromptSubmit', '2026-12-14T10:00:02.000Z')}\n`,
+    );
+    const seen: string[] = [];
+    const n = await replaySpool(
+      dir,
+      (runId, event) => seen.push(`${runId === a ? 'a' : 'b'}:${event}`),
+      quietLog,
+    );
+    expect(n).toBe(3);
+    expect(seen).toEqual(['a:SessionStart', 'b:UserPromptSubmit', 'a:Stop']);
+    expect(readdirSync(dir)).toEqual([]);
+    rmSync(dir, { recursive: true });
+  });
+});

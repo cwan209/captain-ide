@@ -1,4 +1,4 @@
-import { CaptainError, ERROR_EXIT_CODES, METHODS } from '@captain/protocol';
+import { CaptainError, ERROR_EXIT_CODES, METHODS, type MethodDef } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { main } from '../src/main.ts';
 import { capture } from './support.ts';
@@ -92,7 +92,11 @@ describe('cap main', () => {
     expect(await main(h.io)).toBe(0);
     const commands = (envelope(h.stdout()) as { data: { commands: { method: string | null }[] } })
       .data.commands;
-    for (const name of Object.keys(METHODS)) expect(commands.map((c) => c.method)).toContain(name);
+    for (const m of Object.values(METHODS) as MethodDef[]) {
+      // Hidden methods are plumbing (run.signal behind `cap hook`), not commands.
+      if (m.cli.hidden === true) expect(commands.map((c) => c.method)).not.toContain(m.name);
+      else expect(commands.map((c) => c.method)).toContain(m.name);
+    }
 
     const one = capture(['task', 'new', '--help']);
     expect(await main(one.io)).toBe(0);

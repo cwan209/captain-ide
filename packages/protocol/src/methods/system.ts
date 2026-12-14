@@ -22,6 +22,24 @@ export const IdentitySchema = z.object({
 });
 export type Identity = z.infer<typeof IdentitySchema>;
 
+/**
+ * `starting`: only system.status and run.signal are served while hooks are replayed and runs
+ * reconciled (§7.2). `safe_mode`: crash loop, nothing is resumed or scheduled (§7.5).
+ */
+export const DaemonPhaseSchema = z.enum(['starting', 'ready', 'draining', 'safe_mode']);
+export type DaemonPhase = z.infer<typeof DaemonPhaseSchema>;
+
+export const DaemonStatusSchema = z.object({
+  protocol: z.string(),
+  buildHash: z.string(),
+  daemonEpoch: z.int().nonnegative(),
+  phase: DaemonPhaseSchema,
+  pid: z.int().positive(),
+  startedAt: z.iso.datetime({ offset: false }),
+  liveRuns: z.int().nonnegative(),
+});
+export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
+
 export const systemMethods = defineMethods('system', {
   whoami: method({
     summary:
@@ -31,5 +49,14 @@ export const systemMethods = defineMethods('system', {
     mutates: false,
     perm: READ_ANY,
     cli: { path: ['whoami'], examples: ['cap whoami --json'] },
+  }),
+
+  status: method({
+    summary: 'Daemon status: build, epoch, startup phase and live runs. Served during startup too.',
+    params: z.object({}),
+    result: DaemonStatusSchema,
+    mutates: false,
+    perm: READ_ANY,
+    cli: { path: ['status'], examples: ['cap status --json'] },
   }),
 });
