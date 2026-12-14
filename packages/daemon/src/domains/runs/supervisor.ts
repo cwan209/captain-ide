@@ -60,6 +60,8 @@ export interface SupervisorOptions {
   graceMs?: number;
   procRefreshMs?: number;
   initialSize?: { cols: number; rows: number };
+  /** How long a pty send waits for the input prompt to appear (default 1500 ms). */
+  promptWaitMs?: number;
 }
 
 export type StartResult =
@@ -102,6 +104,7 @@ export class Supervisor {
     this.opts = {
       graceMs: 5000,
       procRefreshMs: 30_000,
+      promptWaitMs: 1500,
       initialSize: { cols: 120, rows: 40 },
       ...opts,
     };
@@ -329,8 +332,15 @@ export class Supervisor {
       }
       case 'pty': {
         if (m.pty === undefined) return 'failed';
-        await m.screen.flush();
-        if (!atPrompt(m.screen.probe())) return 'not_at_prompt';
+        // The Stop hook can land before the TUI has redrawn its prompt, so a send right after a
+        // turn ends waits briefly for the prompt instead of giving up at once.
+        const deadline = Date.now() + this.opts.promptWaitMs;
+        for (;;) {
+          await m.screen.flush();
+          if (atPrompt(m.screen.probe())) break;
+          if (Date.now() >= deadline || this.runs.get(runId) !== m) return 'not_at_prompt';
+          await new Promise((r) => setTimeout(r, 50));
+        }
         m.pty.write(action.bytes);
         return 'delivered';
       }

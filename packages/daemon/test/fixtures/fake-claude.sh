@@ -27,6 +27,8 @@ turn() {
   printf 'working on: %s\r\n' "$1"
   json=$(node -e "process.stdout.write(JSON.stringify({session_id:process.argv[1],last_assistant_message:'did '+process.argv[2],background_tasks:[]}))" "$session" "$1")
   hook Stop "$json"
+  # Like the real TUI, the prompt is redrawn a moment after the Stop hook: a send must wait for it.
+  sleep 0.3
 }
 [ -n "$prompt" ] && turn "$prompt"
 while :; do
