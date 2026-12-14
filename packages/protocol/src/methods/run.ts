@@ -63,7 +63,7 @@ export const runMethods = defineMethods('run', {
     perm: USER_ONLY,
     cli: {
       positional: ['id'],
-      examples: ['cap run takeover r_42ab --on true', 'cap run takeover r_42ab --on false'],
+      examples: ['cap run takeover r_42ab --on', 'cap run takeover r_42ab --no-on'],
     },
   }),
 
