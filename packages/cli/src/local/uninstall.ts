@@ -5,7 +5,7 @@ import { CaptainError } from '@captain/protocol';
 import type { GlobalOpts } from '../args.ts';
 import { runDaemonCommand } from './daemon.ts';
 import type { LocalIo } from './io.ts';
-import { CLI_NAME, installLayout, isOurShim, LEGACY_CLI_NAMES } from './layout.ts';
+import { CLI_NAME, installLayout, isOurShim, LEGACY_CLI_NAMES, refuseForAgents } from './layout.ts';
 
 export const UNINSTALL_USAGE = `${CLI_NAME} uninstall [--purge] --yes   (preview with --dry-run)`;
 
@@ -49,6 +49,7 @@ export async function runUninstall(
   io: LocalIo,
   globals: GlobalOpts,
 ): Promise<number> {
+  refuseForAgents(io.env, 'uninstall');
   let purge = false;
   for (const a of args) {
     if (a === '--purge') purge = true;

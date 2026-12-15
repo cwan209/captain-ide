@@ -18,6 +18,7 @@ import {
   type InstallLayout,
   releasePubkey,
   REPO,
+  refuseForAgents,
   verifyTarball,
 } from './layout.ts';
 
@@ -85,6 +86,7 @@ export async function runSelfUpdate(
   io: LocalIo,
   globals: GlobalOpts,
 ): Promise<number> {
+  refuseForAgents(io.env, 'self-update');
   const opts = parse(args);
   const layout = installLayout(io.env);
   const installed = installedBuild(layout);

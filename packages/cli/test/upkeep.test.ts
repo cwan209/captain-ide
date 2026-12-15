@@ -235,6 +235,14 @@ describe('capi self-update', () => {
   });
 });
 
+describe('agent runs', () => {
+  test('cannot self-update or uninstall', async () => {
+    const env = { HOME: dir, CAPTAIN_HOME: join(dir, '.captain'), CAPTAIN_RUN_ID: 'r' };
+    await expect(runSelfUpdate([], io(env), G())).rejects.toThrow(/not for agent runs/);
+    await expect(runUninstall([], io(env), G({ yes: true }))).rejects.toThrow(/not for agent runs/);
+  });
+});
+
 describe('capi uninstall', () => {
   test('keeps data and foreign files; --purge takes the data directory and warns of worktrees', () => {
     const cap = fakeInstall(dir, 'h');

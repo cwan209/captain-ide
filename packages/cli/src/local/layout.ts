@@ -2,6 +2,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { existsSync, readFileSync, readlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { CaptainError } from '@captain/protocol';
 import { captainHome, type Env } from '../env.ts';
 
 /** The command name on PATH. `cap` was the old one; uninstall and doctor still look for its shim. */
@@ -99,4 +100,20 @@ export function releasePubkey(env: Env): string {
 
 export function assetName(platform: string = process.platform, arch: string = process.arch) {
   return `captain-${platform}-${arch}.tar.gz`;
+}
+
+/**
+ * self-update and uninstall change the person's install, so only the person runs them. They work
+ * without the daemon, so the daemon's permission table (§10.4) cannot refuse them; refuse here when
+ * the caller is an agent run. The sandbox (§22.2) is the real boundary; this keeps an agent from
+ * doing it by accident.
+ */
+export function refuseForAgents(env: Env, command: string): void {
+  if (env['CAPTAIN_RUN_ID'] !== undefined) {
+    throw new CaptainError(
+      'forbidden',
+      `${CLI_NAME} ${command} is for the person, not for agent runs`,
+      'ask the person to run it in their own terminal',
+    );
+  }
 }
