@@ -51,7 +51,7 @@
 
 ## 3. 布局草图
 
-设计稿（9 屏：Home、全屏 run、Needs you、分屏、树大纲、键位、单棵任务树、任务详情、Planner）：https://claude.ai/artifact/LQqj2hLpBhvQgF88ZRdKx1 。下面是 ASCII 版。
+设计稿（9 屏：Home、全屏 run、Needs you、分屏、树大纲、键位、单棵任务树、任务详情、Planner；状态用 emoji）：https://claude.ai/artifact/LQqj2hLpBhvQgF88ZRdKx1 。下面是 ASCII 版。
 
 **Home（默认）**
 
@@ -90,14 +90,14 @@
 **Tree（`^b t`）**：顶层任务的子树，缩进大纲 + 状态 + 依赖箭头的文字版（`⇠ t_3a`）。树图（React Flow）在终端里画不好，
 不硬画；要看图开网页版（`^b w` 调 `capi open` 定位到同一个任务）。
 
-## 4. 键位
+## 4. 键位（Luke 12/16：照 tmux）
 
-- 学 herdr 的三种模式：**导航模式**（默认，单键就是命令：`j/k` 移动、`enter` 打开、`a` 回答、`/` 搜索）、
-  **终端模式**（键都给 pane 里的 agent）、**前缀**（终端模式下按前缀后下一个键给 Captain）。
-- 前缀默认 **`Ctrl+b`**（你 herdr 的肌肉记忆），`~/.captain/config.json` 可改。
-  已知冲突：Claude Code 自己用 `Ctrl+b`（把 Bash 放后台）。解决办法和 tmux/herdr 一样：`^b ^b` 发一个真的 `^b` 进去。
-  如果你经常在 TUI 里跑 tmux，就得改前缀。这一点请你选（§9 Q2）。
-- `^b q` 脱离（TUI 退出，agent 照跑）；`^b ?` 全部键位；`^b z` 让当前 pane 全屏/还原。
+- 前缀 `Ctrl+b`，键位照 tmux。概念直接对上：session = 工作区（仓库），**window = 一个顶层任务**，pane = run 的真终端或 Captain 聊天。
+- tmux 原样：`^b d` 脱离、`^b c` 新任务、`^b n/p` 下/上个任务、`^b 0–9` 跳转、`^b w` choose-tree（任务树）、`^b ,` 改名、
+  `^b &` 归档、`^b %` / `^b "` 分屏、`^b o` / 方向键换 pane、`^b z` 放大、`^b x` 关 pane（run 不停）、`^b [` 翻屏、`^b :` 命令行（敲 capi 命令）、`^b ?` 帮助。
+- Captain 自己加的：`^b a` Needs you、`^b C` Captain 聊天、`^b P` Planner、`^b B` 浏览器开当前页。
+- 不在 pane 里时有单键导航（`j/k`、`enter`、`a`、`z`、`s`、`i`）；在真终端 pane 里，除了 `^b` 开头的，所有键都给 claude。
+- 已知冲突：Claude Code 自己用 `Ctrl+b`（Bash 放后台），所以要 `^b ^b` 透传；Luke 如果在 tmux 里跑 `capi tui`，得改其中一个的前缀。
 
 ## 5. 和 daemon / protocol v1 对接
 
@@ -160,6 +160,10 @@ B 可以作为**今天就能用的零成本过渡**：你自己在 tmux 里开�
 - 风险：三个界面要保持行为一致。缓解：所有操作都走同一张方法表，TUI 只是不同的画法；黑盒测试按方法测，不按界面测。
 
 ## 9. 分步交付与工作量
+
+> Luke 12/16：pane 里的终端必须是**真终端**（agent 的 pty，能直接打字、斜杠命令、Esc 都能用），TUI 跑在 iTerm2 / Terminal 里，不是 Electron 那种壳。
+> 所以"终端里嵌真终端"（客户端 `@xterm/headless` 模拟 + 画进 pane）不能再推到 T2，**挪进 T1**，T1 变成约 6–7 天。全屏直通保留，作为模拟出问题时的退路。
+
 
 估算按这个项目前面各条线的实际速度（agent 写、CI 验、Mac mini 真机冒烟），日历时间，不含你 review 的等待。
 
