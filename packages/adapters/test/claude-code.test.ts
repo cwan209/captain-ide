@@ -224,6 +224,57 @@ describe('plan', () => {
     expect(claude.plan(spec()).args).not.toContain('--strict-mcp-config');
   });
 
+  test("user settings: left out unless asked for, so the person's own hooks stay out of agents", () => {
+    const args = claude.plan(spec()).args;
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('project,local');
+    expect(claude.plan(spec({ policy: { loadUserSettings: true } })).args).not.toContain(
+      '--setting-sources',
+    );
+  });
+
+  test('mcp: a 0600 file only this run reads, its tools pre-approved, closed to Bash and Read', () => {
+    const server = {
+      type: 'http',
+      url: 'https://mcp.atlassian.com/v2/mcp',
+      headers: { Authorization: 'Basic c2VjcmV0' },
+    };
+    const p = claude.plan(
+      spec({
+        role: 'captain',
+        policy: { noUserMcp: true, allowRules: ['Read'], mcpServers: { atlassian: server } },
+        sandbox: {
+          captainHome: '/Users/me/.captain',
+          socketPath: '/Users/me/.captain/captaind.sock',
+          userHome: '/Users/me',
+          allowedDomains: [],
+        },
+      }),
+    );
+    const mcpPath = `/Users/me/.captain/runs/${runId}/mcp.json`;
+    const file = p.setupFiles.find((f) => f.path === mcpPath);
+    expect(file?.mode).toBe(0o600);
+    expect(JSON.parse(file?.content ?? '{}')).toEqual({ mcpServers: { atlassian: server } });
+    expect(p.args).toContain(`--mcp-config=${mcpPath}`);
+    expect(p.args).toContain('--strict-mcp-config');
+    const allowed = p.args.indexOf('--allowedTools');
+    expect(p.args.slice(allowed + 1, allowed + 3)).toEqual(['Read', 'mcp__atlassian']);
+
+    const settings = JSON.parse(p.setupFiles[0]?.content ?? '{}') as {
+      sandbox: { filesystem: { denyRead: string[] } };
+      permissions: { deny: string[] };
+    };
+    expect(settings.sandbox.filesystem.denyRead).toContain(mcpPath);
+    expect(settings.sandbox.filesystem.denyRead).toContain('/Users/me/.captain/secrets');
+    expect(settings.permissions.deny).toContain(`Read(/${mcpPath})`);
+    expect(settings.permissions.deny).toContain('Read(//Users/me/.captain/secrets/**)');
+  });
+
+  test('mcp: none configured, no file and no flag', () => {
+    const p = claude.plan(spec());
+    expect(p.setupFiles).toHaveLength(1);
+    expect(p.args.some((a) => a.startsWith('--mcp-config'))).toBe(false);
+  });
+
   test('captain is headless: stream-json, brief on stdin, no trust precondition', () => {
     const p = claude.plan(spec({ role: 'captain', policy: { maxBudgetUsd: 2 } }));
     expect(p.kind).toBe('headless');

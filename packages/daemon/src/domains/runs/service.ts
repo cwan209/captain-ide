@@ -1,3 +1,4 @@
+import type { AgentSetup } from '../../agentConfig.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -74,6 +75,7 @@ export interface RunsServiceDeps {
     sandbox?: { userHome: string; allowedDomains: readonly string[] } | undefined;
     agentPath?: string | undefined;
     hostEnv: Readonly<Record<string, string | undefined>>;
+    agentSetup?: (role: Role) => AgentSetup;
   };
   now?: () => string;
   /** Debounce for probing the screen of a starting run (trust dialog detection). */
@@ -322,7 +324,7 @@ export class RunsService {
         ? {}
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),
       ...(req.interactive === true ? { interactive: true } : {}),
-      policy: req.policy ?? {},
+      policy: { ...req.policy, ...this.d.env.agentSetup?.(req.role) },
       capPath: this.d.env.capPath,
       ...(sandbox === undefined ? {} : { sandbox }),
       runDir: this.d.supervisor.runDir(id),

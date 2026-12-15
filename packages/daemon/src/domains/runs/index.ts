@@ -1,3 +1,5 @@
+import type { AgentSetup } from '../../agentConfig.ts';
+import type { Role } from '@captain/protocol';
 import { join } from 'node:path';
 import { claudeCodeAdapter, type Adapter } from '@captain/adapters';
 import type { Core } from '@captain/core';
@@ -46,6 +48,8 @@ export interface RunsDomainOptions {
   /** git's common directory for a run's cwd (git domain, injected). */
   gitCommonDir?: (cwd: string) => Promise<string | undefined>;
   hostEnv: Readonly<Record<string, string | undefined>>;
+  /** MCP servers and user-settings choice per role, from config.json (agentConfig.ts). */
+  agentSetup?: ((role: Role) => AgentSetup) | undefined;
   bus: Bus;
   log: Logger;
   epoch: () => number;
@@ -136,6 +140,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       // The fake agent ignores Claude's settings; a sandbox block there would only mislead.
       sandbox: opts.fakeAgent === undefined ? opts.sandbox : undefined,
       hostEnv: opts.hostEnv,
+      ...(opts.agentSetup === undefined ? {} : { agentSetup: opts.agentSetup }),
     },
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),

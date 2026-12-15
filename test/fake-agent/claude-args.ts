@@ -33,6 +33,7 @@ const WITH_VALUE = new Set([
   '--max-turns',
   '--fallback-model',
   '--script',
+  '--setting-sources',
 ]);
 
 // Variadic in Claude: they swallow following words, which is why the adapter puts `--` before the
@@ -44,6 +45,7 @@ const VARIADIC = new Set([
   '--disallowed-tools',
   '--tools',
   '--add-dir',
+  '--mcp-config',
 ]);
 
 export function parseClaudeArgs(argv: readonly string[]): ClaudeArgs {

@@ -30,6 +30,7 @@ const CAPTAIN_HOME_ENTRIES = [
   'snapshots',
   'dashboards',
   'fixtures',
+  'secrets',
 ] as const;
 
 /** Files in the person's home that would run code or change Claude for everyone if written. */
@@ -63,7 +64,16 @@ export const DEFAULT_ALLOWED_DOMAINS: readonly string[] = [
 
 /** Secret files: unreadable from Bash and from the Read tool. */
 function secretPaths(s: SandboxSpec): string[] {
-  return [join(s.captainHome, 'user.key'), join(s.captainHome, 'bin', 'captain-keychain')];
+  return [
+    join(s.captainHome, 'user.key'),
+    join(s.captainHome, 'bin', 'captain-keychain'),
+    ...(s.secretFiles ?? []),
+  ];
+}
+
+/** Directories of secrets: tokens for MCP servers and sources (agentConfig.ts in the daemon). */
+function secretDirs(s: SandboxSpec): string[] {
+  return [join(s.captainHome, 'secrets')];
 }
 
 function join(dir: string, ...parts: string[]): string {
@@ -83,6 +93,7 @@ export interface ClaudeSandboxSettings {
 
 export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
   const secrets = secretPaths(s);
+  const dirs = secretDirs(s);
   const denyWrite = [
     ...CAPTAIN_HOME_ENTRIES.map((e) => join(s.captainHome, e)),
     ...HOME_WRITE_DENY.map((e) => join(s.userHome, e)),
@@ -98,7 +109,7 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
       // Inside the sandbox a Bash command needs no prompt; outside it none may run at all.
       autoAllowBashIfSandboxed: true,
       allowUnsandboxedCommands: false,
-      filesystem: { denyRead: secrets, allowWrite, denyWrite },
+      filesystem: { denyRead: [...secrets, ...dirs], allowWrite, denyWrite },
       network: { allowUnixSockets: [s.socketPath], allowedDomains: [...s.allowedDomains] },
     },
     // Permission paths: `//` starts an absolute path. Only exact secrets: a broad Edit deny on
@@ -106,6 +117,7 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
     permissions: {
       deny: [
         ...secrets.flatMap((p) => [`Read(/${p})`, `Edit(/${p})`]),
+        ...dirs.flatMap((p) => [`Read(/${p}/**)`, `Edit(/${p}/**)`]),
         `Edit(/${join(s.captainHome, 'config.json')})`,
       ],
     },
