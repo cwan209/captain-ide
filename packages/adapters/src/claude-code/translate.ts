@@ -2,6 +2,7 @@ import type { AgentEvent } from '@captain/protocol';
 import type { RawSignal, RunContext } from '../types.ts';
 import {
   PermissionRequestSchema,
+  PostToolUseFailureSchema,
   PostToolUseSchema,
   SessionEndSchema,
   SessionStartSchema,
@@ -12,7 +13,7 @@ import {
 } from './hook-schemas.ts';
 import { isTrustDialog } from './screen.ts';
 import { StreamAssistantSchema, StreamResultSchema } from './stream-schemas.ts';
-import { summarizeTool } from './tool-summary.ts';
+import { summarizeTool, summarizeToolFailure } from './tool-summary.ts';
 
 /**
  * Hooks fire for both interactive and headless runs (the settings file applies to both), so hooks are
@@ -61,6 +62,17 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
           t: 'tool_call',
           name: p.data.tool_name,
           ...summarizeTool(p.data.tool_name, p.data.tool_input, p.data.tool_response),
+        },
+      ];
+    }
+    case 'PostToolUseFailure': {
+      const p = PostToolUseFailureSchema.safeParse(data);
+      if (!p.success) return [];
+      return [
+        {
+          t: 'tool_call',
+          name: p.data.tool_name,
+          ...summarizeToolFailure(p.data.tool_name, p.data.tool_input, p.data.error),
         },
       ];
     }

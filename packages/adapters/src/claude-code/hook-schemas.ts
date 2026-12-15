@@ -17,6 +17,14 @@ export const PostToolUseSchema = base.extend({
   tool_response: z.unknown().optional(),
   tool_use_id: z.string().optional(),
 });
+export const PostToolUseFailureSchema = base.extend({
+  tool_name: z.string().catch('unknown'),
+  tool_input: z.unknown().optional(),
+  tool_use_id: z.string().optional(),
+  /** "Exit code 1\nls: …" for Bash; the tool's error text otherwise. */
+  error: z.string().catch(''),
+  is_interrupt: z.boolean().optional(),
+});
 export const PermissionRequestSchema = base.extend({
   tool_name: z.string().catch('unknown'),
   tool_input: z.unknown().optional(),

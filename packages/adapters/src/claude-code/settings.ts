@@ -8,6 +8,8 @@ export const HOOK_EVENTS = [
   'SessionStart',
   'UserPromptSubmit',
   'PostToolUse',
+  // A failed tool call fires this instead of PostToolUse (recorded from Claude Code 2.1.347).
+  'PostToolUseFailure',
   'PermissionRequest',
   'Notification',
   'Stop',
@@ -17,7 +19,11 @@ export const HOOK_EVENTS = [
 ] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
 
-const TOOL_EVENTS: ReadonlySet<HookEvent> = new Set(['PostToolUse', 'PermissionRequest']);
+const TOOL_EVENTS: ReadonlySet<HookEvent> = new Set([
+  'PostToolUse',
+  'PostToolUseFailure',
+  'PermissionRequest',
+]);
 
 /** `cap hook` gives up after 1 s and spools; the agent-side timeout is only a backstop. */
 const HOOK_TIMEOUT_S = 5;

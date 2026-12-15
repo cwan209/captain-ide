@@ -121,7 +121,8 @@ describe('plan', () => {
     expect(s.hooks['Stop']?.[0]?.hooks[0]?.command).toBe(
       "'/Users/me/.captain/daemon/current/bin/cap' hook Stop",
     );
-    expect(Object.keys(s.hooks)).toHaveLength(9);
+    expect(Object.keys(s.hooks)).toHaveLength(10);
+    expect(s.hooks['PostToolUseFailure']?.[0]).toMatchObject({ matcher: '*' });
     expect(s.statusLine.command).toMatch(/hook statusline$/);
   });
 
@@ -298,6 +299,17 @@ describe('translate recorded Claude Code payloads', () => {
     ]);
     expect(rec('Stop')).toEqual([{ t: 'turn_ended', lastMessage: 'DONE', backgroundWork: false }]);
     expect(rec('SessionEnd')).toEqual([{ t: 'session_ended', reason: 'prompt_input_exit' }]);
+  });
+
+  test('PostToolUseFailure → a failed tool_call with the first line of the error', () => {
+    expect(rec('PostToolUseFailure')).toEqual([
+      {
+        t: 'tool_call',
+        name: 'Bash',
+        summary: 'Bash: ls ./no-such-file — failed: Exit code 1',
+        ok: false,
+      },
+    ]);
   });
 
   test('PermissionRequest carries no tool_use_id: the request id falls back to run and tool', () => {

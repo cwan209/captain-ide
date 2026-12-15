@@ -76,3 +76,18 @@ export function summarizeTool(
     ...(refs.length === 0 ? {} : { refs }),
   };
 }
+
+/** "Bash: ls x — failed: Exit code 1". Claude sends a failed call as PostToolUseFailure, never PostToolUse. */
+export function summarizeToolFailure(
+  name: string,
+  input: unknown,
+  error: string,
+): { summary: string; ok: false; refs?: Ref[] } {
+  const { summary, refs } = summarizeTool(name, input, undefined);
+  const why = oneLine(error);
+  return {
+    summary: why === '' ? `${summary} — failed` : `${summary} — failed: ${why}`,
+    ok: false,
+    ...(refs === undefined ? {} : { refs }),
+  };
+}

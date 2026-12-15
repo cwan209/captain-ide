@@ -13,7 +13,7 @@ What the recording showed, compared with the hand-written versions:
 - `PermissionRequest` has **no** `tool_use_id` (it has `permission_suggestions`), so the adapter's
   request id falls back to `<run>:<tool>`.
 - `PostToolUse` fires only for calls that succeeded. A failed call fires `PostToolUseFailure`
-  (`error: "Exit code 1\n…"`, `is_interrupt`), which Captain does not hook yet.
+  (`error: "Exit code 1\n…"`, `is_interrupt`); Captain hooks both.
 - Edit's `tool_response` has no `success` flag; Bash's has no exit code, and `stdout` loses its
   trailing newline.
 - `effort` is an object (`{"level":"medium"}`), not a string. Every event also carries `cwd`,
