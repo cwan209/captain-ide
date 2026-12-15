@@ -67,12 +67,16 @@ export async function interruptPreviousRuns(
       });
     }
     if (repo.transition(run.id, 'interrupted', 'certain', 'reconciler:daemon_restart') !== null) {
-      repo.ask({
-        body: `Run ${run.id} was ${run.state} when the daemon stopped; its process is gone. Start it again (its session can be resumed).`,
-        kind: 'interrupted',
-        runId: run.id,
-        taskId: run.taskId,
-      });
+      // Captain resumes itself once the daemon is ready (captain/service recover); an ask for it
+      // would sit in Needs you after it is already back.
+      if (run.role !== 'captain') {
+        repo.ask({
+          body: `Run ${run.id} was ${run.state} when the daemon stopped; its process is gone. Start it again (its session can be resumed).`,
+          kind: 'interrupted',
+          runId: run.id,
+          taskId: run.taskId,
+        });
+      }
       log.warn('run interrupted by daemon restart', { runId: run.id, was: run.state });
     }
     interrupted++;

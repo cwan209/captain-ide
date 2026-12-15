@@ -160,12 +160,17 @@ export class Chat {
     this.current = null;
   }
 
-  /** Output nobody asked for (no turn pending): a system turn of its own. */
+  /** Output nobody asked for (no turn pending): a system turn of its own, open until Stop. */
   private spontaneous(kind: CaptainMessageKind, body: string): ChatRow[] {
-    return [{ ...this.newTurn('system'), kind, body }];
+    const t = this.newTurn('system');
+    if (kind === 'assistant_text') this.current?.texts.add(body);
+    return [{ ...t, kind, body }];
   }
 
   private newTurn(origin: Origin): { turnId: string; origin: Origin } {
-    return { turnId: randomUUID(), origin };
+    const turn: Turn = { id: randomUUID(), origin, wire: '', texts: new Set() };
+    // Later output of the same unprompted stretch joins it instead of starting a turn each.
+    this.current = turn;
+    return { turnId: turn.id, origin };
   }
 }

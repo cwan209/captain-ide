@@ -400,7 +400,7 @@ export class CaptainService {
       const task = this.d.core().query.tasks.get({ id: e.entityId }).task;
       void this.notify(
         'agent',
-        `Task ${shortId(task.id)} "${task.title}" is now ${intent} (by ${e.actor}).`,
+        `Task ${shortId(task.id)} "${task.title}" is now ${intent} (by ${actorLabel(e.actor)}).`,
       );
       return;
     }
@@ -434,4 +434,9 @@ async function readTail(
   } catch {
     return null;
   }
+}
+
+/** `run:r_<32 hex>` → `run r_1a2b3c4d`: the short form people and Captain use. */
+function actorLabel(actor: string): string {
+  return actor.startsWith('run:') ? `run ${shortId(actor.slice(4))}` : actor;
 }

@@ -58,6 +58,18 @@ describe('Chat: turn assembly', () => {
     expect(chat.pendingTurns).toBe(0);
   });
 
+  test('unprompted output is one system turn until Stop', () => {
+    const chat = new Chat();
+    const a = chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'cap task tree' }));
+    const b = chat.onEvent(ev({ t: 'assistant_text', text: 'checked' }));
+    const c = chat.onEvent(ev({ t: 'turn_ended', lastMessage: 'checked', backgroundWork: false }));
+    expect(a[0]?.origin).toBe('system');
+    expect(b[0]?.turnId).toBe(a[0]?.turnId);
+    expect(c).toEqual([]);
+    const d = chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'ls' }));
+    expect(d[0]?.turnId).not.toBe(a[0]?.turnId);
+  });
+
   test('typed in the terminal: a person turn of its own; interrupt closes a turn', () => {
     const chat = new Chat();
     const rows = chat.onEvent(ev({ t: 'user_input', text: 'hi from the TUI', midTurn: false }));

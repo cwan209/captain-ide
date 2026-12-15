@@ -82,6 +82,9 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     const after = await rows(w);
     expect(after.slice(0, first.length)).toEqual(first);
     expect(after.at(-1)).toBe('system/event: Resumed after the daemon restarted');
+    // Captain came back on its own, so nothing about it waits in Needs you.
+    const open = await w.capJson<{ items: { runId: string | null }[] }>`ask list --state open`;
+    expect(open.items.filter((a) => a.runId === sent.runId)).toEqual([]);
 
     await w.capJson`captain send ${'still there?'}`;
     await until(

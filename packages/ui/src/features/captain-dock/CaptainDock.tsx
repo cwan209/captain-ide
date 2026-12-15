@@ -15,6 +15,8 @@ interface LocalLine {
   key: string;
   text: string;
   tone: 'muted' | 'bad';
+  /** When it was produced, to sit in time order among the messages. */
+  at: string;
 }
 
 let localSeq = 0;
@@ -22,7 +24,33 @@ const local = (text: string, tone: LocalLine['tone'] = 'muted'): LocalLine => ({
   key: `local-${++localSeq}`,
   text,
   tone,
+  at: new Date().toISOString(),
 });
+
+/** Time of a dock item, for ordering local lines among messages. */
+function itemAt(item: DockItem): string {
+  return item.kind === 'tools' ? (item.rows[0]?.createdAt ?? '') : item.at;
+}
+
+type Entry = { local: false; item: DockItem } | { local: true; line: LocalLine };
+
+/** Messages in their order, with each local line placed after the messages older than it. */
+function interleave(items: readonly DockItem[], lines: readonly LocalLine[]): Entry[] {
+  const out: Entry[] = [];
+  let j = 0;
+  for (const item of items) {
+    while (j < lines.length && (lines[j]?.at ?? '') < itemAt(item)) {
+      const line = lines[j++];
+      if (line !== undefined) out.push({ local: true, line });
+    }
+    out.push({ local: false, item });
+  }
+  for (; j < lines.length; j++) {
+    const line = lines[j];
+    if (line !== undefined) out.push({ local: true, line });
+  }
+  return out;
+}
 
 /**
  * The Captain dock (§11, design DECISIONS: chat under the task list). Shows only the conversation
@@ -218,14 +246,15 @@ export function CaptainDock() {
                   : 'No conversation yet. Your first message starts Captain.'}
               </p>
             ) : null}
-            {items.map((item) => (
-              <Item key={item.key} item={item} />
-            ))}
-            {lines.map((l) => (
-              <pre key={l.key} className={`dock-local tone-${l.tone}`}>
-                {l.text}
-              </pre>
-            ))}
+            {interleave(items, lines).map((e) =>
+              e.local ? (
+                <pre key={e.line.key} className={`dock-local tone-${e.line.tone}`}>
+                  {e.line.text}
+                </pre>
+              ) : (
+                <Item key={e.item.key} item={e.item} />
+              ),
+            )}
           </div>
           {rawOpen ? <RawView /> : null}
         </div>
