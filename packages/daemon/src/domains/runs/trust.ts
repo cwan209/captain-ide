@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, isAbsolute } from 'node:path';
+import { basename, dirname, join, relative, isAbsolute } from 'node:path';
 import type { Logger } from '../../log.ts';
 
 export type TrustState = 'trusted' | 'untrusted' | 'unknown';
@@ -48,14 +48,63 @@ const BACKUP_PREFIX = 'claude.json.';
 
 /**
  * Record Claude's workspace trust for a directory Captain created (Luke, 12/14: allowed for
- * Captain's own worktrees only). Claude rewrites this file itself, so the write is careful:
+ * Captain's own worktrees only). The caller decides whether `dir` is Captain's own; this function
+ * only writes.
+ */
+export async function grantClaudeTrust(dir: string, opts: GrantOptions): Promise<GrantResult> {
+  const keys = await candidates(dir);
+  const r = await editClaudeConfig(opts, (projects) => {
+    if (keys.some((k) => isAccepted(projects[k]))) return null;
+    // Claude keys projects by the resolved working directory.
+    const key = keys[keys.length - 1] ?? dir;
+    const entry = projects[key];
+    const merged = {
+      ...(typeof entry === 'object' && entry !== null ? entry : {}),
+      hasTrustDialogAccepted: true,
+    };
+    return { ...projects, [key]: merged };
+  });
+  if (r.granted && r.backup !== null) {
+    opts.log.info('workspace trust written to ~/.claude.json', { dir, backup: r.backup });
+  }
+  return r;
+}
+
+/**
+ * Drop Claude's project entry for a worktree Captain removed (§5.9, §8.2), so ~/.claude.json does
+ * not keep trust for a path a later directory could reuse. Same careful write as the grant. The
+ * directory is already gone, so its realpath is rebuilt from the parent's.
+ */
+export async function revokeClaudeTrust(dir: string, opts: GrantOptions): Promise<GrantResult> {
+  const keys = new Set([dir]);
+  try {
+    keys.add(join(await realpath(dirname(dir)), basename(dir)));
+  } catch {
+    /* parent gone too: only the path as given */
+  }
+  const r = await editClaudeConfig(opts, (projects) => {
+    const present = [...keys].filter((k) => k in projects);
+    if (present.length === 0) return null;
+    return Object.fromEntries(Object.entries(projects).filter(([k]) => !keys.has(k)));
+  });
+  if (r.granted && r.backup !== null) {
+    opts.log.info('workspace trust removed from ~/.claude.json', { dir, backup: r.backup });
+  }
+  return r;
+}
+
+/**
+ * Read ~/.claude.json, let `edit` return new `projects` (or null: nothing to do), write it back.
+ * Claude rewrites this file itself, so the write is careful:
  * - never creates the file, never writes through a symlink, keeps every other key;
  * - copies the file to backupDir first;
  * - writes a temp file next to it and renames it over, after checking the file did not change
  *   since it was read (else re-reads, up to three times).
- * The caller decides whether `dir` is Captain's own; this function only writes.
  */
-export async function grantClaudeTrust(dir: string, opts: GrantOptions): Promise<GrantResult> {
+async function editClaudeConfig(
+  opts: GrantOptions,
+  edit: (projects: Record<string, unknown>) => Record<string, unknown> | null,
+): Promise<GrantResult> {
   const path = join(opts.home, FILE);
   for (let attempt = 0; attempt < 3; attempt++) {
     let st;
@@ -82,18 +131,9 @@ export async function grantClaudeTrust(dir: string, opts: GrantOptions): Promise
     if (existing !== undefined && projectsOf(obj) === null) {
       return { granted: false, reason: `${path}: "projects" is not an object` };
     }
-    const projects = projectsOf(obj) ?? {};
-    const keys = await candidates(dir);
-    if (keys.some((k) => isAccepted(projects[k]))) return { granted: true, backup: null };
-
-    // Claude keys projects by the resolved working directory.
-    const key = keys[keys.length - 1] ?? dir;
-    const entry = projects[key];
-    const merged = {
-      ...(typeof entry === 'object' && entry !== null ? entry : {}),
-      hasTrustDialogAccepted: true,
-    };
-    const next = { ...obj, projects: { ...projects, [key]: merged } };
+    const projects = edit(projectsOf(obj) ?? {});
+    if (projects === null) return { granted: true, backup: null };
+    const next = { ...obj, projects };
 
     const backup = await writeBackup(raw, opts);
     const tmp = join(dirname(path), `${FILE}.captain-${randomBytes(6).toString('hex')}.tmp`);
@@ -104,7 +144,6 @@ export async function grantClaudeTrust(dir: string, opts: GrantOptions): Promise
       continue;
     }
     await rename(tmp, path);
-    opts.log.info('workspace trust written to ~/.claude.json', { dir: key, backup });
     return { granted: true, backup };
   }
   return { granted: false, reason: `${path} kept changing while Captain tried to update it` };

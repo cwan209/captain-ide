@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { claudeCodeAdapter, type Adapter } from '@captain/adapters';
 import type { Core } from '@captain/core';
+import type { TaskId } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import type { Logger } from '../../log.ts';
 import { withFakeAgent } from './fakeAgent.ts';
@@ -8,7 +9,13 @@ import { interruptPreviousRuns, reapOrphans } from './reconciler.ts';
 import { RunRepo } from './repo.ts';
 import { RunsService } from './service.ts';
 import { Supervisor } from './supervisor.ts';
-import { claudeTrust, grantClaudeTrust, isCaptainOwned, type TrustState } from './trust.ts';
+import {
+  claudeTrust,
+  grantClaudeTrust,
+  isCaptainOwned,
+  revokeClaudeTrust,
+  type TrustState,
+} from './trust.ts';
 
 export { RunsService, type SendOutcome, type StartRunRequest } from './service.ts';
 export { replaySpool, SpoolLineSchema, type SpoolLine } from './spool.ts';
@@ -33,6 +40,8 @@ export interface RunsDomainOptions {
   fakeAgent?: { entry: string; nodePath: string } | undefined;
   adapters?: ReadonlyMap<string, Adapter>;
   trust?: (dir: string) => Promise<TrustState>;
+  /** A task run's working directory: its worktree (issue #58), made by the git domain. */
+  taskCwd?: (taskId: TaskId) => Promise<string>;
   graceMs?: number;
   probeDelayMs?: number;
   approvalWaitMs?: number;
@@ -43,6 +52,8 @@ export interface RunsDomain {
   service: RunsService;
   /** Terminal attach for the server's terminal connections. */
   terminal: Pick<Supervisor, 'attach' | 'input' | 'resize' | 'setTakenOver' | 'has'>;
+  /** A Captain worktree is gone: drop its Claude trust entry (§8.2). */
+  revokeTrust(dir: string): Promise<void>;
   /** Startup step 4 (§7.2): orphans from proc records, then runs the DB still calls live. */
   reconcile(): Promise<{ orphanedProcs: number; interruptedRuns: number }>;
   stop(reason: 'drain' | 'shutdown'): Promise<void>;
@@ -97,12 +108,23 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     },
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
+    ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),
   });
   ref.service = service;
   return {
     service,
     terminal: supervisor,
+    revokeTrust: async (dir) => {
+      if (hostHome === '' || opts.worktreesDir === undefined) return;
+      if (!isCaptainOwned(dir, opts.worktreesDir)) return;
+      const r = await revokeClaudeTrust(dir, {
+        home: hostHome,
+        backupDir: opts.backupsDir ?? join(opts.home, 'backups'),
+        log,
+      });
+      if (!r.granted) log.warn('workspace trust not removed', { dir, reason: r.reason });
+    },
     reconcile: async () => {
       const orphans = await reapOrphans(opts.runsDir, log, { graceMs });
       const interruptedRuns = await interruptPreviousRuns(repo, log, { graceMs });

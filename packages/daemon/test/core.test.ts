@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { listProcesses } from '../src/domains/runs/supervisor.ts';
-import { controlClient, startTest, tmpHome, until, userCredential } from './helpers.ts';
+import { controlClient, startTest, tmpHome, tmpRepo, until, userCredential } from './helpers.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -12,7 +12,7 @@ afterEach(async () => {
 
 describe('daemon on core', () => {
   test('task → run.start → idle, all over the socket; events replay and stream', async () => {
-    const workspace = mkdtempSync('/tmp/cpt-ws-');
+    const workspace = tmpRepo();
     cleanups.push(() => {
       rmSync(workspace, { recursive: true, force: true });
     });
@@ -40,8 +40,13 @@ describe('daemon on core', () => {
     const started = await c.call('run.start', { taskId });
     expect(started).toMatchObject({
       ok: true,
-      result: { run: { state: 'starting', role: 'worker', cwd: workspace } },
+      result: {
+        run: { state: 'starting', role: 'worker', cwd: join(t.config.worktreesDir, taskId) },
+      },
     });
+    // The run works in the task's own worktree, on the task's branch (issue #58).
+    const wt = join(t.config.worktreesDir, taskId);
+    expect(existsSync(join(wt, 'README.md'))).toBe(true);
     const runId = (started['result'] as { run: { id: string } }).run.id;
 
     const waited = await c.call('events.wait', {
@@ -71,6 +76,11 @@ describe('daemon on core', () => {
     const deleted = await c.call('task.delete', { id: taskId }, { confirmed: true });
     expect(deleted).toMatchObject({ ok: true, result: { tasks: 1, runs: 1 } });
     expect(existsSync(runDir)).toBe(false);
+    // Its worktree went with it, and the branch too: it held nothing main lacks.
+    expect(existsSync(wt)).toBe(false);
+    expect(
+      execFileSync('git', ['branch', '--list', `captain/${taskId}`], { cwd: workspace }).toString(),
+    ).toBe('');
     expect(await c.call('task.get', { id: taskId })).toMatchObject({
       ok: false,
       error: { code: 'not_found' },

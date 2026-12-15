@@ -21,11 +21,15 @@ export const report = command(
         ? { kind: it.kind, target: it.target, done: true }
         : { ...it, done: false, error };
     });
-    const state = items.every((i) => i.done)
-      ? 'done'
-      : items.some((i) => i.error !== undefined)
-        ? 'needs_attention'
-        : 'pending';
+    // Files, worktrees and branches are removed by different daemon domains, one report each:
+    // the job needs attention only once every unfinished item has failed.
+    const open = items.filter((i) => !i.done);
+    const state =
+      open.length === 0
+        ? 'done'
+        : open.every((i) => i.error !== undefined)
+          ? 'needs_attention'
+          : 'pending';
     tx.db
       .prepare('UPDATE cleanup_jobs SET items = ?, state = ? WHERE id = ?')
       .run(JSON.stringify(items), state, job.id);

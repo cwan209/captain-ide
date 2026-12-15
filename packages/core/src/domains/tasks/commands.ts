@@ -14,8 +14,9 @@ import type { Db } from '../../db/types.ts';
 import { definedOnly, diff, resolveId } from '../../sql.ts';
 import { command, type Tx } from '../../tx.ts';
 import { dismissOpenAsks } from '../asks/commands.ts';
-import { insertJob } from '../cleanup/rows.ts';
+import { insertJob, type CleanupItem } from '../cleanup/rows.ts';
 import { runsOfTasks, selectRuns, writeRun } from '../runs/rows.ts';
+import { worktreesOf } from '../worktrees/rows.ts';
 import { childrenOf, findTask, insertTask, loadTask, subtreeIds, writeTask } from './rows.ts';
 
 const asTaskId = (id: string): TaskId => TaskSchema.shape.id.parse(id);
@@ -301,6 +302,8 @@ export interface DeleteResult {
   eventsPurged: number;
   /** Run log files to remove; the daemon also derives keyframe dirs from them. */
   logPaths: string[];
+  /** Worktree directories still on disk; the cleanup job removes them (§5.9). */
+  worktrees: string[];
   cleanupJobId: CleanupJobId | null;
 }
 
@@ -313,99 +316,112 @@ export interface DeleteResult {
  * blocker or blocked task. References from surviving rows (a run resumed from a deleted run) are
  * cleared with ordinary update events, so replaying what remains reaches the same state.
  */
-export const remove = command('task.delete', (tx, p: { id: string }): DeleteResult => {
-  const { db, ctx } = tx;
-  const root = resolveTask(db, p.id);
-  const taskIds = subtreeIds(db, root.id);
-  const live = liveRunsIn(db, taskIds);
-  if (live.length > 0) {
-    throw new CaptainError(
-      'forbidden',
-      `${live.length} run(s) in this subtree are still active`,
-      'stop them first (--stop-runs)',
-      { runs: live },
-    );
-  }
-  const runs = runsOfTasks(db, taskIds);
-  const runIds = runs.map((r) => r.id);
-  const tasksJson = JSON.stringify(taskIds);
-  const runsJson = JSON.stringify(runIds);
-  const IN = (param: string) => `IN (SELECT value FROM json_each(${param}))`;
+export const remove = command(
+  'task.delete',
+  (tx, p: { id: string; deleteBranches?: readonly string[] }): DeleteResult => {
+    const { db, ctx } = tx;
+    const root = resolveTask(db, p.id);
+    const taskIds = subtreeIds(db, root.id);
+    const live = liveRunsIn(db, taskIds);
+    if (live.length > 0) {
+      throw new CaptainError(
+        'forbidden',
+        `${live.length} run(s) in this subtree are still active`,
+        'stop them first (--stop-runs)',
+        { runs: live },
+      );
+    }
+    const runs = runsOfTasks(db, taskIds);
+    const runIds = runs.map((r) => r.id);
+    const tasksJson = JSON.stringify(taskIds);
+    const runsJson = JSON.stringify(runIds);
+    const IN = (param: string) => `IN (SELECT value FROM json_each(${param}))`;
 
-  for (const r of runsOutside(db, runsJson, tasksJson)) {
-    writeRun(db, r.id, { resumedFrom: null });
-    tx.emit({
-      type: 'run.updated',
-      entity: 'run',
-      entityId: r.id,
-      payload: { before: { resumedFrom: r.resumedFrom }, after: { resumedFrom: null } },
-    });
-  }
+    for (const r of runsOutside(db, runsJson, tasksJson)) {
+      writeRun(db, r.id, { resumedFrom: null });
+      tx.emit({
+        type: 'run.updated',
+        entity: 'run',
+        entityId: r.id,
+        payload: { before: { resumedFrom: r.resumedFrom }, after: { resumedFrom: null } },
+      });
+    }
 
-  const askIds = db
-    .prepare(`SELECT id FROM asks WHERE task_id ${IN('@t')} OR run_id ${IN('@r')}`)
-    .pluck()
-    .all({ t: tasksJson, r: runsJson })
-    .filter((x): x is string => typeof x === 'string');
-  const asksJson = JSON.stringify(askIds);
+    const askIds = db
+      .prepare(`SELECT id FROM asks WHERE task_id ${IN('@t')} OR run_id ${IN('@r')}`)
+      .pluck()
+      .all({ t: tasksJson, r: runsJson })
+      .filter((x): x is string => typeof x === 'string');
+    const asksJson = JSON.stringify(askIds);
 
-  const eventsPurged = db
-    .prepare(
-      `DELETE FROM events WHERE
+    const eventsPurged = db
+      .prepare(
+        `DELETE FROM events WHERE
          (entity = 'task' AND entity_id ${IN('@t')})
       OR (entity = 'run' AND entity_id ${IN('@r')})
       OR (entity = 'ask' AND entity_id ${IN('@a')})
       OR (type = 'task.deps_changed' AND (
             coalesce(json_extract(payload, '$.added.blockerId'), json_extract(payload, '$.removed.blockerId')) ${IN('@t')}
          OR coalesce(json_extract(payload, '$.added.blockedId'), json_extract(payload, '$.removed.blockedId')) ${IN('@t')}))`,
-    )
-    .run({ t: tasksJson, r: runsJson, a: asksJson }).changes;
+      )
+      .run({ t: tasksJson, r: runsJson, a: asksJson }).changes;
 
-  db.prepare(`DELETE FROM asks WHERE id ${IN('?')}`).run(asksJson);
-  db.prepare(`DELETE FROM task_deps WHERE blocker_id ${IN('@t')} OR blocked_id ${IN('@t')}`).run({
-    t: tasksJson,
-  });
-  // Tasks point at their runs (leader, picked) and runs at their tasks: break one side first.
-  db.prepare(`UPDATE tasks SET leader_run_id = NULL, picked_run_id = NULL WHERE id ${IN('?')}`).run(
-    tasksJson,
-  );
-  db.prepare(`DELETE FROM runs WHERE id ${IN('?')}`).run(runsJson);
-  db.prepare(`DELETE FROM tasks WHERE id ${IN('?')}`).run(tasksJson);
-
-  const logPaths = runs.map((r) => r.logPath);
-  let cleanupJobId: CleanupJobId | null = null;
-  if (logPaths.length > 0) {
-    cleanupJobId = CleanupJobIdSchema.parse(tx.newId('cleanupJob'));
-    insertJob(db, {
-      id: cleanupJobId,
-      createdAt: ctx.now,
-      items: logPaths.map((target) => ({ kind: 'file', target, done: false })),
-      state: 'pending',
+    db.prepare(`DELETE FROM asks WHERE id ${IN('?')}`).run(asksJson);
+    db.prepare(`DELETE FROM task_deps WHERE blocker_id ${IN('@t')} OR blocked_id ${IN('@t')}`).run({
+      t: tasksJson,
     });
-  }
-  const result: DeleteResult = {
-    root: { id: root.id, title: root.title },
-    tasks: taskIds.length,
-    runs: runIds.length,
-    asks: askIds.length,
-    eventsPurged,
-    logPaths,
-    cleanupJobId,
-  };
-  tx.emit({
-    type: 'task.deleted',
-    entity: 'task',
-    entityId: root.id,
-    payload: {
-      title: root.title,
-      tasks: result.tasks,
-      runs: result.runs,
-      asks: result.asks,
+    // Tasks point at their runs (leader, picked) and runs at their tasks: break one side first.
+    db.prepare(
+      `UPDATE tasks SET leader_run_id = NULL, picked_run_id = NULL WHERE id ${IN('?')}`,
+    ).run(tasksJson);
+    const worktrees = worktreesOf(db, taskIds)
+      .filter((w) => w.removedAt === null)
+      .map((w) => w.path);
+    db.prepare(`DELETE FROM worktrees WHERE task_id ${IN('?')}`).run(tasksJson);
+    db.prepare(`DELETE FROM runs WHERE id ${IN('?')}`).run(runsJson);
+    db.prepare(`DELETE FROM tasks WHERE id ${IN('?')}`).run(tasksJson);
+
+    const logPaths = runs.map((r) => r.logPath);
+    // Worktrees go before their branches: git refuses to delete a branch a worktree has checked out.
+    const items: CleanupItem[] = [
+      ...logPaths.map((target) => ({ kind: 'file' as const, target, done: false })),
+      ...worktrees.map((target) => ({ kind: 'worktree' as const, target, done: false })),
+      ...(p.deleteBranches ?? []).map((target) => ({
+        kind: 'branch' as const,
+        target,
+        done: false,
+      })),
+    ];
+    let cleanupJobId: CleanupJobId | null = null;
+    if (items.length > 0) {
+      cleanupJobId = CleanupJobIdSchema.parse(tx.newId('cleanupJob'));
+      insertJob(db, { id: cleanupJobId, createdAt: ctx.now, items, state: 'pending' });
+    }
+    const result: DeleteResult = {
+      root: { id: root.id, title: root.title },
+      tasks: taskIds.length,
+      runs: runIds.length,
+      asks: askIds.length,
       eventsPurged,
-    },
-  });
-  return result;
-});
+      logPaths,
+      worktrees,
+      cleanupJobId,
+    };
+    tx.emit({
+      type: 'task.deleted',
+      entity: 'task',
+      entityId: root.id,
+      payload: {
+        title: root.title,
+        tasks: result.tasks,
+        runs: result.runs,
+        asks: result.asks,
+        eventsPurged,
+      },
+    });
+    return result;
+  },
+);
 
 /** Surviving runs that were resumed from a run being deleted. */
 function runsOutside(db: Db, runsJson: string, tasksJson: string) {

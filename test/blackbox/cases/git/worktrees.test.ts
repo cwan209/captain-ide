@@ -1,0 +1,66 @@
+// Issue #58: one git worktree per task, used as the run's cwd; archive refuses uncommitted work.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { checkInvariants } from '../../invariants.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
+
+describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
+  test('two tasks at once edit the same file, each in its own worktree and branch', async () => {
+    const w = await world({ agents: { worker: 'edit-readme' } });
+    const a = (await w.capJson<{ task: Task }>`task new ${'A'}`).task;
+    const b = (await w.capJson<{ task: Task }>`task new ${'B'}`).task;
+    const [ra, rb] = await Promise.all([
+      w.capJson<{ run: Run }>`run start ${a.id}`,
+      w.capJson<{ run: Run }>`run start ${b.id}`,
+    ]);
+    expect(ra.run.cwd).toBe(join(w.home, 'worktrees', a.id));
+    expect(rb.run.cwd).toBe(join(w.home, 'worktrees', b.id));
+    for (const r of [ra.run, rb.run]) {
+      const waited = await w.capJson<{ outcome: string }>`wait --any ${r.id}:idle --timeout 60s`;
+      expect(waited.outcome).toBe('met');
+    }
+    for (const [t, r] of [
+      [a, ra.run],
+      [b, rb.run],
+    ] as const) {
+      expect(readFileSync(join(r.cwd, 'README.md'), 'utf8').trim()).toBe(t.id);
+      expect(git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(`captain/${t.id}`);
+      expect(git(w.repo, 'show', `captain/${t.id}:README.md`)).toBe(t.id);
+    }
+    // The person's own checkout is untouched.
+    expect(readFileSync(join(w.repo, 'README.md'), 'utf8')).toBe('# test repo\n');
+    for (const r of [ra.run, rb.run]) await w.cap`run stop ${r.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('archive refuses a worktree with uncommitted changes; --force removes it, the branch stays', async () => {
+    const w = await world({ agents: { worker: 'edit-readme' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'A'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    await w.cap`run stop ${run.id} --yes`;
+    await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+
+    const refused = await w.cap`task archive ${task.id}`;
+    expect(refused.code).toBe(5);
+    expect(refused.stdout + refused.stderr).toContain('uncommitted');
+    expect(existsSync(join(run.cwd, 'scratch.txt'))).toBe(true);
+
+    const forced = await w.capJson<{
+      archived: number;
+      worktreesRemoved: number;
+    }>`task archive ${task.id} --force`;
+    expect(forced).toEqual({ archived: 1, worktreesRemoved: 1 });
+    expect(existsSync(run.cwd)).toBe(false);
+    expect(git(w.repo, 'show', `captain/${task.id}:README.md`)).toBe(task.id);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+});
