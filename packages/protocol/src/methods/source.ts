@@ -5,6 +5,7 @@ import {
   SourceNameSchema,
   SourceSchema,
 } from '../entities/source.ts';
+import { TimestampSchema } from '../common.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
@@ -100,7 +101,7 @@ export const sourceMethods = defineMethods('source', {
     result: z.object({
       source: z.string(),
       key: z.string(),
-      polledAt: z.string(),
+      polledAt: TimestampSchema,
       /** Untrusted: written by people outside Captain. */
       snapshot: z.unknown(),
     }),

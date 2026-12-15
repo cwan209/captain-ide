@@ -16,13 +16,10 @@ export const EVENT_TYPES = [
   'task.archived',
   'task.unarchived',
   'task.deleted', // tombstone (§5.9)
-  'plan.updated',
-  'plan.approved',
   'run.created',
   'run.started',
   'run.state_changed',
   'run.updated', // fields other than state and usage: takenOver, sessionRef, diffStat
-  'run.message_sent',
   'run.usage',
   'run.ended',
   'ask.created',
@@ -41,7 +38,6 @@ export const EVENT_TYPES = [
   /** A subscription matched a change and its actions ran (or were held for coalescing). */
   'subscription.fired',
   'daemon.started',
-  'daemon.reconciled',
 ] as const;
 
 export const EventTypeSchema = z.enum(EVENT_TYPES);
@@ -49,7 +45,6 @@ export type EventType = z.infer<typeof EventTypeSchema>;
 
 export const EntityKindSchema = z.enum([
   'task',
-  'plan',
   'run',
   'ask',
   'captain',
@@ -76,7 +71,7 @@ export type Event = z.infer<typeof EventSchema>;
 export const TopicSchema = z
   .string()
   .regex(
-    /^(task|plan|run|ask|captain|daemon|source|subscription)(:[a-z]{1,2}_[0-9a-f]{32})?$/,
+    /^(task|run|ask|captain|daemon|source|subscription)(:[a-z]{1,2}_[0-9a-f]{32})?$/,
     'expected <entity> or <entity>:<id>',
   );
 export type Topic = z.infer<typeof TopicSchema>;

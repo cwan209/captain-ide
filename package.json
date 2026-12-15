@@ -21,6 +21,7 @@
     "test:blackbox": "vitest run -c vitest.blackbox.config.js",
     "release:build": "node scripts/release/build.ts",
     "release:sign": "node scripts/release/sign.ts",
+    "protocol:api": "node scripts/protocol-api.ts",
     "e2e": "pnpm --filter @captain/desktop build && pnpm --filter @captain/desktop build:mock-daemon && playwright test -c e2e"
   },
   "devDependencies": {

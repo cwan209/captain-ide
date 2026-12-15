@@ -91,6 +91,9 @@ export const WatchActionSchema = z.discriminatedUnion('do', [
 ]);
 export type WatchAction = z.infer<typeof WatchActionSchema>;
 
+export const WatchActionKindSchema = z.enum(['ask_user', 'notify', 'wake_run', 'wake_leader']);
+export type WatchActionKind = z.infer<typeof WatchActionKindSchema>;
+
 export const WatchSchema = z.object({
   id: SubscriptionIdSchema,
   /** null = global (e.g. "my PRs" → Needs you). */

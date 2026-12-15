@@ -30,5 +30,6 @@ pnpm workspace, seven packages under `packages/`. Dependencies point one way onl
 
 ## Protocol
 
-`packages/protocol` is **v0 and not frozen** until the M0 spike reports. Once frozen: add fields and methods,
-never change or remove them without a separate PR.
+`packages/protocol` is **frozen at v1** (`docs/PROTOCOL.md`). Additions only: bump the minor
+`PROTOCOL_VERSION` and run `pnpm protocol:api`. A breaking change is a new major version in its own PR,
+for Luke to approve. Never edit a snapshot in `packages/protocol/api/`.

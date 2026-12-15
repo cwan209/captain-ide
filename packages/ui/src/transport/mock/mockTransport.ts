@@ -388,7 +388,6 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     'run.send': (p) => {
       const run = getRun(p.id);
       if (!LIVE.has(run.state)) throw new CaptainError('conflict', `run is ${run.state}`);
-      emit('run.message_sent', run.id, { text: p.text, origin: 'user' });
       if (run.state === 'working') return { outcome: 'queued' };
       ptyFor(run).deliver(p.text, Math.max(latency * 2, 1));
       return { outcome: 'delivered' };
@@ -664,7 +663,6 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     if (e.type === 'task.logged') return typeof text === 'string' ? text : 'note';
     if (e.type === 'run.created') return `run ${run} created`;
     if (e.type === 'run.ended') return `run ${run} ended`;
-    if (e.type === 'run.message_sent') return `message: ${typeof text === 'string' ? text : ''}`;
     if (e.type === 'run.state_changed') {
       const to = e.payload['to'];
       if (typeof to === 'string') return `run ${run} → ${to}`;
