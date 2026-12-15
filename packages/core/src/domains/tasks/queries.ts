@@ -42,7 +42,23 @@ export function deriveInput(db: Db): DeriveInput {
     const r = asRecord(raw);
     if (typeof r['n'] === 'number') userAsks.set(TaskSchema.shape.id.parse(r['task_id']), r['n']);
   }
-  return { tasks: allTasks(db), deps: allDeps(db), currentRun, userAsks };
+  const runCost = new Map<TaskId, { usd: number; estimate: boolean }>();
+  const costRows = db
+    .prepare(
+      `SELECT task_id, sum(cost_usd) AS usd, max(cost_is_estimate) AS est FROM runs
+       WHERE task_id IS NOT NULL AND cost_usd IS NOT NULL GROUP BY task_id`,
+    )
+    .all();
+  for (const raw of costRows) {
+    const r = asRecord(raw);
+    if (typeof r['usd'] === 'number') {
+      runCost.set(TaskSchema.shape.id.parse(r['task_id']), {
+        usd: r['usd'],
+        estimate: r['est'] === 1,
+      });
+    }
+  }
+  return { tasks: allTasks(db), deps: allDeps(db), currentRun, userAsks, runCost };
 }
 
 /** Personal scale (hundreds of tasks): derive the whole forest per read; cache when a profile says so. */

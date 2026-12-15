@@ -23,6 +23,8 @@ export interface DeriveInput {
   currentRun: ReadonlyMap<TaskId, RunBrief>;
   /** Open asks routed to the user, per task. */
   userAsks: ReadonlyMap<TaskId, number>;
+  /** Summed run cost per task (its own runs only); absent = no cost recorded. */
+  runCost?: ReadonlyMap<TaskId, { usd: number; estimate: boolean }>;
 }
 
 /** States that mean the run needs a person, shown as failed. */
@@ -100,6 +102,8 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
       running: 0,
       failed: 0,
       asksForUser: input.userAsks.get(t.id) ?? 0,
+      costUsd: input.runCost?.get(t.id)?.usd ?? 0,
+      costIsEstimate: input.runCost?.get(t.id)?.estimate ?? false,
     };
     for (const k of kids) {
       const n = visit(k);
@@ -108,6 +112,8 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
       badges.running += (n.displayState === 'running' ? 1 : 0) + n.badges.running;
       badges.failed += (n.displayState === 'failed' ? 1 : 0) + n.badges.failed;
       badges.asksForUser += n.badges.asksForUser;
+      badges.costUsd += n.badges.costUsd;
+      badges.costIsEstimate ||= n.badges.costIsEstimate;
     }
     const node: TaskNode = {
       ...t,
