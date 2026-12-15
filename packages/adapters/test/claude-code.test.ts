@@ -128,6 +128,61 @@ describe('plan', () => {
     expect(s.statusLine.command).toMatch(/hook statusline$/);
   });
 
+  test('sandbox: absent from settings unless the spec asks for it', () => {
+    const p = claude.plan(spec());
+    const s = JSON.parse(p.setupFiles[0]?.content ?? '{}') as Record<string, unknown>;
+    expect(s['sandbox']).toBeUndefined();
+    expect(s['permissions']).toBeUndefined();
+  });
+
+  test('sandbox: secrets unreadable, git hooks and config unwritable, one socket, no escape', () => {
+    const p = claude.plan(
+      spec({
+        sandbox: {
+          captainHome: '/Users/me/.captain',
+          socketPath: '/Users/me/.captain/captaind.sock',
+          userHome: '/Users/me',
+          gitCommonDir: '/Users/me/repos/demo/.git',
+          allowedDomains: ['github.com'],
+        },
+      }),
+    );
+    const s = JSON.parse(p.setupFiles[0]?.content ?? '{}') as {
+      sandbox: {
+        enabled: boolean;
+        allowUnsandboxedCommands: boolean;
+        filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
+        network: { allowUnixSockets: string[]; allowedDomains: string[] };
+      };
+      permissions: { deny: string[] };
+      hooks: Record<string, unknown>;
+    };
+    expect(s.sandbox.enabled).toBe(true);
+    expect(s.sandbox.allowUnsandboxedCommands).toBe(false);
+    expect(s.sandbox.filesystem.denyRead).toContain('/Users/me/.captain/user.key');
+    expect(s.sandbox.filesystem.allowWrite).toEqual(['/Users/me/repos/demo/.git']);
+    expect(s.sandbox.filesystem.denyWrite).toEqual(
+      expect.arrayContaining([
+        '/Users/me/repos/demo/.git/hooks',
+        '/Users/me/repos/demo/.git/config',
+        '/Users/me/.captain/captain.db',
+        '/Users/me/.captain/runs',
+        '/Users/me/Library/LaunchAgents',
+        '/Users/me/.claude',
+        '/Users/me/.zshrc',
+      ]),
+    );
+    // The worktrees live under captainHome and must stay writable.
+    expect(s.sandbox.filesystem.denyWrite).not.toContain('/Users/me/.captain');
+    expect(s.sandbox.filesystem.denyWrite.some((d) => d.includes('worktrees'))).toBe(false);
+    expect(s.sandbox.network.allowUnixSockets).toEqual(['/Users/me/.captain/captaind.sock']);
+    expect(s.sandbox.network.allowedDomains).toEqual(['github.com']);
+    // The Read tool is not sandboxed: the same secret is denied to it by a permission rule.
+    expect(s.permissions.deny).toContain('Read(//Users/me/.captain/user.key)');
+    expect(s.permissions.deny.some((r) => r.endsWith('/.captain/**)'))).toBe(false);
+    expect(Object.keys(s.hooks)).toHaveLength(10);
+  });
+
   test('env: allow-list only, cap first on PATH, CAPTAIN_* added', () => {
     const { env } = claude.plan(spec());
     expect(

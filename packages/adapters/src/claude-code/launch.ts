@@ -116,7 +116,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
     setupFiles: [
       {
         path: settingsPath,
-        content: `${JSON.stringify(buildSettings(spec.capPath), null, 2)}\n`,
+        content: `${JSON.stringify(buildSettings(spec.capPath, spec.sandbox), null, 2)}\n`,
         mode: 0o600,
       },
     ],

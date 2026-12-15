@@ -1,0 +1,113 @@
+/**
+ * The agent sandbox (TECH_DESIGN §22.2): Claude Code's own sandbox, Seatbelt on macOS, turned on in
+ * each run's settings file. It confines the agent's Bash commands; the Read and Edit tools are not
+ * sandboxed, so the same secrets are also denied to them with permission rules.
+ *
+ * Measured on the Mac mini with Claude Code 2.1.347 (docs/spikes/M2-sandbox.md):
+ * - writes outside the run's cwd and temp dir fail; reads of a denyRead path fail;
+ * - a Unix socket is reachable only when listed; ps/process info of other processes is denied;
+ * - the network is closed except for allowedDomains;
+ * - the keychain is NOT closed: Claude's profile allows com.apple.SecurityServer and no setting
+ *   removes it. Only an item whose access list leaves out /usr/bin/security is safe (§22.8).
+ */
+import type { SandboxSpec } from '../types.ts';
+
+/** Top-level entries of captainHome an agent may never write (worktrees/ is the exception). */
+const CAPTAIN_HOME_ENTRIES = [
+  'user.key',
+  'config.json',
+  'captain.db',
+  'captain.db-wal',
+  'captain.db-shm',
+  'daemon.epoch',
+  'bin',
+  'daemon',
+  'runtime',
+  'runs',
+  'spool',
+  'logs',
+  'backups',
+  'snapshots',
+  'dashboards',
+  'fixtures',
+] as const;
+
+/** Files in the person's home that would run code or change Claude for everyone if written. */
+const HOME_WRITE_DENY = [
+  'Library/LaunchAgents',
+  '.claude',
+  '.claude.json',
+  '.zshrc',
+  '.zshenv',
+  '.zprofile',
+  '.zlogin',
+  '.bashrc',
+  '.bash_profile',
+  '.profile',
+  '.gitconfig',
+  '.config/git',
+  '.ssh',
+] as const;
+
+/** Bash network for an ordinary coding agent: GitHub and the common package registries. */
+export const DEFAULT_ALLOWED_DOMAINS: readonly string[] = [
+  'github.com',
+  '*.github.com',
+  '*.githubusercontent.com',
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'nodejs.org',
+  'pypi.org',
+  'files.pythonhosted.org',
+];
+
+/** Secret files: unreadable from Bash and from the Read tool. */
+function secretPaths(s: SandboxSpec): string[] {
+  return [join(s.captainHome, 'user.key'), join(s.captainHome, 'bin', 'captain-keychain')];
+}
+
+function join(dir: string, ...parts: string[]): string {
+  return [dir.replace(/\/+$/, ''), ...parts].join('/');
+}
+
+export interface ClaudeSandboxSettings {
+  sandbox: {
+    enabled: true;
+    autoAllowBashIfSandboxed: true;
+    allowUnsandboxedCommands: false;
+    filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
+    network: { allowUnixSockets: string[]; allowedDomains: string[] };
+  };
+  permissions: { deny: string[] };
+}
+
+export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
+  const secrets = secretPaths(s);
+  const denyWrite = [
+    ...CAPTAIN_HOME_ENTRIES.map((e) => join(s.captainHome, e)),
+    ...HOME_WRITE_DENY.map((e) => join(s.userHome, e)),
+  ];
+  const allowWrite: string[] = [];
+  if (s.gitCommonDir !== undefined) {
+    allowWrite.push(s.gitCommonDir);
+    denyWrite.push(join(s.gitCommonDir, 'hooks'), join(s.gitCommonDir, 'config'));
+  }
+  return {
+    sandbox: {
+      enabled: true,
+      // Inside the sandbox a Bash command needs no prompt; outside it none may run at all.
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: false,
+      filesystem: { denyRead: secrets, allowWrite, denyWrite },
+      network: { allowUnixSockets: [s.socketPath], allowedDomains: [...s.allowedDomains] },
+    },
+    // Permission paths: `//` starts an absolute path. Only exact secrets: a broad Edit deny on
+    // captainHome is merged into the sandbox and would also close the worktrees under it.
+    permissions: {
+      deny: [
+        ...secrets.flatMap((p) => [`Read(/${p})`, `Edit(/${p})`]),
+        `Edit(/${join(s.captainHome, 'config.json')})`,
+      ],
+    },
+  };
+}

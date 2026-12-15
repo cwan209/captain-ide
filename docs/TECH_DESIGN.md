@@ -2489,16 +2489,29 @@ cap trial stats --size M --since 30d --json   # 历史汇总：按 模型 × eff
 
 ### 22.2 agent 沙箱（M2 必做）
 
+实测结果见 `docs/spikes/M2-sandbox.md`（2026-12-15，Claude Code 2.1.347）。
+
 - 用 Claude Code 自带的沙箱（macOS 上基于 Seatbelt），通过每个 run 的 settings 打开，并关闭"沙箱外重试"
-  （`allowUnsandboxedCommands: false`）。
-- 规则：
-  - 禁止写：`~/.captain/**`（除了 socket）、`~/Library/LaunchAgents`、`~/.claude/settings*`、shell 的 rc 文件、
-    所有仓库的 `.git/hooks` 和 `.git/config`；
-  - 禁止访问钥匙串；
-  - 只允许连接 `~/.captain/captaind.sock` 这一个本地 socket；
-  - 写权限只给该 run 自己的 worktree 和临时目录。
-- **需要 M0 实测**：沙箱能否挡住钥匙串访问、能否阻止读取其他进程的环境变量。没有验证之前不在文档里当成事实。
-- 有了沙箱，下面这些才从"约定"变成"边界"：用户凭据（22.3）、密钥（§18.3）、Dashboard 目录（§18.1）、git hooks（22.5）。
+  （`allowUnsandboxedCommands: false`）。代码在 `adapters/src/claude-code/sandbox.ts`，daemon 默认打开，
+  `CAPTAIN_SANDBOX=0` 只用于调试。
+- 沙箱只管 Bash 命令。Read / Edit 工具不在沙箱里，所以同样的秘密文件再用权限规则（`Read(//…)`、`Edit(//…)`）禁一遍。
+- 规则（已实测生效）：
+  - 禁止读：`~/.captain/user.key`、钥匙串 helper；
+  - 禁止写：`~/.captain` 下除 `worktrees/` 以外的东西（`captain.db`、`runs/`、`config.json` 等）、`~/Library/LaunchAgents`、
+    `~/.claude`、`~/.claude.json`、shell 的 rc 文件、`~/.gitconfig`、`~/.ssh`，仓库的 `.git/hooks` 和 `.git/config`；
+  - 写权限只给该 run 的 cwd（worktree）、临时目录和仓库的公共 `.git`（worktree 的 commit 写在这里）；
+  - 只允许连接 daemon socket 这一个 Unix socket；看不到别的进程（`ps`、读别人的环境变量都被拒）；
+  - 网络只放行白名单域名（默认 GitHub 和常用包仓库，`CAPTAIN_SANDBOX_DOMAINS` 追加）。
+- **钥匙串挡不住**：Claude 的 Seatbelt 规则写死放行钥匙串服务，配置关不掉，自己再套一层 sandbox-exec 也不行
+  （不能嵌套）。所以：
+  - Captain 自己的秘密用签名 helper 写入，访问控制只信任 helper（§22.8）。agent 用 `security` 读会弹系统对话框，
+    没人点“允许”就读不到（已实测）；helper 本身在沙箱里禁读，agent 借不到它。
+  - 用 `security` 命令建的现有条目（Claude 的登录令牌 `Claude Code-credentials`、gh 令牌）**agent 不弹框就能读**。
+    gh 令牌本来就要给 agent 用；Claude 令牌可能被偷，域名白名单只能缩小外传渠道。彻底解决要让 agent 跑在单独的
+    macOS 用户下，放到 M2 之后。
+- 已知副作用：agent 不能改仓库 config，`git push -u` 推得上去但记不了 upstream。
+- 有了沙箱，下面这些才从"约定"变成"边界"：用户凭据（22.3）、Dashboard 目录（§18.1）、git hooks（22.5）；
+  密钥（§18.3）要再加上 helper 的访问控制。
 
 ### 22.3 身份
 

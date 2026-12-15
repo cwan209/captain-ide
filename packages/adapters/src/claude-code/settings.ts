@@ -39,7 +39,10 @@ export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`;
 }
 
-export interface ClaudeSettings {
+import type { SandboxSpec } from '../types.ts';
+import { buildSandbox, type ClaudeSandboxSettings } from './sandbox.ts';
+
+export interface ClaudeSettings extends Partial<ClaudeSandboxSettings> {
   hooks: Record<
     string,
     { matcher?: string; hooks: { type: 'command'; command: string; timeout: number }[] }[]
@@ -48,7 +51,7 @@ export interface ClaudeSettings {
   crossSessionInbound: 'accept';
 }
 
-export function buildSettings(capPath: string): ClaudeSettings {
+export function buildSettings(capPath: string, sandbox?: SandboxSpec): ClaudeSettings {
   const cap = shellQuote(capPath);
   const hooks: ClaudeSettings['hooks'] = {};
   for (const event of HOOK_EVENTS) {
@@ -71,5 +74,6 @@ export function buildSettings(capPath: string): ClaudeSettings {
     statusLine: { type: 'command', command: `${cap} hook statusline` },
     // Default is `hold` (ask a person). Without this, Captain's messages wait forever (spike §2).
     crossSessionInbound: 'accept',
+    ...(sandbox === undefined ? {} : buildSandbox(sandbox)),
   };
 }

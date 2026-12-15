@@ -37,6 +37,23 @@ export interface RunPolicy {
   maxTurns?: number;
 }
 
+/** What the agent sandbox must allow and deny (§22.2); each adapter turns it into its own settings. */
+export interface SandboxSpec {
+  /** Captain's data directory (~/.captain). */
+  captainHome: string;
+  /** The daemon socket: the one Unix socket an agent may connect to. */
+  socketPath: string;
+  /** The person's home directory. */
+  userHome: string;
+  /**
+   * The repository's common git directory (`git rev-parse --git-common-dir`). A worktree's
+   * commits and refs live there, so it must be writable; its hooks and config must not be.
+   */
+  gitCommonDir?: string;
+  /** Hosts Bash commands may reach (Claude's `*.example.com` syntax). Everything else is closed. */
+  allowedDomains: readonly string[];
+}
+
 export interface SpawnSpec {
   runId: Run['id'];
   role: Role;
@@ -55,6 +72,8 @@ export interface SpawnSpec {
   policy: RunPolicy;
   /** Path of the `cap` binary to call from hooks (same build as the daemon). */
   capPath: string;
+  /** The agent sandbox (§22.2). Absent: none, which only the fake agent in tests and CAPTAIN_SANDBOX=0 use. */
+  sandbox?: SandboxSpec;
   /** Directory the adapter may write per-run files into (settings, role prompt, inbox socket). */
   runDir: string;
   /** Pre-allocated session id (a fresh UUID, or the one being resumed). */

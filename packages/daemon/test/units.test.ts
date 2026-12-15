@@ -16,6 +16,15 @@ describe('loadConfig', () => {
       accessSync(capPath, constants.X_OK);
     }).not.toThrow();
   });
+
+  test('the agent sandbox is on by default, off only with CAPTAIN_SANDBOX=0; extra hosts appended', () => {
+    const on = loadConfig({ CAPTAIN_HOME: '/tmp/cpt-config', HOME: '/Users/me' });
+    expect(on.sandbox?.userHome).toBe('/Users/me');
+    expect(on.sandbox?.allowedDomains).toContain('github.com');
+    const more = loadConfig({ CAPTAIN_HOME: '/tmp/c', CAPTAIN_SANDBOX_DOMAINS: ' a.dev, ,b.io' });
+    expect(more.sandbox?.allowedDomains.slice(-2)).toEqual(['a.dev', 'b.io']);
+    expect(loadConfig({ CAPTAIN_HOME: '/tmp/c', CAPTAIN_SANDBOX: '0' }).sandbox).toBeUndefined();
+  });
 });
 
 describe('stateAfter', () => {

@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { createCore, openDb } from '@captain/core';
 import { CaptainError, type TaskId } from '@captain/protocol';
@@ -47,6 +55,13 @@ describe('task worktrees (issue #58)', () => {
     expect(first.baseSha).toBe(git(repo, 'rev-parse', 'main'));
     expect(core.query.worktrees.forTask(t)).toMatchObject({ path: first.path, removedAt: null });
     expect(await wts.ensure(t)).toMatchObject({ path: first.path, created: false });
+  });
+
+  test('commonDir: a worktree points at the main repository .git; outside a repo, undefined', async () => {
+    const { repo, home, wts, task } = setup();
+    const wt = await wts.ensure(task('a'));
+    expect(await wts.commonDir(wt.path)).toBe(join(realpathSync(repo), '.git'));
+    expect(await wts.commonDir(home)).toBeUndefined();
   });
 
   test('two tasks started together: separate trees, same file changed in each independently', async () => {

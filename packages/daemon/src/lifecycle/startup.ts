@@ -197,6 +197,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     epoch: () => epoch,
     clock,
     taskCwd: async (taskId) => (await git.worktrees.ensure(taskId)).path,
+    gitCommonDir: (cwd) => git.worktrees.commonDir(cwd),
+    sandbox: config.sandbox,
     approvalWaitMs: config.approvalWaitMs,
     ...(config.fakeAgent === undefined
       ? {}

@@ -1,4 +1,5 @@
 import { DEFAULT_AGENT_LIMITS, type AgentLimitValues } from './server/limits.ts';
+import { DEFAULT_ALLOWED_DOMAINS } from '@captain/adapters';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -20,6 +21,11 @@ export interface DaemonConfig {
   capPath: string;
   /** Agent executable for the Claude adapter (default `claude` on the agent's PATH). */
   claudePath: string | undefined;
+  /**
+   * The agent sandbox (§22.2). On by default; CAPTAIN_SANDBOX=0 turns it off (debugging only).
+   * CAPTAIN_SANDBOX_DOMAINS adds comma-separated hosts to the Bash network allow-list.
+   */
+  sandbox: { userHome: string; allowedDomains: readonly string[] } | undefined;
   /** CAPTAIN_TEST=1: test-only methods and short timeouts. */
   test: boolean;
   dbPath: string;
@@ -65,6 +71,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     buildHash: env['CAPTAIN_BUILD_HASH'] ?? 'dev',
     capPath: env['CAPTAIN_CAP_PATH'] ?? repoBin,
     claudePath: env['CAPTAIN_CLAUDE_PATH'],
+    sandbox:
+      env['CAPTAIN_SANDBOX'] === '0'
+        ? undefined
+        : {
+            userHome: env['HOME'] ?? homedir(),
+            allowedDomains: [
+              ...DEFAULT_ALLOWED_DOMAINS,
+              ...domains(env['CAPTAIN_SANDBOX_DOMAINS']),
+            ],
+          },
     test: env['CAPTAIN_TEST'] === '1',
     dbPath: join(home, 'captain.db'),
     // config.json (§15) arrives later; until then env, else the directory the daemon started in.
@@ -94,4 +110,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
 function seconds(raw: string | undefined, fallback: number): number {
   const n = raw === undefined ? NaN : Number(raw);
   return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/** Extra sandbox hosts: comma-separated, blanks dropped. */
+function domains(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((d) => d.trim())
+    .filter((d) => d !== '');
 }
