@@ -1,5 +1,5 @@
 // #24 acceptance at the black-box layer: Captain as a long-lived headless run, an origin-tagged
-// dock, `cap captain say` from Captain itself, and the dock surviving a daemon kill -9.
+// dock, `capi captain say` from Captain itself, and the dock surviving a daemon kill -9.
 import type { CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
@@ -29,7 +29,7 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 20_000)
 }
 
 describe.skipIf(!realDaemonAvailable())('captain dock', () => {
-  test('first message starts Captain; it says something through cap; kill -9 → resumed, history intact', async () => {
+  test('first message starts Captain; it says something through the CLI; kill -9 → resumed, history intact', async () => {
     const w = await world({ agents: { captain: 'captain', worker: 'complete-task' } });
     expect((await w.capJson<Status>`captain status`).mode).toBe('off');
 
@@ -46,7 +46,7 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     expect(first).toEqual(
       expect.arrayContaining([
         'user/user_text: hello',
-        'user/tool_call: Bash: cap task tree --json >/dev/null && echo tree ok',
+        'user/tool_call: Bash: capi task tree --json >/dev/null && echo tree ok',
         'captain_say/assistant_text: I am up and watching the task tree.',
       ]),
     );

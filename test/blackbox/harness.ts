@@ -1,6 +1,6 @@
 // Black-box harness (docs/TECH_DESIGN.md §17.2). Each world is isolated: temp CAPTAIN_HOME, a real
 // daemon process, the fake agent, a temp git repo with a bare remote. Tests drive it only through
-// `cap` and assert only on what is visible from outside. Imports: protocol and node only.
+// `capi` and assert only on what is visible from outside. Imports: protocol and node only.
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import {
   chmodSync,
@@ -21,7 +21,7 @@ import type { FakePr } from '../fake-gh/state.ts';
 import { startStubDaemon, type StubDaemon } from './stub-daemon.ts';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const CAP_BUNDLE = join(REPO_ROOT, 'packages/cli/dist/cap.mjs');
+export const CAP_BUNDLE = join(REPO_ROOT, 'packages/cli/dist/capi.mjs');
 export const DAEMON_ENTRY = join(REPO_ROOT, 'packages/daemon/src/main.ts');
 export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
 export const FAKE_AGENT_SCRIPTS = join(REPO_ROOT, 'test/fake-agent/scripts');
@@ -75,13 +75,13 @@ export interface World {
   /** Working clone; its `origin` is `remote`. */
   readonly repo: string;
   readonly remote: string;
-  /** Environment every cap call runs with (as the user unless overridden). */
+  /** Environment every capi call runs with (as the user unless overridden). */
   readonly env: Readonly<Record<string, string>>;
   /** `await w.cap\`task new ${title} --parent ${id}\``: literal text splits on spaces, values never do. */
   cap(strings: TemplateStringsArray, ...values: unknown[]): Promise<CapResult>;
   /** Same, with --json added; returns `data` or throws the CaptainError. */
   capJson<T = unknown>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T>;
-  /** Run cap with explicit argv and env overrides (e.g. as an agent). */
+  /** Run the capi CLI with explicit argv and env overrides (e.g. as an agent). */
   capArgv(argv: readonly string[], env?: Readonly<Record<string, string>>): Promise<CapResult>;
   readonly daemon: DaemonHandle;
   readonly clock: { advance(duration: string): Promise<void> };
@@ -121,7 +121,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     );
   }
   if (!existsSync(CAP_BUNDLE))
-    throw new Error(`cap is not built: run pnpm --filter @captain/cli build`);
+    throw new Error(`capi is not built: run pnpm --filter @captain/cli build`);
 
   // macOS's tmpdir() (/var/folders/…) is long enough to push a run's inbox socket over the 104-byte
   // Unix socket path limit; /tmp is short on both platforms.
@@ -133,8 +133,8 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
   mkdirSync(bin);
   mkdirSync(logs);
 
-  // A `cap` on PATH, as installed next to the daemon (§10.6): agents and hooks call it by name.
-  const capShim = join(bin, 'cap');
+  // A `capi` on PATH, as installed next to the daemon (§10.6): agents and hooks call it by name.
+  const capShim = join(bin, 'capi');
   writeFileSync(capShim, `#!/bin/sh\nexec "${process.execPath}" "${CAP_BUNDLE}" "$@"\n`);
   chmodSync(capShim, 0o755);
 
@@ -213,7 +213,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     async capJson<T>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T> {
       const r = await capArgv([...tokens(strings, values), '--json']);
       if (r.envelope === null)
-        throw new Error(`cap printed no JSON envelope (exit ${r.code}): ${r.stdout}${r.stderr}`);
+        throw new Error(`capi printed no JSON envelope (exit ${r.code}): ${r.stdout}${r.stderr}`);
       if (!r.envelope.ok) throw CaptainError.fromBody(r.envelope.error);
       return r.envelope.data as T;
     },

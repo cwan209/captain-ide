@@ -37,7 +37,7 @@ export async function startStubDaemon(socketPath: string, userKey: string): Prom
       throw new CaptainError(
         'not_found',
         `no task ${String(ref)}`,
-        'list tasks with `cap task tree`',
+        'list tasks with `capi task tree`',
       );
     if (hits.length > 1)
       throw new CaptainError(

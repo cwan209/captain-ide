@@ -23,7 +23,7 @@ export const runMethods = defineMethods('run', {
     cli: {
       positional: ['taskId'],
       fileArgs: ['brief'],
-      examples: ['cap run start t_9c1d --model opus --effort high'],
+      examples: ['capi run start t_9c1d --model opus --effort high'],
     },
   }),
 
@@ -39,7 +39,7 @@ export const runMethods = defineMethods('run', {
     cli: {
       positional: ['id'],
       fileArgs: ['text'],
-      examples: ['cap run send r_42ab --text "run the tests before changing anything"'],
+      examples: ['capi run send r_42ab --text "run the tests before changing anything"'],
     },
   }),
 
@@ -50,7 +50,7 @@ export const runMethods = defineMethods('run', {
     mutates: true,
     destructive: true,
     perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
-    cli: { positional: ['id'], examples: ['cap run stop r_42ab --yes'] },
+    cli: { positional: ['id'], examples: ['capi run stop r_42ab --yes'] },
   }),
 
   takeover: method({
@@ -63,7 +63,7 @@ export const runMethods = defineMethods('run', {
     perm: USER_ONLY,
     cli: {
       positional: ['id'],
-      examples: ['cap run takeover r_42ab --on', 'cap run takeover r_42ab --no-on'],
+      examples: ['capi run takeover r_42ab --on', 'capi run takeover r_42ab --no-on'],
     },
   }),
 
@@ -73,7 +73,7 @@ export const runMethods = defineMethods('run', {
     result: z.object({ run: RunSchema }),
     mutates: false,
     perm: READ_ANY,
-    cli: { positional: ['id'], examples: ['cap run get r_42ab --json'] },
+    cli: { positional: ['id'], examples: ['capi run get r_42ab --json'] },
   }),
 
   list: method({
@@ -86,7 +86,7 @@ export const runMethods = defineMethods('run', {
     result: pageOf(RunSchema),
     mutates: false,
     perm: READ_ANY,
-    cli: { examples: ['cap run list --live', 'cap run list --task-id t_9c1d --limit 5'] },
+    cli: { examples: ['capi run list --live', 'capi run list --task-id t_9c1d --limit 5'] },
   }),
 
   screen: method({
@@ -101,7 +101,7 @@ export const runMethods = defineMethods('run', {
     }),
     mutates: false,
     perm: READ_ANY,
-    cli: { positional: ['id'], examples: ['cap run screen r_42ab --lines 60 --json'] },
+    cli: { positional: ['id'], examples: ['capi run screen r_42ab --lines 60 --json'] },
   }),
 
   log: method({
@@ -128,7 +128,7 @@ export const runMethods = defineMethods('run', {
     }),
     mutates: false,
     perm: READ_ANY,
-    cli: { positional: ['id'], examples: ['cap run log r_42ab --offset 0 --limit 65536 --json'] },
+    cli: { positional: ['id'], examples: ['capi run log r_42ab --offset 0 --limit 65536 --json'] },
   }),
 
   heartbeat: method({
@@ -143,7 +143,7 @@ export const runMethods = defineMethods('run', {
     }),
     mutates: true,
     perm: { captain: 'own_run', leader: 'own_run', worker: 'own_run', verifier: 'own_run' },
-    cli: { examples: ['cap run heartbeat --note "full build, ~10 min"'] },
+    cli: { examples: ['capi run heartbeat --note "full build, ~10 min"'] },
   }),
 
   signal: method({
@@ -167,10 +167,10 @@ export const runMethods = defineMethods('run', {
     mutates: true,
     perm: { captain: 'own_run', leader: 'own_run', worker: 'own_run', verifier: 'own_run' },
     cli: {
-      // `cap hook <event>` is the hand-written entry (cli/src/local/hook.ts); this is its transport.
+      // `capi hook <event>` is the hand-written entry (cli/src/local/hook.ts); this is its transport.
       path: ['run', 'signal'],
       hidden: true,
-      examples: ['cap run signal --event Stop'],
+      examples: ['capi run signal --event Stop'],
     },
   }),
 });

@@ -10,3 +10,7 @@ onlyBuiltDependencies:
   - esbuild
   - lefthook
   - node-pty
+
+# Resolve only versions published at least 3 days ago: corporate npm mirrors lag the public registry,
+# and a lockfile pinning a day-old release fails to install behind them.
+minimumReleaseAge: 4320

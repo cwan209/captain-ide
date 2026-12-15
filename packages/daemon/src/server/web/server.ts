@@ -195,7 +195,7 @@ export async function startWebServer(deps: WebServerDeps): Promise<WebServer> {
     if (url.pathname === '/auth') {
       const session = deps.auth.redeem(url.searchParams.get('code') ?? '');
       if (session === null) {
-        send(res, 401, 'This login link is used or expired. Run `cap open` again.\n');
+        send(res, 401, 'This login link is used or expired. Run `capi open` again.\n');
         return;
       }
       // Redirect drops the code from the address bar and history.
@@ -208,7 +208,7 @@ export async function startWebServer(deps: WebServerDeps): Promise<WebServer> {
       return;
     }
     if (!deps.auth.verify(readCookie(req, cookie()))) {
-      send(res, 401, 'Not signed in. Run `cap open` in a terminal to get a login link.\n');
+      send(res, 401, 'Not signed in. Run `capi open` in a terminal to get a login link.\n');
       return;
     }
     await serveFile(res, url.pathname);
@@ -232,7 +232,7 @@ export async function startWebServer(deps: WebServerDeps): Promise<WebServer> {
       return;
     }
     // Browsers always send Origin on a WebSocket handshake; its absence means a non-browser client,
-    // which has no business here (agents and cap use the Unix socket).
+    // which has no business here (agents and the capi CLI use the Unix socket).
     if (req.headers.origin !== `http://${host}`) {
       refuse(socket, '403 Forbidden');
       return;
@@ -400,7 +400,7 @@ function confirmPageServer(
       return;
     }
     if (!auth.verify(readCookie(req, cookie()))) {
-      reply(res, 401, 'Captain', '<h1>Not signed in</h1><p>Run <code>cap open</code> first.</p>');
+      reply(res, 401, 'Captain', '<h1>Not signed in</h1><p>Run <code>capi open</code> first.</p>');
       return;
     }
     if (req.method === 'POST') {

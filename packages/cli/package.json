@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "cap: the CLI generated from the protocol method table.",
+  "description": "capi: the CLI generated from the protocol method table.",
   "exports": {
     ".": "./src/index.ts"
   },
@@ -20,6 +20,6 @@
     "esbuild": "^0.27.7"
   },
   "bin": {
-    "cap": "./dist/cap.mjs"
+    "capi": "./dist/capi.mjs"
   }
 }

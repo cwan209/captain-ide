@@ -506,7 +506,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       // A canned answer a moment later, so the dock shows a whole turn.
       setTimeout(
         () => {
-          addCaptain(run, turnId, 'user', 'tool_call', 'Bash: cap task tree --json');
+          addCaptain(run, turnId, 'user', 'tool_call', 'Bash: capi task tree --json');
           addCaptain(run, turnId, 'user', 'assistant_text', `Noted: "${p.text}". (mock Captain)`);
         },
         Math.max(latency, 1) * 4,

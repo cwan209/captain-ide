@@ -1,5 +1,5 @@
 // CLI contract (§17.2 "CLI 契约"): envelope, exit codes, --dry-run, --yes, CAS, permissions, as seen
-// by a caller of the real cap binary. Runs against the protocol stub until the daemon lands, then
+// by a caller of the real capi binary. Runs against the protocol stub until the daemon lands, then
 // against both.
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ afterEach(closeAllWorlds);
 
 const daemons = realDaemonAvailable() ? (['stub', 'real'] as const) : (['stub'] as const);
 
-describe.each(daemons)('cap against the %s daemon', (daemon) => {
+describe.each(daemons)('capi against the %s daemon', (daemon) => {
   test('create, read back, list: {ok, data} envelope and exit 0', async () => {
     const w = await world({ daemon });
     const r = await w.cap`task new ${'Add login page'} --model sonnet --json`;
@@ -89,7 +89,7 @@ describe.each(daemons)('cap against the %s daemon', (daemon) => {
     const r = await w.cap`task tree --json`;
     expect(r.code).toBe(6);
     expect(r.envelope).toMatchObject({ ok: false, error: { code: 'daemon_unavailable' } });
-    expect(r.envelope?.ok === false ? r.envelope.error.hint : '').toContain('cap daemon start');
+    expect(r.envelope?.ok === false ? r.envelope.error.hint : '').toContain('capi daemon start');
   });
 });
 

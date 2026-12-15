@@ -18,7 +18,7 @@
 #
 # What it does: download the pinned Node and check its SHA-256 → get the Captain tarball and its
 # signature → check the Ed25519 signature with that Node → unpack to ~/.captain/daemon/<hash>/ →
-# point ~/.captain/daemon/current at it → ~/.local/bin/cap → `cap daemon install` → `cap status`.
+# point ~/.captain/daemon/current at it → ~/.local/bin/capi → `capi daemon install` → `capi status`.
 #
 # The whole script is one function called on the last line, so a cut-off download runs nothing.
 
@@ -169,26 +169,32 @@ captain_install() {
 
   bindir="$HOME/.local/bin"
   mkdir -p "$bindir"
-  cat >"$bindir/cap.new" <<EOF
+  cat >"$bindir/capi.new" <<EOF
 #!/bin/sh
-CAPTAIN_HOME="$home" exec "$cur/bin/cap" "\$@"
+CAPTAIN_HOME="$home" exec "$cur/bin/capi" "\$@"
 EOF
-  chmod 755 "$bindir/cap.new"
-  mv -f "$bindir/cap.new" "$bindir/cap"
+  chmod 755 "$bindir/capi.new"
+  mv -f "$bindir/capi.new" "$bindir/capi"
+  # The CLI was called `cap` until 12/15 and clashed with other tools named cap. Remove our old
+  # shim, and only ours: the one that execs into this Captain home.
+  if [ -f "$bindir/cap" ] && grep -q "CAPTAIN_HOME=\"$home\" exec" "$bindir/cap" 2>/dev/null; then
+    rm -f "$bindir/cap"
+    say "removed the old $bindir/cap shim; the command is now capi"
+  fi
   say "installed build $hash in $dest"
 
   if [ "$launchd" = 1 ]; then
     # Through `current`, so a later upgrade only moves the link and restarts.
     env CAPTAIN_HOME="$home" CAPTAIN_DAEMON_ENTRY="$cur/captaind.mjs" \
-      CAPTAIN_CAP_PATH="$cur/bin/cap" ${workspace:+"CAPTAIN_WORKSPACE=$workspace"} \
-      "$cur/bin/cap" daemon install
+      CAPTAIN_CAP_PATH="$cur/bin/capi" ${workspace:+"CAPTAIN_WORKSPACE=$workspace"} \
+      "$cur/bin/capi" daemon install
     i=0
-    until CAPTAIN_HOME="$home" "$cur/bin/cap" status >/dev/null 2>&1; do
+    until CAPTAIN_HOME="$home" "$cur/bin/capi" status >/dev/null 2>&1; do
       i=$((i + 1))
       [ $i -lt 20 ] || die "the daemon did not answer; see $home/logs/captaind.err.log"
       sleep 0.5
     done
-    CAPTAIN_HOME="$home" "$cur/bin/cap" status
+    CAPTAIN_HOME="$home" "$cur/bin/capi" status
   fi
 
   case ":$PATH:" in

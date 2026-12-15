@@ -59,7 +59,7 @@ jobs:
           retention-days: 7
 
   blackbox:
-    # Black-box layer (§17.2): real cap processes, fake agent, isolated worlds. Linux for now; moves
+    # Black-box layer (§17.2): real capi CLI processes, fake agent, isolated worlds. Linux for now; moves
     # to macOS (or gains a macOS twin) once pty, launchd and keychain cases exist (§17.6).
     runs-on: ubuntu-latest
     env:

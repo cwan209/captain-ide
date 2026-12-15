@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { WebSession } from '@captain/protocol';
 
 /**
- * Browser sign-in (§22.6): `cap open` (user only) mints a 256-bit one-time code, valid 60 s, used
+ * Browser sign-in (§22.6): `capi open` (user only) mints a 256-bit one-time code, valid 60 s, used
  * once; redeeming it gives a session token in an HttpOnly cookie. Only hashes are kept, in a 0600
  * file, so sessions survive a daemon restart and a leaked file signs no one in.
  */

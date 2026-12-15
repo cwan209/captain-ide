@@ -65,6 +65,6 @@ function emit<R>(bus: Bus, out: CommandOutput<R>): R {
 export function brokenSourceAsk(source: Source, error: string): string {
   return [
     `Source ${source.name} keeps failing to poll: ${error}`,
-    `Captain retries with backoff (at most hourly). After fixing it (for github-pr usually \`gh auth status\`), \`cap source poll ${source.name}\` checks now; \`cap source set ${source.name} --no-enabled\` silences it.`,
+    `Captain retries with backoff (at most hourly). After fixing it (for github-pr usually \`gh auth status\`), \`capi source poll ${source.name}\` checks now; \`capi source set ${source.name} --no-enabled\` silences it.`,
   ].join('\n');
 }

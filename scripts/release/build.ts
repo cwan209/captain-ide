@@ -1,4 +1,4 @@
-// Build the install tarball (TECH_DESIGN §4.9, §7.8): captaind and cap bundled by esbuild, plus the
+// Build the install tarball (TECH_DESIGN §4.9, §7.8): captaind and the capi CLI bundled by esbuild, plus the
 // two native modules as N-API prebuilds, so one tarball works with any Node 22 of its arch, and the
 // browser UI.
 //
@@ -69,7 +69,7 @@ await build({
 await build({
   ...common,
   entryPoints: [join(root, 'packages/cli/src/bin.ts')],
-  outfile: join(stage, 'cap.mjs'),
+  outfile: join(stage, 'capi.mjs'),
   minify: true,
 });
 
@@ -106,20 +106,20 @@ execFileSync('corepack', ['pnpm', '--filter', '@captain/ui', 'build:web'], {
 });
 cpSync(join(root, 'packages', 'ui', 'dist-web'), join(stage, 'ui'), { recursive: true });
 
-// `cap` inside the tarball. Agents reach it through the daemon's CAPTAIN_CAP_PATH with a scrubbed
+// `capi` inside the tarball. Agents reach it through the daemon's CAPTAIN_CAP_PATH with a scrubbed
 // environment, so it finds everything from its own location: install.sh links the pinned Node in as
-// `node`; the build hash comes from the tarball, so daemon and cap always agree (§7.7).
+// `node`; the build hash comes from the tarball, so daemon and CLI always agree (§7.7).
 writeFileSync(
-  join(stage, 'bin', 'cap'),
+  join(stage, 'bin', 'capi'),
   `#!/bin/sh
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 NODE="$here/node"
 [ -x "$NODE" ] || NODE=node
 CAPTAIN_BUILD_HASH=$(cat "$here/BUILD_HASH")
 : "\${CAPTAIN_DAEMON_ENTRY:=$here/captaind.mjs}"
-: "\${CAPTAIN_CAP_PATH:=$here/bin/cap}"
+: "\${CAPTAIN_CAP_PATH:=$here/bin/capi}"
 export CAPTAIN_BUILD_HASH CAPTAIN_DAEMON_ENTRY CAPTAIN_CAP_PATH
-exec "$NODE" "$here/cap.mjs" "$@"
+exec "$NODE" "$here/capi.mjs" "$@"
 `,
   { mode: 0o755 },
 );

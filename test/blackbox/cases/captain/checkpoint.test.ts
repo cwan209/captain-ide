@@ -1,5 +1,5 @@
 // #27 checkpoint/prime: Captain writes a checkpoint, its session ends after the turn, and a fresh
-// session (not a resume) starts from `cap captain prime`. Runs with CAPTAIN_BLACKBOX_REAL=1.
+// session (not a resume) starts from `capi captain prime`. Runs with CAPTAIN_BLACKBOX_REAL=1.
 import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';

@@ -117,7 +117,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
         throw new CaptainError(
           'daemon_unavailable',
           'the confirm page is not running',
-          'use the desktop app or `cap … --yes`; see the daemon log',
+          'use the desktop app or `capi … --yes`; see the daemon log',
         );
       }
       const { host, ...ask } = p;

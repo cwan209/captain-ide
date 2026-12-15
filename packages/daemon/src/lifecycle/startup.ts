@@ -393,7 +393,7 @@ const ORPHAN_ASK = 'Captain found files no task or run accounts for';
 
 /**
  * Startup orphan scan (§5.9 step 4): list, never delete. One open ask at a time says what was
- * found; the person removes what they confirm with `cap orphans remove`.
+ * found; the person removes what they confirm with `capi orphans remove`.
  */
 async function reportOrphans(live: Live, log: Logger, bus: Bus): Promise<void> {
   const runDirs = await live.runs.service.orphanRunDirs();
@@ -408,7 +408,7 @@ async function reportOrphans(live: Live, log: Logger, bus: Bus): Promise<void> {
   const out = live.core.cmd.asks.create(
     { actor: 'system', now: new Date().toISOString() },
     {
-      body: `${ORPHAN_ASK} (${all.length}):\n${shown.join('\n')}\n\nNothing was deleted. Check them, then \`cap orphans list\` and \`cap orphans remove --params '{"paths":[…]}' --yes\` for the ones to go.`,
+      body: `${ORPHAN_ASK} (${all.length}):\n${shown.join('\n')}\n\nNothing was deleted. Check them, then \`capi orphans list\` and \`capi orphans remove --params '{"paths":[…]}' --yes\` for the ones to go.`,
     },
   );
   bus.emit('core.events', out.events);

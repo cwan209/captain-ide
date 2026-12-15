@@ -67,6 +67,7 @@ function StatusBanner(props: { status: TransportStatus }) {
         <div className="banner bad" role="status">
           Daemon unreachable. Retrying in {Math.ceil(status.retryInMs / 1000)}s. What you see may be
           out of date; agents keep running.
+          {status.hint === undefined ? null : <div className="banner-hint">{status.hint}</div>}
         </div>
       );
     case 'version_mismatch':

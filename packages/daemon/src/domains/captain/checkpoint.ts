@@ -72,13 +72,13 @@ export function buildDigest(core: Core, note: string, nowIso: string): string {
   ].join('\n');
 }
 
-/** What a fresh Captain session is told first (`cap captain prime`). Empty with no checkpoint. */
+/** What a fresh Captain session is told first (`capi captain prime`). Empty with no checkpoint. */
 export function primeText(checkpoint: Checkpoint | null): string {
   if (checkpoint === null) return '';
   return [
     `[system] You are continuing from Captain checkpoint ${shortId(checkpoint.id)} (${checkpoint.createdAt}).`,
     'An earlier Captain session wrote it before ending; the task tree and asks below were true then.',
-    'Check `cap task tree --json` and `cap ask list --state open --json` for what changed since.',
+    'Check `capi task tree --json` and `capi ask list --state open --json` for what changed since.',
     '',
     checkpoint.digest,
   ].join('\n');

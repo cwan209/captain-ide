@@ -23,13 +23,13 @@ export interface RunPolicy {
    */
   allowedTools?: readonly string[];
   disallowedTools?: readonly string[];
-  /** Permission rules that need no approval (`--allowedTools`), e.g. `Read`, `Bash(cap:*)`. */
+  /** Permission rules that need no approval (`--allowedTools`), e.g. `Read`, `Bash(capi:*)`. */
   allowRules?: readonly string[];
   denyRules?: readonly string[];
   permissionMode?: 'default' | 'acceptEdits' | 'dontAsk' | 'plan';
   /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
-   * on a real setup ~170k tokens for an agent that only needs `cap` (Mac mini check, 12/15).
+   * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
    */
   noUserMcp?: boolean;
   /** Headless runs only. */
@@ -70,7 +70,7 @@ export interface SpawnSpec {
    */
   interactive?: boolean;
   policy: RunPolicy;
-  /** Path of the `cap` binary to call from hooks (same build as the daemon). */
+  /** Path of the `capi` binary to call from hooks (same build as the daemon). */
   capPath: string;
   /** The agent sandbox (§22.2). Absent: none, which only the fake agent in tests and CAPTAIN_SANDBOX=0 use. */
   sandbox?: SandboxSpec;

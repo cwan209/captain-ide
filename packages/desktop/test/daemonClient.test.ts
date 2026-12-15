@@ -140,3 +140,29 @@ test('a garbage frame closes the connection instead of crashing main', async () 
   c.start();
   await until(() => c.status.state === 'disconnected');
 });
+
+test('a hint rides on the disconnected status until the daemon answers', async () => {
+  const fake = new FakeDaemon((f, sock) => {
+    if (f['t'] === 'hello') FakeDaemon.send(sock, welcome);
+  });
+  fakes.push(fake);
+  const c = new DaemonClient({
+    socketPath: fake.path,
+    buildHash: 'test',
+    clientVersion: '0.0.0',
+    credential: () => undefined,
+    backoffMs: () => 60_000,
+  });
+  clients.push(c);
+  c.start();
+  await until(() => c.status.state === 'disconnected');
+  c.setHint('starting captaind');
+  expect(c.status).toMatchObject({ state: 'disconnected', hint: 'starting captaind' });
+  await fake.listen();
+  // The backoff says a minute; retrySoon reconnects now that something should be listening.
+  c.retrySoon(10);
+  expect(c.status).toMatchObject({ state: 'disconnected', retryInMs: 10 });
+  await until(() => c.status.state === 'connected');
+  c.stop();
+  expect('hint' in c.status).toBe(false);
+});

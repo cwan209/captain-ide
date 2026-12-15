@@ -1,5 +1,5 @@
 // #26 / §5.9 step 4: at startup the daemon lists files no task or run accounts for, asks the
-// person, deletes nothing; `cap orphans remove` removes only what is still an orphan.
+// person, deletes nothing; `capi orphans remove` removes only what is still an orphan.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';

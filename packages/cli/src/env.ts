@@ -6,7 +6,7 @@ export type Env = Readonly<Record<string, string | undefined>>;
 
 /**
  * Data directory: $CAPTAIN_HOME, else ~/.captain (§9.1), or ~/.captain-dev with CAPTAIN_DEV=1,
- * exactly as the daemon picks it (daemon/src/config.ts), so `cap` finds the dev daemon.
+ * exactly as the daemon picks it (daemon/src/config.ts), so `capi` finds the dev daemon.
  */
 export function captainHome(env: Env): string {
   return (

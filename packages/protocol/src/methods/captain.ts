@@ -21,7 +21,7 @@ export const captainMethods = defineMethods('captain', {
     }),
     mutates: false,
     perm: { user: 'any', captain: 'any', leader: 'any', worker: 'any', verifier: 'any' },
-    cli: { examples: ['cap captain status --json'] },
+    cli: { examples: ['capi captain status --json'] },
   }),
 
   send: method({
@@ -39,7 +39,7 @@ export const captainMethods = defineMethods('captain', {
     cli: {
       positional: ['text'],
       fileArgs: ['text'],
-      examples: ['cap captain send "what is blocked right now?"'],
+      examples: ['capi captain send "what is blocked right now?"'],
     },
   }),
 
@@ -53,7 +53,7 @@ export const captainMethods = defineMethods('captain', {
     cli: {
       positional: ['text'],
       fileArgs: ['text'],
-      examples: ['cap captain say "PR #12 is green and waiting for your review"'],
+      examples: ['capi captain say "PR #12 is green and waiting for your review"'],
     },
   }),
 
@@ -63,7 +63,7 @@ export const captainMethods = defineMethods('captain', {
     result: pageOf(CaptainMessageSchema),
     mutates: false,
     perm: DOCK_READERS,
-    cli: { examples: ['cap captain history --limit 50 --json'] },
+    cli: { examples: ['capi captain history --limit 50 --json'] },
   }),
 
   raw: method({
@@ -81,7 +81,7 @@ export const captainMethods = defineMethods('captain', {
     }),
     mutates: false,
     perm: DOCK_READERS,
-    cli: { examples: ['cap captain raw --limit 200 --json'] },
+    cli: { examples: ['capi captain raw --limit 200 --json'] },
   }),
 
   terminal: method({
@@ -91,7 +91,7 @@ export const captainMethods = defineMethods('captain', {
     result: z.object({ run: RunSchema, mode: CaptainModeSchema }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { examples: ['cap captain terminal --on', 'cap captain terminal --no-on'] },
+    cli: { examples: ['capi captain terminal --on', 'capi captain terminal --no-on'] },
   }),
 
   checkpoint: method({
@@ -113,7 +113,7 @@ export const captainMethods = defineMethods('captain', {
     perm: DOCK_READERS,
     cli: {
       examples: [
-        `cap captain checkpoint --note "Auth refactor half done; waiting on Luke about token TTL" --json`,
+        `capi captain checkpoint --note "Auth refactor half done; waiting on Luke about token TTL" --json`,
       ],
     },
   }),
@@ -124,6 +124,6 @@ export const captainMethods = defineMethods('captain', {
     result: z.object({ text: z.string(), checkpointId: CheckpointSchema.shape.id.nullable() }),
     mutates: false,
     perm: DOCK_READERS,
-    cli: { examples: ['cap captain prime --json'] },
+    cli: { examples: ['capi captain prime --json'] },
   }),
 });

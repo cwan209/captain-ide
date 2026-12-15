@@ -30,8 +30,8 @@ function spec(over: Partial<SpawnSpec> = {}): SpawnSpec {
     model: 'opus',
     effort: 'high',
     cwd: '/Users/me/repos/demo/.worktrees/t1',
-    policy: { allowedTools: ['Read', 'Edit'], allowRules: ['Bash(cap:*)'] },
-    capPath: '/Users/me/.captain/daemon/current/bin/cap',
+    policy: { allowedTools: ['Read', 'Edit'], allowRules: ['Bash(capi:*)'] },
+    capPath: '/Users/me/.captain/daemon/current/bin/capi',
     runDir: `/Users/me/.captain/runs/${runId}`,
     sessionRef: SESSION,
     hostEnv: {
@@ -96,7 +96,7 @@ describe('plan', () => {
     const tools = p.args.indexOf('--tools');
     expect(p.args[tools + 1]).toBe('Read,Edit');
     const allowed = p.args.indexOf('--allowedTools');
-    expect(p.args[allowed + 1]).toBe('Bash(cap:*)');
+    expect(p.args[allowed + 1]).toBe('Bash(capi:*)');
     expect(p.inboxPath).toBe(`${spec().runDir}/inbox.sock`);
     expect(p.args[p.args.indexOf('--messaging-socket-path') + 1]).toBe(p.inboxPath);
     expect(p.preconditions).toEqual([{ kind: 'workspace_trust', path: spec().cwd }]);
@@ -109,7 +109,7 @@ describe('plan', () => {
     expect(prompt).toMatch(/never grant permissions/);
   });
 
-  test('settings: every hook calls cap hook, statusLine chained, inbox accepted', () => {
+  test('settings: every hook calls capi hook, statusLine chained, inbox accepted', () => {
     const p = claude.plan(spec());
     const file = p.setupFiles[0];
     expect(file?.path).toBe(p.args[p.args.indexOf('--settings') + 1]);
@@ -121,7 +121,7 @@ describe('plan', () => {
     };
     expect(s.crossSessionInbound).toBe('accept');
     expect(s.hooks['Stop']?.[0]?.hooks[0]?.command).toBe(
-      "'/Users/me/.captain/daemon/current/bin/cap' hook Stop",
+      "'/Users/me/.captain/daemon/current/bin/capi' hook Stop",
     );
     expect(Object.keys(s.hooks)).toHaveLength(10);
     expect(s.hooks['PostToolUseFailure']?.[0]).toMatchObject({ matcher: '*' });
@@ -183,7 +183,7 @@ describe('plan', () => {
     expect(Object.keys(s.hooks)).toHaveLength(10);
   });
 
-  test('env: allow-list only, cap first on PATH, CAPTAIN_* added', () => {
+  test('env: allow-list only, capi first on PATH, CAPTAIN_* added', () => {
     const { env } = claude.plan(spec());
     expect(
       Object.keys(env).filter((k) => k.startsWith('CLAUDE_') || k === 'DISABLE_TELEMETRY'),

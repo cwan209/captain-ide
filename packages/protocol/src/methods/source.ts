@@ -30,8 +30,8 @@ export const sourceMethods = defineMethods('source', {
     cli: {
       positional: ['name'],
       examples: [
-        'cap source add gh-mine --kind github-pr',
-        `cap source add gh-api --kind github-pr --config '{"prs":["owner/repo#12"]}' --interval-sec 120`,
+        'capi source add gh-mine --kind github-pr',
+        `capi source add gh-api --kind github-pr --config '{"prs":["owner/repo#12"]}' --interval-sec 120`,
       ],
     },
   }),
@@ -42,7 +42,7 @@ export const sourceMethods = defineMethods('source', {
     result: z.object({ items: z.array(SourceSchema) }),
     mutates: false,
     perm: READ_ANY,
-    cli: { examples: ['cap source list --json'] },
+    cli: { examples: ['capi source list --json'] },
   }),
 
   set: method({
@@ -59,8 +59,8 @@ export const sourceMethods = defineMethods('source', {
     cli: {
       positional: ['source'],
       examples: [
-        'cap source set gh-mine --no-enabled',
-        'cap source set gh-mine --interval-sec 600',
+        'capi source set gh-mine --no-enabled',
+        'capi source set gh-mine --interval-sec 600',
       ],
     },
   }),
@@ -72,7 +72,7 @@ export const sourceMethods = defineMethods('source', {
     mutates: true,
     destructive: true,
     perm: MANAGE,
-    cli: { positional: ['source'], examples: ['cap source remove gh-api --yes'] },
+    cli: { positional: ['source'], examples: ['capi source remove gh-api --yes'] },
   }),
 
   poll: method({
@@ -89,7 +89,7 @@ export const sourceMethods = defineMethods('source', {
     perm: MANAGE,
     cli: {
       positional: ['source'],
-      examples: ['cap source poll gh-mine --json', 'cap source poll gh-mine --dry-run --json'],
+      examples: ['capi source poll gh-mine --json', 'capi source poll gh-mine --dry-run --json'],
     },
   }),
 
@@ -108,7 +108,7 @@ export const sourceMethods = defineMethods('source', {
     perm: READ_ANY,
     cli: {
       positional: ['source', 'key'],
-      examples: ['cap source item gh-mine owner/repo#12 --json'],
+      examples: ['capi source item gh-mine owner/repo#12 --json'],
     },
   }),
 });

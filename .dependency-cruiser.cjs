@@ -69,7 +69,7 @@ module.exports = {
     },
     {
       name: 'cli-allowed',
-      comment: 'cap is a pure socket client: protocol only, no native modules.',
+      comment: 'the capi CLI is a pure socket client: protocol only, no native modules.',
       severity: 'error',
       from: { path: '^packages/cli/' },
       to: {
@@ -151,7 +151,7 @@ module.exports = {
     {
       name: 'blackbox-from-outside',
       comment:
-        'Black-box tests and the fake agent drive Captain through cap and the socket only (§17.2): protocol, no internals.',
+        'Black-box tests and the fake agent drive Captain through the capi CLI and the socket only (§17.2): protocol, no internals.',
       severity: 'error',
       from: { path: '^test/' },
       to: {

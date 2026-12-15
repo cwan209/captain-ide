@@ -34,7 +34,11 @@ type Pending = (r: WireResult) => void;
 
 const unavailable = (message: string): WireResult => ({
   ok: false,
-  error: { code: 'daemon_unavailable', message, hint: 'Is captaind running? `cap daemon status`' },
+  error: {
+    code: 'daemon_unavailable',
+    message,
+    hint: 'Is captaind running? `capi daemon status`',
+  },
 });
 
 /** Exponential backoff capped at 10s: the daemon is local, so it is either restarting or down. */
@@ -57,6 +61,7 @@ export class DaemonClient {
   private readonly subs = new Map<string, LocalSub>();
   private readonly listeners = new Set<(s: TransportStatus) => void>();
   private current: TransportStatus = { state: 'connecting' };
+  private hint: string | undefined;
   private readonly backoff: (n: number) => number;
   private readonly connectFn: (path: string) => Socket;
 
@@ -125,6 +130,31 @@ export class DaemonClient {
     }
   }
 
+  /** Extra line for the disconnected banner (kickstart.ts); cleared once connected. */
+  setHint(hint: string | undefined): void {
+    this.hint = hint;
+    if (this.current.state === 'disconnected') {
+      this.setStatus(this.disconnected(this.current.retryInMs));
+    }
+  }
+
+  /** Reconnect after `ms` instead of the backoff, e.g. once launchd was asked to start captaind. */
+  retrySoon(ms: number): void {
+    if (this.stopped || this.socket !== null || this.retryTimer === null) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.open();
+    }, ms);
+    if (this.current.state === 'disconnected') this.setStatus(this.disconnected(ms));
+  }
+
+  private disconnected(retryInMs: number): TransportStatus {
+    return this.hint === undefined
+      ? { state: 'disconnected', retryInMs }
+      : { state: 'disconnected', retryInMs, hint: this.hint };
+  }
+
   // --- connection ------------------------------------------------------------------------------
 
   private open(): void {
@@ -177,7 +207,7 @@ export class DaemonClient {
     this.attempt += 1;
     const wait = slow ? 30_000 : this.backoff(this.attempt);
     if (this.current.state !== 'version_mismatch') {
-      this.setStatus({ state: 'disconnected', retryInMs: wait });
+      this.setStatus(this.disconnected(wait));
     }
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
@@ -193,6 +223,7 @@ export class DaemonClient {
       case 'welcome':
         this.handshaken = true;
         this.attempt = 0;
+        this.hint = undefined;
         this.setStatus({ state: 'connected', actor: f.actor, daemonEpoch: f.daemonEpoch });
         for (const s of this.subs.values()) this.sendSub(s);
         return;

@@ -4,7 +4,7 @@ import { RunIdSchema, TimestampSchema, type RunId } from '@captain/protocol';
 import { z } from 'zod';
 import type { Logger } from '../../log.ts';
 
-/** One line of `<spool>/<runId>.jsonl`, written by `cap hook` while the daemon was unreachable. */
+/** One line of `<spool>/<runId>.jsonl`, written by `capi hook` while the daemon was unreachable. */
 export const SpoolLineSchema = z.object({
   runId: RunIdSchema,
   event: z.string().min(1).max(64),

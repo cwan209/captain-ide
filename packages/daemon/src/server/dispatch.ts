@@ -48,7 +48,7 @@ export function createDispatcher(
           throw new CaptainError(
             'usage',
             `unknown method ${method}`,
-            'cap schema lists the methods',
+            'capi schema lists the methods',
           );
         }
         const def: MethodDef = METHODS[method];
@@ -63,7 +63,7 @@ export function createDispatcher(
           throw new CaptainError(
             'daemon_unavailable',
             'daemon is in safe mode after repeated crashes: it starts no runs',
-            'read its log in ~/.captain/logs, then `cap daemon restart`',
+            'read its log in ~/.captain/logs, then `capi daemon restart`',
           );
         }
         const parsed = def.params.safeParse(params ?? {});

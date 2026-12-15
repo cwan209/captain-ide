@@ -221,7 +221,7 @@ export class RunsService {
     return true;
   }
 
-  /** `cap run takeover`: the person's keystrokes reach the pty only while this is on (§7.3). */
+  /** `capi run takeover`: the person's keystrokes reach the pty only while this is on (§7.3). */
   /** Would a run in `dir` stop at Claude's trust dialog? Lets a caller check before it acts. */
   trustBlocked(dir: string): Promise<boolean> {
     return this.d.supervisor.trustBlocked(dir);
@@ -558,14 +558,14 @@ export class RunsService {
     return events;
   }
 
-  /** `cap run heartbeat`: liveness for the reaper, no state change. */
+  /** `capi run heartbeat`: liveness for the reaper, no state change. */
   heartbeat(runId: RunId, note?: string): void {
     this.d.repo.touch(runId, {
       signal: note === undefined ? 'heartbeat' : `heartbeat:${note.slice(0, 80)}`,
     });
   }
 
-  /** `cap hook <event>` → run.signal. */
+  /** `capi hook <event>` → run.signal. */
   ingestHook(runId: RunId, event: string, payload: unknown, at?: string): readonly AgentEvent[] {
     return this.ingest(runId, { source: 'hook', name: event, data: payload }, at);
   }
@@ -905,7 +905,7 @@ export class RunsService {
     return this.d.supervisor.runDir(id);
   }
 
-  /** Where `cap hook` spools when the daemon is down (§7.2). */
+  /** Where `capi hook` spools when the daemon is down (§7.2). */
   static spoolFile(spoolDir: string, runId: string): string {
     return join(spoolDir, `${runId}.jsonl`);
   }
