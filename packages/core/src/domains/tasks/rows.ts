@@ -82,3 +82,18 @@ export function allDeps(db: Db): TaskDep[] {
       };
     });
 }
+
+/** Levels above a task: 0 for a top-level task (the tree-depth limit, §10.4). */
+export function depthOf(db: Db, id: string): number {
+  const v: unknown = db
+    .prepare(
+      `WITH RECURSIVE up(id, parent_id, n) AS (
+         SELECT id, parent_id, 0 FROM tasks WHERE id = ?
+         UNION ALL SELECT t.id, t.parent_id, up.n + 1 FROM tasks t JOIN up ON t.id = up.parent_id
+       ) SELECT max(n) FROM up`,
+    )
+    .pluck()
+    .get(id);
+  if (typeof v !== 'number') throw new CaptainError('not_found', `no task ${id}`);
+  return v;
+}

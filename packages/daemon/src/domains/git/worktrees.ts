@@ -1,4 +1,4 @@
-import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import type { CleanupJob, Core, WorktreeRecord } from '@captain/core';
 import { CaptainError, type TaskId } from '@captain/protocol';
@@ -276,6 +276,18 @@ export class Worktrees {
       }
     }
     return results;
+  }
+
+  /** Remove one orphaned worktree directory, after checking again that it still is one. */
+  async removeOrphan(path: string): Promise<boolean> {
+    if (!(await this.orphans()).includes(path)) return false;
+    const repo = await this.repoRoot().catch(() => null);
+    // Registered with the repository: let git drop it; otherwise it is just a directory.
+    if (repo !== null) await this.raw(repo, ['worktree', 'remove', '--force', path]);
+    await rm(path, { recursive: true, force: true });
+    if (repo !== null) await this.raw(repo, ['worktree', 'prune']);
+    await this.d.onRemoved?.(path);
+    return true;
   }
 
   /**

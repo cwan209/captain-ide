@@ -1,4 +1,4 @@
-import type { Ask, Run, Task, TaskDep } from '@captain/protocol';
+import type { Ask, CaptainMessage, Run, Task, TaskDep } from '@captain/protocol';
 
 /**
  * Fake data for developing the UI without a daemon. Shaped like Captain's own backlog so the
@@ -10,6 +10,8 @@ export interface Fixtures {
   deps: TaskDep[];
   runs: Run[];
   asks: Ask[];
+  /** The Captain dock: Captain's run (no task) and its message rows. */
+  captain: { run: Run; messages: CaptainMessage[] } | null;
 }
 
 /**
@@ -252,5 +254,84 @@ export function defaultFixtures(): Fixtures {
     },
   ];
 
-  return { tasks, deps, runs, asks };
+  return { tasks, deps, runs, asks, captain: captainFixture() };
+}
+
+/** A morning in the dock: the person's turns, an agent turn folded, one `captain say`. */
+function captainFixture(): { run: Run; messages: CaptainMessage[] } {
+  const run: Run = {
+    ...runFixture(),
+    id: rid(40),
+    taskId: null,
+    role: 'captain',
+    model: 'opus',
+    effort: null,
+    cwd: '/Users/you/repos/captain-ide',
+    sessionRef: '6f1d2c3b-0000-4000-8000-0000000000c0',
+    state: 'idle',
+    lastSignal: 'stream:result',
+    costUsd: 1.84,
+    costIsEstimate: false,
+    ctxTokens: 124_000,
+    ctxWindow: 200_000,
+    ctxPct: 62,
+    diffStat: null,
+    exitCode: null,
+    endedAt: null,
+  };
+  let n = 0;
+  const m = (
+    turn: number,
+    origin: CaptainMessage['origin'],
+    kind: CaptainMessage['kind'],
+    body: string,
+    ok: boolean | null = null,
+  ): CaptainMessage => {
+    n += 1;
+    return {
+      id: fixtureId('m', n) as CaptainMessage['id'],
+      runId: run.id,
+      turnId: `turn-${String(turn)}`,
+      origin,
+      kind,
+      body,
+      ok: kind === 'tool_call' ? (ok ?? true) : null,
+      createdAt: at(120 + n),
+    };
+  };
+  const messages: CaptainMessage[] = [
+    m(1, 'system', 'event', `Captain started (${rid(40).slice(-8)}, opus)`),
+    m(2, 'user', 'user_text', 'What is blocked right now?'),
+    m(2, 'user', 'tool_call', 'Bash: cap task tree --json'),
+    m(2, 'user', 'tool_call', 'Bash: cap ask list --state open --json'),
+    m(
+      2,
+      'user',
+      'assistant_text',
+      'Two things: codex-cost waits on your answer, and rename-keeps-links failed verification (3/5 backlinks). Everything else is moving.',
+    ),
+    m(
+      3,
+      'agent',
+      'user_text',
+      'Run 3c1e9a07 (worker on task "codex-spawn") ended: exited (exit 0).',
+    ),
+    m(3, 'agent', 'tool_call', 'Bash: cap task get t_codex --json'),
+    m(3, 'agent', 'assistant_text', 'codex-spawn is in verify; started the verifier.'),
+    m(
+      3,
+      'captain_say',
+      'assistant_text',
+      'codex-spawn finished and is being verified. Nothing needed from you yet.',
+    ),
+    m(4, 'user', 'user_text', 'Hold the side panel until adapters is done.'),
+    m(4, 'user', 'tool_call', 'Bash: cap task set t_side --intent blocked', false),
+    m(4, 'user', 'tool_call', 'Bash: cap task set t_side --intent blocked --expect-version 3'),
+    m(4, 'user', 'assistant_text', 'Done: side panel is blocked until adapters lands.'),
+  ];
+  return { run, messages };
+}
+
+function runFixture(): Run {
+  return run(40, 1);
 }

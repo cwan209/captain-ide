@@ -13,14 +13,17 @@ import {
   type WaitCondition,
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
+import { parseDuration, type Clock } from '../clock.ts';
 import { Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
-import type { RunsService } from '../domains/runs/index.ts';
+import type { CaptainService } from '../domains/captain/index.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import type { Logger } from '../log.ts';
+import { taskBrief, type RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
+import type { AgentLimits } from './limits.ts';
 
 export interface HandlerCtx {
   caller: Caller;
@@ -48,6 +51,11 @@ export interface HandlerDeps {
   subscriptions(): SubscriptionsService;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
+  captain(): CaptainService;
+  clock: Clock;
+  /** CAPTAIN_TEST=1: test-only methods (system.clockAdvance) answer. */
+  testMode: boolean;
+  limits: AgentLimits;
   bus: Bus;
   log: Logger;
   defaultModel: string;
@@ -58,7 +66,7 @@ export interface HandlerDeps {
 export function createHandlers(d: HandlerDeps): Handlers {
   const ctx = ({ caller, opts }: HandlerCtx): Ctx => ({
     actor: caller.actor,
-    now: new Date().toISOString(),
+    now: d.clock.now(),
     ...(opts.dryRun === undefined ? {} : { dryRun: opts.dryRun }),
     ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
   });
@@ -84,11 +92,35 @@ export function createHandlers(d: HandlerDeps): Handlers {
       taskId: caller.run?.taskId ?? null,
       scopeRootId: null,
       allowedMethods: METHOD_NAMES.filter((m) => METHODS[m].perm[caller.kind] !== undefined),
-      // Defaults until config and the orchestration limits (§10.4) exist.
-      limits: { spawnsPerMinute: 6, maxTreeDepth: 4, maxChildrenPerAgent: 8 },
+      limits: d.limits.values,
     }),
 
-    'task.create': (p, h) => run(d.core().cmd.tasks.create(ctx(h), p), h),
+    'system.clockAdvance': (p) => {
+      if (!d.testMode)
+        throw new CaptainError('forbidden', 'system.clockAdvance is for test builds');
+      d.clock.advance(parseDuration(p.by));
+      return { now: d.clock.now() };
+    },
+
+    'system.orphans': async () => ({
+      runDirs: await d.runs().orphanRunDirs(),
+      worktrees: await d.worktrees().orphans(),
+    }),
+    'system.removeOrphans': async (p) => {
+      const removed: string[] = [];
+      const skipped: string[] = [];
+      for (const path of p.paths) {
+        const ok =
+          (await d.runs().removeOrphanRunDir(path)) || (await d.worktrees().removeOrphan(path));
+        (ok ? removed : skipped).push(path);
+      }
+      return { removed, skipped };
+    },
+
+    'task.create': (p, h) => {
+      if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
+      return run(d.core().cmd.tasks.create(ctx(h), p), h);
+    },
     'task.get': (p) => d.core().query.tasks.get(p),
     'task.tree': (p) => d.core().query.tasks.tree(p),
     'task.update': (p, h) => run(d.core().cmd.tasks.update(ctx(h), p), h),
@@ -149,11 +181,8 @@ export function createHandlers(d: HandlerDeps): Handlers {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'run.start has no dry run: it starts a process');
       const { task } = d.core().query.tasks.get({ id: p.taskId });
-      const brief =
-        p.brief ??
-        [task.title, task.brief, task.acceptance === '' ? '' : `Done when:\n${task.acceptance}`]
-          .filter((s) => s !== '')
-          .join('\n\n');
+      d.limits.spawn(h.caller);
+      const brief = p.brief ?? taskBrief(task);
       const effort = p.effort ?? task.effort;
       const run = await d.runs().startRun(
         {
@@ -195,6 +224,15 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
     'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
 
+    'captain.status': () => d.captain().status(),
+    'captain.send': (p) => d.captain().send(p.text),
+    'captain.say': (p, { caller }) => {
+      if (caller.run === null) throw new CaptainError('forbidden', 'captain.say is for Captain');
+      return d.captain().say(caller.run.id, p.text);
+    },
+    'captain.history': (p) => d.captain().history(p),
+    'captain.raw': (p) => d.captain().raw(p),
+    'captain.terminal': (p) => d.captain().terminal(p.on),
     'source.add': (p, h) => d.sources().add(ctx(h), p),
     'source.list': () => ({ items: d.sources().list() }),
     'source.set': (p, h) => d.sources().set(ctx(h), p),

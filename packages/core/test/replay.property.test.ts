@@ -224,7 +224,8 @@ function snapshot(db: Db) {
       return Object.fromEntries(cols.filter(([k]) => !VOLATILE_RUN_COLUMNS.includes(k)));
     }),
     asks: all('SELECT * FROM asks ORDER BY id'),
-    meta: all('SELECT * FROM meta ORDER BY k'),
+    // Crash and clean-exit bookkeeping (§7.5) is not history; only the epoch is replayed.
+    meta: all("SELECT * FROM meta WHERE k = 'daemon_epoch'"),
   };
 }
 

@@ -1,6 +1,8 @@
 import type { Db } from './db/types.ts';
 import * as askCmd from './domains/asks/commands.ts';
 import * as askQuery from './domains/asks/queries.ts';
+import * as captainCmd from './domains/captain/commands.ts';
+import * as captainQuery from './domains/captain/queries.ts';
 import * as cleanupCmd from './domains/cleanup/commands.ts';
 import { pendingJobs } from './domains/cleanup/rows.ts';
 import * as metaCmd from './domains/meta/commands.ts';
@@ -10,7 +12,7 @@ import * as runCmd from './domains/runs/commands.ts';
 import * as runQuery from './domains/runs/queries.ts';
 import * as taskCmd from './domains/tasks/commands.ts';
 import * as taskQuery from './domains/tasks/queries.ts';
-import { subtreeIds } from './domains/tasks/rows.ts';
+import { depthOf, subtreeIds } from './domains/tasks/rows.ts';
 import * as worktreeCmd from './domains/worktrees/commands.ts';
 import { allWorktrees, findWorktree, worktreesOf } from './domains/worktrees/rows.ts';
 import { resolveId } from './sql.ts';
@@ -40,6 +42,7 @@ export type {
   TouchParams,
 } from './domains/runs/commands.ts';
 export type { CreateAskParams } from './domains/asks/commands.ts';
+export type { AddMessageParams } from './domains/captain/commands.ts';
 export type { ObserveParams, ObservedItem } from './domains/sources/commands.ts';
 export type { ItemState } from './domains/sources/rows.ts';
 export type { Command, CommandOutput, CoreEnv, Ctx, EventInput, NewId } from './tx.ts';
@@ -99,6 +102,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         reroute: askCmd.reroute,
         dismiss: askCmd.dismiss,
       }),
+      captain: bindAll(e, { addMessage: captainCmd.addMessage }),
       sources: bindAll(e, {
         add: sourceCmd.add,
         set: sourceCmd.set,
@@ -111,6 +115,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       }),
       meta: bindAll(e, {
         startDaemon: metaCmd.startDaemon,
+        cleanExit: metaCmd.cleanExit,
         pruneIdempotency: metaCmd.pruneIdempotency,
       }),
     },
@@ -120,6 +125,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         tree: bind(db, taskQuery.tree),
         history: bind(db, taskQuery.history),
         nodes: () => taskQuery.nodes(db),
+        depth: (ref: string) => depthOf(db, resolveId(db, 'task', ref)),
       },
       runs: {
         get: bind(db, runQuery.get),
@@ -133,6 +139,10 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         list: bind(db, askQuery.list),
         openPermission: bind(db, askQuery.openPermission),
         openPermissionsOfRun: bind(db, askQuery.openPermissionsOfRun),
+      },
+      captain: {
+        history: bind(db, captainQuery.history),
+        latestRun: () => captainQuery.latestRun(db),
       },
       sources: {
         list: () => sourceQuery.list(db),
@@ -153,6 +163,14 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         tail: bind(db, tail),
         read: bind(db, readEvents),
         lastSeq: () => lastSeq(db),
+        /** How many events of a type an actor has written (agent limits, §10.4). */
+        countBy: (type: string, actor: string): number => {
+          const v: unknown = db
+            .prepare('SELECT count(*) FROM events WHERE type = ? AND actor = ?')
+            .pluck()
+            .get(type, actor);
+          return typeof v === 'number' ? v : 0;
+        },
       },
     },
   };

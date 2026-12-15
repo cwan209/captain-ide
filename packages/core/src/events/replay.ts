@@ -1,6 +1,7 @@
 import type { Event } from '@captain/protocol';
 import type { Db } from '../db/types.ts';
 import { ASK_COLUMNS } from '../domains/asks/rows.ts';
+import { CAPTAIN_MESSAGE_COLUMNS } from '../domains/captain/rows.ts';
 import { RUN_COLUMNS } from '../domains/runs/rows.ts';
 import { TASK_COLUMNS } from '../domains/tasks/rows.ts';
 import { asRecord, insertRow, toColumns, updateRow } from '../sql.ts';
@@ -10,7 +11,8 @@ import { asRecord, insertRow, toColumns, updateRow } from '../sql.ts';
  * prove the log is complete (property tests); `cap events replay` builds on it in M6.
  *
  * What is deliberately not rebuilt: run tokens (secrets never enter the log) and the liveness
- * columns written by `run.touch` (last_signal*, last_output_at), which are not history.
+ * columns written by `run.touch` (last_signal*, last_output_at), which are not history; neither
+ * are crash counting in `meta` (crash_times, clean_exit_epoch) and the worktrees table.
  */
 export function replay(db: Db, events: Iterable<Event>): void {
   // A surviving row's early events can name rows a later task.delete removed (a task created under
@@ -93,6 +95,9 @@ function apply(db: Db, e: Event): void {
     case 'ask.dismissed':
     case 'ask.routed':
       updateRow(db, 'asks', e.entityId, toColumns(after(), ASK_COLUMNS));
+      return;
+    case 'captain.message_added':
+      insertRow(db, 'captain_messages', toColumns(asRecord(p['message']), CAPTAIN_MESSAGE_COLUMNS));
       return;
     case 'daemon.started':
       db.prepare(

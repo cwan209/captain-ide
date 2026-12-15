@@ -58,6 +58,13 @@ export function createDispatcher(
             'retry in a few seconds',
           );
         }
+        if (phase() === 'safe_mode' && method === 'run.start') {
+          throw new CaptainError(
+            'daemon_unavailable',
+            'daemon is in safe mode after repeated crashes: it starts no runs',
+            'read its log in ~/.captain/logs, then `cap daemon restart`',
+          );
+        }
         const parsed = def.params.safeParse(params ?? {});
         if (!parsed.success) {
           throw new CaptainError(

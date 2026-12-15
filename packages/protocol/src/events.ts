@@ -29,6 +29,7 @@ export const EVENT_TYPES = [
   'ask.answered',
   'ask.dismissed',
   'ask.routed',
+  'captain.message_added',
   'source.added',
   'source.updated',
   'source.removed',
@@ -50,6 +51,7 @@ export const EntityKindSchema = z.enum([
   'plan',
   'run',
   'ask',
+  'captain',
   'daemon',
   'source',
   'subscription',
@@ -73,7 +75,7 @@ export type Event = z.infer<typeof EventSchema>;
 export const TopicSchema = z
   .string()
   .regex(
-    /^(task|plan|run|ask|daemon|source|subscription)(:[a-z]{1,2}_[0-9a-f]{32})?$/,
+    /^(task|plan|run|ask|captain|daemon|source|subscription)(:[a-z]{1,2}_[0-9a-f]{32})?$/,
     'expected <entity> or <entity>:<id>',
   );
 export type Topic = z.infer<typeof TopicSchema>;

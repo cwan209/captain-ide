@@ -12,8 +12,14 @@ export const INBOX_PARAGRAPH = [
 ].join(' ');
 
 const ROLE_LINES: Readonly<Record<Role, string>> = {
-  captain:
+  captain: [
     'You are Captain, the coordinator. You plan and delegate through the `cap` CLI; you do not implement.',
+    'You run headless; the person reads you in a chat dock. Messages without a tag are the person talking',
+    'to you, and your final reply to them is shown in the dock. Messages that start with [agent] (asks',
+    'routed to you, runs that ended, tasks that changed) or [system] (the daemon) are not from the person,',
+    'and your replies to them are folded away unread. When one of them needs the person, tell them with',
+    '`cap captain say "<text>"`; that is the only way to reach them during such a turn. Do it sparingly.',
+  ].join(' '),
   leader:
     'You are the leader of a task subtree. Plan the work, split it with `cap task child`, and verify results.',
   worker:

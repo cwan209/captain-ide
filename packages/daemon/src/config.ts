@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_LIMITS, type AgentLimitValues } from './server/limits.ts';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -25,10 +26,16 @@ export interface DaemonConfig {
   /** The one directory runs work in (§15: one workspace per daemon). Worktrees per task come in M2. */
   workspace: string;
   defaultModel: string;
+  /** Captain's model (§11); a resumed Captain keeps the model of its session. */
+  captainModel: string;
   /** Test mode only: the black-box harness's fake agent replaces claude. */
   fakeAgent: string | undefined;
   /** How long a permission waits for a decision in Captain before the terminal dialog (§8.2). */
   approvalWaitMs: number;
+  /** What agents may start and create (§10.4); config.json (§15) will set these. */
+  agentLimits: AgentLimitValues;
+  /** This many crashes inside windowMs → safe mode (§7.5). */
+  crashLoop: { count: number; windowMs: number };
   /** Source events to one run are merged for this long, and a run is woken at most this often (§14.5). */
   coalesceMs: number;
   wakeMinIntervalMs: number;
@@ -60,8 +67,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     // config.json (§15) arrives later; until then env, else the directory the daemon started in.
     workspace: resolve(env['CAPTAIN_WORKSPACE'] ?? process.cwd()),
     defaultModel: env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
+    captainModel: env['CAPTAIN_CAPTAIN_MODEL'] ?? env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
     fakeAgent: env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_TEST_FAKE_AGENT'] : undefined,
     approvalWaitMs: seconds(env['CAPTAIN_APPROVAL_WAIT_S'], 300) * 1000,
+    agentLimits: DEFAULT_AGENT_LIMITS,
+    crashLoop: {
+      count: 3,
+      // Chaos tests kill the daemon faster than once every 20 s; they shrink the window.
+      windowMs:
+        env['CAPTAIN_TEST'] === '1' && env['CAPTAIN_TEST_CRASH_WINDOW_MS'] !== undefined
+          ? Number(env['CAPTAIN_TEST_CRASH_WINDOW_MS'])
+          : 60_000,
+    },
     coalesceMs: seconds(env['CAPTAIN_COALESCE_S'], 60) * 1000,
     wakeMinIntervalMs: seconds(env['CAPTAIN_WAKE_MIN_INTERVAL_S'], 300) * 1000,
     githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',

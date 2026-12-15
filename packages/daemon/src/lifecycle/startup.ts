@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
 import { CaptainError, type DaemonPhase } from '@captain/protocol';
 import { Bus } from '../bus.ts';
+import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
 import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
+import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
   replaySpool,
@@ -22,6 +24,7 @@ import { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import { errorFields, type Logger } from '../log.ts';
 import { createDispatcher } from '../server/dispatch.ts';
 import { createHandlers } from '../server/handlers.ts';
+import { AgentLimits } from '../server/limits.ts';
 import { loadOrCreateUserKey } from '../server/identity.ts';
 import { createSocketServer, restrictSocket } from '../server/socketServer.ts';
 import { acquireSocket, stillOwner } from './singleInstance.ts';
@@ -31,8 +34,10 @@ export interface Daemon {
   readonly epoch: number;
   readonly runs: RunsDomain;
   readonly git: GitDomain;
+  readonly captain: CaptainDomain;
   readonly core: Core;
   readonly bus: Bus;
+  readonly clock: Clock;
   /** Resolves with the exit code the process should use. */
   readonly done: Promise<number>;
   shutdown(reason: string, code?: number): Promise<number>;
@@ -47,6 +52,7 @@ export interface StartOptions {
   /** Overrides for tests (adapters, trust checks, timings). */
   runs?: Partial<Omit<RunsDomainOptions, 'core' | 'bus' | 'log' | 'epoch'>>;
   ownerCheckMs?: number;
+  clock?: Clock;
 }
 
 /** Filled in once the DB is open; until then only system.status answers (with phase `starting`). */
@@ -54,6 +60,7 @@ interface Live {
   core: Core;
   runs: RunsDomain;
   git: GitDomain;
+  captain: CaptainDomain;
   sources: SourcesDomain;
   subscriptions: SubscriptionsService;
 }
@@ -69,6 +76,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   }
   const userKey = await loadOrCreateUserKey(config.userKeyPath);
   const bus = new Bus();
+  const clock = opts.clock ?? createClock();
   let phase: DaemonPhase = 'starting';
   let epoch = 0;
   let live: Live | null = null;
@@ -87,6 +95,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources: () => need().sources.service,
       subscriptions: () => need().subscriptions,
       cleanup: (jobId) => runCleanups(need(), jobId),
+      captain: () => need().captain.service,
+      clock,
+      testMode: config.test,
+      limits: new AgentLimits(config.agentLimits, clock.nowMs),
       bus,
       log,
       defaultModel: config.defaultModel,
@@ -146,10 +158,17 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   const db = openDb(config.dbPath);
   const core = createCore(db);
   const startOut = core.cmd.meta.startDaemon(
-    { actor: 'system', now: new Date().toISOString() },
+    { actor: 'system', now: clock.now() },
     { version: config.buildHash },
   );
   epoch = startOut.result.epoch;
+  // §7.5: a crash loop (3 in a minute) resumes nothing and schedules nothing until a clean restart.
+  const since = clock.nowMs() - config.crashLoop.windowMs;
+  const safeMode =
+    startOut.result.afterCrash &&
+    startOut.result.recentCrashes.filter((t) => Date.parse(t) >= since).length >=
+      config.crashLoop.count;
+  if (startOut.result.afterCrash) log.warn('previous daemon crashed', { epoch, safeMode });
   bus.emit('core.events', startOut.events);
   // git removes worktrees, runs owns Claude trust: wired here so neither imports the other (§4.4).
   const late: { runs?: RunsDomain } = {};
@@ -176,6 +195,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log,
     epoch: () => epoch,
+    clock,
     taskCwd: async (taskId) => (await git.worktrees.ensure(taskId)).path,
     approvalWaitMs: config.approvalWaitMs,
     ...(config.fakeAgent === undefined
@@ -184,6 +204,15 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     ...opts.runs,
   });
   late.runs = runs;
+  const captain = createCaptainDomain({
+    core,
+    runs: runs.service,
+    bus,
+    log,
+    home: config.home,
+    workspace: config.workspace,
+    model: config.captainModel,
+  });
   const routing = new AsksService({ core: () => core, runs: () => runs.service, bus, log });
   const subscriptions = new SubscriptionsService({
     core: () => core,
@@ -207,7 +236,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       bus.emit('core.events', out.events);
     },
   });
-  live = { core, runs, git, sources, subscriptions };
+  live = { core, runs, git, captain, sources, subscriptions };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -226,9 +255,11 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       phase = 'draining';
       clearInterval(ownerTimer);
       server.close();
+      await captain.stop();
       sources.stop();
       subscriptions.stop();
       await runs.stop('shutdown');
+      core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
       // Never unlink a socket another daemon has bound in our place.
       if ((await stillOwner(config.socketPath, acquired.inode)) === 'yes') {
@@ -257,17 +288,31 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       },
       log,
     );
-    const rec = await runs.reconcile();
+    const rec = await runs.reconcile({ resume: !safeMode });
     log.info('reconciled', { spooledSignals: replayed, ...rec });
   } catch (err) {
     log.error('startup reconciliation failed', errorFields(err));
   }
-  if (config.githubWatch)
-    await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
-  subscriptions.start();
-  sources.start();
-  phase = 'ready';
-  log.info('ready');
+  await reportOrphans(live, log, bus).catch((err: unknown) => {
+    log.error('orphan scan failed', errorFields(err));
+  });
+  if (safeMode) {
+    phase = 'safe_mode';
+    log.error('crash loop: safe mode, nothing resumed or scheduled; restart cleanly to leave it');
+  } else {
+    phase = 'ready';
+    runs.startReaper();
+    if (config.githubWatch)
+      await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
+    subscriptions.start();
+    sources.start();
+    log.info('ready');
+    // Captain resumes its own run (runs.reconcile leaves it out); in safe mode the next message
+    // in the dock starts it instead.
+    captain.recover().catch((err: unknown) => {
+      log.error('captain recovery failed', errorFields(err));
+    });
+  }
   // Deletes that committed before a crash still owe their file removal (§5.9 step 3).
   runCleanups(live, undefined).catch((err: unknown) => {
     log.error('cleanup retry failed', errorFields(err));
@@ -284,8 +329,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       },
       runs,
       git,
+      captain,
       core,
       bus,
+      clock,
       done,
       shutdown,
     },
@@ -304,4 +351,29 @@ async function runCleanups(live: Live, jobId: string | undefined): Promise<void>
         { id: job.id, results },
       );
   }
+}
+
+const ORPHAN_ASK = 'Captain found files no task or run accounts for';
+
+/**
+ * Startup orphan scan (§5.9 step 4): list, never delete. One open ask at a time says what was
+ * found; the person removes what they confirm with `cap orphans remove`.
+ */
+async function reportOrphans(live: Live, log: Logger, bus: Bus): Promise<void> {
+  const runDirs = await live.runs.service.orphanRunDirs();
+  const worktrees = await live.git.worktrees.orphans();
+  const all = [...runDirs, ...worktrees];
+  if (all.length === 0) return;
+  log.warn('orphans found', { runDirs, worktrees });
+  const open = live.core.query.asks.list({ state: 'open' }).items;
+  if (open.some((a) => a.body.startsWith(ORPHAN_ASK))) return;
+  const shown = all.slice(0, 20).map((p) => `- ${p}`);
+  if (all.length > 20) shown.push(`- … and ${all.length - 20} more`);
+  const out = live.core.cmd.asks.create(
+    { actor: 'system', now: new Date().toISOString() },
+    {
+      body: `${ORPHAN_ASK} (${all.length}):\n${shown.join('\n')}\n\nNothing was deleted. Check them, then \`cap orphans list\` and \`cap orphans remove --params '{"paths":[…]}' --yes\` for the ones to go.`,
+    },
+  );
+  bus.emit('core.events', out.events);
 }

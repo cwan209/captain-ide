@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { askMethods } from './ask.ts';
+import { captainMethods } from './captain.ts';
 import { eventsMethods } from './events.ts';
 import { runMethods } from './run.ts';
 import { sourceMethods } from './source.ts';
@@ -27,6 +28,7 @@ export const METHODS = {
   ...taskMethods,
   ...runMethods,
   ...askMethods,
+  ...captainMethods,
   ...eventsMethods,
   ...sourceMethods,
   ...watchMethods,

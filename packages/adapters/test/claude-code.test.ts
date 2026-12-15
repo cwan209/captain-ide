@@ -93,8 +93,10 @@ describe('plan', () => {
     expect(p.file).toBe('claude');
     expect(p.args).toContain('--session-id');
     expect(p.args.slice(-2)).toEqual(['--', 'Fix the flaky test']);
+    const tools = p.args.indexOf('--tools');
+    expect(p.args[tools + 1]).toBe('Read,Edit');
     const allowed = p.args.indexOf('--allowedTools');
-    expect(p.args.slice(allowed + 1, allowed + 4)).toEqual(['Read', 'Edit', 'Bash(cap:*)']);
+    expect(p.args[allowed + 1]).toBe('Bash(cap:*)');
     expect(p.inboxPath).toBe(`${spec().runDir}/inbox.sock`);
     expect(p.args[p.args.indexOf('--messaging-socket-path') + 1]).toBe(p.inboxPath);
     expect(p.preconditions).toEqual([{ kind: 'workspace_trust', path: spec().cwd }]);
@@ -144,6 +146,18 @@ describe('plan', () => {
     expect(p.args).not.toContain('--session-id');
     expect(p.args).not.toContain('--append-system-prompt');
     expect(p.args.at(-1)).toMatch(/interrupted/);
+  });
+
+  test('captain in a terminal (/term): pty, resumed, no first message', () => {
+    const p = claude.plan(spec({ role: 'captain', brief: '', interactive: true, resume: {} }));
+    expect(p.kind).toBe('pty');
+    expect(p.args).toContain('--resume');
+    expect(p.args).not.toContain('-p');
+    expect(p.args).not.toContain('--');
+    expect(p.preconditions).toEqual([{ kind: 'workspace_trust', path: spec().cwd }]);
+    const headless = claude.plan(spec({ role: 'captain', brief: '', resume: {} }));
+    expect(headless.kind).toBe('headless');
+    expect(headless.stdinLines).toBeUndefined();
   });
 
   test('captain is headless: stream-json, brief on stdin, no trust precondition', () => {

@@ -23,6 +23,7 @@ const EVENTS = [
   'PostToolUseFailure',
   'Notification',
   'Stop',
+  'Interrupt',
   'SessionEnd',
 ];
 
@@ -51,6 +52,8 @@ async function runAgent(opts: {
   keepStdinOpen?: boolean;
   matcher?: string;
   during?: (dir: string) => Promise<void>;
+  /** Headless: write an interrupt control_request this long after `during`, then close stdin. */
+  interruptAfterMs?: number;
 }): Promise<Run> {
   // realpath: on macOS tmpdir() is under /var, a symlink to /private/var, and cwd is reported resolved.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fa-')));
@@ -96,6 +99,14 @@ async function runAgent(opts: {
     }),
   );
   if (opts.during) await opts.during(dir);
+  if (opts.interruptAfterMs !== undefined) {
+    await new Promise((r) => setTimeout(r, opts.interruptAfterMs));
+    child.stdin.write(
+      `${JSON.stringify({ type: 'control_request', request_id: 'i1', request: { subtype: 'interrupt' } })}\n`,
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    child.stdin.end();
+  }
   if (!opts.keepStdinOpen) child.stdin.end();
   const { code, signal } = await done;
   const jsonl = (p: string) =>
@@ -314,6 +325,102 @@ describe('fake agent parsing', () => {
     expect(parseClaudeArgs(['--resume', 'abc', '--settings={"hooks":{}}'])).toMatchObject({
       resume: 'abc',
       settings: '{"hooks":{}}',
+    });
+  });
+
+  describe('headless (-p stream-json)', () => {
+    const HEADLESS = [
+      '-p',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+    ];
+    const user = (content: string) =>
+      JSON.stringify({ type: 'user', message: { role: 'user', content } });
+    const lines = (r: Run) =>
+      r.stdout
+        .split('\n')
+        .filter((l) => l.trim())
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+    test('stdin messages are turns: init, assistant text and tool calls, one result each; EOF exits 1', async () => {
+      const r = await runAgent({
+        script: ['- print: Looking.', '- sh: echo from-tool', '- stop: First answer.'].join('\n'),
+        args: HEADLESS,
+        stdin: [user('plan the work'), user('and then?')],
+      });
+      // Claude -p exits 1 when its stdin closes (spike §3).
+      expect(r.code).toBe(1);
+      const out = lines(r);
+      expect(out[0]).toMatchObject({
+        type: 'system',
+        subtype: 'init',
+        session_id: 'a0a0a0a0-0000-4000-8000-000000000000',
+      });
+      const types = out.map((l) => l['type']);
+      expect(types).toEqual([
+        'system',
+        'assistant', // Looking.
+        'assistant', // tool_use
+        'user', // tool_result
+        'assistant', // First answer.
+        'result',
+        'assistant', // idle reply
+        'result',
+      ]);
+      expect(out[5]).toMatchObject({ subtype: 'success', result: 'First answer.' });
+      expect(out[7]).toMatchObject({ result: 'ok' });
+      // Cumulative, like Claude's.
+      expect(Number(out[7]?.['total_cost_usd'])).toBeGreaterThan(
+        Number(out[5]?.['total_cost_usd']),
+      );
+      expect(events(r)).toEqual([
+        'SessionStart',
+        'UserPromptSubmit',
+        'PreToolUse',
+        'PostToolUse',
+        'Stop',
+        'UserPromptSubmit',
+        'Stop',
+        'SessionEnd',
+      ]);
+      expect(r.hooks[1]).toMatchObject({ prompt: 'plan the work' });
+    });
+
+    test('reply template answers each message after the steps', async () => {
+      const r = await runAgent({
+        script: 'reply: "got: {input}"\nsteps: []',
+        args: HEADLESS,
+        stdin: [user('one'), user('two')],
+      });
+      const results = lines(r).filter((l) => l['type'] === 'result');
+      expect(results.map((l) => l['result'])).toEqual(['got: one', 'got: two']);
+    });
+
+    test('an interrupt control_request ends the turn with error_during_execution', async () => {
+      const r = await runAgent({
+        script: ['- sleep: 10s', '- stop: never'].join('\n'),
+        args: HEADLESS,
+        keepStdinOpen: true,
+        during: async (dir) => {
+          await until(
+            () =>
+              existsSync(join(dir, 'log.jsonl')) &&
+              readFileSync(join(dir, 'log.jsonl'), 'utf8').includes('"t":"input"'),
+          );
+        },
+        stdin: [user('long job')],
+        interruptAfterMs: 300,
+      });
+      const out = lines(r);
+      expect(out.find((l) => l['type'] === 'control_response')).toBeDefined();
+      expect(out.find((l) => l['type'] === 'result')).toMatchObject({
+        subtype: 'error_during_execution',
+      });
+      expect(events(r)).toContain('Interrupt');
+      expect(out.some((l) => JSON.stringify(l).includes('never'))).toBe(false);
     });
   });
 

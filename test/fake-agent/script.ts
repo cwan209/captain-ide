@@ -91,6 +91,10 @@ export const ScriptSchema = z.strictObject({
   end: z.enum(['idle', 'exit']).default('idle'),
   /** Claude exits on SIGHUP; `ignore` models an agent that survives a closed terminal. */
   on_sighup: z.enum(['exit', 'ignore']).default('exit'),
+  /** Idle answer to every message after the steps; `{input}` is replaced by the message. */
+  reply: z.string().default('ok'),
+  /** Headless: cost added per turn to the cumulative `total_cost_usd` of each result. */
+  turn_cost_usd: z.number().nonnegative().default(0.002),
   steps: z.array(StepSchema).default([]),
 });
 export type Script = z.infer<typeof ScriptSchema>;
