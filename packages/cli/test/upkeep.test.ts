@@ -382,7 +382,15 @@ describe('capi doctor', () => {
     const checks = await runChecks(
       deps(
         { HOME: dir, CAPTAIN_HOME: cap, PATH: '' },
-        { exec: () => Promise.resolve({ code: 1, stdout: '', stderr: 'posix_spawnp failed.' }) },
+        {
+          exec: () =>
+            Promise.resolve({
+              code: 1,
+              stdout: '',
+              stderr:
+                'node:internal/x:1\n  throw err;\nError: posix_spawnp failed.\n    at x\n\nNode.js v22.22.0\n',
+            }),
+        },
       ),
     );
     expect(checks.find((c) => c.id === 'pty')?.summary).toMatch(/posix_spawnp failed/);

@@ -276,7 +276,7 @@ export async function runChecks(d: DoctorDeps): Promise<Check[]> {
           : {
               id: 'pty',
               status: 'fail',
-              summary: `loading native modules or opening a pty failed: ${short((r.stderr || r.stdout).trim().split('\n').pop() ?? '', 120)}`,
+              summary: `loading native modules or opening a pty failed: ${short(probeError(r.stderr || r.stdout), 120)}`,
               fix: 'fix the checks above; if they pass, an endpoint security tool may block posix_spawn (ask IT)',
             },
       );
@@ -559,6 +559,19 @@ export function claudeTrustFile(file: string): Check {
     };
   }
   return { id: 'claude-trust', status: 'ok', summary: `${file} readable` };
+}
+
+/**
+ * The useful line of a failed probe. An uncaught error ends with "Node.js v22…", so the last line
+ * says nothing; the first `…Error: …` line holds the cause (e.g. posix_spawnp failed).
+ */
+export function probeError(output: string): string {
+  const lines = output.trim().split('\n');
+  return (
+    lines.find((l) => /\b\w*Error\b:/.test(l)) ??
+    lines.find((l) => l.trim() !== '') ??
+    ''
+  ).trim();
 }
 
 function nativeBinaries(dir: string): string[] {
