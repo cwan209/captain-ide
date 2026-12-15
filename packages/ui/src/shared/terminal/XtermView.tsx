@@ -1,7 +1,7 @@
 import '@xterm/xterm/css/xterm.css';
 import type { RunId, TerminalChannel } from '@captain/protocol';
 import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ITerminalOptions } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import { useTransport } from '../../transport/context.tsx';
 
@@ -12,6 +12,22 @@ export interface XtermViewProps {
   /** Called once the run has ended, with what the daemon reported. */
   onEnded?: (info: { state: string; exitCode: number | null }) => void;
 }
+
+/** Shared by the live terminal and the replay of a finished run, so both look the same. */
+export const TERMINAL_OPTIONS = {
+  fontFamily: 'ui-monospace, "SF Mono", Menlo, "JetBrains Mono", monospace',
+  fontSize: 12.5,
+  lineHeight: 1.2,
+  scrollback: 5000,
+  allowProposedApi: false,
+  linkHandler: { activate: () => undefined },
+  theme: {
+    background: '#0b0d11',
+    foreground: '#d7dbe0',
+    cursor: '#6ca6f0',
+    selectionBackground: '#2a3a55',
+  },
+} satisfies ITerminalOptions;
 
 type Phase = 'attaching' | 'live' | 'ended' | 'error';
 
@@ -45,21 +61,7 @@ export function XtermView(props: XtermViewProps) {
   useEffect(() => {
     const el = host.current;
     if (el === null) return;
-    const term = new Terminal({
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, "JetBrains Mono", monospace',
-      fontSize: 12.5,
-      lineHeight: 1.2,
-      scrollback: 5000,
-      cursorBlink: inputRef.current,
-      allowProposedApi: false,
-      linkHandler: { activate: () => undefined },
-      theme: {
-        background: '#0b0d11',
-        foreground: '#d7dbe0',
-        cursor: '#6ca6f0',
-        selectionBackground: '#2a3a55',
-      },
-    });
+    const term = new Terminal({ ...TERMINAL_OPTIONS, cursorBlink: inputRef.current });
     termRef.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);

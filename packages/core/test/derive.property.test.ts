@@ -92,7 +92,15 @@ interface Expected {
   ready: boolean;
   displayState: string;
   childCount: number;
-  badges: { total: number; done: number; running: number; failed: number; asksForUser: number };
+  badges: {
+    total: number;
+    done: number;
+    running: number;
+    failed: number;
+    asksForUser: number;
+    costUsd: number;
+    costIsEstimate: boolean;
+  };
 }
 
 function bruteForce(input: DeriveInput, t: Task): Expected {
@@ -135,6 +143,8 @@ function bruteForce(input: DeriveInput, t: Task): Expected {
       running: desc.filter((d) => stateOf(d) === 'running').length,
       failed: desc.filter((d) => stateOf(d) === 'failed').length,
       asksForUser: [t, ...desc].reduce((n, d) => n + (input.userAsks.get(d.id) ?? 0), 0),
+      costUsd: 0,
+      costIsEstimate: false,
     },
   };
 }

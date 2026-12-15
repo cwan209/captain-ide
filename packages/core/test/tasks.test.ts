@@ -165,6 +165,13 @@ describe('tasks: derived state', () => {
       running: 1,
       failed: 0,
       asksForUser: 1,
+      costUsd: 0,
+      costIsEstimate: false,
+    });
+    c.cmd.runs.usage(c.ctx(), { id: r.id, costUsd: 1.25, costIsEstimate: true });
+    expect(c.query.tasks.tree({}).nodes[0]?.badges).toMatchObject({
+      costUsd: 1.25,
+      costIsEstimate: true,
     });
   });
 });

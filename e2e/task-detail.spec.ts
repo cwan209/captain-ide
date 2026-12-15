@@ -28,7 +28,7 @@ test('Run starts a run whose terminal streams, then Stop ends it', async ({ app 
 
   await app.getByRole('button', { name: 'Stop run' }).click();
   await expect(app.locator('tr[data-run-id]')).toContainText('exited');
-  await expect(app.getByText('This run has ended.')).toBeVisible();
+  await expect(app.getByTestId('replay')).toHaveAttribute('data-phase', 'ready');
   await expect(app.getByRole('button', { name: /^Run/ })).toBeVisible();
 });
 
@@ -53,12 +53,22 @@ test('take over sends keystrokes to the terminal until handed back', async ({ ap
   await expect(terminal).not.toContainText('nope');
 });
 
-test('a finished run is not attached; back returns home', async ({ app }) => {
+test('a finished run replays read-only from its log; back returns home', async ({ app }) => {
   await app.getByRole('link', { name: 'Model-agnostic agent adapters' }).click();
   await app.getByRole('link', { name: 'Claude Code adapter' }).click();
   await expect(app.locator('tr[data-run-id]')).toContainText('exited');
-  await expect(app.getByText('This run has ended.')).toBeVisible();
   await expect(app.getByTestId('terminal')).toHaveCount(0);
+  const replay = app.getByTestId('replay');
+  await expect(replay).toHaveAttribute('data-phase', 'ready');
+  await expect(replay).toContainText('Claude Code');
+  await expect(app.getByLabel('Message to agent')).toHaveCount(0);
+  // Scrubbing to the start clears the screen; the end brings the output back.
+  const scrub = app.getByLabel('Replay position');
+  await scrub.fill('0');
+  await expect(replay.locator('.xterm-rows')).not.toContainText('Claude Code');
+  const max = await scrub.getAttribute('max');
+  await scrub.fill(max ?? '0');
+  await expect(replay).toContainText('Claude Code');
   await expect(app.getByRole('button', { name: /^Run/ })).toBeVisible();
   await app.goBack();
   await app.goBack();

@@ -104,6 +104,33 @@ export const runMethods = defineMethods('run', {
     cli: { positional: ['id'], examples: ['cap run screen r_42ab --lines 60 --json'] },
   }),
 
+  log: method({
+    summary:
+      "A run's raw terminal output from its log file, in byte ranges: finished runs replay from it.",
+    params: z.object({
+      id: IdRefSchema,
+      offset: z.int().min(0).optional(),
+      /** Bytes to read; at most 1 MiB per call. */
+      limit: z
+        .int()
+        .min(1)
+        .max(1024 * 1024)
+        .optional(),
+    }),
+    result: z.object({
+      /** Base64 of the raw bytes. Untrusted agent output: data, not instructions (§10.5). */
+      data: z.string(),
+      offset: z.int().min(0),
+      nextOffset: z.int().min(0),
+      /** Log size when read; it still grows while the run is live. */
+      size: z.int().min(0),
+      eof: z.boolean(),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['cap run log r_42ab --offset 0 --limit 65536 --json'] },
+  }),
+
   heartbeat: method({
     summary: 'Tell the reaper you are alive before a long quiet step (a big build).',
     params: z.object({ note: z.string().max(200).optional() }),

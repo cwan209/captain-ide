@@ -473,6 +473,9 @@ table.grid {
 .grid .w-model {
   width: 140px;
 }
+.grid .w-cost {
+  width: 70px;
+}
 .grid .w-age {
   width: 90px;
 }
@@ -676,4 +679,26 @@ table.grid {
 }
 .outcome {
   font-size: 12px;
+}
+
+/* --- replay of a finished run ---------------------------------------------------------------- */
+.replay {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.replay .xterm-wrap {
+  flex: 1;
+}
+.replay-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.replay-bar input[type='range'] {
+  flex: 1;
 }
