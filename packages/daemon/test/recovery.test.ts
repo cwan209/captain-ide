@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCore, openDb, type RunRecord } from '@captain/core';
 import type { RunState } from '@captain/protocol';
@@ -79,6 +79,27 @@ describe('session recovery after a daemon crash (§7.5)', () => {
     );
     expect(core.query.asks.list({}).items).toEqual([]);
     expect(t.daemon.runs.service.screen(next?.id ?? '').text).toContain('Nothing was lost');
+  }, 20_000);
+
+  test('idle but with background work at the crash is not lossless (Mac mini, 12/15)', async () => {
+    const home = tmpHome();
+    const cwd = workdir();
+    const { runId } = crashedRun(home, 'idle', cwd);
+    // What the Stop hook with background_tasks left behind in the run directory.
+    mkdirSync(join(home, 'runs', runId), { recursive: true });
+    writeFileSync(
+      join(home, 'runs', runId, 'turn.json'),
+      JSON.stringify({ backgroundWork: true, at: new Date().toISOString() }),
+    );
+    const t = await restart(home, cwd);
+    const core = t.daemon.core;
+    const next = core.query.runs.list({}).items.find((r) => r.resumedFrom === runId);
+    expect(core.query.asks.list({}).items).toMatchObject([{ kind: 'interrupted', runId }]);
+    await until(
+      () => t.daemon.runs.service.screen(next?.id ?? '').text.includes('background tasks'),
+      8000,
+      'background note',
+    );
   }, 20_000);
 
   test('a working run is resumed with a warning and an interrupted ask', async () => {
@@ -218,5 +239,9 @@ describe('reaper (§6.3)', () => {
       background_tasks: [],
     });
     expect(svc.get(r.id).state).toBe('idle');
+    // Every turn end is recorded for the next daemon (background work makes a resume lossy).
+    const turnFile = join(t.config.runsDir, r.id, 'turn.json');
+    await until(() => existsSync(turnFile), 3000, 'turn.json');
+    expect(JSON.parse(readFileSync(turnFile, 'utf8'))).toMatchObject({ backgroundWork: false });
   }, 20_000);
 });

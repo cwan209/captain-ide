@@ -4,9 +4,14 @@ import { CaptainError, type Credential, CredentialSchema } from '@captain/protoc
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
-/** Data directory: $CAPTAIN_HOME, else ~/.captain (§9.1). The dev daemon uses ~/.captain-dev. */
+/**
+ * Data directory: $CAPTAIN_HOME, else ~/.captain (§9.1), or ~/.captain-dev with CAPTAIN_DEV=1,
+ * exactly as the daemon picks it (daemon/src/config.ts), so `cap` finds the dev daemon.
+ */
 export function captainHome(env: Env): string {
-  return env['CAPTAIN_HOME'] ?? join(homedir(), '.captain');
+  return (
+    env['CAPTAIN_HOME'] ?? join(homedir(), env['CAPTAIN_DEV'] === '1' ? '.captain-dev' : '.captain')
+  );
 }
 
 export function socketPath(env: Env): string {
