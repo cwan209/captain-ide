@@ -91,6 +91,9 @@ interface Managed {
   procTimer: NodeJS.Timeout;
   takenOver: boolean;
   lastRecord?: ProcRecord;
+  /** Refreshes can overlap (timer and stop); a slow older one must not overwrite a newer record. */
+  recordSeq: number;
+  recordApplied: number;
 }
 
 /**
@@ -246,6 +249,8 @@ export class Supervisor {
         void this.refreshProcRecord(m);
       }, this.opts.procRefreshMs),
       takenOver: false,
+      recordSeq: 0,
+      recordApplied: 0,
     };
     m.procTimer.unref();
     this.runs.set(runId, m);
@@ -281,11 +286,13 @@ export class Supervisor {
   }
 
   private async refreshProcRecord(m: Managed): Promise<void> {
+    const seq = ++m.recordSeq;
     try {
       const rows = await listProcesses();
       const tree = collectTree(rows, m.pid, m.pid);
       const root = tree.find((p) => p.pid === m.pid);
-      if (root === undefined || !this.runs.has(m.runId)) return;
+      if (root === undefined || !this.runs.has(m.runId) || seq < m.recordApplied) return;
+      m.recordApplied = seq;
       m.lastRecord = {
         runId: m.runId,
         root: { pid: root.pid, start: root.start },
@@ -407,6 +414,9 @@ export class Supervisor {
     const m = this.runs.get(runId);
     if (m === undefined) return null;
     m.stopping = true;
+    // Children that left the group are only found through the record; take a fresh one now, since
+    // the timer refreshes every 30 s and an exit action may end the root before we look again.
+    await this.refreshProcRecord(m);
     const grace = this.opts.graceMs;
     const waitExit = (ms: number) =>
       Promise.race([
@@ -426,6 +436,8 @@ export class Supervisor {
       if ((opts.exitActions?.length ?? 0) > 0 || m.child !== undefined) await waitExit(grace);
     }
     if (this.runs.has(runId)) {
+      // Again: the exit actions may have taken long enough for new children to appear (§7.3).
+      await this.refreshProcRecord(m);
       signalGroup(m.pid, 'SIGTERM');
       if (!(await waitExit(grace))) {
         signalGroup(m.pid, 'SIGKILL');

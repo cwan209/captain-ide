@@ -20,7 +20,8 @@ function supervisor(exits: Map<RunId, ExitInfo>) {
     log: quietLog,
     trust: () => Promise.resolve('trusted'),
     graceMs: 300,
-    procRefreshMs: 100,
+    // Far beyond the test's length: the tree test must not depend on the timer's record.
+    procRefreshMs: 60_000,
     hooks: {
       streamLine: () => undefined,
       screenChanged: () => undefined,
@@ -53,12 +54,13 @@ describe('Supervisor', () => {
     const started = await sup.start(
       id,
       shPlan(
-        "sleep 300 & perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 301 & echo ready; wait",
+        // The pause lets the record taken at start miss the children, as a later fork would.
+        "sleep 0.5; sleep 300 & perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 301 & echo ready; wait",
       ),
     );
     expect(started.ok).toBe(true);
     if (!started.ok) return;
-    // Wait until both sleeps exist and a proc record has captured them.
+    // Wait until both sleeps exist. No wait for the timer's record: stop() must take its own.
     const kids = await until<ProcRow[]>(
       async () => {
         const tree = collectTree(await listProcesses(), started.pid, started.pid);
@@ -67,7 +69,6 @@ describe('Supervisor', () => {
       5000,
       'children',
     );
-    await new Promise((r) => setTimeout(r, 250));
     const info = await sup.stop(id);
     expect(info?.stoppedByUs).toBe(true);
     expect(exits.get(id)?.stoppedByUs).toBe(true);
