@@ -53,6 +53,11 @@ export interface CaptainServiceDeps {
   model: string;
   /** Written at shutdown so the next daemon resumes Captain (`captain-resume.json`). */
   stateFile: string;
+  /**
+   * Brief for a fresh Captain session (no session to resume), put before its first message: the
+   * checkpoint digest from `cap captain prime` once that exists (§11, #27).
+   */
+  prime?: () => string;
   now?: () => string;
 }
 
@@ -205,11 +210,12 @@ export class CaptainService {
     const latest = this.d.core().query.captain.latestRun();
     const resumable =
       latest !== null && latest.sessionRef !== null && isTerminal(latest.state) ? latest : null;
+    const prime = resumable === null ? (this.d.prime?.() ?? '') : '';
     const run = await this.d.runs.startRun(
       {
         taskId: null,
         role: 'captain',
-        brief: opts.brief,
+        brief: prime === '' || opts.brief === '' ? opts.brief : `${prime}\n\n${opts.brief}`,
         model: latest?.model ?? this.d.model,
         cwd: this.d.workspace,
         policy: CAPTAIN_POLICY,

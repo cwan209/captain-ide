@@ -132,7 +132,8 @@ export class Chat {
   }
 
   private userInput(text: string, midTurn: boolean): ChatRow[] {
-    const i = this.pending.findIndex((t) => t.wire === text);
+    // A fresh session's first message may carry the checkpoint brief in front of it.
+    const i = this.pending.findIndex((t) => t.wire === text || text.endsWith(`\n\n${t.wire}`));
     if (i < 0) {
       // Typed into Captain's terminal (/term), or written by someone else: the person's turn.
       const turn: Turn = { id: randomUUID(), origin: 'user', wire: text, texts: new Set() };
