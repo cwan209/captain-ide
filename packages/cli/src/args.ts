@@ -194,7 +194,14 @@ export function parseParams(
     const v = flag.field.value;
     let value: unknown;
     if (v.kind === 'boolean' && !flag.file) {
-      value = inline === undefined ? !negated : parseBool(inline, rawName);
+      const next = words[i + 1];
+      if (inline !== undefined) value = parseBool(inline, rawName);
+      else if (!negated && (next === 'true' || next === 'false')) {
+        // `--on true` reads as the person meant it; only the literal words, so a positional
+        // argument after a bare switch is never taken.
+        value = next === 'true';
+        i++;
+      } else value = !negated;
     } else if (v.kind === 'array' && !flag.file) {
       const tokens: string[] = [];
       if (inline !== undefined) tokens.push(inline);

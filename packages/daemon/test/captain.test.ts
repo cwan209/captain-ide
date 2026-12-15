@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AgentEvent, CaptainMessage } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -108,10 +109,14 @@ describe('Captain with the fake agent', () => {
     return dir;
   }
 
-  async function daemon(home: string, dir: string, script = 'captain') {
+  async function daemon(home: string, dir: string, script = 'captain', trusted = true) {
     const t = await startTest(home, {
       hostEnv: { FAKE_AGENT_SCRIPTS_DIR: dir, FAKE_AGENT_SCRIPT_CAPTAIN: script },
-      runs: { fakeAgent: { entry: FAKE_AGENT, nodePath: process.execPath }, graceMs: 3000 },
+      runs: {
+        fakeAgent: { entry: FAKE_AGENT, nodePath: process.execPath },
+        graceMs: 3000,
+        ...(trusted ? {} : { trust: () => Promise.resolve('untrusted' as const) }),
+      },
     });
     return t;
   }
@@ -232,6 +237,12 @@ describe('Captain with the fake agent', () => {
     expect(on.mode).toBe('terminal');
     expect(on.run.takenOver).toBe(true);
     expect(on.run.resumedFrom).toBe(sent.runId);
+    // No first message in the pty: SessionStart makes it idle, so the reaper never calls it stuck.
+    await until(
+      () => t.daemon.runs.service.get(on.run.id).state === 'idle',
+      10_000,
+      'terminal Captain idle',
+    );
     await expect(cap().send('from the dock')).rejects.toThrow(/open in a terminal/);
 
     const off = await cap().terminal(false);
@@ -248,5 +259,70 @@ describe('Captain with the fake agent', () => {
       10_000,
       'answer in the dock again',
     );
+  }, 60_000);
+
+  test('untrusted workspace: the terminal is refused before the dock Captain is stopped', async () => {
+    const home = tmpHome();
+    const t = await daemon(home, scripts(), 'plain', false);
+    cleanups.push(() => t.cleanup());
+    const cap = () => t.daemon.captain.service;
+    const sent = await cap().send('hi');
+    await until(() => cap().status().run?.state === 'idle', 10_000, 'idle');
+
+    await expect(cap().terminal(true)).rejects.toThrow(/not been trusted/);
+    expect(cap().status()).toMatchObject({ mode: 'headless', run: { id: sent.runId } });
+    const queued = t.daemon.runs.service
+      .list({ limit: 100 })
+      .items.filter((r) => r.state === 'queued');
+    expect(queued).toEqual([]);
+    await cap().send('still here');
+    await until(
+      () =>
+        cap()
+          .history({})
+          .items.some((m) => m.body === 'You said: still here'),
+      10_000,
+      'same Captain answers',
+    );
+  }, 60_000);
+
+  test('a session Claude no longer has: resume fails once, then a fresh session', async () => {
+    const home = tmpHome();
+    const dir = scripts();
+    let t = await daemon(home, dir, 'plain');
+    cleanups.push(() => {
+      rmSync(home, { recursive: true, force: true });
+    });
+    const cap = () => t.daemon.captain.service;
+    const sent = await cap().send('hi');
+    await until(() => cap().status().run?.state === 'idle', 10_000, 'idle');
+    const lost = t.daemon.runs.service.get(sent.runId).sessionRef ?? '';
+    await t.daemon.shutdown('test');
+    // Claude dropped the session (cleared ~/.claude, another machine): --resume cannot open it.
+    rmSync(join(tmpdir(), 'fake-agent-transcripts', `${lost}.jsonl`), { force: true });
+
+    t = await daemon(home, dir, 'plain');
+    await until(
+      () =>
+        cap()
+          .history({})
+          .items.some((m) => m.body.startsWith("Could not resume Captain's session")),
+      10_000,
+      'resume failure noted',
+    );
+    expect(cap().status().mode).toBe('off');
+    const again = await cap().send('again');
+    await until(
+      () =>
+        cap()
+          .history({})
+          .items.some((m) => m.body === 'You said: again'),
+      10_000,
+      'fresh session answers',
+    );
+    const fresh = t.daemon.runs.service.get(again.runId);
+    expect(fresh.resumedFrom).toBeNull();
+    expect(fresh.sessionRef).not.toBe(lost);
+    await t.cleanup();
   }, 60_000);
 });

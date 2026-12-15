@@ -4,8 +4,8 @@ import type { RunPolicy } from '@captain/adapters';
 import type { Core } from '@captain/core';
 import {
   CaptainError,
-  isLive,
   isTerminal,
+  isLive,
   shortId,
   type Actor,
   type CaptainMessage,
@@ -39,6 +39,7 @@ export const CAPTAIN_POLICY: RunPolicy = {
     'Bash(ls:*)',
   ],
   permissionMode: 'dontAsk',
+  noUserMcp: true,
 };
 
 /** Bytes of a run log the raw view reads from the end; older lines are reported as truncated. */
@@ -79,6 +80,12 @@ export class CaptainService {
   private backlog: Pending[] = [];
   /** Between stopping one Captain process and starting the next (dock ⇄ terminal). */
   private switching = false;
+  /** The current run got SessionStart: Claude opened its session (a failed resume never does). */
+  private sessionUp = false;
+  /** The first message the current run was launched with, to retry it on a fresh session. */
+  private launchBrief = '';
+  /** A session `--resume` could not open; the next launch starts fresh instead. */
+  private badSession: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly d: CaptainServiceDeps;
   private readonly now: () => string;
@@ -90,6 +97,7 @@ export class CaptainService {
     this.offs.push(
       deps.bus.on('run.agent_event', (env) => {
         if (env.runId !== this.runId) return;
+        if (env.event.t === 'session_started') this.sessionUp = true;
         for (const row of this.chat.onEvent(env.event)) this.record(env.runId, row);
       }),
       deps.bus.on('core.events', (events) => {
@@ -208,8 +216,8 @@ export class CaptainService {
   /** Start Captain, resuming the newest Captain session when there is one. */
   private async launch(opts: { brief: string; interactive: boolean }): Promise<Run> {
     const latest = this.d.core().query.captain.latestRun();
-    const resumable =
-      latest !== null && latest.sessionRef !== null && isTerminal(latest.state) ? latest : null;
+    const kept = this.d.core().query.captain.resumableRun();
+    const resumable = kept !== null && kept.sessionRef !== this.badSession ? kept : null;
     const prime = resumable === null ? (this.d.prime?.() ?? '') : '';
     const run = await this.d.runs.startRun(
       {
@@ -233,6 +241,11 @@ export class CaptainService {
     );
     this.runId = run.id;
     this.mode = opts.interactive ? 'terminal' : 'headless';
+    this.sessionUp = false;
+    this.launchBrief = opts.brief;
+    // A resume that fails at once can end before runId was set, and its run.ended was ignored.
+    const now = this.d.runs.get(run.id);
+    if (isTerminal(now.state)) this.ended(now);
     this.note(
       run.id,
       `${resumable === null ? 'Captain started' : 'Captain resumed its session'}${opts.interactive ? ' in a terminal' : ''} (${shortId(run.id)}, ${run.model})`,
@@ -246,16 +259,20 @@ export class CaptainService {
       const live = this.live();
       if (on) {
         if (live !== null && this.mode === 'terminal') return { run: live, mode: this.mode };
+        const untrusted = new CaptainError(
+          'conflict',
+          `Claude has not been trusted in ${this.d.workspace}`,
+          'open `claude` there once and trust the folder; Captain stays in the dock',
+        );
+        // Check before stopping anything: the dock keeps working when the terminal cannot open.
+        if (await this.d.runs.trustBlocked(this.d.workspace)) throw untrusted;
         await this.stopForSwitch(live);
         const run = await this.launch({ brief: '', interactive: true });
         if (run.state === 'queued') {
-          // Claude's trust dialog for this directory: an ask is open. Stay usable in the dock.
+          // Trust changed between the check and the spawn: drop the queued run, back to the dock.
+          await this.stopForSwitch(run);
           await this.launch({ brief: '', interactive: false });
-          throw new CaptainError(
-            'conflict',
-            `Claude has not been trusted in ${this.d.workspace}`,
-            'see Needs you; Captain stays in the dock',
-          );
+          throw untrusted;
         }
         return { run: this.d.runs.takeover(run.id, true, 'user'), mode: this.mode };
       }
@@ -299,9 +316,11 @@ export class CaptainService {
     const latest = this.d.core().query.captain.latestRun();
     if (latest === null || latest.sessionRef === null) return;
     if (latest.state !== 'interrupted' && latest.id !== named) return;
+    // Nothing Claude kept to resume: the next message starts a fresh session instead.
+    if (this.d.core().query.captain.resumableRun() === null) return;
     await this.serial(async () => {
       const run = await this.launch({ brief: '', interactive: false });
-      this.note(run.id, 'Resumed after the daemon restarted');
+      if (this.runId === run.id) this.note(run.id, 'Resumed after the daemon restarted');
     });
   }
 
@@ -362,17 +381,35 @@ export class CaptainService {
     }
   }
 
+  /** The current Captain process is gone (not by a dock ⇄ terminal switch). */
+  private ended(run: Run): void {
+    const exit = run.exitCode === null ? '' : `, exit ${run.exitCode}`;
+    this.chat.reset();
+    this.runId = null;
+    this.mode = 'off';
+    if (run.resumedFrom !== null && !this.sessionUp) {
+      // `--resume` could not open the session (Claude: "No conversation found"). Never try it
+      // again; a message that was waiting on this start goes to a fresh session instead.
+      this.badSession = run.sessionRef;
+      const brief = this.launchBrief;
+      this.note(
+        run.id,
+        `Could not resume Captain's session (${run.state}${exit}); ${brief === '' ? 'the next message starts a fresh one' : 'starting a fresh one'}`,
+      );
+      if (brief !== '') {
+        void this.serial(() => this.launch({ brief, interactive: false })).catch((err: unknown) => {
+          this.d.log.error('captain: fresh start failed', errorFields(err));
+        });
+      }
+      return;
+    }
+    this.note(run.id, `Captain stopped (${run.state}${exit})`);
+  }
+
   private onCoreEvent(e: Event): void {
     if (e.type === 'run.ended' && e.entityId === this.runId) {
       if (this.switching) return;
-      const run = this.d.runs.get(this.runId);
-      this.note(
-        run.id,
-        `Captain stopped (${run.state}${run.exitCode === null ? '' : `, exit ${run.exitCode}`})`,
-      );
-      this.chat.reset();
-      this.runId = null;
-      this.mode = 'off';
+      this.ended(this.d.runs.get(this.runId));
       return;
     }
     if (this.live() === null) return;

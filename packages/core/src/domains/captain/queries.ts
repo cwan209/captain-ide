@@ -1,4 +1,10 @@
-import { CaptainError, type ParsedParamsOf, type ResultOf, type Run } from '@captain/protocol';
+import {
+  CaptainError,
+  isTerminal,
+  type ParsedParamsOf,
+  type ResultOf,
+  type Run,
+} from '@captain/protocol';
 import type { Db } from '../../db/types.ts';
 import { selectRuns, toWire } from '../runs/rows.ts';
 import { captainMessageFromRow, CAPTAIN_MESSAGE_SELECT } from './rows.ts';
@@ -30,5 +36,23 @@ export function history(db: Db, p: ParsedParamsOf<'captain.history'>): ResultOf<
 /** The newest Captain run, live or not: the one to resume after a restart. */
 export function latestRun(db: Db): Run | null {
   const [run] = selectRuns(db, "WHERE role = 'captain' ORDER BY id DESC LIMIT 1", []);
+  return run === undefined ? null : toWire(run);
+}
+
+/**
+ * The newest ended Captain run whose session Claude has kept, so `--resume` can open it. Claude
+ * keeps a session only once it has had a message: a session started with none (a resume target
+ * gone wrong, a terminal never typed in) answers every resume with "No conversation found".
+ */
+export function resumableRun(db: Db): Run | null {
+  const runs = selectRuns(
+    db,
+    `WHERE role = 'captain' AND session_ref IN (
+       SELECT r.session_ref FROM runs r JOIN captain_messages m ON m.run_id = r.id
+       WHERE m.kind = 'user_text' AND r.session_ref IS NOT NULL)
+     ORDER BY id DESC`,
+    [],
+  );
+  const run = runs.find((r) => isTerminal(r.state));
   return run === undefined ? null : toWire(run);
 }

@@ -4,14 +4,7 @@
 // It is standalone on purpose (node: modules, yaml, zod): it must not know Captain's internals.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -257,6 +250,11 @@ class FakeAgent {
         if (this.script.auto_hooks)
           await this.hook('UserPromptSubmit', { prompt: next.text, permission_mode: 'default' });
         this.inTurn = true;
+        mkdirSync(dirname(this.transcriptPath()), { recursive: true });
+        appendFileSync(
+          this.transcriptPath(),
+          `${JSON.stringify({ type: 'user', text: next.text })}\n`,
+        );
         if (this.headless) this.openInput = next;
         return next;
       }
@@ -305,8 +303,13 @@ class FakeAgent {
     // The prompt argument is the first turn, ahead of anything typed meanwhile.
     if (this.args.prompt !== null) this.push({ text: this.args.prompt, via: 'prompt' });
     this.listen();
-    mkdirSync(dirname(this.transcriptPath()), { recursive: true });
-    writeFileSync(this.transcriptPath(), '', { flag: 'a' });
+    // Claude keeps a session only once it has had a message, and a resume of one it never kept
+    // fails before SessionStart (Mac mini check, 12/15).
+    if (this.args.resume !== null && !existsSync(this.transcriptPath())) {
+      process.stderr.write(`No conversation found with session ID: ${this.sessionId}\n`);
+      this.log({ t: 'exit', code: 1, reason: 'no_conversation' });
+      process.exit(1);
+    }
     if (this.script.auto_hooks) {
       await this.hook('SessionStart', {
         source: this.args.resume ? 'resume' : 'startup',

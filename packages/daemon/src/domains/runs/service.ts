@@ -208,6 +208,11 @@ export class RunsService {
   }
 
   /** `cap run takeover`: the person's keystrokes reach the pty only while this is on (§7.3). */
+  /** Would a run in `dir` stop at Claude's trust dialog? Lets a caller check before it acts. */
+  trustBlocked(dir: string): Promise<boolean> {
+    return this.d.supervisor.trustBlocked(dir);
+  }
+
   takeover(ref: IdRef, on: boolean, actor: Actor): Run {
     const run = this.d.repo.get(ref);
     if (on && !this.d.supervisor.has(run.id)) {
@@ -491,13 +496,9 @@ export class RunsService {
         );
       }
       run = this.d.repo.get(runId);
-      if (
-        event.t === 'session_started' &&
-        run.state === 'starting' &&
-        plan.kind === 'headless' &&
-        (plan.stdinLines ?? []).length === 0
-      ) {
-        // Launched without a first message (a resumed Captain): nothing will move it to working.
+      if (event.t === 'session_started' && run.state === 'starting' && plan.idleAtStart === true) {
+        // Launched without a first message (a resumed Captain, headless or in a terminal): no
+        // turn starts, so nothing else would move it out of starting before the reaper does.
         this.d.repo.transition(runId, 'idle', 'certain', 'session_started:no_input');
         run = this.d.repo.get(runId);
       }

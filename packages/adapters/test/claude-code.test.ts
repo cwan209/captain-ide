@@ -158,6 +158,15 @@ describe('plan', () => {
     const headless = claude.plan(spec({ role: 'captain', brief: '', resume: {} }));
     expect(headless.kind).toBe('headless');
     expect(headless.stdinLines).toBeUndefined();
+    expect(p.idleAtStart).toBe(true);
+    expect(headless.idleAtStart).toBe(true);
+    expect(claude.plan(spec()).idleAtStart).toBeUndefined();
+  });
+
+  test('noUserMcp: --strict-mcp-config, and only then', () => {
+    const p = claude.plan(spec({ role: 'captain', policy: { noUserMcp: true } }));
+    expect(p.args).toContain('--strict-mcp-config');
+    expect(claude.plan(spec()).args).not.toContain('--strict-mcp-config');
   });
 
   test('captain is headless: stream-json, brief on stdin, no trust precondition', () => {

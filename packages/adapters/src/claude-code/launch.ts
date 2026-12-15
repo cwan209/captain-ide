@@ -81,6 +81,8 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   const deny = [...(p.disallowedTools ?? []), ...(p.denyRules ?? [])];
   if (deny.length > 0) args.push('--disallowedTools', ...deny);
   if (p.permissionMode !== undefined) args.push('--permission-mode', p.permissionMode);
+  // No --mcp-config is passed, so strict mode means no MCP servers at all.
+  if (p.noUserMcp === true) args.push('--strict-mcp-config');
   if (kind === 'headless') {
     if (p.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(p.maxBudgetUsd));
     if (p.maxTurns !== undefined) args.push('--max-turns', String(p.maxTurns));
@@ -110,6 +112,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
     sessionRef: spec.sessionRef,
     inboxPath,
     ...(stdinLines === undefined ? {} : { stdinLines }),
+    ...(firstMessage === '' ? { idleAtStart: true } : {}),
     setupFiles: [
       {
         path: settingsPath,
