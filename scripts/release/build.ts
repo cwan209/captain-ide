@@ -124,6 +124,10 @@ exec "$NODE" "$here/capi.mjs" "$@"
   { mode: 0o755 },
 );
 writeFileSync(join(stage, 'BUILD_HASH'), `${hash}\n`);
+// `self-update` runs the install.sh inside the tarball it has just verified, so an update and a
+// fresh install take the same steps, and the script is covered by the signature.
+cpSync(join(root, 'scripts', 'install.sh'), join(stage, 'install.sh'));
+chmodSync(join(stage, 'install.sh'), 0o755);
 
 // Deterministic-ish tar: fixed owner, sorted names. The signature covers the bytes, not the build.
 mkdirSync(outDir, { recursive: true });

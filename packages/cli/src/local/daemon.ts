@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -185,6 +185,26 @@ export function plistExtraEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
+const unxml = (s: string) =>
+  s
+    .replaceAll('&quot;', '"')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&amp;', '&');
+
+/** One EnvironmentVariables value from a plist buildPlist wrote, or undefined. */
+export function plistEnvValue(plist: string, key: string): string | undefined {
+  const m = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist);
+  return m?.[1] === undefined ? undefined : unxml(m[1]);
+}
+
+/** ProgramArguments of a plist buildPlist wrote: [node, entry, 'run']. */
+export function plistProgram(plist: string): string[] {
+  const m = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist);
+  if (!m?.[1]) return [];
+  return [...m[1].matchAll(/<string>([^<]*)<\/string>/g)].map((x) => unxml(x[1] ?? ''));
+}
+
 export const DAEMON_USAGE = 'capi daemon install | uninstall | start | stop | restart | status';
 
 /**
@@ -216,6 +236,13 @@ export async function runDaemonCommand(
     case 'install': {
       await mkdir(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
       await mkdir(p.logsDir, { recursive: true, mode: 0o700 });
+      // Re-running install.sh or self-update without --workspace keeps the workspace set before.
+      const extraEnv = plistExtraEnv(process.env);
+      if (extraEnv['CAPTAIN_WORKSPACE'] === undefined) {
+        const before = await readFile(plist, 'utf8').catch(() => '');
+        const ws = plistEnvValue(before, 'CAPTAIN_WORKSPACE');
+        if (ws !== undefined) extraEnv['CAPTAIN_WORKSPACE'] = ws;
+      }
       const content = buildPlist({
         label,
         nodePath: process.execPath,
@@ -224,7 +251,7 @@ export async function runDaemonCommand(
         logsDir: p.logsDir,
         // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
         path: process.env['PATH'] ?? '/usr/bin:/bin',
-        extraEnv: plistExtraEnv(process.env),
+        extraEnv,
       });
       await writeFile(plist, content, { mode: 0o644 });
       // Re-installing replaces a loaded agent; "not loaded" from bootout is expected. bootout

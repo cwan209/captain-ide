@@ -84,7 +84,7 @@ async function run(io: Io, globals: GlobalOpts, words: string[]): Promise<number
   }
 
   const localCmd = LOCAL_COMMANDS.find((l) => l.path.every((p, i) => words[i] === p));
-  if (localCmd) return localCmd.run(words.slice(localCmd.path.length), io);
+  if (localCmd) return localCmd.run(words.slice(localCmd.path.length), io, globals);
 
   let method: MethodDef;
   let rest: string[];
