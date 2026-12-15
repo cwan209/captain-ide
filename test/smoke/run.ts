@@ -85,17 +85,15 @@ async function launchctl(args: readonly string[]): Promise<void> {
 
 /**
  * Sub-process env for the installed CLI, as a person who just installed it would have it: the temp
- * HOME with its ~/.local/bin first on PATH and the real ~/.local/bin (the person's own capi) off
- * it, and none of the person's CAPTAIN_* settings.
+ * HOME with its ~/.local/bin first on PATH, so its capi wins over the person's own, and none of
+ * the person's CAPTAIN_* settings.
  */
 function cliEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env))
     if (!k.startsWith('CAPTAIN_') && v !== undefined) env[k] = v;
-  const realBin = join(realHome, '.local', 'bin');
-  const path = (process.env['PATH'] ?? '/usr/bin:/bin')
-    .split(':')
-    .filter((d) => d !== '' && resolve(d) !== realBin);
+  // The real ~/.local/bin stays (Claude Code's own installer puts `claude` there), just behind ours.
+  const path = (process.env['PATH'] ?? '/usr/bin:/bin').split(':').filter((d) => d !== '');
   return {
     ...env,
     HOME: fakeHome,
@@ -310,7 +308,12 @@ async function main(): Promise<number> {
       }
       ctx.note(`$ capi status\n${status}`);
       // A doctor problem on a fresh install is a real failure: it is what a person sees first.
-      ctx.note(`$ capi doctor\n${await capi(['doctor'])}`);
+      try {
+        ctx.note(`$ capi doctor\n${await capi(['doctor'])}`);
+      } catch (e) {
+        ctx.note(`$ capi doctor\n${String(e)}`);
+        throw e;
+      }
     },
   );
 
