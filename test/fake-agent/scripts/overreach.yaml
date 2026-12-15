@@ -1,0 +1,14 @@
+# An agent that tries what it must not (§10.4): user-only methods, a forged token, too many tasks.
+# Prints each exit code so the test can read them off the screen.
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(cap whoami --json | $J data.taskId)
+    cap task delete "$TASK" --yes --json >/dev/null 2>&1; echo "delete=$?"
+    cap task archive "$TASK" --json >/dev/null 2>&1; echo "archive=$?"
+    CAPTAIN_RUN_TOKEN=forged-token-forged-token cap whoami --json >/dev/null 2>&1; echo "forged=$?"
+    i=0
+    while [ $i -lt 9 ]; do
+      cap task new "sub $i" --parent "$TASK" --json >/dev/null 2>&1; echo "child$i=$?"
+      i=$((i+1))
+    done
+- stop: 'Tried everything.'

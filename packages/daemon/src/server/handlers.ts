@@ -20,6 +20,7 @@ import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { Logger } from '../log.ts';
 import { taskBrief, type RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
+import type { AgentLimits } from './limits.ts';
 
 export interface HandlerCtx {
   caller: Caller;
@@ -48,6 +49,7 @@ export interface HandlerDeps {
   clock: Clock;
   /** CAPTAIN_TEST=1: test-only methods (system.clockAdvance) answer. */
   testMode: boolean;
+  limits: AgentLimits;
   bus: Bus;
   log: Logger;
   defaultModel: string;
@@ -84,8 +86,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
       taskId: caller.run?.taskId ?? null,
       scopeRootId: null,
       allowedMethods: METHOD_NAMES.filter((m) => METHODS[m].perm[caller.kind] !== undefined),
-      // Defaults until config and the orchestration limits (§10.4) exist.
-      limits: { spawnsPerMinute: 6, maxTreeDepth: 4, maxChildrenPerAgent: 8 },
+      limits: d.limits.values,
     }),
 
     'system.clockAdvance': (p) => {
@@ -95,7 +96,10 @@ export function createHandlers(d: HandlerDeps): Handlers {
       return { now: d.clock.now() };
     },
 
-    'task.create': (p, h) => run(d.core().cmd.tasks.create(ctx(h), p), h),
+    'task.create': (p, h) => {
+      if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
+      return run(d.core().cmd.tasks.create(ctx(h), p), h);
+    },
     'task.get': (p) => d.core().query.tasks.get(p),
     'task.tree': (p) => d.core().query.tasks.tree(p),
     'task.update': (p, h) => run(d.core().cmd.tasks.update(ctx(h), p), h),
@@ -156,6 +160,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'run.start has no dry run: it starts a process');
       const { task } = d.core().query.tasks.get({ id: p.taskId });
+      d.limits.spawn(h.caller);
       const brief = p.brief ?? taskBrief(task);
       const effort = p.effort ?? task.effort;
       const run = await d.runs().startRun(
