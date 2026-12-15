@@ -63,6 +63,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # Real captaind + fake agent (#18, #21); without it the run cases skip.
+      CAPTAIN_BLACKBOX_REAL: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

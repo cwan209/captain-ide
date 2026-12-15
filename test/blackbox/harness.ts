@@ -26,8 +26,8 @@ export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
 export const FAKE_AGENT_SCRIPTS = join(REPO_ROOT, 'test/fake-agent/scripts');
 
 /**
- * Real-daemon cases are opt-in (CAPTAIN_BLACKBOX_REAL=1) until integration (#21) turns them on in
- * CI, so the daemon's own PRs aren't blocked by end-to-end cases written ahead of it.
+ * Real-daemon cases need CAPTAIN_BLACKBOX_REAL=1. CI sets it (#21); locally it stays opt-in because
+ * those cases spawn real processes and take several seconds each.
  */
 export function realDaemonAvailable(): boolean {
   return process.env['CAPTAIN_BLACKBOX_REAL'] === '1' && existsSync(DAEMON_ENTRY);
