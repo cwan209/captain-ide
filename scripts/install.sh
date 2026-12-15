@@ -11,7 +11,7 @@
 #
 # Options:
 #   --from <tarball>     install this file; <tarball>.sig must sit next to it
-#   --version <tag>      a release tag instead of the latest
+#   --version <tag>      a release tag instead of the newest (stable if any, else prerelease)
 #   --workspace <dir>    the repository Captain works in (passed to the daemon)
 #   --no-launchd         install files only; do not register or start the daemon
 #   --no-desktop         accepted for the future Electron shell; nothing to skip yet
@@ -111,17 +111,26 @@ captain_install() {
     cp "$from.sig" "$work/captain.tar.gz.sig"
   else
     asset="captain-$os-$arch.tar.gz"
+    if [ -z "$version" ]; then
+      # GitHub's releases/latest skips prereleases, and so far every release is one. Take the newest
+      # stable release, else the newest prerelease (the same rule as `capi self-update`).
+      pick='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const l=JSON.parse(s).filter(r=>!r.draft);const r=l.find(r=>!r.prerelease)||l[0];if(!r)process.exit(1);console.log(r.tag_name)})'
+      version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=20" 2>/dev/null \
+        | "$node" -e "$pick") \
+        || version=$(gh api "repos/$REPO/releases?per_page=20" 2>/dev/null | "$node" -e "$pick") \
+        || die "could not find a release of $REPO; pass --version <tag> or --from <tarball>"
+      case "$version" in *[!A-Za-z0-9._-]* | '') die "unexpected release tag $version" ;; esac
+      say "newest release: $version"
+    fi
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
       say "downloading $asset with gh"
-      if [ -n "$version" ]; then set -- "$version"; else set --; fi
-      gh release download "$@" -R "$REPO" -p "$asset" -p "$asset.sig" -D "$work" \
+      gh release download "$version" -R "$REPO" -p "$asset" -p "$asset.sig" -D "$work" \
         || die "gh could not download $asset"
     else
-      if [ -n "$version" ]; then base="https://github.com/$REPO/releases/download/$version"
-      else base="https://github.com/$REPO/releases/latest/download"; fi
+      base="https://github.com/$REPO/releases/download/$version"
       say "downloading $asset"
       curl -fsSL "$base/$asset" -o "$work/$asset" \
-        || die "download failed. While the repository is private: sign in with gh, or use --from"
+        || die "download of $asset ($version) failed; where github.com is blocked, copy the tarball and its .sig over and use --from"
       curl -fsSL "$base/$asset.sig" -o "$work/$asset.sig" || die "signature download failed"
     fi
     mv "$work/$asset" "$work/captain.tar.gz"
