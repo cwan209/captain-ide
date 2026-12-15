@@ -513,9 +513,7 @@ export class RunsService {
         this.needsUser(
           run,
           'permission',
-          decides
-            ? `${event.tool}: ${event.detail}`
-            : `${event.tool}: ${event.detail}. Answer it in the run's terminal.`,
+          decides ? event.detail : `${event.detail}. Answer it in the run's terminal.`,
           event.requestId,
         );
       }
