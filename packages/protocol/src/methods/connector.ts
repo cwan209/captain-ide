@@ -58,13 +58,29 @@ export const connectorMethods = defineMethods('connector', {
       url: HttpsUrlSchema,
       roles: z.array(RoleSchema).min(1).default(['captain']),
       autoApprove: z.array(ToolNameSchema).max(200).optional(),
+      /**
+       * For a server without dynamic registration (Slack): the app's client id. Its secret goes
+       * in ~/.captain/secrets/connectors/<name>.client-secret, never through this call.
+       */
+      clientId: z
+        .string()
+        .regex(/^[A-Za-z0-9._-]{1,200}$/)
+        .optional(),
+      /** OAuth scopes to ask for; the server's default when absent. */
+      scopes: z
+        .array(z.string().regex(/^[A-Za-z0-9:._/-]{1,100}$/))
+        .max(100)
+        .optional(),
     }),
     result: z.object({ connector: ConnectorSchema }),
     mutates: true,
     perm: USER_ONLY,
     cli: {
       positional: ['name', 'url'],
-      examples: ['capi connector add atlassian https://mcp.atlassian.com/v2/mcp'],
+      examples: [
+        'capi connector add atlassian https://mcp.atlassian.com/v2/mcp',
+        'capi connector add slack https://mcp.slack.com/mcp --client-id 123.456 --scopes channels:history --scopes search:read.public',
+      ],
     },
   }),
 

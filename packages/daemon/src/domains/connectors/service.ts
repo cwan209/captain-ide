@@ -31,6 +31,9 @@ const StoredSchema = z.object({
   url: z.string(),
   roles: z.array(RoleSchema),
   autoApprove: z.array(z.string()).default([]),
+  /** A client registered by hand (no dynamic registration, e.g. Slack); its secret is a file. */
+  clientId: z.string().optional(),
+  scopes: z.array(z.string()).default([]),
   lastError: z.string().nullable().default(null),
 });
 type Stored = z.infer<typeof StoredSchema>;
@@ -110,6 +113,17 @@ export class ConnectorsService {
     atomicWrite(this.file, `${JSON.stringify({ connectors: items }, null, 2)}\n`);
   }
 
+  /** secrets/connectors/<name>.client-secret, written by the person; absent for a public client. */
+  private manualClientSecret(name: string): { clientSecret?: string } {
+    try {
+      const file = join(this.d.home, 'secrets', 'connectors', `${name}.client-secret`);
+      const v = readFileSync(file, 'utf8').trim();
+      return v === '' ? {} : { clientSecret: v };
+    } catch {
+      return {};
+    }
+  }
+
   private readSecret(name: string): ConnectorSecret | null {
     try {
       return ConnectorSecretSchema.parse(JSON.parse(readFileSync(this.secretFile(name), 'utf8')));
@@ -163,12 +177,22 @@ export class ConnectorsService {
     url: string;
     roles: Role[];
     autoApprove?: string[] | undefined;
+    clientId?: string | undefined;
+    scopes?: string[] | undefined;
   }): Connector {
     const all = this.readAll();
     if (all.some((c) => c.name === p.name)) {
       throw new CaptainError('conflict', `connector ${p.name} exists`);
     }
-    const c: Stored = { ...p, autoApprove: p.autoApprove ?? [], lastError: null };
+    const c: Stored = {
+      name: p.name,
+      url: p.url,
+      roles: p.roles,
+      autoApprove: p.autoApprove ?? [],
+      ...(p.clientId === undefined ? {} : { clientId: p.clientId }),
+      scopes: p.scopes ?? [],
+      lastError: null,
+    };
     this.writeAll([...all, c]);
     return this.view(c);
   }
@@ -220,13 +244,21 @@ export class ConnectorsService {
   /** Step 1: find the authorization server, register once, return the page to open. */
   async login(name: string): Promise<{ authorizeUrl: string; expiresAt: string }> {
     const c = this.get(name);
+    const stored = this.readAll().find((x) => x.name === name);
     const redirectUri = this.redirectUri();
     let secret = this.readSecret(name);
-    if (secret?.redirectUri !== redirectUri) {
+    const manualId = stored?.clientId;
+    if (
+      secret?.redirectUri !== redirectUri ||
+      (manualId !== undefined && secret.clientId !== manualId)
+    ) {
       const as = await discover(c.url, this.fetch).catch((err: unknown) => {
         throw new CaptainError('validation', `cannot find how ${c.url} signs in: ${String(err)}`);
       });
-      const client = await register(as, redirectUri, this.fetch);
+      const client =
+        manualId === undefined
+          ? await register(as, redirectUri, this.fetch)
+          : { clientId: manualId, ...this.manualClientSecret(name) };
       secret = { authServer: as, ...client, redirectUri };
       this.writeSecret(name, secret);
     }
@@ -247,6 +279,7 @@ export class ConnectorsService {
         challenge,
         state,
         resource: c.url,
+        scopes: stored?.scopes ?? [],
       }),
       expiresAt: new Date(expiresAtMs).toISOString(),
     };

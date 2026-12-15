@@ -30,10 +30,18 @@ const RegistrationSchema = z.looseObject({
 
 export const TokenResponseSchema = z.looseObject({
   access_token: z.string().min(1),
-  token_type: z.string(),
+  // Slack leaves it out on user tokens.
+  token_type: z.string().default('bearer'),
   expires_in: z.number().positive().optional(),
   refresh_token: z.string().optional(),
   scope: z.string().optional(),
+});
+
+const SlackEnvelopeSchema = z.looseObject({
+  ok: z.boolean().optional(),
+  error: z.string().optional(),
+  access_token: z.string().optional(),
+  authed_user: z.looseObject({}).optional(),
 });
 
 /** What is kept per connector, in a 0600 file under ~/.captain/secrets. */
@@ -146,6 +154,7 @@ export function authorizeUrl(p: {
   challenge: string;
   state: string;
   resource: string;
+  scopes?: readonly string[];
 }): string {
   const u = new URL(p.as.authorization_endpoint);
   u.searchParams.set('response_type', 'code');
@@ -156,6 +165,8 @@ export function authorizeUrl(p: {
   u.searchParams.set('state', p.state);
   // RFC 8707: the token is for this MCP server and no other.
   u.searchParams.set('resource', p.resource);
+  if (p.scopes !== undefined && p.scopes.length > 0)
+    u.searchParams.set('scope', p.scopes.join(' '));
   return u.toString();
 }
 
@@ -172,7 +183,17 @@ async function tokenRequest(
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: form.toString(),
   });
-  const t = TokenResponseSchema.parse(await json(res, 'token request'));
+  const raw = await json(res, 'token request');
+  // Slack answers 200 with {ok:false,error} on failure, and may nest a user token.
+  const slack = SlackEnvelopeSchema.safeParse(raw);
+  if (slack.success && slack.data.ok === false) {
+    throw new Error(`token request: ${slack.data.error ?? 'refused'}`);
+  }
+  const t = TokenResponseSchema.parse(
+    slack.success && slack.data.access_token === undefined && slack.data.authed_user !== undefined
+      ? slack.data.authed_user
+      : raw,
+  );
   return {
     accessToken: t.access_token,
     ...(t.refresh_token === undefined ? {} : { refreshToken: t.refresh_token }),

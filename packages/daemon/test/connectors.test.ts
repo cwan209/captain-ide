@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -165,6 +165,29 @@ describe('connectors', () => {
     await expect(
       t.svc.complete('http://127.0.0.1:4321/oauth/callback?code=c&state=nope'),
     ).rejects.toThrow(/unknown/);
+  });
+
+  test('a hand-registered client (no DCR): its id, secret file and scopes are used', async () => {
+    const t = setup();
+    mkdirSync(join(t.home, 'secrets', 'connectors'), { recursive: true });
+    writeFileSync(join(t.home, 'secrets', 'connectors', 'sl.client-secret'), 'shh\n');
+    t.svc.add({
+      name: 'sl',
+      url: MCP,
+      roles: ['captain'],
+      clientId: 'app.1',
+      scopes: ['a:read', 'b'],
+    });
+    const u = new URL((await t.svc.login('sl')).authorizeUrl);
+    expect(u.searchParams.get('client_id')).toBe('app.1');
+    expect(u.searchParams.get('scope')).toBe('a:read b');
+    expect(t.remote.calls.some((c) => c.url === `${AS}/register`)).toBe(false);
+    const state = u.searchParams.get('state') ?? '';
+    expect((await t.svc.callback(new URLSearchParams({ state, code: 'the-code' }))).status).toBe(
+      200,
+    );
+    const tokenCall = t.remote.calls.find((c) => c.url === `${AS}/token`);
+    expect(new URLSearchParams(bodyText(tokenCall?.init?.body)).get('client_secret')).toBe('shh');
   });
 
   test('tools ask by default; only listed ones run without asking', async () => {
