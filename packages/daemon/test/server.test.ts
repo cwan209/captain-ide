@@ -49,6 +49,12 @@ describe('handshake and dispatch', () => {
       old.close();
     });
     expect(old.welcome).toMatchObject({ t: 'reject', error: { code: 'version_mismatch' } });
+    // Same major, newer minor (a capi updated before the daemon restarted): accepted.
+    const newer = await controlClient(config, userCredential(config), '1.99.0');
+    cleanups.push(() => {
+      newer.close();
+    });
+    expect(newer.welcome).toMatchObject({ t: 'welcome' });
     const bad = await controlClient(config, { kind: 'user', key: 'x'.repeat(64) });
     cleanups.push(() => {
       bad.close();

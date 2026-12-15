@@ -37,10 +37,19 @@ semver，`PROTOCOL_VERSION`（`src/version.ts`）。
 
 ## 握手
 
-不变（TECH_DESIGN §7.7）：`hello.protocol` 必须和 daemon 的 `PROTOCOL_VERSION` 完全相等，否则
-`reject version_mismatch`。daemon、`capi`、应用来自同一次构建，所以版本号的作用是标出改动的性质，
-不是在线兼容矩阵。旧客户端不会连上新 daemon，所以它们读到新 enum 值或新事件类型的情况现在不会发生；
-以后若放宽握手（同 major 即可连），客户端得先能容忍这些新增。
+daemon 接受**同一 major** 的客户端（`isCompatibleProtocol`，`src/version.ts`），更旧或更新的 minor 都行；
+不同 major 或不是版本号的，回 `reject version_mismatch`。Luke 12/15 定，改了 TECH_DESIGN §7.7 原来的“必须完全相等”。
+
+为什么：升级时 `capi` 已换成新版、daemon 还在 drain，正在跑的 agent 的 hook 用新 `capi` 发 `run.signal`。
+完全相等会被拒，信号丢掉（hook 对被拒的不写 spool）。同一 major 只加不改，所以：
+
+- 旧客户端连新 daemon：它调用的方法都还在，参数照旧有效。
+- 新客户端连旧 daemon：调到旧 daemon 没有的方法时得到 `usage`（unknown method），其余照常。
+- 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版和浏览器版遇到解析不了的帧
+  和事件直接忽略；`capi` 不订阅事件。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
+  这种情况由 buildHash 不同触发的“重启 daemon / 刷新页面”解决（§7.7 原有机制，没变）。
+
+buildHash 仍然照旧上报，不拒绝。
 
 ## 改协议的步骤
 

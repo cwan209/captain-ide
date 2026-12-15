@@ -5,6 +5,7 @@ import {
   PROTOCOL_VERSION,
   breakingChanges,
   compareVersions,
+  isCompatibleProtocol,
   protocolSurface,
   type JsonSchema,
   type ProtocolSurface,
@@ -196,5 +197,21 @@ describe('compareVersions', () => {
       '1.10.0',
       '2.0.0',
     ]);
+  });
+});
+
+describe('isCompatibleProtocol', () => {
+  it('accepts any client of the same major, older or newer', () => {
+    expect(isCompatibleProtocol('1.3.0', '1.0.0')).toBe(true);
+    expect(isCompatibleProtocol('1.0.0', '1.4.2')).toBe(true);
+    expect(isCompatibleProtocol('1.0.0', '1.0.0')).toBe(true);
+  });
+
+  it('rejects another major and anything that is not a version', () => {
+    expect(isCompatibleProtocol('1.0.0', '0.4.0')).toBe(false);
+    expect(isCompatibleProtocol('1.0.0', '2.0.0')).toBe(false);
+    expect(isCompatibleProtocol('1.0.0', '1')).toBe(false);
+    expect(isCompatibleProtocol('1.0.0', '')).toBe(false);
+    expect(isCompatibleProtocol('x', 'x')).toBe(false);
   });
 });

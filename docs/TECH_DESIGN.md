@@ -1046,6 +1046,9 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
   `hello {client, buildHash}`；daemon 回 `welcome {buildHash}`。
 - hash 不一致：应用显示"daemon 和应用版本不同，重启 daemon？"→ 走 §7.6 的 drain 升级。不做兼容矩阵，
   一个人、一个仓库用不着。
+- **协议版本（Luke 12/15 改）**：`hello.protocol` 只要和 daemon 同一 major 就接受，不再要求完全相等。
+  协议 v1 冻结后同一 major 只加不改，这样升级时新 `capi` 的 hook 发给还没重启的旧 daemon 不会被拒。
+  规则见 `docs/PROTOCOL.md`。
 - CLI 由 daemon 自己的安装目录提供（agent 的 `PATH` 指向 daemon 目录里的 `capi`），所以 agent 用的 CLI
   永远和 daemon 同版本，不会出现 agent 侧版本不匹配。
 - DB 迁移只由 daemon 在启动时执行，只向前；迁移前自动备份。降级 daemon 时若 DB schema 版本更高，
