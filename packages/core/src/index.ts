@@ -129,6 +129,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       captain: {
         history: bind(db, captainQuery.history),
         latestRun: () => captainQuery.latestRun(db),
+        resumableRun: () => captainQuery.resumableRun(db),
       },
       cleanup: { pending: () => pendingJobs(db) },
       worktrees: {

@@ -124,6 +124,15 @@ export class Supervisor {
     return join(this.opts.runsDir, runId);
   }
 
+  /**
+   * Whether Claude's trust dialog would block a run in `dir` (the start precondition, checked
+   * ahead): untrusted, and not a directory Captain may trust itself.
+   */
+  async trustBlocked(dir: string): Promise<boolean> {
+    if ((await this.opts.trust(dir)) !== 'untrusted') return false;
+    return !(await this.opts.grantTrust(dir)) || (await this.opts.trust(dir)) === 'untrusted';
+  }
+
   async start(runId: RunId, plan: LaunchPlan): Promise<StartResult> {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already has a process`);
     const holder = this.sessions.get(plan.sessionRef);
@@ -135,11 +144,7 @@ export class Supervisor {
     // workspace_trust is the only precondition kind; a new kind fails typechecking here first.
     for (const pre of plan.preconditions) {
       // Only a definite "untrusted" blocks; "unknown" spawns and the screen probe catches the dialog.
-      if ((await this.opts.trust(pre.path)) !== 'untrusted') continue;
-      const granted = await this.opts.grantTrust(pre.path);
-      if (!granted || (await this.opts.trust(pre.path)) === 'untrusted') {
-        return { ok: false, reason: pre.kind, path: pre.path };
-      }
+      if (await this.trustBlocked(pre.path)) return { ok: false, reason: pre.kind, path: pre.path };
     }
 
     const dir = this.runDir(runId);

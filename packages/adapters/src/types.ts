@@ -27,6 +27,11 @@ export interface RunPolicy {
   allowRules?: readonly string[];
   denyRules?: readonly string[];
   permissionMode?: 'default' | 'acceptEdits' | 'dontAsk' | 'plan';
+  /**
+   * Load none of the person's own MCP servers. Their tool definitions go into every request:
+   * on a real setup ~170k tokens for an agent that only needs `cap` (Mac mini check, 12/15).
+   */
+  noUserMcp?: boolean;
   /** Headless runs only. */
   maxBudgetUsd?: number;
   maxTurns?: number;
@@ -81,6 +86,11 @@ export interface LaunchPlan {
   sessionRef: string;
   /** Per-run message socket the agent listens on (Claude: --messaging-socket-path). */
   inboxPath?: string;
+  /**
+   * Launched without a first message (a resumed Captain): the agent waits at its prompt or on
+   * stdin, so its session start means idle, not the start of a turn.
+   */
+  idleAtStart?: boolean;
   /** Headless only: JSON lines written to stdin right after spawn (the brief). */
   stdinLines?: readonly unknown[];
   /** Files to write before spawning, e.g. the per-run settings with hooks. */

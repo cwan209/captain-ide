@@ -71,6 +71,9 @@ describe('generated commands', () => {
       states: ['working', 'idle'],
     });
     expect(parse('cap run list --no-live').params).toEqual({ live: false });
+    expect(parse('cap run list --live false').params).toEqual({ live: false });
+    expect(parse('cap captain terminal --on true').params).toEqual({ on: true });
+    expect(parse('cap captain terminal --on=false').params).toEqual({ on: false });
     expect(parse('cap task move t_9c1d null --expect-version 2').params).toEqual({
       id: 't_9c1d',
       newParentId: null,
