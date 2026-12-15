@@ -214,7 +214,7 @@ describe('translate hooks', () => {
     expect(hook('PermissionRequest')).toEqual([
       {
         t: 'needs_approval',
-        requestId: `${runId}:Bash`,
+        requestId: expect.stringMatching(new RegExp(`^${runId}:Bash:[0-9a-f]{8}$`)) as string,
         tool: 'Bash',
         detail: 'Bash: rm -rf build',
       },
@@ -312,11 +312,36 @@ describe('translate recorded Claude Code payloads', () => {
     ]);
   });
 
-  test('PermissionRequest carries no tool_use_id: the request id falls back to run and tool', () => {
+  test('PermissionRequest carries no tool_use_id: the request id is run, tool and input', () => {
     expect(recorded['PermissionRequest']).not.toHaveProperty('tool_use_id');
-    expect(rec('PermissionRequest')).toEqual([
-      expect.objectContaining({ t: 'needs_approval', requestId: `${runId}:Bash`, tool: 'Bash' }),
-    ]);
+    const [first] = rec('PermissionRequest');
+    expect(first).toEqual(
+      expect.objectContaining({ t: 'needs_approval', requestId: `${runId}:Bash:48d267c1` }),
+    );
+    // Same tool, different input: a different request, so each decision reaches its own hook.
+    const other = claude.translate(
+      {
+        source: 'hook',
+        name: 'PermissionRequest',
+        data: { ...(recorded['PermissionRequest'] as object), tool_input: { command: 'ls' } },
+      },
+      ctx(),
+    );
+    expect(other[0]).not.toEqual(expect.objectContaining({ requestId: `${runId}:Bash:48d267c1` }));
+  });
+
+  test('approvalReply speaks PermissionRequest decision control', () => {
+    expect(JSON.parse(claude.approvalReply?.({ allow: true }) ?? '')).toEqual({
+      hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+    });
+    expect(JSON.parse(claude.approvalReply?.({ allow: false, message: 'not prod' }) ?? '')).toEqual(
+      {
+        hookSpecificOutput: {
+          hookEventName: 'PermissionRequest',
+          decision: { behavior: 'deny', message: 'not prod' },
+        },
+      },
+    );
   });
 
   test('statusline: cumulative cost and context', () => {

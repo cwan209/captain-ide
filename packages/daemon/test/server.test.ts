@@ -115,6 +115,7 @@ describe('handshake and dispatch', () => {
         core: () => ({}) as never,
         runs: () => ({}) as never,
         bus: {} as never,
+        log: {} as never,
         workspace: '/tmp',
         defaultModel: 'opus',
         status: () => ({}) as never,

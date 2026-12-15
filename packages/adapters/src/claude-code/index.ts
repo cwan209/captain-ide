@@ -20,10 +20,24 @@ export const claudeCodeAdapter: Adapter = {
     resume: true,
     signals: 'hooks',
     toolAllowList: true,
-    approvals: 'notify',
+    approvals: 'decide',
     headless: true,
   },
   plan,
+  approvalReply(decision): string {
+    // PermissionRequest decision control (code.claude.com/docs/en/hooks).
+    return JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: decision.allow
+          ? { behavior: 'allow' }
+          : {
+              behavior: 'deny',
+              message: decision.message ?? 'Denied by the user in Captain.',
+            },
+      },
+    });
+  },
   send(ctx, text, msgId): SendAction {
     if (ctx.plan.kind === 'headless') return { via: 'stdin', line: userLine(text) };
     // The inbox delivers between tool calls while working and starts a turn when idle (spike §2).

@@ -83,7 +83,11 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
       return [
         {
           t: 'needs_approval',
-          requestId: p.data.tool_use_id ?? `${ctx.run.id}:${p.data.tool_name}`,
+          // Recorded PermissionRequest payloads have no tool_use_id: tool + input tells requests
+          // apart well enough to send each decision to the hook waiting on it.
+          requestId:
+            p.data.tool_use_id ??
+            `${ctx.run.id}:${p.data.tool_name}:${fnv1a(JSON.stringify(p.data.tool_input ?? null))}`,
           tool: p.data.tool_name,
           detail: summary,
         },
@@ -168,4 +172,14 @@ function translateStream(data: unknown): AgentEvent[] {
     return [{ t: 'usage', source: 'stream', estimate: false, costUsd: result.data.total_cost_usd }];
   }
   return [];
+}
+
+/** 32-bit FNV-1a, hex: a short stable fingerprint, not a security boundary. */
+function fnv1a(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
 }

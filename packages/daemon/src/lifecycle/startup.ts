@@ -70,6 +70,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       core: () => need().core,
       runs: () => need().runs.service,
       bus,
+      log,
       workspace: config.workspace,
       defaultModel: config.defaultModel,
       status: () => ({
@@ -86,6 +87,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     {
       task: (ref) => need().core.query.tasks.get({ id: ref }).task,
       taskOfRun: (ref) => need().core.query.runs.get({ id: ref }).run.taskId,
+      routeOfAsk: (ref) => need().core.query.asks.get(ref).ask.routeTo,
     },
   );
   const server = createSocketServer({
@@ -144,6 +146,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log,
     epoch: () => epoch,
+    approvalWaitMs: config.approvalWaitMs,
     ...(config.fakeAgent === undefined
       ? {}
       : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),

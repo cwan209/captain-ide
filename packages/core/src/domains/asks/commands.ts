@@ -17,6 +17,8 @@ export interface CreateAskParams {
   kind?: AskKind;
   /** Routing (a worker's question goes to its leader first) is decided by the daemon, which knows roles. */
   routeTo?: RouteTo | undefined;
+  /** Permission asks: the agent's request id, so the decision reaches the hook that waits on it. */
+  requestId?: string | undefined;
 }
 
 export const create = command('ask.create', (tx, p: CreateAskParams): { ask: Ask } => {
@@ -37,8 +39,13 @@ export const create = command('ask.create', (tx, p: CreateAskParams): { ask: Ask
     createdAt: ctx.now,
     answeredAt: null,
   };
-  insertAsk(db, ask);
-  tx.emit({ type: 'ask.created', entity: 'ask', entityId: ask.id, payload: { ask } });
+  insertAsk(db, ask, p.requestId);
+  tx.emit({
+    type: 'ask.created',
+    entity: 'ask',
+    entityId: ask.id,
+    payload: { ask, ...(p.requestId === undefined ? {} : { requestId: p.requestId }) },
+  });
   return { ask };
 });
 
@@ -48,6 +55,59 @@ export const answer = command('ask.answer', (tx, p: { id: string; text: string }
   write(tx, 'ask.answered', before, after);
   return { ask: after };
 });
+
+/** The user's allow/deny on a permission ask (§8.2). The answer text is what the agent is told. */
+export const decide = command(
+  'ask.decide',
+  (
+    tx,
+    p: { id: string; decision: 'allow' | 'deny'; message?: string | undefined },
+  ): { ask: Ask } => {
+    const before = openAsk(tx, p.id);
+    if (before.kind !== 'permission') {
+      throw new CaptainError(
+        'validation',
+        `ask ${before.id} is a ${before.kind}, not a permission`,
+        'answer it with ask.answer',
+      );
+    }
+    const text =
+      p.decision === 'allow'
+        ? 'allow'
+        : `deny${p.message === undefined || p.message === '' ? '' : `: ${p.message}`}`;
+    const after: Ask = { ...before, answer: text, state: 'answered', answeredAt: tx.ctx.now };
+    write(tx, 'ask.answered', before, after);
+    return { ask: after };
+  },
+);
+
+/** Hand an open ask to someone else (a leader escalating to the user, §5.4). */
+export const route = command(
+  'ask.route',
+  (tx, p: { id: string; routeTo: RouteTo; reason?: string | undefined }): { ask: Ask } => {
+    const before = openAsk(tx, p.id);
+    const after: Ask = { ...before, routeTo: p.routeTo };
+    write(tx, 'ask.routed', before, after, p.reason);
+    return { ask: after };
+  },
+);
+
+/** Every open ask routed to this target goes to someone else (its leader ended). */
+export function rerouteOpen(tx: Tx, from: RouteTo, to: RouteTo, reason: string): number {
+  const open = tx.db
+    .prepare(`${ASK_SELECT} WHERE state = 'open' AND route_to = ? ORDER BY id`)
+    .all(from)
+    .map(askFromRow);
+  for (const before of open) write(tx, 'ask.routed', before, { ...before, routeTo: to }, reason);
+  return open.length;
+}
+
+export const reroute = command(
+  'ask.reroute',
+  (tx, p: { from: RouteTo; to: RouteTo; reason: string }): { rerouted: number } => ({
+    rerouted: rerouteOpen(tx, p.from, p.to, p.reason),
+  }),
+);
 
 export const dismiss = command(
   'ask.dismiss',
@@ -90,7 +150,7 @@ function openAsk(tx: Tx, ref: string): Ask {
 
 function write(
   tx: Tx,
-  type: 'ask.answered' | 'ask.dismissed',
+  type: 'ask.answered' | 'ask.dismissed' | 'ask.routed',
   before: Ask,
   after: Ask,
   reason?: string,

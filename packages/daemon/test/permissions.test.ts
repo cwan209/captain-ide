@@ -13,6 +13,12 @@ const parents: Record<string, string | null> = {
   t_side: 't_root',
   t_other: null,
 };
+const asks: Record<string, string> = {
+  a_leaders: 'leader:r_x',
+  a_others: 'leader:r_childs',
+  a_captains: 'captain',
+  a_users: 'user',
+};
 const runs: Record<string, string> = { r_mine: 't_root', r_childs: 't_child', r_others: 't_other' };
 const lookup: ScopeLookup = {
   task: (ref) => {
@@ -21,6 +27,11 @@ const lookup: ScopeLookup = {
     return { id: ref, parentId };
   },
   taskOfRun: (ref) => runs[ref] ?? null,
+  routeOfAsk: (ref) => {
+    const route = asks[ref];
+    if (route === undefined) throw new CaptainError('not_found', ref);
+    return route;
+  },
 };
 
 const agent = (kind: Caller['kind'], taskId: string): Caller =>
@@ -114,5 +125,31 @@ describe('authorize scopes', () => {
         authorize(l, METHODS['task.log'], { id: 't_nope' }, lookup);
       }),
     ).toBe('not_found');
+  });
+
+  test('routed_to_me: only whoever an ask is routed to answers or hands it on', () => {
+    const leader = agent('leader', 't_root');
+    const captain = agent('captain', 't_root');
+    const worker = agent('worker', 't_child');
+    const ok = (c: Caller, method: 'ask.answer' | 'ask.route' | 'ask.dismiss', id: string) =>
+      code(() => {
+        authorize(c, METHODS[method], { id, text: 'x', routeTo: 'user' }, lookup);
+      });
+    expect(ok(leader, 'ask.answer', 'a_leaders')).toBeNull();
+    expect(ok(leader, 'ask.route', 'a_leaders')).toBeNull();
+    expect(ok(leader, 'ask.dismiss', 'a_leaders')).toBeNull();
+    expect(ok(leader, 'ask.answer', 'a_others')).toBe('forbidden');
+    expect(ok(leader, 'ask.answer', 'a_users')).toBe('forbidden');
+    expect(ok(leader, 'ask.answer', 'a_captains')).toBe('forbidden');
+    expect(ok(captain, 'ask.answer', 'a_captains')).toBeNull();
+    expect(ok(captain, 'ask.answer', 'a_users')).toBe('forbidden');
+    // Workers never answer asks, and only the user decides permissions.
+    expect(ok(worker, 'ask.answer', 'a_leaders')).toBe('forbidden');
+    expect(
+      code(() => {
+        authorize(leader, METHODS['ask.decide'], { id: 'a_leaders', decision: 'allow' }, lookup);
+      }),
+    ).toBe('forbidden');
+    expect(ok(leader, 'ask.answer', 'a_nope')).toBe('not_found');
   });
 });

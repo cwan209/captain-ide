@@ -7,6 +7,8 @@ export interface ScopeLookup {
   task(ref: string): { id: string; parentId: string | null };
   /** The task a run belongs to; throws not_found for an unknown ref. */
   taskOfRun(ref: string): string | null;
+  /** Who an ask is routed to; throws not_found for an unknown ref. */
+  routeOfAsk(ref: string): string;
 }
 
 /** Params that name a task, per method family. Run methods name a run by `id`. */
@@ -16,8 +18,8 @@ const TASK_KEYS = ['id', 'parentId', 'newParentId', 'taskId', 'blockerId', 'bloc
  * Evaluates protocol's declarative rule for one call (§10.4).
  * - own_task: every task the call names is the caller's own task.
  * - subtree: every task the call names is the caller's task or below it.
- * Asks routing (routed_to_me) and external tokens are refused until they exist: refusing is the
- * safe direction while they can't be checked.
+ * - routed_to_me: the ask the call names is routed to the caller ('captain', or 'leader:<own run>').
+ * External tokens are refused until they exist: refusing is the safe direction.
  */
 export function authorize(
   caller: Caller,
@@ -63,7 +65,22 @@ export function authorize(
       }
       return;
     }
-    case 'routed_to_me':
+    case 'routed_to_me': {
+      const ref = p['id'];
+      if (typeof ref !== 'string') {
+        throw new CaptainError('forbidden', `${def.name}: names no ask`);
+      }
+      const route = lookup.routeOfAsk(ref);
+      const me = caller.kind === 'captain' ? 'captain' : `leader:${caller.run?.id ?? ''}`;
+      if (caller.run === null || route !== me) {
+        throw new CaptainError(
+          'forbidden',
+          `${def.name}: ask ${ref} is routed to ${route}, not to you`,
+          'only whoever an ask is routed to may answer or hand it on',
+        );
+      }
+      return;
+    }
     case 'token':
       throw new CaptainError(
         'forbidden',

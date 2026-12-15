@@ -1,0 +1,8 @@
+# A leader that answers the first question routed to it, through cap, as the leader run.
+- wait_input: { contains: 'for you from', timeout: 60s }
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    ASK=$(cap ask list --state open --route-to "leader:$CAPTAIN_RUN_ID" --json | $J data.items.0.id)
+    cap ask answer "$ASK" --text "SQLite: it is a cache." --json
+- stop: 'Answered the worker.'

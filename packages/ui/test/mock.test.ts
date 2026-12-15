@@ -36,7 +36,7 @@ describe('mock transport', () => {
     const { nodes } = await t.call('task.tree', {});
     expect(nodes.every((n) => n.parentId === null)).toBe(true);
     const adapters = nodes.find((n) => n.id === T(1));
-    expect(adapters?.badges).toMatchObject({ total: 4, done: 2, running: 1, asksForUser: 2 });
+    expect(adapters?.badges).toMatchObject({ total: 4, done: 2, running: 1, asksForUser: 3 });
     const wiki = nodes.find((n) => n.id === T(9));
     expect(wiki?.badges.failed).toBe(1);
   });

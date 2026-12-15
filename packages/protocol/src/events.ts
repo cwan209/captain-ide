@@ -28,6 +28,7 @@ export const EVENT_TYPES = [
   'ask.created',
   'ask.answered',
   'ask.dismissed',
+  'ask.routed',
   'daemon.started',
   'daemon.reconciled',
 ] as const;

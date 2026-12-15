@@ -3,7 +3,7 @@ import { PageParamsSchema, pageOf } from '../common.ts';
 import { AskSchema, RouteToSchema } from '../entities/ask.ts';
 import { AskStateSchema } from '../enums.ts';
 import { IdRefSchema } from '../ids.ts';
-import { READ_ANY } from '../permissions.ts';
+import { READ_ANY, USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
 export const askMethods = defineMethods('ask', {
@@ -56,6 +56,38 @@ export const askMethods = defineMethods('ask', {
       fileArgs: ['text'],
       examples: ['cap ask answer a_13ef --text "Use Postgres"'],
     },
+  }),
+
+  decide: method({
+    summary:
+      'Allow or deny a permission ask. The waiting agent gets the decision; only the user decides.',
+    params: z.object({
+      id: IdRefSchema,
+      decision: z.enum(['allow', 'deny']),
+      /** Told to the agent with a denial. */
+      message: z.string().max(2000).optional(),
+    }),
+    result: z.object({ ask: AskSchema }),
+    mutates: true,
+    // An agent must never approve another agent's tool call (§22.7).
+    perm: USER_ONLY,
+    cli: {
+      positional: ['id'],
+      examples: [
+        'cap ask decide a_13ef --decision allow',
+        'cap ask decide a_13ef --decision deny --message "use the test database"',
+      ],
+    },
+  }),
+
+  route: method({
+    summary:
+      "Hand an ask to someone else: a leader that can't answer escalates it to the user (§5.4).",
+    params: z.object({ id: IdRefSchema, routeTo: RouteToSchema }),
+    result: z.object({ ask: AskSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'routed_to_me', leader: 'routed_to_me' },
+    cli: { positional: ['id'], examples: ['cap ask route a_13ef --route-to user'] },
   }),
 
   dismiss: method({
