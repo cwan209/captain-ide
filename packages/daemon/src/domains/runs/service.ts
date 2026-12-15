@@ -319,7 +319,7 @@ export class RunsService {
     if (adapter.capabilities.approvals !== 'decide' || adapter.approvalReply === undefined) {
       return undefined;
     }
-    // Someone typing in the terminal sees the dialog; don't hide it behind a wait.
+    // Whoever took over answers in the terminal; holding the hook would only delay Claude's dialog.
     if (run.takenOver) return undefined;
     const ask = this.d.repo.openPermission(runId, requestId);
     if (ask === null) return undefined;
@@ -352,9 +352,15 @@ export class RunsService {
   }
 
   /** Permission asks the agent no longer waits on: it was answered in the terminal, or gave up. */
-  private closeStalePermissions(runId: RunId, reason: string): void {
-    for (const ask of this.d.repo.openPermissionsOfRun(runId)) {
-      if (!this.awaiting.has(ask.id)) this.d.repo.dismissAsk(ask.id, reason);
+  private closeStalePermissions(runId: RunId, reason: string, event?: AgentEvent): void {
+    // Claude shows its own dialog while the hook waits (Mac mini, 12/15), so a waited-on ask can
+    // be answered there too: the call running, or the turn ending, says so. Another tool call
+    // finishing says nothing about this one, so a waited-on ask stays for that.
+    const answered = new Set(event?.t === 'tool_call' ? (event.answers ?? []) : []);
+    for (const { ask, requestId } of this.d.repo.openPermissionsOfRun(runId)) {
+      const waited = this.awaiting.has(ask.id);
+      const ranIt = requestId !== null && answered.has(requestId);
+      if (!waited || event?.t !== 'tool_call' || ranIt) this.d.repo.dismissAsk(ask.id, reason);
     }
   }
 
@@ -414,7 +420,8 @@ export class RunsService {
           event.requestId,
         );
       }
-      if (MOVED_ON.has(event.t)) this.closeStalePermissions(runId, 'answered in the terminal');
+      if (MOVED_ON.has(event.t))
+        this.closeStalePermissions(runId, 'answered in the terminal', event);
       if (event.t === 'blocked') {
         this.needsUser(
           run,

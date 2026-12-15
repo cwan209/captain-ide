@@ -100,6 +100,31 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', () => {
     await w.cap`run stop ${run.id} --yes`;
   });
 
+  test('answered in the terminal while Captain still waits: the ask closes itself', async () => {
+    // Real Claude shows its dialog while the hook runs (Mac mini 12/15), so the person can answer
+    // there first. Captain's ask must not linger, and deciding it afterwards must say so.
+    const w = await world({ agents: { worker: 'ask-permission' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    await w.capArgv(['run', 'send', run.id, '--text', '1', '--json']);
+    const until = Date.now() + 20_000;
+    let state = first.state;
+    while (state === 'open' && Date.now() < until) {
+      await new Promise((res) => setTimeout(res, 200));
+      const all = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+      state = all.items.find((a) => a.id === first.id)?.state ?? 'open';
+    }
+    expect(state).toBe('dismissed');
+    const late = await w.capArgv(['ask', 'decide', first.id, '--decision', 'deny', '--json']);
+    expect(late.code).not.toBe(0);
+    expect(w.agentLog().find((e) => e.t === 'permission' && e['tool'] === 'Bash')).toMatchObject({
+      answer: '1',
+      approved: true,
+    });
+    await w.cap`run stop ${run.id} --yes`;
+  });
+
   test("a worker's question goes to its leader, and the answer goes back to the worker", async () => {
     const w = await world({ agents: { leader: 'leader-answers', worker: 'ask-leader' } });
     const { task: parent } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;

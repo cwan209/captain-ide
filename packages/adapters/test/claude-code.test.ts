@@ -194,6 +194,8 @@ describe('translate hooks', () => {
       {
         t: 'tool_call',
         name: 'Bash',
+        // The same call's permission id, so an ask for it closes once it has run.
+        answers: [expect.stringMatching(/^r_\w+:Bash:[0-9a-f]{8}$/), 'toolu_01'],
         summary: 'Bash: gh pr create --fill → owner/repo#12',
         ok: true,
         refs: [{ kind: 'pr', value: 'https://github.com/owner/repo/pull/12' }],
@@ -203,6 +205,7 @@ describe('translate hooks', () => {
       {
         t: 'tool_call',
         name: 'Edit',
+        answers: [expect.stringMatching(/:Edit:/)],
         summary: 'Edit: /Users/me/repos/demo/src/a.ts',
         ok: true,
         refs: [{ kind: 'file', value: '/Users/me/repos/demo/src/a.ts' }],
@@ -305,6 +308,7 @@ describe('translate recorded Claude Code payloads', () => {
     expect(rec('PostToolUseFailure')).toEqual([
       {
         t: 'tool_call',
+        answers: [expect.any(String), 'toolu_01EcxiDjL4kUDEsX9Ho3kjwK'],
         name: 'Bash',
         summary: 'Bash: ls ./no-such-file — failed: Exit code 1',
         ok: false,

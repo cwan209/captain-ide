@@ -140,8 +140,8 @@ export class RunRepo {
     return this.core.query.asks.openPermission({ runId, requestId });
   }
 
-  openPermissionsOfRun(runId: RunId): Ask[] {
-    return this.core.query.asks.openPermissionsOfRun(runId).map((p) => p.ask);
+  openPermissionsOfRun(runId: RunId): { ask: Ask; requestId: string | null }[] {
+    return this.core.query.asks.openPermissionsOfRun(runId);
   }
 
   dismissAsk(id: string, reason: string): void {

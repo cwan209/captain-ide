@@ -337,30 +337,49 @@ class FakeAgent {
         await this.steps(step.repeat.steps);
     } else if ('permission' in step) {
       const { tool, input } = step.permission;
-      // PermissionRequest first (recorded payloads carry no tool_use_id): a hook's decision skips
-      // the dialog. Assumption to confirm on real Claude (§17.4): the dialog waits for the hook.
-      const decision = decisionOf(
-        await this.hook('PermissionRequest', {
-          tool_name: tool,
-          tool_input: input ?? {},
-          permission_mode: 'default',
-        }),
-      );
-      if (decision !== null) {
-        this.log({ t: 'permission', tool, answer: 'hook', approved: decision.allow });
-        if (decision.allow) await this.tool(tool, input ?? {});
-        else this.out(`Permission denied: ${decision.message ?? ''}\n`);
-        return;
-      }
-      // Claude's permission dialog: Enter accepts the highlighted "Yes".
+      // Real Claude (2.1.347 on the Mac mini, 12/15): the dialog shows at once, while the
+      // PermissionRequest hook still runs. A decision from the hook closes it; with none, the
+      // dialog stays for a keystroke. Whichever answers first wins here; whether real Claude
+      // agrees when a key comes first is still to be checked there (§17.4).
       this.out(
         `╭────────────────────────────╮\n│ ${tool}\n│ Do you want to proceed?\n│ ❯ 1. Yes\n│   2. No\n╰────────────────────────────╯\n`,
       );
-      await this.hook('Notification', {
+      const pending: { hook: { allow: boolean; message?: string } | 'none' | null } = {
+        hook: null,
+      };
+      void this.hook('PermissionRequest', {
+        tool_name: tool,
+        tool_input: input ?? {},
+        permission_mode: 'default',
+      }).then((outs) => {
+        pending.hook = decisionOf(outs) ?? 'none';
+        const w = this.waiter;
+        this.waiter = null;
+        w?.();
+      });
+      void this.hook('Notification', {
         message: `Claude needs your permission to use ${tool}`,
         notification_type: 'permission_prompt',
       });
-      const answer = (await this.rawInput()).trim();
+      let key: string;
+      for (;;) {
+        const decided = pending.hook;
+        if (decided !== null && decided !== 'none') {
+          this.log({ t: 'permission', tool, answer: 'hook', approved: decided.allow });
+          if (decided.allow) await this.tool(tool, input ?? {});
+          else this.out(`Permission denied: ${decided.message ?? ''}\n`);
+          return;
+        }
+        const next = this.inputs.shift();
+        if (next) {
+          key = next.text;
+          break;
+        }
+        if (this.noMoreInput()) throw new ExitRequest(0, 'other');
+        await new Promise<void>((res) => (this.waiter = res));
+      }
+      // Claude's permission dialog: Enter accepts the highlighted "Yes".
+      const answer = key.trim();
       const approved = answer === '' || answer === '1' || answer.toLowerCase() === 'y';
       this.log({ t: 'permission', tool, answer, approved });
       if (approved) await this.tool(tool, input ?? {});
