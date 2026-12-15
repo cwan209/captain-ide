@@ -27,6 +27,8 @@ export interface DaemonConfig {
   defaultModel: string;
   /** Test mode only: the black-box harness's fake agent replaces claude. */
   fakeAgent: string | undefined;
+  /** How long a permission waits for a decision in Captain before the terminal dialog (§8.2). */
+  approvalWaitMs: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
@@ -54,5 +56,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     workspace: resolve(env['CAPTAIN_WORKSPACE'] ?? process.cwd()),
     defaultModel: env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
     fakeAgent: env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_TEST_FAKE_AGENT'] : undefined,
+    approvalWaitMs: seconds(env['CAPTAIN_APPROVAL_WAIT_S'], 300) * 1000,
   };
+}
+
+/** A positive number of seconds from the environment, else the default. */
+function seconds(raw: string | undefined, fallback: number): number {
+  const n = raw === undefined ? NaN : Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }

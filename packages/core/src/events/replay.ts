@@ -77,10 +77,21 @@ function apply(db: Db, e: Event): void {
       updateRow(db, 'runs', e.entityId, toColumns(after(), RUN_COLUMNS));
       return;
     case 'ask.created':
-      insertRow(db, 'asks', toColumns(asRecord(p['ask']), ASK_COLUMNS));
+      insertRow(
+        db,
+        'asks',
+        toColumns(
+          {
+            ...asRecord(p['ask']),
+            ...(typeof p['requestId'] === 'string' ? { requestId: p['requestId'] } : {}),
+          },
+          ASK_COLUMNS,
+        ),
+      );
       return;
     case 'ask.answered':
     case 'ask.dismissed':
+    case 'ask.routed':
       updateRow(db, 'asks', e.entityId, toColumns(after(), ASK_COLUMNS));
       return;
     case 'daemon.started':

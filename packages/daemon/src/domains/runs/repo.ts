@@ -10,6 +10,7 @@ import type {
 import {
   CaptainError,
   type Actor,
+  type Ask,
   type AskKind,
   type ParsedParamsOf,
   type ResultOf,
@@ -113,13 +114,47 @@ export class RunRepo {
     return this.core.query.runs.byToken(token);
   }
 
-  ask(p: { body: string; kind: AskKind; runId: RunId; taskId: string | null }): void {
-    this.publish(
+  ask(p: {
+    body: string;
+    kind: AskKind;
+    runId: RunId;
+    taskId: string | null;
+    requestId?: string;
+  }): Ask {
+    return this.publish(
       this.core.cmd.asks.create(this.ctx(), {
         body: p.body,
         kind: p.kind,
         runId: p.runId,
         ...(p.taskId === null ? {} : { taskId: p.taskId }),
+        ...(p.requestId === undefined ? {} : { requestId: p.requestId }),
+      }),
+    ).ask;
+  }
+
+  getAsk(id: string): Ask {
+    return this.core.query.asks.get(id).ask;
+  }
+
+  openPermission(runId: RunId, requestId: string): Ask | null {
+    return this.core.query.asks.openPermission({ runId, requestId });
+  }
+
+  openPermissionsOfRun(runId: RunId): Ask[] {
+    return this.core.query.asks.openPermissionsOfRun(runId).map((p) => p.ask);
+  }
+
+  dismissAsk(id: string, reason: string): void {
+    this.publish(this.core.cmd.asks.dismiss(this.ctx(), { id, reason }));
+  }
+
+  /** Asks routed to a leader that ended go to the user, so nothing waits on a dead run (§5.4). */
+  rerouteFromLeader(runId: RunId): void {
+    this.publish(
+      this.core.cmd.asks.reroute(this.ctx(), {
+        from: `leader:${runId}`,
+        to: 'user',
+        reason: `leader run ${runId} ended`,
       }),
     );
   }

@@ -1,5 +1,6 @@
 import { sql as init } from './0001_init.ts';
 import { sql as cleanupJobs } from './0002_cleanup_jobs.ts';
+import { sql as askRequestId } from './0003_ask_request_id.ts';
 
 export interface Migration {
   version: number;
@@ -11,4 +12,5 @@ export interface Migration {
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'init', sql: init },
   { version: 2, name: 'cleanup_jobs', sql: cleanupJobs },
+  { version: 3, name: 'ask_request_id', sql: askRequestId },
 ];

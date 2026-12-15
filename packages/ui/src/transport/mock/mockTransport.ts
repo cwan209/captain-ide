@@ -425,6 +425,24 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       return { ask: next };
     },
 
+    'ask.decide': (p) => {
+      const a = resolve(asks, p.id, 'ask');
+      const answer =
+        p.decision === 'allow' ? 'allow' : `deny${p.message === undefined ? '' : `: ${p.message}`}`;
+      const next: Ask = { ...a, state: 'answered', answer, answeredAt: ts() };
+      asks.set(a.id, next);
+      emit('ask.answered', a.id, { taskId: a.taskId });
+      return { ask: next };
+    },
+
+    'ask.route': (p) => {
+      const a = resolve(asks, p.id, 'ask');
+      const next: Ask = { ...a, routeTo: p.routeTo };
+      asks.set(a.id, next);
+      emit('ask.routed', a.id, { taskId: a.taskId });
+      return { ask: next };
+    },
+
     'ask.dismiss': (p) => {
       const a = resolve(asks, p.id, 'ask');
       const next: Ask = { ...a, state: 'dismissed', answeredAt: ts() };

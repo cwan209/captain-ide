@@ -145,14 +145,21 @@ export interface RunContext {
   plan: LaunchPlan;
 }
 
+export interface ApprovalDecision {
+  allow: boolean;
+  /** Told to the agent with a denial. */
+  message?: string;
+}
+
 export interface AdapterCapabilities {
   resume: boolean;
   signals: 'hooks' | 'stream' | 'heuristic';
   /** Can restrict tools: Captain's "coordinate, don't implement" relies on it (§12). */
   toolAllowList: boolean;
   /**
-   * `decide`: needs_approval can be answered from outside (PermissionRequest hook). Claude Code can,
-   * but answering means holding the hook open until the person decides; M1 only notifies.
+   * `decide`: needs_approval can be answered from outside: the hook stays open until the person
+   * decides in Captain, and its output carries the decision (`approvalReply`). `notify`: an ask is
+   * only a reminder to answer in the terminal.
    */
   approvals: 'notify' | 'decide';
   headless: boolean;
@@ -178,6 +185,11 @@ export interface Adapter {
   translate(raw: RawSignal, ctx: RunContext): readonly AgentEvent[];
   /** Required: pty delivery only happens at an empty input prompt (§6.2). */
   isAtInputPrompt(screen: ScreenProbe): boolean;
+  /**
+   * What the waiting approval hook prints to hand the agent a decision (capabilities.approvals =
+   * 'decide'). The text is in the agent's own format; the daemon never builds it.
+   */
+  approvalReply?(decision: ApprovalDecision): string;
   /** Only for adapters without certain signals. */
   guessStatus?(ctx: RunContext, screen: ScreenProbe): StatusReading;
 }

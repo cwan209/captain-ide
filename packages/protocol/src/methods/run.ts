@@ -107,7 +107,13 @@ export const runMethods = defineMethods('run', {
   heartbeat: method({
     summary: 'Tell the reaper you are alive before a long quiet step (a big build).',
     params: z.object({ note: z.string().max(200).optional() }),
-    result: z.object({}),
+    result: z.object({
+      /**
+       * Text the hook prints for the agent, in the agent's own format (the adapter writes it). Set
+       * only when a signal waits for an answer: a PermissionRequest the user decided in Captain.
+       */
+      reply: z.string().optional(),
+    }),
     mutates: true,
     perm: { captain: 'own_run', leader: 'own_run', worker: 'own_run', verifier: 'own_run' },
     cli: { examples: ['cap run heartbeat --note "full build, ~10 min"'] },
@@ -124,7 +130,13 @@ export const runMethods = defineMethods('run', {
       /** When the hook fired; spooled signals replay later and keep their original time. */
       at: TimestampSchema,
     }),
-    result: z.object({}),
+    result: z.object({
+      /**
+       * Text the hook prints for the agent, in the agent's own format (the adapter writes it). Set
+       * only when a signal waits for an answer: a PermissionRequest the user decided in Captain.
+       */
+      reply: z.string().optional(),
+    }),
     mutates: true,
     perm: { captain: 'own_run', leader: 'own_run', worker: 'own_run', verifier: 'own_run' },
     cli: {

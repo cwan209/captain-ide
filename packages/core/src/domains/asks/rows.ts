@@ -15,6 +15,7 @@ export const ASK_COLUMNS: ReadonlySet<string> = new Set([
   'state',
   'created_at',
   'answered_at',
+  'request_id',
 ]);
 
 export const ASK_SELECT = `SELECT ${[...ASK_COLUMNS].join(', ')} FROM asks`;
@@ -27,8 +28,8 @@ export function loadAsk(db: Db, id: string): Ask {
   return askFromRow(row);
 }
 
-export function insertAsk(db: Db, ask: Ask): void {
-  insertRow(db, 'asks', toColumns(ask, ASK_COLUMNS));
+export function insertAsk(db: Db, ask: Ask, requestId?: string): void {
+  insertRow(db, 'asks', toColumns({ ...ask, requestId }, ASK_COLUMNS));
 }
 
 export function writeAsk(db: Db, id: string, patch: Partial<Ask>): void {

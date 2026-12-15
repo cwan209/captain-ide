@@ -17,6 +17,7 @@ import {
   RunIdSchema,
   type Actor,
   type AgentEvent,
+  type Ask,
   type IdRef,
   type Origin,
   type ParsedParamsOf,
@@ -66,7 +67,23 @@ export interface RunsServiceDeps {
   now?: () => string;
   /** Debounce for probing the screen of a starting run (trust dialog detection). */
   probeDelayMs?: number;
+  /**
+   * How long a permission hook waits for the person's decision in Captain before the agent falls
+   * back to its own terminal dialog (§8.2).
+   */
+  approvalWaitMs?: number;
 }
+
+/** Events after which an agent is past any permission dialog it showed. */
+const MOVED_ON: ReadonlySet<AgentEvent['t']> = new Set([
+  'tool_call',
+  'turn_ended',
+  'interrupted',
+  'session_ended',
+  'error',
+]);
+
+const DEFAULT_APPROVAL_WAIT_MS = 5 * 60_000;
 
 const BRACKETED_PASTE = (text: string) => `\u001b[200~${stripControls(text)}\u001b[201~\r`;
 
@@ -78,6 +95,8 @@ export class RunsService {
   private readonly plans = new Map<RunId, LaunchPlan>();
   private readonly queued = new Map<RunId, { text: string; msgId: string }[]>();
   private readonly probeTimers = new Map<RunId, NodeJS.Timeout>();
+  /** Permission asks whose hook is still open, waiting for the person's decision. */
+  private readonly awaiting = new Set<string>();
   private readonly d: RunsServiceDeps;
   private readonly now: () => string;
 
@@ -258,6 +277,7 @@ export class RunsService {
     run: Pick<Run, 'id' | 'taskId'>,
     kind: 'workspace_trust' | 'message_not_delivered' | 'permission',
     detail: string,
+    requestId?: string,
   ): void {
     if (kind !== 'permission') this.d.bus.emit('run.needs_user', { runId: run.id, kind, detail });
     this.d.repo.ask({
@@ -266,7 +286,64 @@ export class RunsService {
         kind === 'permission' ? 'permission' : kind === 'workspace_trust' ? 'stuck' : 'question',
       runId: run.id,
       taskId: run.taskId,
+      ...(requestId === undefined ? {} : { requestId }),
     });
+  }
+
+  /** Whether a permission ask can still be decided in Captain (its hook is open). */
+  isAwaitingApproval(askId: string): boolean {
+    return this.awaiting.has(askId);
+  }
+
+  /**
+   * Hold a permission hook open until the person decides in Captain (§8.2). Returns the text the
+   * hook prints for the agent, or undefined: no decision in time, the person is at the terminal, or
+   * the adapter can't take decisions. Then the agent shows its own dialog and the ask stays open
+   * until the run moves on.
+   */
+  async awaitApproval(runId: RunId, requestId: string): Promise<string | undefined> {
+    const run = this.d.repo.get(runId);
+    const adapter = this.adapterFor(run);
+    if (adapter.capabilities.approvals !== 'decide' || adapter.approvalReply === undefined) {
+      return undefined;
+    }
+    // Someone typing in the terminal sees the dialog; don't hide it behind a wait.
+    if (run.takenOver) return undefined;
+    const ask = this.d.repo.openPermission(runId, requestId);
+    if (ask === null) return undefined;
+    this.awaiting.add(ask.id);
+    try {
+      const decided = await new Promise<Ask | null>((resolve) => {
+        const finish = (a: Ask | null) => {
+          clearTimeout(timer);
+          off();
+          resolve(a);
+        };
+        const off = this.d.bus.on('core.events', (events) => {
+          if (!events.some((e) => e.entity === 'ask' && e.entityId === ask.id)) return;
+          const now = this.d.repo.getAsk(ask.id);
+          if (now.state !== 'open') finish(now);
+        });
+        const timer = setTimeout(() => {
+          finish(null);
+        }, this.d.approvalWaitMs ?? DEFAULT_APPROVAL_WAIT_MS);
+      });
+      if (decided?.state !== 'answered' || decided.answer === null) return undefined;
+      const message = /^deny: (.*)$/s.exec(decided.answer)?.[1];
+      return adapter.approvalReply({
+        allow: decided.answer === 'allow',
+        ...(message === undefined ? {} : { message }),
+      });
+    } finally {
+      this.awaiting.delete(ask.id);
+    }
+  }
+
+  /** Permission asks the agent no longer waits on: it was answered in the terminal, or gave up. */
+  private closeStalePermissions(runId: RunId, reason: string): void {
+    for (const ask of this.d.repo.openPermissionsOfRun(runId)) {
+      if (!this.awaiting.has(ask.id)) this.d.repo.dismissAsk(ask.id, reason);
+    }
   }
 
   /** One native signal (hook, stream line, screen probe) → neutral events → run state. */
@@ -315,12 +392,17 @@ export class RunsService {
         this.d.repo.update({ id: runId, sessionRef: event.sessionRef });
       }
       if (event.t === 'needs_approval') {
+        const decides = this.adapterFor(run).capabilities.approvals === 'decide';
         this.needsUser(
           run,
           'permission',
-          `${event.tool} wants approval: ${event.detail}. Answer it in the run's terminal.`,
+          decides
+            ? `${event.tool}: ${event.detail}`
+            : `${event.tool}: ${event.detail}. Answer it in the run's terminal.`,
+          event.requestId,
         );
       }
+      if (MOVED_ON.has(event.t)) this.closeStalePermissions(runId, 'answered in the terminal');
       if (event.t === 'blocked') {
         this.needsUser(
           run,
@@ -342,8 +424,8 @@ export class RunsService {
   }
 
   /** `cap hook <event>` → run.signal. */
-  ingestHook(runId: RunId, event: string, payload: unknown, at?: string): void {
-    this.ingest(runId, { source: 'hook', name: event, data: payload }, at);
+  ingestHook(runId: RunId, event: string, payload: unknown, at?: string): readonly AgentEvent[] {
+    return this.ingest(runId, { source: 'hook', name: event, data: payload }, at);
   }
 
   onStreamLine(runId: RunId, data: unknown): void {
@@ -373,6 +455,8 @@ export class RunsService {
     this.probeTimers.delete(runId);
     this.queued.delete(runId);
     this.plans.delete(runId);
+    this.closeStalePermissions(runId, 'the run ended');
+    this.d.repo.rerouteFromLeader(runId);
     // A long-lived headless run exits 1 after its stdin closes; that is a normal end (spike §3).
     this.d.repo.transition(
       runId,

@@ -1,0 +1,4 @@
+# A worker's question goes to its leader (§5.4). The worker waits for the answer to arrive.
+- sh: cap ask create "Postgres or SQLite for the cache?" --json
+- wait_input: { contains: 'Answer to your question', timeout: 60s }
+- stop: 'Got the answer.'

@@ -35,6 +35,7 @@ export interface RunsDomainOptions {
   trust?: (dir: string) => Promise<TrustState>;
   graceMs?: number;
   probeDelayMs?: number;
+  approvalWaitMs?: number;
   now?: () => string;
 }
 
@@ -96,6 +97,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     },
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
+    ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),
   });
   ref.service = service;
   return {

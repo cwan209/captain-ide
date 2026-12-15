@@ -181,6 +181,20 @@ export function defaultFixtures(): Fixtures {
 
   const asks: Ask[] = [
     {
+      id: fixtureId('a', 9) as Ask['id'],
+      taskId: tid(4),
+      runId: rid(4),
+      kind: 'permission',
+      routeTo: 'user',
+      author: 'system',
+      body: 'Bash: pnpm add -D @vitest/coverage-v8',
+      answer: null,
+      decisionWikiId: null,
+      state: 'open',
+      createdAt: at(60),
+      answeredAt: null,
+    },
+    {
       id: fixtureId('a', 1) as Ask['id'],
       taskId: tid(4),
       runId: rid(4),
