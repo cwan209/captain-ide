@@ -212,7 +212,7 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): Trans
       }
       pending.clear();
       for (const s of subs.values()) s.wireId = null;
-      // 4401: signed out (`cap web logout --all`); 1008/401 at handshake surface as 1006.
+      // 4401: signed out (`cap web logout`); 1008/401 at handshake surface as 1006.
       if (e.code === 4401) {
         setStatus({ state: 'disconnected', retryInMs: 0 });
         return;

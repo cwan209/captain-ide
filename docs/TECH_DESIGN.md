@@ -2577,7 +2577,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
 - **只监听 `127.0.0.1`**（和 `::1`），配置里填别的地址直接拒绝启动。
 - **登录**：`cap open` 需要 `user` 身份（`user.key`），daemon 生成 256 位一次性码，60 秒有效、只能用一次，打开
   `http://127.0.0.1:<port>/auth?code=…`。daemon 换成会话 cookie（`HttpOnly`、`SameSite=Strict`、`Path=/`，30 天），
-  然后重定向到 `/`，把码从地址栏和历史里去掉。`cap web sessions` 列出、`cap web logout --all` 吊销。没有 cookie 的请求一律 401。
+  然后重定向到 `/`，把码从地址栏和历史里去掉。`cap web sessions` 列出、`cap web logout` 全部吊销。没有 cookie 的请求一律 401。
 - **防 DNS rebinding**：每个 HTTP 请求和 WebSocket 握手都校验 `Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`。
 - **防跨站**：WebSocket 握手和所有非 GET 请求校验 `Origin` 必须等于自己的 origin（浏览器不对 WebSocket 做同源限制，这一步
   不做就是 CSWSH）；不发任何 CORS 头；GET 不改状态。
@@ -2586,6 +2586,15 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
 - **高危确认**：浏览器里没有可信的 main 进程，同源的 XSS 能点任何按钮。所以高危操作（同上那几种）在浏览器版里打开 daemon
   在**另一个端口**（另一个 origin）上提供的确认页，由 daemon 自己渲染要确认的内容，页面里没有任何不可信文本可执行；
   原页面的脚本碰不到它。设置密钥在浏览器版里不提供，只能用 `cap secret set`。
+- **实现现状（M2）**：`packages/daemon/src/server/web/`。默认端口 4797（`~/.captain`）/ 4798（其他 home），确认页在
+  端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占只记警告、不影响 daemon。WebSocket 上跑的是和 Unix socket 完全一样的帧
+  （`handleConnection` 抽象成 `FrameStream`），cookie 校验通过即视为 `user`。非 GET/HEAD 一律 405（没有需要 Origin 校验的
+  POST）。确认流程：页面同步 `window.open` 一个空白页（保住用户手势），调 `web.confirmStart`（带上**这次调用的确切参数**）
+  拿到确认页 URL，再轮询 `web.confirmStatus`；确认页无脚本、`frame-ancestors 'none'`，显示方法名、daemon 自己的方法说明和
+  参数 JSON，页面传来的标题/正文放在“发起页面说”的框里并转义；POST 要求 `Origin` 等于确认页自己的 origin 且带页面里的
+  一次性 token（确认页的 `Referrer-Policy` 用 `same-origin`，`no-referrer` 会让浏览器发 `Origin: null`）。“确认”变成一次性
+  授权：只对**同一方法 + 同样参数**（键排序后的 JSON）的下一次调用有效，30 秒过期；没有授权时连接层把页面传来的
+  `confirmed` 去掉，dispatch 照常要求确认。发布包把 `ui/dist-web` 打进 tarball 的 `ui/`。
 - **诚实说明**：沙箱（§22.2）上线前，agent 能读 `user.key`，也就能自己跑 `cap open` 拿到会话，所以这些措施防的是“恶意网页”
   和“同机其他用户”，不防同用户的 agent。这和 §10.4 的结论一样。
 - UI 上每个气泡和 ask 都显示来源链（哪个 run、哪个外部事件触发）；"批准"类按钮只出现在 daemon 生成的 ask 上，

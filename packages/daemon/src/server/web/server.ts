@@ -350,6 +350,9 @@ function confirmPageServer(
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': p.csp,
       'X-Frame-Options': 'DENY',
+      // no-referrer would make the browser send `Origin: null` on the form POST, which the origin
+      // check must refuse; same-origin keeps the real origin and still sends nothing elsewhere.
+      'Referrer-Policy': 'same-origin',
     });
     res.end(p.html);
   };

@@ -51,7 +51,7 @@ export const webMethods = defineMethods('web', {
     result: z.object({ id: z.string(), url: z.string(), expiresAt: TimestampSchema }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { hidden: true, examples: ['(browser only)'] },
+    cli: { hidden: true, path: ['web', 'confirm-start'], examples: ['cap web confirm-start'] },
   }),
 
   confirmStatus: method({
@@ -60,15 +60,15 @@ export const webMethods = defineMethods('web', {
     result: z.object({ state: z.enum(['pending', 'confirmed', 'declined', 'expired']) }),
     mutates: false,
     perm: USER_ONLY,
-    cli: { hidden: true, examples: ['(browser only)'] },
+    cli: { hidden: true, path: ['web', 'confirm-status'], examples: ['cap web confirm-status'] },
   }),
 
   logout: method({
     summary: 'Sign every browser session out. Open tabs are disconnected at once.',
-    params: z.object({ all: z.literal(true) }),
+    params: z.object({}),
     result: z.object({ revoked: z.int().nonnegative() }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { examples: ['cap web logout --all'] },
+    cli: { examples: ['cap web logout'] },
   }),
 });

@@ -133,6 +133,8 @@ function domains(raw: string | undefined): string[] {
     .split(',')
     .map((d) => d.trim())
     .filter((d) => d !== '');
+}
+
 function webPort(env: NodeJS.ProcessEnv, home: string): number | null {
   const raw = env['CAPTAIN_WEB_PORT'];
   if (raw === 'off') return null;

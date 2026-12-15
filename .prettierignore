@@ -2,6 +2,7 @@ pnpm-lock.yaml
 design/
 docs/
 dist/
+dist-web/
 coverage/
 test-results/
 playwright-report/

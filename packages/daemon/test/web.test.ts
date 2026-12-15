@@ -269,6 +269,8 @@ describe('browser shell server (§22.6)', () => {
     const page = await get(port, path, { cookie });
     expect(page.status).toBe(200);
     expect(page.headers['x-frame-options']).toBe('DENY');
+    // no-referrer would make the browser send `Origin: null` on the form POST.
+    expect(page.headers['referrer-policy']).toBe('same-origin');
     const csp = String(page.headers['content-security-policy']);
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("frame-ancestors 'none'");

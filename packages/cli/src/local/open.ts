@@ -3,13 +3,17 @@ import { promisify } from 'node:util';
 import { METHODS } from '@captain/protocol';
 import { connect } from '../client.ts';
 import { buildHash, credential, socketPath } from '../env.ts';
-import type { LocalIo } from './index.ts';
+import type { Files } from '../args.ts';
+import type { Env } from '../env.ts';
+import type { Out } from '../output.ts';
+
+type OpenIo = Out & Files & { env: Env };
 
 /**
  * `cap open`: ask the daemon for a one-time login link (web.login, user only) and open it in the
  * default browser (§9.4, §22.6). `--print` only prints it, e.g. to paste into another browser.
  */
-export async function runOpen(args: readonly string[], io: LocalIo): Promise<number> {
+export async function runOpen(args: readonly string[], io: OpenIo): Promise<number> {
   const print = args.includes('--print');
   const conn = await connect({
     socketPath: socketPath(io.env),
