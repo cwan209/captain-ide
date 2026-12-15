@@ -1105,6 +1105,18 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
 - **仓库还是私有的**：私有仓库的 release 不能匿名下载。开源之前，公司电脑上要么用 `gh release download`（需要 GitHub 登录），
   要么从 Mac mini 拷 tarball 后用 `sh install.sh --from <tarball>`。这一条在开源前绕不开。
 
+**实现现状（2026-12-15，#31）**：
+- `scripts/release/build.ts`：daemon 和 `cap` 用 esbuild 打成单文件，加上 better-sqlite3、node-pty 两个原生模块的 N-API
+  预编译包（不依赖 Node 版本，一台 Mac 能出 arm64 和 x64 两个包），每个约 1.4 MB。
+- `scripts/release/sign.ts`：私钥在 Mac mini 的 `~/.captain-release/signing-key.pem`（0600，不进仓库和 CI），公钥写死在
+  `scripts/install.sh`。`scripts/release/release.ts --tag vX.Y.Z [--publish]` 出两个架构的包、签名、`SHA256SUMS`，
+  `--publish` 时用 `gh release create` 发布。资源名固定（`captain-darwin-arm64.tar.gz` 和 `.sig`）。
+- `install.sh` 下载来源依次是：`--from <tarball>`（签名放在旁边）→ 已登录的 `gh` → 匿名 `curl`（开源后才能用）。
+  Node 固定为 v22.22.0，SHA-256 写死在脚本里。
+- 已在 Mac mini 的临时 HOME 里真装通过：下载 Node、验签、launchd 起 daemon、`cap status` 正常；篡改过的包和其他密钥签的包都会被拒；
+  重复安装是幂等的。黑盒测试 `test/blackbox/cases/install/` 在 CI 里用测试密钥跑同一份脚本。
+- 还没做：`cap self-update`、`cap uninstall`、`cap doctor`。
+
 **更新**：
 - `cap self-update`（界面上也有按钮）：下载新 tarball → 验签 → 解压到 `daemon/<新 hash>/` → 走 §7.6 的 drain 升级。
 - Electron 的 `.app` 在它关闭时替换；浏览器版发现 build hash 变了就自动刷新页面（§7.7）。

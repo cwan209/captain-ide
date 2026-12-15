@@ -9,6 +9,10 @@ import { FrameDecoder, PROTOCOL_VERSION, encodeFrame } from '@captain/protocol';
 import { captainHome } from '../env.ts';
 
 const execFileAsync = promisify(execFile);
+const sleep = (ms: number) =>
+  new Promise<void>((r) => {
+    setTimeout(r, ms);
+  });
 
 export const LAUNCHD_LABEL = 'dev.captain.daemon';
 
@@ -168,6 +172,19 @@ async function launchctl(args: string[]): Promise<{ ok: boolean; out: string }> 
   }
 }
 
+/**
+ * Variables the installed daemon needs from the installer (§7.8): its build hash, the `cap` agents
+ * call (the installed shim, not a checkout's) and the workspace. Only those set are written.
+ */
+export function plistExtraEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of ['CAPTAIN_BUILD_HASH', 'CAPTAIN_CAP_PATH', 'CAPTAIN_WORKSPACE'] as const) {
+    const v = env[key];
+    if (v !== undefined && v !== '' && !(key === 'CAPTAIN_BUILD_HASH' && v === 'dev')) out[key] = v;
+  }
+  return out;
+}
+
 export const DAEMON_USAGE = 'cap daemon install | uninstall | start | stop | restart | status';
 
 /**
@@ -207,12 +224,21 @@ export async function runDaemonCommand(
         logsDir: p.logsDir,
         // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
         path: process.env['PATH'] ?? '/usr/bin:/bin',
-        ...(p.buildHash === 'dev' ? {} : { extraEnv: { CAPTAIN_BUILD_HASH: p.buildHash } }),
+        extraEnv: plistExtraEnv(process.env),
       });
       await writeFile(plist, content, { mode: 0o644 });
-      // Re-installing replaces a loaded agent; "not loaded" from bootout is expected.
+      // Re-installing replaces a loaded agent; "not loaded" from bootout is expected. bootout
+      // returns before the old job is gone, and bootstrap meanwhile fails with "5: Input/output
+      // error" (seen on every quick re-install on the Mac mini), so wait for it, then retry.
       await launchctl(['bootout', `${domain}/${label}`]);
-      const r = await launchctl(['bootstrap', domain, plist]);
+      for (let i = 0; i < 50 && (await launchctl(['print', `${domain}/${label}`])).ok; i++) {
+        await sleep(100);
+      }
+      let r = await launchctl(['bootstrap', domain, plist]);
+      for (let i = 0; i < 5 && !r.ok; i++) {
+        await sleep(500);
+        r = await launchctl(['bootstrap', domain, plist]);
+      }
       out(
         r.ok
           ? `installed ${plist} and started ${label}`

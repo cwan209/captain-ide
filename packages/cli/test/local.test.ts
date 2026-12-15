@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { newId } from '@captain/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { buildPlist, labelFor, repoDaemonEntry } from '../src/local/daemon.ts';
+import { buildPlist, labelFor, plistExtraEnv, repoDaemonEntry } from '../src/local/daemon.ts';
 import { runHook } from '../src/local/hook.ts';
 
 afterEach(() => {
@@ -70,6 +70,22 @@ describe('cap daemon', () => {
     const daemonMain = resolve(import.meta.dirname, '../../daemon/src/main.ts');
     expect(repoDaemonEntry(resolve(import.meta.dirname, '../src/local'))).toBe(daemonMain);
     expect(repoDaemonEntry(resolve(import.meta.dirname, '../dist'))).toBe(daemonMain);
+  });
+
+  test('plist env from the installer: build hash, installed cap, workspace; nothing else', () => {
+    expect(
+      plistExtraEnv({
+        CAPTAIN_BUILD_HASH: 'abc123',
+        CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/cap',
+        CAPTAIN_WORKSPACE: '/h/repo',
+        CAPTAIN_RUN_TOKEN: 'never-in-a-plist',
+      }),
+    ).toEqual({
+      CAPTAIN_BUILD_HASH: 'abc123',
+      CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/cap',
+      CAPTAIN_WORKSPACE: '/h/repo',
+    });
+    expect(plistExtraEnv({ CAPTAIN_BUILD_HASH: 'dev', CAPTAIN_WORKSPACE: '' })).toEqual({});
   });
 
   test('dev home gets its own label', () => {
