@@ -106,6 +106,10 @@ describe('Captain with the fake agent', () => {
       ].join('\n'),
     );
     writeFileSync(join(dir, 'plain.yaml'), 'reply: "You said: {input}"\nsteps: []\n');
+    writeFileSync(
+      join(dir, 'slow.yaml'),
+      ['reply: "You said: {input}"', 'steps:', '  - sh: sleep 30', '  - stop: Done.'].join('\n'),
+    );
     return dir;
   }
 
@@ -258,6 +262,34 @@ describe('Captain with the fake agent', () => {
           .items.some((m) => m.body === 'You said: back'),
       10_000,
       'answer in the dock again',
+    );
+  }, 60_000);
+
+  test('switching to the terminal mid-turn carries the unanswered message over', async () => {
+    const home = tmpHome();
+    const t = await daemon(home, scripts(), 'slow');
+    cleanups.push(() => t.cleanup());
+    const cap = () => t.daemon.captain.service;
+    await cap().send('make a vpn');
+    await until(() => cap().status().run?.state === 'working', 10_000, 'working');
+
+    const on = await cap().terminal(true);
+    expect(
+      cap()
+        .history({})
+        .items.some(
+          (m) => m.kind === 'event' && m.body.includes('1 unanswered message carried over'),
+        ),
+    ).toBe(true);
+    // The terminal session gets the cut-off request as its first message instead of sitting idle.
+    // Without it the resumed session sat idle at an empty prompt (session_started:no_input).
+    await until(
+      () => {
+        const r = t.daemon.runs.service.get(on.run.id);
+        return r.state === 'working' && r.lastSignal === 'hook:UserPromptSubmit';
+      },
+      10_000,
+      'terminal Captain working on the carried-over message',
     );
   }, 60_000);
 

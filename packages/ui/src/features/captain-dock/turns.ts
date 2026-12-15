@@ -123,3 +123,10 @@ function pushExpanded(out: DockItem[], rows: readonly CaptainMessage[]): void {
   }
   flush();
 }
+
+/** The newest tool call of a fold, on one short line; an MCP tool reads as connector: tool. */
+export function lastCall(rows: readonly CaptainMessage[]): string {
+  const body = rows.at(-1)?.body ?? '';
+  const line = (body.split('\n')[0] ?? '').replace(/^mcp__([a-z0-9-]+)__/, '$1: ');
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+}

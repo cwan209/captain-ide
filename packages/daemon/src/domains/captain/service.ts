@@ -20,7 +20,7 @@ import {
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { RunsService, SendOutcome } from '../runs/index.ts';
-import { Chat, type ChatRow } from './chat.ts';
+import { Chat, type ChatRow, wireText } from './chat.ts';
 import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
 
 /**
@@ -397,8 +397,9 @@ export class CaptainService {
         );
         // Check before stopping anything: the dock keeps working when the terminal cannot open.
         if (await this.d.runs.trustBlocked(this.d.workspace)) throw untrusted;
-        await this.stopForSwitch(live);
-        const run = await this.launch({ brief: '', interactive: true });
+        const cut = await this.stopForSwitch(live);
+        // The terminal session picks up what the dock turn was doing instead of sitting idle.
+        const run = await this.launch({ brief: resumeBrief(cut), interactive: true });
         if (run.state === 'queued') {
           // Trust changed between the check and the spawn: drop the queued run, back to the dock.
           await this.stopForSwitch(run);
@@ -408,16 +409,23 @@ export class CaptainService {
         return { run: this.d.runs.takeover(run.id, true, 'user'), mode: this.mode };
       }
       if (live !== null && this.mode === 'headless') return { run: live, mode: this.mode };
-      await this.stopForSwitch(live);
+      const cut = await this.stopForSwitch(live);
       const run = await this.launch({ brief: '', interactive: false });
-      const backlog = this.backlog.splice(0);
+      // Unanswered dock messages go first, as they were sent; then what came in meanwhile.
+      const backlog = [...cut, ...this.backlog.splice(0)];
       for (const p of backlog) await this.deliver(p);
       return { run: this.d.runs.get(run.id), mode: this.mode };
     });
   }
 
-  private async stopForSwitch(live: Run | null): Promise<void> {
-    if (live === null) return;
+  /**
+   * Stop Captain to move it between dock and terminal. Returns the dock messages it had not
+   * answered: stopping mid-turn used to drop them, so a switch while it worked left the person
+   * with no reply and no sign why (Mac mini, 12/15).
+   */
+  private async stopForSwitch(live: Run | null): Promise<Pending[]> {
+    if (live === null) return [];
+    const cut = this.chat.unanswered();
     this.switching = true;
     try {
       await this.d.runs.stopRun(live.id);
@@ -425,6 +433,17 @@ export class CaptainService {
       this.switching = false;
     }
     this.chat.reset();
+    if (cut.length > 0) {
+      this.d.log.info('captain switched mid-turn; unanswered messages carried over', {
+        run: live.id,
+        count: cut.length,
+      });
+      this.note(
+        live.id,
+        `Captain was interrupted to switch views; ${String(cut.length)} unanswered message${cut.length === 1 ? '' : 's'} carried over`,
+      );
+    }
+    return cut;
   }
 
   /**
@@ -607,4 +626,11 @@ async function readTail(
 /** `run:r_<32 hex>` → `run r_1a2b3c4d`: the short form people and Captain use. */
 function actorLabel(actor: string): string {
   return actor.startsWith('run:') ? `run ${shortId(actor.slice(4))}` : actor;
+}
+
+/** First message of a terminal session that took over an unfinished dock turn; '' for none. */
+function resumeBrief(cut: readonly Pending[]): string {
+  if (cut.length === 0) return '';
+  const msgs = cut.map((p) => wireText(p.origin, p.text)).join('\n\n');
+  return `[system] Your last turn was cut off when the person moved you into a terminal. Continue with what you were asked:\n\n${msgs}`;
 }

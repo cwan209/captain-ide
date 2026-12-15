@@ -8,7 +8,7 @@ import { XtermView } from '../../shared/terminal/XtermView.tsx';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { SLASH_COMMANDS, completions, isTerminalToggle, parseInput } from './slash.ts';
-import { dockItems, type DockItem } from './turns.ts';
+import { dockItems, lastCall, type DockItem } from './turns.ts';
 
 /** Output of our own slash commands: shown to the person only, never sent to Captain. */
 interface LocalLine {
@@ -373,6 +373,8 @@ function Item(props: { item: DockItem }) {
           >
             {open ? '▾' : '▸'} Ran {item.rows.length} command{item.rows.length === 1 ? '' : 's'}
             {item.failed > 0 ? <span className="tone-bad"> · {item.failed} failed</span> : null}
+            {/* The newest call, so a working Captain shows what it is doing without a click. */}
+            {open ? null : <span className="muted dock-fold-last"> · {lastCall(item.rows)}</span>}
           </button>
           {open ? <Rows rows={item.rows} /> : null}
         </div>

@@ -15,6 +15,8 @@ interface Turn {
   origin: Origin;
   /** The text as written to Captain (tagged), to recognise its user_input event. */
   wire: string;
+  /** As the sender wrote it; absent for a turn typed in the terminal. */
+  text?: string;
   /** Assistant texts already recorded, so turn_ended's lastMessage isn't recorded twice. */
   texts: Set<string>;
 }
@@ -41,7 +43,13 @@ export class Chat {
 
   /** An input about to be written to Captain; returns its turn and the row to record. */
   input(origin: Origin, text: string): { turnId: string; wire: string; row: ChatRow } {
-    const turn: Turn = { id: randomUUID(), origin, wire: wireText(origin, text), texts: new Set() };
+    const turn: Turn = {
+      id: randomUUID(),
+      origin,
+      wire: wireText(origin, text),
+      text,
+      texts: new Set(),
+    };
     this.pending.push(turn);
     return {
       turnId: turn.id,
@@ -60,6 +68,15 @@ export class Chat {
   /** The turn a `capi captain say` belongs to: the one Captain is working on, if any. */
   sayTurn(): string {
     return (this.current ?? this.pending[0])?.id ?? randomUUID();
+  }
+
+  /** Inputs written through the dock that Captain has not answered yet, oldest first. */
+  unanswered(): { origin: Origin; text: string }[] {
+    const turns =
+      this.current !== null && !this.pending.includes(this.current)
+        ? [this.current, ...this.pending]
+        : this.pending;
+    return turns.flatMap((t) => (t.text === undefined ? [] : [{ origin: t.origin, text: t.text }]));
   }
 
   /** Captain's process went away: nothing pending will be answered by it. */
