@@ -30,6 +30,7 @@ describe('routes', () => {
     const r = { page: 'task', taskId: 't_019b1c2e000070008000000100000001' } as const;
     expect(parseRoute(hrefFor(r))).toEqual(r);
     expect(parseRoute('#/')).toEqual({ page: 'home' });
+    expect(parseRoute(hrefFor({ page: 'connectors' }))).toEqual({ page: 'connectors' });
   });
 
   test('anything unexpected falls back to home', () => {

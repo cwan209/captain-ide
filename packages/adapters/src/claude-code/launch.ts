@@ -79,8 +79,13 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   // would let Captain run anything, so the Bash limit is a rule like `Bash(capi:*)` (§11).
   // One comma-separated value, the form Claude documents for --tools.
   if (p.allowedTools !== undefined) args.push('--tools', p.allowedTools.join(','));
-  // A server the daemon configured for this role is meant to be used: its tools need no approval.
-  const allowRules = [...(p.allowRules ?? []), ...mcpNames.map((n) => `mcp__${n}`)];
+  // MCP tools run without asking only where the daemon says so; everything else asks (Needs you).
+  const mcpAllow = mcpNames.flatMap((n) => {
+    const a = p.mcpAutoApprove?.[n];
+    if (a === undefined) return [];
+    return a === true ? [`mcp__${n}`] : a.map((t) => `mcp__${n}__${t}`);
+  });
+  const allowRules = [...(p.allowRules ?? []), ...mcpAllow];
   if (allowRules.length > 0) args.push('--allowedTools', ...allowRules);
   const deny = [...(p.disallowedTools ?? []), ...(p.denyRules ?? [])];
   if (deny.length > 0) args.push('--disallowedTools', ...deny);

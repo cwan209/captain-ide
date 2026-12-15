@@ -47,6 +47,14 @@ export interface WebServerDeps {
    * neither script nor frame it (§22.6). Without it, destructive calls from the browser are refused.
    */
   confirm?: { store: WebConfirm; port: number };
+  /**
+   * Connectors (§15): the OAuth redirect (authenticated by its one-time state) and the agents' MCP
+   * proxy (authenticated by the run token). Neither uses the browser session.
+   */
+  connectors?: {
+    callback(params: URLSearchParams): Promise<{ status: number; text: string }>;
+    proxy(name: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
+  };
   log: Logger;
 }
 
@@ -187,11 +195,26 @@ export async function startWebServer(deps: WebServerDeps): Promise<WebServer> {
       send(res, 421, 'wrong host\n');
       return;
     }
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? LOOPBACK}`);
+    const mcp = /^\/mcp\/([a-z][a-z0-9-]{0,31})$/.exec(url.pathname);
+    if (mcp?.[1] !== undefined && deps.connectors !== undefined) {
+      // No browser has business here: a page could otherwise drive an agent's connector.
+      if (req.headers.origin !== undefined) {
+        send(res, 403, 'forbidden\n');
+        return;
+      }
+      await deps.connectors.proxy(mcp[1], req, res);
+      return;
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       send(res, 405, 'method not allowed\n', { Allow: 'GET' });
       return;
     }
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? LOOPBACK}`);
+    if (url.pathname === '/oauth/callback' && deps.connectors !== undefined) {
+      const r = await deps.connectors.callback(url.searchParams);
+      send(res, r.status, `${r.text}\n`);
+      return;
+    }
     if (url.pathname === '/auth') {
       const session = deps.auth.redeem(url.searchParams.get('code') ?? '');
       if (session === null) {

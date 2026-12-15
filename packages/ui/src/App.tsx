@@ -1,5 +1,6 @@
 import type { TransportStatus } from '@captain/protocol';
 import { useTransportStatus } from './api/useStatus.ts';
+import { ConnectorsPage } from './features/connectors/ConnectorsPage.tsx';
 import { HomePage } from './features/home/HomePage.tsx';
 import { TaskDetail } from './features/task-detail/TaskDetail.tsx';
 import { useRoute } from './routes.ts';
@@ -17,6 +18,9 @@ export function App() {
           <a className={route.page === 'home' ? 'nav on' : 'nav'} href="#/">
             Tasks
           </a>
+          <a className={route.page === 'connectors' ? 'nav on' : 'nav'} href="#/connectors">
+            Connectors
+          </a>
         </nav>
         {route.page === 'task' ? (
           <span className="crumb mono">
@@ -29,6 +33,8 @@ export function App() {
       <main className="page">
         {route.page === 'home' ? (
           <HomePage />
+        ) : route.page === 'connectors' ? (
+          <ConnectorsPage />
         ) : (
           <TaskDetail key={route.taskId} taskId={route.taskId} />
         )}

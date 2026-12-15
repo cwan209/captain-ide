@@ -929,3 +929,70 @@ table.grid {
 .dock-complete li.on {
   background: #1e2633;
 }
+
+.connectors {
+  max-width: 860px;
+  padding: 16px 24px;
+}
+.connector-list {
+  list-style: none;
+  padding: 0;
+}
+.connector {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.connector-roles,
+.connector-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+  align-items: center;
+}
+.add-connector {
+  display: flex;
+  gap: 8px;
+}
+.add-connector input:nth-child(2) {
+  flex: 1;
+}
+.connector-state {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.connector-state.connected {
+  color: #8fd19e;
+}
+.connector-state.error {
+  color: #f0b3ad;
+}
+.connector-paste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  align-items: center;
+}
+.connector-paste p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.connector-paste input {
+  flex: 1;
+}
+.connector-approve {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  align-items: flex-end;
+}
+.connector-approve label {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+}

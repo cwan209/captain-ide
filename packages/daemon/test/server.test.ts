@@ -119,6 +119,7 @@ describe('handshake and dispatch', () => {
         subscriptions: () => ({}) as never,
         cleanup: () => Promise.resolve(),
         captain: () => ({}) as never,
+        connectors: () => ({}) as never,
         web: {} as never,
         clock: {} as never,
         testMode: true,

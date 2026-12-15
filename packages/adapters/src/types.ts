@@ -34,10 +34,14 @@ export interface RunPolicy {
   noUserMcp?: boolean;
   /**
    * MCP servers for this run, by name, in Claude's `mcpServers` shape with secrets already filled
-   * in. Written to a file only this run's Claude reads; their tools need no approval, so give a
-   * server only the access a role should have (for Atlassian: a token with read scopes only).
+   * in. Written to a file only this run's Claude reads.
    */
   mcpServers?: Readonly<Record<string, unknown>>;
+  /**
+   * Which of those servers' tools run without asking: `true` for every tool, or a list of tool
+   * names. A server left out asks for each call, so a write tool lands in Needs you.
+   */
+  mcpAutoApprove?: Readonly<Record<string, true | readonly string[]>>;
   /**
    * Load the person's user settings (~/.claude/settings.json): their hooks, plugins, permission
    * rules and env. Off by default: a Stop or SessionStart hook written for their own sessions has

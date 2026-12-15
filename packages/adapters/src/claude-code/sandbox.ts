@@ -16,6 +16,7 @@ import type { SandboxSpec } from '../types.ts';
 const CAPTAIN_HOME_ENTRIES = [
   'user.key',
   'config.json',
+  'connectors.json',
   'captain.db',
   'captain.db-wal',
   'captain.db-shm',

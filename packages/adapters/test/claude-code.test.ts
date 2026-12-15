@@ -241,7 +241,12 @@ describe('plan', () => {
     const p = claude.plan(
       spec({
         role: 'captain',
-        policy: { noUserMcp: true, allowRules: ['Read'], mcpServers: { atlassian: server } },
+        policy: {
+          noUserMcp: true,
+          allowRules: ['Read'],
+          mcpServers: { atlassian: server, jira: server, other: server },
+          mcpAutoApprove: { atlassian: true, jira: ['search'] },
+        },
         sandbox: {
           captainHome: '/Users/me/.captain',
           socketPath: '/Users/me/.captain/captaind.sock',
@@ -253,11 +258,19 @@ describe('plan', () => {
     const mcpPath = `/Users/me/.captain/runs/${runId}/mcp.json`;
     const file = p.setupFiles.find((f) => f.path === mcpPath);
     expect(file?.mode).toBe(0o600);
-    expect(JSON.parse(file?.content ?? '{}')).toEqual({ mcpServers: { atlassian: server } });
+    expect(JSON.parse(file?.content ?? '{}')).toEqual({
+      mcpServers: { atlassian: server, jira: server, other: server },
+    });
     expect(p.args).toContain(`--mcp-config=${mcpPath}`);
     expect(p.args).toContain('--strict-mcp-config');
     const allowed = p.args.indexOf('--allowedTools');
-    expect(p.args.slice(allowed + 1, allowed + 3)).toEqual(['Read', 'mcp__atlassian']);
+    // `other` is not auto-approved: each of its calls asks.
+    expect(p.args.slice(allowed + 1, allowed + 4)).toEqual([
+      'Read',
+      'mcp__atlassian',
+      'mcp__jira__search',
+    ]);
+    expect(p.args.some((a) => a.startsWith('mcp__other'))).toBe(false);
 
     const settings = JSON.parse(p.setupFiles[0]?.content ?? '{}') as {
       sandbox: { filesystem: { denyRead: string[] } };
