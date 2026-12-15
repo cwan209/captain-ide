@@ -176,6 +176,12 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
           (a) =>
             a.state === 'open' && a.routeTo === 'user' && a.taskId !== null && ids.has(a.taskId),
         ).length,
+        costUsd: [...runs.values()]
+          .filter((r) => r.taskId !== null && ids.has(r.taskId))
+          .reduce((n, r) => n + (r.costUsd ?? 0), 0),
+        costIsEstimate: [...runs.values()].some(
+          (r) => r.taskId !== null && ids.has(r.taskId) && r.costIsEstimate,
+        ),
       },
     };
   }
@@ -371,6 +377,26 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       if (run.state === 'working') return { outcome: 'queued' };
       ptyFor(run).deliver(p.text, Math.max(latency * 2, 1));
       return { outcome: 'delivered' };
+    },
+
+    'run.log': (p) => {
+      const run = getRun(p.id);
+      const pty = ptyFor(run);
+      // Ended fixture runs never streamed here: give them the output they would have logged.
+      const text = pty.logText() === '' ? bootScript(run).join('') : pty.logText();
+      const bytes = new TextEncoder().encode(text);
+      const offset = Math.min(p.offset ?? 0, bytes.length);
+      const slice = bytes.subarray(offset, offset + (p.limit ?? 256 * 1024));
+      let bin = '';
+      for (const b of slice) bin += String.fromCharCode(b);
+      const next = offset + slice.length;
+      return {
+        data: btoa(bin),
+        offset,
+        nextOffset: next,
+        size: bytes.length,
+        eof: next >= bytes.length,
+      };
     },
 
     'run.stop': (p) => {

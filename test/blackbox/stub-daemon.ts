@@ -57,7 +57,15 @@ export async function startStubDaemon(socketPath: string, userKey: string): Prom
     onCriticalPath: false,
     currentRunId: null,
     childCount: [...tasks.values()].filter((c) => c.parentId === t.id).length,
-    badges: { total: 0, done: 0, running: 0, failed: 0, asksForUser: 0 },
+    badges: {
+      total: 0,
+      done: 0,
+      running: 0,
+      failed: 0,
+      asksForUser: 0,
+      costUsd: 0,
+      costIsEstimate: false,
+    },
   });
 
   const handlers: Readonly<Record<string, Handler>> = {

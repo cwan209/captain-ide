@@ -2,6 +2,7 @@ import type { Run } from '@captain/protocol';
 import { useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
 import { RUN_LABEL, isLive, shortId } from '../../shared/format.ts';
+import { ReplayView } from '../../shared/terminal/ReplayView.tsx';
 import { XtermView } from '../../shared/terminal/XtermView.tsx';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 
@@ -50,9 +51,7 @@ export function TerminalPane(props: { run: Run }) {
       {live ? (
         <XtermView key={run.id} runId={run.id} inputEnabled={run.takenOver} />
       ) : (
-        <div className="terminal-placeholder">
-          This run has ended. Replaying finished runs from their log arrives in M2.
-        </div>
+        <ReplayView key={run.id} runId={run.id} />
       )}
 
       {live ? (

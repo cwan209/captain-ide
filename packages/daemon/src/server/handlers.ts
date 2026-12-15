@@ -16,6 +16,7 @@ import type { Bus } from '../bus.ts';
 import { parseDuration, type Clock } from '../clock.ts';
 import { Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
+import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { Logger } from '../log.ts';
 import { taskBrief, type RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
@@ -195,6 +196,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.get': (p) => ({ run: d.runs().get(p.id) }),
     'run.list': (p) => d.runs().list(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
+    'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
   };
 }
 

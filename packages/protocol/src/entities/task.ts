@@ -40,6 +40,10 @@ export const TaskBadgesSchema = z.object({
   running: z.int().nonnegative(),
   failed: z.int().nonnegative(),
   asksForUser: z.int().nonnegative(),
+  /** Cost of every run on the task and below it (§8.3), in USD. */
+  costUsd: z.number().nonnegative(),
+  /** Part of costUsd is a client-side estimate (statusLine), not a billed figure. */
+  costIsEstimate: z.boolean(),
 });
 export type TaskBadges = z.infer<typeof TaskBadgesSchema>;
 

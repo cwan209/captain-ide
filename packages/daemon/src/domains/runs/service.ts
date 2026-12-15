@@ -767,6 +767,11 @@ export class RunsService {
     return { ...shot, atInputPrompt: this.adapterFor(run).isAtInputPrompt(probe) };
   }
 
+  /** Where a run's raw output is (`run.log`, replay). */
+  logPathOf(ref: IdRef): string {
+    return this.d.repo.record(ref).logPath;
+  }
+
   runDir(id: RunId): string {
     return this.d.supervisor.runDir(id);
   }
