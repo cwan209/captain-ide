@@ -1863,6 +1863,9 @@ daemon 的代理按 run token 查角色（不在 connector 的 roles 里就 403�
 转发，过期前 60 s 刷新，上游 401 时刷新重试一次。所以 agent 永远看不到 OAuth token，run 结束 token 就作废。
 在别的设备上点授权时，浏览器跳到的是那台设备自己的 127.0.0.1，daemon 收不到；这时把浏览器停下的地址粘回 app（或
 `capi connector complete '<url>'`），daemon 用 state 对上发起的登录再换 token。登录链接 30 分钟有效。
+connector 以人的身份登录，所以它的工具默认**每次都要审批**（进 Needs you），建 issue、改页面这类写操作不会悄悄
+发出去；只有在 connector 的 `autoApprove` 里列出的工具（如 `searchJiraIssuesUsingJql`）才免审批。config.json
+里手写的 server 自带 token 和 scope，仍然整台免审批。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 

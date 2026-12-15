@@ -30,6 +30,7 @@ const StoredSchema = z.object({
   name: z.string(),
   url: z.string(),
   roles: z.array(RoleSchema),
+  autoApprove: z.array(z.string()).default([]),
   lastError: z.string().nullable().default(null),
 });
 type Stored = z.infer<typeof StoredSchema>;
@@ -77,6 +78,8 @@ export interface ConnectorsDeps {
 export class ConnectorsService {
   private readonly d: ConnectorsDeps;
   private readonly pending = new Map<string, Pending>();
+  /** States that already signed in, so a pasted copy of the same return can say so. */
+  private readonly finished = new Map<string, string>();
   private readonly fetch: Fetch;
   private readonly now: () => number;
   private readonly refreshing = new Map<string, Promise<string>>();
@@ -133,6 +136,7 @@ export class ConnectorsService {
       name: c.name,
       url: c.url,
       roles: c.roles,
+      autoApprove: c.autoApprove,
       state: c.lastError !== null ? 'error' : signedIn ? 'connected' : 'needs_login',
       expiresAt: s?.expiresAtMs === undefined ? null : new Date(s.expiresAtMs).toISOString(),
       lastError: c.lastError,
@@ -154,18 +158,43 @@ export class ConnectorsService {
     return this.readAll().map((c) => this.view(c));
   }
 
-  add(p: { name: string; url: string; roles: Role[] }): Connector {
+  add(p: {
+    name: string;
+    url: string;
+    roles: Role[];
+    autoApprove?: string[] | undefined;
+  }): Connector {
     const all = this.readAll();
     if (all.some((c) => c.name === p.name)) {
       throw new CaptainError('conflict', `connector ${p.name} exists`);
     }
-    const c: Stored = { ...p, lastError: null };
+    const c: Stored = { ...p, autoApprove: p.autoApprove ?? [], lastError: null };
     this.writeAll([...all, c]);
     return this.view(c);
   }
 
-  set(name: string, roles: Role[]): Connector {
-    return this.view(this.update(name, (c) => ({ ...c, roles })));
+  set(name: string, change: { roles?: Role[]; autoApprove?: string[] }): Connector {
+    return this.view(
+      this.update(name, (c) => ({
+        ...c,
+        roles: change.roles ?? c.roles,
+        autoApprove: change.autoApprove ?? c.autoApprove,
+      })),
+    );
+  }
+
+  /**
+   * Tools that run without asking, per connector. Empty by default: a connector signs in as the
+   * person, so its write tools (create issue, edit page) would otherwise act as them unasked.
+   */
+  autoApproveFor(names: readonly string[]): Record<string, string[]> {
+    const all = this.readAll();
+    return Object.fromEntries(
+      names.flatMap((n) => {
+        const c = all.find((x) => x.name === n);
+        return c === undefined || c.autoApprove.length === 0 ? [] : [[n, c.autoApprove]];
+      }),
+    );
   }
 
   remove(name: string): boolean {
@@ -232,7 +261,14 @@ export class ConnectorsService {
     if (u?.pathname !== '/oauth/callback') {
       throw new CaptainError('validation', 'paste the whole address, ending in /oauth/callback?…');
     }
-    const name = this.pending.get(u.searchParams.get('state') ?? '')?.name;
+    const state = u.searchParams.get('state') ?? '';
+    const done = this.finished.get(state);
+    // The browser reached the daemon itself (it was on this machine): nothing left to do.
+    if (done !== undefined) {
+      const c = this.list().find((x) => x.name === done);
+      if (c !== undefined) return c;
+    }
+    const name = this.pending.get(state)?.name;
     const r = await this.callback(u.searchParams);
     if (r.status !== 200 || name === undefined) throw new CaptainError('validation', r.text);
     const c = this.list().find((x) => x.name === name);
@@ -271,6 +307,8 @@ export class ConnectorsService {
       this.writeSecret(p.name, { ...secret, ...tokens });
       this.update(p.name, (x) => ({ ...x, lastError: null }));
       this.d.log.info('connector signed in', { connector: p.name });
+      if (this.finished.size > 100) this.finished.clear();
+      this.finished.set(state, p.name);
       return { status: 200, text: `${p.name} is connected. You can close this tab.` };
     } catch (err) {
       this.update(p.name, (x) => ({ ...x, lastError: String(err) }));

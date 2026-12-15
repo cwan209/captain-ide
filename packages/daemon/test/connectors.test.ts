@@ -160,7 +160,21 @@ describe('connectors', () => {
     );
     const landed = `http://127.0.0.1:4321/oauth/callback?code=the-code&state=${state}`;
     expect(await t.svc.complete(landed)).toMatchObject({ name: 'atl', state: 'connected' });
-    await expect(t.svc.complete(landed)).rejects.toThrow(/unknown/);
+    // Pasted again, or after the browser already reached the daemon: already signed in.
+    expect(await t.svc.complete(landed)).toMatchObject({ name: 'atl', state: 'connected' });
+    await expect(
+      t.svc.complete('http://127.0.0.1:4321/oauth/callback?code=c&state=nope'),
+    ).rejects.toThrow(/unknown/);
+  });
+
+  test('tools ask by default; only listed ones run without asking', async () => {
+    const t = setup();
+    await signIn(t);
+    expect(t.svc.list()[0]?.autoApprove).toEqual([]);
+    expect(t.svc.autoApproveFor(['atl'])).toEqual({});
+    t.svc.set('atl', { autoApprove: ['search'] });
+    expect(t.svc.autoApproveFor(['atl', 'gone'])).toEqual({ atl: ['search'] });
+    expect(t.svc.list()[0]?.roles).toEqual(['captain']);
   });
 
   test('a late return says the link expired, and signing in again clears it', async () => {

@@ -39,6 +39,7 @@ export type AgentConfig = z.infer<typeof AgentConfigSchema>;
 
 export interface AgentSetup {
   mcpServers?: Record<string, unknown>;
+  mcpAutoApprove?: Record<string, true | string[]>;
   loadUserSettings: boolean;
 }
 
@@ -115,7 +116,13 @@ export function agentSetupFor(
     }
   }
   return {
-    ...(Object.keys(servers).length === 0 ? {} : { mcpServers: servers }),
+    // A server written into config.json by hand comes with its own token and scopes: trusted whole.
+    ...(Object.keys(servers).length === 0
+      ? {}
+      : {
+          mcpServers: servers,
+          mcpAutoApprove: Object.fromEntries(Object.keys(servers).map((n) => [n, true as const])),
+        }),
     loadUserSettings: config.agents?.loadUserSettings === true,
     skipped,
   };

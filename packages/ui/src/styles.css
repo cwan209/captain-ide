@@ -984,3 +984,15 @@ table.grid {
 .connector-paste input {
   flex: 1;
 }
+.connector-approve {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  align-items: flex-end;
+}
+.connector-approve label {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+}

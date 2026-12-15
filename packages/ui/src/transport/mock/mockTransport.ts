@@ -555,6 +555,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         name: p.name,
         url: p.url,
         roles: p.roles,
+        autoApprove: p.autoApprove ?? [],
         state: 'needs_login',
         expiresAt: null,
         lastError: null,
@@ -581,7 +582,12 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     },
 
     'connector.set': (p) => {
-      const c = { ...getConnector(p.name), roles: p.roles };
+      const cur = getConnector(p.name);
+      const c = {
+        ...cur,
+        roles: p.roles ?? cur.roles,
+        autoApprove: p.autoApprove ?? cur.autoApprove,
+      };
       connectors.set(p.name, c);
       return { connector: c };
     },

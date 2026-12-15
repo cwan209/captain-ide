@@ -100,7 +100,12 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'connector.add': (p) => ({ connector: d.connectors().add(p) }),
     'connector.login': (p) => d.connectors().login(p.name),
     'connector.complete': async (p) => ({ connector: await d.connectors().complete(p.url) }),
-    'connector.set': (p) => ({ connector: d.connectors().set(p.name, p.roles) }),
+    'connector.set': (p) => ({
+      connector: d.connectors().set(p.name, {
+        ...(p.roles === undefined ? {} : { roles: p.roles }),
+        ...(p.autoApprove === undefined ? {} : { autoApprove: p.autoApprove }),
+      }),
+    }),
     'connector.remove': (p) => ({ removed: d.connectors().remove(p.name) }),
     'web.login': () => {
       const port = d.web.port();

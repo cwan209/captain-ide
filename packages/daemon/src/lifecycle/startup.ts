@@ -222,7 +222,11 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     const viaProxy = conn.serversFor(role, runToken);
     if (Object.keys(viaProxy).length === 0) return setup;
     // config.json wins on a name clash: it is the person's explicit, file-level choice.
-    return { ...setup, mcpServers: { ...viaProxy, ...setup.mcpServers } };
+    return {
+      ...setup,
+      mcpServers: { ...viaProxy, ...setup.mcpServers },
+      mcpAutoApprove: { ...conn.autoApproveFor(Object.keys(viaProxy)), ...setup.mcpAutoApprove },
+    };
   };
   const runs = createRunsDomain({
     agentSetup,

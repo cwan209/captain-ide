@@ -12,6 +12,9 @@ const HttpsUrlSchema = z
   .max(2000)
   .regex(/^https:\/\/[^\s/?#]+[^\s]*$/, 'an https URL');
 
+/** An MCP tool name as the server lists it, without the `mcp__<connector>__` prefix. */
+const ToolNameSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'a tool name');
+
 export const ConnectorNameSchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,31}$/, 'lowercase letters, digits and -, starting with a letter');
@@ -25,6 +28,11 @@ export const ConnectorSchema = z.object({
   url: z.string(),
   /** Roles whose runs get this connector's tools. */
   roles: z.array(RoleSchema),
+  /**
+   * Tools that run without asking. Every other tool asks each time (Needs you): the connector acts
+   * as the person, so a write would otherwise go out in their name unasked.
+   */
+  autoApprove: z.array(z.string()),
   state: z.enum(['needs_login', 'connected', 'error']),
   /** When the current access token expires; null when there is none or it doesn't say. */
   expiresAt: TimestampSchema.nullable(),
@@ -49,6 +57,7 @@ export const connectorMethods = defineMethods('connector', {
       name: ConnectorNameSchema,
       url: HttpsUrlSchema,
       roles: z.array(RoleSchema).min(1).default(['captain']),
+      autoApprove: z.array(ToolNameSchema).max(200).optional(),
     }),
     result: z.object({ connector: ConnectorSchema }),
     mutates: true,
@@ -83,14 +92,21 @@ export const connectorMethods = defineMethods('connector', {
   }),
 
   set: method({
-    summary: "Change which roles get a connector's tools.",
-    params: z.object({ name: ConnectorNameSchema, roles: z.array(RoleSchema) }),
+    summary: "Change which roles get a connector's tools, and which tools run without asking.",
+    params: z.object({
+      name: ConnectorNameSchema,
+      roles: z.array(RoleSchema).optional(),
+      autoApprove: z.array(ToolNameSchema).max(200).optional(),
+    }),
     result: z.object({ connector: ConnectorSchema }),
     mutates: true,
     perm: USER_ONLY,
     cli: {
       positional: ['name'],
-      examples: ['capi connector set atlassian --roles captain,leader'],
+      examples: [
+        'capi connector set atlassian --roles captain,leader',
+        'capi connector set atlassian --auto-approve searchJiraIssuesUsingJql --auto-approve getJiraIssue',
+      ],
     },
   }),
 

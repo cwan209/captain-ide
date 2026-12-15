@@ -69,6 +69,14 @@ function ConnectorRow(props: {
   const complete = useMutation('connector.complete');
   const [started, setStarted] = useState(false);
   const [landed, setLanded] = useState('');
+  const [approve, setApprove] = useState(c.autoApprove.join(', '));
+  const approveList = approve
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter((x) => x !== '');
+  const saveApprove = async () => {
+    if ((await set.mutate({ name: c.name, autoApprove: approveList })) !== undefined) onChanged();
+  };
 
   const finish = async () => {
     if ((await complete.mutate({ url: landed.trim() })) === undefined) return;
@@ -113,6 +121,26 @@ function ConnectorRow(props: {
             {r}
           </label>
         ))}
+      </div>
+      <div className="connector-approve">
+        <label>
+          Run without asking (tool names; every other tool asks you in Needs you):
+          <input
+            className="mono"
+            placeholder="e.g. searchJiraIssuesUsingJql, getJiraIssue"
+            value={approve}
+            onChange={(e) => {
+              setApprove(e.target.value);
+            }}
+          />
+        </label>
+        <button
+          className="btn"
+          disabled={set.pending || approveList.join(',') === c.autoApprove.join(',')}
+          onClick={() => void saveApprove()}
+        >
+          Save
+        </button>
       </div>
       <div className="connector-actions">
         <button className="btn" disabled={login.pending} onClick={() => void connect()}>
