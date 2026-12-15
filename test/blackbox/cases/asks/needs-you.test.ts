@@ -69,15 +69,27 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', () => {
     const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     const first = await openAsk(w, '--route-to user');
-    // Past the wait the hook has returned with no decision; deciding now can't reach the agent.
-    await new Promise((res) => setTimeout(res, 2000));
-    const late = await w.capArgv(['ask', 'decide', first.id, '--decision', 'allow', '--json']);
+    // Once the 1 s wait is over the hook has returned with no decision, and deciding can't reach
+    // the agent. Poll for that instead of sleeping a fixed time: under load the wait ends late.
+    const until = Date.now() + 20_000;
+    const decideLate = () =>
+      w.capArgv(['ask', 'decide', first.id, '--decision', 'allow', '--dry-run', '--json']);
+    let late = await decideLate();
+    while (late.code === 0 && Date.now() < until) {
+      await new Promise((res) => setTimeout(res, 500));
+      late = await decideLate();
+    }
     expect(late.code).toBe(4);
     expect(late.stdout).toContain('no longer waiting');
 
     // The person answers the dialog in the terminal instead (Enter = Yes).
     await w.capArgv(['run', 'send', run.id, '--text', '1', '--json']);
-    const second = await openAsk(w, '--route-to user');
+    const deadline = Date.now() + 30_000;
+    let second = await openAsk(w, '--route-to user');
+    while (second.id === first.id && Date.now() < deadline) {
+      await new Promise((res) => setTimeout(res, 200));
+      second = await openAsk(w, '--route-to user');
+    }
     expect(second.id).not.toBe(first.id);
     const all = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
     expect(all.items.find((a) => a.id === first.id)).toMatchObject({ state: 'dismissed' });
