@@ -3,6 +3,7 @@ import { createCore, openDb, type Core } from '@captain/core';
 import { CaptainError, type DaemonPhase } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import type { DaemonConfig } from '../config.ts';
+import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
@@ -21,6 +22,7 @@ export interface Daemon {
   readonly phase: DaemonPhase;
   readonly epoch: number;
   readonly runs: RunsDomain;
+  readonly git: GitDomain;
   readonly captain: CaptainDomain;
   readonly core: Core;
   readonly bus: Bus;
@@ -44,6 +46,7 @@ export interface StartOptions {
 interface Live {
   core: Core;
   runs: RunsDomain;
+  git: GitDomain;
   captain: CaptainDomain;
 }
 
@@ -72,10 +75,11 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     createHandlers({
       core: () => need().core,
       runs: () => need().runs.service,
+      worktrees: () => need().git.worktrees,
+      cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
       bus,
       log,
-      workspace: config.workspace,
       defaultModel: config.defaultModel,
       status: () => ({
         buildHash: config.buildHash,
@@ -137,6 +141,18 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   );
   epoch = startOut.result.epoch;
   bus.emit('core.events', startOut.events);
+  // git removes worktrees, runs owns Claude trust: wired here so neither imports the other (§4.4).
+  const late: { runs?: RunsDomain } = {};
+  const git = createGitDomain({
+    core,
+    workspace: config.workspace,
+    worktreesDir: config.worktreesDir,
+    log,
+    gitEnv: opts.hostEnv,
+    onWorktreeRemoved: async (path) => {
+      await late.runs?.revokeTrust(path);
+    },
+  });
   const runs = createRunsDomain({
     core,
     runsDir: config.runsDir,
@@ -150,12 +166,14 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log,
     epoch: () => epoch,
+    taskCwd: async (taskId) => (await git.worktrees.ensure(taskId)).path,
     approvalWaitMs: config.approvalWaitMs,
     ...(config.fakeAgent === undefined
       ? {}
       : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),
     ...opts.runs,
   });
+  late.runs = runs;
   const captain = createCaptainDomain({
     core,
     runs: runs.service,
@@ -165,7 +183,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     workspace: config.workspace,
     model: config.captainModel,
   });
-  live = { core, runs, captain };
+  live = { core, runs, git, captain };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -225,7 +243,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log.error('captain recovery failed', errorFields(err));
   });
   // Deletes that committed before a crash still owe their file removal (§5.9 step 3).
-  runs.service.runCleanups().catch((err: unknown) => {
+  runCleanups(live, undefined).catch((err: unknown) => {
     log.error('cleanup retry failed', errorFields(err));
   });
 
@@ -239,6 +257,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
         return epoch;
       },
       runs,
+      git,
       captain,
       core,
       bus,
@@ -246,4 +265,18 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       shutdown,
     },
   };
+}
+
+/** Files are the runs domain's, worktrees and branches the git domain's; each reports its items. */
+async function runCleanups(live: Live, jobId: string | undefined): Promise<void> {
+  await live.runs.service.runCleanups(jobId);
+  for (const job of live.core.query.cleanup.pending()) {
+    if (jobId !== undefined && job.id !== jobId) continue;
+    const results = await live.git.worktrees.purge(job);
+    if (results.length > 0)
+      live.core.cmd.cleanup.report(
+        { actor: 'system', now: new Date().toISOString() },
+        { id: job.id, results },
+      );
+  }
 }

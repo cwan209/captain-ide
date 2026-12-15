@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join, resolve } from 'node:path';
 import {
@@ -21,6 +22,24 @@ export const CAP = resolve(import.meta.dirname, '../../cli/test/fixtures/cap.ts'
 /** Short tmp paths: Unix socket paths are capped at ~104 bytes. */
 export function tmpHome(): string {
   return mkdtempSync('/tmp/cpt-');
+}
+
+/** A scratch repository with one commit on main: where task worktrees are cut from. */
+export function tmpRepo(): string {
+  const repo = mkdtempSync('/tmp/cpt-ws-');
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@example.com',
+  };
+  const g = (...args: string[]) => execFileSync('git', args, { cwd: repo, env, stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'README.md'), '# scratch\n');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'initial');
+  return repo;
 }
 
 export function testConfig(home: string, extra: NodeJS.ProcessEnv = {}): DaemonConfig {

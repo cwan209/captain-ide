@@ -2,7 +2,7 @@ import type { TaskNode } from '@captain/protocol';
 import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '../../api/useQuery.ts';
 import { navigate } from '../../routes.ts';
-import { DISPLAY_LABEL, age, displayTone } from '../../shared/format.ts';
+import { age, cost, DISPLAY_LABEL, displayTone } from '../../shared/format.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { useHotkeys } from '../../shared/ui/useHotkeys.ts';
@@ -94,6 +94,7 @@ export function TaskList() {
             <th className="w-prog">Subtasks</th>
             <th className="w-status">Status</th>
             <th className="w-model">Model</th>
+            <th className="w-cost num">Cost</th>
             <th className="w-age">Updated</th>
           </tr>
         </thead>
@@ -133,6 +134,11 @@ export function TaskList() {
               <td className="mono muted">
                 {n.model ?? '—'}
                 {n.effort === null ? '' : ` · ${n.effort}`}
+              </td>
+              <td className="mono muted num" title="All runs on this task and its subtasks">
+                {n.badges.costUsd === 0
+                  ? '—'
+                  : cost({ costUsd: n.badges.costUsd, costIsEstimate: n.badges.costIsEstimate })}
               </td>
               <td className="mono muted">{age(n.updatedAt)}</td>
             </tr>

@@ -1,0 +1,11 @@
+# Writes its own task id into README.md, commits it, then leaves an uncommitted file behind.
+# Two of these at once prove each run has its own worktree (issue #58).
+- sh: |
+    set -e
+    echo "$CAPTAIN_TASK_ID" > README.md
+    sleep 1
+    test "$(cat README.md)" = "$CAPTAIN_TASK_ID"
+    git add README.md
+    git -c user.name=fake -c user.email=fake@captain.invalid commit -q -m 'edit readme'
+    echo scratch > scratch.txt
+- stop: 'Edited README.md'

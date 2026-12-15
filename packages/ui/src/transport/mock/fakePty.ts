@@ -45,6 +45,11 @@ export class FakePty {
     this.isTakenOver = isTakenOver;
   }
 
+  /** Everything written so far, as the daemon's output.log would hold it. */
+  logText(): string {
+    return this.log;
+  }
+
   emit(text: string): void {
     this.log += text;
     const bytes = enc.encode(text);
