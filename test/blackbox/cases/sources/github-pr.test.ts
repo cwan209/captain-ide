@@ -55,8 +55,10 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
     await w.capJson`source add gh-mine --kind github-pr`;
     await w.cap`watch add --source gh-mine --match ${{ kind: { in: ['pr.ci_failed', 'pr.commented'] } }} --actions ${[{ do: 'ask_user' }]}`;
 
+    // The scheduler takes the baseline as soon as the watch exists; this poll either joins it or
+    // comes right after it. Either way the first look reports nothing.
     const base = await w.capJson<PollResult>`source poll gh-mine`;
-    expect(base).toMatchObject({ baseline: true, changes: [] });
+    expect(base.changes).toEqual([]);
 
     gh.set([{ ...pr, checks: 'FAILURE', comments: [stranger] }]);
     const dry = await w.capJson<PollResult>`source poll gh-mine --dry-run`;
