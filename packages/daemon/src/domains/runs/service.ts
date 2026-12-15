@@ -119,6 +119,9 @@ export function taskBrief(task: Pick<Task, 'title' | 'brief' | 'acceptance'>): s
 /** Events after which an agent is past any permission dialog it showed. */
 const MOVED_ON: ReadonlySet<AgentEvent['t']> = new Set([
   'tool_call',
+  // A new prompt: the dialog is gone (answered No, which Claude treats as an interrupt).
+  'turn_started',
+  'user_input',
   'turn_ended',
   'interrupted',
   'session_ended',
@@ -380,8 +383,15 @@ export class RunsService {
    * hook prints for the agent, or undefined: no decision in time, the person is at the terminal, or
    * the adapter can't take decisions. Then the agent shows its own dialog and the ask stays open
    * until the run moves on.
+   *
+   * `gone` fires when the hook's connection closes. Claude kills the hook when the person answers
+   * No in its dialog (Mac mini, 12/15), and nothing else says so: the ask closes then.
    */
-  async awaitApproval(runId: RunId, requestId: string): Promise<string | undefined> {
+  async awaitApproval(
+    runId: RunId,
+    requestId: string,
+    gone?: AbortSignal,
+  ): Promise<string | undefined> {
     const run = this.d.repo.get(runId);
     const adapter = this.adapterFor(run);
     if (adapter.capabilities.approvals !== 'decide' || adapter.approvalReply === undefined) {
@@ -397,7 +407,14 @@ export class RunsService {
         const finish = (a: Ask | null) => {
           clearTimeout(timer);
           off();
+          gone?.removeEventListener('abort', onGone);
           resolve(a);
+        };
+        const onGone = () => {
+          finish(null);
+          if (this.d.repo.getAsk(ask.id).state === 'open') {
+            this.d.repo.dismissAsk(ask.id, 'the agent stopped waiting (answered in its terminal)');
+          }
         };
         const off = this.d.bus.on('core.events', (events) => {
           if (!events.some((e) => e.entity === 'ask' && e.entityId === ask.id)) return;
@@ -407,6 +424,8 @@ export class RunsService {
         const timer = setTimeout(() => {
           finish(null);
         }, this.d.approvalWaitMs ?? DEFAULT_APPROVAL_WAIT_MS);
+        if (gone?.aborted === true) onGone();
+        else gone?.addEventListener('abort', onGone, { once: true });
       });
       if (decided?.state !== 'answered' || decided.answer === null) return undefined;
       const message = /^deny: (.*)$/s.exec(decided.answer)?.[1];

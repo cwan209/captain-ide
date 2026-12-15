@@ -68,14 +68,24 @@ export interface HookResult {
 export function runHook(
   command: string,
   payload: unknown,
-  opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number },
+  opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; kill?: AbortSignal },
 ): Promise<HookResult> {
   return new Promise((resolve) => {
+    // Its own process group, so a kill reaches `cap` under the shell, as Claude's kill does.
     const child = spawn('sh', ['-c', command], {
       cwd: opts.cwd,
       env: opts.env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: true,
     });
+    const killGroup = () => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        /* already gone */
+      }
+    };
+    opts.kill?.addEventListener('abort', killGroup, { once: true });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -90,6 +100,7 @@ export function runHook(
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      opts.kill?.removeEventListener('abort', killGroup);
       resolve({ command, exitCode: code, stdout, stderr, timedOut });
     });
     child.stdin.on('error', () => undefined);

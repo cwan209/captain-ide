@@ -26,6 +26,7 @@ export interface Dispatcher {
     method: string,
     params: unknown,
     opts?: CallOptions,
+    signal?: AbortSignal,
   ): Promise<DispatchResult>;
 }
 
@@ -41,7 +42,7 @@ export function createDispatcher(
   scope: ScopeLookup,
 ): Dispatcher {
   return {
-    async dispatch(caller, method, params, opts = {}) {
+    async dispatch(caller, method, params, opts = {}, signal) {
       try {
         if (!isMethodName(method)) {
           throw new CaptainError(
@@ -91,7 +92,11 @@ export function createDispatcher(
         if (handler === undefined) {
           throw new CaptainError('internal', `${method} is not implemented yet`);
         }
-        const result: unknown = await handler(parsed.data as never, { caller, opts });
+        const result: unknown = await handler(parsed.data as never, {
+          caller,
+          opts,
+          ...(signal === undefined ? {} : { signal }),
+        });
         const checked = def.result.safeParse(result);
         if (!checked.success) {
           log.error('handler result does not match its schema', {

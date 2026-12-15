@@ -56,6 +56,8 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
   let detach: (() => void) | null = null;
   let runIdForInput: RunId | null = null;
   let chain = Promise.resolve();
+  // Aborts handlers still waiting for this caller, such as a permission hook Claude has killed.
+  const closed = new AbortController();
   const subs = new Map<number, () => void>();
 
   /**
@@ -221,7 +223,13 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
         const who = caller;
         // Requests on one connection answer in order; callers rely on it for read-your-writes.
         chain = chain.then(async () => {
-          const res = await deps.dispatcher.dispatch(who, f.method, f.params, f.opts);
+          const res = await deps.dispatcher.dispatch(
+            who,
+            f.method,
+            f.params,
+            f.opts,
+            closed.signal,
+          );
           send(
             res.ok
               ? { t: 'res', id: f.id, ok: true, result: res.result }
@@ -295,6 +303,7 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
   });
   sock.on('error', () => undefined);
   sock.on('close', () => {
+    closed.abort();
     clearTimeout(helloTimer);
     for (const off of subs.values()) off();
     subs.clear();

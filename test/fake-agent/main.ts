@@ -116,7 +116,11 @@ class FakeAgent {
   }
 
   /** Runs the hooks for an event; returns their stdout, which some events read as a decision. */
-  async hook(event: string, extra: Record<string, unknown> = {}): Promise<string[]> {
+  async hook(
+    event: string,
+    extra: Record<string, unknown> = {},
+    kill?: AbortSignal,
+  ): Promise<string[]> {
     const payload = {
       session_id: this.sessionId,
       transcript_path: this.transcriptPath(),
@@ -131,6 +135,7 @@ class FakeAgent {
         cwd: process.cwd(),
         env: { ...process.env, CLAUDE_PROJECT_DIR: process.cwd() },
         timeoutMs,
+        ...(kill === undefined ? {} : { kill }),
       });
       this.log({ t: 'hook', event, command, exitCode: r.exitCode, timedOut: r.timedOut, payload });
       outs.push(r.stdout);
@@ -515,21 +520,22 @@ class FakeAgent {
         await this.steps(step.repeat.steps);
     } else if ('permission' in step) {
       const { tool, input } = step.permission;
-      // Real Claude (2.1.347 on the Mac mini, 12/15): the dialog shows at once, while the
-      // PermissionRequest hook still runs. A decision from the hook closes it; with none, the
-      // dialog stays for a keystroke. Whichever answers first wins here; whether real Claude
-      // agrees when a key comes first is still to be checked there (§17.4).
+      // Real Claude 2.1.347 (Mac mini, 12/15, §8.2): the dialog shows at once, while the
+      // PermissionRequest hook still runs; whichever answers first wins. A hook decision closes
+      // the dialog. Yes in the terminal runs the call once and leaves the hook running (its late
+      // answer is ignored); No is an interrupt: the hook is killed, and no Stop follows.
       this.out(
         `╭────────────────────────────╮\n│ ${tool}\n│ Do you want to proceed?\n│ ❯ 1. Yes\n│   2. No\n╰────────────────────────────╯\n`,
       );
       const pending: { hook: { allow: boolean; message?: string } | 'none' | null } = {
         hook: null,
       };
-      void this.hook('PermissionRequest', {
-        tool_name: tool,
-        tool_input: input ?? {},
-        permission_mode: 'default',
-      }).then((outs) => {
+      const killHook = new AbortController();
+      void this.hook(
+        'PermissionRequest',
+        { tool_name: tool, tool_input: input ?? {}, permission_mode: 'default' },
+        killHook.signal,
+      ).then((outs) => {
         pending.hook = decisionOf(outs) ?? 'none';
         const w = this.waiter;
         this.waiter = null;
@@ -560,8 +566,13 @@ class FakeAgent {
       const answer = key.trim();
       const approved = answer === '' || answer === '1' || answer.toLowerCase() === 'y';
       this.log({ t: 'permission', tool, answer, approved });
-      if (approved) await this.tool(tool, input ?? {});
-      else this.out('User declined.\n');
+      if (approved) {
+        await this.tool(tool, input ?? {});
+        return;
+      }
+      killHook.abort();
+      this.out('Interrupted · What should Claude do instead?\n');
+      throw new TurnInterrupted();
     } else if ('trust_dialog' in step) {
       // Spike §8: the default choice is "No, exit". Only "2" (or arrow-down then Enter) trusts.
       this.out(

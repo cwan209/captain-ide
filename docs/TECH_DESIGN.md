@@ -1236,16 +1236,18 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
   超时、用户正在接管终端、或 daemon 不可达（这一种不写 spool）时 hook 不输出；ask 保持打开，`ask.decide` 返回 conflict
   （“agent 已不在等”），run 之后出现任何 tool_call / turn_ended / 结束时自动关闭（“在终端里答了”）。
   **实测（Mac mini，Claude Code 2.1.347，12/15）**：hook 运行期间 Claude **同时**在 pty 里显示自己的 “Do you want to proceed?”
-  对话框，不等 hook；hook 返回 allow 后对话框自动关闭、命令执行；hook 一直不返回时对话框一直在。所以两边都能答：
-  - Needs you 先答：决定经 hook 返回，终端里的对话框自己消失。
-  - 终端里先答：工具执行后 PostToolUse 带回同一个请求 id（`tool_call.answers`：工具 + 输入指纹，及 `tool_use_id`），daemon
-    关闭这条 ask 并结束等待，hook 不输出；按 No / Esc 则以 turn_ended / interrupted 结束，同样关闭。别的工具调用结束不会关掉
-    正在等的 ask（并行调用不代表这条被答了）。
-  - 假 agent 按“同时显示、先答者生效”模拟（黑盒用例：Needs you 里答、终端里答、超时后终端里答）。
-  **还没验证（Mac mini 补测）**：① hook 等待期间在终端按 Yes：命令是否只执行一次，hook 进程是否被 Claude 杀掉或忽略；
-  ② 终端按 No 之后 hook 再返回 allow：确认不会执行；③ hook 返回 deny + message：对话框关闭、Claude 收到原因；
-  ④ hook 等待期间是否还会发 Notification `permission_prompt`；⑤ PostToolUse 的 `tool_input` 和 PermissionRequest 的是否逐字节一致
-  （指纹匹配依赖这一点；不一致时退化为 turn_ended 才关闭）。
+  对话框，不等 hook，谁先答算谁的：
+  - Needs you 先答：hook 返回 allow → 对话框自动关闭、命令执行；返回 deny + message → 对话框关闭、命令不执行，Claude 原文收到
+    原因（不触发 PostToolUseFailure）。hook 80 秒后才返回也有效。
+  - 终端按 Yes：命令只执行一次，PostToolUse、Stop 立刻到；hook **不会被杀**，晚到的决定被忽略。daemon 靠 PostToolUse 带回的
+    请求 id（`tool_call.answers`：工具 + 输入指纹，及 `tool_use_id`）关闭这条 ask 并让挂着的 hook 立即返回空；
+    PermissionRequest 与 Pre/PostToolUse 的 `tool_input` 序列化后逐字节一致（含键顺序），指纹可靠。别的工具调用结束不会关掉
+    正在等的 ask（并行调用不代表这条被答了）；turn_ended / interrupted / 新的 user_input 会。
+  - 终端按 No：等同中断（“Interrupted · What should Claude do instead?”），**hook 进程被 Claude 杀掉**，之后没有
+    PostToolUse / Failure / Stop。daemon 以 hook 的连接断开为信号关闭 ask（`run.signal` 的 handler 拿到连接的 AbortSignal）。
+    Interrupt hook 是否触发未验证，不依赖它。
+  - PermissionRequest 后约 6 秒有一次 Notification `permission_prompt`（之后 80 秒内不再发）；adapter 忽略它。
+  - 假 agent 按以上行为模拟（黑盒用例：Needs you 里 allow/deny、超时后终端里答、等待中终端 Yes、等待中终端 No）。
 - **会话结束**：SessionEnd + pty onExit 双保险。
 - `cap hook` 必须快且永不失败：超时 1 秒；连不上 daemon 时写 spool（§7.2）后退出码 0。
 

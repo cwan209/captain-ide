@@ -28,6 +28,8 @@ import type { AgentLimits } from './limits.ts';
 export interface HandlerCtx {
   caller: Caller;
   opts: CallOptions;
+  /** Aborts when the caller's connection closes (a hook that was killed). */
+  signal?: AbortSignal;
 }
 
 export type Handler<M extends MethodName> = (
@@ -196,14 +198,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
       );
       return { run };
     },
-    'run.signal': async (p, { caller }) => {
+    'run.signal': async (p, { caller, signal }) => {
       if (caller.run === null)
         throw new CaptainError('forbidden', 'run.signal is for agent runs only');
       const events = d.runs().ingestHook(caller.run.id, p.event, p.payload, p.at);
       // A permission request waits here for the person's decision; its hook prints the reply.
       const approval = events.find((e) => e.t === 'needs_approval');
       if (approval === undefined) return {};
-      const reply = await d.runs().awaitApproval(caller.run.id, approval.requestId);
+      const reply = await d.runs().awaitApproval(caller.run.id, approval.requestId, signal);
       return reply === undefined ? {} : { reply };
     },
     'run.heartbeat': (p, { caller }) => {

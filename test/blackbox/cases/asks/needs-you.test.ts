@@ -125,6 +125,30 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', () => {
     await w.cap`run stop ${run.id} --yes`;
   });
 
+  test('No in the terminal while Captain waits: Claude kills the hook and the ask closes', async () => {
+    // Mac mini 12/15: No is an interrupt. The hook is killed and no Stop or PostToolUse follows,
+    // so the closed hook connection is the only sign.
+    const w = await world({ agents: { worker: 'ask-permission' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    await w.capArgv(['run', 'send', run.id, '--text', '2', '--json']);
+    const until = Date.now() + 20_000;
+    let state = first.state;
+    while (state === 'open' && Date.now() < until) {
+      await new Promise((res) => setTimeout(res, 200));
+      const all = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+      state = all.items.find((a) => a.id === first.id)?.state ?? 'open';
+    }
+    expect(state).toBe('dismissed');
+    expect(w.agentLog().find((e) => e.t === 'permission')).toMatchObject({
+      answer: '2',
+      approved: false,
+    });
+    expect(w.agentLog().some((e) => e.t === 'tool')).toBe(false);
+    await w.cap`run stop ${run.id} --yes`;
+  });
+
   test("a worker's question goes to its leader, and the answer goes back to the worker", async () => {
     const w = await world({ agents: { leader: 'leader-answers', worker: 'ask-leader' } });
     const { task: parent } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;
