@@ -114,6 +114,7 @@ describe('handshake and dispatch', () => {
       createHandlers({
         core: () => ({}) as never,
         runs: () => ({}) as never,
+        captain: () => ({}) as never,
         bus: {} as never,
         log: {} as never,
         workspace: '/tmp',

@@ -14,6 +14,7 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
 import { AsksService } from '../domains/asks/service.ts';
+import type { CaptainService } from '../domains/captain/index.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import type { Logger } from '../log.ts';
 import type { Caller } from './identity.ts';
@@ -39,6 +40,7 @@ export const PENDING: readonly MethodName[] = [];
 export interface HandlerDeps {
   core(): Core;
   runs(): RunsService;
+  captain(): CaptainService;
   bus: Bus;
   log: Logger;
   workspace: string;
@@ -175,6 +177,16 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.get': (p) => ({ run: d.runs().get(p.id) }),
     'run.list': (p) => d.runs().list(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
+
+    'captain.status': () => d.captain().status(),
+    'captain.send': (p) => d.captain().send(p.text),
+    'captain.say': (p, { caller }) => {
+      if (caller.run === null) throw new CaptainError('forbidden', 'captain.say is for Captain');
+      return d.captain().say(caller.run.id, p.text);
+    },
+    'captain.history': (p) => d.captain().history(p),
+    'captain.raw': (p) => d.captain().raw(p),
+    'captain.terminal': (p) => d.captain().terminal(p.on),
   };
 }
 

@@ -3,6 +3,7 @@ import { createCore, openDb, type Core } from '@captain/core';
 import { CaptainError, type DaemonPhase } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import type { DaemonConfig } from '../config.ts';
+import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
   replaySpool,
@@ -20,6 +21,7 @@ export interface Daemon {
   readonly phase: DaemonPhase;
   readonly epoch: number;
   readonly runs: RunsDomain;
+  readonly captain: CaptainDomain;
   readonly core: Core;
   readonly bus: Bus;
   /** Resolves with the exit code the process should use. */
@@ -42,6 +44,7 @@ export interface StartOptions {
 interface Live {
   core: Core;
   runs: RunsDomain;
+  captain: CaptainDomain;
 }
 
 /**
@@ -69,6 +72,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     createHandlers({
       core: () => need().core,
       runs: () => need().runs.service,
+      captain: () => need().captain.service,
       bus,
       log,
       workspace: config.workspace,
@@ -152,7 +156,16 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),
     ...opts.runs,
   });
-  live = { core, runs };
+  const captain = createCaptainDomain({
+    core,
+    runs: runs.service,
+    bus,
+    log,
+    home: config.home,
+    workspace: config.workspace,
+    model: config.captainModel,
+  });
+  live = { core, runs, captain };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -171,6 +184,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       phase = 'draining';
       clearInterval(ownerTimer);
       server.close();
+      await captain.stop();
       await runs.stop('shutdown');
       db.close();
       // Never unlink a socket another daemon has bound in our place.
@@ -207,6 +221,9 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   }
   phase = 'ready';
   log.info('ready');
+  captain.recover().catch((err: unknown) => {
+    log.error('captain recovery failed', errorFields(err));
+  });
   // Deletes that committed before a crash still owe their file removal (§5.9 step 3).
   runs.service.runCleanups().catch((err: unknown) => {
     log.error('cleanup retry failed', errorFields(err));
@@ -222,6 +239,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
         return epoch;
       },
       runs,
+      captain,
       core,
       bus,
       done,

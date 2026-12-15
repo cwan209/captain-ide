@@ -322,11 +322,11 @@ class FakeAgent {
       try {
         // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
         // Headless runs get their first message on stdin, and the steps answer that one.
-        if (this.args.prompt !== null || this.headless) await this.nextInput();
+        const first = this.args.prompt !== null || this.headless ? await this.nextInput() : null;
         await this.steps(this.script.steps);
         // Headless: every message gets a result, even when the script never says `stop`.
         if (this.headless && this.inTurn)
-          await this.stop(this.script.reply.replaceAll('{input}', ''));
+          await this.stop(this.script.reply.replaceAll('{input}', first?.text ?? ''));
         if (this.script.end === 'exit') throw new ExitRequest(0, 'other');
       } catch (e) {
         if (!(e instanceof TurnInterrupted)) throw e;

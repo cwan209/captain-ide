@@ -45,6 +45,8 @@ export interface StartRunRequest {
   adapter?: string;
   /** Continue an earlier run's session in a new run (§7.5). */
   resume?: { from: RunId; note?: string };
+  /** A pty even for a headless role (Captain opened in a terminal, §11). */
+  interactive?: boolean;
 }
 
 export type SendOutcome = 'delivered' | 'queued' | 'asked_user';
@@ -217,6 +219,7 @@ export class RunsService {
       ...(req.resume === undefined
         ? {}
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),
+      ...(req.interactive === true ? { interactive: true } : {}),
       policy: req.policy ?? {},
       capPath: this.d.env.capPath,
       runDir: this.d.supervisor.runDir(id),
@@ -270,6 +273,8 @@ export class RunsService {
     });
     // Output that arrived while the row was still `queued` was not probed; look once now.
     this.onScreenChanged(id);
+    // stdin of a stream-json session takes messages at once; no need to wait for SessionStart.
+    if (plan.kind === 'headless') void this.flushQueued(id);
     return this.d.repo.get(id);
   }
 
@@ -411,6 +416,16 @@ export class RunsService {
         );
       }
       run = this.d.repo.get(runId);
+      if (
+        event.t === 'session_started' &&
+        run.state === 'starting' &&
+        plan.kind === 'headless' &&
+        (plan.stdinLines ?? []).length === 0
+      ) {
+        // Launched without a first message (a resumed Captain): nothing will move it to working.
+        this.d.repo.transition(runId, 'idle', 'certain', 'session_started:no_input');
+        run = this.d.repo.get(runId);
+      }
       if (event.t === 'session_started') void this.flushQueued(runId);
     }
     return events;
@@ -474,7 +489,9 @@ export class RunsService {
     }
     const msgId = randomUUID();
     this.d.log.info('send', { runId: run.id, origin, msgId });
-    if (run.state === 'queued' || run.state === 'starting') {
+    const headlessStarting =
+      run.state === 'starting' && this.plans.get(run.id)?.kind === 'headless';
+    if ((run.state === 'queued' || run.state === 'starting') && !headlessStarting) {
       // No session yet, so no inbox; delivered once SessionStart arrives.
       const q = this.queued.get(run.id) ?? [];
       q.push({ text, msgId });

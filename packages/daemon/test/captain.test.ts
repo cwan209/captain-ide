@@ -1,0 +1,240 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import type { AgentEvent, CaptainMessage } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { Chat } from '../src/domains/captain/index.ts';
+import { startTest, tmpHome, until } from './helpers.ts';
+
+// The harness's fake agent, run as `claude` (referenced by path only, like the black-box harness).
+const FAKE_AGENT = resolve(import.meta.dirname, '../../../test/fake-agent/main.ts');
+
+describe('Chat: turn assembly', () => {
+  const ev = (e: AgentEvent) => e;
+
+  test('a person turn: input, tool calls and text land in it; Stop does not repeat the answer', () => {
+    const chat = new Chat();
+    const { turnId, wire, row } = chat.input('user', 'what is blocked?');
+    expect(wire).toBe('what is blocked?');
+    expect(row).toMatchObject({ turnId, origin: 'user', kind: 'user_text' });
+    const rows = [
+      ...chat.onEvent(ev({ t: 'user_input', text: wire, midTurn: false })),
+      ...chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'cap task tree', ok: true })),
+      ...chat.onEvent(ev({ t: 'assistant_text', text: 'Nothing is blocked.' })),
+      ...chat.onEvent(
+        ev({ t: 'turn_ended', lastMessage: 'Nothing is blocked.', backgroundWork: false }),
+      ),
+    ];
+    expect(rows.map((r) => [r.turnId === turnId, r.origin, r.kind, r.body])).toEqual([
+      [true, 'user', 'tool_call', 'cap task tree'],
+      [true, 'user', 'assistant_text', 'Nothing is blocked.'],
+    ]);
+    expect(chat.pendingTurns).toBe(0);
+    // The stream's copy of the answer, arriving after Stop, is not a new turn.
+    expect(chat.onEvent(ev({ t: 'assistant_text', text: 'Nothing is blocked.' }))).toEqual([]);
+  });
+
+  test('agent input is tagged; output before its user_input still lands in its turn', () => {
+    const chat = new Chat();
+    const a = chat.input('agent', 'Run r_1 ended: exited.');
+    expect(a.wire).toBe('[agent] Run r_1 ended: exited.');
+    const rows = chat.onEvent(ev({ t: 'assistant_text', text: 'noted' }));
+    expect(rows).toEqual([
+      { turnId: a.turnId, origin: 'agent', kind: 'assistant_text', body: 'noted' },
+    ]);
+    expect(chat.sayTurn()).toBe(a.turnId);
+  });
+
+  test('a message merged into the running turn is answered by it', () => {
+    const chat = new Chat();
+    const one = chat.input('user', 'one');
+    const two = chat.input('user', 'two');
+    chat.onEvent(ev({ t: 'user_input', text: 'one', midTurn: false }));
+    chat.onEvent(ev({ t: 'user_input', text: 'two', midTurn: true }));
+    const rows = chat.onEvent(ev({ t: 'turn_ended', lastMessage: 'both', backgroundWork: false }));
+    expect(rows).toEqual([
+      { turnId: one.turnId, origin: 'user', kind: 'assistant_text', body: 'both' },
+    ]);
+    expect(two.turnId).not.toBe(one.turnId);
+    expect(chat.pendingTurns).toBe(0);
+  });
+
+  test('typed in the terminal: a person turn of its own; interrupt closes a turn', () => {
+    const chat = new Chat();
+    const rows = chat.onEvent(ev({ t: 'user_input', text: 'hi from the TUI', midTurn: false }));
+    expect(rows).toMatchObject([{ origin: 'user', kind: 'user_text', body: 'hi from the TUI' }]);
+    const end = chat.onEvent(ev({ t: 'turn_ended', lastMessage: 'hello', backgroundWork: false }));
+    expect(end).toMatchObject([{ turnId: rows[0]?.turnId, kind: 'assistant_text', body: 'hello' }]);
+    const x = chat.input('user', 'long job');
+    expect(chat.onEvent(ev({ t: 'interrupted' }))).toEqual([
+      { turnId: x.turnId, origin: 'user', kind: 'event', body: 'interrupted' },
+    ]);
+  });
+});
+
+describe('Captain with the fake agent', () => {
+  const cleanups: (() => Promise<void> | void)[] = [];
+  afterEach(async () => {
+    for (const c of cleanups.splice(0).reverse()) await c();
+  });
+
+  function scripts(): string {
+    const dir = mkdtempSync('/tmp/cpt-sc-');
+    cleanups.push(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    writeFileSync(
+      join(dir, 'captain.yaml'),
+      [
+        'reply: "You said: {input}"',
+        'steps:',
+        '  - print: Looking at the tree.',
+        '  - sh: echo three tasks',
+        '  - stop: Hello, I am Captain.',
+      ].join('\n'),
+    );
+    writeFileSync(join(dir, 'plain.yaml'), 'reply: "You said: {input}"\nsteps: []\n');
+    return dir;
+  }
+
+  async function daemon(home: string, dir: string, script = 'captain') {
+    const t = await startTest(home, {
+      hostEnv: { FAKE_AGENT_SCRIPTS_DIR: dir, FAKE_AGENT_SCRIPT_CAPTAIN: script },
+      runs: { fakeAgent: { entry: FAKE_AGENT, nodePath: process.execPath }, graceMs: 3000 },
+    });
+    return t;
+  }
+
+  const bodies = (items: readonly CaptainMessage[]) =>
+    items.map((m) => `${m.origin}/${m.kind}: ${m.body}`);
+
+  test('first message starts Captain; turns are filed by origin; a restart resumes it', async () => {
+    const home = tmpHome();
+    const dir = scripts();
+    let t = await daemon(home, dir);
+    cleanups.push(() => {
+      rmSync(home, { recursive: true, force: true });
+    });
+    const cap = () => t.daemon.captain.service;
+    expect(cap().status()).toMatchObject({ run: null, mode: 'off' });
+
+    const sent = await cap().send('hello captain');
+    expect(sent.outcome).toBe('delivered');
+    await until(
+      () =>
+        cap()
+          .history({})
+          .items.some((m) => m.body === 'Hello, I am Captain.'),
+      10_000,
+      'first answer',
+    );
+    const run = t.daemon.runs.service.get(sent.runId);
+    expect(run.role).toBe('captain');
+    expect(cap().status().mode).toBe('headless');
+
+    await until(() => cap().status().run?.state === 'idle', 5000, 'idle');
+    await cap().send('second');
+    await until(
+      () =>
+        cap()
+          .history({})
+          .items.some((m) => m.body === 'You said: second'),
+      10_000,
+      'second answer',
+    );
+
+    void cap().notify('agent', 'Run r_1234 (worker) ended: exited.');
+    await until(
+      () =>
+        cap()
+          .history({})
+          .items.some((m) => m.origin === 'agent' && m.kind === 'assistant_text'),
+      10_000,
+      'agent turn answered',
+    );
+    const said = cap().say(sent.runId, 'PR #12 is green.');
+    expect(said.message).toMatchObject({ origin: 'captain_say', kind: 'assistant_text' });
+
+    const before = bodies(cap().history({}).items);
+    expect(before).toEqual(
+      expect.arrayContaining([
+        'user/user_text: hello captain',
+        'user/assistant_text: Looking at the tree.',
+        'user/tool_call: Bash: echo three tasks',
+        'user/assistant_text: Hello, I am Captain.',
+        'user/user_text: second',
+        'agent/user_text: Run r_1234 (worker) ended: exited.',
+        'agent/assistant_text: You said: [agent] Run r_1234 (worker) ended: exited.',
+        'captain_say/assistant_text: PR #12 is green.',
+      ]),
+    );
+
+    // Shut down (launchd restart) and start again: history intact, Captain resumed, same session.
+    await t.daemon.shutdown('test');
+    t = await daemon(home, dir);
+    const resumed = await until(
+      () => {
+        const s = cap().status();
+        return s.run !== null && s.run.id !== sent.runId && s.run.state === 'idle' ? s.run : false;
+      },
+      10_000,
+      'resumed',
+    );
+    expect(resumed.resumedFrom).toBe(sent.runId);
+    expect(resumed.sessionRef).toBe(run.sessionRef);
+    expect(bodies(cap().history({}).items)).toEqual(expect.arrayContaining(before));
+    // Resumed without a first message: no turn was spent on it.
+    expect(cap().status().pendingTurns).toBe(0);
+    await cap().send('still there?');
+    await until(
+      // A fresh fake process answers its first message with the script's steps again.
+      () =>
+        cap()
+          .history({})
+          .items.filter((m) => m.body === 'Hello, I am Captain.').length === 2,
+      10_000,
+      'answer after resume',
+    );
+    // The result line follows the Stop hook, so it can land a moment after the answer.
+    const raw = await until(
+      async () => {
+        const r = await cap().raw({});
+        return r.events.some((e) => (e.data as { type?: string }).type === 'result') ? r : false;
+      },
+      5000,
+      'raw result event',
+    );
+    expect(raw.runId).toBe(resumed.id);
+    expect(raw.events[0]?.data).toMatchObject({ type: 'system', subtype: 'init' });
+    await t.cleanup();
+  }, 60_000);
+
+  test('terminal on/off: same session in a pty, then back in the dock', async () => {
+    const home = tmpHome();
+    const t = await daemon(home, scripts(), 'plain');
+    cleanups.push(() => t.cleanup());
+    const cap = () => t.daemon.captain.service;
+    const sent = await cap().send('hi');
+    await until(() => cap().status().run?.state === 'idle', 10_000, 'idle');
+
+    const on = await cap().terminal(true);
+    expect(on.mode).toBe('terminal');
+    expect(on.run.takenOver).toBe(true);
+    expect(on.run.resumedFrom).toBe(sent.runId);
+    await expect(cap().send('from the dock')).rejects.toThrow(/open in a terminal/);
+
+    const off = await cap().terminal(false);
+    expect(off.mode).toBe('headless');
+    expect(off.run.resumedFrom).toBe(on.run.id);
+    expect(t.daemon.runs.service.get(on.run.id).state).toBe('killed');
+    await until(() => cap().status().run?.state === 'idle', 10_000, 'idle again');
+    await cap().send('back');
+    await until(
+      () =>
+        cap()
+          .history({})
+          .items.some((m) => m.body === 'You said: back'),
+      10_000,
+      'answer in the dock again',
+    );
+  }, 60_000);
+});

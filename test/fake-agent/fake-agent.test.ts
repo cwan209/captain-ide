@@ -396,7 +396,7 @@ describe('fake agent parsing', () => {
         stdin: [user('one'), user('two')],
       });
       const results = lines(r).filter((l) => l['type'] === 'result');
-      expect(results.map((l) => l['result'])).toEqual(['got: ', 'got: two']);
+      expect(results.map((l) => l['result'])).toEqual(['got: one', 'got: two']);
     });
 
     test('an interrupt control_request ends the turn with error_during_execution', async () => {

@@ -1,0 +1,431 @@
+import { open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { RunPolicy } from '@captain/adapters';
+import type { Core } from '@captain/core';
+import {
+  CaptainError,
+  isLive,
+  isTerminal,
+  shortId,
+  type Actor,
+  type CaptainMessage,
+  type CaptainMode,
+  type Event,
+  type Origin,
+  type ParsedParamsOf,
+  type ResultOf,
+  type Run,
+  type RunId,
+} from '@captain/protocol';
+import type { Bus } from '../../bus.ts';
+import { errorFields, type Logger } from '../../log.ts';
+import type { RunsService, SendOutcome } from '../runs/index.ts';
+import { Chat, type ChatRow } from './chat.ts';
+
+/**
+ * "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and Bash
+ * runs without asking only for `cap` and a few read-only commands. dontAsk refuses the rest instead
+ * of showing a dialog nobody would see. The real boundary is the sandbox (§22.2).
+ */
+export const CAPTAIN_POLICY: RunPolicy = {
+  allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
+  allowRules: [
+    'Read',
+    'Grep',
+    'Glob',
+    'Bash(cap:*)',
+    'Bash(git status:*)',
+    'Bash(git log:*)',
+    'Bash(ls:*)',
+  ],
+  permissionMode: 'dontAsk',
+};
+
+/** Bytes of a run log the raw view reads from the end; older lines are reported as truncated. */
+const RAW_TAIL_BYTES = 4 * 1024 * 1024;
+
+export interface CaptainServiceDeps {
+  core(): Core;
+  runs: RunsService;
+  bus: Bus;
+  log: Logger;
+  workspace: string;
+  model: string;
+  /** Written at shutdown so the next daemon resumes Captain (`captain-resume.json`). */
+  stateFile: string;
+  now?: () => string;
+}
+
+interface Pending {
+  origin: Origin;
+  text: string;
+}
+
+/**
+ * Captain as a long-lived headless run (§11): starts on the first message, resumes its session
+ * after a restart, tags every input with its origin and files Captain's output under the turn that
+ * caused it. Talks to processes only through RunsService.
+ */
+export class CaptainService {
+  private runId: RunId | null = null;
+  private mode: CaptainMode = 'off';
+  private readonly chat = new Chat();
+  /** Agent and system input that arrived while the person had Captain in a terminal. */
+  private backlog: Pending[] = [];
+  /** Between stopping one Captain process and starting the next (dock ⇄ terminal). */
+  private switching = false;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly d: CaptainServiceDeps;
+  private readonly now: () => string;
+  private readonly offs: (() => void)[] = [];
+
+  constructor(deps: CaptainServiceDeps) {
+    this.d = deps;
+    this.now = deps.now ?? (() => new Date().toISOString());
+    this.offs.push(
+      deps.bus.on('run.agent_event', (env) => {
+        if (env.runId !== this.runId) return;
+        for (const row of this.chat.onEvent(env.event)) this.record(env.runId, row);
+      }),
+      deps.bus.on('core.events', (events) => {
+        this.onCoreEvents(events);
+      }),
+    );
+  }
+
+  dispose(): void {
+    for (const off of this.offs.splice(0)) off();
+  }
+
+  /** One thing at a time: starting, switching and sending must not interleave. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(fn, fn);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private live(): Run | null {
+    if (this.runId === null) return null;
+    const run = this.d.runs.get(this.runId);
+    return isLive(run.state) || run.state === 'queued' ? run : null;
+  }
+
+  private record(runId: RunId, row: ChatRow, actor: Actor = 'system'): CaptainMessage {
+    const out = this.d.core().cmd.captain.addMessage(
+      { actor, now: this.now() },
+      {
+        runId,
+        turnId: row.turnId,
+        origin: row.origin,
+        kind: row.kind,
+        body: row.body,
+        ok: row.ok ?? null,
+      },
+    );
+    this.d.bus.emit('core.events', out.events);
+    return out.result.message;
+  }
+
+  private note(runId: RunId, body: string): void {
+    this.record(runId, { turnId: this.chat.sayTurn(), origin: 'system', kind: 'event', body });
+  }
+
+  status(): ResultOf<'captain.status'> {
+    const run =
+      this.runId === null ? this.d.core().query.captain.latestRun() : this.d.runs.get(this.runId);
+    return {
+      run,
+      mode: this.live() === null ? 'off' : this.mode,
+      pendingTurns: this.chat.pendingTurns,
+    };
+  }
+
+  history(p: ParsedParamsOf<'captain.history'>): ResultOf<'captain.history'> {
+    return this.d.core().query.captain.history(p);
+  }
+
+  /** The person typed in the dock. */
+  send(text: string): Promise<{ turnId: string; runId: RunId; outcome: SendOutcome }> {
+    return this.serial(async () => {
+      if (this.mode === 'terminal' && this.live() !== null) {
+        throw new CaptainError(
+          'conflict',
+          'Captain is open in a terminal',
+          'type there, or press Ctrl+` to bring it back to the dock',
+        );
+      }
+      return this.deliver({ origin: 'user', text });
+    });
+  }
+
+  /** Input from agents (`agent`) or the daemon (`system`); dropped when Captain isn't running. */
+  notify(origin: 'agent' | 'system', text: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.live() === null || this.switching) return;
+      if (this.mode === 'terminal') {
+        this.backlog.push({ origin, text });
+        return;
+      }
+      await this.deliver({ origin, text });
+    }).catch((err: unknown) => {
+      this.d.log.warn('captain notify failed', errorFields(err));
+    });
+  }
+
+  private async deliver(
+    p: Pending,
+  ): Promise<{ turnId: string; runId: RunId; outcome: SendOutcome }> {
+    const { turnId, wire, row } = this.chat.input(p.origin, p.text);
+    const live = this.live();
+    if (live !== null) {
+      this.record(live.id, row);
+      const outcome = await this.d.runs.sendToRun(live.id, wire, p.origin);
+      return { turnId, runId: live.id, outcome };
+    }
+    // Not running: this message starts it (or resumes its session) as the first input.
+    const run = await this.launch({ brief: wire, interactive: false });
+    this.record(run.id, row);
+    return { turnId, runId: run.id, outcome: run.state === 'queued' ? 'queued' : 'delivered' };
+  }
+
+  /** `cap captain say`: Captain chose to tell the person something (§11). */
+  say(callerRun: RunId, text: string): { message: CaptainMessage } {
+    const run = this.d.runs.get(callerRun);
+    if (run.role !== 'captain') throw new CaptainError('forbidden', 'only Captain may say');
+    const message = this.record(
+      run.id,
+      { turnId: this.chat.sayTurn(), origin: 'captain_say', kind: 'assistant_text', body: text },
+      'captain',
+    );
+    return { message };
+  }
+
+  /** Start Captain, resuming the newest Captain session when there is one. */
+  private async launch(opts: { brief: string; interactive: boolean }): Promise<Run> {
+    const latest = this.d.core().query.captain.latestRun();
+    const resumable =
+      latest !== null && latest.sessionRef !== null && isTerminal(latest.state) ? latest : null;
+    const run = await this.d.runs.startRun(
+      {
+        taskId: null,
+        role: 'captain',
+        brief: opts.brief,
+        model: latest?.model ?? this.d.model,
+        cwd: this.d.workspace,
+        policy: CAPTAIN_POLICY,
+        ...(resumable === null
+          ? {}
+          : {
+              resume:
+                opts.brief === ''
+                  ? { from: resumable.id }
+                  : { from: resumable.id, note: opts.brief },
+            }),
+        ...(opts.interactive ? { interactive: true } : {}),
+      },
+      'system',
+    );
+    this.runId = run.id;
+    this.mode = opts.interactive ? 'terminal' : 'headless';
+    this.note(
+      run.id,
+      `${resumable === null ? 'Captain started' : 'Captain resumed its session'}${opts.interactive ? ' in a terminal' : ''} (${shortId(run.id)}, ${run.model})`,
+    );
+    return run;
+  }
+
+  /** `/term` and Ctrl+`: the same session, in a pty the person types into, or back in the dock. */
+  terminal(on: boolean): Promise<ResultOf<'captain.terminal'>> {
+    return this.serial(async () => {
+      const live = this.live();
+      if (on) {
+        if (live !== null && this.mode === 'terminal') return { run: live, mode: this.mode };
+        await this.stopForSwitch(live);
+        const run = await this.launch({ brief: '', interactive: true });
+        if (run.state === 'queued') {
+          // Claude's trust dialog for this directory: an ask is open. Stay usable in the dock.
+          await this.launch({ brief: '', interactive: false });
+          throw new CaptainError(
+            'conflict',
+            `Claude has not been trusted in ${this.d.workspace}`,
+            'see Needs you; Captain stays in the dock',
+          );
+        }
+        return { run: this.d.runs.takeover(run.id, true, 'user'), mode: this.mode };
+      }
+      if (live !== null && this.mode === 'headless') return { run: live, mode: this.mode };
+      await this.stopForSwitch(live);
+      const run = await this.launch({ brief: '', interactive: false });
+      const backlog = this.backlog.splice(0);
+      for (const p of backlog) await this.deliver(p);
+      return { run: this.d.runs.get(run.id), mode: this.mode };
+    });
+  }
+
+  private async stopForSwitch(live: Run | null): Promise<void> {
+    if (live === null) return;
+    this.switching = true;
+    try {
+      await this.d.runs.stopRun(live.id);
+    } finally {
+      this.switching = false;
+    }
+    this.chat.reset();
+  }
+
+  /**
+   * Startup (§7.2, after reconcile): resume Captain if the last daemon left it running, either
+   * by crashing (its run is `interrupted`) or by shutting down (the state file names it). No
+   * first message, so the resume costs no turn.
+   */
+  async recover(): Promise<void> {
+    let named: string | null = null;
+    try {
+      const raw: unknown = JSON.parse(await readFile(this.d.stateFile, 'utf8'));
+      if (typeof raw === 'object' && raw !== null) {
+        const r = (raw as { resume?: unknown }).resume;
+        if (typeof r === 'string') named = r;
+      }
+    } catch {
+      /* no state file: nothing was running at shutdown */
+    }
+    await rm(this.d.stateFile, { force: true });
+    const latest = this.d.core().query.captain.latestRun();
+    if (latest === null || latest.sessionRef === null) return;
+    if (latest.state !== 'interrupted' && latest.id !== named) return;
+    await this.serial(async () => {
+      const run = await this.launch({ brief: '', interactive: false });
+      this.note(run.id, 'Resumed after the daemon restarted');
+    });
+  }
+
+  /** Daemon shutdown: remember that Captain was running, before the Supervisor stops it. */
+  async beforeShutdown(): Promise<void> {
+    const live = this.live();
+    if (live === null) return;
+    this.switching = true;
+    try {
+      await writeFile(this.d.stateFile, `${JSON.stringify({ resume: live.id })}\n`, {
+        mode: 0o600,
+      });
+    } catch (err) {
+      // Not fatal: the next daemon just won't resume Captain until the person writes to it.
+      this.d.log.warn('captain resume state not written', errorFields(err));
+    }
+  }
+
+  /** The raw stream-json events of a Captain run, from its log (the dock's escape hatch). */
+  async raw(p: ParsedParamsOf<'captain.raw'>): Promise<ResultOf<'captain.raw'>> {
+    const runId = p.runId ?? this.runId ?? this.d.core().query.captain.latestRun()?.id ?? null;
+    if (runId === null) return { runId: null, events: [], truncated: false };
+    const run = this.d.runs.get(runId);
+    if (run.role !== 'captain')
+      throw new CaptainError('validation', `${runId} is not a Captain run`);
+    const path = join(this.d.runs.runDir(run.id), 'output.log');
+    const read = await readTail(path, RAW_TAIL_BYTES);
+    if (read === null) return { runId: run.id, events: [], truncated: false };
+    const { text, truncated } = read;
+    const lines = text.split(/\r?\n/);
+    if (truncated) lines.shift(); // probably cut in the middle
+    const events: ResultOf<'captain.raw'>['events'] = [];
+    lines.forEach((line, i) => {
+      const t = line.trim();
+      if (!t.startsWith('{')) return;
+      try {
+        events.push({ line: i, data: JSON.parse(t) as unknown });
+      } catch {
+        /* stderr or a partial line */
+      }
+    });
+    const limit = p.limit ?? 500;
+    return {
+      runId: run.id,
+      events: events.slice(-limit),
+      truncated: truncated || events.length > limit,
+    };
+  }
+
+  /** Captain exits, agents' runs end, tasks change state, asks routed to Captain (§11). */
+  private onCoreEvents(events: readonly Event[]): void {
+    for (const e of events) {
+      try {
+        this.onCoreEvent(e);
+      } catch (err) {
+        this.d.log.warn('captain: event not handled', { type: e.type, ...errorFields(err) });
+      }
+    }
+  }
+
+  private onCoreEvent(e: Event): void {
+    if (e.type === 'run.ended' && e.entityId === this.runId) {
+      if (this.switching) return;
+      const run = this.d.runs.get(this.runId);
+      this.note(
+        run.id,
+        `Captain stopped (${run.state}${run.exitCode === null ? '' : `, exit ${run.exitCode}`})`,
+      );
+      this.chat.reset();
+      this.runId = null;
+      this.mode = 'off';
+      return;
+    }
+    if (this.live() === null) return;
+    const ownActor = this.runId === null ? null : `run:${this.runId}`;
+    if (e.actor === 'captain' || e.actor === ownActor) return;
+    if (e.type === 'run.ended') {
+      const run = this.d.runs.get(e.entityId);
+      if (run.role === 'captain') return;
+      const task =
+        run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
+      const exit = run.exitCode === null ? '' : ` (exit ${run.exitCode})`;
+      void this.notify(
+        'agent',
+        `Run ${shortId(run.id)} (${run.role}${task === null ? '' : ` on task ${shortId(task.id)} "${task.title}"`}) ended: ${run.state}${exit}.`,
+      );
+      return;
+    }
+    if (e.type === 'task.updated') {
+      const after = e.payload['after'];
+      const intent =
+        typeof after === 'object' && after !== null
+          ? (after as { intent?: unknown }).intent
+          : undefined;
+      if (intent !== 'verify' && intent !== 'blocked' && intent !== 'done') return;
+      const task = this.d.core().query.tasks.get({ id: e.entityId }).task;
+      void this.notify(
+        'agent',
+        `Task ${shortId(task.id)} "${task.title}" is now ${intent} (by ${e.actor}).`,
+      );
+      return;
+    }
+    if (e.type === 'ask.created') {
+      const ask = this.d.core().query.asks.get(e.entityId).ask;
+      if (ask.routeTo !== 'captain') return;
+      void this.notify(
+        'agent',
+        `Question ${shortId(ask.id)} from ${ask.author}${ask.taskId === null ? '' : ` on task ${shortId(ask.taskId)}`}: ${ask.body}\nAnswer it with \`cap ask answer ${shortId(ask.id)} --text "…"\`, or ask the person.`,
+      );
+    }
+  }
+}
+
+/** The last `max` bytes of a file, or null when it can't be read. */
+async function readTail(
+  path: string,
+  max: number,
+): Promise<{ text: string; truncated: boolean } | null> {
+  try {
+    const size = (await stat(path)).size;
+    const from = Math.max(0, size - max);
+    const fh = await open(path, 'r');
+    try {
+      const buf = Buffer.alloc(size - from);
+      await fh.read(buf, 0, buf.length, from);
+      return { text: buf.toString('utf8'), truncated: from > 0 };
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return null;
+  }
+}

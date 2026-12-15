@@ -29,6 +29,7 @@ export const EVENT_TYPES = [
   'ask.answered',
   'ask.dismissed',
   'ask.routed',
+  'captain.message_added',
   'daemon.started',
   'daemon.reconciled',
 ] as const;
@@ -36,7 +37,7 @@ export const EVENT_TYPES = [
 export const EventTypeSchema = z.enum(EVENT_TYPES);
 export type EventType = z.infer<typeof EventTypeSchema>;
 
-export const EntityKindSchema = z.enum(['task', 'plan', 'run', 'ask', 'daemon']);
+export const EntityKindSchema = z.enum(['task', 'plan', 'run', 'ask', 'captain', 'daemon']);
 export type EntityKind = z.infer<typeof EntityKindSchema>;
 
 export const EventSchema = z.object({
@@ -56,7 +57,7 @@ export type Event = z.infer<typeof EventSchema>;
 export const TopicSchema = z
   .string()
   .regex(
-    /^(task|plan|run|ask|daemon)(:[a-z]{1,2}_[0-9a-f]{32})?$/,
+    /^(task|plan|run|ask|captain|daemon)(:[a-z]{1,2}_[0-9a-f]{32})?$/,
     'expected <entity> or <entity>:<id>',
   );
 export type Topic = z.infer<typeof TopicSchema>;

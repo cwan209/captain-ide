@@ -17,10 +17,13 @@ import type { AgentEvent, Role, Run, RunState, Confidence } from '@captain/proto
  */
 
 export interface RunPolicy {
-  /** Tool allow-list (`--tools`); undefined = adapter default. Captain gets a read-only set (§11). */
+  /**
+   * The tools that exist for the agent at all (`--tools`); undefined = adapter default. Captain gets
+   * a read-only set (§11). Permission to use them without asking is `allowRules`.
+   */
   allowedTools?: readonly string[];
   disallowedTools?: readonly string[];
-  /** Bash permission rules, e.g. `Bash(cap:*)`. */
+  /** Permission rules that need no approval (`--allowedTools`), e.g. `Read`, `Bash(cap:*)`. */
   allowRules?: readonly string[];
   denyRules?: readonly string[];
   permissionMode?: 'default' | 'acceptEdits' | 'dontAsk' | 'plan';
@@ -32,13 +35,18 @@ export interface RunPolicy {
 export interface SpawnSpec {
   runId: Run['id'];
   role: Role;
-  /** First message. */
+  /** First message. Empty: none, the agent waits for one (a resumed Captain, a taken-over terminal). */
   brief: string;
   model: string;
   effort?: string;
   cwd: string;
   /** Continue `sessionRef` instead of starting it. */
   resume?: { note?: string };
+  /**
+   * Force an interactive terminal for a role that normally runs headless: Captain opened in a
+   * terminal (`/term`, §11). Same session, resumed.
+   */
+  interactive?: boolean;
   policy: RunPolicy;
   /** Path of the `cap` binary to call from hooks (same build as the daemon). */
   capPath: string;
