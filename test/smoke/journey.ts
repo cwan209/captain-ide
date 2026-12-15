@@ -98,8 +98,13 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       );
       await input.press('Enter');
       const reply = dock.locator('.dock-bubble.captain', { hasText: `PLAN-DONE-${nonce}` });
-      await expect(reply.first()).toBeVisible({ timeout: CAPTAIN_PLAN_MS });
-      ctx.note(`Captain replied: ${await reply.first().innerText()}`);
+      try {
+        await expect(reply.first()).toBeVisible({ timeout: CAPTAIN_PLAN_MS });
+      } finally {
+        // On a timeout this is the diagnosis: what Captain said, and the state it is stuck in.
+        ctx.note(`Captain chat:\n${await dock.innerText().catch(() => '(unreadable)')}`);
+        ctx.note(`$ capi captain status\n${await app.capi(['captain', 'status']).catch(String)}`);
+      }
     },
   );
 
