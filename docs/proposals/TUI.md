@@ -51,7 +51,15 @@
 
 ## 3. 布局草图
 
-设计稿（9 屏：Home、全屏 run、Needs you、分屏、树大纲、键位、单棵任务树、任务详情、Planner；状态用 emoji）：https://claude.ai/artifact/LQqj2hLpBhvQgF88ZRdKx1 。下面是 ASCII 版。
+设计稿（9 屏：Home、全屏 run、Needs you、分屏、树大纲、键位、单棵任务树、任务详情、Planner；状态用 emoji）：https://claude.ai/artifact/LQqj2hLpBhvQgF88ZRdKx1 。下面是 ASCII 版（第一版，已过时，以设计稿为准）。
+
+**12/16 照 herdr 真实界面（仓库截图 + 文档）修正后的设计**：
+- 固定左侧边栏 = herdr 的 Spaces + Agents 面板：上面是编号的顶层任务（emoji 状态 + 第二行进度），中间 Needs you，下面是当前任务的 run 和状态，底部 Captain 状态。
+- 右边全是 pane，pane 里就是 agent 的**真终端**（细圆角边框，聚焦的 pane 蓝框），没有顶栏、没有常驻快捷键栏；只有 NAVIGATE 模式才出现底部提示条。
+- 每个任务 = tmux 的 window，任务内的 tab：terminals / tree / detail / plan。
+- Needs you 做成 herdr Goto picker 那样的弹窗，按任务分组，可过滤。
+- 借 herdr 的 `done` 状态：run 完成但你还没看过（🔵），看过才变 idle。
+- 参考点：herdr 用 libghostty-vt（Zig 原生库）做终端模拟；我们用纯 JS 的 `@xterm/headless`，CJK/性能风险更大（§10）。多客户端时 pane 尺寸也是"最后交互的客户端说了算"，和我们 daemon 现在的规则一样。
 
 **Home（默认）**
 
