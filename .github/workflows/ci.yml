@@ -34,6 +34,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
       - run: pnpm typecheck
       - run: pnpm depcruise
+      # Coverage floors per package live in vitest.config.js; a drop fails this step (§17.8).
       - run: pnpm test:unit
 
   e2e:
