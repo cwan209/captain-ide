@@ -2048,7 +2048,7 @@ Captain / leader 协调行为的质量（LLM 本身做得好不好）不在这�
 - **Linux runner**：lint、类型检查、dependency-cruiser、许可证检查、全部单元测试（带覆盖率门槛，§17.8）。
 - **macOS runner**：全部黑盒测试（含 pty、launchd 模拟、临时钥匙串）、Playwright 关键流程。
 - **每晚**：混沌（多个随机种子）。
-- **Mac mini（自托管或手动）**：契约测试。
+- **Mac mini（自托管或手动）**：契约测试；每晚真机冒烟测试（§17.9）。
 
 ### 17.8 覆盖率门槛
 
@@ -2080,6 +2080,29 @@ Captain / leader 协调行为的质量（LLM 本身做得好不好）不在这�
 | desktop | 44.5 | 41.4 | 35.5 | 37.6 |
 
 `core` 的 branches 随性质测试的随机种子在 ±0.3 内浮动，`daemon` 在本地和 CI 之间差 0.2，其余各项多次运行一致。
+
+### 17.9 真机冒烟测试（Luke 12/15 要）
+
+黑盒测试用假 agent，从没在真机上用真 Claude Code 从零装一遍走完整流程；Luke 自用时撞到的问题（hook 调旧名 `cap`、全局 hooks 混入、
+Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层：
+
+- **从零安装**：用本 checkout 构建 tarball、一次性密钥签名，`install.sh` 装进临时 HOME（`~/.captain-smoke/home`）和独立的
+  CAPTAIN_HOME，launchd 标签 `dev.captain.daemon.captain-smoke`、端口 4891、关 GitHub watch，不碰真实 `~/.captain`、`~/.local/bin/capi`
+  和正式服务。`--release <tag>` 改走发布版的真实 install.sh 和正式签名。daemon 在 launchd 下仍用真实 HOME，因为 Claude Code 的订阅登录
+  换了 HOME 就失效（Mac mini 实测）。
+- **关键用户路径**：浏览器版（Playwright 驱动 Chromium）打开 → 首页建主任务 → 在 Captain 坞让它把任务拆成三个子任务（`capi task new --parent`）
+  并回复 → `capi task tree` 和任务页的 Subtasks 都看到三个 → 打开一个子任务 Mark done → 另一个子任务 Run，真 Claude Code 在终端里算出
+  加法 → "Message agent" 再问一个乘法，终端里看到答案 → Stop run 走 daemon 的确认页 → 回放 → `capi uninstall --purge`。
+- **每步截图 + 独立验收**：脚本每步截图；结束后另起一个 `claude -p`（只有 Read 工具，不加载用户设置、hooks、MCP），只给它每步的动作、
+  预期、截图和文字证据，不给脚本和脚本自己的判定，逐步判 pass / fail / unclear。脚本全过且验收者每步都同意才算通过。
+- **便宜模型**：Captain 用 sonnet，worker 用 haiku，验收用 sonnet（都可改）。这要求 `capi daemon install` 把
+  `CAPTAIN_WEB_PORT`、`CAPTAIN_DEFAULT_MODEL`、`CAPTAIN_CAPTAIN_MODEL`、`CAPTAIN_GITHUB_WATCH` 也写进 plist（重装时沿用旧值），
+  在 config.json（§15）出现之前它们只能靠环境变量。
+- **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout
+  重置到 origin/main 再跑；失败开/追加 GitHub issue（标签 `smoke-test`）并弹 macOS 通知，下次通过自动关闭。
+
+**没覆盖（缺口）**：任务树视图、计划评审和 Approve（M3/M4 未做，这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
+自动跑树（M3）；connector（新 home 的 OAuth 需要人点）；真 Claude 下的 Needs you；Electron 外壳；checkout 模式下 install.sh 的 Node 下载。
 
 ### 17.7 薄弱处（诚实版）
 

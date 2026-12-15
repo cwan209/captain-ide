@@ -72,18 +72,25 @@ describe('capi daemon', () => {
     expect(repoDaemonEntry(resolve(import.meta.dirname, '../dist'))).toBe(daemonMain);
   });
 
-  test('plist env from the installer: build hash, installed capi CLI, workspace; nothing else', () => {
+  test('plist env from the installer: build hash, capi, workspace, daemon settings; no secrets', () => {
     expect(
       plistExtraEnv({
         CAPTAIN_BUILD_HASH: 'abc123',
         CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/capi',
         CAPTAIN_WORKSPACE: '/h/repo',
+        CAPTAIN_WEB_PORT: '4891',
+        CAPTAIN_CAPTAIN_MODEL: 'sonnet',
+        CAPTAIN_GITHUB_WATCH: '0',
         CAPTAIN_RUN_TOKEN: 'never-in-a-plist',
+        CAPTAIN_TEST: '1',
       }),
     ).toEqual({
       CAPTAIN_BUILD_HASH: 'abc123',
       CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/capi',
       CAPTAIN_WORKSPACE: '/h/repo',
+      CAPTAIN_WEB_PORT: '4891',
+      CAPTAIN_CAPTAIN_MODEL: 'sonnet',
+      CAPTAIN_GITHUB_WATCH: '0',
     });
     expect(plistExtraEnv({ CAPTAIN_BUILD_HASH: 'dev', CAPTAIN_WORKSPACE: '' })).toEqual({});
   });

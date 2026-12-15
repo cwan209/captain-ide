@@ -174,11 +174,28 @@ async function launchctl(args: string[]): Promise<{ ok: boolean; out: string }> 
 
 /**
  * Variables the installed daemon needs from the installer (§7.8): its build hash, the `capi` agents
- * call (the installed shim, not a checkout's) and the workspace. Only those set are written.
+ * call (the installed shim, not a checkout's) and the workspace. Also the daemon settings that
+ * config.json (§15) will own once it exists: web port, models and the GitHub watch, so an install
+ * beside the real one (the smoke test, a second home) keeps them across launchd restarts. Only
+ * those set are written.
  */
+const PLIST_ENV_KEYS = [
+  'CAPTAIN_BUILD_HASH',
+  'CAPTAIN_CAP_PATH',
+  'CAPTAIN_WORKSPACE',
+  'CAPTAIN_WEB_PORT',
+  'CAPTAIN_DEFAULT_MODEL',
+  'CAPTAIN_CAPTAIN_MODEL',
+  'CAPTAIN_GITHUB_WATCH',
+] as const;
+
+const KEPT_PLIST_KEYS = PLIST_ENV_KEYS.filter(
+  (k) => k !== 'CAPTAIN_BUILD_HASH' && k !== 'CAPTAIN_CAP_PATH',
+);
+
 export function plistExtraEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of ['CAPTAIN_BUILD_HASH', 'CAPTAIN_CAP_PATH', 'CAPTAIN_WORKSPACE'] as const) {
+  for (const key of PLIST_ENV_KEYS) {
     const v = env[key];
     if (v !== undefined && v !== '' && !(key === 'CAPTAIN_BUILD_HASH' && v === 'dev')) out[key] = v;
   }
@@ -236,12 +253,14 @@ export async function runDaemonCommand(
     case 'install': {
       await mkdir(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
       await mkdir(p.logsDir, { recursive: true, mode: 0o700 });
-      // Re-running install.sh or self-update without --workspace keeps the workspace set before.
+      // Re-running install.sh or self-update without --workspace keeps the workspace (and the
+      // other daemon settings) set before. Build hash and capi path always come from this install.
       const extraEnv = plistExtraEnv(process.env);
-      if (extraEnv['CAPTAIN_WORKSPACE'] === undefined) {
-        const before = await readFile(plist, 'utf8').catch(() => '');
-        const ws = plistEnvValue(before, 'CAPTAIN_WORKSPACE');
-        if (ws !== undefined) extraEnv['CAPTAIN_WORKSPACE'] = ws;
+      const before = await readFile(plist, 'utf8').catch(() => '');
+      for (const key of KEPT_PLIST_KEYS) {
+        if (extraEnv[key] !== undefined) continue;
+        const old = plistEnvValue(before, key);
+        if (old !== undefined) extraEnv[key] = old;
       }
       const content = buildPlist({
         label,
