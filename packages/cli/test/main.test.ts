@@ -103,6 +103,17 @@ describe('capi main', () => {
     expect(one.stdout()).toMatch(/--brief-file <path\|->/);
     expect(one.stdout()).toMatch(/capi task new "Add login page"/);
 
+    // A local command prints its usage and does nothing (no LaunchAgent written).
+    for (const words of [
+      ['daemon', 'install', '--help'],
+      ['uninstall', '--help'],
+      ['self-update', '--help'],
+    ]) {
+      const l = capture(words);
+      expect(await main(l.io)).toBe(0);
+      expect(l.stdout()).toMatch(/Usage: capi /);
+    }
+
     const s = capture(['schema', 'task']);
     expect(await main(s.io)).toBe(0);
     const methods = (envelope(s.stdout()) as { data: { methods: Record<string, unknown> } }).data
