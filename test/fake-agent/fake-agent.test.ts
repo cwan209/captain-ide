@@ -232,15 +232,18 @@ describe('fake agent', () => {
   test('permission dialog raises Notification and Enter approves; "2" declines', async () => {
     const script = '- permission: { tool: Bash }\n- permission: { tool: Write }\n- exit: 0';
     const r = await runAgent({ script, stdin: ['', '2'] });
-    expect(events(r)).toEqual([
+    // Notification is fired without waiting, as Claude does, and each hook is its own process, so
+    // its line can land after a later awaited hook: check the awaited order and the count apart.
+    expect(events(r).filter((e) => e !== 'Notification')).toEqual([
       'SessionStart',
-      'Notification',
       'PreToolUse',
       'PostToolUse',
-      'Notification',
       'SessionEnd',
     ]);
-    expect(r.hooks[1]).toMatchObject({ notification_type: 'permission_prompt' });
+    const notifications = r.hooks.filter((h) => h['hook_event_name'] === 'Notification');
+    expect(notifications).toHaveLength(2);
+    for (const n of notifications)
+      expect(n).toMatchObject({ notification_type: 'permission_prompt' });
     expect(r.log.filter((e) => e.t === 'permission').map((e) => e['approved'])).toEqual([
       true,
       false,
