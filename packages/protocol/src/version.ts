@@ -6,3 +6,14 @@
  */
 export const PROTOCOL_VERSION = '1.0.0';
 export const PROTOCOL_STABILITY = 'frozen' as 'unstable' | 'frozen';
+
+/**
+ * Whether the daemon accepts a client's `hello.protocol` (docs/PROTOCOL.md): same major version.
+ * Within a major, versions only add, so an older client still finds everything it calls and a newer
+ * one (a `capi` hook updated before the daemon restarts) gets `unknown method` only for what is new.
+ */
+export function isCompatibleProtocol(daemon: string, client: string): boolean {
+  const major = (v: string) => /^(\d+)\.\d+\.\d+$/.exec(v)?.[1];
+  const d = major(daemon);
+  return d !== undefined && d === major(client);
+}

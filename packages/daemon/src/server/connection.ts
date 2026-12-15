@@ -5,6 +5,7 @@ import {
   FrameDecoder,
   HelloSchema,
   PROTOCOL_VERSION,
+  isCompatibleProtocol,
   TerminalFrameDecoder,
   encodeFrame,
   encodeSnapshot,
@@ -169,8 +170,8 @@ export function handleConnection(
         fail({ code: 'usage', message: 'first frame must be hello' });
         return;
       }
-      if (hello.data.protocol !== PROTOCOL_VERSION) {
-        // No compatibility matrix: one person, one repo, one build (§7.7).
+      if (!isCompatibleProtocol(PROTOCOL_VERSION, hello.data.protocol)) {
+        // Same major is enough: within it the protocol only adds (§7.7, docs/PROTOCOL.md).
         fail({
           code: 'version_mismatch',
           message: `daemon speaks protocol ${PROTOCOL_VERSION}, client ${hello.data.protocol}`,
