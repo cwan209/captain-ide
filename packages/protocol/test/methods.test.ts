@@ -15,7 +15,7 @@ describe('method table', () => {
   test('every method has a summary, a CLI path, and examples that use that path', () => {
     for (const m of all) {
       expect(m.summary.length, m.name).toBeGreaterThan(10);
-      const prefix = `cap ${cliPath(m).join(' ')}`;
+      const prefix = `capi ${cliPath(m).join(' ')}`;
       for (const ex of m.cli.examples) expect(ex.startsWith(prefix), `${m.name}: ${ex}`).toBe(true);
     }
   });
@@ -57,7 +57,7 @@ describe('method table', () => {
     expect(METHODS['ask.dismiss'].perm.external).toBeUndefined();
   });
 
-  test('params and results convert to JSON Schema (for cap schema)', () => {
+  test('params and results convert to JSON Schema (for capi schema)', () => {
     for (const m of all) {
       expect(() => z.toJSONSchema(m.params, { io: 'input' }), `${m.name} params`).not.toThrow();
       expect(() => z.toJSONSchema(m.result), `${m.name} result`).not.toThrow();

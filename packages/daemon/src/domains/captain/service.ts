@@ -25,7 +25,7 @@ import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
 
 /**
  * "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and Bash
- * runs without asking only for `cap` and a few read-only commands. dontAsk refuses the rest instead
+ * runs without asking only for `capi` and a few read-only commands. dontAsk refuses the rest instead
  * of showing a dialog nobody would see. The real boundary is the sandbox (§22.2).
  */
 export const CAPTAIN_POLICY: RunPolicy = {
@@ -34,7 +34,7 @@ export const CAPTAIN_POLICY: RunPolicy = {
     'Read',
     'Grep',
     'Glob',
-    'Bash(cap:*)',
+    'Bash(capi:*)',
     'Bash(git status:*)',
     'Bash(git log:*)',
     'Bash(ls:*)',
@@ -168,9 +168,9 @@ export class CaptainService {
   }
 
   /**
-   * `cap captain checkpoint` (§11): store Captain's note with the daemon's digest, write the files,
+   * `capi captain checkpoint` (§11): store Captain's note with the daemon's digest, write the files,
    * and (rotate, the default) replace the session once its current turn is over, so the next one
-   * starts small from `cap captain prime`. Only a headless Captain rotates: a terminal belongs to
+   * starts small from `capi captain prime`. Only a headless Captain rotates: a terminal belongs to
    * the person.
    */
   async checkpoint(
@@ -272,7 +272,7 @@ export class CaptainService {
       : 'it has been a while';
     void this.notify(
       'system',
-      `Checkpoint time (${why}). Run \`cap captain checkpoint --note "<what the next session must know that the task tree and asks don't say>"\`. After this turn a fresh session continues from it.`,
+      `Checkpoint time (${why}). Run \`capi captain checkpoint --note "<what the next session must know that the task tree and asks don't say>"\`. After this turn a fresh session continues from it.`,
     );
   }
 
@@ -324,7 +324,7 @@ export class CaptainService {
     return { turnId, runId: run.id, outcome: run.state === 'queued' ? 'queued' : 'delivered' };
   }
 
-  /** `cap captain say`: Captain chose to tell the person something (§11). */
+  /** `capi captain say`: Captain chose to tell the person something (§11). */
   say(callerRun: RunId, text: string): { message: CaptainMessage } {
     const run = this.d.runs.get(callerRun);
     if (run.role !== 'captain') throw new CaptainError('forbidden', 'only Captain may say');
@@ -577,7 +577,7 @@ export class CaptainService {
       if (ask.routeTo !== 'captain') return;
       void this.notify(
         'agent',
-        `Question ${shortId(ask.id)} from ${ask.author}${ask.taskId === null ? '' : ` on task ${shortId(ask.taskId)}`}: ${ask.body}\nAnswer it with \`cap ask answer ${shortId(ask.id)} --text "…"\`, or ask the person.`,
+        `Question ${shortId(ask.id)} from ${ask.author}${ask.taskId === null ? '' : ` on task ${shortId(ask.taskId)}`}: ${ask.body}\nAnswer it with \`capi ask answer ${shortId(ask.id)} --text "…"\`, or ask the person.`,
       );
     }
   }

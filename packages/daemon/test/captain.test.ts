@@ -19,14 +19,14 @@ describe('Chat: turn assembly', () => {
     expect(row).toMatchObject({ turnId, origin: 'user', kind: 'user_text' });
     const rows = [
       ...chat.onEvent(ev({ t: 'user_input', text: wire, midTurn: false })),
-      ...chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'cap task tree', ok: true })),
+      ...chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'capi task tree', ok: true })),
       ...chat.onEvent(ev({ t: 'assistant_text', text: 'Nothing is blocked.' })),
       ...chat.onEvent(
         ev({ t: 'turn_ended', lastMessage: 'Nothing is blocked.', backgroundWork: false }),
       ),
     ];
     expect(rows.map((r) => [r.turnId === turnId, r.origin, r.kind, r.body])).toEqual([
-      [true, 'user', 'tool_call', 'cap task tree'],
+      [true, 'user', 'tool_call', 'capi task tree'],
       [true, 'user', 'assistant_text', 'Nothing is blocked.'],
     ]);
     expect(chat.pendingTurns).toBe(0);
@@ -61,7 +61,7 @@ describe('Chat: turn assembly', () => {
 
   test('unprompted output is one system turn until Stop', () => {
     const chat = new Chat();
-    const a = chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'cap task tree' }));
+    const a = chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'capi task tree' }));
     const b = chat.onEvent(ev({ t: 'assistant_text', text: 'checked' }));
     const c = chat.onEvent(ev({ t: 'turn_ended', lastMessage: 'checked', backgroundWork: false }));
     expect(a[0]?.origin).toBe('system');

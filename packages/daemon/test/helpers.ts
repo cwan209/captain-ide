@@ -16,7 +16,7 @@ import { createLogger } from '../src/log.ts';
 
 export const FIXTURES = resolve(import.meta.dirname, 'fixtures');
 export const FAKE_CLAUDE = join(FIXTURES, 'fake-claude.sh');
-// Stand-in for the installed cap (lives with the cli package; referenced by path only).
+// Stand-in for the installed capi CLI (lives with the cli package; referenced by path only).
 export const CAP = resolve(import.meta.dirname, '../../cli/test/fixtures/cap.ts');
 
 // Run from a git hook (lefthook's pre-push), git exports GIT_DIR and friends. A scratch repo's

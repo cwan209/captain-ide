@@ -36,7 +36,7 @@ export const taskMethods = defineMethods('task', {
       fileArgs: ['brief', 'acceptance'],
       aliases: { parent: 'parentId' },
       examples: [
-        'cap task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md',
+        'capi task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md',
       ],
     },
   }),
@@ -51,7 +51,7 @@ export const taskMethods = defineMethods('task', {
     }),
     mutates: false,
     perm: READ_ANY,
-    cli: { positional: ['id'], examples: ['cap task get t_9c1d --json'] },
+    cli: { positional: ['id'], examples: ['capi task get t_9c1d --json'] },
   }),
 
   tree: method({
@@ -66,7 +66,7 @@ export const taskMethods = defineMethods('task', {
     perm: READ_ANY,
     cli: {
       positional: ['rootId'],
-      examples: ['cap task tree', 'cap task tree t_7f3a --depth 2 --json'],
+      examples: ['capi task tree', 'capi task tree t_7f3a --depth 2 --json'],
     },
   }),
 
@@ -79,7 +79,7 @@ export const taskMethods = defineMethods('task', {
     cli: {
       path: ['task', 'set'],
       positional: ['id'],
-      examples: ['cap task set t_9c1d --intent verify --expect-version 7'],
+      examples: ['capi task set t_9c1d --intent verify --expect-version 7'],
     },
   }),
 
@@ -96,7 +96,7 @@ export const taskMethods = defineMethods('task', {
     perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
     cli: {
       positional: ['id', 'newParentId'],
-      examples: ['cap task move t_9c1d t_7f3a --expect-version 3'],
+      examples: ['capi task move t_9c1d t_7f3a --expect-version 3'],
     },
   }),
 
@@ -109,7 +109,7 @@ export const taskMethods = defineMethods('task', {
     cli: {
       path: ['task', 'block'],
       positional: ['blockerId', 'blockedId'],
-      examples: ['cap task block t_1111 t_2222   # t_1111 blocks t_2222'],
+      examples: ['capi task block t_1111 t_2222   # t_1111 blocks t_2222'],
     },
   }),
 
@@ -122,7 +122,7 @@ export const taskMethods = defineMethods('task', {
     cli: {
       path: ['task', 'unblock'],
       positional: ['blockerId', 'blockedId'],
-      examples: ['cap task unblock t_1111 t_2222'],
+      examples: ['capi task unblock t_1111 t_2222'],
     },
   }),
 
@@ -146,7 +146,7 @@ export const taskMethods = defineMethods('task', {
     cli: {
       positional: ['id'],
       fileArgs: ['text'],
-      examples: ['cap task log t_9c1d --kind evidence --text "all 42 tests pass"'],
+      examples: ['capi task log t_9c1d --kind evidence --text "all 42 tests pass"'],
     },
   }),
 
@@ -167,7 +167,7 @@ export const taskMethods = defineMethods('task', {
     }),
     mutates: false,
     perm: READ_ANY,
-    cli: { positional: ['id'], examples: ['cap task history t_9c1d --limit 20'] },
+    cli: { positional: ['id'], examples: ['capi task history t_9c1d --limit 20'] },
   }),
 
   archive: method({
@@ -180,7 +180,7 @@ export const taskMethods = defineMethods('task', {
     result: z.object({ archived: z.int().nonnegative(), worktreesRemoved: z.int().nonnegative() }),
     mutates: true,
     perm: { user: 'any', captain: 'any' },
-    cli: { positional: ['id'], examples: ['cap task archive t_7f3a --stop-runs'] },
+    cli: { positional: ['id'], examples: ['capi task archive t_7f3a --stop-runs'] },
   }),
 
   unarchive: method({
@@ -189,7 +189,7 @@ export const taskMethods = defineMethods('task', {
     result: z.object({ restored: z.int().nonnegative() }),
     mutates: true,
     perm: { user: 'any', captain: 'any' },
-    cli: { positional: ['id'], examples: ['cap task unarchive t_7f3a'] },
+    cli: { positional: ['id'], examples: ['capi task unarchive t_7f3a'] },
   }),
 
   delete: method({
@@ -212,7 +212,7 @@ export const taskMethods = defineMethods('task', {
     perm: { user: 'any' },
     cli: {
       positional: ['id'],
-      examples: ['cap task delete t_7f3a --dry-run', 'cap task delete t_7f3a --yes'],
+      examples: ['capi task delete t_7f3a --dry-run', 'capi task delete t_7f3a --yes'],
     },
   }),
 });

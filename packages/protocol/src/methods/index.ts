@@ -22,7 +22,7 @@ export { WebSessionSchema, type WebSession } from './web.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
 /**
- * The one method table (§10.1). Daemon dispatch, permission checks, `cap` and the UI all derive
+ * The one method table (§10.1). Daemon dispatch, permission checks, `capi` and the UI all derive
  * from it. A UI action that is not a method here does not exist.
  */
 export const METHODS = {

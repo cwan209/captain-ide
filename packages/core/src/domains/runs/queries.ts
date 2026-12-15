@@ -49,7 +49,7 @@ export function active(db: Db): RunRecord[] {
   return selectRuns(db, "WHERE state NOT IN ('exited', 'killed', 'interrupted') ORDER BY id", []);
 }
 
-/** Socket identity (§10.4): the token an agent's `cap` presents → its run. Live runs only. */
+/** Socket identity (§10.4): the token an agent's `capi` presents → its run. Live runs only. */
 export function byToken(db: Db, token: string): RunRecord | null {
   if (token === '') return null;
   const [run] = selectRuns(

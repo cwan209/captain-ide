@@ -10,8 +10,8 @@ export interface LocalIo extends Out, Files {
 }
 
 /**
- * Hand-written commands that must work without the daemon (§4.7): `cap hook` (writes a spool when
- * captaind is down), `cap daemon *`. Everything else is generated from the method table.
+ * Hand-written commands that must work without the daemon (§4.7): `capi hook` (writes a spool when
+ * captaind is down), `capi daemon *`. Everything else is generated from the method table.
  */
 export interface LocalCommand {
   path: readonly string[];
@@ -25,7 +25,7 @@ export const LOCAL_COMMANDS: readonly LocalCommand[] = [
     path: ['hook'],
     summary:
       'Deliver an agent hook payload (stdin) to the daemon; spools when it is down. Never fails.',
-    usage: 'cap hook <event>   (run by agent hooks, not by hand)',
+    usage: 'capi hook <event>   (run by agent hooks, not by hand)',
     run: (args) => runHook(args),
   },
   {
@@ -41,7 +41,7 @@ export const LOCAL_COMMANDS: readonly LocalCommand[] = [
     path: ['open'],
     summary:
       'Open the browser version, signed in with a one-time link. --print only prints the link.',
-    usage: 'cap open [--print]',
+    usage: 'capi open [--print]',
     run: (args, io) => runOpen(args, io),
   },
 ];

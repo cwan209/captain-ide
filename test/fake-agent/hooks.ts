@@ -71,7 +71,7 @@ export function runHook(
   opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; kill?: AbortSignal },
 ): Promise<HookResult> {
   return new Promise((resolve) => {
-    // Its own process group, so a kill reaches `cap` under the shell, as Claude's kill does.
+    // Its own process group, so a kill reaches `capi` under the shell, as Claude's kill does.
     const child = spawn('sh', ['-c', command], {
       cwd: opts.cwd,
       env: opts.env,

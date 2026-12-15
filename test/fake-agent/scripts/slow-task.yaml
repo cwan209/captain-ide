@@ -4,8 +4,8 @@
 - sh: |
     set -e
     J="node $FAKE_AGENT_DIR/jget.ts"
-    TASK=$(cap whoami --json | $J data.taskId)
-    cap task log "$TASK" --kind evidence --text "fake agent: all checks pass" --json
-    VERSION=$(cap task get "$TASK" --json | $J data.task.version)
-    cap task set "$TASK" --intent verify --expect-version "$VERSION" --json
+    TASK=$(capi whoami --json | $J data.taskId)
+    capi task log "$TASK" --kind evidence --text "fake agent: all checks pass" --json
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
 - stop: 'Done: evidence logged, task handed to verification.'

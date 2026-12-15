@@ -6,14 +6,14 @@ import { join, resolve } from 'node:path';
 import { FrameDecoder, PROTOCOL_VERSION, encodeFrame } from '@captain/protocol';
 
 /**
- * `cap hook <event>`: the command every Claude hook runs (§8.2). Reads the payload from stdin and
+ * `capi hook <event>`: the command every Claude hook runs (§8.2). Reads the payload from stdin and
  * delivers it as run.signal. It must be fast and never fail the agent: 1 s budget, and when the
  * daemon is unreachable (restarting, upgrading) the signal goes to the spool and is replayed on
  * startup (§7.2). Exit code is always 0 and nothing is printed for hooks, because some hooks' stdout
  * becomes part of the agent's context; the one exception is a permission decision the person made
  * in Captain, which PermissionRequest prints in the agent's format (§8.2).
  *
- * `cap hook statusline` is the exception: it must print a status line. It prints the user's own
+ * `capi hook statusline` is the exception: it must print a status line. It prints the user's own
  * statusLine command output, so Captain's statusLine is invisible to the person.
  */
 

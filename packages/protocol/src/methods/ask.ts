@@ -27,7 +27,7 @@ export const askMethods = defineMethods('ask', {
     cli: {
       positional: ['body'],
       fileArgs: ['body'],
-      examples: ['cap ask create "Postgres or SQLite for the cache?" --route-to user'],
+      examples: ['capi ask create "Postgres or SQLite for the cache?" --route-to user'],
     },
   }),
 
@@ -41,7 +41,7 @@ export const askMethods = defineMethods('ask', {
     result: pageOf(AskSchema),
     mutates: false,
     perm: READ_ANY,
-    cli: { examples: ['cap ask list --state open --json'] },
+    cli: { examples: ['capi ask list --state open --json'] },
   }),
 
   answer: method({
@@ -54,7 +54,7 @@ export const askMethods = defineMethods('ask', {
     cli: {
       positional: ['id'],
       fileArgs: ['text'],
-      examples: ['cap ask answer a_13ef --text "Use Postgres"'],
+      examples: ['capi ask answer a_13ef --text "Use Postgres"'],
     },
   }),
 
@@ -74,8 +74,8 @@ export const askMethods = defineMethods('ask', {
     cli: {
       positional: ['id'],
       examples: [
-        'cap ask decide a_13ef --decision allow',
-        'cap ask decide a_13ef --decision deny --message "use the test database"',
+        'capi ask decide a_13ef --decision allow',
+        'capi ask decide a_13ef --decision deny --message "use the test database"',
       ],
     },
   }),
@@ -87,7 +87,7 @@ export const askMethods = defineMethods('ask', {
     result: z.object({ ask: AskSchema }),
     mutates: true,
     perm: { user: 'any', captain: 'routed_to_me', leader: 'routed_to_me' },
-    cli: { positional: ['id'], examples: ['cap ask route a_13ef --route-to user'] },
+    cli: { positional: ['id'], examples: ['capi ask route a_13ef --route-to user'] },
   }),
 
   dismiss: method({
@@ -96,6 +96,9 @@ export const askMethods = defineMethods('ask', {
     result: z.object({ ask: AskSchema }),
     mutates: true,
     perm: { user: 'any', captain: 'routed_to_me', leader: 'routed_to_me' },
-    cli: { positional: ['id'], examples: ['cap ask dismiss a_13ef --reason "no longer relevant"'] },
+    cli: {
+      positional: ['id'],
+      examples: ['capi ask dismiss a_13ef --reason "no longer relevant"'],
+    },
   }),
 });

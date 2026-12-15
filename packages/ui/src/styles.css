@@ -258,6 +258,11 @@ p {
   background: #2a1513;
   color: #f0b3ad;
 }
+.banner-hint {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.85;
+}
 .page {
   flex: 1;
   min-height: 0;

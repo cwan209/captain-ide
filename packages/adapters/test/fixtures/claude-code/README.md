@@ -20,4 +20,4 @@ What the recording showed, compared with the hand-written versions:
   `transcript_path`, `prompt_id`, `permission_mode`, `model` and `context_window` where relevant.
 
 To record again: start captaind with `CAPTAIN_RECORD_FIXTURES=1` (it passes the variable to agents)
-and `cap hook` appends every payload to `$CAPTAIN_HOME/fixtures/<event>.jsonl`.
+and `capi hook` appends every payload to `$CAPTAIN_HOME/fixtures/<event>.jsonl`.

@@ -142,8 +142,8 @@ export class AsksService {
         `[Captain] Question ${shortId(ask.id)} for you from ${from}${task}:`,
         ask.body,
         '',
-        `Answer: cap ask answer ${shortId(ask.id)} --text "..."`,
-        `Can't answer it: cap ask route ${shortId(ask.id)} --route-to user`,
+        `Answer: capi ask answer ${shortId(ask.id)} --text "..."`,
+        `Can't answer it: capi ask route ${shortId(ask.id)} --route-to user`,
       ].join('\n'),
     );
   }

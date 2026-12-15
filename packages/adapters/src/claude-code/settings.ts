@@ -3,7 +3,7 @@
  * layers (spike §5), so this adds Captain's hooks without touching the user's own files.
  */
 
-/** Hooks Captain listens to (§8.2). Each one runs `cap hook <event>` with the payload on stdin. */
+/** Hooks Captain listens to (§8.2). Each one runs `capi hook <event>` with the payload on stdin. */
 export const HOOK_EVENTS = [
   'SessionStart',
   'UserPromptSubmit',
@@ -25,7 +25,7 @@ const TOOL_EVENTS: ReadonlySet<HookEvent> = new Set([
   'PermissionRequest',
 ]);
 
-/** `cap hook` gives up after 1 s and spools; the agent-side timeout is only a backstop. */
+/** `capi hook` gives up after 1 s and spools; the agent-side timeout is only a backstop. */
 const HOOK_TIMEOUT_S = 5;
 /**
  * PermissionRequest holds the hook open while the person decides in Captain (§8.2). The daemon
@@ -34,7 +34,7 @@ const HOOK_TIMEOUT_S = 5;
  */
 export const PERMISSION_HOOK_TIMEOUT_S = 600;
 
-/** POSIX single-quote: hook commands run through a shell, and cap may live under a path with spaces. */
+/** POSIX single-quote: hook commands run through a shell, and the capi CLI may live under a path with spaces. */
 export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`;
 }
@@ -70,7 +70,7 @@ export function buildSettings(capPath: string, sandbox?: SandboxSpec): ClaudeSet
   }
   return {
     hooks,
-    // Only one statusLine exists; `cap hook statusline` runs the user's own one and prints its output.
+    // Only one statusLine exists; `capi hook statusline` runs the user's own one and prints its output.
     statusLine: { type: 'command', command: `${cap} hook statusline` },
     // Default is `hold` (ask a person). Without this, Captain's messages wait forever (spike §2).
     crossSessionInbound: 'accept',

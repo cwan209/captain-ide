@@ -1,7 +1,8 @@
 import { DEFAULT_AGENT_LIMITS, type AgentLimitValues } from './server/limits.ts';
 import { DEFAULT_ALLOWED_DOMAINS } from '@captain/adapters';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 /** Where everything lives. Dev daemons use ~/.captain-dev so they never touch real data (§7.1). */
 export interface DaemonConfig {
@@ -17,7 +18,7 @@ export interface DaemonConfig {
   userKeyPath: string;
   epochPath: string;
   buildHash: string;
-  /** `cap` that agents and hooks call: the copy installed with this daemon (§7.7). */
+  /** `capi` that agents and hooks call: the copy installed with this daemon (§7.7). */
   capPath: string;
   /** Agent executable for the Claude adapter (default `claude` on the agent's PATH). */
   claudePath: string | undefined;
@@ -60,12 +61,30 @@ export interface DaemonConfig {
   checkpointAtCtxPct: number;
 }
 
+/**
+ * The CLI was `cap` until 12/15. A LaunchAgent written before the rename still names `…/bin/cap`,
+ * which no longer exists, and every hook would then fail with exit 127 (so turns never end in the
+ * dock). Follow the rename when the old file is gone and the new one sits next to it.
+ */
+export function capPathFrom(
+  fromEnv: string | undefined,
+  repoBin: string,
+  exists: (p: string) => boolean = existsSync,
+): string {
+  if (fromEnv === undefined || fromEnv === '') return repoBin;
+  if (basename(fromEnv) === 'cap' && !exists(fromEnv)) {
+    const renamed = join(dirname(fromEnv), 'capi');
+    if (exists(renamed)) return renamed;
+  }
+  return fromEnv;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
   const home = resolve(
     env['CAPTAIN_HOME'] ??
       join(homedir(), env['CAPTAIN_DEV'] === '1' ? '.captain-dev' : '.captain'),
   );
-  const repoBin = resolve(import.meta.dirname, '../../cli/bin/cap');
+  const repoBin = resolve(import.meta.dirname, '../../cli/bin/capi');
   return {
     home,
     socketPath: join(home, 'captaind.sock'),
@@ -77,7 +96,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     userKeyPath: join(home, 'user.key'),
     epochPath: join(home, 'daemon.epoch'),
     buildHash: env['CAPTAIN_BUILD_HASH'] ?? 'dev',
-    capPath: env['CAPTAIN_CAP_PATH'] ?? repoBin,
+    capPath: capPathFrom(env['CAPTAIN_CAP_PATH'], repoBin),
     claudePath: env['CAPTAIN_CLAUDE_PATH'],
     sandbox:
       env['CAPTAIN_SANDBOX'] === '0'

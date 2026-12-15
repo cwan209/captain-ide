@@ -46,15 +46,15 @@ async function setup(trust: 'trusted' | 'untrusted' | 'unknown' = 'trusted', gra
 }
 
 describe('a worker run with a fake claude in a pty', () => {
-  test('hooks flow through cap hook into run state; send, screen, stop', async () => {
-    // The graceful stop waits for the SessionEnd hook, a `cap hook` process. The helpers' 300 ms
+  test('hooks flow through capi hook into run state; send, screen, stop', async () => {
+    // The graceful stop waits for the SessionEnd hook, a `capi hook` process. The helpers' 300 ms
     // grace is shorter than that under load (a parallel typecheck in pre-push), and the SIGTERM that
     // follows cut the hook off. 5 s is the daemon's default.
     const { svc, events, start, config } = await setup('trusted', 5000);
     const run = await start();
     expect(run.state).toBe('starting');
 
-    // SessionStart, UserPromptSubmit and Stop all go through `cap hook` → run.signal.
+    // SessionStart, UserPromptSubmit and Stop all go through `capi hook` → run.signal.
     await until(() => events.some((e) => e.event.t === 'turn_ended'), 8000, 'first turn_ended');
     expect(events.map((e) => e.event.t)).toEqual([
       'session_started',

@@ -42,7 +42,7 @@ export type CaptainMode = z.infer<typeof CaptainModeSchema>;
 /**
  * A Captain checkpoint (§11): what a fresh Captain session needs to carry on. `note` is Captain's
  * own summary; `digest` is the daemon's (tree, open asks, recent decisions) with the note in it.
- * With `rotate`, the session that wrote it ends and the next one starts from `cap captain prime`.
+ * With `rotate`, the session that wrote it ends and the next one starts from `capi captain prime`.
  */
 export const CheckpointSchema = z.object({
   id: CheckpointIdSchema,

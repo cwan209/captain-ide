@@ -48,7 +48,7 @@ export const systemMethods = defineMethods('system', {
     result: IdentitySchema,
     mutates: false,
     perm: READ_ANY,
-    cli: { path: ['whoami'], examples: ['cap whoami --json'] },
+    cli: { path: ['whoami'], examples: ['capi whoami --json'] },
   }),
 
   status: method({
@@ -57,7 +57,7 @@ export const systemMethods = defineMethods('system', {
     result: DaemonStatusSchema,
     mutates: false,
     perm: READ_ANY,
-    cli: { path: ['status'], examples: ['cap status --json'] },
+    cli: { path: ['status'], examples: ['capi status --json'] },
   }),
 
   clockAdvance: method({
@@ -69,7 +69,7 @@ export const systemMethods = defineMethods('system', {
     result: z.object({ now: z.iso.datetime({ offset: false }) }),
     mutates: false,
     perm: { user: 'any' },
-    cli: { hidden: true, examples: ['cap system clockAdvance --by 20m'] },
+    cli: { hidden: true, examples: ['capi system clockAdvance --by 20m'] },
   }),
 
   orphans: method({
@@ -79,7 +79,7 @@ export const systemMethods = defineMethods('system', {
     result: z.object({ runDirs: z.array(z.string()), worktrees: z.array(z.string()) }),
     mutates: false,
     perm: READ_ANY,
-    cli: { path: ['orphans', 'list'], examples: ['cap orphans list --json'] },
+    cli: { path: ['orphans', 'list'], examples: ['capi orphans list --json'] },
   }),
 
   removeOrphans: method({
@@ -93,7 +93,7 @@ export const systemMethods = defineMethods('system', {
     cli: {
       path: ['orphans', 'remove'],
       examples: [
-        `cap orphans remove --params '{"paths":["/Users/me/.captain/runs/r_1234"]}' --yes`,
+        `capi orphans remove --params '{"paths":["/Users/me/.captain/runs/r_1234"]}' --yes`,
       ],
     },
   }),

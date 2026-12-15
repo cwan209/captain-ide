@@ -18,6 +18,7 @@ import {
   type ProcRow,
 } from './procTree.ts';
 import { Screen, type Snapshot } from './screen.ts';
+import { ensureSpawnHelper, nodePtyDir } from './spawnHelper.ts';
 import type { TrustState } from './trust.ts';
 
 const execFileAsync = promisify(execFile);
@@ -104,6 +105,7 @@ export class Supervisor {
   private readonly runs = new Map<RunId, Managed>();
   /** sessionRef → run: one live process per session, the only lock Claude has (spike §4). */
   private readonly sessions = new Map<string, RunId>();
+  private spawnHelperChecked = false;
   private readonly opts: Required<Omit<SupervisorOptions, 'initialSize'>> & {
     initialSize: { cols: number; rows: number };
   };
@@ -117,6 +119,21 @@ export class Supervisor {
       initialSize: { cols: 120, rows: 40 },
       ...opts,
     };
+  }
+
+  /** Once per daemon, before the first pty: see spawnHelper.ts. */
+  private checkSpawnHelper(): void {
+    if (this.spawnHelperChecked) return;
+    this.spawnHelperChecked = true;
+    try {
+      const r = ensureSpawnHelper(nodePtyDir());
+      if (r.state === 'fixed') this.opts.log.info('made node-pty spawn-helper executable', r);
+      if (r.state === 'missing' || r.state === 'unfixable') {
+        this.opts.log.error('node-pty spawn-helper is not usable; pty runs will fail', r);
+      }
+    } catch (err) {
+      this.opts.log.warn('could not check node-pty spawn-helper', errorFields(err));
+    }
   }
 
   get runsDir(): string {
@@ -180,6 +197,7 @@ export class Supervisor {
 
     let pid: number;
     if (plan.kind === 'pty') {
+      this.checkSpawnHelper();
       // node-pty makes the child a session and group leader, so -pid reaches its whole group.
       pty = spawnPty(plan.file, [...plan.args], {
         name: 'xterm-256color',

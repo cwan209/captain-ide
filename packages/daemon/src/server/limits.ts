@@ -64,7 +64,7 @@ export class AgentLimits {
       throw new CaptainError(
         'forbidden',
         `run ${caller.run.id} already created ${made} tasks (limit ${this.values.maxChildrenPerAgent})`,
-        'ask the person (cap ask) if the work really needs more tasks',
+        'ask the person (capi ask) if the work really needs more tasks',
         { limit: 'maxChildrenPerAgent' },
       );
     }

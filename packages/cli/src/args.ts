@@ -9,7 +9,7 @@ export interface GlobalOpts {
   dryRun: boolean;
   yes: boolean;
   idempotencyKey?: string;
-  /** Raw JSON params, merged under the flags (`cap call`, and an escape hatch everywhere). */
+  /** Raw JSON params, merged under the flags (`capi call`, and an escape hatch everywhere). */
   params?: string;
   /** Keep only these fields of listed objects in the output. */
   fields?: string[];
@@ -41,8 +41,8 @@ const usage = (message: string, hint?: string): CaptainError =>
   new CaptainError('usage', message, hint);
 
 /**
- * Split off the global flags. They may appear anywhere, so `cap task tree --json` and
- * `cap --json task tree` both work. Everything after `--` is left alone.
+ * Split off the global flags. They may appear anywhere, so `capi task tree --json` and
+ * `capi --json task tree` both work. Everything after `--` is left alone.
  */
 export function extractGlobals(
   argv: readonly string[],
@@ -134,7 +134,7 @@ export function commandSpec(method: MethodDef): CommandSpec {
     const target = flags.get(kebab(key));
     if (target) add({ ...target, name: kebab(alias) });
   }
-  // One level of nesting: `cap task set t_1 --intent verify` fills patch.intent. A nested name that
+  // One level of nesting: `capi task set t_1 --intent verify` fills patch.intent. A nested name that
   // collides with a top-level one is reachable only through JSON (`--patch '{...}'`).
   for (const [key, schema] of Object.entries(shape)) {
     const nested = objectShape(schema);
@@ -262,7 +262,7 @@ export function validateParams(method: MethodDef, params: unknown): unknown {
   throw new CaptainError(
     'validation',
     `invalid params for ${method.name}: ${where}${first?.message ?? 'invalid'}`,
-    `see \`cap ${(method.cli.path ?? method.name.split('.')).join(' ')} --help\``,
+    `see \`capi ${(method.cli.path ?? method.name.split('.')).join(' ')} --help\``,
     { issues },
   );
 }

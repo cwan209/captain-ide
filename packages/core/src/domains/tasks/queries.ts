@@ -144,7 +144,7 @@ function parseCursor(cursor: string): number {
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** One line per event for humans and agents; the full payload is in `cap events tail`. */
+/** One line per event for humans and agents; the full payload is in `capi events tail`. */
 function describe(e: Event): string {
   const p = e.payload;
   if (e.type === 'task.created') return `created "${String(asRecord(p['task'])['title'])}"`;

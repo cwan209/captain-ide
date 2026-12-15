@@ -69,5 +69,10 @@ export interface ConfirmRequest {
 export type TransportStatus =
   | { state: 'connecting' }
   | { state: 'connected'; actor: string; daemonEpoch: number }
-  | { state: 'disconnected'; retryInMs: number }
+  | {
+      state: 'disconnected';
+      retryInMs: number;
+      /** What the client did or what the person can do about it, e.g. after trying to start captaind. */
+      hint?: string;
+    }
   | { state: 'version_mismatch'; daemonBuild: string; clientBuild: string };

@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('cap hook', () => {
+describe('capi hook', () => {
   test('daemon unreachable: spools the signal, prints nothing, exits 0', async () => {
     const home = mkdtempSync('/tmp/cpt-hook-');
     const runId = newId('run');
@@ -48,7 +48,7 @@ describe('cap hook', () => {
   });
 });
 
-describe('cap daemon', () => {
+describe('capi daemon', () => {
   test('plist: restart on crash only, throttled, interactive, escaped', () => {
     const xml = buildPlist({
       label: 'dev.captain.daemon',
@@ -66,23 +66,23 @@ describe('cap daemon', () => {
     expect(xml).toContain('<string>/Users/me/.captain/logs/captaind.err.log</string>');
   });
 
-  test('daemon entry is found from the source tree and from the bundled cap in dist/', () => {
+  test('daemon entry is found from the source tree and from the bundled capi CLI in dist/', () => {
     const daemonMain = resolve(import.meta.dirname, '../../daemon/src/main.ts');
     expect(repoDaemonEntry(resolve(import.meta.dirname, '../src/local'))).toBe(daemonMain);
     expect(repoDaemonEntry(resolve(import.meta.dirname, '../dist'))).toBe(daemonMain);
   });
 
-  test('plist env from the installer: build hash, installed cap, workspace; nothing else', () => {
+  test('plist env from the installer: build hash, installed capi CLI, workspace; nothing else', () => {
     expect(
       plistExtraEnv({
         CAPTAIN_BUILD_HASH: 'abc123',
-        CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/cap',
+        CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/capi',
         CAPTAIN_WORKSPACE: '/h/repo',
         CAPTAIN_RUN_TOKEN: 'never-in-a-plist',
       }),
     ).toEqual({
       CAPTAIN_BUILD_HASH: 'abc123',
-      CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/cap',
+      CAPTAIN_CAP_PATH: '/h/.captain/daemon/current/bin/capi',
       CAPTAIN_WORKSPACE: '/h/repo',
     });
     expect(plistExtraEnv({ CAPTAIN_BUILD_HASH: 'dev', CAPTAIN_WORKSPACE: '' })).toEqual({});

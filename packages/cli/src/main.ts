@@ -30,17 +30,17 @@ const BUILTIN: readonly LocalCommandInfo[] = [
   {
     path: ['help'],
     summary: 'List commands (--json: with methods and permissions).',
-    usage: 'cap help [noun] [--json]',
+    usage: 'capi help [noun] [--json]',
   },
   {
     path: ['schema'],
     summary: 'JSON Schema of the method table, or of one noun or method.',
-    usage: 'cap schema [noun|method] --json',
+    usage: 'capi schema [noun|method] --json',
   },
   {
     path: ['call'],
     summary: 'Call any method directly with JSON params.',
-    usage: "cap call <method> --params '<json>'",
+    usage: "capi call <method> --params '<json>'",
   },
 ];
 
@@ -94,7 +94,7 @@ async function run(io: Io, globals: GlobalOpts, words: string[]): Promise<number
       throw new CaptainError(
         'usage',
         `unknown method ${name ?? '(none)'}`,
-        'list methods with `cap schema --json`',
+        'list methods with `capi schema --json`',
       );
     }
     method = METHODS[name];
@@ -109,13 +109,13 @@ async function run(io: Io, globals: GlobalOpts, words: string[]): Promise<number
       }
       throw new CaptainError(
         'usage',
-        `unknown command: cap ${words
+        `unknown command: capi ${words
           .filter((w) => !w.startsWith('-'))
           .slice(0, 2)
           .join(' ')}`,
         near.length > 0
           ? `${first} commands: ${near.map((c) => c.path.slice(1).join(' ')).join(', ')}`
-          : 'run `cap help` for the list of commands',
+          : 'run `capi help` for the list of commands',
       );
     }
     method = hit.command.method;

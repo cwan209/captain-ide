@@ -1,5 +1,5 @@
 // Invariants every black-box and chaos run must end with (docs/TECH_DESIGN.md §17.5). Checked only
-// through cap and the fake agents' own logs: the test never opens the database.
+// through the capi CLI and the fake agents' own logs: the test never opens the database.
 import {
   canTransition,
   isLive,

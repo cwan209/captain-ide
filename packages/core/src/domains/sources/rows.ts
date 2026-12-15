@@ -38,7 +38,7 @@ export function loadSource(db: Db, ref: string): Source {
     const [row] = rows;
     if (row !== undefined) return sourceFromRow(row);
   }
-  throw new CaptainError('not_found', `no source ${ref}`, 'cap source list shows them');
+  throw new CaptainError('not_found', `no source ${ref}`, 'capi source list shows them');
 }
 
 export function allSources(db: Db): Source[] {

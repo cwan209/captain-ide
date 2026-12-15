@@ -24,7 +24,7 @@ export const watchMethods = defineMethods('watch', {
     perm: { user: 'any', captain: 'any', leader: 'subtree', worker: 'own_task' },
     cli: {
       examples: [
-        `cap watch add --task-id t_9c1d --source gh-mine --match '{"kind":{"in":["pr.ci_failed"]},"data.number":{"eq":12}}' --actions '[{"do":"wake_run"},{"do":"wake_leader"}]'`,
+        `capi watch add --task-id t_9c1d --source gh-mine --match '{"kind":{"in":["pr.ci_failed"]},"data.number":{"eq":12}}' --actions '[{"do":"wake_run"},{"do":"wake_leader"}]'`,
       ],
     },
   }),
@@ -35,7 +35,7 @@ export const watchMethods = defineMethods('watch', {
     result: z.object({ items: z.array(WatchSchema) }),
     mutates: false,
     perm: READ_ANY,
-    cli: { examples: ['cap watch list --task-id t_9c1d --json'] },
+    cli: { examples: ['capi watch list --task-id t_9c1d --json'] },
   }),
 
   remove: method({
@@ -44,7 +44,7 @@ export const watchMethods = defineMethods('watch', {
     result: z.object({ removed: z.boolean() }),
     mutates: true,
     perm: { user: 'any', captain: 'any', leader: 'subtree', worker: 'own_task' },
-    cli: { positional: ['id'], examples: ['cap watch remove sb_77aa'] },
+    cli: { positional: ['id'], examples: ['capi watch remove sb_77aa'] },
   }),
 
   test: method({
@@ -67,7 +67,7 @@ export const watchMethods = defineMethods('watch', {
     perm: READ_ANY,
     cli: {
       examples: [
-        `cap watch test --event '{"kind":"pr.ci_failed","data":{"repo":"owner/repo","number":12,"trusted":true}}'`,
+        `capi watch test --event '{"kind":"pr.ci_failed","data":{"repo":"owner/repo","number":12,"trusted":true}}'`,
       ],
     },
   }),

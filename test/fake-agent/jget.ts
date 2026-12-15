@@ -1,4 +1,4 @@
-// `cap … --json | node "$FAKE_AGENT_DIR/jget.ts" data.task.version`: one value out of JSON on stdin,
+// `capi … --json | node "$FAKE_AGENT_DIR/jget.ts" data.task.version`: one value out of JSON on stdin,
 // so scripts don't depend on jq being installed.
 import { readFileSync } from 'node:fs';
 

@@ -2,16 +2,28 @@ import { accessSync, constants, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { newId } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
-import { loadConfig } from '../src/config.ts';
+import { capPathFrom, loadConfig } from '../src/config.ts';
 import { removalTarget } from '../src/domains/runs/cleanup.ts';
 import { stateAfter } from '../src/domains/runs/reduce.ts';
 import { replaySpool } from '../src/domains/runs/spool.ts';
 import { quietLog } from './helpers.ts';
 
 describe('loadConfig', () => {
-  test('the default cap path exists and is executable, so agents run from a checkout find cap', () => {
+  test('a LaunchAgent from before the cap → capi rename still finds the CLI', () => {
+    const has =
+      (...paths: string[]) =>
+      (p: string) =>
+        paths.includes(p);
+    expect(capPathFrom('/i/bin/cap', '/repo', has('/i/bin/capi'))).toBe('/i/bin/capi');
+    // Somebody's own `cap` that exists is left alone, and so is a path with no capi beside it.
+    expect(capPathFrom('/i/bin/cap', '/repo', has('/i/bin/cap', '/i/bin/capi'))).toBe('/i/bin/cap');
+    expect(capPathFrom('/i/bin/cap', '/repo', has())).toBe('/i/bin/cap');
+    expect(capPathFrom(undefined, '/repo')).toBe('/repo');
+  });
+
+  test('the default capi CLI path exists and is executable, so agents run from a checkout find it', () => {
     const { capPath } = loadConfig({ CAPTAIN_HOME: '/tmp/cpt-config' });
-    expect(capPath).toMatch(/packages\/cli\/bin\/cap$/);
+    expect(capPath).toMatch(/packages\/cli\/bin\/capi$/);
     expect(() => {
       accessSync(capPath, constants.X_OK);
     }).not.toThrow();

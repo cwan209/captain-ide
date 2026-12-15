@@ -65,7 +65,7 @@ export class Screen {
     return { cols: this.term.cols, rows: this.term.rows };
   }
 
-  /** Visible rows as text, for adapters and `cap run screen`. Reflects parsed output only. */
+  /** Visible rows as text, for adapters and `capi run screen`. Reflects parsed output only. */
   probe(): { lines: string[]; cursor: { row: number; col: number }; cols: number; rows: number } {
     const buf = this.term.buffer.active;
     const lines: string[] = [];

@@ -9,7 +9,7 @@ steps:
             - stop: 'Fresh session: picked up the checkpoint.'
         - contains: 'checkpoint'
           steps:
-            - sh: cap captain checkpoint --note "Luke wants small PRs; auth work waits on his TTL answer." --json
+            - sh: capi captain checkpoint --note "Luke wants small PRs; auth work waits on his TTL answer." --json
             - stop: 'Checkpoint written.'
       default:
         - stop: 'Hello, I am Captain.'

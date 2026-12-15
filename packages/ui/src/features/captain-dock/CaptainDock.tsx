@@ -55,7 +55,7 @@ function interleave(items: readonly DockItem[], lines: readonly LocalLine[]): En
 /**
  * The Captain dock (§11, design DECISIONS: chat under the task list). Shows only the conversation
  * with Captain; what it does for agents and the daemon folds away unless it says otherwise with
- * `cap captain say`. Ctrl+` swaps the bubbles for Captain's real terminal (same session).
+ * `capi captain say`. Ctrl+` swaps the bubbles for Captain's real terminal (same session).
  */
 export function CaptainDock() {
   const transport = useTransport();

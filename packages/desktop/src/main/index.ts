@@ -19,6 +19,7 @@ import {
 import { IPC, type PageToPort, type WireResult } from '../shared/bridge.ts';
 import { ConfirmGate } from './confirmGate.ts';
 import { DaemonClient } from './daemonClient.ts';
+import { DaemonStarter, kickstartDaemon, kickstartHint } from './kickstart.ts';
 import { captainHome, socketPath, userCredential } from './paths.ts';
 import {
   APP_ORIGIN,
@@ -44,6 +45,17 @@ const daemon = new DaemonClient({
   buildHash: BUILD,
   clientVersion: app.getVersion(),
   credential,
+});
+
+// Can't reach captaind → ask launchd to start it, then reconnect quickly (§7.1).
+const starter = new DaemonStarter(() => kickstartDaemon({ home }));
+daemon.onStatus((s) => {
+  if (s.state !== 'disconnected') return;
+  void starter.maybeStart().then((r) => {
+    if (r === null) return;
+    daemon.setHint(kickstartHint(r, home) ?? undefined);
+    if (r.kind === 'started') daemon.retrySoon(1500);
+  });
 });
 
 protocol.registerSchemesAsPrivileged([

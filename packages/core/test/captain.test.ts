@@ -31,12 +31,12 @@ describe('captain messages', () => {
     expect(first.events.map((e) => [e.type, e.entity])).toEqual([
       ['captain.message_added', 'captain'],
     ]);
-    add('tool_call', 'cap task tree', false);
+    add('tool_call', 'capi task tree', false);
     add('assistant_text', 'hello');
     const { items, nextCursor } = c.query.captain.history({});
     expect(items.map((m) => [m.kind, m.body, m.ok])).toEqual([
       ['user_text', 'hi', null],
-      ['tool_call', 'cap task tree', false],
+      ['tool_call', 'capi task tree', false],
       ['assistant_text', 'hello', null],
     ]);
     expect(nextCursor).toBeNull();

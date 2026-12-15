@@ -174,7 +174,7 @@ export function handleConnection(
         fail({
           code: 'version_mismatch',
           message: `daemon speaks protocol ${PROTOCOL_VERSION}, client ${hello.data.protocol}`,
-          hint: 'restart the daemon or use the cap installed with it',
+          hint: 'restart the daemon or use the capi CLI installed with it',
           data: { daemon: PROTOCOL_VERSION, client: hello.data.protocol },
         });
         return;

@@ -1,6 +1,6 @@
 // Install (§7.8, §17.2 "安装"): build the real tarball, sign it with a throwaway key, run the real
 // install.sh into a temp HOME. Test mode swaps in this Node and the throwaway key; everything else
-// (signature check, layout, `current` switch, cap shim) is the shipped path. launchd stays out.
+// (signature check, layout, `current` switch, capi shim) is the shipped path. launchd stays out.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import {
@@ -55,7 +55,7 @@ function install(home: string, from: string) {
 }
 
 describe('install.sh', () => {
-  test('installs under the home directory; the cap shim runs; running it again is a repair', () => {
+  test('installs under the home directory; the capi shim runs; running it again is a repair', () => {
     const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
     try {
       const first = install(home, tarball);
@@ -69,12 +69,20 @@ describe('install.sh', () => {
       expect(target.endsWith(`/daemon/${hash}`)).toBe(true);
       expect(existsSync(join(current, 'captaind.mjs'))).toBe(true);
 
-      const cap = spawnSync(join(home, '.local', 'bin', 'cap'), ['--help'], { encoding: 'utf8' });
+      const cap = spawnSync(join(home, '.local', 'bin', 'capi'), ['--help'], { encoding: 'utf8' });
       expect(cap.status).toBe(0);
-      expect(cap.stdout).toMatch(/^cap: drive Captain/);
+      expect(cap.stdout).toMatch(/^capi: drive Captain/);
 
+      // An install from before the rename left ~/.local/bin/cap; a repair removes ours, not others'.
+      const bin = join(home, '.local', 'bin');
+      const ours = readFileSync(join(bin, 'capi'), 'utf8');
+      writeFileSync(join(bin, 'cap'), ours);
       const again = install(home, tarball);
       expect(again.status).toBe(0);
+      expect(existsSync(join(bin, 'cap'))).toBe(false);
+      writeFileSync(join(bin, 'cap'), '#!/bin/sh\necho someone else\n');
+      expect(install(home, tarball).status).toBe(0);
+      expect(existsSync(join(bin, 'cap'))).toBe(true);
       expect(readlinkSync(current)).toBe(target);
       // Leftover work directories would pile up in ~/.captain on every upgrade.
       expect(readdirSync(join(home, '.captain')).filter((f) => f.startsWith('.install'))).toEqual(
@@ -97,7 +105,7 @@ describe('install.sh', () => {
       expect(r.status).not.toBe(0);
       expect(r.stderr).toMatch(/signature check FAILED/);
       expect(existsSync(join(home, '.captain', 'daemon'))).toBe(false);
-      expect(existsSync(join(home, '.local', 'bin', 'cap'))).toBe(false);
+      expect(existsSync(join(home, '.local', 'bin', 'capi'))).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

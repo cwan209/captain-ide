@@ -26,7 +26,7 @@ export interface Connection {
 }
 
 const UNAVAILABLE_HINT =
-  'start it with `cap daemon start` (or check CAPTAIN_HOME); agents should report this and stop';
+  'start it with `capi daemon start` (or check CAPTAIN_HOME); agents should report this and stop';
 
 /** A control connection to captaind (§9.1): hello/welcome, then req/res frames. */
 export async function connect(opts: ClientOptions): Promise<Connection> {
@@ -60,7 +60,7 @@ export async function connect(opts: ClientOptions): Promise<Connection> {
     for (const raw of frames) {
       const parsed = ServerFrameSchema.safeParse(raw);
       if (!parsed.success) {
-        fail(new CaptainError('internal', 'daemon sent a frame this cap does not understand'));
+        fail(new CaptainError('internal', 'daemon sent a frame this capi CLI does not understand'));
         socket.destroy();
         return;
       }
@@ -83,7 +83,7 @@ export async function connect(opts: ClientOptions): Promise<Connection> {
         }
         case 'evt':
         case 'lagged':
-          // The CLI does not subscribe; `cap wait` waits on the daemon side.
+          // The CLI does not subscribe; `capi wait` waits on the daemon side.
           break;
       }
     }

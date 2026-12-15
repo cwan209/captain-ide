@@ -131,7 +131,7 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
       );
       const toWorker = texts.find((x) => x.includes('You are handling this')) ?? '';
       expect(toWorker).toContain('PR acme/app#7: new comment by @maintainer');
-      expect(toWorker).toContain('cap source item gh-mine acme/app#7');
+      expect(toWorker).toContain('capi source item gh-mine acme/app#7');
       // Template only: the comment's own words never reach the agent's context unasked.
       expect(toWorker).not.toContain('Please add a test');
       expect(texts.find((x) => x.includes('FYI'))).toContain(`run ${shortId(worker.id)}`);

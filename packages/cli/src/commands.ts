@@ -1,6 +1,6 @@
 import type { MethodDef } from '@captain/protocol';
 
-/** A `cap` command generated from one method-table entry (§10.1). */
+/** A `capi` command generated from one method-table entry (§10.1). */
 export interface Command {
   path: readonly string[];
   method: MethodDef;
@@ -10,7 +10,7 @@ export interface CommandTable {
   readonly commands: readonly Command[];
   /** Longest command path that prefixes `words`, and the words after it. */
   match(words: readonly string[]): { command: Command; rest: string[] } | null;
-  /** Commands whose path starts with these words, for `cap task` → list of task verbs. */
+  /** Commands whose path starts with these words, for `capi task` → list of task verbs. */
   under(words: readonly string[]): Command[];
 }
 
@@ -25,7 +25,7 @@ function isHidden(m: MethodDef): boolean {
 
 /**
  * Build the command table from a method table. Nothing here is per-command: a method added to
- * METHODS shows up in `cap` without touching this package.
+ * METHODS shows up in `capi` without touching this package.
  */
 export function buildCommands(methods: Readonly<Record<string, MethodDef>>): CommandTable {
   const commands: Command[] = [];

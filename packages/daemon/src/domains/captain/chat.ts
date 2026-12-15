@@ -57,7 +57,7 @@ export class Chat {
     );
   }
 
-  /** The turn a `cap captain say` belongs to: the one Captain is working on, if any. */
+  /** The turn a `capi captain say` belongs to: the one Captain is working on, if any. */
   sayTurn(): string {
     return (this.current ?? this.pending[0])?.id ?? randomUUID();
   }

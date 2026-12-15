@@ -10,13 +10,13 @@ export interface LocalCommandInfo {
   usage: string;
 }
 
-/** `cap help --json`: every command, the method behind it and who may call it (§10.3). */
+/** `capi help --json`: every command, the method behind it and who may call it (§10.3). */
 export function helpIndex(table: CommandTable, local: readonly LocalCommandInfo[]): unknown {
   return {
     protocol: PROTOCOL_VERSION,
     commands: [
       ...table.commands.map((c) => ({
-        command: `cap ${c.path.join(' ')}`,
+        command: `capi ${c.path.join(' ')}`,
         method: c.method.name,
         summary: c.method.summary,
         mutates: c.method.mutates,
@@ -25,7 +25,7 @@ export function helpIndex(table: CommandTable, local: readonly LocalCommandInfo[
         examples: c.method.cli.examples,
       })),
       ...local.map((l) => ({
-        command: `cap ${l.path.join(' ')}`,
+        command: `capi ${l.path.join(' ')}`,
         method: null,
         summary: l.summary,
         usage: l.usage,
@@ -42,12 +42,12 @@ export function helpText(
   const cmds = table.under(words);
   const lines = [
     words.length === 0
-      ? 'cap: drive Captain from the command line. Every UI action is a command here.'
-      : `cap ${words.join(' ')}:`,
+      ? 'capi: drive Captain from the command line. Every UI action is a command here.'
+      : `capi ${words.join(' ')}:`,
     '',
   ];
   const width = Math.max(0, ...cmds.map((c) => c.path.join(' ').length));
-  for (const c of cmds) lines.push(`  cap ${c.path.join(' ').padEnd(width)}  ${c.method.summary}`);
+  for (const c of cmds) lines.push(`  capi ${c.path.join(' ').padEnd(width)}  ${c.method.summary}`);
   if (words.length === 0) {
     lines.push('');
     for (const l of local) lines.push(`  ${l.usage}\n      ${l.summary}`);
@@ -65,7 +65,7 @@ export function helpText(
 export function commandHelp(method: MethodDef, path: readonly string[]): string {
   const spec = commandSpec(method);
   const pos = spec.positional.map((p) => (p.field.optional ? `[${p.key}]` : `<${p.key}>`));
-  const lines = [`cap ${[...path, ...pos].join(' ')} [options]`, '', method.summary, ''];
+  const lines = [`capi ${[...path, ...pos].join(' ')} [options]`, '', method.summary, ''];
   const flags = [...spec.flags.values()].filter(
     (f) => !spec.positional.some((p) => p.key === f.name),
   );
@@ -95,7 +95,7 @@ export function commandHelp(method: MethodDef, path: readonly string[]): string 
   return lines.join('\n');
 }
 
-/** `cap schema [noun|method]`: JSON Schema for params and results, straight from zod (§10.3). */
+/** `capi schema [noun|method]`: JSON Schema for params and results, straight from zod (§10.3). */
 export function schemaOf(methods: Readonly<Record<string, MethodDef>>, filter?: string): unknown {
   const selected = Object.values(methods).filter(
     (m) => filter === undefined || m.name === filter || m.name.startsWith(`${filter}.`),
@@ -110,7 +110,7 @@ export function schemaOf(methods: Readonly<Record<string, MethodDef>>, filter?: 
           mutates: m.mutates,
           destructive: m.destructive ?? false,
           perm: m.perm,
-          command: `cap ${(m.cli.path ?? m.name.split('.')).join(' ')}`,
+          command: `capi ${(m.cli.path ?? m.name.split('.')).join(' ')}`,
           params: z.toJSONSchema(m.params, { io: 'input', unrepresentable: 'any' }),
           result: z.toJSONSchema(m.result, { unrepresentable: 'any' }),
         },

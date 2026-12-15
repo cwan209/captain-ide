@@ -1,7 +1,7 @@
-# Captain, headless: looks at the tree, tells the person it is up through `cap captain say`, answers.
+# Captain, headless: looks at the tree, tells the person it is up through `capi captain say`, answers.
 # Afterwards every message gets an echo, so tests can match answers to inputs.
 reply: 'Captain: {input}'
 steps:
-  - sh: cap task tree --json >/dev/null && echo tree ok
-  - sh: cap captain say "I am up and watching the task tree."
+  - sh: capi task tree --json >/dev/null && echo tree ok
+  - sh: capi captain say "I am up and watching the task tree."
   - stop: 'Hello, I am Captain. Nothing is running yet.'

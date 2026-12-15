@@ -18,12 +18,12 @@ export type WebSession = z.infer<typeof WebSessionSchema>;
 export const webMethods = defineMethods('web', {
   login: method({
     summary:
-      'A one-time login link for the browser version: valid 60 s, usable once. `cap open` opens it.',
+      'A one-time login link for the browser version: valid 60 s, usable once. `capi open` opens it.',
     params: z.object({}),
     result: z.object({ url: z.string(), expiresAt: TimestampSchema }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { examples: ['cap web login --json'] },
+    cli: { examples: ['capi web login --json'] },
   }),
 
   sessions: method({
@@ -32,7 +32,7 @@ export const webMethods = defineMethods('web', {
     result: z.object({ items: z.array(WebSessionSchema) }),
     mutates: false,
     perm: USER_ONLY,
-    cli: { examples: ['cap web sessions'] },
+    cli: { examples: ['capi web sessions'] },
   }),
 
   confirmStart: method({
@@ -51,7 +51,7 @@ export const webMethods = defineMethods('web', {
     result: z.object({ id: z.string(), url: z.string(), expiresAt: TimestampSchema }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { hidden: true, path: ['web', 'confirm-start'], examples: ['cap web confirm-start'] },
+    cli: { hidden: true, path: ['web', 'confirm-start'], examples: ['capi web confirm-start'] },
   }),
 
   confirmStatus: method({
@@ -60,7 +60,7 @@ export const webMethods = defineMethods('web', {
     result: z.object({ state: z.enum(['pending', 'confirmed', 'declined', 'expired']) }),
     mutates: false,
     perm: USER_ONLY,
-    cli: { hidden: true, path: ['web', 'confirm-status'], examples: ['cap web confirm-status'] },
+    cli: { hidden: true, path: ['web', 'confirm-status'], examples: ['capi web confirm-status'] },
   }),
 
   logout: method({
@@ -69,6 +69,6 @@ export const webMethods = defineMethods('web', {
     result: z.object({ revoked: z.int().nonnegative() }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { examples: ['cap web logout'] },
+    cli: { examples: ['capi web logout'] },
   }),
 });

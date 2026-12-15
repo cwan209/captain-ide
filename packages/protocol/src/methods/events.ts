@@ -28,7 +28,7 @@ export const eventsMethods = defineMethods('events', {
     result: z.object({ events: z.array(EventSchema), nextSince: z.int().nonnegative() }),
     mutates: false,
     perm: READ_ANY,
-    cli: { examples: ['cap events tail --since 1200 --limit 200 --json'] },
+    cli: { examples: ['capi events tail --since 1200 --limit 200 --json'] },
   }),
 
   wait: method({
@@ -46,6 +46,9 @@ export const eventsMethods = defineMethods('events', {
     }),
     mutates: false,
     perm: READ_ANY,
-    cli: { path: ['wait'], examples: ['cap wait --any r_42ab:idle a_13ef:answered --timeout 90s'] },
+    cli: {
+      path: ['wait'],
+      examples: ['capi wait --any r_42ab:idle a_13ef:answered --timeout 90s'],
+    },
   }),
 });

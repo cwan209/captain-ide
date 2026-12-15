@@ -27,7 +27,7 @@ export function printError(out: Out, err: CaptainError, json: boolean): void {
     return;
   }
   const body: ErrorBody = err.toBody();
-  let text = `cap: ${body.message} [${body.code}]\n`;
+  let text = `capi: ${body.message} [${body.code}]\n`;
   if (body.hint) text += `  hint: ${body.hint}\n`;
   const issues = issuesOf(body.data);
   for (const i of issues) text += `  - ${i}\n`;
@@ -39,8 +39,8 @@ export function toCaptainError(e: unknown): CaptainError {
   const message = e instanceof Error ? e.message : String(e);
   return new CaptainError(
     'internal',
-    `cap crashed: ${message}`,
-    'this is a bug in cap; please report it',
+    `capi crashed: ${message}`,
+    'this is a bug in capi; please report it',
   );
 }
 

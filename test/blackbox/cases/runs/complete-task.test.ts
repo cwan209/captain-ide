@@ -1,4 +1,4 @@
-// #18 acceptance: create a task → run it with the fake agent → the task is finished. Drives only cap.
+// #18 acceptance: create a task → run it with the fake agent → the task is finished. Drives only the capi CLI.
 // Runs with CAPTAIN_BLACKBOX_REAL=1 (set in CI).
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';

@@ -1,4 +1,4 @@
-// #17: cap cold start. Target < 100 ms (§9.3). The assertion is looser so a slow CI runner doesn't
+// #17: capi CLI cold start. Target < 100 ms (§9.3). The assertion is looser so a slow CI runner doesn't
 // flake; the measured median is printed so a regression shows up before it crosses the line.
 import { execFileSync } from 'node:child_process';
 import { afterEach, expect, test } from 'vitest';
@@ -17,7 +17,7 @@ function medianMs(run: () => void, n = 9): number {
   return times[Math.floor(n / 2)] ?? Infinity;
 }
 
-test('cap starts fast: help without a daemon, whoami round trip with one', async () => {
+test('capi starts fast: help without a daemon, whoami round trip with one', async () => {
   const w = await world({ daemon: 'stub' });
   const env = { ...w.env };
   const help = medianMs(() =>
@@ -37,7 +37,7 @@ test('cap starts fast: help without a daemon, whoami round trip with one', async
     once();
   });
   process.stdout.write(
-    `cap cold start (median of 9): help ${help.toFixed(0)} ms, whoami ${whoami.toFixed(0)} ms\n`,
+    `capi cold start (median of 9): help ${help.toFixed(0)} ms, whoami ${whoami.toFixed(0)} ms\n`,
   );
   expect(help).toBeLessThan(250);
   expect(whoami).toBeLessThan(300);

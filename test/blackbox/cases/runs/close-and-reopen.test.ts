@@ -14,7 +14,7 @@ describe.skipIf(!realDaemonAvailable())('runs: close and reopen', () => {
     const { task } = await w.capJson<{ task: Task }>`task new ${'Add login page'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
 
-    // Every cap call above has exited: no client is connected while the agent works.
+    // Every capi call above has exited: no client is connected while the agent works.
     const mid = await w.capJson<{ run: Run }>`run get ${run.id}`;
     expect(['starting', 'working']).toContain(mid.run.state);
 

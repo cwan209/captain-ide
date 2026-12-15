@@ -8,7 +8,7 @@ import { asRecord, insertRow, toColumns, updateRow } from '../sql.ts';
 
 /**
  * Rebuild state tables from the event log (§5.1) into an empty, migrated database. M1 uses it to
- * prove the log is complete (property tests); `cap events replay` builds on it in M6.
+ * prove the log is complete (property tests); `capi events replay` builds on it in M6.
  *
  * What is deliberately not rebuilt: run tokens (secrets never enter the log) and the liveness
  * columns written by `run.touch` (last_signal*, last_output_at), which are not history; neither

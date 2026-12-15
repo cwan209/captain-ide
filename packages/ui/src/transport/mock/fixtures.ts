@@ -302,8 +302,8 @@ function captainFixture(): { run: Run; messages: CaptainMessage[] } {
   const messages: CaptainMessage[] = [
     m(1, 'system', 'event', `Captain started (${rid(40).slice(-8)}, opus)`),
     m(2, 'user', 'user_text', 'What is blocked right now?'),
-    m(2, 'user', 'tool_call', 'Bash: cap task tree --json'),
-    m(2, 'user', 'tool_call', 'Bash: cap ask list --state open --json'),
+    m(2, 'user', 'tool_call', 'Bash: capi task tree --json'),
+    m(2, 'user', 'tool_call', 'Bash: capi ask list --state open --json'),
     m(
       2,
       'user',
@@ -316,7 +316,7 @@ function captainFixture(): { run: Run; messages: CaptainMessage[] } {
       'user_text',
       'Run 3c1e9a07 (worker on task "codex-spawn") ended: exited (exit 0).',
     ),
-    m(3, 'agent', 'tool_call', 'Bash: cap task get t_codex --json'),
+    m(3, 'agent', 'tool_call', 'Bash: capi task get t_codex --json'),
     m(3, 'agent', 'assistant_text', 'codex-spawn is in verify; started the verifier.'),
     m(
       3,
@@ -325,8 +325,8 @@ function captainFixture(): { run: Run; messages: CaptainMessage[] } {
       'codex-spawn finished and is being verified. Nothing needed from you yet.',
     ),
     m(4, 'user', 'user_text', 'Hold the side panel until adapters is done.'),
-    m(4, 'user', 'tool_call', 'Bash: cap task set t_side --intent blocked', false),
-    m(4, 'user', 'tool_call', 'Bash: cap task set t_side --intent blocked --expect-version 3'),
+    m(4, 'user', 'tool_call', 'Bash: capi task set t_side --intent blocked', false),
+    m(4, 'user', 'tool_call', 'Bash: capi task set t_side --intent blocked --expect-version 3'),
     m(4, 'user', 'assistant_text', 'Done: side panel is blocked until adapters lands.'),
   ];
   return { run, messages };

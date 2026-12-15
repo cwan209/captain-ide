@@ -33,7 +33,7 @@ export function buildEnv(spec: SpawnSpec, kind: LaunchPlan['kind']): Record<stri
     const value = spec.hostEnv[key];
     if (value !== undefined && value !== '') env[key] = value;
   }
-  // Agents call `cap`; the daemon's own copy comes first so agent and daemon never differ (§7.7).
+  // Agents call `capi`; the daemon's own copy comes first so agent and daemon never differ (§7.7).
   const capDir = dirname(spec.capPath);
   env['PATH'] = env['PATH'] === undefined ? capDir : `${capDir}:${env['PATH']}`;
   if (kind === 'pty') {
@@ -73,7 +73,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
 
   const p = spec.policy;
   // --tools limits which tools exist; --allowedTools only pre-approves. Allowing `Bash` outright
-  // would let Captain run anything, so the Bash limit is a rule like `Bash(cap:*)` (§11).
+  // would let Captain run anything, so the Bash limit is a rule like `Bash(capi:*)` (§11).
   // One comma-separated value, the form Claude documents for --tools.
   if (p.allowedTools !== undefined) args.push('--tools', p.allowedTools.join(','));
   if (p.allowRules !== undefined && p.allowRules.length > 0)

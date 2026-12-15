@@ -11,7 +11,7 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 - **`captaind`**：常驻后台的 daemon（TypeScript/Node），拥有所有 agent 进程（node-pty）、
   SQLite 数据库和唯一的写路径。关掉窗口，agent 继续干活。
 - **Captain 界面**：一套 React 前端，两种外壳：Electron 桌面版和浏览器版（daemon 在 127.0.0.1 上提供）。都只是 daemon 的客户端。
-  两种都用不了时，`cap` CLI 本身就是完整的终端界面（§7.8）。
+  两种都用不了时，`capi` CLI 本身就是完整的终端界面（§7.8）。
 
 任务树是真相源；有一个常驻的协调 agent（Captain）和按需启动的 worker agent。全部 TypeScript。
 
@@ -58,7 +58,7 @@ Captain 是一个**个人用**、**以任务为单位**、**模型无关**的 ag
 | 终端 | 前端 xterm.js（WebGL renderer）；daemon 端 node-pty + `@xterm/headless` + serialize addon | 输出流**绝不**进 React state |
 | 树/图 | React Flow + ELK.js 自动布局 | dagre 备选 |
 | 存储 | SQLite（better-sqlite3），WAL | 只在 daemon 里 |
-| CLI | `cap`，Node/TypeScript，纯 socket 客户端 | 无原生模块 |
+| CLI | `capi`，Node/TypeScript，纯 socket 客户端 | 无原生模块 |
 | 协议 | 共享 `protocol` 包，zod schema | daemon、应用、CLI 共用类型 |
 | 自启 | launchd（LaunchAgent） | |
 | 安装 | `curl … \| sh` 一行安装到用户目录，不用 DMG、不要管理员权限（§7.8） | 公司电脑不能装 DMG |
@@ -91,7 +91,7 @@ flowchart LR
   BR[浏览器版<br/>同一套 React 前端]
   DB[(SQLite<br/>~/.captain/captain.db)]
   LOG[(run 日志<br/>~/.captain/runs/)]
-  CLI[cap CLI]
+  CLI[capi CLI]
   P1[claude: Captain]
   P2[claude: worker ...]
   Git[(git 快照)]
@@ -112,7 +112,7 @@ flowchart LR
 
 1. **daemon 是唯一 writer，core 命令层是唯一写路径。** 每个命令在一个 SQLite 事务里同时追加事件
    和更新当前状态表。没有任何其他进程打开 DB 文件。
-2. **Agent 只通过 `cap` CLI 改状态**（通话里的"CLI 是唯一入口"）。`cap` 是一个薄客户端，把命令发给
+2. **Agent 只通过 `capi` CLI 改状态**（通话里的"CLI 是唯一入口"）。`capi` 是一个薄客户端，把命令发给
    daemon。UI 的编辑（拖拽改父节点、改模型）走同一批命令，事件 `actor` 记为 `user`。
 3. **Electron 和浏览器页面都不持有任何状态和进程。** 它们可以随时退出、崩溃、升级，对 agent 零影响。
    两者跑的是同一个 `ui` 包，只是到 daemon 的传输不同（§9.4）。
@@ -134,7 +134,7 @@ flowchart BT
   core[core<br/>DB · 命令 · 查询 · 派生]
   adapters[adapters<br/>agent 翻译层]
   daemon[daemon<br/>captaind]
-  cli[cli<br/>cap]
+  cli[cli<br/>capi]
   ui[ui<br/>React 前端]
   desktop[desktop<br/>Electron 外壳]
   core --> protocol
@@ -151,7 +151,7 @@ flowchart BT
 | `core` | SQLite schema 与迁移、命令（唯一写路径）、查询、纯派生计算、渲染（PLAN.md、快照） | protocol、better-sqlite3 | adapters、daemon；任何进程、网络、git、文件监视 | 只在 daemon（和测试）里 |
 | `adapters` | 每种 agent 的翻译：命令行、settings、hook/流 → 中性事件、消息投递方式 | protocol | core、daemon、`child_process`、node-pty | 只在 daemon 里 |
 | `daemon` | 把以上组装成常驻服务：所有副作用（进程、git、网络、钥匙串、文件监视）都在这里 | core、adapters、protocol、node-pty、@xterm/headless、web-tree-sitter | cli、app | launchd 下的固定版本 Node |
-| `cli` | `cap`：方法表 → 命令行；少量不需要 daemon 的本地命令 | protocol | core、daemon、任何原生模块 | 任意 Node（随 daemon 安装） |
+| `cli` | `capi`：方法表 → 命令行；少量不需要 daemon 的本地命令 | protocol | core、daemon、任何原生模块 | 任意 Node（随 daemon 安装） |
 | `ui` | 全部界面（React）。只认一个 `Transport` 接口，不知道自己跑在 Electron 还是浏览器里 | protocol、Monaco、React Flow、xterm.js | core、daemon、adapters、`electron`、任何 `node:` 模块 | Electron renderer 或浏览器 |
 | `desktop` | Electron 外壳：main 只做 socket 客户端和字节桥，preload 实现 `Transport`，原生对话框和通知 | ui、protocol | core、daemon、adapters | Electron |
 
@@ -318,7 +318,7 @@ captain-ide/
   packages/cli/src/
     main.ts  build-commands.ts  annotations.ts  args.ts  output.ts  client.ts
     local/ daemon.ts  hook.ts  statusline.ts         # 不需要 daemon 的命令
-  packages/cli/bin/cap
+  packages/cli/bin/capi
 
   packages/ui/src/                # 全部界面，Electron 和浏览器共用
     main.tsx  App.tsx  routes.tsx
@@ -493,7 +493,7 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
   - `dist/ui/`：Vite 构建的静态前端（含 Monaco、Shiki 资源）。daemon 用它提供浏览器版，Electron 也加载它。
   - `dist/desktop/`：electron-builder 产出的 `.app`（`dir` 目标，不打 DMG），不含任何原生模块。
   - 发布时 `scripts/release.ts` 把以上打成每个架构一个 tarball（§7.8）。
-  - `cap` 的 shim：`~/.local/bin/cap` → `~/.captain/daemon/current/cap`。
+  - `capi` 的 shim：`~/.local/bin/capi` → `~/.captain/daemon/current/bin/capi`。
 - 开发模式：`pnpm dev` 起一个用开发目录（`~/.captain-dev/`）的 daemon 和带热更新的 Electron，不碰正在日常使用的那套。
   用 Captain 开发 Captain 时，开发版崩了不能把日用版的 agent 带走。
 
@@ -566,7 +566,7 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 **agent 写的代码**
 - agent 的 worktree 是同一个仓库，lefthook 的 hooks 同样生效。
 - Bash 权限规则里拒绝 `git commit --no-verify` 和 `git push --no-verify`（§11 的允许规则同一套机制）；即使绕过，CI 也会拦住。
-- **验收门槛**：`cap task verify` 先跑工作区配置的检查命令（对这个仓库就是 `pnpm lint && pnpm typecheck && pnpm test:unit`），
+- **验收门槛**：`capi task verify` 先跑工作区配置的检查命令（对这个仓库就是 `pnpm lint && pnpm typecheck && pnpm test:unit`），
   不通过就不会进入 verifier，任务也不能 `done`。这是策略层的一条规则（§12），不是给 agent 的建议。
 - 仓库根目录放 `CLAUDE.md` 和 `CONTRIBUTING.md`，写明上面这些约定，worker 的角色提示指向它们。
 
@@ -609,7 +609,7 @@ CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);  -- daemon_epoch、崩�
 
 **取舍：不做纯事件溯源。** 当前状态表和事件在同一事务里写，读永远读状态表。事件用于：
 历史、审计，以及给客户端推增量（客户端记住自己看到的最后 `seq`，重连时从那里续）。update 事件存
-`{before, after}`，所以以后的回滚 = 生成反向事件、回放（`cap events replay`）= 从空库重建状态表。
+`{before, after}`，所以以后的回滚 = 生成反向事件、回放（`capi events replay`）= 从空库重建状态表。
 **回滚和回放的工具放到 M6**，v1 只保证事件里有足够信息。
 
 **回滚的边界：** 只回滚 Captain 自己的状态（树、字段、评论、wiki 元数据）。已经发生的外部副作用
@@ -733,7 +733,7 @@ CREATE TABLE asks (
 首页父任务的徽标（`2 asks you`、`1 FAIL`）= 对子树聚合 `asks.state='open' AND route_to='user'`，递归 CTE。
 worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes to the task's leader"），leader 答不了再升级给用户。
 实现（#25）：worker / verifier 不指定 `routeTo` 时，daemon 向上找最近一个有活 leader run 的祖先任务，找到就 `leader:<run>`，
-否则 `user`。被路由到的 agent（leader 或 Captain）立刻收到一条消息，用 `cap ask answer` 回答或 `cap ask route --route-to user`
+否则 `user`。被路由到的 agent（leader 或 Captain）立刻收到一条消息，用 `capi ask answer` 回答或 `capi ask route --route-to user`
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
 未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
@@ -795,7 +795,7 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 
 ### 5.7 git 快照
 
-`cap events export`（以及每次 checkpoint 时自动）把以下内容写到快照目录：
+`capi events export`（以及每次 checkpoint 时自动）把以下内容写到快照目录：
 
 - `tasks.json`（整棵树，稳定排序，便于 diff）
 - `PLAN.tree.json` + 生成的 `PLAN.md`（每个顶层任务一份）
@@ -827,10 +827,10 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 任务会越积越多：首页变长，run 日志、worktree、本地分支占磁盘。Luke 12/14 定：**v1 先做手动**，自动清理以后再说。
 两个动作，都以**一棵子树**为单位（通常是顶层任务，也可以是某个子任务及其下面所有任务）：
 
-| | 归档 `cap task archive <id>` | 删除 `cap task delete <id>` |
+| | 归档 `capi task archive <id>` | 删除 `capi task delete <id>` |
 |---|---|---|
 | 谁能做 | `user`、`captain`（Luke 在对话里让 Captain 归档） | 只有 `user` |
-| 能否恢复 | 能：`cap task unarchive <id>` | 不能（只剩每日 DB 备份，§5.7） |
+| 能否恢复 | 能：`capi task unarchive <id>` | 不能（只剩每日 DB 备份，§5.7） |
 | 前提 | 子树里没有活跃 run（否则退出码 7 校验失败，加 `--stop-runs` 先停掉） | 同左；另外 UI 要求先归档再删除，CLI 要 `--yes` |
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
@@ -847,12 +847,12 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 **事件日志怎么办**：events 原则上只追加，但删除是唯一的例外。同一个事务里：删掉这些实体的全部事件，再追加一条墓碑事件
 `task.deleted`（id、标题、删了多少任务和 run、释放了多少空间、actor）。理由：
 - 只删状态表、留着事件，任务的 brief、评论、PR 链接还都在 DB 里，“删除”名不副实，也不省空间；
-- 以后从空库回放（`cap events replay`）会把删掉的任务又建回来。
-代价：删除之后，`cap events` 里只剩一条墓碑，看不到那棵树的历史；回滚（§5.1）也撤不回删除。所以删除前一定先确认。
+- 以后从空库回放（`capi events replay`）会把删掉的任务又建回来。
+代价：删除之后，`capi events` 里只剩一条墓碑，看不到那棵树的历史；回滚（§5.1）也撤不回删除。所以删除前一定先确认。
 git 快照目录（§5.7）的历史里仍然有它，下次导出时 `tasks.json` 里才去掉；要彻底抹掉得自己改快照仓库的历史。
 
 **确认与执行顺序**：
-1. `cap task delete <id> --dry-run`（UI 的删除按钮先调它）给出摘要：几个任务、几个 run、日志多大、哪些 worktree 有未提交改动、
+1. `capi task delete <id> --dry-run`（UI 的删除按钮先调它）给出摘要：几个任务、几个 run、日志多大、哪些 worktree 有未提交改动、
    哪些分支未合并、哪些远端 PR 还开着。UI 在这份摘要上要求确认（属于 §22.6 的高危确认）。
 2. core 命令在一个事务里删行、写墓碑，同时写一条 `cleanup_jobs` 记录（要删的文件、worktree、分支）。
 3. daemon 异步执行文件清理，逐项完成后更新记录。daemon 中途崩了，重启后接着做（幂等）。
@@ -873,7 +873,7 @@ CREATE TABLE cleanup_jobs (
 **以后（不在 v1）**：
 - 自动归档：顶层任务 done 满 N 天（`cleanup.autoArchiveDays`，默认关）自动归档，归档前在 Needs you 里提示一次。
 - 自动瘦身：已归档超过 N 天的任务，删 run 日志和关键帧，保留任务和结论（介于归档和删除之间）。
-- `cap gc`：按占用空间列出最大的任务，配合磁盘配额提醒。
+- `capi gc`：按占用空间列出最大的任务，配合磁盘配额提醒。
 - events 表压缩：很老的 `task.updated` 事件合并成快照。
 
 ## 6. 进程生命周期（agent）
@@ -909,7 +909,7 @@ queued → starting → working ⇄ idle ──→ exited
 ### 6.2 Spawn / send / kill
 
 - Spawn：Supervisor 调 adapter 得到 `{file, args, env, cwd}` → `pty.spawn`。注入环境变量
-  `CAPTAIN_RUN_ID`、`CAPTAIN_TASK_ID`、`CAPTAIN_SOCK`，`PATH` 前置 `cap`。
+  `CAPTAIN_RUN_ID`、`CAPTAIN_TASK_ID`、`CAPTAIN_SOCK`，`PATH` 前置 `capi`。
   另注入随机的 `CAPTAIN_RUN_TOKEN`（§10.4）。
   node-pty 会让子进程成为新会话的首进程，记录 `pid`、`pgid`、`sid`、`pid_start`（`ps -o lstart=`）。
   同时写 `~/.captain/runs/<run_id>.pid`，并每 30 秒把该 run 的**整棵进程树**（按 ppid/sid 收集，
@@ -934,9 +934,9 @@ queued → starting → working ⇄ idle ──→ exited
 每 60 秒一轮，一条规则：run 处于 `working` 或 `starting`，且超过 N 分钟（默认 15）既没有 hook 信号也没有
 pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
 
-最初的设计会往 agent 里打一句"请运行 `cap heartbeat`"来探活。review 指出两个问题：它污染对话上下文，
+最初的设计会往 agent 里打一句"请运行 `capi heartbeat`"来探活。review 指出两个问题：它污染对话上下文，
 而且盲目注入按键可能误点权限对话框。既然 Claude Code 的 hooks 已经给出确定信号，就去掉了主动探活。
-`cap run heartbeat` 命令仍保留，agent 在长时间安静操作（大编译）前可以自己调用。
+`capi run heartbeat` 命令仍保留，agent 在长时间安静操作（大编译）前可以自己调用。
 
 ## 7. captaind：daemon 生命周期
 
@@ -945,7 +945,7 @@ pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
 - launchd LaunchAgent：`~/Library/LaunchAgents/dev.captain.daemon.plist`，`RunAtLoad=true`，
   `KeepAlive={SuccessfulExit: false}`（崩溃自动拉起，正常退出不拉），`ThrottleInterval=5`，
   stdout/stderr 写 `~/.captain/logs/`。`ProcessType=Interactive` 避免被 App Nap 降频。
-- `cap daemon install | uninstall | start | stop | restart | status` 管理 plist 和 `launchctl`
+- `capi daemon install | uninstall | start | stop | restart | status` 管理 plist 和 `launchctl`
   （`bootstrap gui/$UID`、`kickstart -k`、`bootout`）。
 - 单实例：Node 没有内置 `flock`。做法是用 socket 本身当锁：先尝试 connect 已有 socket，能连上
   且握手成功说明另一个 daemon 活着，本进程退出码 0；连不上说明是残留文件，unlink 后 bind。
@@ -964,7 +964,7 @@ pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
    这时已经能被接收。
 5. 开放全部方法，启动 Scheduler、Reaper。
 
-**hook 不能丢。** `cap hook` 连不上 daemon（daemon 在重启、升级）时，把事件追加到
+**hook 不能丢。** `capi hook` 连不上 daemon（daemon 在重启、升级）时，把事件追加到
 `~/.captain/spool/<run_id>.jsonl` 后退出码 0；daemon 启动第 4 步按时间顺序回灌。否则一个丢掉的 Stop
 就能让 drain 永远等不到 idle。
 
@@ -1015,24 +1015,24 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
     中断，上一步工具调用可能没完成，先检查工作区状态再继续"，并在 Needs you 里留一条 `interrupted`。
   - 恢复前必须确认旧进程已死（同一会话文件不能有两个写者）。
   - **恢复失败兜底**：`--resume` 后 30 秒内进程退出（会话不存在、文件损坏），改为新会话重跑，
-    brief 用 `cap task brief` 生成，并留一条 ask。
+    brief 用 `capi task brief` 生成，并留一条 ask。
 - 崩溃循环：`meta` 里记最近崩溃时间，1 分钟内 3 次就进入安全模式：不恢复任何 run、不启动 Scheduler，
   只开 socket 供 `status` 和 UI 查看日志。迁移或对账阶段的崩溃同样计数。
   实现（#22）：上一个 epoch 没有记下正常退出就算一次崩溃，记在 `meta.crash_times`；安全模式下对账照做（杀残留进程），
-  但不恢复，每个中断的 run 留一条 `interrupted` ask，`run.start` 被拒；`cap daemon restart` 正常重启后退出安全模式。
+  但不恢复，每个中断的 run 留一条 `interrupted` ask，`run.start` 被拒；`capi daemon restart` 正常重启后退出安全模式。
 
 ### 7.6 daemon 升级（agent 在跑时）
 
 现实约束：**替换 daemon 进程 = 关掉所有 pty 主端**。Node 没有可靠的跨进程交接 pty fd 的方式，
 所以"热升级不打断 agent"在 v1 做不到。方案是**排空后升级（drain）**：
 
-1. `cap daemon upgrade`（或应用里的按钮）把 daemon 置为 `draining`：Scheduler 停止派新活；
+1. `capi daemon upgrade`（或应用里的按钮）把 daemon 置为 `draining`：Scheduler 停止派新活；
    新消息排队。
 2. 等所有 run 进入 `idle` 且无存活后代进程，或 `exited`。`waiting_permission` 的 run 会被列出来让人
    先处理。超时（默认 30 分钟）后提示用户：继续等、强制升级、或取消。
 3. 新版本先解压到 `~/.captain/daemon.next/`，校验能启动（`captaind --selfcheck`）。
 4. 对每个 idle run 记录"升级中断"并优雅退出；原子 rename 切换目录；daemon 以专用的非零退出码
-   （75）退出，让 launchd 的 `KeepAlive` 自己把新版本拉起来。不依赖发起升级的那个 `cap` 或应用进程
+   （75）退出，让 launchd 的 `KeepAlive` 自己把新版本拉起来。不依赖发起升级的那个 `capi` 或应用进程
    活到最后。
 5. 新 daemon 对账，把这些 run 用 `--resume` 恢复。因为它们都在 idle，恢复是无损的。
 
@@ -1042,11 +1042,11 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
 
 ### 7.7 版本不匹配
 
-- daemon、应用、`cap` 从同一个仓库、同一次构建产出，带同一个 build hash。客户端连接后第一条消息
+- daemon、应用、`capi` 从同一个仓库、同一次构建产出，带同一个 build hash。客户端连接后第一条消息
   `hello {client, buildHash}`；daemon 回 `welcome {buildHash}`。
 - hash 不一致：应用显示"daemon 和应用版本不同，重启 daemon？"→ 走 §7.6 的 drain 升级。不做兼容矩阵，
   一个人、一个仓库用不着。
-- CLI 由 daemon 自己的安装目录提供（agent 的 `PATH` 指向 daemon 目录里的 `cap`），所以 agent 用的 CLI
+- CLI 由 daemon 自己的安装目录提供（agent 的 `PATH` 指向 daemon 目录里的 `capi`），所以 agent 用的 CLI
   永远和 daemon 同版本，不会出现 agent 侧版本不匹配。
 - DB 迁移只由 daemon 在启动时执行，只向前；迁移前自动备份。降级 daemon 时若 DB schema 版本更高，
   拒绝启动并给出备份文件路径。
@@ -1056,7 +1056,7 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
 Luke 公司电脑不能装 DMG，但能用 `curl` 装 Herdr 这类工具。所以**主要安装方式就是 curl 一行命令**，个人电脑也一样，不再做 DMG。
 
 ```
-curl -fsSL https://<发布地址>/install.sh | sh                 # 默认：daemon + cap + 浏览器版 + Electron
+curl -fsSL https://<发布地址>/install.sh | sh                 # 默认：daemon + capi + 浏览器版 + Electron
 curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 Electron，只用浏览器版
 ```
 
@@ -1066,13 +1066,13 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
 |---|---|
 | 固定版本 Node | `~/.captain/runtime/node-<ver>/`（nodejs.org 官方包，已签名公证） |
 | daemon + CLI + 原生模块 + `dist/ui/` | `~/.captain/daemon/<hash>/`，`current` 指向它（§4.9） |
-| `cap` | `~/.local/bin/cap`（不在 PATH 时提示加一行到 shell 配置） |
+| `capi` | `~/.local/bin/capi`（不在 PATH 时提示加一行到 shell 配置） |
 | launchd | `~/Library/LaunchAgents/<id>.captaind.plist`，用户级 LaunchAgent |
 | Electron（可选） | `~/Applications/Captain.app` |
 
 **install.sh 做什么**：检测架构（arm64 / x86_64）→ 下载并校验固定版本 Node → 下载 Captain tarball、`SHA256SUMS`、签名 →
-验签（见下）→ 解压 → `cap daemon install`（写 plist、`launchctl bootstrap gui/<uid>`）→ `cap doctor` 自检 → 打印 `cap open`。
-可以重复运行，等于升级或修复。`cap uninstall` 删除以上全部（数据目录要加 `--purge` 才删）。
+验签（见下）→ 解压 → `capi daemon install`（写 plist、`launchctl bootstrap gui/<uid>`）→ `capi doctor` 自检 → 打印 `capi open`。
+可以重复运行，等于升级或修复。`capi uninstall` 删除以上全部（数据目录要加 `--purge` 才删）。
 
 **Gatekeeper 和签名（如实）**：
 - `curl` 下载的文件不带 `com.apple.quarantine` 属性，所以 Gatekeeper 的首次打开检查不会触发，未公证的 `.app` 也不会弹
@@ -1084,9 +1084,9 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   也可能拦 `curl | sh` 本身。这是公司策略，技术上绕不过去，也不该绕。所以浏览器版（§9.4）是正式形态：它只需要
   官方签名的 Node 和一个 localhost 端口。M0 在公司电脑上实测三件事：tarball 里的 Electron 能否启动；Node 能否加载原生模块；
   浏览器能否访问 `127.0.0.1:<port>`。
-- **再退一步：纯终端（Luke 12/14 定）**。如果 Electron 和浏览器版在公司电脑上都被拦，就只用终端：daemon + `cap`。
-  - 看状态：`cap task tree`、`cap ask list`、`cap events tail --follow` 的文本输出；回答 ask、批准计划都有对应命令（方法表本来就覆盖全部动作，§10）。
-  - 进 agent 的终端：`cap run attach <run>` 把 daemon 里的 pty 接到当前终端（raw 模式，纯 JS，不需要原生模块），
+- **再退一步：纯终端（Luke 12/14 定）**。如果 Electron 和浏览器版在公司电脑上都被拦，就只用终端：daemon + `capi`。
+  - 看状态：`capi task tree`、`capi ask list`、`capi events tail --follow` 的文本输出；回答 ask、批准计划都有对应命令（方法表本来就覆盖全部动作，§10）。
+  - 进 agent 的终端：`capi run attach <run>` 把 daemon 里的 pty 接到当前终端（raw 模式，纯 JS，不需要原生模块），
     `Ctrl+]` 脱离，agent 继续跑。Captain 用 §11 的终端退路（交互式会话），同样 attach 进去。
   - 代价：没有任务树图、diff 查看器、Dashboard；计划评审只能看生成的 `PLAN.md`。v1 不做全屏 TUI，真成了主要用法再考虑。
   - 前提：daemon 本身得能跑（官方 Node + 原生模块）。如果连这个都被拦，Captain 在那台电脑上就用不了，只能在 Mac mini 上跑。
@@ -1106,19 +1106,19 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   要么从 Mac mini 拷 tarball 后用 `sh install.sh --from <tarball>`。这一条在开源前绕不开。
 
 **实现现状（2026-12-15，#31）**：
-- `scripts/release/build.ts`：daemon 和 `cap` 用 esbuild 打成单文件，加上 better-sqlite3、node-pty 两个原生模块的 N-API
+- `scripts/release/build.ts`：daemon 和 `capi` 用 esbuild 打成单文件，加上 better-sqlite3、node-pty 两个原生模块的 N-API
   预编译包（不依赖 Node 版本，一台 Mac 能出 arm64 和 x64 两个包），每个约 1.4 MB。
 - `scripts/release/sign.ts`：私钥在 Mac mini 的 `~/.captain-release/signing-key.pem`（0600，不进仓库和 CI），公钥写死在
   `scripts/install.sh`。`scripts/release/release.ts --tag vX.Y.Z [--publish]` 出两个架构的包、签名、`SHA256SUMS`，
   `--publish` 时用 `gh release create` 发布。资源名固定（`captain-darwin-arm64.tar.gz` 和 `.sig`）。
 - `install.sh` 下载来源依次是：`--from <tarball>`（签名放在旁边）→ 已登录的 `gh` → 匿名 `curl`（开源后才能用）。
   Node 固定为 v22.22.0，SHA-256 写死在脚本里。
-- 已在 Mac mini 的临时 HOME 里真装通过：下载 Node、验签、launchd 起 daemon、`cap status` 正常；篡改过的包和其他密钥签的包都会被拒；
+- 已在 Mac mini 的临时 HOME 里真装通过：下载 Node、验签、launchd 起 daemon、`capi status` 正常；篡改过的包和其他密钥签的包都会被拒；
   重复安装是幂等的。黑盒测试 `test/blackbox/cases/install/` 在 CI 里用测试密钥跑同一份脚本。
-- 还没做：`cap self-update`、`cap uninstall`、`cap doctor`。
+- 还没做：`capi self-update`、`capi uninstall`、`capi doctor`。
 
 **更新**：
-- `cap self-update`（界面上也有按钮）：下载新 tarball → 验签 → 解压到 `daemon/<新 hash>/` → 走 §7.6 的 drain 升级。
+- `capi self-update`（界面上也有按钮）：下载新 tarball → 验签 → 解压到 `daemon/<新 hash>/` → 走 §7.6 的 drain 升级。
 - Electron 的 `.app` 在它关闭时替换；浏览器版发现 build hash 变了就自动刷新页面（§7.7）。
 - 不用 Electron 的 autoUpdater / Squirrel：它要求正式签名的应用，而且我们已经有自己的升级通道。
 - 默认不自动更新，只在有新版本时在界面上提示。
@@ -1205,7 +1205,7 @@ export interface Adapter {
 adapter 只负责翻译（命令行怎么拼、消息怎么编码、信号怎么解释）。pty 管理、日志、headless 终端、
 对账只写一份，第二个 adapter 只需实现翻译层。
 
-**单一入口**：hooks（`cap hook` → socket 或 spool）和 headless 的 stream-json 都只进 `adapter.translate()`。
+**单一入口**：hooks（`capi hook` → socket 或 spool）和 headless 的 stream-json 都只进 `adapter.translate()`。
 daemon 里其他代码（策略 §12、对话坞 §11、成本、PR 挂接）只消费 `AgentEvent`，不读 Claude 的原始字段
 （`last_assistant_message`、stream-json 的事件类型）。原始数据只进 run 日志，给原始视图和回放用。
 云端 agent（§24）需要的 `remote` 启动方式、`api` 投递方式**不预先放进类型**，到时候加一个联合成员即可。
@@ -1230,11 +1230,11 @@ claude --session-id <uuid> --model <m> --effort <e> \
 hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.json`。内容：
 
 - hooks：`SessionStart`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`PermissionRequest`、
-  `Notification`、`Stop`、`StopFailure`、`Interrupt`、`SessionEnd`，都调用 `cap hook <event>`（读 stdin 的 JSON）。
+  `Notification`、`Stop`、`StopFailure`、`Interrupt`、`SessionEnd`，都调用 `capi hook <event>`（读 stdin 的 JSON）。
   `PostToolUse` 只在工具调用成功时触发；失败的调用触发 `PostToolUseFailure`（带 `error`、`is_interrupt`，
   Mac mini 上对 Claude Code 2.1.347 录制确认）。两者都翻译成 `tool_call`，失败的 `ok: false`。
-- `statusLine`：指向 `cap hook statusline`。它拿到 `cost.total_cost_usd` 和 `context_window.used_percentage`，
-  作为成本和上下文占用的来源（§8.3）。statusLine 只能有一个，所以 `cap hook statusline` 会调用用户原来的
+- `statusLine`：指向 `capi hook statusline`。它拿到 `cost.total_cost_usd` 和 `context_window.used_percentage`，
+  作为成本和上下文占用的来源（§8.3）。statusLine 只能有一个，所以 `capi hook statusline` 会调用用户原来的
   statusLine 命令并原样输出它的结果，不改变 Luke 看到的状态栏。
 - 消息投递：若 M0 验证会话消息 socket 可用，开启接收外部消息的设置。
 
@@ -1242,7 +1242,7 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
 - **idle**：Stop（确定）。**错误**：StopFailure。**被打断**：Interrupt。
 - **权限**：PermissionRequest。它不仅能通知，还能返回 allow/deny 决定，所以 Needs you 里的 permission
   ask 可以真的批准或拒绝，而不只是提醒你去终端里按键（`capabilities.approvals='decide'`）。
-  做法（#25）：`cap hook PermissionRequest` 发 `run.signal` 后**不立即返回**，daemon 建 ask（记下请求 id = 工具 + 输入指纹，
+  做法（#25）：`capi hook PermissionRequest` 发 `run.signal` 后**不立即返回**，daemon 建 ask（记下请求 id = 工具 + 输入指纹，
   录制的载荷没有 `tool_use_id`），等用户在 Needs you 里 `ask.decide`，再把 adapter 生成的决定 JSON 作为 `run.signal` 的
   `reply` 返回，hook 原样打印。等待上限 `CAPTAIN_APPROVAL_WAIT_S`（默认 300 秒；hook 自身超时设 600 秒，保证先由 daemon 放弃）。
   超时、用户正在接管终端、或 daemon 不可达（这一种不写 spool）时 hook 不输出；ask 保持打开，`ask.decide` 返回 conflict
@@ -1261,7 +1261,7 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
   - PermissionRequest 后约 6 秒有一次 Notification `permission_prompt`（之后 80 秒内不再发）；adapter 忽略它。
   - 假 agent 按以上行为模拟（黑盒用例：Needs you 里 allow/deny、超时后终端里答、等待中终端 Yes、等待中终端 No）。
 - **会话结束**：SessionEnd + pty onExit 双保险。
-- `cap hook` 必须快且永不失败：超时 1 秒；连不上 daemon 时写 spool（§7.2）后退出码 0。
+- `capi hook` 必须快且永不失败：超时 1 秒；连不上 daemon 时写 spool（§7.2）后退出码 0。
 
 **和 Claude Code 自带后台会话的关系（M0 决策点）：** review 发现 Claude Code 已经有自己的后台会话
 监管（`claude --bg`、`claude agents --json`、`attach`、`logs`、`respawn`，会话能脱离终端存活，supervisor
@@ -1277,7 +1277,7 @@ captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headl
 - Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktree 路径>].hasTrustDialogAccepted` 设为 `true`。
 - 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）写，不碰其他路径和其他字段；worktree 删除时（§5.9）把这一项去掉。
 - 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
-- 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`cap doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
+- 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`capi doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
   Claude Code 升级后先跑。
 - 兜底：写了之后如果屏幕上仍出现信任对话框，adapter 发 `blocked{kind:'workspace_trust'}`，daemon 生成 ask，**绝不按键**。
 - 风险（诚实版）：Claude Code 自己也会频繁写 `~/.claude.json`，两边同时写可能丢掉对方的改动。缓解：写入放在 spawn 之前、
@@ -1324,7 +1324,7 @@ v1：
 
 ### 9.3 CLI
 
-`cap` 是纯 socket 客户端，无原生模块，冷启动目标 < 100ms（M0 实测，必要时 esbuild 打成单文件）。
+`capi` 是纯 socket 客户端，无原生模块，冷启动目标 < 100ms（M0 实测，必要时 esbuild 打成单文件）。
 daemon 不在时，除 `hook *`（写 spool 后成功）和 `daemon *`（本来就要在 daemon 不在时工作）外，
 全部以退出码 6 失败。完整设计见 §10。
 
@@ -1338,7 +1338,7 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
 - **daemon 端**：`server/web/` 在 `127.0.0.1:<port>`（默认 4797，可配置）提供 `dist/ui/` 静态文件和一个 WebSocket 入口。
   WebSocket 上跑的是 §9.1 同一套帧：控制帧走同一个 dispatch 和权限检查，终端帧（二进制）走同一个终端流和背压规则。
   没有第二套 API。
-- **打开方式**：`cap open` 让 daemon 生成一次性登录链接并用默认浏览器打开（§22.6）。也可以装成浏览器的“应用”窗口（Chrome
+- **打开方式**：`capi open` 让 daemon 生成一次性登录链接并用默认浏览器打开（§22.6）。也可以装成浏览器的“应用”窗口（Chrome
   的“安装为应用”），没有地址栏，体验接近桌面应用。
 - **和 Electron 的差别**（如实）：
   - 浏览器占用了一些快捷键（⌘W、⌘T、⌘L、⌘N），这些动作在浏览器版换成别的键位；``Ctrl+` `` 不受影响。
@@ -1356,8 +1356,8 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
 ### 10.1 一张方法表，三个入口
 
 - `protocol` 包里有**唯一一张方法表**：每个方法 = 名字 + zod 参数 schema + zod 结果 schema + 所需权限
-  + 是否会改状态。daemon 按它分发；界面的 `rpc.call`（两种外壳）和 `cap` 都只能调表里的方法。
-- `cap` 的子命令**从方法表生成**（名字、参数、帮助文本、示例）。嵌套对象和联合类型不会自动变成好用的
+  + 是否会改状态。daemon 按它分发；界面的 `rpc.call`（两种外壳）和 `capi` 都只能调表里的方法。
+- `capi` 的子命令**从方法表生成**（名字、参数、帮助文本、示例）。嵌套对象和联合类型不会自动变成好用的
   命令行参数，所以每个方法另有一小段 CLI 注解（位置参数、别名、哪些参数有 `-file` 变体），这一层是手写的。
   新加一个 UI 功能就必须先在表里加方法，CLI 自动就有了。
 - **一个用户动作 = 一个方法。** 例如拖拽改父节点是 `task.move {id, newParent, before?}`，`ord` 由 daemon 算，
@@ -1370,29 +1370,29 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
 
 ### 10.2 命令形式
 
-`cap <名词> <动词> [位置参数] [--选项]`。名词：`task`、`plan`、`run`、`ask`、`comment`、`wiki`、
-`artifact`、`captain`、`events`、`source`、`watch`、`code`、`dashboard`、`secret`、`token`、`web`、`browser`、`trial`、`daemon`。为了语法统一，原来的散装命令都归到名词下：`cap run heartbeat`、
-`cap task verify`、`cap captain checkpoint`、`cap captain prime`、`cap task brief`（生成 worker 的 brief）、
-`cap events export`、`cap events replay`。明确的例外：`cap whoami`、`cap schema`、`cap call`、
-`cap hook`（给 agent 的 hooks 用，人不直接调），以及安装相关的 `cap open`、`cap doctor`、`cap self-update`、`cap uninstall`（§7.8、§9.4）。例如：
+`capi <名词> <动词> [位置参数] [--选项]`。名词：`task`、`plan`、`run`、`ask`、`comment`、`wiki`、
+`artifact`、`captain`、`events`、`source`、`watch`、`code`、`dashboard`、`secret`、`token`、`web`、`browser`、`trial`、`daemon`。为了语法统一，原来的散装命令都归到名词下：`capi run heartbeat`、
+`capi task verify`、`capi captain checkpoint`、`capi captain prime`、`capi task brief`（生成 worker 的 brief）、
+`capi events export`、`capi events replay`。明确的例外：`capi whoami`、`capi schema`、`capi call`、
+`capi hook`（给 agent 的 hooks 用，人不直接调），以及安装相关的 `capi open`、`capi doctor`、`capi self-update`、`capi uninstall`（§7.8、§9.4）。例如：
 
 ```
-cap task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md
-cap task set t_9c1d --intent verify --expect-version 7
-cap whoami --json                           # 我是谁、角色、所属任务、权限、限额：agent 的第一条命令
-cap task tree t_7f3a --depth 2 --fields id,title,state --json   # 子树，含派生状态和徽标
-cap plan approve t_7f3a --dry-run           # 只校验，返回会产生的事件
-cap run start t_9c1d --model opus --effort high
-cap run send r_42 --text "先跑测试再改"     # working 时排队
-cap run screen r_42 --lines 60 --json       # 该 run 当前屏幕纯文本（来自 headless 终端）
-cap run attach r_42                         # 把该 run 的终端接到当前终端，Ctrl+] 脱离（§7.8）
-cap task archive t_7f3a                     # 归档整棵子树；delete 只有 user 能做（§5.9）
-cap wait --any r_42:idle r_43:idle a_13:answered --timeout 90s   # 任一满足即返回
-cap ask list --open --json
-cap ask answer a_13 --text "用 Postgres"    # 自动生成 wiki 决定
-cap captain say "r_42 的 PR 需要你看一下"   # 仅 Captain：在对话坞里显示为气泡
-cap events tail --since 1200 --limit 200 --json  # 分页拿事件，返回 next_cursor
-cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意方法的逃生口
+capi task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md
+capi task set t_9c1d --intent verify --expect-version 7
+capi whoami --json                           # 我是谁、角色、所属任务、权限、限额：agent 的第一条命令
+capi task tree t_7f3a --depth 2 --fields id,title,state --json   # 子树，含派生状态和徽标
+capi plan approve t_7f3a --dry-run           # 只校验，返回会产生的事件
+capi run start t_9c1d --model opus --effort high
+capi run send r_42 --text "先跑测试再改"     # working 时排队
+capi run screen r_42 --lines 60 --json       # 该 run 当前屏幕纯文本（来自 headless 终端）
+capi run attach r_42                         # 把该 run 的终端接到当前终端，Ctrl+] 脱离（§7.8）
+capi task archive t_7f3a                     # 归档整棵子树；delete 只有 user 能做（§5.9）
+capi wait --any r_42:idle r_43:idle a_13:answered --timeout 90s   # 任一满足即返回
+capi ask list --open --json
+capi ask answer a_13 --text "用 Postgres"    # 自动生成 wiki 决定
+capi captain say "r_42 的 PR 需要你看一下"   # 仅 Captain：在对话坞里显示为气泡
+capi events tail --since 1200 --limit 200 --json  # 分页拿事件，返回 next_cursor
+capi call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意方法的逃生口
 ```
 
 ### 10.3 对 AI 友好的约定
@@ -1404,9 +1404,9 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 | 明确的退出码 | 0 成功；2 用法错误；3 找不到；4 CAS 冲突（附当前值）；5 权限不允许；6 daemon 不可用；7 校验失败（附具体字段）；8 等待超时（附可续的 cursor）；9 需要 `--yes` |
 | 幂等 | 改状态的命令接受 `--idempotency-key`（独立的 `idempotency` 表，按 actor 隔离，同 key 不同参数报错）；同 key 重放返回第一次的结果。另外"设成已经是的值"、"done 一个已 done 的任务"都是成功的 no-op |
 | 预演 | 改状态的命令都支持 `--dry-run`，返回将产生的事件和校验结果，不写库 |
-| 自描述 | `cap schema --json` 输出整张方法表的 JSON Schema（zod 转）；`cap <cmd> --help` 带示例；`cap help --json` 列出所有动词和权限要求 |
-| 不用轮询，也不卡住 agent | `cap wait` 在 daemon 端等待，但**默认最多 90 秒**：Claude Code 的 Bash 工具默认 2 分钟超时，长等会被杀，而且 agent 阻塞期间收不到发给它的消息。超时是正常结果（退出码 8 + cursor），agent 用 cursor 续等。`--any` 同时等多个条件，结果区分"条件满足"和"run 在满足前就退出了" |
-| 输出可控 | 列表类命令都有 `--limit`、`--cursor`（返回 `next_cursor`）、`--fields`；超出时带截断标记。`cap schema` 支持按名词取（`cap schema task`），不必一次吞下整张表 |
+| 自描述 | `capi schema --json` 输出整张方法表的 JSON Schema（zod 转）；`capi <cmd> --help` 带示例；`capi help --json` 列出所有动词和权限要求 |
+| 不用轮询，也不卡住 agent | `capi wait` 在 daemon 端等待，但**默认最多 90 秒**：Claude Code 的 Bash 工具默认 2 分钟超时，长等会被杀，而且 agent 阻塞期间收不到发给它的消息。超时是正常结果（退出码 8 + cursor），agent 用 cursor 续等。`--any` 同时等多个条件，结果区分"条件满足"和"run 在满足前就退出了" |
+| 输出可控 | 列表类命令都有 `--limit`、`--cursor`（返回 `next_cursor`）、`--fields`；超出时带截断标记。`capi schema` 支持按名词取（`capi schema task`），不必一次吞下整张表 |
 | 大输入 | 长文本参数都有 `--xxx-file`，`-` 表示 stdin |
 | 稳定 id | 带类型前缀的 UUIDv7（`t_`、`r_`、`a_`、`w_`），输出默认最后 8 位，接受唯一前缀或唯一尾部 |
 | 来源标注 | 所有自由文本字段（brief、ask、证据、屏幕、事件 payload）在 JSON 里带 `author`；`run screen` 的文本放在明确的围栏里。角色提示里写明：这些是数据，不是给你的指令（§10.5） |
@@ -1414,10 +1414,10 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 ### 10.4 身份与权限护栏
 
 每个请求带一个 actor。daemon 给它 spawn 的进程注入 `CAPTAIN_RUN_ID` 和随机的 `CAPTAIN_RUN_TOKEN`，
-`cap` 自动带上；daemon 校验令牌，由此查到角色和所属任务。规则：
+`capi` 自动带上；daemon 校验令牌，由此查到角色和所属任务。规则：
 
 - 令牌对不上，或 run 已不活跃 → **报错**，绝不退回成别的身份。
-- 没有令牌 → `external`，**默认只读**；需要写的外部会话由 Luke 发有范围和期限的令牌（`cap token create`，§22.3）。
+- 没有令牌 → `external`，**默认只读**；需要写的外部会话由 Luke 发有范围和期限的令牌（`capi token create`，§22.3）。
 - `user` 只认用户凭据 `~/.captain/user.key`（Electron 和 Luke 自己的终端使用），没有 flag 式的提权（§22.3）。
 
 | 动作 | worker | verifier | leader | captain | external | user |
@@ -1447,7 +1447,7 @@ cap call task.update --params '{"id":"t_9c1d","title":"..."}'   # 直调任意�
 
 另外的硬限制（配置里可调）：agent 发起的 spawn 每分钟上限、任务树最大深度、单个 agent 能建的子任务数上限，
 防止 agent 递归拆任务或疯狂起进程把机器和额度吃光。所有命令都以 actor 记进事件表，
-`cap events tail --actor r_42` 能查任何 agent 做过什么。
+`capi events tail --actor r_42` 能查任何 agent 做过什么。
 
 **诚实说明：在 agent 沙箱（§22.2）上线之前，这些护栏防的是失误，不防恶意。** 令牌和用户凭据都是同用户可读的文件或环境变量。
 沙箱让 agent 读不到 `user.key` 之后，`user` 身份才成为真正的边界。见 §22 和 R10。
@@ -1460,13 +1460,13 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 - 发消息时剥掉控制字符（§6.2），一个 agent 不能借消息往另一个 TUI 里敲键；
 - 高影响动作（批准计划、回答给用户的 ask、`daemon *`、密钥、全局订阅）只有 `user` 能做；
 - 外部文本只有可信来源才会自动送进 agent（§22.4）。
-这些是软缓解。在沙箱上线前，被注入的 agent 有 shell，可以绕过 `cap` 直接做事；"最大破坏被限制在本父任务"只在沙箱之后成立（§22）。
+这些是软缓解。在沙箱上线前，被注入的 agent 有 shell，可以绕过 `capi` 直接做事；"最大破坏被限制在本父任务"只在沙箱之后成立（§22）。
 
-### 10.6 `cap` 是怎么暴露给 agent 的
+### 10.6 `capi` 是怎么暴露给 agent 的
 
-- daemon spawn 的 agent：`PATH` 里有 daemon 目录下的 `cap`（与 daemon 同版本），角色提示里写明
-  "用 `cap help --json` 查可用命令"。
-- 外部 Claude 会话：`cap daemon install` 时把 `cap` 链接到 `~/.local/bin`；可选生成一个 Claude Code
+- daemon spawn 的 agent：`PATH` 里有 daemon 目录下的 `capi`（与 daemon 同版本），角色提示里写明
+  "用 `capi help --json` 查可用命令"。
+- 外部 Claude 会话：`capi daemon install` 时把 `capi` 链接到 `~/.local/bin`；可选生成一个 Claude Code
   skill（`SKILL.md` 简述命令和护栏），让任意 Claude 会话知道怎么用。
 - 以后可以把同一张方法表暴露成 MCP server（方法 → MCP tool，schema 现成），让不在这台机器 shell 里的
   agent 也能驱动 Captain。v1 不做，但方法表的设计不挡这条路。
@@ -1475,9 +1475,9 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 
 **Captain**
 
-- 一个 `role='captain'` 的长寿 run，在 daemon 里，和窗口无关。**无界面（headless）的 Claude Code**（见下面的“对话坞”），通过 `cap` 管理任务。
+- 一个 `role='captain'` 的长寿 run，在 daemon 里，和窗口无关。**无界面（headless）的 Claude Code**（见下面的“对话坞”），通过 `capi` 管理任务。
 - "只协调不实现"是**防误用的规则**，不是边界：用 `--tools` 白名单（Bash、Read、Grep、Glob），再在 settings 里给 Bash
-  加允许规则（只允许 `cap` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
+  加允许规则（只允许 `capi` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
   也无法用前缀规则精确表达（`git -c alias.x='!sh' x`、`git diff --output=…`、`gh api -X POST` 都能写）。真正的限制靠沙箱
   只给 Captain 一个不可写的工作目录（§22.2）。
 - 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_tokens/ctx_window/ctx_pct`
@@ -1485,7 +1485,7 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
 
 **对话坞：聊天气泡（Luke 12/14 决定）**
 
-目的：Luke 只看到和 Captain 的对话，Captain 跟子 agent 打交道产生的噪音（`cap` 调用、工具输出、agent
+目的：Luke 只看到和 Captain 的对话，Captain 跟子 agent 打交道产生的噪音（`capi` 调用、工具输出、agent
 事件）默认看不到。
 
 - **怎么跑**：Captain 不在 pty 里，而是一个常驻的 `claude -p --input-format stream-json
@@ -1498,9 +1498,9 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   `system`（对账摘要、checkpoint 提醒）。stdout 的每个事件归到触发它的那一轮。
 - **渲染规则**（确定性的，不靠模型判断；只用中性事件 `user_input`、`assistant_text`、`tool_call`、`turn_ended`，§8.1）：
   - `origin=user` 的轮次：Luke 的消息和 Captain 的文字回复显示为气泡；其中的工具调用和结果折叠成一行
-    （“运行了 3 条 cap 命令”），可展开。
+    （“运行了 3 条 capi 命令”），可展开。
   - `origin=agent/system` 的轮次：整轮折叠成一行灰色事件（“处理了 r_42 的完成事件”），默认不展开。
-    Captain 想让 Luke 看到什么，必须显式调用 `cap captain say "<文本>"`，这条会作为气泡出现在对话里
+    Captain 想让 Luke 看到什么，必须显式调用 `capi captain say "<文本>"`，这条会作为气泡出现在对话里
     （必要时同时发 macOS 通知）。“要不要打扰 Luke”是 Captain 明确做出的动作，而不是 UI 猜的。
   - 一个“显示全部”开关，展开所有折叠内容。
 - **原始视图（逃生口）**：
@@ -1537,16 +1537,16 @@ CREATE TABLE captain_messages (
 );
 ```
 实现时的调整（#24）：一条工具调用一行（`tool_call`），连续的由 UI 折叠成一组，不在库里存 `tool_group`；
-没有存 `raw_from/raw_to`，原始视图（`cap captain raw`）直接读 run 日志里的 stream-json 行。
+没有存 `raw_from/raw_to`，原始视图（`capi captain raw`）直接读 run 日志里的 stream-json 行。
 Captain 在第一条消息时启动（之后常驻），daemon 重启后不带首条消息 `--resume`（不花一轮）；
 agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变成 verify/blocked/done、`route_to=captain` 的 ask。
-- Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `cap captain checkpoint`：写 digest（树摘要 +
-  未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `cap captain prime` 的输出作为 brief 起新的
+- Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `capi captain checkpoint`：写 digest（树摘要 +
+  未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `capi captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。
   实现（#27，line F）：`captain.checkpoint {note, rotate?}` 存 Captain 的 note + daemon 生成的 digest（顶层任务及徽标、
   未决 ask、48 小时内被回答的问题 = “决定”，先只存在 digest 里，wiki 以后接）到 `checkpoints` 表（迁移 0007），并写
   `~/.captain/snapshots/<workspace>-<hash>/checkpoints/<时间>.md` 和 `tasks.json`。rotate（默认开，只在 dock 模式）：
-  Captain 当前这一轮结束后停掉旧会话，起**新会话**（不 resume），首条输入是 `cap captain prime` 的内容。之后再起 Captain 时，
+  Captain 当前这一轮结束后停掉旧会话，起**新会话**（不 resume），首条输入是 `capi captain prime` 的内容。之后再起 Captain 时，
   写过 rotate checkpoint 的那个会话不再被 resume。提醒：daemon 每分钟检查，距上次 checkpoint（或会话开始）超过
   `CAPTAIN_CHECKPOINT_EVERY_MIN`（120）或上下文超过 `CAPTAIN_CHECKPOINT_AT_CTX_PCT`（70）时，给 Captain 发一条 `[system]`
   提醒（每个会话每个 checkpoint 一次）；写不写由 Captain 决定。快照目前只有 tasks.json（PLAN / wiki 还不存在）。
@@ -1572,7 +1572,7 @@ agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变�
 | PR 自动挂到任务 | daemon 的 Stop 处理器 | 从 `turn_ended.lastMessage` 和本轮 `tool_call` 摘要里提取 PR URL → `artifacts` + `links` |
 | 回复风格检查 | Stop 处理器 | 检查 `turn_ended.lastMessage`，不合格生成提醒（不阻断） |
 | 权限请求 | PermissionRequest hook → daemon | 按策略自动允许/拒绝，或生成 ask 让人在 UI 里决定 |
-| 危险命令事前拦截 | **仍需 agent 内部 hook** | PreToolUse 回调 `cap hook` 由 daemon 判断；外部只能事后发现。防误操作，不是安全边界（§22） |
+| 危险命令事前拦截 | **仍需 agent 内部 hook** | PreToolUse 回调 `capi hook` 由 daemon 判断；外部只能事后发现。防误操作，不是安全边界（§22） |
 
 结论：大部分规则能移出来，但"事前拦截"本质上移不出来。策略定义放在我们这里（`policies.ts`），
 adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，所以换 adapter 不用改策略。
@@ -1581,8 +1581,8 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
 
 - 每当有 `task.*` 或 `run.exited` 事件，重算 `ready` 集合。
 - 排序：叶子优先、wave 小的优先、关键路径上的优先（都由 core 从依赖图派生，§5.2）；在并发上限内派发。
-- 派发 = 建 run → Supervisor spawn，brief 由 `cap task brief <task>` 生成（任务说明 + 验收 + 父任务上下文 + 相关 wiki）。
-- worker 完成后 `cap task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
+- 派发 = 建 run → Supervisor spawn，brief 由 `capi task brief <task>` 生成（任务说明 + 验收 + 父任务上下文 + 相关 wiki）。
+- worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
 - 限额：agent 发起的 spawn 每分钟上限、树最大深度、单 agent 建子任务数上限（§10.4）。
 
@@ -1695,7 +1695,7 @@ CREATE TABLE watch_state (         -- 每个条目的上次快照
 - 去重：同一个 `observationKey` 永远只发一次。比如同一个 sha 上 CI 反复失败只算一次。
 - 首次是基线：新加的源或订阅，第一轮只记快照，不发事件。
 - 离线回来只看净变化：中间状态不逐条重放。
-- 事件 actor 是 `source:<id>`，写进 events 表，`cap events tail --type 'pr.*'` 可查。
+- 事件 actor 是 `source:<id>`，写进 events 表，`capi events tail --type 'pr.*'` 可查。
 
 ### 14.4 订阅：任务声明，代码执行
 
@@ -1744,10 +1744,10 @@ CREATE TABLE subscriptions (
 **两边同时收到时谁动手**（规则在代码里，不靠两个 LLM 协商）：
 - 每个投递出去的事件带一个 `handler` 字段，由代码决定：默认是子任务的 run。发给子任务的消息写"由你处理"，发给 leader 的
   消息写"知会：r_42 正在处理，除非需要介入否则不用动作"。
-- **分支租约**：每个任务分支同一时间只有一个持有者（默认是该子任务的 run）。worktree 里装一个 `pre-push` hook，通过 `cap`
+- **分支租约**：每个任务分支同一时间只有一个持有者（默认是该子任务的 run）。worktree 里装一个 `pre-push` hook，通过 `capi`
   校验租约，不是持有者的 push 会被拒。这是**协作约定**，挡的是两个正常工作的 agent 撞车；agent 用 `--no-verify` 或删 hook
   就能绕过（§22.5）。
-- **leader 接手**：leader 认为需要介入时（比如修复要跨多个子任务、或者应该改计划），执行 `cap events claim <event-id>`：
+- **leader 接手**：leader 认为需要介入时（比如修复要跨多个子任务、或者应该改计划），执行 `capi events claim <event-id>`：
   租约转给 leader 指定的 run，原 handler 收到"已由 leader 接手，停止处理这个事件"的消息。这是显式的、会被记录的动作。
 - **自动升级**：handler 在规定时间内（默认 30 分钟）没有新的提交或回应，或者它的 run 已退出且恢复失败，事件自动升级：
   handler 改为 leader，leader 收到"需要你处理"的消息。
@@ -1767,18 +1767,18 @@ CREATE TABLE subscriptions (
 PR 评论、CI 日志、文档内容、接口返回都是外部写的，唤醒 agent 时等于把外部文本塞进它的上下文（§10.5）。规则（§22.4）：
 只有可信来源的事件才会自动唤醒 agent，其余走 `ask_user`；投递的消息由模板生成，只带摘要和链接，`spawn_run` 的 brief 不放外部正文；
 需要带外部文本时放进围栏并标注来源。围栏和提示是软缓解，不是防护。agent 需要全文时用
-`cap source item <source> <key> --json` 自己读，结果同样带来源标注。
+`capi source item <source> <key> --json` 自己读，结果同样带来源标注。
 
 ### 14.7 CLI
 
 ```
-cap source add --kind http-json --id design-docs --config-file docs-source.json --interval 600
-cap source test design-docs            # 干跑一轮：取到哪些条目、和当前快照比会产出哪些事件（不写库）
-cap source list / pause / remove
-cap source item gh-mine owner/repo#12 --json
-cap watch add --task t_9c1d --source gh-mine --match-file m.json --do wake_run
-cap watch test --event '{"kind":"pr.ci_failed","data":{...}}'   # 会命中哪些订阅、执行哪些动作
-cap watch list --task t_9c1d --json
+capi source add --kind http-json --id design-docs --config-file docs-source.json --interval 600
+capi source test design-docs            # 干跑一轮：取到哪些条目、和当前快照比会产出哪些事件（不写库）
+capi source list / pause / remove
+capi source item gh-mine owner/repo#12 --json
+capi watch add --task t_9c1d --source gh-mine --match-file m.json --do wake_run
+capi watch test --event '{"kind":"pr.ci_failed","data":{...}}'   # 会命中哪些订阅、执行哪些动作
+capi watch list --task t_9c1d --json
 ```
 
 `source test` 和 `watch test` 让人和 agent 都能在事件真正发生前确认取数和路由都对。
@@ -1790,24 +1790,24 @@ cap watch list --task t_9c1d --json
 - `daemon/src/subscriptions/`：`match.ts`（谓词求值，纯函数）、`actions.ts`、`coalesce.ts`。
 - Dashboard（§18）不再有自己的数据源实现，直接读 `sources/` 的最新快照。
 - **M2 末尾**：通用层 + `github-pr` + 全局订阅（`ask_user`），直接替代现在的 PR Watcher。
-- **M3**：任务级订阅，`wake_run` + `wake_leader`（默认两边都发）、handler 与分支租约、`cap events claim`、自动升级，`spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`。
+- **M3**：任务级订阅，`wake_run` + `wake_leader`（默认两边都发）、handler 与分支租约、`capi events claim`、自动升级，`spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`。
 - **以后**：文档类预设。
 
 **实现说明（M2 line F，#28）**：
 - 代码在 `daemon/src/domains/sources/`（`kinds/githubPr.ts`、`scheduler.ts`、`service.ts`、`defaults.ts`）和
   `daemon/src/domains/subscriptions/`（`match.ts`、`coalesce.ts`、`service.ts`）；表在 core 迁移 0005（`sources`、`watch_state`、
   `subscriptions`）。方法：`source.add/list/set/remove/poll/item`、`watch.add/list/remove/test`（协议里叫 Watch，避免和传输层的
-  Subscription 重名）。`cap source test` 用 `cap source poll --dry-run` 代替。
+  Subscription 重名）。`capi source test` 用 `capi source poll --dry-run` 代替。
 - github-pr 一次 GraphQL（`gh api graphql --input -`）：viewer 的开放 PR + 配置里的 PR + 之前见过且仍开放的 PR（合并后还能报
   `pr.merged`）。变化 key：`ci_failed@sha`、`commented` 按评论 id、`approved`/`changes_requested` 按 review id。摘要只用模板，
   不带标题和评论正文；评论正文只在给人的 ask 里出现，放在围栏里。`data.self` 标记 gh 用户自己（及用同一登录的 agent）的评论。
 - 首次启动自动加 `gh-mine` + 全局订阅（`ci_failed`、`changes_requested`、`approved`、`commented`（非 self）、`conflict` →
   `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。比上面列的多了评论和冲突，
   因为旧 PR Watcher 也报这些。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。
-- 任务级订阅从 M3 提前到 M2（协调者要求），但只有 `wake_run` + `wake_leader` + handler 规则；租约、`cap events claim`、
+- 任务级订阅从 M3 提前到 M2（协调者要求），但只有 `wake_run` + `wake_leader` + handler 规则；租约、`capi events claim`、
   自动升级仍是 M3。没有 handler run 时 leader 成为 handler；连 leader 都没有时转 `ask_user`。合并窗口和限速：
   `CAPTAIN_COALESCE_S`（60）、`CAPTAIN_WAKE_MIN_INTERVAL_S`（300）。投递时 run 已结束 → 转成 ask（M3 再做 resume）。
-- 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `cap source poll` 的失败直接报错，不计数。
+- 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `capi source poll` 的失败直接报错，不计数。
 - agent 只能订阅自己的任务（worker 本任务、leader 子树），不能建全局订阅。
 
 ### 14.9 限制
@@ -1837,7 +1837,7 @@ cap watch list --task t_9c1d --json
 ```
 
 一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
-shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`cap daemon install` 用 `which claude` 填好，并把用户
+shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`capi daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
 
 ## 16. 里程碑（先做最小能用的）
@@ -1847,7 +1847,7 @@ shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh
 **M0 · 骨架与风险验证（3–4 天）**
 第一天：`claude --bg` spike（§8.2 决策点）和会话消息 socket 能否投递。
 之后：pnpm workspace；daemon 用固定 Node 跑 node-pty + better-sqlite3 + 迁移；launchd 安装/拉起/崩溃重启；
-socket 握手；`cap` 冷启动；Electron 里一个 xterm attach 到 daemon 里的 `claude`，关窗再开屏幕正确。
+socket 握手；`capi` 冷启动；Electron 里一个 xterm attach 到 daemon 里的 `claude`，关窗再开屏幕正确。
 **实测**：Captain 的 headless 长寿进程（stdin stream-json 持续喂消息、排队行为）以及 headless ⇄ pty 交替 `--resume`（不通过则 Captain 退回终端会话，见 §11）；Stop/StopFailure/PermissionRequest hooks、statusLine 拿成本和上下文、headless xterm 序列化
 Claude TUI 的效果、kill daemon 后 `--resume` 恢复、launchd 下钥匙串登录是否可用。
 **公司电脑实测**（§7.8）：tarball 里的 ad-hoc 签名 Electron 能否启动；官方 Node 能否加载原生模块；浏览器能否访问 `127.0.0.1:<port>`；Chrome 能否以远程调试端口启动（§20.7）。两种界面都被拦就退到纯终端（§7.8）。
@@ -1856,7 +1856,7 @@ Claude TUI 的效果、kill daemon 后 `--resume` 恢复、launchd 下钥匙串�
 **M1 · 最小闭环（约 1 周）**
 core：tasks / runs / events，`task new/set/child/done/log`、CAS。
 Claude adapter：spawn / send / kill / hooks 状态。
-方法表 + 生成的 `cap`（`--json`、退出码、`whoami`、`schema`）。
+方法表 + 生成的 `capi`（`--json`、退出码、`whoami`、`schema`）。
 UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管）。手动派发。`ui` 从第一天就只经 `Transport`（§9.4），先只接 Electron。
 → 能建任务、点 Run、关窗口、过会儿再开看到它干完。
 
@@ -1864,7 +1864,7 @@ UI：首页平铺顶层任务 + 任务详情（可交互终端、消息/接管�
 对账 + 会话恢复 + hook spool；护栏表和令牌；`--dry-run`、幂等键；Captain 长寿 headless run + 聊天气泡对话坞（含原始事件视图；“在终端里打开”时间够就做）；
 `asks` 收件箱（列表形式，含 route_to）；首页徽标聚合；Reaper；手动归档 / 删除和孤儿扫描（§5.9）；成本和上下文；checkpoint/prime；
 已结束 run 的回放；决定自动入 wiki（先只存）；GitHub PR 轮询 + 全局订阅（替代现在的 PR Watcher，§14）。
-agent 沙箱和用户凭据（§22.2、§22.3）；浏览器版（WebSocket 传输、一次性登录、Host/Origin 校验，§9.4、§22.6）；`install.sh` + 离线签名 + `cap self-update`（§7.8）。
+agent 沙箱和用户凭据（§22.2、§22.3）；浏览器版（WebSocket 传输、一次性登录、Host/Origin 校验，§9.4、§22.6）；`install.sh` + 离线签名 + `capi self-update`（§7.8）。
 → 到这里应该能替代旧 Captain 的日常用法。
 
 **M3 · 任务树视图（约 1 周）**
@@ -1872,16 +1872,16 @@ React Flow + ELK；父任务双击打开树（运行态）；wave/关键路径�
 headless verifier + verdicts（含交叉验收，§21.1）；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接；任务级事件订阅（§14.4）；代码阅读第一步：run 改动 diff、PR diff、文件查看、搜索（§19.6）。
 
 **M3.5 · Dashboard（约 3–4 天）**
-内置 widget 和数据源、钥匙串密钥、热加载、`cap dashboard`、批准流程（§18.6）。
+内置 widget 和数据源、钥匙串密钥、热加载、`capi dashboard`、批准流程（§18.6）。
 
 **M4 · 计划评审**
 可编辑计划树（模型/effort、右键菜单、拖拽改父）；`plans` 散文 + 生成 PLAN.md；锚定评论；Approve 物化。
 
 **M4.5 · 内嵌浏览器（约 1 周）**
-daemon 管理的 Chrome、screencast 面板、`cap browser`、按任务树隔离的 profile、主机白名单、接管（§20.8）。
+daemon 管理的 Chrome、screencast 面板、`capi browser`、按任务树隔离的 profile、主机白名单、接管（§20.8）。
 
 **M5 · Wiki 与产物**
-Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；模型实验：trial、`cap trial`、预算、对比视图和 ★ 选定（§21）。
+Wiki 页面、FTS、superseded、标签和链接角色；产物面板按类型分组完整版；git 快照导出；模型实验：trial、`capi trial`、预算、对比视图和 ★ 选定（§21）。
 Dashboard 的 status、embed（§18.6）。代码阅读：PR 版本对比、tree-sitter 跳转、大纲、路径链接（§19.6）。
 
 **M6 · 加固**
@@ -1905,7 +1905,7 @@ drain 升级做完整（之前手动）；回滚和回放工具；第二个 adap
 
 ### 17.2 黑盒测试
 
-**只从外部接口驱动和断言**：`cap` CLI（主要）、daemon socket 协议、必要时 Electron 界面（Playwright）。测试代码**不 import 任何内部模块**
+**只从外部接口驱动和断言**：`capi` CLI（主要）、daemon socket 协议、必要时 Electron 界面（Playwright）。测试代码**不 import 任何内部模块**
 （dependency-cruiser 检查 `test/blackbox/**` 只能依赖 `protocol` 和测试工具）。
 
 **测试环境**：每个用例起一个隔离的世界：
@@ -1919,7 +1919,7 @@ drain 升级做完整（之前手动）；回滚和回放工具；第二个 adap
 | git | 临时仓库 + 本地 bare 仓库当 remote |
 | 时间 | daemon 支持测试时钟（只在测试构建里开放的 `system.clock.advance` 方法），轮询间隔、合并窗口、升级超时不用真等 |
 
-**断言只看外部可见的东西**：`cap … --json` 的输出和退出码、`cap events tail` 的事件、假 agent 收到的输入、git 仓库状态、
+**断言只看外部可见的东西**：`capi … --json` 的输出和退出码、`capi events tail` 的事件、假 agent 收到的输入、git 仓库状态、
 进程表、Electron 界面。
 
 **写法**：一个小测试工具 `test/blackbox/harness.ts`：
@@ -1944,7 +1944,7 @@ test('PR CI 失败：子任务 agent 处理，leader 知会，30 分钟无动静
 - **对账与恢复**：`kill -9` daemon → launchd（测试中由 harness 模拟）拉起 → run 标记正确、会话恢复、hook 经 spool 不丢、孤儿进程被清。
 - **drain 升级**：有 run 在跑时升级，等到 idle 才切换，新 daemon 恢复全部会话。
 - **CLI 契约**：每个命令的 JSON 信封、退出码、`--dry-run` 不写库、幂等键重放结果一致、权限表（worker 改别人的任务 → 退出码 5）。
-  `cap schema` 的输出和金标文件比较，防止无意的破坏性改动。
+  `capi schema` 的输出和金标文件比较，防止无意的破坏性改动。
 - **订阅**：基线不发事件、去重、合并窗口、限速、风暴保护、handler / claim / 升级、分支租约拒绝非持有者 push。
 - **数据源**：通用字段比较、`source test` 干跑、错误退避只发一条 ask。
 - **git 与 diff**：集成分支、子任务 PR 合并后父任务整体 diff 正确、按子任务筛选正确。
@@ -1952,7 +1952,7 @@ test('PR CI 失败：子任务 agent 处理，leader 知会，30 分钟无动静
 - **界面（Playwright）**：只覆盖关键流程（建任务 → Run → 关窗再开 → 看到结果；Needs you 回答；计划批准），以及"每个 UI 动作恰好调用一个方法"。Electron 和浏览器两种外壳各跑一遍。
 - **浏览器版安全**：没有 cookie → 401；错误 `Host`（模拟 DNS rebinding）→ 拒绝；错误 `Origin` 的 WebSocket 握手 → 拒绝；一次性码重放 → 拒绝；监听地址只有回环。
 - **清理**：归档后首页不显示、恢复后回来；删除后 DB 里没有残留行、文件和 worktree 被清掉、wiki 链接变成墓碑；删除中途 `kill -9` daemon，重启后清理接着完成；有未提交改动的 worktree 拒绝删除。
-- **安装**：在临时 HOME 里跑 `install.sh --from <tarball>`：签名不对拒绝安装；重复运行幂等；`cap uninstall` 清干净。
+- **安装**：在临时 HOME 里跑 `install.sh --from <tarball>`：签名不对拒绝安装；重复运行幂等；`capi uninstall` 清干净。
 
 **混沌**是黑盒测试的一个变体：同一批剧本，在随机时刻 `kill -9` daemon，跑完检查 17.5 的不变量。每晚用多个随机种子跑。
 
@@ -1960,7 +1960,7 @@ test('PR CI 失败：子任务 agent 处理，leader 知会，30 分钟无动静
 
 `test/fake-agent/` 是一个小 Node 程序，按剧本（YAML）扮演 Claude Code：
 - 在 pty 里打印类似 TUI 的输出、读输入；headless 模式下输出 stream-json；
-- 按剧本调用 `cap hook <event>`，payload 用 adapters 的 fixtures（和单元测试同源）；
+- 按剧本调用 `capi hook <event>`，payload 用 adapters 的 fixtures（和单元测试同源）；
 - 能模拟：权限对话框、目录信任对话框、长时间无输出、后台子进程（脱离进程组的 dev server）、崩溃、对 SIGHUP 的不同反应、
   条件分支（"收到包含 X 的输入后做 Y"）。
 
@@ -2015,7 +2015,7 @@ Captain / leader 协调行为的质量（LLM 本身做得好不好）不在这�
   随改动一起提交。不为了让检查通过而降低下限；确实要降（比如删掉一批有测试的代码，剩下的比例自然变低），单独说明理由。
 - **`ui` 和 `desktop` 的数字偏低是预期的**：它们主要靠 Playwright（e2e job）测，单元覆盖率看不到那部分。门槛只防止继续下滑，
   不代表界面没测。
-- **黑盒测试不计入**：黑盒起的是真实 `captaind` / `cap` 子进程，vitest 的覆盖率只看测试进程本身。技术上可行
+- **黑盒测试不计入**：黑盒起的是真实 `captaind` / `capi` 子进程，vitest 的覆盖率只看测试进程本身。技术上可行
   （给子进程设 `NODE_V8_COVERAGE`，再用 c8 合并报告；Node 的类型擦除保留源码位置，不需要 source map），但它统计的是
   "被执行到"而不是"被断言到"，作为门槛意义不大。以后需要时作为只看不拦的报告加，不进门槛。
 
@@ -2091,9 +2091,9 @@ Dashboard 是应用里的一个独立页面（也可以停靠在首页右栏）�
 
 ### 18.2 agent 怎么改
 
-- 全部经 CLI，和其他功能一样：`cap dashboard widget add/update/remove`、`cap source add/test`（§14.7）、
-  `cap dashboard reload`、`cap dashboard errors`。agent 也可以直接改文件，效果相同。
-- `cap dashboard read <widget> --json`：**agent 也能读 Dashboard 的数据**。比如 worker 部署完后自己看一眼
+- 全部经 CLI，和其他功能一样：`capi dashboard widget add/update/remove`、`capi source add/test`（§14.7）、
+  `capi dashboard reload`、`capi dashboard errors`。agent 也可以直接改文件，效果相同。
+- `capi dashboard read <widget> --json`：**agent 也能读 Dashboard 的数据**。比如 worker 部署完后自己看一眼
   错误率有没有升，这比让人盯着更有用。
 - 典型流程：Luke 对 Captain 说"把 api 服务的 QPS 和 warn 以上的日志放到 dashboard"，Captain 派一个 worker，
   worker 加数据源、加 widget、用 `source test` 验证、热加载后 Luke 马上能看到。
@@ -2104,9 +2104,9 @@ Dashboard 是应用里的一个独立页面（也可以停靠在首页右栏）�
 
 - 密钥**不写进任何 Dashboard 文件**，存在 macOS 钥匙串，经一个签名的小 helper 写入和读取（不走 argv，§22.8）。
   文件里只写引用：`"headers": { "Authorization": "Bearer {{secret:prom_token}}" }`。
-- 每个密钥定义时绑定允许使用的主机：`cap secret set prom_token --hosts prom.internal:9090 --from-stdin`。
+- 每个密钥定义时绑定允许使用的主机：`capi secret set prom_token --hosts prom.internal:9090 --from-stdin`。
   daemon 只在发往这些主机的请求里替换它，防止一个被改过的数据源把密钥发到别处。`command` 类型通过环境变量拿密钥。
-- 只有 `user` 能设置、查看、删除密钥。agent 通过 `cap` 只能按名字引用；前端永远拿不到密钥，只拿到数据源返回的结果。
+- 只有 `user` 能设置、查看、删除密钥。agent 通过 `capi` 只能按名字引用；前端永远拿不到密钥，只拿到数据源返回的结果。
 - **边界说明**：在 agent 沙箱禁止钥匙串访问之前，同用户进程可以直接调 helper 或钥匙串，"agent 读不到值"只是防误用（§22.8）。
 - 跨主机重定向不带凭据；密钥不能放进 URL query。
 
@@ -2126,8 +2126,8 @@ Dashboard 大部分改动直接生效，但以下几种会先进入"待批准"�
 - Dashboard 坏了不影响任何核心界面。
 - （以后）自定义 widget 跑在 sandbox iframe 里（不给 `allow-same-origin`，CSP 禁止网络），只能通过 postMessage 拿到
   它声明的数据源的数据。
-- `--safe` 启动或 `cap dashboard safe-mode`：不执行任何数据源。
-- `cap dashboard rollback`：回到 git 里的上一版。
+- `--safe` 启动或 `capi dashboard safe-mode`：不执行任何数据源。
+- `capi dashboard rollback`：回到 git 里的上一版。
 
 ### 18.6 什么时候做
 
@@ -2259,7 +2259,7 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 ### 19.4 和其他部分怎么接
 
 - 全部经方法表（§10.1）：`code.tree`、`code.read`、`code.search`、`code.diff`、`code.prRevisions`、`code.definition`、
-  `code.references`、`code.symbols`。所以 agent 也能用（`cap code diff --pr owner/repo#12 --rev 2..3 --json`），
+  `code.references`、`code.symbols`。所以 agent 也能用（`capi code diff --pr owner/repo#12 --rev 2..3 --json`），
   虽然 agent 一般直接用 shell。
 - 代码位置：`daemon/src/code/`（`git.ts`、`gh.ts`、`search.ts`、`symbols/treesitter.ts`、`prRevisions.ts`），
   `ui/src/features/code/`（`CodeView.tsx`、`DiffView.tsx`、`FileTree.tsx`、`QuickOpen.tsx`、`monacoSetup.ts`、`providers.ts`）。
@@ -2328,20 +2328,20 @@ CREATE TABLE browser_tabs (
 );
 ```
 
-### 20.3 agent 接口：`cap browser`
+### 20.3 agent 接口：`capi browser`
 
 和其他功能一样进方法表，CLI 自动生成，所有操作记进事件表（actor = run）：
 
 ```
-cap browser open http://localhost:5173 --json        # 新标签页，返回 tab id
-cap browser snapshot b_3 --json                       # 可访问性树的文本，每个可操作元素带 ref（e12）
-cap browser screenshot b_3 --out shot.png             # 截图存到 run 的 worktree 下，agent 用 Read 工具看图
-cap browser click b_3 e12
-cap browser type b_3 e15 --text "hello" [--submit]
-cap browser goto b_3 https://… | back | reload
-cap browser console b_3 --since 0 --json              # console 日志和页面报错
-cap browser evidence b_3                              # 截图 + URL 记成当前任务的证据（§5.6 artifacts）
-cap browser list --json                               # 本任务树的标签页
+capi browser open http://localhost:5173 --json        # 新标签页，返回 tab id
+capi browser snapshot b_3 --json                       # 可访问性树的文本，每个可操作元素带 ref（e12）
+capi browser screenshot b_3 --out shot.png             # 截图存到 run 的 worktree 下，agent 用 Read 工具看图
+capi browser click b_3 e12
+capi browser type b_3 e15 --text "hello" [--submit]
+capi browser goto b_3 https://… | back | reload
+capi browser console b_3 --since 0 --json              # console 日志和页面报错
+capi browser evidence b_3                              # 截图 + URL 记成当前任务的证据（§5.6 artifacts）
+capi browser list --json                               # 本任务树的标签页
 ```
 
 - **主要靠 `snapshot`，不靠截图**：可访问性树是文本，便宜、可以按 ref 精确点击；截图给需要看布局的时候。
@@ -2378,7 +2378,7 @@ cap browser list --json                               # 本任务树的标签页
 
 ### 20.6 和其他部分怎么接
 
-- **证据**：`cap browser evidence` 的截图进 `artifacts`，verifier 可以拿来判断 UI 类任务是否完成。
+- **证据**：`capi browser evidence` 的截图进 `artifacts`，verifier 可以拿来判断 UI 类任务是否完成。
 - **订阅**：不做“页面变化”数据源；要盯网页用 `http-json` 或 `command`（§14）。
 - **Dashboard 的 `embed`** 和这里无关，仍然是 iframe（§18）。
 
@@ -2392,14 +2392,14 @@ cap browser list --json                               # 本任务树的标签页
 
 ### 20.8 什么时候做
 
-**M4.5（约 1 周，M4 之后）**：daemon 端 Chrome 管理、screencast 面板、`cap browser` 全部命令、主机白名单和 Captain 端口屏蔽、
+**M4.5（约 1 周，M4 之后）**：daemon 端 Chrome 管理、screencast 面板、`capi browser` 全部命令、主机白名单和 Captain 端口屏蔽、
 接管、证据。前提：任务详情页（M1）、权限表（M2）、沙箱（M2）都已就位。当前阶段（M0–M2）范围不变。
 
 ## 21. 模型实验：同一任务，多个模型 / effort（不在第一阶段）
 
 “任务定义和 run 分开”（§5.2、§5.3）的直接用途：同一个任务定义用不同的模型和 effort 各跑一遍，按同一套验收标准比较，
 选一个结果继续。Luke 12/14 明确：**这正是要把应用做成 AI friendly 的原因之一**，实验不只是 Luke 在界面上点，
-Captain 和 leader 也要能通过 `cap` 自己发起、读结构化结果、做选择。排在 M5（§21.7），M0–M2 不做。
+Captain 和 leader 也要能通过 `capi` 自己发起、读结构化结果、做选择。排在 M5（§21.7），M0–M2 不做。
 
 ### 21.1 两种实验
 
@@ -2435,19 +2435,19 @@ CREATE TABLE trials (
 -- runs 增加：trial_id TEXT REFERENCES trials(id)，variant INTEGER
 ```
 
-### 21.3 agent 接口：`cap trial`
+### 21.3 agent 接口：`capi trial`
 
 ```
-cap trial start t_9c1d --variants opus:high,sonnet:high,sonnet:medium --budget 6 --json   # 返回 trial id 和预估成本
-cap trial start t_9c1d --variants opus:high,sonnet:medium --dry-run   # 只估算：按历史同尺寸任务的平均成本
-cap wait --any tr_4:done --timeout 90s
-cap trial show tr_4 --json
-cap trial pick tr_4 --variant 2 --reason "测试全过、成本最低"   # 选中的分支变成任务分支，其余清理
-cap trial stop tr_4
-cap trial stats --size M --since 30d --json   # 历史汇总：按 模型 × effort × 任务尺寸
+capi trial start t_9c1d --variants opus:high,sonnet:high,sonnet:medium --budget 6 --json   # 返回 trial id 和预估成本
+capi trial start t_9c1d --variants opus:high,sonnet:medium --dry-run   # 只估算：按历史同尺寸任务的平均成本
+capi wait --any tr_4:done --timeout 90s
+capi trial show tr_4 --json
+capi trial pick tr_4 --variant 2 --reason "测试全过、成本最低"   # 选中的分支变成任务分支，其余清理
+capi trial stop tr_4
+capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × effort × 任务尺寸
 ```
 
-`cap trial show --json` 的结果是**可以直接比较的结构**，agent 不用解析文本：
+`capi trial show --json` 的结果是**可以直接比较的结构**，agent 不用解析文本：
 
 ```json
 { "trial": "tr_4", "task": "t_9c1d", "state": "done", "budgetUsd": 6, "spentUsd": 4.12,
@@ -2484,7 +2484,7 @@ cap trial stats --size M --since 30d --json   # 历史汇总：按 模型 × eff
 
 - 右键菜单里是 “Eval（quick）” 加一个子菜单列出其他预设，最后一项 “Eval…” 打开一个小面板，可以临时改变体、verifier、预算。
 - 点下去之前先显示预估成本（同 `--dry-run`）；超过预设预算或当天剩余额度就不让跑。
-- 预设和 CLI 共用：`cap trial start t_9c1d --preset quick`。agent 也用同一组预设，免得各自乱配。
+- 预设和 CLI 共用：`capi trial start t_9c1d --preset quick`。agent 也用同一组预设，免得各自乱配。
 - 有子任务的任务右键时 “Eval” 是灰的（§21.4：只对叶子做执行对比）。
 
 ### 21.4 预算和权限
@@ -2498,7 +2498,7 @@ cap trial stats --size M --since 30d --json   # 历史汇总：按 模型 × eff
 
 ### 21.5 实验结果的积累
 
-- 每个结束的 trial 写一条汇总进 `trial_results`（模型、effort、任务尺寸、标签、验收、成本、耗时），`cap trial stats` 按维度聚合。
+- 每个结束的 trial 写一条汇总进 `trial_results`（模型、effort、任务尺寸、标签、验收、成本、耗时），`capi trial stats` 按维度聚合。
 - 计划期给叶子任务选默认模型时（§11），Captain 可以参考这些统计；Dashboard 的 `captain` widget 可以画出来（§18）。
 - **诚实说明**：个人用的样本量很小，任务之间差异又大，这些数字是“参考”，不是统计结论。界面上显示样本数，样本少于 5 个的组合标灰。
 
@@ -2512,7 +2512,7 @@ cap trial stats --size M --since 30d --json   # 历史汇总：按 模型 × eff
 ### 21.7 什么时候做
 
 - **M3**：交叉验收（`task.verify --verifiers`），因为 verifier 和 verdicts 在 M3 才有。
-- **M5（约 4–5 天）**：执行对比全部内容（trial、`cap trial`、预算、对比视图、stats）。前提是 worktree、headless run、verifier、
+- **M5（约 4–5 天）**：执行对比全部内容（trial、`capi trial`、预算、对比视图、stats）。前提是 worktree、headless run、verifier、
   diff 视图都已就位（M2–M3）。
 - 风险：成本是最大的风险，所以预算是必填项而不是可选项；其次是 headless 跑出的结果和交互式 TUI 下的行为不完全一样，
   实验结论对交互式 worker 只是近似。
@@ -2564,7 +2564,7 @@ cap trial stats --size M --since 30d --json   # 历史汇总：按 模型 × eff
   由 Luke 在界面里确认（Electron 的原生对话框，或浏览器版另一个 origin 上的确认页，§22.6）。
 - **界面连接**也必须出示凭据：Electron 用 `user.key`，浏览器版用一次性码换来的会话 cookie（§22.6）；`hello {client:'app'}` 本身不代表任何身份。
 - **`external` 默认只读**。外部会话（Luke 另开的 Claude、脚本）需要写权限时，由 Luke 发一个有范围和期限的令牌：
-  `cap token create --role leader --scope t_7f3a --ttl 2h`。这样 worker 去掉环境变量只会变成只读，而不是提权。
+  `capi token create --role leader --scope t_7f3a --ttl 2h`。这样 worker 去掉环境变量只会变成只读，而不是提权。
 - run 令牌防的是 agent 之间互相冒充；在沙箱上线前，它可以从进程环境里被读到，不是边界。
 
 ### 22.4 外部文本
@@ -2585,7 +2585,7 @@ daemon 以 Luke 的身份运行，它在 agent 能写的目录里做的任何事
   环境变量 `GIT_CONFIG_NOSYSTEM=1`，不读仓库里可被 agent 改的会执行代码的配置。集中在 `git/git.ts` 一处实现（§4.4）。
 - **分支租约是协作约定，不是强制**：agent 可以 `--no-verify` 或删 hook 绕过 pre-push 检查。真要强制，得让 push 凭据只在
   daemon 手里（agent 不能直接 push，只能请 daemon 代推）。v1 不做，§14.4 按约定描述。
-- **Dashboard 目录**只能通过 `cap` 修改，agent 不直接写（沙箱里禁写）；daemon 在该目录做 git 操作同样带上面的参数。
+- **Dashboard 目录**只能通过 `capi` 修改，agent 不直接写（沙箱里禁写）；daemon 在该目录做 git 操作同样带上面的参数。
 - **command 数据源的批准绑定内容**：批准记录的是整份源配置（命令、参数、主机、密钥引用）的 hash，任何变化都回到待批准；
   批准只能由 `user` 做（§18.4）。
 - **通知**：不拼接 `osascript -e` 字符串（一个引号就能执行 `do shell script`），用 `on run argv` 传参或 Node 的通知库。
@@ -2606,9 +2606,9 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
 
 **浏览器版额外要做的**（本地 HTTP 服务是新的攻击面：任何网页都能让浏览器向 `127.0.0.1` 发请求）：
 - **只监听 `127.0.0.1`**（和 `::1`），配置里填别的地址直接拒绝启动。
-- **登录**：`cap open` 需要 `user` 身份（`user.key`），daemon 生成 256 位一次性码，60 秒有效、只能用一次，打开
+- **登录**：`capi open` 需要 `user` 身份（`user.key`），daemon 生成 256 位一次性码，60 秒有效、只能用一次，打开
   `http://127.0.0.1:<port>/auth?code=…`。daemon 换成会话 cookie（`HttpOnly`、`SameSite=Strict`、`Path=/`，30 天），
-  然后重定向到 `/`，把码从地址栏和历史里去掉。`cap web sessions` 列出、`cap web logout` 全部吊销。没有 cookie 的请求一律 401。
+  然后重定向到 `/`，把码从地址栏和历史里去掉。`capi web sessions` 列出、`capi web logout` 全部吊销。没有 cookie 的请求一律 401。
 - **防 DNS rebinding**：每个 HTTP 请求和 WebSocket 握手都校验 `Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`。
 - **防跨站**：WebSocket 握手和所有非 GET 请求校验 `Origin` 必须等于自己的 origin（浏览器不对 WebSocket 做同源限制，这一步
   不做就是 CSWSH）；不发任何 CORS 头；GET 不改状态。
@@ -2616,7 +2616,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   `Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
 - **高危确认**：浏览器里没有可信的 main 进程，同源的 XSS 能点任何按钮。所以高危操作（同上那几种）在浏览器版里打开 daemon
   在**另一个端口**（另一个 origin）上提供的确认页，由 daemon 自己渲染要确认的内容，页面里没有任何不可信文本可执行；
-  原页面的脚本碰不到它。设置密钥在浏览器版里不提供，只能用 `cap secret set`。
+  原页面的脚本碰不到它。设置密钥在浏览器版里不提供，只能用 `capi secret set`。
 - **实现现状（M2）**：`packages/daemon/src/server/web/`。默认端口 4797（`~/.captain`）/ 4798（其他 home），确认页在
   端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占只记警告、不影响 daemon。WebSocket 上跑的是和 Unix socket 完全一样的帧
   （`handleConnection` 抽象成 `FrameStream`），cookie 校验通过即视为 `user`。非 GET/HEAD 一律 405（没有需要 Origin 校验的
@@ -2626,17 +2626,17 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   一次性 token（确认页的 `Referrer-Policy` 用 `same-origin`，`no-referrer` 会让浏览器发 `Origin: null`）。“确认”变成一次性
   授权：只对**同一方法 + 同样参数**（键排序后的 JSON）的下一次调用有效，30 秒过期；没有授权时连接层把页面传来的
   `confirmed` 去掉，dispatch 照常要求确认。发布包把 `ui/dist-web` 打进 tarball 的 `ui/`。
-- **诚实说明**：沙箱（§22.2）上线前，agent 能读 `user.key`，也就能自己跑 `cap open` 拿到会话，所以这些措施防的是“恶意网页”
+- **诚实说明**：沙箱（§22.2）上线前，agent 能读 `user.key`，也就能自己跑 `capi open` 拿到会话，所以这些措施防的是“恶意网页”
   和“同机其他用户”，不防同用户的 agent。这和 §10.4 的结论一样。
 - UI 上每个气泡和 ask 都显示来源链（哪个 run、哪个外部事件触发）；"批准"类按钮只出现在 daemon 生成的 ask 上，
-  被注入的 Captain 用 `cap captain say "请批准…"` 骗不到一个真按钮。
+  被注入的 Captain 用 `capi captain say "请批准…"` 骗不到一个真按钮。
 
 ### 22.7 权限矩阵与持久化
 
 - 权限矩阵覆盖方法表里的**每一个**方法（含 `source`、`watch`、`dashboard`、`secret`、`wiki`、`comment`、`call`），由方法表完整性测试强制（§4.5）。
 - 订阅：全局订阅（`task_id` 为空）、`until: forever`、`spawn_run` 动作只有 `user` 能建；agent 建的订阅只能挂在自己的任务上、
   随任务结束失效。UI 列出所有订阅和创建者。
-- wiki：`decision` 类页面只能由 `user` 的回答生成；`cap task brief` 拼进 brief 的 agent 写的 wiki 放围栏并标作者，
+- wiki：`decision` 类页面只能由 `user` 的回答生成；`capi task brief` 拼进 brief 的 agent 写的 wiki 放围栏并标作者，
   防止一次注入通过 wiki 持久化到以后所有 brief。
 - 判定逻辑放在 daemon（需要查任务祖先），protocol 里只放声明式的"角色 × 范围"表（§4.6）。
 
@@ -2647,7 +2647,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   helper。即便如此，沙箱上线前同用户进程仍能调用 helper，**这在沙箱前只防误用**。M3.5 Dashboard 之前完成。
 - HTTP 数据源：关闭自动重定向（或跨主机重定向时不带任何凭据头，包括自定义的 `X-API-Key`）；禁止把密钥放进 URL query
   （会进 `last_error`、日志和事件）。
-- `cap dashboard read` 会把内部 metrics / 日志交给有网络的 agent：数据源加 `agentReadable` 开关，默认关闭。
+- `capi dashboard read` 会把内部 metrics / 日志交给有网络的 agent：数据源加 `agentReadable` 开关，默认关闭。
 - run 日志和事件可能含密钥（agent 打印了环境变量）：导出和分享前先过密钥扫描。
 - 快照默认放在仓库外（`~/.captain/snapshots/<workspace>/`），不进工作仓库，避免 tasks、wiki、计划评论进入将来要开源的仓库（Q2 相应关闭）。
 
@@ -2657,7 +2657,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   （daemon 也读 `user.key` 做双向认证）。
 - **hook spool 可伪造**：spool 条目带 run 令牌，回灌时校验，令牌不对的丢弃。
 - **权限请求显示完整命令**，不截断，防止"前半段无害、后半段 rm"。
-- **安装与升级完整性**：下载固定版本 Node 校验 SHA256；发布包离线 Ed25519 签名，install.sh 和 `cap self-update` 验签后才切换（§7.8）。
+- **安装与升级完整性**：下载固定版本 Node 校验 SHA256；发布包离线 Ed25519 签名，install.sh 和 `capi self-update` 验签后才切换（§7.8）。
 - **供应链与开源**：pnpm 默认不跑依赖的 install 脚本，只把 node-pty、better-sqlite3、electron、esbuild 列进 `onlyBuiltDependencies`；
   gitleaks 进 pre-commit 和 CI；开启 GitHub secret scanning 和 push protection；Actions 按 commit SHA 固定版本；
   不用 `pull_request_target`，fork PR 的 workflow 只有只读 token；发布的 `.app` 签名和公证（ad-hoc 签名每次构建都变，
@@ -2717,7 +2717,7 @@ v0.3 又往 M2 加了 agent 沙箱、浏览器版、curl 安装和任务清理�
 
 - Q1：M0 的 `--bg` spike 如果成功，是否把 Claude 进程交给它？（我倾向：是，只要 attach 体验不变差。）
 - （Q2 快照位置已关闭：放仓库外，§22.9。）
-- Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `cap import-legacy`。
+- Q3：旧 Captain 的任务 JSON 要不要迁移？要的话写一次性 `capi import-legacy`。
 
 ## 24. 未来方向：云端与多人（v1 不做）
 
@@ -2746,7 +2746,7 @@ SQLite 换成服务端数据库（事件表结构可以照搬）。
   任务类型写在任务定义上，计划期就定。
 - **入口**：就是 §21.3 的右键 “Eval” 和预设；eval 集只是把多次 trial 攒起来。
 - **eval 集**：把选过的 trial 的冻结任务定义（brief 快照 + `base_sha` + 验收标准）收进一个 eval 集，以后新模型出来，
-  一条命令重跑整个集合（`cap eval run <set> --variants …`），出一张按任务类型分组的对比表。
+  一条命令重跑整个集合（`capi eval run <set> --variants …`），出一张按任务类型分组的对比表。
 - **报告**：按 模型 × effort × 任务类型 × 尺寸 汇总通过率、成本、耗时，标样本数和置信区间；样本少就明说。
 - **隐私（如果以后要汇总多人的数据）**：默认只收**匿名的结构化指标**（任务类型、尺寸、模型、effort、是否通过、成本、耗时、
   轮数），不收 brief、代码、diff、对话。上传是用户主动选择的（opt-in），上传前能看到要发的那份 JSON。
@@ -2768,7 +2768,7 @@ SQLite 换成服务端数据库（事件表结构可以照搬）。
 - 写安全机制太多、`cmd_id` 一字两用 → 部分采纳：幂等键单独建表；回滚/回放推到 M6。**保留**幂等键：agent 等待超时后重试很常见，表很小。
 - 版本协商过度 → 采纳：改为同一构建的 build hash 比对。
 - 工作区数量自相矛盾 → 采纳：v1 一个 daemon 一个工作区。
-- 状态机不一致、`cap prime` 一词两义、`daemon *` 不该受退出码 6 限制 → 采纳。
+- 状态机不一致、`capi prime` 一词两义、`daemon *` 不该受退出码 6 限制 → 采纳。
 
 **2. 进程生命周期与故障**
 - 对账期间 socket 未开，恢复出来的 run 的 hooks 被丢 → 采纳：先开 socket 收 hook，加 hook spool 回灌。
@@ -2847,7 +2847,7 @@ v0.2 推上 PR #1 后又做了两份 review（作为 PR review 贴在 PR 上）�
 - 钥匙串、Electron XSS、快照进仓库 → 采纳：钥匙串 helper、Electron 加固清单、快照移出仓库（§22）。
 
 **curl 安装和浏览器版**
-- 两种界面都被公司电脑拦时，退到纯终端：daemon + `cap`，`cap run attach` 进 agent 终端（Luke 定，§7.8）。
+- 两种界面都被公司电脑拦时，退到纯终端：daemon + `capi`，`capi run attach` 进 agent 终端（Luke 定，§7.8）。
 - 新加的本地 HTTP 服务按安全 review 的思路处理：只监听回环、一次性登录码换 cookie、Host / Origin 校验、高危确认放另一个 origin（§22.6）。
 - `curl | sh` 只靠同源的校验和不够 → 离线密钥签名，install.sh 写死公钥，用下载的 Node 验签（§7.8）。
 

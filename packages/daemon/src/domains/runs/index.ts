@@ -177,7 +177,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       else {
         for (const { run, was } of interrupted) {
           repo.ask({
-            body: `Run ${run.id} was ${was} when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with \`cap daemon restart\` once the cause is fixed.`,
+            body: `Run ${run.id} was ${was} when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with \`capi daemon restart\` once the cause is fixed.`,
             kind: 'interrupted',
             runId: run.id,
             taskId: run.taskId,

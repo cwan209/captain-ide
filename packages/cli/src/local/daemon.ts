@@ -79,7 +79,7 @@ ${envXml}
 `;
 }
 
-/** What `cap daemon …` needs to know; computed the same way the daemon computes it (config.ts). */
+/** What `capi daemon …` needs to know; computed the same way the daemon computes it (config.ts). */
 export interface DaemonPaths {
   home: string;
   socketPath: string;
@@ -102,7 +102,7 @@ export function daemonPaths(env: NodeJS.ProcessEnv = process.env): DaemonPaths {
 
 /**
  * captaind's entry in the repo layout, until the installed layout (§4.9) exists. `here` is
- * packages/cli/src/local when run from source but packages/cli/dist in the bundled `cap`, so walk
+ * packages/cli/src/local when run from source but packages/cli/dist in the bundled `capi`, so walk
  * up to the directory that holds packages/daemon instead of counting levels.
  */
 export function repoDaemonEntry(here: string): string {
@@ -173,7 +173,7 @@ async function launchctl(args: string[]): Promise<{ ok: boolean; out: string }> 
 }
 
 /**
- * Variables the installed daemon needs from the installer (§7.8): its build hash, the `cap` agents
+ * Variables the installed daemon needs from the installer (§7.8): its build hash, the `capi` agents
  * call (the installed shim, not a checkout's) and the workspace. Only those set are written.
  */
 export function plistExtraEnv(env: NodeJS.ProcessEnv): Record<string, string> {
@@ -185,10 +185,10 @@ export function plistExtraEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
-export const DAEMON_USAGE = 'cap daemon install | uninstall | start | stop | restart | status';
+export const DAEMON_USAGE = 'capi daemon install | uninstall | start | stop | restart | status';
 
 /**
- * `cap daemon <cmd>`: manage the user LaunchAgent (§7.1). Works without a running daemon by design
+ * `capi daemon <cmd>`: manage the user LaunchAgent (§7.1). Works without a running daemon by design
  * (§9.3). Exit codes follow errors.ts: 0 ok, 2 usage, 6 daemon not running.
  */
 export async function runDaemonCommand(
@@ -205,7 +205,7 @@ export async function runDaemonCommand(
     return alive ? 0 : 6;
   }
   if (process.platform !== 'darwin') {
-    out(`cap daemon ${cmd ?? ''} manages a launchd LaunchAgent and only works on macOS.`);
+    out(`capi daemon ${cmd ?? ''} manages a launchd LaunchAgent and only works on macOS.`);
     out(`Run the daemon in the foreground instead: node ${p.entry}`);
     return 2;
   }

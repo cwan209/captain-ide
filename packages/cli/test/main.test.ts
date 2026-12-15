@@ -5,7 +5,7 @@ import { capture } from './support.ts';
 
 const envelope = (s: string): unknown => JSON.parse(s.trim());
 
-describe('cap main', () => {
+describe('capi main', () => {
   test('success prints {ok, data} and exits 0', async () => {
     const c = capture(['task', 'get', 't_9c1d', '--json'], () => ({ task: { id: 't_x' } }));
     expect(await main(c.io)).toBe(0);
@@ -78,7 +78,7 @@ describe('cap main', () => {
     });
   });
 
-  test('cap call reaches any method with JSON params', async () => {
+  test('capi call reaches any method with JSON params', async () => {
     const c = capture(['call', 'task.get', '--params', '{"id":"t_9c1d"}', '--json'], () => ({
       ok: 1,
     }));
@@ -93,7 +93,7 @@ describe('cap main', () => {
     const commands = (envelope(h.stdout()) as { data: { commands: { method: string | null }[] } })
       .data.commands;
     for (const m of Object.values(METHODS) as MethodDef[]) {
-      // Hidden methods are plumbing (run.signal behind `cap hook`), not commands.
+      // Hidden methods are plumbing (run.signal behind `capi hook`), not commands.
       if (m.cli.hidden === true) expect(commands.map((c) => c.method)).not.toContain(m.name);
       else expect(commands.map((c) => c.method)).toContain(m.name);
     }
@@ -101,7 +101,7 @@ describe('cap main', () => {
     const one = capture(['task', 'new', '--help']);
     expect(await main(one.io)).toBe(0);
     expect(one.stdout()).toMatch(/--brief-file <path\|->/);
-    expect(one.stdout()).toMatch(/cap task new "Add login page"/);
+    expect(one.stdout()).toMatch(/capi task new "Add login page"/);
 
     const s = capture(['schema', 'task']);
     expect(await main(s.io)).toBe(0);
