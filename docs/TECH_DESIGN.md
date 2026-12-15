@@ -885,9 +885,9 @@ queued → starting → working ⇄ idle ──→ exited
 |---|---|---|
 | queued | run 已建，等并发名额 | certain |
 | starting | pty 已 spawn，未收到 SessionStart；超过 60 秒 → `stuck`（常见原因：新 worktree 的目录信任对话框） | guessed |
-| working | UserPromptSubmit / PostToolUse hook；或 pty 有持续输出 | certain / guessed |
+| working | UserPromptSubmit / PostToolUse / PostToolUseFailure hook；或 pty 有持续输出 | certain / guessed |
 | idle | **Stop hook**。注意 Stop 里的 `background_tasks` 非空时只是"本轮结束"，不等于"活干完" | certain |
-| waiting_permission | PermissionRequest hook（或 Notification `permission_prompt`）；生成 `asks(kind='permission')`。下一个 PostToolUse / Stop 时离开 | certain |
+| waiting_permission | PermissionRequest hook（或 Notification `permission_prompt`）；生成 `asks(kind='permission')`。下一个 PostToolUse / PostToolUseFailure / Stop 时离开 | certain |
 | errored | StopFailure hook（限流、API 错误）；Interrupt hook 表示被 Esc/Ctrl+C 打断 | certain |
 | stuck | Reaper 判定（§6.3） | guessed |
 | exited / killed | pty `onExit`；我们主动 kill 的记 `killed` | certain |
@@ -1206,8 +1206,10 @@ claude --session-id <uuid> --model <m> --effort <e> \
 **每个 run 的 settings 文件**经 `--settings` 传入。文档说明 hooks 会跨设置层合并，不会覆盖用户自己的
 hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.json`。内容：
 
-- hooks：`SessionStart`、`UserPromptSubmit`、`PostToolUse`、`PermissionRequest`、`Notification`、`Stop`、
-  `StopFailure`、`Interrupt`、`SessionEnd`，都调用 `cap hook <event>`（读 stdin 的 JSON）。
+- hooks：`SessionStart`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`PermissionRequest`、
+  `Notification`、`Stop`、`StopFailure`、`Interrupt`、`SessionEnd`，都调用 `cap hook <event>`（读 stdin 的 JSON）。
+  `PostToolUse` 只在工具调用成功时触发；失败的调用触发 `PostToolUseFailure`（带 `error`、`is_interrupt`，
+  Mac mini 上对 Claude Code 2.1.347 录制确认）。两者都翻译成 `tool_call`，失败的 `ok: false`。
 - `statusLine`：指向 `cap hook statusline`。它拿到 `cost.total_cost_usd` 和 `context_window.used_percentage`，
   作为成本和上下文占用的来源（§8.3）。statusLine 只能有一个，所以 `cap hook statusline` 会调用用户原来的
   statusLine 命令并原样输出它的结果，不改变 Luke 看到的状态栏。
