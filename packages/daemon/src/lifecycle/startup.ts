@@ -254,6 +254,9 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   } catch (err) {
     log.error('startup reconciliation failed', errorFields(err));
   }
+  await reportOrphans(live, log, bus).catch((err: unknown) => {
+    log.error('orphan scan failed', errorFields(err));
+  });
   if (safeMode) {
     phase = 'safe_mode';
     log.error('crash loop: safe mode, nothing resumed or scheduled; restart cleanly to leave it');
@@ -305,4 +308,29 @@ async function runCleanups(live: Live, jobId: string | undefined): Promise<void>
         { id: job.id, results },
       );
   }
+}
+
+const ORPHAN_ASK = 'Captain found files no task or run accounts for';
+
+/**
+ * Startup orphan scan (§5.9 step 4): list, never delete. One open ask at a time says what was
+ * found; the person removes what they confirm with `cap orphans remove`.
+ */
+async function reportOrphans(live: Live, log: Logger, bus: Bus): Promise<void> {
+  const runDirs = await live.runs.service.orphanRunDirs();
+  const worktrees = await live.git.worktrees.orphans();
+  const all = [...runDirs, ...worktrees];
+  if (all.length === 0) return;
+  log.warn('orphans found', { runDirs, worktrees });
+  const open = live.core.query.asks.list({ state: 'open' }).items;
+  if (open.some((a) => a.body.startsWith(ORPHAN_ASK))) return;
+  const shown = all.slice(0, 20).map((p) => `- ${p}`);
+  if (all.length > 20) shown.push(`- … and ${all.length - 20} more`);
+  const out = live.core.cmd.asks.create(
+    { actor: 'system', now: new Date().toISOString() },
+    {
+      body: `${ORPHAN_ASK} (${all.length}):\n${shown.join('\n')}\n\nNothing was deleted. Check them, then \`cap orphans list\` and \`cap orphans remove --params '{"paths":[…]}' --yes\` for the ones to go.`,
+    },
+  );
+  bus.emit('core.events', out.events);
 }

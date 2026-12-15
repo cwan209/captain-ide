@@ -98,6 +98,21 @@ export function createHandlers(d: HandlerDeps): Handlers {
       return { now: d.clock.now() };
     },
 
+    'system.orphans': async () => ({
+      runDirs: await d.runs().orphanRunDirs(),
+      worktrees: await d.worktrees().orphans(),
+    }),
+    'system.removeOrphans': async (p) => {
+      const removed: string[] = [];
+      const skipped: string[] = [];
+      for (const path of p.paths) {
+        const ok =
+          (await d.runs().removeOrphanRunDir(path)) || (await d.worktrees().removeOrphan(path));
+        (ok ? removed : skipped).push(path);
+      }
+      return { removed, skipped };
+    },
+
     'task.create': (p, h) => {
       if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
       return run(d.core().cmd.tasks.create(ctx(h), p), h);
