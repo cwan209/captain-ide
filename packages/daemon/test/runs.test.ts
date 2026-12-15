@@ -23,8 +23,13 @@ function workdir(): string {
   return dir;
 }
 
-async function setup(trust: 'trusted' | 'untrusted' | 'unknown' = 'trusted') {
-  const t = await startTest(undefined, { runs: { trust: () => Promise.resolve(trust) } });
+async function setup(trust: 'trusted' | 'untrusted' | 'unknown' = 'trusted', graceMs?: number) {
+  const t = await startTest(undefined, {
+    runs: {
+      trust: () => Promise.resolve(trust),
+      ...(graceMs === undefined ? {} : { graceMs }),
+    },
+  });
   cleanups.push(() => t.cleanup());
   const events: AgentEventEnvelope[] = [];
   const needs: BusEvents['run.needs_user'][] = [];
@@ -42,7 +47,10 @@ async function setup(trust: 'trusted' | 'untrusted' | 'unknown' = 'trusted') {
 
 describe('a worker run with a fake claude in a pty', () => {
   test('hooks flow through cap hook into run state; send, screen, stop', async () => {
-    const { svc, events, start, config } = await setup();
+    // The graceful stop waits for the SessionEnd hook, a `cap hook` process. The helpers' 300 ms
+    // grace is shorter than that under load (a parallel typecheck in pre-push), and the SIGTERM that
+    // follows cut the hook off. 5 s is the daemon's default.
+    const { svc, events, start, config } = await setup('trusted', 5000);
     const run = await start();
     expect(run.state).toBe('starting');
 
