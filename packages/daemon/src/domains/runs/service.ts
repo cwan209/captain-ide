@@ -8,6 +8,7 @@ import {
   type RawSignal,
   type RunContext,
   type RunPolicy,
+  type SandboxSpec,
   type SendAction,
 } from '@captain/adapters';
 import {
@@ -69,6 +70,8 @@ export interface RunsServiceDeps {
     home: string;
     socketPath: string;
     capPath: string;
+    /** The agent sandbox (§22.2); undefined only with CAPTAIN_SANDBOX=0 or the fake agent. */
+    sandbox?: { userHome: string; allowedDomains: readonly string[] } | undefined;
     agentPath?: string | undefined;
     hostEnv: Readonly<Record<string, string | undefined>>;
   };
@@ -77,6 +80,8 @@ export interface RunsServiceDeps {
   probeDelayMs?: number;
   /** git.worktrees.ensure, injected: runs may not import another domain (§4.4). */
   taskCwd?: (taskId: TaskId) => Promise<string>;
+  /** git's common directory for a cwd, injected like taskCwd; the sandbox lets the agent write it. */
+  gitCommonDir?: (cwd: string) => Promise<string | undefined>;
   /**
    * How long a permission hook waits for the person's decision in Captain before the agent falls
    * back to its own terminal dialog (§8.2).
@@ -246,6 +251,19 @@ export class RunsService {
     return rec?.id === runId ? this.d.repo.get(runId) : null;
   }
 
+  private async sandboxFor(cwd: string): Promise<SandboxSpec | undefined> {
+    const sb = this.d.env.sandbox;
+    if (sb === undefined) return undefined;
+    const gitCommonDir = await this.d.gitCommonDir?.(cwd);
+    return {
+      captainHome: this.d.env.home,
+      socketPath: this.d.env.socketPath,
+      userHome: sb.userHome,
+      allowedDomains: sb.allowedDomains,
+      ...(gitCommonDir === undefined ? {} : { gitCommonDir }),
+    };
+  }
+
   async startRun(req: StartRunRequest, actor: Actor = 'system'): Promise<Run> {
     const adapterId = req.adapter ?? 'claude-code';
     const adapter = this.d.adapters.get(adapterId);
@@ -271,6 +289,7 @@ export class RunsService {
     }
     if (cwd === undefined) throw new CaptainError('validation', 'a run without a task needs a cwd');
 
+    const sandbox = await this.sandboxFor(cwd);
     const token = randomBytes(24).toString('base64url');
     const newRunId = RunIdSchema.parse(newId('run'));
     const rec = this.d.repo.create(
@@ -305,6 +324,7 @@ export class RunsService {
       ...(req.interactive === true ? { interactive: true } : {}),
       policy: req.policy ?? {},
       capPath: this.d.env.capPath,
+      ...(sandbox === undefined ? {} : { sandbox }),
       runDir: this.d.supervisor.runDir(id),
       sessionRef,
       hostEnv: this.d.env.hostEnv,

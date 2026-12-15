@@ -62,6 +62,16 @@ export class Worktrees {
     return git(cwd, args, this.d.gitEnv === undefined ? {} : { env: this.d.gitEnv });
   }
 
+  /**
+   * The repository's common git directory for a working directory, absolute; undefined when it is
+   * not in a repository. The agent sandbox needs it: a worktree commits into it (§22.2).
+   */
+  async commonDir(cwd: string): Promise<string | undefined> {
+    const r = await this.raw(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    const dir = r.stdout.trim();
+    return r.code === 0 && dir !== '' ? dir : undefined;
+  }
+
   pathFor(taskId: string): string {
     return join(this.d.worktreesDir, taskId);
   }

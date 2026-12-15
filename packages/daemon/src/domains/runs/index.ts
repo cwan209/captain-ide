@@ -41,6 +41,10 @@ export interface RunsDomainOptions {
   socketPath: string;
   capPath: string;
   agentPath?: string | undefined;
+  /** The agent sandbox (§22.2): on unless CAPTAIN_SANDBOX=0; never for the fake agent. */
+  sandbox?: { userHome: string; allowedDomains: readonly string[] } | undefined;
+  /** git's common directory for a run's cwd (git domain, injected). */
+  gitCommonDir?: (cwd: string) => Promise<string | undefined>;
   hostEnv: Readonly<Record<string, string | undefined>>;
   bus: Bus;
   log: Logger;
@@ -129,11 +133,14 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       socketPath: opts.socketPath,
       capPath: opts.capPath,
       agentPath: opts.agentPath,
+      // The fake agent ignores Claude's settings; a sandbox block there would only mislead.
+      sandbox: opts.fakeAgent === undefined ? opts.sandbox : undefined,
       hostEnv: opts.hostEnv,
     },
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
+    ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),
     ...(opts.clock === undefined ? {} : { nowMs: opts.clock.nowMs }),
     ...(opts.reaper === undefined ? {} : { reaper: opts.reaper }),
