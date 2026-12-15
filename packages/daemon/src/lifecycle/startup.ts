@@ -2,6 +2,7 @@ import { mkdir, unlink } from 'node:fs/promises';
 import { createCore, openDb, type Core } from '@captain/core';
 import { CaptainError, type DaemonPhase } from '@captain/protocol';
 import { Bus } from '../bus.ts';
+import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
 import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
@@ -26,6 +27,7 @@ export interface Daemon {
   readonly captain: CaptainDomain;
   readonly core: Core;
   readonly bus: Bus;
+  readonly clock: Clock;
   /** Resolves with the exit code the process should use. */
   readonly done: Promise<number>;
   shutdown(reason: string, code?: number): Promise<number>;
@@ -40,6 +42,7 @@ export interface StartOptions {
   /** Overrides for tests (adapters, trust checks, timings). */
   runs?: Partial<Omit<RunsDomainOptions, 'core' | 'bus' | 'log' | 'epoch'>>;
   ownerCheckMs?: number;
+  clock?: Clock;
 }
 
 /** Filled in once the DB is open; until then only system.status answers (with phase `starting`). */
@@ -61,6 +64,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   }
   const userKey = await loadOrCreateUserKey(config.userKeyPath);
   const bus = new Bus();
+  const clock = opts.clock ?? createClock();
   let phase: DaemonPhase = 'starting';
   let epoch = 0;
   let live: Live | null = null;
@@ -78,6 +82,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       worktrees: () => need().git.worktrees,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
+      clock,
+      testMode: config.test,
       bus,
       log,
       defaultModel: config.defaultModel,
@@ -136,10 +142,17 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   const db = openDb(config.dbPath);
   const core = createCore(db);
   const startOut = core.cmd.meta.startDaemon(
-    { actor: 'system', now: new Date().toISOString() },
+    { actor: 'system', now: clock.now() },
     { version: config.buildHash },
   );
   epoch = startOut.result.epoch;
+  // §7.5: a crash loop (3 in a minute) resumes nothing and schedules nothing until a clean restart.
+  const since = clock.nowMs() - config.crashLoop.windowMs;
+  const safeMode =
+    startOut.result.afterCrash &&
+    startOut.result.recentCrashes.filter((t) => Date.parse(t) >= since).length >=
+      config.crashLoop.count;
+  if (startOut.result.afterCrash) log.warn('previous daemon crashed', { epoch, safeMode });
   bus.emit('core.events', startOut.events);
   // git removes worktrees, runs owns Claude trust: wired here so neither imports the other (§4.4).
   const late: { runs?: RunsDomain } = {};
@@ -166,6 +179,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log,
     epoch: () => epoch,
+    clock,
     taskCwd: async (taskId) => (await git.worktrees.ensure(taskId)).path,
     approvalWaitMs: config.approvalWaitMs,
     ...(config.fakeAgent === undefined
@@ -204,6 +218,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       server.close();
       await captain.stop();
       await runs.stop('shutdown');
+      core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
       // Never unlink a socket another daemon has bound in our place.
       if ((await stillOwner(config.socketPath, acquired.inode)) === 'yes') {
@@ -232,16 +247,24 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       },
       log,
     );
-    const rec = await runs.reconcile();
+    const rec = await runs.reconcile({ resume: !safeMode });
     log.info('reconciled', { spooledSignals: replayed, ...rec });
   } catch (err) {
     log.error('startup reconciliation failed', errorFields(err));
   }
-  phase = 'ready';
-  log.info('ready');
-  captain.recover().catch((err: unknown) => {
-    log.error('captain recovery failed', errorFields(err));
-  });
+  if (safeMode) {
+    phase = 'safe_mode';
+    log.error('crash loop: safe mode, nothing resumed or scheduled; restart cleanly to leave it');
+  } else {
+    phase = 'ready';
+    runs.startReaper();
+    log.info('ready');
+    // Captain resumes its own run (runs.reconcile leaves it out); in safe mode the next message
+    // in the dock starts it instead.
+    captain.recover().catch((err: unknown) => {
+      log.error('captain recovery failed', errorFields(err));
+    });
+  }
   // Deletes that committed before a crash still owe their file removal (§5.9 step 3).
   runCleanups(live, undefined).catch((err: unknown) => {
     log.error('cleanup retry failed', errorFields(err));
@@ -261,6 +284,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       captain,
       core,
       bus,
+      clock,
       done,
       shutdown,
     },

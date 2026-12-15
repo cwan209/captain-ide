@@ -101,6 +101,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       captain: bindAll(e, { addMessage: captainCmd.addMessage }),
       meta: bindAll(e, {
         startDaemon: metaCmd.startDaemon,
+        cleanExit: metaCmd.cleanExit,
         pruneIdempotency: metaCmd.pruneIdempotency,
       }),
     },

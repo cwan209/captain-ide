@@ -25,11 +25,15 @@ import {
   type Role,
   type Run,
   type RunId,
+  type RunState,
+  type Task,
   type TaskId,
 } from '@captain/protocol';
+import type { RunRecord } from '@captain/core';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import { bytesOf, purge } from './cleanup.ts';
+import { DEFAULT_REAPER_LIMITS, stuckRuns, type ReaperLimits } from './reaper.ts';
 import { stateAfter } from './reduce.ts';
 import type { RunRepo } from './repo.ts';
 import type { ExitInfo, Supervisor } from './supervisor.ts';
@@ -77,6 +81,38 @@ export interface RunsServiceDeps {
    * back to its own terminal dialog (§8.2).
    */
   approvalWaitMs?: number;
+  /** Daemon clock in ms; the test clock moves it (system.clockAdvance). */
+  nowMs?: () => number;
+  reaper?: ReaperLimits;
+  /** A resumed run that exits sooner than this failed to resume (§7.5). */
+  resumeGraceMs?: number;
+}
+
+/** What one interrupted run looked like when its daemon died (§7.3). */
+export interface InterruptedRun {
+  run: RunRecord;
+  was: RunState;
+}
+
+export interface RecoveryReport {
+  resumed: RunId[];
+  /** Resumed, but the session may have lost a step: an `interrupted` ask was left (§7.5). */
+  lossy: RunId[];
+  /** Not resumed (no session, adapter cannot, or the start failed): an ask was left. */
+  asked: RunId[];
+}
+
+/** First message of a resumed session (§7.5). The agent reads it, so it is plain English. */
+const RESUME_NOTE_LOSSLESS =
+  'Captain restarted and your session was resumed. Nothing was lost; continue with your task.';
+const RESUME_NOTE_LOSSY =
+  'Your process was interrupted (Captain restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.';
+
+/** A task's brief as a run's first message: title, brief, acceptance (also used by run.start). */
+export function taskBrief(task: Pick<Task, 'title' | 'brief' | 'acceptance'>): string {
+  return [task.title, task.brief, task.acceptance === '' ? '' : `Done when:\n${task.acceptance}`]
+    .filter((s) => s !== '')
+    .join('\n\n');
 }
 
 /** Events after which an agent is past any permission dialog it showed. */
@@ -102,12 +138,20 @@ export class RunsService {
   private readonly probeTimers = new Map<RunId, NodeJS.Timeout>();
   /** Permission asks whose hook is still open, waiting for the person's decision. */
   private readonly awaiting = new Set<string>();
+  /** Last pty output per run (clock ms); the DB column is only refreshed every 5 s (§6.2). */
+  private readonly lastOutput = new Map<RunId, { at: number; flushed: number }>();
+  /** Runs started by recovery, until their resume has held for resumeGraceMs (§7.5). */
+  private readonly resuming = new Map<RunId, { deadline: number; brief: string }>();
+  /** Exits that arrived before the row left `queued` (a process that dies at once). */
+  private readonly earlyExits = new Map<RunId, ExitInfo>();
   private readonly d: RunsServiceDeps;
   private readonly now: () => string;
+  private readonly nowMs: () => number;
 
   constructor(deps: RunsServiceDeps) {
     this.d = deps;
     this.now = deps.now ?? (() => new Date().toISOString());
+    this.nowMs = deps.nowMs ?? (() => Date.parse(this.now()));
   }
 
   private adapterFor(run: Run): Adapter {
@@ -283,6 +327,12 @@ export class RunsService {
       daemonEpoch: this.d.epoch(),
       sessionRef,
     });
+    const early = this.earlyExits.get(id);
+    if (early !== undefined) {
+      this.earlyExits.delete(id);
+      this.onExited(id, early);
+      return this.d.repo.get(id);
+    }
     // Output that arrived while the row was still `queued` was not probed; look once now.
     this.onScreenChanged(id);
     // stdin of a stream-json session takes messages at once; no need to wait for SessionStart.
@@ -464,6 +514,7 @@ export class RunsService {
 
   /** Probe the screen of runs that have not started a session yet: that is where dialogs appear. */
   onScreenChanged(runId: RunId): void {
+    this.noteOutput(runId);
     if (this.probeTimers.has(runId)) return;
     const run = this.d.repo.get(runId);
     if (run.state !== 'starting') return;
@@ -476,7 +527,154 @@ export class RunsService {
     this.probeTimers.set(runId, timer);
   }
 
+  private noteOutput(runId: RunId): void {
+    const at = this.nowMs();
+    const prev = this.lastOutput.get(runId);
+    if (prev !== undefined && at - prev.flushed < 5000) {
+      prev.at = at;
+      return;
+    }
+    this.lastOutput.set(runId, { at, flushed: at });
+    try {
+      this.d.repo.touch(runId, { outputAt: new Date(at).toISOString() });
+    } catch {
+      /* the row may not exist yet (output before create returns) */
+    }
+  }
+
+  /**
+   * One Reaper round (§6.3): `working` silent for 15 min, or `starting` for 60 s → `stuck`
+   * (guessed) and a `stuck` ask. A later hook signal moves the run on again.
+   */
+  reap(): RunId[] {
+    const limits = this.d.reaper ?? DEFAULT_REAPER_LIMITS;
+    const stuck = stuckRuns(
+      this.d.repo.active(),
+      this.nowMs(),
+      limits,
+      (id) => this.lastOutput.get(id as RunId)?.at,
+    );
+    const out: RunId[] = [];
+    for (const r of stuck) {
+      if (this.d.repo.transition(r.id, 'stuck', 'guessed', 'reaper:silent') === null) continue;
+      const mins = Math.round(
+        (r.state === 'starting' ? limits.startingMs : limits.silentMs) / 60_000,
+      );
+      this.d.repo.ask({
+        body:
+          r.state === 'starting'
+            ? `Run ${r.id} has not started its session after ${Math.max(1, mins)} min; its terminal may show a dialog. Take over the terminal to look, or stop it.`
+            : `Run ${r.id} has shown no activity (no hook signal, no terminal output) for ${mins} min. Look at its terminal, send it a message, or stop it.`,
+        kind: 'stuck',
+        runId: r.id,
+        taskId: r.taskId,
+      });
+      this.d.log.warn('run looks stuck', { runId: r.id, was: r.state });
+      out.push(r.id);
+    }
+    return out;
+  }
+
+  /**
+   * Resume what a daemon crash interrupted (§7.5): every run whose adapter can resume gets a new
+   * run on the same session (`resumed_from` → the old one). Lossless only if it was idle; any
+   * other state resumes with a warning and an `interrupted` ask. Archived tasks stay down.
+   */
+  async recover(items: readonly InterruptedRun[]): Promise<RecoveryReport> {
+    const report: RecoveryReport = { resumed: [], lossy: [], asked: [] };
+    for (const { run, was } of items) {
+      const ask = (body: string) => {
+        this.d.repo.ask({ body, kind: 'interrupted', runId: run.id, taskId: run.taskId });
+      };
+      const task = run.taskId === null ? null : this.d.repo.task(run.taskId);
+      if (task !== null && task.archivedAt !== null) continue;
+      const adapter = this.d.adapters.get(run.adapter);
+      if (run.sessionRef === null || adapter?.capabilities.resume !== true) {
+        ask(`Run ${run.id} was ${was} when Captain stopped and cannot be resumed. Start it again.`);
+        report.asked.push(run.id);
+        continue;
+      }
+      const lossless = was === 'idle';
+      const brief = task === null ? '' : taskBrief(task);
+      try {
+        const next = await this.startRun(
+          {
+            taskId: run.taskId,
+            role: run.role,
+            brief,
+            model: run.model,
+            ...(run.effort === null ? {} : { effort: run.effort }),
+            resume: { from: run.id, note: lossless ? RESUME_NOTE_LOSSLESS : RESUME_NOTE_LOSSY },
+          },
+          'system',
+        );
+        if (next.state === 'exited') {
+          // Gone before startRun even returned: the session could not be opened.
+          await this.resumeFailed(next, brief);
+        } else {
+          this.resuming.set(next.id, {
+            deadline: this.nowMs() + (this.d.resumeGraceMs ?? 30_000),
+            brief,
+          });
+        }
+        report.resumed.push(next.id);
+        if (!lossless) {
+          ask(
+            `Run ${run.id} was ${was} when Captain stopped. Its session was resumed as ${next.id}, but the step in progress may not have finished.`,
+          );
+          report.lossy.push(next.id);
+        }
+        this.d.log.info('run resumed after daemon restart', { from: run.id, to: next.id, was });
+      } catch (err) {
+        ask(`Run ${run.id} was ${was} when Captain stopped; resuming it failed. Start it again.`);
+        report.asked.push(run.id);
+        this.d.log.error('resume failed', { runId: run.id, ...errorFields(err) });
+      }
+    }
+    return report;
+  }
+
+  /** The session could not be resumed (gone, corrupt): start fresh from the brief, and say so. */
+  private async resumeFailed(run: Run, brief: string): Promise<void> {
+    this.d.log.warn('resumed run exited at once; starting a fresh session', { runId: run.id });
+    try {
+      const fresh = await this.startRun(
+        {
+          taskId: run.taskId,
+          role: run.role,
+          brief,
+          model: run.model,
+          ...(run.effort === null ? {} : { effort: run.effort }),
+          cwd: run.cwd,
+        },
+        'system',
+      );
+      this.d.repo.ask({
+        body: `Run ${run.id} could not resume its session, so ${fresh.id} started a fresh one from the task brief. Earlier conversation is not in its context.`,
+        kind: 'interrupted',
+        runId: fresh.id,
+        taskId: run.taskId,
+      });
+    } catch (err) {
+      this.d.repo.ask({
+        body: `Run ${run.id} could not resume its session, and a fresh start failed too. Start it again.`,
+        kind: 'interrupted',
+        runId: run.id,
+        taskId: run.taskId,
+      });
+      this.d.log.error('fresh start after failed resume failed', errorFields(err));
+    }
+  }
+
   onExited(runId: RunId, info: ExitInfo): void {
+    // Died before startRun recorded the spawn: queued → exited is not a legal step, so wait for it.
+    if (this.plans.has(runId) && this.d.repo.get(runId).state === 'queued') {
+      this.earlyExits.set(runId, info);
+      return;
+    }
+    const resuming = this.resuming.get(runId);
+    this.resuming.delete(runId);
+    this.lastOutput.delete(runId);
     const t = this.probeTimers.get(runId);
     if (t !== undefined) clearTimeout(t);
     this.probeTimers.delete(runId);
@@ -492,6 +690,9 @@ export class RunsService {
       'process:exit',
       info.exitCode,
     );
+    if (resuming !== undefined && !info.stoppedByUs && this.nowMs() < resuming.deadline) {
+      void this.resumeFailed(this.d.repo.get(runId), resuming.brief);
+    }
   }
 
   async sendToRun(ref: IdRef, text: string, origin: Origin): Promise<SendOutcome> {

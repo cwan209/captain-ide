@@ -13,12 +13,13 @@ import {
   type WaitCondition,
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
+import { parseDuration, type Clock } from '../clock.ts';
 import { Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
-import type { RunsService } from '../domains/runs/index.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { Logger } from '../log.ts';
+import { taskBrief, type RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
 
 export interface HandlerCtx {
@@ -46,6 +47,9 @@ export interface HandlerDeps {
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   captain(): CaptainService;
+  clock: Clock;
+  /** CAPTAIN_TEST=1: test-only methods (system.clockAdvance) answer. */
+  testMode: boolean;
   bus: Bus;
   log: Logger;
   defaultModel: string;
@@ -56,7 +60,7 @@ export interface HandlerDeps {
 export function createHandlers(d: HandlerDeps): Handlers {
   const ctx = ({ caller, opts }: HandlerCtx): Ctx => ({
     actor: caller.actor,
-    now: new Date().toISOString(),
+    now: d.clock.now(),
     ...(opts.dryRun === undefined ? {} : { dryRun: opts.dryRun }),
     ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
   });
@@ -85,6 +89,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
       // Defaults until config and the orchestration limits (§10.4) exist.
       limits: { spawnsPerMinute: 6, maxTreeDepth: 4, maxChildrenPerAgent: 8 },
     }),
+
+    'system.clockAdvance': (p) => {
+      if (!d.testMode)
+        throw new CaptainError('forbidden', 'system.clockAdvance is for test builds');
+      d.clock.advance(parseDuration(p.by));
+      return { now: d.clock.now() };
+    },
 
     'task.create': (p, h) => run(d.core().cmd.tasks.create(ctx(h), p), h),
     'task.get': (p) => d.core().query.tasks.get(p),
@@ -147,11 +158,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'run.start has no dry run: it starts a process');
       const { task } = d.core().query.tasks.get({ id: p.taskId });
-      const brief =
-        p.brief ??
-        [task.title, task.brief, task.acceptance === '' ? '' : `Done when:\n${task.acceptance}`]
-          .filter((s) => s !== '')
-          .join('\n\n');
+      const brief = p.brief ?? taskBrief(task);
       const effort = p.effort ?? task.effort;
       const run = await d.runs().startRun(
         {

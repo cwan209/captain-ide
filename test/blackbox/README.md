@@ -42,4 +42,4 @@ no orphan processes (from fake-agent logs), hooks → events (once #15 records t
 reported as such: delivery settlement and branch leases (M2), DB integrity and replay (needs a
 test-only daemon method).
 
-Not built yet: fake GitHub (M2, with subscriptions), the test-clock method in the daemon, chaos runs.
+Not built yet: fake GitHub (M2, with subscriptions). The chaos case (`cases/runs/recovery.test.ts`) takes `CHAOS_SEED` to replay a failing order.

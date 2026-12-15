@@ -1,0 +1,3 @@
+# Starts a turn and then goes quiet for an hour: no hooks, no output. The reaper's target (§6.3).
+- print: 'Thinking hard…'
+- sleep: 1h

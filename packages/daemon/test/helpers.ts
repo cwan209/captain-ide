@@ -65,6 +65,7 @@ export async function startTest(
     hostEnv: { ...process.env, ...opts.hostEnv },
     runs: { trust: () => Promise.resolve('trusted'), graceMs: 300, probeDelayMs: 50, ...opts.runs },
     ownerCheckMs: 100,
+    ...(opts.clock === undefined ? {} : { clock: opts.clock }),
   });
   if (!outcome.started) throw new Error('daemon did not start');
   return {

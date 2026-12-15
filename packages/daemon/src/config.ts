@@ -31,6 +31,8 @@ export interface DaemonConfig {
   fakeAgent: string | undefined;
   /** How long a permission waits for a decision in Captain before the terminal dialog (§8.2). */
   approvalWaitMs: number;
+  /** This many crashes inside windowMs → safe mode (§7.5). */
+  crashLoop: { count: number; windowMs: number };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
@@ -60,6 +62,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     captainModel: env['CAPTAIN_CAPTAIN_MODEL'] ?? env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
     fakeAgent: env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_TEST_FAKE_AGENT'] : undefined,
     approvalWaitMs: seconds(env['CAPTAIN_APPROVAL_WAIT_S'], 300) * 1000,
+    crashLoop: {
+      count: 3,
+      // Chaos tests kill the daemon faster than once every 20 s; they shrink the window.
+      windowMs:
+        env['CAPTAIN_TEST'] === '1' && env['CAPTAIN_TEST_CRASH_WINDOW_MS'] !== undefined
+          ? Number(env['CAPTAIN_TEST_CRASH_WINDOW_MS'])
+          : 60_000,
+    },
   };
 }
 
