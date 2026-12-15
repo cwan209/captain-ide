@@ -114,8 +114,9 @@ describe('handshake and dispatch', () => {
       createHandlers({
         core: () => ({}) as never,
         runs: () => ({}) as never,
+        worktrees: () => ({}) as never,
+        cleanup: () => Promise.resolve(),
         bus: {} as never,
-        workspace: '/tmp',
         defaultModel: 'opus',
         status: () => ({}) as never,
       }),

@@ -1,5 +1,6 @@
 import {
   lstatSync,
+  rmSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -9,7 +10,12 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { claudeTrust, grantClaudeTrust, isCaptainOwned } from '../src/domains/runs/trust.ts';
+import {
+  claudeTrust,
+  grantClaudeTrust,
+  isCaptainOwned,
+  revokeClaudeTrust,
+} from '../src/domains/runs/trust.ts';
 import { quietLog } from './helpers.ts';
 
 function setup(config?: unknown) {
@@ -54,6 +60,16 @@ describe('Claude workspace trust', () => {
     // Already trusted: nothing written, no new backup.
     expect(await grantClaudeTrust(wt, opts)).toEqual({ granted: true, backup: null });
     expect(readdirSync(backupDir)).toHaveLength(1);
+  });
+
+  test('revoke drops only the removed worktree entry, even after the directory is gone', async () => {
+    const { home, wt, opts } = setup({ projects: { '/other': { hasTrustDialogAccepted: true } } });
+    await grantClaudeTrust(wt, opts);
+    rmSync(wt, { recursive: true });
+    expect(await revokeClaudeTrust(wt, opts)).toMatchObject({ granted: true });
+    expect(read(home)['projects']).toEqual({ '/other': { hasTrustDialogAccepted: true } });
+    // Nothing left to remove: no write.
+    expect(await revokeClaudeTrust(wt, opts)).toEqual({ granted: true, backup: null });
   });
 
   test('refuses to create the file, write through a symlink, or rewrite non-JSON', async () => {

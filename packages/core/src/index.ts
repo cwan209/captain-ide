@@ -8,6 +8,10 @@ import * as runCmd from './domains/runs/commands.ts';
 import * as runQuery from './domains/runs/queries.ts';
 import * as taskCmd from './domains/tasks/commands.ts';
 import * as taskQuery from './domains/tasks/queries.ts';
+import { subtreeIds } from './domains/tasks/rows.ts';
+import * as worktreeCmd from './domains/worktrees/commands.ts';
+import { allWorktrees, findWorktree, worktreesOf } from './domains/worktrees/rows.ts';
+import { resolveId } from './sql.ts';
 import { readEvents, lastSeq, tail } from './events/read.ts';
 import { defaultEnv, type Command, type CommandOutput, type CoreEnv, type Ctx } from './tx.ts';
 
@@ -23,6 +27,7 @@ export {
 } from './domains/tasks/derive.ts';
 export type { RunRecord } from './domains/runs/rows.ts';
 export type { CleanupItem, CleanupJob, CleanupState } from './domains/cleanup/rows.ts';
+export type { WorktreeRecord } from './domains/worktrees/rows.ts';
 export type { DeleteResult } from './domains/tasks/commands.ts';
 export type {
   CreateRunParams,
@@ -73,6 +78,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         delete: taskCmd.remove,
       }),
       cleanup: bindAll(e, { report: cleanupCmd.report }),
+      worktrees: bindAll(e, { record: worktreeCmd.record, markRemoved: worktreeCmd.markRemoved }),
       runs: bindAll(e, {
         create: runCmd.create,
         started: runCmd.started,
@@ -103,6 +109,12 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       },
       asks: { get: bind(db, askQuery.get), list: bind(db, askQuery.list) },
       cleanup: { pending: () => pendingJobs(db) },
+      worktrees: {
+        forTask: (taskId: string) => findWorktree(db, taskId),
+        /** Every task under `ref` (itself included) that has had a worktree. */
+        inSubtree: (ref: string) => worktreesOf(db, subtreeIds(db, resolveId(db, 'task', ref))),
+        all: () => allWorktrees(db),
+      },
       events: {
         tail: bind(db, tail),
         read: bind(db, readEvents),

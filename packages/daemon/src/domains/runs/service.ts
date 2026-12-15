@@ -39,7 +39,8 @@ export interface StartRunRequest {
   brief: string;
   model: string;
   effort?: string;
-  cwd: string;
+  /** Default: the task's worktree (taskCwd); required for runs without a task (Captain). */
+  cwd?: string;
   policy?: RunPolicy;
   adapter?: string;
   /** Continue an earlier run's session in a new run (§7.5). */
@@ -66,6 +67,8 @@ export interface RunsServiceDeps {
   now?: () => string;
   /** Debounce for probing the screen of a starting run (trust dialog detection). */
   probeDelayMs?: number;
+  /** git.worktrees.ensure, injected: runs may not import another domain (§4.4). */
+  taskCwd?: (taskId: TaskId) => Promise<string>;
 }
 
 const BRACKETED_PASTE = (text: string) => `\u001b[200~${stripControls(text)}\u001b[201~\r`;
@@ -157,6 +160,7 @@ export class RunsService {
     if (adapter === undefined) throw new CaptainError('validation', `unknown adapter ${adapterId}`);
 
     let sessionRef: string = randomUUID();
+    let cwd = req.cwd;
     if (req.resume !== undefined) {
       const prev = this.d.repo.get(req.resume.from);
       if (prev.sessionRef === null) {
@@ -165,7 +169,15 @@ export class RunsService {
       // One process per session: the previous run must be over before its session is reopened.
       if (isLive(prev.state)) throw new CaptainError('conflict', `run ${prev.id} is still live`);
       sessionRef = prev.sessionRef;
+      // Claude keeps sessions per project directory: a resume only finds it from the same cwd.
+      cwd ??= prev.cwd;
     }
+    // §4.6 order is create → worktree → plan; the worktree comes first here so a failed `git
+    // worktree add` leaves no run row behind that could never start.
+    if (cwd === undefined && req.taskId !== null && this.d.taskCwd !== undefined) {
+      cwd = await this.d.taskCwd(req.taskId);
+    }
+    if (cwd === undefined) throw new CaptainError('validation', 'a run without a task needs a cwd');
 
     const token = randomBytes(24).toString('base64url');
     const newRunId = RunIdSchema.parse(newId('run'));
@@ -177,7 +189,7 @@ export class RunsService {
         adapter: adapterId,
         model: req.model,
         effort: req.effort ?? null,
-        cwd: req.cwd,
+        cwd,
         sessionRef,
         resumedFrom: req.resume?.from ?? null,
         runToken: token,
@@ -194,7 +206,7 @@ export class RunsService {
       brief: req.brief,
       model: req.model,
       ...(req.effort === undefined ? {} : { effort: req.effort }),
-      cwd: req.cwd,
+      cwd,
       ...(req.resume === undefined
         ? {}
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),

@@ -13,6 +13,7 @@ import {
   type WaitCondition,
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
+import { Worktrees } from '../domains/git/index.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
 
@@ -37,8 +38,10 @@ export const PENDING: readonly MethodName[] = [];
 export interface HandlerDeps {
   core(): Core;
   runs(): RunsService;
+  worktrees(): Worktrees;
+  /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
+  cleanup(jobId?: string): Promise<void>;
   bus: Bus;
-  workspace: string;
   defaultModel: string;
   status(): Omit<DaemonStatus, 'protocol'>;
 }
@@ -79,29 +82,40 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.removeDep': (p, h) => run(d.core().cmd.tasks.removeDep(ctx(h), p), h),
     'task.log': (p, h) => run(d.core().cmd.tasks.log(ctx(h), p), h),
     'task.history': (p) => d.core().query.tasks.history(p),
-    // Worktrees per task arrive with the git domain (M2), so there is nothing to remove yet.
-    'task.archive': (p, h) => ({
-      archived: run(d.core().cmd.tasks.archive(ctx(h), p), h).archived.length,
-      worktreesRemoved: 0,
-    }),
+    // §5.9: live runs block it (core checks); dirty worktrees block it unless --force.
+    'task.archive': async (p, h) => {
+      if (p.stopRuns === true && h.opts.dryRun !== true) await stopSubtreeRuns(d, p.id);
+      const wts = d.worktrees();
+      const state = await wts.inspect(p.id);
+      Worktrees.refuseDirty(state, p.force);
+      const archived = run(d.core().cmd.tasks.archive(ctx(h), p), h).archived.length;
+      const worktreesRemoved =
+        h.opts.dryRun === true
+          ? state.live.length
+          : await wts.removeSubtree(state, p.force === true);
+      return { archived, worktreesRemoved };
+    },
     'task.unarchive': (p, h) => ({
       restored: run(d.core().cmd.tasks.unarchive(ctx(h), p), h).restored.length,
     }),
 
-    // §5.9: core deletes rows and purges events in one transaction; the run directories go after.
+    // §5.9: core deletes rows and purges events in one transaction; directories and branches go after.
     'task.delete': async (p, h) => {
-      const r = run(d.core().cmd.tasks.delete(ctx(h), { id: p.id }), h);
+      const state = await d.worktrees().inspect(p.id);
+      if (h.opts.dryRun !== true) Worktrees.refuseDirty(state, p.force);
+      // Merged branches hold nothing the default branch lacks; unmerged ones only with --delete-branches.
+      const deleteBranches =
+        p.deleteBranches === true ? [...state.merged, ...state.unmerged] : state.merged;
+      const r = run(d.core().cmd.tasks.delete(ctx(h), { id: p.id, deleteBranches }), h);
       const bytesFreed = await d.runs().logBytes(r.logPaths);
-      if (h.opts.dryRun !== true && r.cleanupJobId !== null) {
-        await d.runs().runCleanups(r.cleanupJobId);
-      }
-      // Worktrees, branches and PRs arrive with the git domain (M2).
+      if (h.opts.dryRun !== true && r.cleanupJobId !== null) await d.cleanup(r.cleanupJobId);
+      // PRs arrive with the GitHub source (M2 line F).
       return {
         tasks: r.tasks,
         runs: r.runs,
         bytesFreed,
-        dirtyWorktrees: [],
-        unmergedBranches: [],
+        dirtyWorktrees: state.dirty.map((w) => w.path),
+        unmergedBranches: p.deleteBranches === true ? [] : state.unmerged,
         openPrs: [],
       };
     },
@@ -140,7 +154,6 @@ export function createHandlers(d: HandlerDeps): Handlers {
           brief,
           model: p.model ?? task.model ?? d.defaultModel,
           ...(effort === null ? {} : { effort }),
-          cwd: d.workspace,
         },
         h.caller.actor,
       );
@@ -169,6 +182,15 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.list': (p) => d.runs().list(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
   };
+}
+
+/** `--stop-runs`: stop every active run in the subtree before archiving it. */
+async function stopSubtreeRuns(d: HandlerDeps, ref: string): Promise<void> {
+  const { nodes } = d.core().query.tasks.tree({ rootId: ref, depth: 32, includeArchived: true });
+  const ids = new Set<string>(nodes.map((n) => n.id));
+  for (const r of d.core().query.runs.active()) {
+    if (r.taskId !== null && ids.has(r.taskId)) await d.runs().stopRun(r.id);
+  }
 }
 
 /**
