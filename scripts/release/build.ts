@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -82,10 +83,13 @@ for (const mod of NATIVE) {
   cpSync(pkgJson, join(dst, 'package.json'));
   cpSync(join(src, 'lib'), join(dst, 'lib'), { recursive: true });
   if (mod === 'node-pty') {
+    // node-pty ships prebuilds for macOS only; on Linux (CI) it is compiled into build/Release,
+    // which its loader tries first.
     const pre = join('prebuilds', `${platform}-${arch}`);
-    cpSync(join(src, pre), join(dst, pre), { recursive: true });
+    const native = existsSync(join(src, pre)) ? pre : join('build', 'Release');
+    cpSync(join(src, native), join(dst, native), { recursive: true });
     // spawn-helper loses its exec bit in some installs (spike §10).
-    if (platform === 'darwin') chmodSync(join(dst, pre, 'spawn-helper'), 0o755);
+    if (platform === 'darwin') chmodSync(join(dst, native, 'spawn-helper'), 0o755);
   } else {
     const pre = join('prebuilds', `${platform}-${arch}.node`);
     mkdirSync(join(dst, 'prebuilds'), { recursive: true });
