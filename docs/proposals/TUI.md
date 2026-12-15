@@ -51,7 +51,7 @@
 
 ## 3. 布局草图
 
-设计稿（6 屏：Home、全屏 run、Needs you、分屏、树、键位）：https://claude.ai/artifact/LQqj2hLpBhvQgF88ZRdKx1 。下面是 ASCII 版。
+设计稿（9 屏：Home、全屏 run、Needs you、分屏、树大纲、键位、单棵任务树、任务详情、Planner）：https://claude.ai/artifact/LQqj2hLpBhvQgF88ZRdKx1 。下面是 ASCII 版。
 
 **Home（默认）**
 
@@ -177,6 +177,8 @@ B 可以作为**今天就能用的零成本过渡**：你自己在 tmux 里开�
 - CJK 宽字符、颜色、光标在"终端里的终端"里正确（你会打中文，这一块必须专门测）。
 
 **T3 · 补全（约 3 天）**
+- 任务详情页（T1 末尾就可以先做：它主要是读 + 已有的 run 操作）、单棵任务树（按 wave 分列、直角连线）。
+- Planner：计划树编辑（模型/effort、缩进改父、菜单）、PLAN.md 散文、选文字评论。依赖 M4 的计划后端先做出来；终端里选文字评论是最别扭的一块。
 - Tree 视图（缩进大纲）、任务操作（新建/改状态/归档）、Needs you 逐棵树 review、后台状态变化通知（响铃 + OSC 9）、
   键位和主题配置、`^b ?` 帮助。
 
