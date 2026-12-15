@@ -151,6 +151,20 @@ describe('connectors', () => {
     expect((await t.svc.callback(new URLSearchParams({ state, code: 'c' }))).status).toBe(400);
   });
 
+  test('a late return says the link expired, and signing in again clears it', async () => {
+    const t = setup();
+    t.svc.add({ name: 'atl', url: MCP, roles: ['captain'] });
+    const state = new URL((await t.svc.login('atl')).authorizeUrl).searchParams.get('state') ?? '';
+    t.tick(31 * 60_000);
+    const cb = await t.svc.callback(new URLSearchParams({ state, code: 'c' }));
+    expect(cb).toMatchObject({ status: 400 });
+    expect(cb.text).toContain('expired');
+    expect(t.svc.list()[0]?.state).toBe('error');
+    expect(t.svc.list()[0]?.lastError).toContain('expired');
+    await t.svc.login('atl');
+    expect(t.svc.list()[0]).toMatchObject({ state: 'needs_login', lastError: null });
+  });
+
   test("agents get a proxy URL and their own run token, only for the connector's roles", async () => {
     const t = setup();
     await signIn(t);

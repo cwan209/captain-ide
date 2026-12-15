@@ -41,7 +41,10 @@ interface Pending {
   verifier: string;
   expiresAtMs: number;
 }
-const LOGIN_TTL_MS = 10 * 60_000;
+/** Picking a site and reading the consent page takes a while; the code itself is short-lived. */
+const LOGIN_TTL_MS = 30 * 60_000;
+/** Expired logins are kept this long so a late return can say which connector failed. */
+const LOGIN_KEEP_MS = 24 * 60 * 60_000;
 /** Refresh this long before the token says it expires. */
 const REFRESH_EARLY_MS = 60_000;
 
@@ -201,7 +204,12 @@ export class ConnectorsService {
     const { verifier, challenge } = pkce();
     const state = randomBytes(24).toString('base64url');
     const expiresAtMs = this.now() + LOGIN_TTL_MS;
+    for (const [k, v] of this.pending) {
+      if (v.expiresAtMs + LOGIN_KEEP_MS < this.now()) this.pending.delete(k);
+    }
     this.pending.set(state, { name, verifier, expiresAtMs });
+    // An old failure would read as `error` and stop the app from waiting for this sign-in.
+    if (c.lastError !== null) this.update(name, (x) => ({ ...x, lastError: null }));
     return {
       authorizeUrl: authorizeUrl({
         as: secret.authServer,
@@ -220,10 +228,16 @@ export class ConnectorsService {
     const state = params.get('state') ?? '';
     const p = this.pending.get(state);
     this.pending.delete(state);
-    if (p === undefined || p.expiresAtMs < this.now()) {
+    if (p === undefined) {
+      this.d.log.warn('connector sign-in returned with an unknown state');
+      return { status: 400, text: 'This sign-in link is unknown. Start again in Captain.' };
+    }
+    if (p.expiresAtMs < this.now()) {
+      this.d.log.warn('connector sign-in returned after its link expired', { connector: p.name });
+      this.update(p.name, (c) => ({ ...c, lastError: 'the sign-in link expired; sign in again' }));
       return {
         status: 400,
-        text: 'This sign-in link is unknown or expired. Start again in Captain.',
+        text: `This sign-in link for ${p.name} expired. Start again in Captain.`,
       };
     }
     const error = params.get('error');
