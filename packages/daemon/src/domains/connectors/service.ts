@@ -340,12 +340,53 @@ export class ConnectorsService {
       this.writeSecret(p.name, { ...secret, ...tokens });
       this.update(p.name, (x) => ({ ...x, lastError: null }));
       this.d.log.info('connector signed in', { connector: p.name });
+      // Signed in is not the same as usable: Slack refuses apps without MCP access turned on.
+      const refused = await this.handshake(c.url, tokens.accessToken ?? '');
+      if (refused !== null) {
+        this.d.log.warn('connector signed in but the server refused MCP', {
+          connector: p.name,
+          refused,
+        });
+        this.update(p.name, (x) => ({ ...x, lastError: refused }));
+      }
       if (this.finished.size > 100) this.finished.clear();
       this.finished.set(state, p.name);
       return { status: 200, text: `${p.name} is connected. You can close this tab.` };
     } catch (err) {
       this.update(p.name, (x) => ({ ...x, lastError: String(err) }));
       return { status: 502, text: `Sign-in for ${p.name} failed: ${String(err)}` };
+    }
+  }
+
+  /** An MCP initialize with the new token; the server's refusal as text, or null when it answered. */
+  private async handshake(url: string, token: string): Promise<string | null> {
+    try {
+      const res = await this.fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'captain', version: '0' },
+          },
+        }),
+      });
+      if (res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const text = (await res.text()).slice(0, 400).trim();
+      return `signed in, but the server refused MCP (HTTP ${String(res.status)})${text === '' ? '' : `: ${text}`}`;
+    } catch (err) {
+      return `signed in, but the server could not be reached: ${String(err)}`;
     }
   }
 
@@ -383,7 +424,9 @@ export class ConnectorsService {
     if (port === null) return {};
     const out: Record<string, unknown> = {};
     for (const c of this.list()) {
-      if (!c.roles.includes(role) || c.state !== 'connected') continue;
+      // An error with tokens still goes in: its first good call through the proxy clears it.
+      const s = this.readSecret(c.name);
+      if (!c.roles.includes(role) || (s?.accessToken ?? s?.refreshToken) === undefined) continue;
       out[c.name] = {
         type: 'http',
         url: `http://127.0.0.1:${String(port)}/mcp/${c.name}`,
@@ -433,6 +476,10 @@ export class ConnectorsService {
       this.d.log.warn('connector proxy failed', { connector: name, error: String(err) });
       deny(502, `connector ${name}: ${String(err)}`);
       return;
+    }
+    // The server took a call: whatever stopped it before (e.g. a setting turned on since) is gone.
+    if (upstream.ok && c.lastError !== null) {
+      this.update(name, (x) => ({ ...x, lastError: null }));
     }
     const out: Record<string, string> = {};
     for (const h of FORWARD_RESPONSE) {

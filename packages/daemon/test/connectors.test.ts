@@ -190,6 +190,41 @@ describe('connectors', () => {
     expect(new URLSearchParams(bodyText(tokenCall?.init?.body)).get('client_secret')).toBe('shh');
   });
 
+  test('signed in but the server refuses MCP: the reason shows, and a good call clears it', async () => {
+    const t = setup();
+    const realFetch = t.remote.fetch;
+    let refuse = true;
+    const svc = new ConnectorsService({
+      home: t.home,
+      log: quietLog,
+      port: () => 4321,
+      runRole: (tok) => (tok === 'tok-captain' ? 'captain' : null),
+      fetch: (url, init) =>
+        refuse &&
+        url === MCP &&
+        init?.method === 'POST' &&
+        bodyText(init.body).includes('initialize')
+          ? Promise.resolve(new Response('App is not enabled for MCP', { status: 400 }))
+          : realFetch(url, init),
+    });
+    svc.add({ name: 'atl', url: MCP, roles: ['captain'] });
+    const state = new URL((await svc.login('atl')).authorizeUrl).searchParams.get('state') ?? '';
+    await svc.callback(new URLSearchParams({ state, code: 'the-code' }));
+    expect(svc.list()[0]?.state).toBe('error');
+    expect(svc.list()[0]?.lastError).toContain('App is not enabled for MCP');
+    // Still offered to agents, so turning the setting on needs no new sign-in.
+    expect(Object.keys(svc.serversFor('captain', 'tok-captain'))).toEqual(['atl']);
+    refuse = false;
+    const port = await proxyServer(svc);
+    const r = await fetch(`http://127.0.0.1:${String(port)}/`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-captain', 'Content-Type': 'application/json' },
+      body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}',
+    });
+    expect(r.status).toBe(200);
+    expect(svc.list()[0]).toMatchObject({ state: 'connected', lastError: null });
+  });
+
   test('tools ask by default; only listed ones run without asking', async () => {
     const t = setup();
     await signIn(t);
