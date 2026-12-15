@@ -1,0 +1,11 @@
+# complete-task with a pause first, so a test can drop its client (or kill the daemon) mid-work.
+- print: 'Working on task…'
+- sleep: 2s
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(cap whoami --json | $J data.taskId)
+    cap task log "$TASK" --kind evidence --text "fake agent: all checks pass" --json
+    VERSION=$(cap task get "$TASK" --json | $J data.task.version)
+    cap task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Done: evidence logged, task handed to verification.'

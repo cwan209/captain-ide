@@ -1,5 +1,5 @@
 // #18 acceptance: create a task → run it with the fake agent → the task is finished. Drives only cap.
-// Runs with CAPTAIN_BLACKBOX_REAL=1 once captaind exists (#13–#15); the first case #21 must turn green.
+// Runs with CAPTAIN_BLACKBOX_REAL=1 (set in CI).
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
