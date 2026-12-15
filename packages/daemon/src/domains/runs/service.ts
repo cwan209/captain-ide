@@ -75,7 +75,8 @@ export interface RunsServiceDeps {
     sandbox?: { userHome: string; allowedDomains: readonly string[] } | undefined;
     agentPath?: string | undefined;
     hostEnv: Readonly<Record<string, string | undefined>>;
-    agentSetup?: (role: Role) => AgentSetup;
+    /** Per role; the run token lets the connector proxy recognise the run (connectors domain). */
+    agentSetup?: (role: Role, runToken: string) => AgentSetup;
   };
   now?: () => string;
   /** Debounce for probing the screen of a starting run (trust dialog detection). */
@@ -324,7 +325,7 @@ export class RunsService {
         ? {}
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),
       ...(req.interactive === true ? { interactive: true } : {}),
-      policy: { ...req.policy, ...this.d.env.agentSetup?.(req.role) },
+      policy: { ...req.policy, ...this.d.env.agentSetup?.(req.role, token) },
       capPath: this.d.env.capPath,
       ...(sandbox === undefined ? {} : { sandbox }),
       runDir: this.d.supervisor.runDir(id),

@@ -9,6 +9,7 @@ import {
   type CaptainMode,
   type CallOptions,
   type ConfirmRequest,
+  type Connector,
   type DisplayState,
   type Event,
   type EventType,
@@ -276,6 +277,13 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     return run;
   }
 
+  const connectors = new Map<string, Connector>();
+  const getConnector = (name: string): Connector => {
+    const c = connectors.get(name);
+    if (c === undefined) throw new CaptainError('not_found', `no connector ${name}`);
+    return c;
+  };
+
   // --- method handlers -------------------------------------------------------------------------
 
   const handlers: Handlers = {
@@ -537,6 +545,40 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       const page = events.filter((e) => e.seq > since).slice(0, p.limit ?? 200);
       return { events: page, nextSince: page.at(-1)?.seq ?? since };
     },
+
+    // Sign-in happens in a browser against the daemon; the mock marks it signed in at once.
+    'connector.list': () => ({ items: [...connectors.values()] }),
+
+    'connector.add': (p) => {
+      if (connectors.has(p.name)) throw new CaptainError('conflict', `connector ${p.name} exists`);
+      const c: Connector = {
+        name: p.name,
+        url: p.url,
+        roles: p.roles,
+        state: 'needs_login',
+        expiresAt: null,
+        lastError: null,
+      };
+      connectors.set(p.name, c);
+      return { connector: c };
+    },
+
+    'connector.login': (p) => {
+      const c = getConnector(p.name);
+      connectors.set(p.name, { ...c, state: 'connected', expiresAt: ts() });
+      return {
+        authorizeUrl: `https://auth.example.test/authorize?client=${p.name}`,
+        expiresAt: ts(),
+      };
+    },
+
+    'connector.set': (p) => {
+      const c = { ...getConnector(p.name), roles: p.roles };
+      connectors.set(p.name, c);
+      return { connector: c };
+    },
+
+    'connector.remove': (p) => ({ removed: connectors.delete(p.name) }),
   };
 
   function captainRun(): Run {

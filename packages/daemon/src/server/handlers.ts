@@ -17,6 +17,7 @@ import { parseDuration, type Clock } from '../clock.ts';
 import { Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
+import type { ConnectorsService } from '../domains/connectors/service.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
@@ -56,6 +57,7 @@ export interface HandlerDeps {
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   captain(): CaptainService;
+  connectors(): ConnectorsService;
   clock: Clock;
   /** CAPTAIN_TEST=1: test-only methods (system.clockAdvance) answer. */
   testMode: boolean;
@@ -94,6 +96,11 @@ export function createHandlers(d: HandlerDeps): Handlers {
 
   return {
     'system.status': () => ({ protocol: PROTOCOL_VERSION, ...d.status() }),
+    'connector.list': () => ({ items: d.connectors().list() }),
+    'connector.add': (p) => ({ connector: d.connectors().add(p) }),
+    'connector.login': (p) => d.connectors().login(p.name),
+    'connector.set': (p) => ({ connector: d.connectors().set(p.name, p.roles) }),
+    'connector.remove': (p) => ({ removed: d.connectors().remove(p.name) }),
     'web.login': () => {
       const port = d.web.port();
       if (port === null) {

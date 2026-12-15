@@ -137,3 +137,29 @@ describe('mock transport', () => {
     expect(states).toEqual(['connected', 'disconnected']);
   });
 });
+
+describe('mock connectors', () => {
+  test('add, sign in, change roles, remove', async () => {
+    const t = createMockTransport({ latencyMs: 0 });
+    const url = 'https://mcp.example.test/mcp';
+    const { connector } = await t.call('connector.add', { name: 'atl', url });
+    expect(connector).toMatchObject({ roles: ['captain'], state: 'needs_login' });
+    await expect(t.call('connector.add', { name: 'atl', url })).rejects.toThrow(CaptainError);
+
+    const login = await t.call('connector.login', { name: 'atl' });
+    expect(login.authorizeUrl).toMatch(/^https:/);
+    const set = await t.call('connector.set', { name: 'atl', roles: ['captain', 'leader'] });
+    expect(set.connector).toMatchObject({ state: 'connected', roles: ['captain', 'leader'] });
+
+    expect((await t.call('connector.remove', { name: 'atl' })).removed).toBe(true);
+    expect((await t.call('connector.list', {})).items).toEqual([]);
+    await expect(t.call('connector.login', { name: 'atl' })).rejects.toThrow(CaptainError);
+  });
+
+  test('only https URLs are accepted', async () => {
+    const t = createMockTransport({ latencyMs: 0 });
+    await expect(
+      t.call('connector.add', { name: 'atl', url: 'http://mcp.example.test/mcp' }),
+    ).rejects.toThrow();
+  });
+});

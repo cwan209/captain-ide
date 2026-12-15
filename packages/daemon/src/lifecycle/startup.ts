@@ -1,4 +1,5 @@
 import { agentSetupFor, loadAgentConfig, type AgentSetup } from '../agentConfig.ts';
+import { ConnectorsService } from '../domains/connectors/service.ts';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
@@ -94,6 +95,12 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   const webAuth = new WebAuth({ path: join(config.home, 'web-sessions.json') });
   const webConfirm = new WebConfirm();
   let web: WebServer | null = null;
+  let connectors: ConnectorsService | null = null;
+  const needConnectors = (): ConnectorsService => {
+    if (connectors === null)
+      throw new CaptainError('daemon_unavailable', 'the daemon is still starting');
+    return connectors;
+  };
 
   const dispatcher = createDispatcher(
     createHandlers({
@@ -104,6 +111,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       subscriptions: () => need().subscriptions,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
+      connectors: needConnectors,
       clock,
       testMode: config.test,
       limits: new AgentLimits(config.agentLimits, clock.nowMs),
@@ -201,10 +209,20 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   const agentCfg = loadAgentConfig(config.home);
   if (agentCfg.error !== undefined)
     log.error('ignoring agent settings in config.json', { error: agentCfg.error });
-  const agentSetup = (role: Role): AgentSetup => {
+  const conn = new ConnectorsService({
+    home: config.home,
+    log: log.child({ domain: 'connectors' }),
+    port: () => web?.port ?? null,
+    runRole: (token) => core.query.runs.byToken(token)?.role ?? null,
+  });
+  connectors = conn;
+  const agentSetup = (role: Role, runToken: string): AgentSetup => {
     const { skipped, ...setup } = agentSetupFor(agentCfg.config, role, config.home);
     for (const s of skipped) log.warn('MCP server left out of a run', { role, ...s });
-    return setup;
+    const viaProxy = conn.serversFor(role, runToken);
+    if (Object.keys(viaProxy).length === 0) return setup;
+    // config.json wins on a name clash: it is the person's explicit, file-level choice.
+    return { ...setup, mcpServers: { ...viaProxy, ...setup.mcpServers } };
   };
   const runs = createRunsDomain({
     agentSetup,
@@ -345,6 +363,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
         connection: connectionDeps,
         // The next port: a second origin the app's page cannot script (§22.6).
         confirm: { store: webConfirm, port: config.webPort === 0 ? 0 : config.webPort + 1 },
+        connectors: {
+          callback: (params) => conn.callback(params),
+          proxy: (name, req, res) => conn.proxy(name, req, res),
+        },
         log,
       }).catch((err: unknown) => {
         log.warn('browser version not started', errorFields(err));

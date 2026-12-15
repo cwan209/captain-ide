@@ -1,0 +1,92 @@
+import { z } from 'zod';
+import { TimestampSchema } from '../common.ts';
+import { RoleSchema } from '../enums.ts';
+import { defineMethods, method } from './define.ts';
+
+/** Only the person: a connector signs agents in to the person's own accounts. */
+const USER_ONLY = { user: 'any' } as const;
+
+/** A plain string to the CLI (z.url() isn't one); protocol has no URL global, so a pattern. */
+const HttpsUrlSchema = z
+  .string()
+  .max(2000)
+  .regex(/^https:\/\/[^\s/?#]+[^\s]*$/, 'an https URL');
+
+export const ConnectorNameSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,31}$/, 'lowercase letters, digits and -, starting with a letter');
+
+/**
+ * An MCP server the daemon signs in to with OAuth for the agents (§15). Agents reach it only
+ * through the daemon's proxy, which adds a fresh token; they never see one.
+ */
+export const ConnectorSchema = z.object({
+  name: ConnectorNameSchema,
+  url: z.string(),
+  /** Roles whose runs get this connector's tools. */
+  roles: z.array(RoleSchema),
+  state: z.enum(['needs_login', 'connected', 'error']),
+  /** When the current access token expires; null when there is none or it doesn't say. */
+  expiresAt: TimestampSchema.nullable(),
+  lastError: z.string().nullable(),
+});
+export type Connector = z.infer<typeof ConnectorSchema>;
+
+export const connectorMethods = defineMethods('connector', {
+  list: method({
+    summary: 'MCP connectors and whether they are signed in.',
+    params: z.object({}),
+    result: z.object({ items: z.array(ConnectorSchema) }),
+    mutates: false,
+    perm: USER_ONLY,
+    cli: { examples: ['capi connector list --json'] },
+  }),
+
+  add: method({
+    summary:
+      'Add an MCP server that signs in with OAuth. Then `connector login` opens the sign-in page.',
+    params: z.object({
+      name: ConnectorNameSchema,
+      url: HttpsUrlSchema,
+      roles: z.array(RoleSchema).min(1).default(['captain']),
+    }),
+    result: z.object({ connector: ConnectorSchema }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: {
+      positional: ['name', 'url'],
+      examples: ['capi connector add atlassian https://mcp.atlassian.com/v2/mcp'],
+    },
+  }),
+
+  login: method({
+    summary:
+      'Start the OAuth sign-in: returns the page to open. The browser comes back to the daemon, which stores the token.',
+    params: z.object({ name: ConnectorNameSchema }),
+    result: z.object({ authorizeUrl: z.string(), expiresAt: TimestampSchema }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: { positional: ['name'], examples: ['capi connector login atlassian'] },
+  }),
+
+  set: method({
+    summary: "Change which roles get a connector's tools.",
+    params: z.object({ name: ConnectorNameSchema, roles: z.array(RoleSchema) }),
+    result: z.object({ connector: ConnectorSchema }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: {
+      positional: ['name'],
+      examples: ['capi connector set atlassian --roles captain,leader'],
+    },
+  }),
+
+  remove: method({
+    summary: 'Remove a connector and forget its tokens.',
+    params: z.object({ name: ConnectorNameSchema }),
+    result: z.object({ removed: z.boolean() }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: { positional: ['name'], examples: ['capi connector remove atlassian'] },
+  }),
+});

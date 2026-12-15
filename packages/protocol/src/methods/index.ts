@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { askMethods } from './ask.ts';
 import { captainMethods } from './captain.ts';
+import { connectorMethods } from './connector.ts';
 import { eventsMethods } from './events.ts';
 import { runMethods } from './run.ts';
 import { sourceMethods } from './source.ts';
@@ -19,6 +20,7 @@ export {
   type Identity,
 } from './system.ts';
 export { WebSessionSchema, type WebSession } from './web.ts';
+export { ConnectorNameSchema, ConnectorSchema, type Connector } from './connector.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
 /**
@@ -35,6 +37,7 @@ export const METHODS = {
   ...sourceMethods,
   ...watchMethods,
   ...webMethods,
+  ...connectorMethods,
 };
 
 export type Methods = typeof METHODS;

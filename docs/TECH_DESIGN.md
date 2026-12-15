@@ -1853,6 +1853,17 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 }
 ```
 
+**Connector（app 里登录的 MCP server）**。上面的 config.json 写法要人自己弄 token；Atlassian 这类只给 OAuth 的
+server 用 connector：在 app 的 Connectors 页（或 `capi connector add/login`）加一个 https 地址，daemon 自己做
+OAuth 2.1：401 里的 `resource_metadata`（RFC 9728）→ 授权服务器元数据（RFC 8414）→ 动态注册（RFC 7591）→
+PKCE S256 + `resource` 参数，回调落在 daemon 自己的 web 端口 `http://127.0.0.1:<port>/oauth/callback`。token
+（含 refresh token）存在 `~/.captain/secrets/connectors/<name>.json`（0600），列表在 `~/.captain/connectors.json`
+（不含 token，沙箱禁写）。agent 的 mcp.json 只拿到 `http://127.0.0.1:<port>/mcp/<name>` 和**自己 run 的 token**；
+daemon 的代理按 run token 查角色（不在 connector 的 roles 里就 403，带 Origin 头的请求一律拒绝），换上真 token
+转发，过期前 60 s 刷新，上游 401 时刷新重试一次。所以 agent 永远看不到 OAuth token，run 结束 token 就作废。
+同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
+app 里做。
+
 一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
 shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`capi daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。

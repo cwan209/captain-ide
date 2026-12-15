@@ -49,7 +49,7 @@ export interface RunsDomainOptions {
   gitCommonDir?: (cwd: string) => Promise<string | undefined>;
   hostEnv: Readonly<Record<string, string | undefined>>;
   /** MCP servers and user-settings choice per role, from config.json (agentConfig.ts). */
-  agentSetup?: ((role: Role) => AgentSetup) | undefined;
+  agentSetup?: ((role: Role, runToken: string) => AgentSetup) | undefined;
   bus: Bus;
   log: Logger;
   epoch: () => number;
