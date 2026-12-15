@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Logger } from '../../log.ts';
 import { killRecorded, readProcRecord, signalGroup } from './procTree.ts';
 import type { RunRepo } from './repo.ts';
+import type { InterruptedRun } from './service.ts';
 import { listProcesses } from './supervisor.ts';
 
 /**
@@ -42,17 +43,16 @@ export async function reapOrphans(
 /**
  * Runs the DB still calls live all belong to an earlier daemon (§7.3): this one has spawned
  * nothing yet. Their pty masters died with that daemon, so whatever survives is killed (pid and
- * start time checked) and the run is marked `interrupted`. Resuming them (§7.5) comes later; for
- * now each gets an ask so nothing is silently dropped.
+ * start time checked) and the run is marked `interrupted`. What happens next (resume, §7.5) is the
+ * service's call; this returns each run with the state it was in.
  */
 export async function interruptPreviousRuns(
   repo: RunRepo,
   log: Logger,
   opts: { graceMs: number },
-): Promise<number> {
-  const stale = repo.active();
-  let interrupted = 0;
-  for (const run of stale) {
+): Promise<InterruptedRun[]> {
+  const out: InterruptedRun[] = [];
+  for (const run of repo.active()) {
     if (run.state === 'queued') {
       // Never spawned (the daemon stopped between the row and the spawn): nothing to resume.
       repo.transition(run.id, 'killed', 'certain', 'reconciler:never_started');
@@ -66,16 +66,11 @@ export async function interruptPreviousRuns(
         list: listProcesses,
       });
     }
-    if (repo.transition(run.id, 'interrupted', 'certain', 'reconciler:daemon_restart') !== null) {
-      repo.ask({
-        body: `Run ${run.id} was ${run.state} when the daemon stopped; its process is gone. Start it again (its session can be resumed).`,
-        kind: 'interrupted',
-        runId: run.id,
-        taskId: run.taskId,
-      });
+    const after = repo.transition(run.id, 'interrupted', 'certain', 'reconciler:daemon_restart');
+    if (after !== null) {
+      out.push({ run: after, was: run.state });
       log.warn('run interrupted by daemon restart', { runId: run.id, was: run.state });
     }
-    interrupted++;
   }
-  return interrupted;
+  return out;
 }

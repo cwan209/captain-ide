@@ -59,4 +59,16 @@ export const systemMethods = defineMethods('system', {
     perm: READ_ANY,
     cli: { path: ['status'], examples: ['cap status --json'] },
   }),
+
+  clockAdvance: method({
+    summary:
+      'Test builds only (CAPTAIN_TEST=1): move the daemon clock forward, then run its timers (reaper).',
+    params: z.object({
+      by: z.string().regex(/^\d+(\.\d+)?(ms|s|m|h)$/, 'a duration such as 90s, 5m or 1h'),
+    }),
+    result: z.object({ now: z.iso.datetime({ offset: false }) }),
+    mutates: false,
+    perm: { user: 'any' },
+    cli: { hidden: true, examples: ['cap system clockAdvance --by 20m'] },
+  }),
 });

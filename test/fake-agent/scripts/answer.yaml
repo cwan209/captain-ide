@@ -1,0 +1,2 @@
+# Answers each turn at once and goes idle: the simplest well-behaved agent.
+- stop: 'Ready.'

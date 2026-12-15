@@ -1018,6 +1018,8 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
     brief 用 `cap task brief` 生成，并留一条 ask。
 - 崩溃循环：`meta` 里记最近崩溃时间，1 分钟内 3 次就进入安全模式：不恢复任何 run、不启动 Scheduler，
   只开 socket 供 `status` 和 UI 查看日志。迁移或对账阶段的崩溃同样计数。
+  实现（#22）：上一个 epoch 没有记下正常退出就算一次崩溃，记在 `meta.crash_times`；安全模式下对账照做（杀残留进程），
+  但不恢复，每个中断的 run 留一条 `interrupted` ask，`run.start` 被拒；`cap daemon restart` 正常重启后退出安全模式。
 
 ### 7.6 daemon 升级（agent 在跑时）
 

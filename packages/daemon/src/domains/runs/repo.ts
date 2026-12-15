@@ -18,6 +18,7 @@ import {
   type RunId,
   type RunState,
   type Confidence,
+  type Task,
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 
@@ -108,6 +109,10 @@ export class RunRepo {
 
   active(): RunRecord[] {
     return this.core.query.runs.active();
+  }
+
+  task(id: string): Task {
+    return this.core.query.tasks.get({ id }).task;
   }
 
   byToken(token: string): RunRecord | null {
