@@ -1,11 +1,12 @@
 #!/bin/sh
 # Minimal stand-in for `claude` in a pty: runs the hooks from --settings like Claude would, shows a
 # prompt, and treats each typed line as a turn. Messages to its inbox socket are not simulated.
-settings=""; session=""; prompt=""
+settings=""; session=""; prompt=""; resume=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --settings) settings="$2"; shift 2 ;;
-    --session-id|--resume) session="$2"; shift 2 ;;
+    --session-id) session="$2"; shift 2 ;;
+    --resume) session="$2"; resume=1; shift 2 ;;
     --) prompt="$2"; shift; break ;;
     *) shift ;;
   esac
@@ -14,6 +15,11 @@ hook() { # event json
   cmd=$(node -e "const s=require(process.argv[1]);process.stdout.write(s.hooks[process.argv[2]][0].hooks[0].command)" "$settings" "$1")
   printf '%s' "$2" | sh -c "$cmd"
 }
+if [ -n "$resume" ] && [ -f .fake-no-session ]; then
+  # What Claude does when the session file is gone.
+  printf 'No conversation found with session ID: %s\r\n' "$session"
+  exit 1
+fi
 if [ -f .fake-untrusted ]; then
   printf 'Do you trust the files in this folder?\r\n\r\n  1. Yes, I trust this folder\r\n\342\235\257 2. No, exit\r\n'
   read -r _

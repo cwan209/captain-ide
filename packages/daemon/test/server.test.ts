@@ -116,6 +116,8 @@ describe('handshake and dispatch', () => {
         runs: () => ({}) as never,
         worktrees: () => ({}) as never,
         cleanup: () => Promise.resolve(),
+        clock: {} as never,
+        testMode: true,
         bus: {} as never,
         log: {} as never,
         defaultModel: 'opus',

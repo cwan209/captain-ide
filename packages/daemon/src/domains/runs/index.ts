@@ -3,11 +3,13 @@ import { claudeCodeAdapter, type Adapter } from '@captain/adapters';
 import type { Core } from '@captain/core';
 import type { TaskId } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
+import type { Clock } from '../../clock.ts';
 import type { Logger } from '../../log.ts';
 import { withFakeAgent } from './fakeAgent.ts';
 import { interruptPreviousRuns, reapOrphans } from './reconciler.ts';
+import type { ReaperLimits } from './reaper.ts';
 import { RunRepo } from './repo.ts';
-import { RunsService } from './service.ts';
+import { RunsService, type RecoveryReport } from './service.ts';
 import { Supervisor } from './supervisor.ts';
 import {
   claudeTrust,
@@ -17,7 +19,14 @@ import {
   type TrustState,
 } from './trust.ts';
 
-export { RunsService, type SendOutcome, type StartRunRequest } from './service.ts';
+export {
+  RunsService,
+  taskBrief,
+  type RecoveryReport,
+  type SendOutcome,
+  type StartRunRequest,
+} from './service.ts';
+export { DEFAULT_REAPER_LIMITS, type ReaperLimits } from './reaper.ts';
 export { replaySpool, SpoolLineSchema, type SpoolLine } from './spool.ts';
 export type { Snapshot } from './screen.ts';
 export type { ExitInfo, TerminalSink } from './supervisor.ts';
@@ -46,6 +55,15 @@ export interface RunsDomainOptions {
   probeDelayMs?: number;
   approvalWaitMs?: number;
   now?: () => string;
+  clock?: Clock;
+  reaper?: ReaperLimits;
+  resumeGraceMs?: number;
+}
+
+export interface ReconcileReport {
+  orphanedProcs: number;
+  interruptedRuns: number;
+  recovery: RecoveryReport;
 }
 
 export interface RunsDomain {
@@ -54,13 +72,18 @@ export interface RunsDomain {
   terminal: Pick<Supervisor, 'attach' | 'input' | 'resize' | 'setTakenOver' | 'has'>;
   /** A Captain worktree is gone: drop its Claude trust entry (§8.2). */
   revokeTrust(dir: string): Promise<void>;
-  /** Startup step 4 (§7.2): orphans from proc records, then runs the DB still calls live. */
-  reconcile(): Promise<{ orphanedProcs: number; interruptedRuns: number }>;
+  /**
+   * Startup step 4 (§7.2): orphans from proc records, then runs the DB still calls live; those are
+   * resumed (§7.5) unless the daemon is in safe mode, where each gets an ask instead.
+   */
+  reconcile(opts: { resume: boolean }): Promise<ReconcileReport>;
+  /** Start the Reaper's 60 s rounds (§6.3); the clock's advance also runs one. */
+  startReaper(): void;
   stop(reason: 'drain' | 'shutdown'): Promise<void>;
 }
 
 export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
-  const now = opts.now ?? (() => new Date().toISOString());
+  const now = opts.now ?? opts.clock?.now ?? (() => new Date().toISOString());
   const log = opts.log.child({ domain: 'runs' });
   const repo = new RunRepo(opts.core, opts.bus, now);
   const graceMs = opts.graceMs ?? 5000;
@@ -92,6 +115,8 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
   let claude: Adapter = claudeCodeAdapter;
   if (opts.fakeAgent !== undefined)
     claude = withFakeAgent(claude, { ...opts.fakeAgent, hostEnv: opts.hostEnv });
+  let reaperTimer: NodeJS.Timeout | undefined;
+  let offAdvance: (() => void) | null | undefined;
   const service = new RunsService({
     repo,
     epoch: opts.epoch,
@@ -110,6 +135,9 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),
+    ...(opts.clock === undefined ? {} : { nowMs: opts.clock.nowMs }),
+    ...(opts.reaper === undefined ? {} : { reaper: opts.reaper }),
+    ...(opts.resumeGraceMs === undefined ? {} : { resumeGraceMs: opts.resumeGraceMs }),
   });
   ref.service = service;
   return {
@@ -125,12 +153,32 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       });
       if (!r.granted) log.warn('workspace trust not removed', { dir, reason: r.reason });
     },
-    reconcile: async () => {
+    reconcile: async ({ resume }) => {
       const orphans = await reapOrphans(opts.runsDir, log, { graceMs });
-      const interruptedRuns = await interruptPreviousRuns(repo, log, { graceMs });
-      return { orphanedProcs: orphans.length, interruptedRuns };
+      const interrupted = await interruptPreviousRuns(repo, log, { graceMs });
+      let recovery: RecoveryReport = { resumed: [], lossy: [], asked: [] };
+      if (resume) recovery = await service.recover(interrupted);
+      else {
+        for (const { run, was } of interrupted) {
+          repo.ask({
+            body: `Run ${run.id} was ${was} when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with \`cap daemon restart\` once the cause is fixed.`,
+            kind: 'interrupted',
+            runId: run.id,
+            taskId: run.taskId,
+          });
+          recovery.asked.push(run.id);
+        }
+      }
+      return { orphanedProcs: orphans.length, interruptedRuns: interrupted.length, recovery };
+    },
+    startReaper: () => {
+      reaperTimer ??= setInterval(() => service.reap(), 60_000);
+      reaperTimer.unref();
+      offAdvance ??= opts.clock?.onAdvance(() => service.reap()) ?? null;
     },
     stop: async () => {
+      if (reaperTimer !== undefined) clearInterval(reaperTimer);
+      offAdvance?.();
       await supervisor.stopAll();
     },
   };

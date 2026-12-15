@@ -97,6 +97,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       }),
       meta: bindAll(e, {
         startDaemon: metaCmd.startDaemon,
+        cleanExit: metaCmd.cleanExit,
         pruneIdempotency: metaCmd.pruneIdempotency,
       }),
     },
