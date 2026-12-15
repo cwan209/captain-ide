@@ -20,7 +20,9 @@ async function openAsk(w: World, args: string, timeoutMs = 30_000): Promise<Ask>
   }
 }
 
-describe.skipIf(!realDaemonAvailable())('asks: Needs you', () => {
+// Each case waits on several real processes; the per-step budgets below say which step was slow,
+// and the case budget has to be larger than their sum or a slow run fails with no clue.
+describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, () => {
   test('permission: allow and deny in Captain reach the waiting agent', async () => {
     const w = await world({ agents: { worker: 'ask-permission' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
