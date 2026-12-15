@@ -1,7 +1,7 @@
 import type { CaptainMessage } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { completions, isTerminalToggle, parseInput } from '../src/features/captain-dock/slash.ts';
-import { dockItems } from '../src/features/captain-dock/turns.ts';
+import { dockItems, lastCall } from '../src/features/captain-dock/turns.ts';
 import { defaultFixtures } from '../src/transport/mock/index.ts';
 
 const messages = (): CaptainMessage[] => defaultFixtures().captain?.messages ?? [];
@@ -59,4 +59,15 @@ describe('slash commands', () => {
     expect(isTerminalToggle({ ...k, metaKey: true })).toBe(false);
     expect(isTerminalToggle({ ...k, ctrlKey: false })).toBe(false);
   });
+});
+
+test('a fold line names its newest call; an MCP tool reads as connector: tool', () => {
+  const row = (body: string) => ({ body }) as CaptainMessage;
+  expect(lastCall([row('Bash: ls'), row('Bash: capi whoami --json')])).toBe(
+    'Bash: capi whoami --json',
+  );
+  expect(lastCall([row('mcp__atlassian__searchJiraIssuesUsingJql: {"jql":"project = KAN"}')])).toBe(
+    'atlassian: searchJiraIssuesUsingJql: {"jql":"project = KAN"}',
+  );
+  expect(lastCall([row(`Bash: ${'x'.repeat(200)}\nsecond line`)])).toHaveLength(80);
 });
