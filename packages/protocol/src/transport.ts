@@ -62,6 +62,8 @@ export interface ConfirmRequest {
   /** Label of the confirming button, e.g. "Delete 12 tasks". */
   action: string;
   method?: MethodName;
+  /** The params the confirmed call will send. The browser's grant is bound to them. */
+  params?: unknown;
 }
 
 export type TransportStatus =

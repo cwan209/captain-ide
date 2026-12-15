@@ -164,6 +164,7 @@ export function CaptainDock() {
             body: 'The agent gets a chance to exit cleanly, then its process tree is stopped.',
             action: 'Stop run',
             method: 'run.stop',
+            params: { id: arg },
           });
           if (!ok) return;
           const r = await transport.call('run.stop', { id: arg }, { confirmed: true });

@@ -26,6 +26,14 @@ export interface DaemonConfig {
    * CAPTAIN_SANDBOX_DOMAINS adds comma-separated hosts to the Bash network allow-list.
    */
   sandbox: { userHome: string; allowedDomains: readonly string[] } | undefined;
+  /**
+   * Browser shell (§9.4): loopback port, or null when off. CAPTAIN_WEB_PORT sets it (`off` turns it
+   * off; 0 picks a free port, for tests). Default 4797 for ~/.captain, 4798 for any other home so
+   * a dev daemon runs beside the real one. Off by default in test mode.
+   */
+  webPort: number | null;
+  /** Built browser UI. CAPTAIN_UI_DIR, else `ui/` next to the installed daemon, else the checkout's build. */
+  uiDir: string;
   /** CAPTAIN_TEST=1: test-only methods and short timeouts. */
   test: boolean;
   dbPath: string;
@@ -81,6 +89,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
               ...domains(env['CAPTAIN_SANDBOX_DOMAINS']),
             ],
           },
+    webPort: webPort(env, home),
+    uiDir: resolve(
+      env['CAPTAIN_UI_DIR'] ??
+        (import.meta.dirname.endsWith('src')
+          ? join(import.meta.dirname, '../../ui/dist-web')
+          : join(import.meta.dirname, 'ui')),
+    ),
     test: env['CAPTAIN_TEST'] === '1',
     dbPath: join(home, 'captain.db'),
     // config.json (§15) arrives later; until then env, else the directory the daemon started in.
@@ -118,4 +133,16 @@ function domains(raw: string | undefined): string[] {
     .split(',')
     .map((d) => d.trim())
     .filter((d) => d !== '');
+}
+
+function webPort(env: NodeJS.ProcessEnv, home: string): number | null {
+  const raw = env['CAPTAIN_WEB_PORT'];
+  if (raw === 'off') return null;
+  if (raw !== undefined) {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 65535) throw new Error(`bad CAPTAIN_WEB_PORT ${raw}`);
+    return n;
+  }
+  if (env['CAPTAIN_TEST'] === '1') return null;
+  return home.endsWith('/.captain') ? 4797 : 4798;
 }

@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "vite",
     "build:mock": "vite build",
+    "build:web": "vite build -c vite.web.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json"
   },

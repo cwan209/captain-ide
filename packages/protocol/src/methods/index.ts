@@ -7,6 +7,7 @@ import { sourceMethods } from './source.ts';
 import { systemMethods } from './system.ts';
 import { taskMethods } from './task.ts';
 import { watchMethods } from './watch.ts';
+import { webMethods } from './web.ts';
 
 export * from './define.ts';
 export {
@@ -17,6 +18,7 @@ export {
   type DaemonStatus,
   type Identity,
 } from './system.ts';
+export { WebSessionSchema, type WebSession } from './web.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
 /**
@@ -32,6 +34,7 @@ export const METHODS = {
   ...eventsMethods,
   ...sourceMethods,
   ...watchMethods,
+  ...webMethods,
 };
 
 export type Methods = typeof METHODS;

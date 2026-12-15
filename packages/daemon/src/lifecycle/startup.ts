@@ -26,7 +26,11 @@ import { createDispatcher } from '../server/dispatch.ts';
 import { createHandlers } from '../server/handlers.ts';
 import { AgentLimits } from '../server/limits.ts';
 import { loadOrCreateUserKey } from '../server/identity.ts';
+import type { ConnectionDeps } from '../server/connection.ts';
 import { createSocketServer, restrictSocket } from '../server/socketServer.ts';
+import { WebAuth } from '../server/web/auth.ts';
+import { WebConfirm } from '../server/web/confirm.ts';
+import { startWebServer, type WebServer } from '../server/web/server.ts';
 import { acquireSocket, stillOwner } from './singleInstance.ts';
 
 export interface Daemon {
@@ -86,6 +90,9 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     return live;
   };
   const startedAt = new Date().toISOString();
+  const webAuth = new WebAuth({ path: join(config.home, 'web-sessions.json') });
+  const webConfirm = new WebConfirm();
+  let web: WebServer | null = null;
 
   const dispatcher = createDispatcher(
     createHandlers({
@@ -102,6 +109,12 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       bus,
       log,
       defaultModel: config.defaultModel,
+      web: {
+        auth: webAuth,
+        confirm: webConfirm,
+        port: () => web?.port ?? null,
+        confirmPort: () => web?.confirmPort ?? null,
+      },
       status: () => ({
         buildHash: config.buildHash,
         daemonEpoch: epoch,
@@ -120,7 +133,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       taskOfWatch: (ref) => need().core.query.sources.watch(ref).taskId,
     },
   );
-  const server = createSocketServer({
+  const connectionDeps: ConnectionDeps = {
     dispatcher,
     identity: {
       userKey,
@@ -145,7 +158,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     buildHash: config.buildHash,
     daemonEpoch: () => epoch,
     log,
-  });
+  };
+  const server = createSocketServer(connectionDeps);
 
   const acquired = await acquireSocket(server, config.socketPath);
   if (!acquired.ok) {
@@ -259,6 +273,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       phase = 'draining';
       clearInterval(ownerTimer);
       server.close();
+      await web?.close();
       await captain.stop();
       sources.stop();
       subscriptions.stop();
@@ -310,6 +325,23 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
     subscriptions.start();
     sources.start();
+    if (config.webPort !== null) {
+      // A taken port costs the browser version, not the daemon (§9.4).
+      web = await startWebServer({
+        port: config.webPort,
+        uiDir: config.uiDir,
+        auth: webAuth,
+        connection: connectionDeps,
+        // The next port: a second origin the app's page cannot script (§22.6).
+        confirm: { store: webConfirm, port: config.webPort === 0 ? 0 : config.webPort + 1 },
+        log,
+      }).catch((err: unknown) => {
+        log.warn('browser version not started', errorFields(err));
+        return null;
+      });
+      if (web !== null)
+        log.info('browser version listening', { port: web.port, confirmPort: web.confirmPort });
+    }
     log.info('ready');
     // Captain resumes its own run (runs.reconcile leaves it out); in safe mode the next message
     // in the dock starts it instead.

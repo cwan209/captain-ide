@@ -3,6 +3,7 @@ import type { Env } from '../env.ts';
 import type { Out } from '../output.ts';
 import { DAEMON_USAGE, runDaemonCommand } from './daemon.ts';
 import { runHook } from './hook.ts';
+import { runOpen } from './open.ts';
 
 export interface LocalIo extends Out, Files {
   env: Env;
@@ -35,5 +36,12 @@ export const LOCAL_COMMANDS: readonly LocalCommand[] = [
       runDaemonCommand(args, (line) => {
         io.stdout(`${line}\n`);
       }),
+  },
+  {
+    path: ['open'],
+    summary:
+      'Open the browser version, signed in with a one-time link. --print only prints the link.',
+    usage: 'cap open [--print]',
+    run: (args, io) => runOpen(args, io),
   },
 ];

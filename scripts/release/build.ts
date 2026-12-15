@@ -1,5 +1,6 @@
 // Build the install tarball (TECH_DESIGN §4.9, §7.8): captaind and cap bundled by esbuild, plus the
-// two native modules as N-API prebuilds, so one tarball works with any Node 22 of its arch.
+// two native modules as N-API prebuilds, so one tarball works with any Node 22 of its arch, and the
+// browser UI.
 //
 //   node scripts/release/build.ts [--out dist/release] [--arch arm64|x64]
 //
@@ -96,6 +97,14 @@ for (const mod of NATIVE) {
     cpSync(join(src, pre), join(dst, pre));
   }
 }
+
+// The browser version's UI (§9.4): captaind serves `ui/` next to itself. Built with the release's
+// build hash so the page and the daemon agree.
+execFileSync('corepack', ['pnpm', '--filter', '@captain/ui', 'build:web'], {
+  cwd: root,
+  stdio: 'inherit',
+});
+cpSync(join(root, 'packages', 'ui', 'dist-web'), join(stage, 'ui'), { recursive: true });
 
 // `cap` inside the tarball. Agents reach it through the daemon's CAPTAIN_CAP_PATH with a scrubbed
 // environment, so it finds everything from its own location: install.sh links the pinned Node in as
