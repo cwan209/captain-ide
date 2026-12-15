@@ -36,6 +36,8 @@ export interface WebSocketTransportOptions {
   backoffMs?: (attempt: number) => number;
   /** Tests: a WebSocket constructor. */
   WebSocketImpl?: typeof WebSocket;
+  /** How long a call made before the handshake waits for it (default 10 s). */
+  connectWaitMs?: number;
 }
 
 interface LocalSub {
@@ -101,6 +103,16 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): Trans
   let nextId = 1;
   let nextLocal = 1;
   let attempt = 0;
+  /**
+   * Calls made before the handshake. A page's first queries go out while the socket is still
+   * connecting; failing them showed "not connected to the daemon" on a healthy first load, and
+   * nothing retried them. They wait for the welcome, or fail after connectWaitMs.
+   */
+  const waiting = new Set<{ send: () => void; fail: (message: string) => void }>();
+  const connectWait = opts.connectWaitMs ?? 10_000;
+  const failWaiting = (message: string) => {
+    for (const w of [...waiting]) w.fail(message);
+  };
 
   const setStatus = (s: TransportStatus) => {
     status = s;
@@ -140,6 +152,7 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): Trans
         }
         setStatus({ state: 'connected', actor: f.actor, daemonEpoch: f.daemonEpoch });
         for (const s of subs.values()) sendSub(s);
+        for (const w of [...waiting]) w.send();
         return;
       case 'reject':
         socket?.close();
@@ -214,6 +227,8 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): Trans
       for (const s of subs.values()) s.wireId = null;
       // 4401: signed out (`capi web logout`); 1008/401 at handshake surface as 1006.
       if (e.code === 4401) {
+        // Signed out: no reconnect will come, so nothing that waits for one should keep waiting.
+        failWaiting('signed out of Captain');
         setStatus({ state: 'disconnected', retryInMs: 0 });
         return;
       }
@@ -227,22 +242,44 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): Trans
 
   const call = (method: string, params: unknown, callOpts?: CallOptions) =>
     new Promise<{ ok: true; result: unknown } | { ok: false; error: ErrorBody }>((resolve) => {
-      if (!handshaken) {
+      const send = () => {
+        const id = nextId++;
+        pending.set(id, resolve);
+        sendFrame({
+          t: 'req',
+          id,
+          method,
+          params,
+          ...(callOpts === undefined ? {} : { opts: callOpts }),
+        });
+      };
+      if (handshaken) {
+        send();
+        return;
+      }
+      if (status.state === 'disconnected' && status.retryInMs === 0) {
         resolve({
           ok: false,
           error: { code: 'daemon_unavailable', message: 'not connected to the daemon' },
         });
         return;
       }
-      const id = nextId++;
-      pending.set(id, resolve);
-      sendFrame({
-        t: 'req',
-        id,
-        method,
-        params,
-        ...(callOpts === undefined ? {} : { opts: callOpts }),
-      });
+      const entry = {
+        send: () => {
+          clearTimeout(timer);
+          waiting.delete(entry);
+          send();
+        },
+        fail: (message: string) => {
+          clearTimeout(timer);
+          waiting.delete(entry);
+          resolve({ ok: false, error: { code: 'daemon_unavailable', message } });
+        },
+      };
+      const timer = setTimeout(() => {
+        entry.fail('not connected to the daemon');
+      }, connectWait);
+      waiting.add(entry);
     });
 
   const transport: Transport = {
