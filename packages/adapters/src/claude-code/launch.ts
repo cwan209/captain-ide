@@ -49,6 +49,9 @@ export function plan(spec: SpawnSpec): LaunchPlan {
       ? 'headless'
       : 'pty';
   const settingsPath = `${spec.runDir}/claude-settings.json`;
+  const mcpPath = `${spec.runDir}/mcp.json`;
+  const mcpServers = spec.policy.mcpServers ?? {};
+  const mcpNames = Object.keys(mcpServers);
   const inboxPath = `${spec.runDir}/inbox.sock`;
   if (inboxPath.length > MAX_SOCKET_PATH) {
     throw new Error(
@@ -76,13 +79,16 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   // would let Captain run anything, so the Bash limit is a rule like `Bash(capi:*)` (§11).
   // One comma-separated value, the form Claude documents for --tools.
   if (p.allowedTools !== undefined) args.push('--tools', p.allowedTools.join(','));
-  if (p.allowRules !== undefined && p.allowRules.length > 0)
-    args.push('--allowedTools', ...p.allowRules);
+  // A server the daemon configured for this role is meant to be used: its tools need no approval.
+  const allowRules = [...(p.allowRules ?? []), ...mcpNames.map((n) => `mcp__${n}`)];
+  if (allowRules.length > 0) args.push('--allowedTools', ...allowRules);
   const deny = [...(p.disallowedTools ?? []), ...(p.denyRules ?? [])];
   if (deny.length > 0) args.push('--disallowedTools', ...deny);
   if (p.permissionMode !== undefined) args.push('--permission-mode', p.permissionMode);
-  // No --mcp-config is passed, so strict mode means no MCP servers at all.
+  if (mcpNames.length > 0) args.push(`--mcp-config=${mcpPath}`);
+  // Strict: only the servers in --mcp-config (none when there are none), never the person's own.
   if (p.noUserMcp === true) args.push('--strict-mcp-config');
+  if (p.loadUserSettings !== true) args.push('--setting-sources', 'project,local');
   if (kind === 'headless') {
     if (p.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(p.maxBudgetUsd));
     if (p.maxTurns !== undefined) args.push('--max-turns', String(p.maxTurns));
@@ -103,6 +109,12 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   const preconditions: Precondition[] =
     kind === 'pty' ? [{ kind: 'workspace_trust', path: spec.cwd }] : [];
 
+  // The MCP file holds tokens: closed to the agent's Bash and Read like Captain's own secrets.
+  const sandbox =
+    spec.sandbox === undefined || mcpNames.length === 0
+      ? spec.sandbox
+      : { ...spec.sandbox, secretFiles: [...(spec.sandbox.secretFiles ?? []), mcpPath] };
+
   return {
     kind,
     file: spec.agentPath ?? 'claude',
@@ -116,9 +128,18 @@ export function plan(spec: SpawnSpec): LaunchPlan {
     setupFiles: [
       {
         path: settingsPath,
-        content: `${JSON.stringify(buildSettings(spec.capPath, spec.sandbox), null, 2)}\n`,
+        content: `${JSON.stringify(buildSettings(spec.capPath, sandbox), null, 2)}\n`,
         mode: 0o600,
       },
+      ...(mcpNames.length === 0
+        ? []
+        : [
+            {
+              path: mcpPath,
+              content: `${JSON.stringify({ mcpServers }, null, 2)}\n`,
+              mode: 0o600,
+            },
+          ]),
     ],
     preconditions,
   };

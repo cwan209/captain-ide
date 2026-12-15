@@ -1,0 +1,122 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { RoleSchema, type Role } from '@captain/protocol';
+import { z } from 'zod';
+
+/**
+ * What agents get from `~/.captain/config.json` (§15): MCP servers per role and whether the
+ * person's own Claude user settings load. Example:
+ *
+ *   {
+ *     "agents": { "loadUserSettings": false },
+ *     "mcp": {
+ *       "servers": {
+ *         "atlassian": {
+ *           "type": "http",
+ *           "url": "https://mcp.atlassian.com/v2/mcp",
+ *           "headers": { "Authorization": "Basic {{secret:atlassian}}" }
+ *         }
+ *       },
+ *       "roles": { "captain": ["atlassian"] }
+ *     }
+ *   }
+ *
+ * `{{secret:name}}` is the content of `~/.captain/secrets/name`, read at each spawn so a rotated
+ * token is picked up. Secrets stay out of config.json, which agents may read.
+ */
+const NameSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, 'letters, digits, _ and - only');
+
+export const AgentConfigSchema = z.looseObject({
+  agents: z.object({ loadUserSettings: z.boolean().optional() }).optional(),
+  mcp: z
+    .object({
+      servers: z.record(NameSchema, z.looseObject({})),
+      roles: z.partialRecord(RoleSchema, z.array(NameSchema)).optional(),
+    })
+    .optional(),
+});
+export type AgentConfig = z.infer<typeof AgentConfigSchema>;
+
+export interface AgentSetup {
+  mcpServers?: Record<string, unknown>;
+  loadUserSettings: boolean;
+}
+
+export type ReadText = (path: string) => string;
+const readText: ReadText = (p) => readFileSync(p, 'utf8');
+
+/** config.json, or an error to log; a missing file is an empty config. */
+export function loadAgentConfig(
+  home: string,
+  read: ReadText = readText,
+): { config: AgentConfig; error?: string } {
+  let raw: string;
+  try {
+    raw = read(join(home, 'config.json'));
+  } catch {
+    return { config: {} };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (err) {
+    return { config: {}, error: `config.json is not JSON: ${String(err)}` };
+  }
+  const parsed = AgentConfigSchema.safeParse(json);
+  if (!parsed.success) {
+    return { config: {}, error: `config.json: ${z.prettifyError(parsed.error)}` };
+  }
+  for (const [role, names] of Object.entries(parsed.data.mcp?.roles ?? {})) {
+    const unknown = names.filter((n) => parsed.data.mcp?.servers[n] === undefined);
+    if (unknown.length > 0) {
+      return {
+        config: {},
+        error: `config.json: mcp.roles.${role} names servers not in mcp.servers: ${unknown.join(', ')}`,
+      };
+    }
+  }
+  return { config: parsed.data };
+}
+
+const SECRET_REF = /\{\{secret:([A-Za-z0-9_-]+)\}\}/g;
+
+function fill(value: unknown, secret: (name: string) => string): unknown {
+  if (typeof value === 'string')
+    return value.replaceAll(SECRET_REF, (_m, name: string) => secret(name));
+  if (Array.isArray(value)) return value.map((v) => fill(v, secret));
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v, secret)]));
+  }
+  return value;
+}
+
+/**
+ * The setup for one role. A server whose secret is missing is left out (and reported), so a run
+ * still starts; the agent then simply has no such tool and says so.
+ */
+export function agentSetupFor(
+  config: AgentConfig,
+  role: Role,
+  home: string,
+  read: ReadText = readText,
+): AgentSetup & { skipped: { server: string; reason: string }[] } {
+  const skipped: { server: string; reason: string }[] = [];
+  const servers: Record<string, unknown> = {};
+  for (const name of config.mcp?.roles?.[role] ?? []) {
+    const def = config.mcp?.servers[name];
+    if (def === undefined) continue;
+    try {
+      servers[name] = fill(def, (secret) => read(join(home, 'secrets', secret)).trim());
+    } catch {
+      skipped.push({
+        server: name,
+        reason: 'a secret it names is missing from ~/.captain/secrets',
+      });
+    }
+  }
+  return {
+    ...(Object.keys(servers).length === 0 ? {} : { mcpServers: servers }),
+    loadUserSettings: config.agents?.loadUserSettings === true,
+    skipped,
+  };
+}

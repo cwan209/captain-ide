@@ -32,6 +32,18 @@ export interface RunPolicy {
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
    */
   noUserMcp?: boolean;
+  /**
+   * MCP servers for this run, by name, in Claude's `mcpServers` shape with secrets already filled
+   * in. Written to a file only this run's Claude reads; their tools need no approval, so give a
+   * server only the access a role should have (for Atlassian: a token with read scopes only).
+   */
+  mcpServers?: Readonly<Record<string, unknown>>;
+  /**
+   * Load the person's user settings (~/.claude/settings.json): their hooks, plugins, permission
+   * rules and env. Off by default: a Stop or SessionStart hook written for their own sessions has
+   * no business in an agent run (company Mac, 12/15). Project and local settings always load.
+   */
+  loadUserSettings?: boolean;
   /** Headless runs only. */
   maxBudgetUsd?: number;
   maxTurns?: number;
@@ -52,6 +64,8 @@ export interface SandboxSpec {
   gitCommonDir?: string;
   /** Hosts Bash commands may reach (Claude's `*.example.com` syntax). Everything else is closed. */
   allowedDomains: readonly string[];
+  /** More files no agent may read: the run's MCP config, which holds tokens. */
+  secretFiles?: readonly string[];
 }
 
 export interface SpawnSpec {

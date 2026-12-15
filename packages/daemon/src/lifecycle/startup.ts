@@ -1,7 +1,8 @@
+import { agentSetupFor, loadAgentConfig, type AgentSetup } from '../agentConfig.ts';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
-import { CaptainError, type DaemonPhase } from '@captain/protocol';
+import { CaptainError, type DaemonPhase, type Role } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
@@ -196,7 +197,17 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       await late.runs?.revokeTrust(path);
     },
   });
+  // Read once at start, like the rest of the config; secrets are read at each spawn.
+  const agentCfg = loadAgentConfig(config.home);
+  if (agentCfg.error !== undefined)
+    log.error('ignoring agent settings in config.json', { error: agentCfg.error });
+  const agentSetup = (role: Role): AgentSetup => {
+    const { skipped, ...setup } = agentSetupFor(agentCfg.config, role, config.home);
+    for (const s of skipped) log.warn('MCP server left out of a run', { role, ...s });
+    return setup;
+  };
   const runs = createRunsDomain({
+    agentSetup,
     core,
     runsDir: config.runsDir,
     worktreesDir: config.worktreesDir,

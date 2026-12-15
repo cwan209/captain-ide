@@ -1836,6 +1836,23 @@ capi watch list --task t_9c1d --json
 }
 ```
 
+Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
+
+- `agents.loadUserSettings`（默认 `false`）：agent 启动带 `--setting-sources project,local`，不加载用户自己的
+  `~/.claude/settings.json`（全局 hooks、插件、权限规则、env），免得给自己会话写的 Stop/SessionStart hook 跑进 agent。
+- `mcp.servers` + `mcp.roles`：按角色给 agent 配 MCP server（Claude 的 `mcpServers` 格式），每个 run 写一份 0600 的
+  `runs/<id>/mcp.json` 用 `--mcp-config` 传入，工具免审批。密钥只写引用 `{{secret:name}}`，内容在
+  `~/.captain/secrets/name`，每次 spawn 时读；沙箱和 Read/Edit 规则都挡住这个目录和 run 的 mcp.json。只读靠 token 的
+  scope 保证（如 Atlassian 只给 read/search 权限组），Captain 不按工具名拦。钥匙串版的密钥（§18.3）还没做，这是过渡。
+
+```json
+"mcp": {
+  "servers": { "atlassian": { "type": "http", "url": "https://mcp.atlassian.com/v2/mcp",
+                              "headers": { "Authorization": "Basic {{secret:atlassian}}" } } },
+  "roles": { "captain": ["atlassian"] }
+}
+```
+
 一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
 shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`capi daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
