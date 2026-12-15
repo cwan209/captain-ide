@@ -5,6 +5,8 @@ import {
   newId,
   type Actor,
   type Ask,
+  type CaptainMessage,
+  type CaptainMode,
   type CallOptions,
   type ConfirmRequest,
   type DisplayState,
@@ -68,6 +70,11 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
   const runs = new Map(fx.runs.map((r) => [r.id, r]));
   const asks = new Map(fx.asks.map((a) => [a.id, a]));
   const deps = [...fx.deps];
+  // Captain: its run lives with the others so the terminal works; messages are the dock rows.
+  let captainRunId: Run['id'] | null = fx.captain?.run.id ?? null;
+  if (fx.captain !== null) runs.set(fx.captain.run.id, fx.captain.run);
+  const captainMessages: CaptainMessage[] = [...(fx.captain?.messages ?? [])];
+  let captainMode: CaptainMode = fx.captain === null ? 'off' : 'headless';
   const events: Event[] = [];
   const subscribers = new Set<{ topics: readonly Topic[]; cb: (e: Event) => void }>();
   const statusListeners = new Set<(s: TransportStatus) => void>();
@@ -477,12 +484,118 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       return { ask: next };
     },
 
+    'captain.status': () => {
+      const run = captainRunId === null ? null : (runs.get(captainRunId) ?? null);
+      return {
+        run,
+        mode: run !== null && LIVE.has(run.state) ? captainMode : 'off',
+        pendingTurns: 0,
+      };
+    },
+
+    'captain.history': (p) => {
+      const limit = p.limit ?? 200;
+      return { items: captainMessages.slice(-limit), nextCursor: null };
+    },
+
+    'captain.send': (p) => {
+      const run = captainRun();
+      const turnId = newId('captainMessage');
+      addCaptain(run, turnId, 'user', 'user_text', p.text);
+      // A canned answer a moment later, so the dock shows a whole turn.
+      setTimeout(
+        () => {
+          addCaptain(run, turnId, 'user', 'tool_call', 'Bash: cap task tree --json');
+          addCaptain(run, turnId, 'user', 'assistant_text', `Noted: "${p.text}". (mock Captain)`);
+        },
+        Math.max(latency, 1) * 4,
+      );
+      return { turnId, runId: run.id, outcome: 'delivered' };
+    },
+
+    'captain.raw': () => ({
+      runId: captainRunId,
+      events: captainMessages.map((m, i) => ({
+        line: i,
+        data: { type: m.kind === 'user_text' ? 'user' : 'assistant', text: m.body },
+      })),
+      truncated: false,
+    }),
+
+    'captain.terminal': (p) => {
+      const run = captainRun();
+      captainMode = p.on ? 'terminal' : 'headless';
+      const next = { ...run, takenOver: p.on };
+      runs.set(run.id, next);
+      emit('run.updated', run.id, { takenOver: p.on });
+      return { run: next, mode: captainMode };
+    },
+
     'events.tail': (p) => {
       const since = p.since ?? 0;
       const page = events.filter((e) => e.seq > since).slice(0, p.limit ?? 200);
       return { events: page, nextSince: page.at(-1)?.seq ?? since };
     },
   };
+
+  function captainRun(): Run {
+    const existing = captainRunId === null ? undefined : runs.get(captainRunId);
+    if (existing !== undefined) return existing;
+    const run: Run = {
+      id: newId('run') as Run['id'],
+      taskId: null,
+      role: 'captain',
+      model: 'opus',
+      effort: null,
+      cwd: '/Users/you/repos/captain-ide',
+      sessionRef: null,
+      resumedFrom: null,
+      state: 'idle',
+      confidence: 'certain',
+      takenOver: false,
+      lastSignal: null,
+      lastSignalAt: null,
+      tokensIn: 0,
+      tokensOut: 0,
+      costUsd: 0,
+      costIsEstimate: false,
+      ctxTokens: null,
+      ctxWindow: null,
+      ctxPct: null,
+      diffStat: null,
+      exitCode: null,
+      adapter: 'claude-code',
+      createdAt: ts(),
+      startedAt: ts(),
+      endedAt: null,
+    };
+    runs.set(run.id, run);
+    captainRunId = run.id;
+    captainMode = 'headless';
+    emit('run.created', run.id, {});
+    return run;
+  }
+
+  function addCaptain(
+    run: Run,
+    turnId: string,
+    origin: CaptainMessage['origin'],
+    kind: CaptainMessage['kind'],
+    body: string,
+  ): void {
+    const m: CaptainMessage = {
+      id: newId('captainMessage') as CaptainMessage['id'],
+      runId: run.id,
+      turnId,
+      origin,
+      kind,
+      body,
+      ok: kind === 'tool_call' ? true : null,
+      createdAt: ts(),
+    };
+    captainMessages.push(m);
+    emit('captain.message_added', m.id, { message: m }, 'system');
+  }
 
   function describe(e: Event): string {
     const text = e.payload['text'];

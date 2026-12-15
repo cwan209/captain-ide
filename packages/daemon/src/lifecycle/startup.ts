@@ -5,6 +5,7 @@ import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
 import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
+import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
   replaySpool,
@@ -24,6 +25,7 @@ export interface Daemon {
   readonly epoch: number;
   readonly runs: RunsDomain;
   readonly git: GitDomain;
+  readonly captain: CaptainDomain;
   readonly core: Core;
   readonly bus: Bus;
   readonly clock: Clock;
@@ -49,6 +51,7 @@ interface Live {
   core: Core;
   runs: RunsDomain;
   git: GitDomain;
+  captain: CaptainDomain;
 }
 
 /**
@@ -79,6 +82,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       runs: () => need().runs.service,
       worktrees: () => need().git.worktrees,
       cleanup: (jobId) => runCleanups(need(), jobId),
+      captain: () => need().captain.service,
       clock,
       testMode: config.test,
       limits: new AgentLimits(config.agentLimits, clock.nowMs),
@@ -186,7 +190,16 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     ...opts.runs,
   });
   late.runs = runs;
-  live = { core, runs, git };
+  const captain = createCaptainDomain({
+    core,
+    runs: runs.service,
+    bus,
+    log,
+    home: config.home,
+    workspace: config.workspace,
+    model: config.captainModel,
+  });
+  live = { core, runs, git, captain };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -205,6 +218,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       phase = 'draining';
       clearInterval(ownerTimer);
       server.close();
+      await captain.stop();
       await runs.stop('shutdown');
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
@@ -247,6 +261,11 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     phase = 'ready';
     runs.startReaper();
     log.info('ready');
+    // Captain resumes its own run (runs.reconcile leaves it out); in safe mode the next message
+    // in the dock starts it instead.
+    captain.recover().catch((err: unknown) => {
+      log.error('captain recovery failed', errorFields(err));
+    });
   }
   // Deletes that committed before a crash still owe their file removal (§5.9 step 3).
   runCleanups(live, undefined).catch((err: unknown) => {
@@ -264,6 +283,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       },
       runs,
       git,
+      captain,
       core,
       bus,
       clock,

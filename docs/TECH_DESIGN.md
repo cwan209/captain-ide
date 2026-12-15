@@ -1507,12 +1507,16 @@ CREATE TABLE captain_messages (
   id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
   turn_id TEXT NOT NULL,          -- 一次输入及其引发的全部输出
   origin TEXT NOT NULL,           -- 'user' | 'agent' | 'system' | 'captain_say'（要开源，不写人名）
-  kind TEXT NOT NULL,             -- 'user_text' | 'assistant_text' | 'tool_group' | 'event'
+  kind TEXT NOT NULL,             -- 'user_text' | 'assistant_text' | 'tool_call' | 'event'
   body TEXT NOT NULL,             -- 渲染用的精简内容；完整原始事件在 run 日志里
-  raw_from INTEGER, raw_to INTEGER, -- 对应日志里的原始事件范围，供“展开”和原始视图
+  ok INTEGER,                     -- tool_call：成功与否
   created_at TEXT NOT NULL
 );
 ```
+实现时的调整（#24）：一条工具调用一行（`tool_call`），连续的由 UI 折叠成一组，不在库里存 `tool_group`；
+没有存 `raw_from/raw_to`，原始视图（`cap captain raw`）直接读 run 日志里的 stream-json 行。
+Captain 在第一条消息时启动（之后常驻），daemon 重启后不带首条消息 `--resume`（不花一轮）；
+agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变成 verify/blocked/done、`route_to=captain` 的 ask。
 - Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `cap captain checkpoint`：写 digest（树摘要 +
   未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `cap captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。

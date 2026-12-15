@@ -155,7 +155,11 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     },
     reconcile: async ({ resume }) => {
       const orphans = await reapOrphans(opts.runsDir, log, { graceMs });
-      const interrupted = await interruptPreviousRuns(repo, log, { graceMs });
+      // Captain's run is the Captain domain's to resume (captain/service recover), with its own
+      // policy and dock notes; resuming it here too would start a second Captain.
+      const interrupted = (await interruptPreviousRuns(repo, log, { graceMs })).filter(
+        ({ run }) => run.role !== 'captain',
+      );
       let recovery: RecoveryReport = { resumed: [], lossy: [], asked: [] };
       if (resume) recovery = await service.recover(interrupted);
       else {

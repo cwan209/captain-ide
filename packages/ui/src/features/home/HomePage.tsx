@@ -1,3 +1,4 @@
+import { CaptainDock } from '../captain-dock/CaptainDock.tsx';
 import { CaptainStatus } from './CaptainStatus.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
 import { TaskList } from './TaskList.tsx';
@@ -15,6 +16,7 @@ export function HomePage() {
       </aside>
       <section className="home-center">
         <TaskList />
+        <CaptainDock />
       </section>
     </div>
   );

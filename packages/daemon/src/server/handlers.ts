@@ -16,6 +16,7 @@ import type { Bus } from '../bus.ts';
 import { parseDuration, type Clock } from '../clock.ts';
 import { Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
+import type { CaptainService } from '../domains/captain/index.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { Logger } from '../log.ts';
 import { taskBrief, type RunsService } from '../domains/runs/index.ts';
@@ -46,6 +47,7 @@ export interface HandlerDeps {
   worktrees(): Worktrees;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
+  captain(): CaptainService;
   clock: Clock;
   /** CAPTAIN_TEST=1: test-only methods (system.clockAdvance) answer. */
   testMode: boolean;
@@ -202,6 +204,16 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.list': (p) => d.runs().list(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
     'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
+
+    'captain.status': () => d.captain().status(),
+    'captain.send': (p) => d.captain().send(p.text),
+    'captain.say': (p, { caller }) => {
+      if (caller.run === null) throw new CaptainError('forbidden', 'captain.say is for Captain');
+      return d.captain().say(caller.run.id, p.text);
+    },
+    'captain.history': (p) => d.captain().history(p),
+    'captain.raw': (p) => d.captain().raw(p),
+    'captain.terminal': (p) => d.captain().terminal(p.on),
   };
 }
 

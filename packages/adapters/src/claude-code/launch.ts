@@ -45,7 +45,9 @@ export function buildEnv(spec: SpawnSpec, kind: LaunchPlan['kind']): Record<stri
 
 export function plan(spec: SpawnSpec): LaunchPlan {
   const kind: LaunchPlan['kind'] =
-    spec.role === 'captain' || spec.role === 'verifier' ? 'headless' : 'pty';
+    spec.interactive !== true && (spec.role === 'captain' || spec.role === 'verifier')
+      ? 'headless'
+      : 'pty';
   const settingsPath = `${spec.runDir}/claude-settings.json`;
   const inboxPath = `${spec.runDir}/inbox.sock`;
   if (inboxPath.length > MAX_SOCKET_PATH) {
@@ -70,9 +72,11 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   if (spec.resume === undefined) args.push('--append-system-prompt', rolePrompt(spec.role));
 
   const p = spec.policy;
-  if (p.allowedTools !== undefined)
-    args.push('--allowedTools', ...p.allowedTools, ...(p.allowRules ?? []));
-  else if (p.allowRules !== undefined && p.allowRules.length > 0)
+  // --tools limits which tools exist; --allowedTools only pre-approves. Allowing `Bash` outright
+  // would let Captain run anything, so the Bash limit is a rule like `Bash(cap:*)` (§11).
+  // One comma-separated value, the form Claude documents for --tools.
+  if (p.allowedTools !== undefined) args.push('--tools', p.allowedTools.join(','));
+  if (p.allowRules !== undefined && p.allowRules.length > 0)
     args.push('--allowedTools', ...p.allowRules);
   const deny = [...(p.disallowedTools ?? []), ...(p.denyRules ?? [])];
   if (deny.length > 0) args.push('--disallowedTools', ...deny);
@@ -84,7 +88,9 @@ export function plan(spec: SpawnSpec): LaunchPlan {
 
   const firstMessage = spec.resume === undefined ? spec.brief : (spec.resume.note ?? spec.brief);
   let stdinLines: unknown[] | undefined;
-  if (kind === 'pty') {
+  if (firstMessage === '') {
+    // No first message: a TUI waits at its prompt, a stream-json session waits on stdin.
+  } else if (kind === 'pty') {
     // Variadic flags (--allowedTools) swallow a trailing prompt unless `--` ends the options (spike §4).
     args.push('--', firstMessage);
   } else {

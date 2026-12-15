@@ -1,0 +1,95 @@
+import { z } from 'zod';
+import { PageParamsSchema, pageOf } from '../common.ts';
+import { CaptainMessageSchema, CaptainModeSchema } from '../entities/captain.ts';
+import { RunSchema } from '../entities/run.ts';
+import { USER_ONLY } from '../permissions.ts';
+import { defineMethods, method } from './define.ts';
+
+/** The person and Captain itself read the dock; other agents have no business in it. */
+const DOCK_READERS = { user: 'any', captain: 'any' } as const;
+
+export const captainMethods = defineMethods('captain', {
+  status: method({
+    summary: 'The Captain run, if any, and whether it is in the dock or a terminal.',
+    params: z.object({}),
+    result: z.object({
+      run: RunSchema.nullable(),
+      mode: CaptainModeSchema,
+      /** Inputs written to Captain whose turn has not ended yet. */
+      pendingTurns: z.int().nonnegative(),
+    }),
+    mutates: false,
+    perm: { user: 'any', captain: 'any', leader: 'any', worker: 'any', verifier: 'any' },
+    cli: { examples: ['cap captain status --json'] },
+  }),
+
+  send: method({
+    summary:
+      "Talk to Captain from the dock. Starts Captain (or resumes its session) if it isn't running.",
+    params: z.object({ text: z.string().min(1).max(100_000) }),
+    result: z.object({
+      turnId: z.string(),
+      runId: RunSchema.shape.id,
+      outcome: z.enum(['delivered', 'queued', 'asked_user']),
+    }),
+    mutates: true,
+    // Agents reach Captain through asks and run events, which the daemon tags `agent` (§11).
+    perm: USER_ONLY,
+    cli: {
+      positional: ['text'],
+      fileArgs: ['text'],
+      examples: ['cap captain send "what is blocked right now?"'],
+    },
+  }),
+
+  say: method({
+    summary:
+      'Captain only: show the person a message in the dock. The way Captain decides to interrupt them; everything else it does stays folded.',
+    params: z.object({ text: z.string().min(1).max(20_000) }),
+    result: z.object({ message: CaptainMessageSchema }),
+    mutates: true,
+    perm: { captain: 'own_run' },
+    cli: {
+      positional: ['text'],
+      fileArgs: ['text'],
+      examples: ['cap captain say "PR #12 is green and waiting for your review"'],
+    },
+  }),
+
+  history: method({
+    summary: 'Dock messages, oldest first. Pages go backwards: the cursor gives older messages.',
+    params: PageParamsSchema,
+    result: pageOf(CaptainMessageSchema),
+    mutates: false,
+    perm: DOCK_READERS,
+    cli: { examples: ['cap captain history --limit 50 --json'] },
+  }),
+
+  raw: method({
+    summary:
+      "Captain's raw stream events from its run logs, newest last (the dock's escape hatch).",
+    params: z.object({
+      runId: RunSchema.shape.id.optional(),
+      limit: z.int().min(1).max(2000).optional(),
+    }),
+    result: z.object({
+      runId: RunSchema.shape.id.nullable(),
+      /** Untrusted agent output (§10.5). */
+      events: z.array(z.object({ line: z.int().nonnegative(), data: z.unknown() })),
+      truncated: z.boolean(),
+    }),
+    mutates: false,
+    perm: DOCK_READERS,
+    cli: { examples: ['cap captain raw --limit 200 --json'] },
+  }),
+
+  terminal: method({
+    summary:
+      'Open Captain in an interactive terminal (`on`), or return it to the dock. Same session either way.',
+    params: z.object({ on: z.boolean() }),
+    result: z.object({ run: RunSchema, mode: CaptainModeSchema }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: { examples: ['cap captain terminal --on', 'cap captain terminal --no-on'] },
+  }),
+});

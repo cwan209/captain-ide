@@ -4,7 +4,7 @@ import { CALLER_KINDS, METHOD_NAMES, METHODS, type MethodDef } from '../src/inde
 
 const all = Object.values(METHODS) as MethodDef[];
 /** Called by a run about itself; a person has nothing to send. */
-const AGENT_ONLY = new Set(['run.heartbeat', 'run.signal']);
+const AGENT_ONLY = new Set(['run.heartbeat', 'run.signal', 'captain.say']);
 const cliPath = (m: MethodDef) => m.cli.path ?? m.name.split('.');
 
 describe('method table', () => {
