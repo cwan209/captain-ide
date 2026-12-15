@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { connect } from 'node:net';
 import { FrameDecoder, PROTOCOL_VERSION, encodeFrame } from '@captain/protocol';
+import { captainHome } from '../env.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -85,10 +86,7 @@ export interface DaemonPaths {
 }
 
 export function daemonPaths(env: NodeJS.ProcessEnv = process.env): DaemonPaths {
-  const home = resolve(
-    env['CAPTAIN_HOME'] ??
-      join(homedir(), env['CAPTAIN_DEV'] === '1' ? '.captain-dev' : '.captain'),
-  );
+  const home = resolve(captainHome(env));
   return {
     home,
     socketPath: join(home, 'captaind.sock'),

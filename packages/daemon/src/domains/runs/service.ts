@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   stripControls,
@@ -108,6 +108,12 @@ const RESUME_NOTE_LOSSLESS =
   'Captain restarted and your session was resumed. Nothing was lost; continue with your task.';
 const RESUME_NOTE_LOSSY =
   'Your process was interrupted (Captain restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.';
+
+const RESUME_NOTE_BACKGROUND =
+  'Captain restarted and your session was resumed, but the background tasks and processes you had running were killed. Check which of them you still need and start them again.';
+
+/** Where the last turn's end is recorded in a run directory (read after a crash). */
+const TURN_FILE = 'turn.json';
 
 /** A task's brief as a run's first message: title, brief, acceptance (also used by run.start). */
 export function taskBrief(task: Pick<Task, 'title' | 'brief' | 'acceptance'>): string {
@@ -453,6 +459,7 @@ export class RunsService {
     const confidence = raw.source === 'screen' ? 'guessed' : 'certain';
     for (const event of events) {
       this.d.bus.emit('run.agent_event', { runId, ts: at, source: raw.source, confidence, event });
+      if (event.t === 'turn_ended') this.noteTurnEnd(runId, event.backgroundWork, at);
       const signal = event.t === 'blocked' ? `blocked:${event.kind}` : `${raw.source}:${raw.name}`;
       const next = stateAfter(run.state, event);
       if (next === null || this.d.repo.transition(runId, next, confidence, signal) === null) {
@@ -556,6 +563,37 @@ export class RunsService {
   }
 
   /**
+   * Whether the last turn ended with background work still running (§6.1: Stop with
+   * background_tasks is "turn over", not "work done"). Kept in the run directory, not in memory,
+   * because the reader is the next daemon, after a crash.
+   */
+  private noteTurnEnd(runId: RunId, backgroundWork: boolean, at: string): void {
+    const file = join(this.d.supervisor.runDir(runId), TURN_FILE);
+    // tmp + rename: a crash mid-write must not leave half a file the next daemon can't read.
+    const tmp = `${file}.tmp`;
+    writeFile(tmp, JSON.stringify({ backgroundWork, at }))
+      .then(() => rename(tmp, file))
+      .catch((err: unknown) => {
+        this.d.log.warn('turn state not recorded', { runId, ...errorFields(err) });
+      });
+  }
+
+  private async hadBackgroundWork(runId: RunId): Promise<boolean> {
+    try {
+      const raw: unknown = JSON.parse(
+        await readFile(join(this.d.supervisor.runDir(runId), TURN_FILE), 'utf8'),
+      );
+      return (
+        typeof raw === 'object' &&
+        raw !== null &&
+        (raw as Record<string, unknown>)['backgroundWork'] === true
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * One Reaper round (§6.3): `working` silent for 15 min, or `starting` for 60 s → `stuck`
    * (guessed) and a `stuck` ask. A later hook signal moves the run on again.
    */
@@ -593,7 +631,11 @@ export class RunsService {
    * run on the same session (`resumed_from` → the old one). Lossless only if it was idle; any
    * other state resumes with a warning and an `interrupted` ask. Archived tasks stay down.
    */
-  async recover(items: readonly InterruptedRun[]): Promise<RecoveryReport> {
+  async recover(
+    items: readonly InterruptedRun[],
+    /** Runs whose recorded child processes outlived the daemon and were killed (§7.3 step 3). */
+    killedChildren: ReadonlySet<string> = new Set(),
+  ): Promise<RecoveryReport> {
     const report: RecoveryReport = { resumed: [], lossy: [], asked: [] };
     for (const { run, was } of items) {
       const ask = (body: string) => {
@@ -607,7 +649,10 @@ export class RunsService {
         report.asked.push(run.id);
         continue;
       }
-      const lossless = was === 'idle';
+      // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15: a Stop with
+      // background_tasks was resumed as lossless and the background shell was silently gone).
+      const background = (await this.hadBackgroundWork(run.id)) || killedChildren.has(run.id);
+      const lossless = was === 'idle' && !background;
       const brief = task === null ? '' : taskBrief(task);
       try {
         const next = await this.startRun(
@@ -617,7 +662,14 @@ export class RunsService {
             brief,
             model: run.model,
             ...(run.effort === null ? {} : { effort: run.effort }),
-            resume: { from: run.id, note: lossless ? RESUME_NOTE_LOSSLESS : RESUME_NOTE_LOSSY },
+            resume: {
+              from: run.id,
+              note: lossless
+                ? RESUME_NOTE_LOSSLESS
+                : was === 'idle'
+                  ? RESUME_NOTE_BACKGROUND
+                  : RESUME_NOTE_LOSSY,
+            },
           },
           'system',
         );
@@ -633,7 +685,9 @@ export class RunsService {
         report.resumed.push(next.id);
         if (!lossless) {
           ask(
-            `Run ${run.id} was ${was} when Captain stopped. Its session was resumed as ${next.id}, but the step in progress may not have finished.`,
+            was === 'idle'
+              ? `Run ${run.id} was idle with background work running when Captain stopped. Its session was resumed as ${next.id}; the background processes are gone.`
+              : `Run ${run.id} was ${was} when Captain stopped. Its session was resumed as ${next.id}, but the step in progress may not have finished.`,
           );
           report.lossy.push(next.id);
         }

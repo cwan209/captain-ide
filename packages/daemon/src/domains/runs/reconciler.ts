@@ -16,14 +16,14 @@ export async function reapOrphans(
   runsDir: string,
   log: Logger,
   opts: { graceMs: number } = { graceMs: 5000 },
-): Promise<{ runId: string; killed: number[] }[]> {
+): Promise<{ runId: string; rootPid: number; killed: number[] }[]> {
   let entries: string[];
   try {
     entries = await readdir(runsDir);
   } catch {
     return [];
   }
-  const out: { runId: string; killed: number[] }[] = [];
+  const out: { runId: string; rootPid: number; killed: number[] }[] = [];
   for (const name of entries) {
     const path = join(runsDir, name, 'proc.json');
     const rec = await readProcRecord(path);
@@ -34,7 +34,7 @@ export async function reapOrphans(
     });
     if (killed.length > 0)
       log.warn('killed orphaned run processes', { runId: rec.runId, pids: killed });
-    out.push({ runId: rec.runId, killed });
+    out.push({ runId: rec.runId, rootPid: rec.root.pid, killed });
     await rm(path, { force: true });
   }
   return out;

@@ -161,7 +161,12 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
         ({ run }) => run.role !== 'captain',
       );
       let recovery: RecoveryReport = { resumed: [], lossy: [], asked: [] };
-      if (resume) recovery = await service.recover(interrupted);
+      // A run's recorded children that outlived the daemon (a dev server, a background shell) were
+      // just killed: its resume is not lossless.
+      const killedChildren = new Set(
+        orphans.filter((o) => o.killed.some((pid) => pid !== o.rootPid)).map((o) => o.runId),
+      );
+      if (resume) recovery = await service.recover(interrupted, killedChildren);
       else {
         for (const { run, was } of interrupted) {
           repo.ask({
