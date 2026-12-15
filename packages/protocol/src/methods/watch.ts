@@ -1,6 +1,12 @@
 import { z } from 'zod';
-import { ChangeSchema, MatchSchema, WatchActionSchema, WatchSchema } from '../entities/source.ts';
-import { IdRefSchema } from '../ids.ts';
+import {
+  ChangeSchema,
+  MatchSchema,
+  WatchActionKindSchema,
+  WatchActionSchema,
+  WatchSchema,
+} from '../entities/source.ts';
+import { IdRefSchema, SubscriptionIdSchema, TaskIdSchema } from '../ids.ts';
 import { TimestampSchema } from '../common.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
@@ -56,10 +62,10 @@ export const watchMethods = defineMethods('watch', {
     result: z.object({
       hits: z.array(
         z.object({
-          subscriptionId: z.string(),
-          taskId: z.string().nullable(),
+          subscriptionId: SubscriptionIdSchema,
+          taskId: TaskIdSchema.nullable(),
           /** The actions after the trust rule: untrusted events never wake an agent (§22.4). */
-          actions: z.array(z.string()),
+          actions: z.array(WatchActionKindSchema),
         }),
       ),
     }),

@@ -27,6 +27,19 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # A frozen protocol snapshot never changes; a new version adds a new file (docs/PROTOCOL.md).
+      - name: Protocol snapshots are append-only
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          changed=$(git diff --name-only --diff-filter=a FETCH_HEAD HEAD -- 'packages/protocol/api/*.json')
+          if [ -n "$changed" ]; then
+            echo "::error::frozen protocol snapshots were changed or removed: $changed"
+            echo "Bump PROTOCOL_VERSION and run pnpm protocol:api instead (docs/PROTOCOL.md)."
+            exit 1
+          fi
       - run: pnpm format:check
       # Type-aware lint of the whole workspace outgrew Node's default 2 GB heap on the runner.
       - run: pnpm lint

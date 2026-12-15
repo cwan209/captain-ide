@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { PageParamsSchema } from '../common.ts';
+import { ActorSchema, PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
+import { EventTypeSchema } from '../events.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
 import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
 import { IdRefSchema, TaskIdSchema } from '../ids.ts';
@@ -153,18 +154,16 @@ export const taskMethods = defineMethods('task', {
   history: method({
     summary: 'Notes, evidence and changes of one task, newest last.',
     params: PageParamsSchema.extend({ id: IdRefSchema }),
-    result: z.object({
-      items: z.array(
-        z.object({
-          seq: z.int().positive(),
-          ts: z.string(),
-          actor: z.string(),
-          type: z.string(),
-          text: z.string(),
-        }),
-      ),
-      nextCursor: z.string().nullable(),
-    }),
+    result: pageOf(
+      z.object({
+        seq: z.int().positive(),
+        ts: TimestampSchema,
+        actor: ActorSchema,
+        type: EventTypeSchema,
+        /** One line for people and agents; the full payload is in `capi events tail`. */
+        text: z.string(),
+      }),
+    ),
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['id'], examples: ['capi task history t_9c1d --limit 20'] },

@@ -150,9 +150,18 @@ function ConnectorRow(props: {
           className="btn"
           disabled={remove.pending}
           onClick={() =>
-            void remove.mutate({ name: c.name }).then((r) => {
-              if (r !== undefined) onChanged();
-            })
+            void remove
+              .mutate(
+                { name: c.name },
+                {
+                  title: `Remove connector ${c.name}?`,
+                  body: 'Its tokens are deleted and agents lose its tools. Using it again means signing in again.',
+                  action: 'Remove',
+                },
+              )
+              .then((r) => {
+                if (r !== undefined) onChanged();
+              })
           }
         >
           Remove

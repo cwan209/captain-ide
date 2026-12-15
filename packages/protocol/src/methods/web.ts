@@ -1,9 +1,7 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
+import { USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
-
-/** Only the person: a browser session is the person's full power (§22.6). */
-const USER_ONLY = { user: 'any' } as const;
 
 export const WebSessionSchema = z.object({
   /** First characters of the session's hash: enough to tell sessions apart, useless to an attacker. */

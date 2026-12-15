@@ -3,9 +3,10 @@
 Shared types, zod schemas, the method table and the wire format. Runs in every process
 (daemon, CLI, Electron, browser), so it depends on zod only and never on `node:` modules.
 
-**Status: v0, not frozen.** `AgentEvent` and the adapter `LaunchPlan`/`SendAction` already reflect
-the M0 spike (`docs/spikes/M0.md` §11). It freezes with issue #10; after that, changes are additive
-only and anything else needs its own PR.
+**Status: frozen at 1.0.0** (issue #10, tag `protocol-v1`). Changes are additive only: bump the
+minor version and run `pnpm protocol:api`. Anything that breaks a caller is a new major version in
+its own PR. What is covered, and what is not (event payloads, `AgentEvent`, `LaunchPlan`,
+`Transport`), is in `docs/PROTOCOL.md`.
 
 | file              | what                                                               |
 | ----------------- | ------------------------------------------------------------------ |
@@ -20,3 +21,5 @@ only and anything else needs its own PR.
 | `wire/`           | Control frames, length-prefixed JSON codec, binary terminal frames |
 | `transport.ts`    | The `Transport` interface the UI talks through                     |
 | `errors.ts`       | Error codes and CLI exit codes                                     |
+| `compat.ts`       | The frozen surface as data, and the breaking-change checker        |
+| `../api/`         | One snapshot per frozen version (generated, append-only)           |

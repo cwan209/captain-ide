@@ -107,9 +107,6 @@ function apply(db: Db, e: Event): void {
         "INSERT INTO meta (k, v) VALUES ('daemon_epoch', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
       ).run(String(p['epoch']));
       return;
-    case 'daemon.reconciled':
-    case 'run.message_sent':
-      return;
     case 'task.deleted':
       // The tombstone: the subtree's own events were purged with it, so there is nothing to undo.
       return;
@@ -172,8 +169,5 @@ function apply(db: Db, e: Event): void {
     case 'subscription.removed':
       db.prepare('DELETE FROM subscriptions WHERE id = ?').run(e.entityId);
       return;
-    case 'plan.updated':
-    case 'plan.approved':
-      throw new Error(`replay of ${e.type} is not implemented yet`);
   }
 }

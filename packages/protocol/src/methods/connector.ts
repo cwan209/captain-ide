@@ -1,10 +1,8 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
 import { RoleSchema } from '../enums.ts';
+import { USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
-
-/** Only the person: a connector signs agents in to the person's own accounts. */
-const USER_ONLY = { user: 'any' } as const;
 
 /** A plain string to the CLI (z.url() isn't one); protocol has no URL global, so a pattern. */
 const HttpsUrlSchema = z
@@ -127,11 +125,13 @@ export const connectorMethods = defineMethods('connector', {
   }),
 
   remove: method({
-    summary: 'Remove a connector and forget its tokens.',
+    summary: 'Remove a connector and forget its tokens. Signing in again needs the person.',
     params: z.object({ name: ConnectorNameSchema }),
     result: z.object({ removed: z.boolean() }),
     mutates: true,
+    // Agents lose its tools mid-run, and only the person can sign in again: same bar as source.remove.
+    destructive: true,
     perm: USER_ONLY,
-    cli: { positional: ['name'], examples: ['capi connector remove atlassian'] },
+    cli: { positional: ['name'], examples: ['capi connector remove atlassian --yes'] },
   }),
 });

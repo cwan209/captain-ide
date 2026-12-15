@@ -154,7 +154,9 @@ describe('mock connectors', () => {
     const set = await t.call('connector.set', { name: 'atl', roles: ['captain', 'leader'] });
     expect(set.connector).toMatchObject({ state: 'connected', roles: ['captain', 'leader'] });
 
-    expect((await t.call('connector.remove', { name: 'atl' })).removed).toBe(true);
+    expect((await t.call('connector.remove', { name: 'atl' }, { confirmed: true })).removed).toBe(
+      true,
+    );
     expect((await t.call('connector.list', {})).items).toEqual([]);
     await expect(t.call('connector.login', { name: 'atl' })).rejects.toThrow(CaptainError);
   });

@@ -6,3 +6,4 @@ dist-web/
 coverage/
 test-results/
 playwright-report/
+packages/protocol/api/
