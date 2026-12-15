@@ -4,6 +4,8 @@ import * as askQuery from './domains/asks/queries.ts';
 import * as cleanupCmd from './domains/cleanup/commands.ts';
 import { pendingJobs } from './domains/cleanup/rows.ts';
 import * as metaCmd from './domains/meta/commands.ts';
+import * as sourceCmd from './domains/sources/commands.ts';
+import * as sourceQuery from './domains/sources/queries.ts';
 import * as runCmd from './domains/runs/commands.ts';
 import * as runQuery from './domains/runs/queries.ts';
 import * as taskCmd from './domains/tasks/commands.ts';
@@ -38,6 +40,8 @@ export type {
   TouchParams,
 } from './domains/runs/commands.ts';
 export type { CreateAskParams } from './domains/asks/commands.ts';
+export type { ObserveParams, ObservedItem } from './domains/sources/commands.ts';
+export type { ItemState } from './domains/sources/rows.ts';
 export type { Command, CommandOutput, CoreEnv, Ctx, EventInput, NewId } from './tx.ts';
 export { command, stableStringify } from './tx.ts';
 
@@ -95,6 +99,16 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         reroute: askCmd.reroute,
         dismiss: askCmd.dismiss,
       }),
+      sources: bindAll(e, {
+        add: sourceCmd.add,
+        set: sourceCmd.set,
+        remove: sourceCmd.remove,
+        pollFailed: sourceCmd.pollFailed,
+        observe: sourceCmd.observe,
+        addWatch: sourceCmd.addWatch,
+        removeWatch: sourceCmd.removeWatch,
+        fired: sourceCmd.fired,
+      }),
       meta: bindAll(e, {
         startDaemon: metaCmd.startDaemon,
         pruneIdempotency: metaCmd.pruneIdempotency,
@@ -119,6 +133,14 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         list: bind(db, askQuery.list),
         openPermission: bind(db, askQuery.openPermission),
         openPermissionsOfRun: bind(db, askQuery.openPermissionsOfRun),
+      },
+      sources: {
+        list: () => sourceQuery.list(db),
+        get: bind(db, sourceQuery.get),
+        items: bind(db, sourceQuery.items),
+        item: bind(db, sourceQuery.item),
+        watches: bind(db, sourceQuery.watches),
+        watch: bind(db, sourceQuery.watch),
       },
       cleanup: { pending: () => pendingJobs(db) },
       worktrees: {

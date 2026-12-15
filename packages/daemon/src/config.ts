@@ -29,6 +29,11 @@ export interface DaemonConfig {
   fakeAgent: string | undefined;
   /** How long a permission waits for a decision in Captain before the terminal dialog (§8.2). */
   approvalWaitMs: number;
+  /** Source events to one run are merged for this long, and a run is woken at most this often (§14.5). */
+  coalesceMs: number;
+  wakeMinIntervalMs: number;
+  /** Add gh-mine and the global PR subscription on first start (off in tests and with CAPTAIN_GITHUB_WATCH=0). */
+  githubWatch: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
@@ -57,6 +62,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     defaultModel: env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
     fakeAgent: env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_TEST_FAKE_AGENT'] : undefined,
     approvalWaitMs: seconds(env['CAPTAIN_APPROVAL_WAIT_S'], 300) * 1000,
+    coalesceMs: seconds(env['CAPTAIN_COALESCE_S'], 60) * 1000,
+    wakeMinIntervalMs: seconds(env['CAPTAIN_WAKE_MIN_INTERVAL_S'], 300) * 1000,
+    githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
   };
 }
 

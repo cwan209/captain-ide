@@ -9,6 +9,8 @@ export interface ScopeLookup {
   taskOfRun(ref: string): string | null;
   /** Who an ask is routed to; throws not_found for an unknown ref. */
   routeOfAsk(ref: string): string;
+  /** The task a subscription belongs to (null = a global one); throws not_found for an unknown ref. */
+  taskOfWatch(ref: string): string | null;
 }
 
 /** Params that name a task, per method family. Run methods name a run by `id`. */
@@ -54,6 +56,10 @@ export function authorize(
       if (targets.length === 0 && def.name === 'task.create') {
         throw new CaptainError('forbidden', `${def.name}: agents create tasks under their own`);
       }
+      // Global subscriptions wake nobody but notify the user, so they are the user's and Captain's.
+      if (targets.length === 0 && def.name === 'watch.add') {
+        throw new CaptainError('forbidden', `${def.name}: agents subscribe a task (--task-id)`);
+      }
       for (const t of targets) {
         const ok = scope === 'own_task' ? t === root : isWithin(t, root, lookup);
         if (!ok) {
@@ -97,6 +103,14 @@ function targetsOf(method: string, p: Record<string, unknown>, lookup: ScopeLook
     if (method === 'run.start') return [lookup.task(ref).id];
     const task = lookup.taskOfRun(ref);
     if (task === null) throw new CaptainError('forbidden', `${method}: run ${ref} has no task`);
+    return [task];
+  }
+  if (method === 'watch.remove') {
+    const ref = p['id'];
+    if (typeof ref !== 'string') return [];
+    const task = lookup.taskOfWatch(ref);
+    if (task === null)
+      throw new CaptainError('forbidden', `${method}: ${ref} is a global subscription`);
     return [task];
   }
   const out: string[] = [];

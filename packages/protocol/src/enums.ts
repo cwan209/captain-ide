@@ -66,6 +66,8 @@ export const AskKindSchema = z.enum([
   'plan_review',
   'permission',
   'interrupted',
+  /** Something a polled source saw (a PR comment, CI failing) that the user should look at (§14.4). */
+  'event',
 ]);
 export type AskKind = z.infer<typeof AskKindSchema>;
 

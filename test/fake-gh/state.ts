@@ -1,0 +1,23 @@
+// The fake GitHub's state file: what the test says GitHub currently shows.
+import { z } from 'zod';
+
+export const CommentSchema = z.object({
+  id: z.number(),
+  author: z.string(),
+  association: z.string().default('NONE'),
+  body: z.string(),
+  review: z.string().optional(),
+});
+export const FakePrSchema = z.object({
+  repo: z.string(),
+  number: z.number(),
+  author: z.string().optional(),
+  state: z.enum(['OPEN', 'MERGED', 'CLOSED']).default('OPEN'),
+  headSha: z.string().default('0000000aaaa'),
+  checks: z.string().nullable().default(null),
+  mergeable: z.string().default('MERGEABLE'),
+  reviewDecision: z.string().nullable().default(null),
+  comments: z.array(CommentSchema).default([]),
+});
+export type FakePr = z.input<typeof FakePrSchema>;
+export const StateSchema = z.object({ viewer: z.string(), prs: z.array(FakePrSchema) });

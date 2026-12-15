@@ -1,4 +1,5 @@
 import { mkdir, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
 import { CaptainError, type DaemonPhase } from '@captain/protocol';
 import { Bus } from '../bus.ts';
@@ -10,6 +11,14 @@ import {
   type RunsDomain,
   type RunsDomainOptions,
 } from '../domains/runs/index.ts';
+import { AsksService } from '../domains/asks/service.ts';
+import {
+  brokenSourceAsk,
+  createSourcesDomain,
+  seedGithubWatch,
+  type SourcesDomain,
+} from '../domains/sources/index.ts';
+import { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import { errorFields, type Logger } from '../log.ts';
 import { createDispatcher } from '../server/dispatch.ts';
 import { createHandlers } from '../server/handlers.ts';
@@ -45,6 +54,8 @@ interface Live {
   core: Core;
   runs: RunsDomain;
   git: GitDomain;
+  sources: SourcesDomain;
+  subscriptions: SubscriptionsService;
 }
 
 /**
@@ -73,6 +84,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       core: () => need().core,
       runs: () => need().runs.service,
       worktrees: () => need().git.worktrees,
+      sources: () => need().sources.service,
+      subscriptions: () => need().subscriptions,
       cleanup: (jobId) => runCleanups(need(), jobId),
       bus,
       log,
@@ -92,6 +105,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       task: (ref) => need().core.query.tasks.get({ id: ref }).task,
       taskOfRun: (ref) => need().core.query.runs.get({ id: ref }).run.taskId,
       routeOfAsk: (ref) => need().core.query.asks.get(ref).ask.routeTo,
+      taskOfWatch: (ref) => need().core.query.sources.watch(ref).taskId,
     },
   );
   const server = createSocketServer({
@@ -170,7 +184,30 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     ...opts.runs,
   });
   late.runs = runs;
-  live = { core, runs, git };
+  const routing = new AsksService({ core: () => core, runs: () => runs.service, bus, log });
+  const subscriptions = new SubscriptionsService({
+    core: () => core,
+    runs: () => runs.service,
+    leaderFor: (taskId) => routing.leaderFor(taskId),
+    bus,
+    log: log.child({ domain: 'subscriptions' }),
+    coalesceMs: config.coalesceMs,
+    minWakeIntervalMs: config.wakeMinIntervalMs,
+  });
+  const sources = createSourcesDomain({
+    core: () => core,
+    bus,
+    log,
+    hostEnv: opts.hostEnv,
+    onBroken: (source, error) => {
+      const out = core.cmd.asks.create(
+        { actor: `source:${source.id}`, now: new Date().toISOString() },
+        { kind: 'event', routeTo: 'user', body: brokenSourceAsk(source, error) },
+      );
+      bus.emit('core.events', out.events);
+    },
+  });
+  live = { core, runs, git, sources, subscriptions };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -189,6 +226,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       phase = 'draining';
       clearInterval(ownerTimer);
       server.close();
+      sources.stop();
+      subscriptions.stop();
       await runs.stop('shutdown');
       db.close();
       // Never unlink a socket another daemon has bound in our place.
@@ -223,6 +262,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   } catch (err) {
     log.error('startup reconciliation failed', errorFields(err));
   }
+  if (config.githubWatch)
+    await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
+  subscriptions.start();
+  sources.start();
   phase = 'ready';
   log.info('ready');
   // Deletes that committed before a crash still owe their file removal (§5.9 step 3).

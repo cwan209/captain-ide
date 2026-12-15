@@ -17,6 +17,8 @@ import { Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
+import type { SourcesService } from '../domains/sources/index.ts';
+import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import type { Logger } from '../log.ts';
 import type { Caller } from './identity.ts';
 
@@ -42,6 +44,8 @@ export interface HandlerDeps {
   core(): Core;
   runs(): RunsService;
   worktrees(): Worktrees;
+  sources(): SourcesService;
+  subscriptions(): SubscriptionsService;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   bus: Bus;
@@ -190,6 +194,18 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.list': (p) => d.runs().list(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
     'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
+
+    'source.add': (p, h) => d.sources().add(ctx(h), p),
+    'source.list': () => ({ items: d.sources().list() }),
+    'source.set': (p, h) => d.sources().set(ctx(h), p),
+    'source.remove': (p, h) => d.sources().remove(ctx(h), p),
+    'source.poll': (p, h) => d.sources().poll(p.source, { dryRun: h.opts.dryRun === true }),
+    'source.item': (p) => d.core().query.sources.item(p),
+
+    'watch.add': (p, h) => d.subscriptions().add(ctx(h), p),
+    'watch.list': (p) => d.subscriptions().list(p),
+    'watch.remove': (p, h) => d.subscriptions().remove(ctx(h), p),
+    'watch.test': (p) => d.subscriptions().test(p),
   };
 }
 

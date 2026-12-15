@@ -2,6 +2,7 @@ import { sql as init } from './0001_init.ts';
 import { sql as cleanupJobs } from './0002_cleanup_jobs.ts';
 import { sql as askRequestId } from './0003_ask_request_id.ts';
 import { sql as worktrees } from './0004_worktrees.ts';
+import { sql as sources } from './0005_sources.ts';
 
 export interface Migration {
   version: number;
@@ -15,4 +16,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 2, name: 'cleanup_jobs', sql: cleanupJobs },
   { version: 3, name: 'ask_request_id', sql: askRequestId },
   { version: 4, name: 'worktrees', sql: worktrees },
+  { version: 5, name: 'sources', sql: sources },
 ];

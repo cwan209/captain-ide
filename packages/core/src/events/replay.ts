@@ -105,6 +105,65 @@ function apply(db: Db, e: Event): void {
     case 'task.deleted':
       // The tombstone: the subtree's own events were purged with it, so there is nothing to undo.
       return;
+    case 'source.added': {
+      const src = asRecord(p['source']);
+      db.prepare(
+        `INSERT INTO sources (id, name, kind, config, watch, interval_sec, enabled, state, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 'ok', ?)`,
+      ).run(
+        String(src['id']),
+        String(src['name']),
+        String(src['kind']),
+        JSON.stringify(src['config'] ?? {}),
+        src['watch'] === null || src['watch'] === undefined ? null : JSON.stringify(src['watch']),
+        Number(src['intervalSec']),
+        String(src['createdAt']),
+      );
+      return;
+    }
+    case 'source.updated': {
+      const a = after();
+      const set: [string, unknown][] = [];
+      if ('config' in a) set.push(['config', JSON.stringify(a['config'])]);
+      if ('intervalSec' in a) set.push(['interval_sec', a['intervalSec']]);
+      if ('enabled' in a) set.push(['enabled', a['enabled'] === true ? 1 : 0]);
+      if ('state' in a) set.push(['state', a['state']]);
+      if ('lastError' in a) set.push(['last_error', a['lastError']]);
+      for (const [col, v] of set) {
+        db.prepare(`UPDATE sources SET ${col} = ? WHERE id = ?`).run(v, e.entityId);
+      }
+      return;
+    }
+    case 'source.removed':
+      db.prepare('DELETE FROM subscriptions WHERE source_id = ?').run(e.entityId);
+      db.prepare('DELETE FROM watch_state WHERE source_id = ?').run(e.entityId);
+      db.prepare('DELETE FROM sources WHERE id = ?').run(e.entityId);
+      return;
+    case 'source.observed':
+    case 'subscription.fired':
+      // Poll snapshots (watch_state) are a cache of the outside world, not history: the next poll
+      // rebuilds them. Replaying them would only replay stale external state.
+      return;
+    case 'subscription.added': {
+      const sub = asRecord(p['subscription']);
+      db.prepare(
+        `INSERT INTO subscriptions (id, task_id, source_id, match, actions, created_by, until, paused, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      ).run(
+        String(sub['id']),
+        sub['taskId'] ?? null,
+        sub['sourceId'] ?? null,
+        JSON.stringify(sub['match']),
+        JSON.stringify(sub['actions']),
+        String(sub['createdBy']),
+        String(sub['until']),
+        String(sub['createdAt']),
+      );
+      return;
+    }
+    case 'subscription.removed':
+      db.prepare('DELETE FROM subscriptions WHERE id = ?').run(e.entityId);
+      return;
     case 'plan.updated':
     case 'plan.approved':
       throw new Error(`replay of ${e.type} is not implemented yet`);

@@ -16,7 +16,7 @@ import { authorize, type ScopeLookup } from './permissions.ts';
 /** While starting, hooks must still land (spool order) and clients may ask how far along we are (§7.2). */
 const SERVED_WHILE_STARTING = new Set(['system.status', 'run.signal']);
 
-const CORE_WRITES = /^(task|ask)\./;
+const CORE_WRITES = /^(task|ask|source|watch)\./;
 
 export type DispatchResult = { ok: true; result: unknown } | { ok: false; error: ErrorBody };
 

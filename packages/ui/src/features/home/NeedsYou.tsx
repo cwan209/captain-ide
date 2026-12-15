@@ -12,6 +12,7 @@ const KIND_LABEL: Record<Ask['kind'], string> = {
   plan_review: 'Plan review',
   permission: 'Permission',
   interrupted: 'Interrupted',
+  event: 'Event',
 };
 
 /** Asks routed to the person: the queue of things blocked on you (design DECISIONS §1). */
@@ -42,7 +43,34 @@ function source(ask: Ask): string {
 
 function AskCard(props: { ask: Ask }) {
   const { ask } = props;
-  return ask.kind === 'permission' ? <PermissionCard ask={ask} /> : <QuestionCard ask={ask} />;
+  if (ask.kind === 'permission') return <PermissionCard ask={ask} />;
+  if (ask.kind === 'event') return <EventCard ask={ask} />;
+  return <QuestionCard ask={ask} />;
+}
+
+/** A watched source reported something (a PR comment, CI failure): read it, then clear it. */
+function EventCard(props: { ask: Ask }) {
+  const { ask } = props;
+  const dismiss = useMutation('ask.dismiss');
+  return (
+    <article className="ask-card warn" data-ask-id={ask.id} data-kind="event">
+      <CardHeader ask={ask} tone="warn" />
+      {/* External text (a PR comment) is in here, fenced: rendered as text, never as markup. */}
+      <pre className="body ny-tool">{ask.body}</pre>
+      <div className="ny-actions">
+        <button
+          className="btn small"
+          disabled={dismiss.pending}
+          onClick={() => {
+            void dismiss.mutate({ id: ask.id, reason: 'seen' });
+          }}
+        >
+          Dismiss
+        </button>
+      </div>
+      <ErrorLine error={dismiss.error} />
+    </article>
+  );
 }
 
 function CardHeader(props: { ask: Ask; tone: string }) {

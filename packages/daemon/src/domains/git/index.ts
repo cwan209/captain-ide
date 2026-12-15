@@ -2,6 +2,7 @@ import type { Core } from '@captain/core';
 import type { Logger } from '../../log.ts';
 import { Worktrees, type WorktreeDeps } from './worktrees.ts';
 
+export { runGh, type GhOptions, type GhResult } from './gh.ts';
 export { Worktrees, branchOf, type EnsuredWorktree, type SubtreeWorktrees } from './worktrees.ts';
 
 export interface GitDomainOptions {
