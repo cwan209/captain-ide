@@ -1,4 +1,4 @@
-import { CaptainError, type ParsedParamsOf, type ResultOf } from '@captain/protocol';
+import { CaptainError, type Ask, type ParsedParamsOf, type ResultOf } from '@captain/protocol';
 import type { Db } from '../../db/types.ts';
 import { resolveId } from '../../sql.ts';
 import { askFromRow, ASK_SELECT, loadAsk } from './rows.ts';
@@ -37,4 +37,30 @@ export function list(db: Db, p: ParsedParamsOf<'ask.list'>): ResultOf<'ask.list'
     .map(askFromRow);
   const page = rows.slice(0, limit);
   return { items: page, nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null };
+}
+
+/** The open permission ask standing for one agent request, if any (the hook waits on it). */
+export function openPermission(db: Db, p: { runId: string; requestId: string }): Ask | null {
+  const row: unknown = db
+    .prepare(
+      `${ASK_SELECT} WHERE run_id = ? AND request_id = ? AND kind = 'permission' AND state = 'open' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(p.runId, p.requestId);
+  return row === undefined ? null : askFromRow(row);
+}
+
+/** Open permission asks of a run, oldest first, with the request each stands for. */
+export function openPermissionsOfRun(
+  db: Db,
+  runId: string,
+): { ask: Ask; requestId: string | null }[] {
+  return db
+    .prepare(
+      `${ASK_SELECT} WHERE run_id = ? AND kind = 'permission' AND state = 'open' ORDER BY id`,
+    )
+    .all(runId)
+    .map((row) => ({
+      ask: askFromRow(row),
+      requestId: (row as { request_id: string | null }).request_id,
+    }));
 }

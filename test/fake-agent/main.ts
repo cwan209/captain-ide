@@ -84,7 +84,8 @@ class FakeAgent {
     return join(tmpdir(), 'fake-agent-transcripts', `${this.sessionId}.jsonl`);
   }
 
-  async hook(event: string, extra: Record<string, unknown> = {}): Promise<void> {
+  /** Runs the hooks for an event; returns their stdout, which some events read as a decision. */
+  async hook(event: string, extra: Record<string, unknown> = {}): Promise<string[]> {
     const payload = {
       session_id: this.sessionId,
       transcript_path: this.transcriptPath(),
@@ -93,6 +94,7 @@ class FakeAgent {
       ...extra,
     };
     const toolName = typeof extra['tool_name'] === 'string' ? extra['tool_name'] : undefined;
+    const outs: string[] = [];
     for (const { command, timeoutMs } of commandsFor(this.settings, event, toolName)) {
       const r = await runHook(command, payload, {
         cwd: process.cwd(),
@@ -100,9 +102,11 @@ class FakeAgent {
         timeoutMs,
       });
       this.log({ t: 'hook', event, command, exitCode: r.exitCode, timedOut: r.timedOut, payload });
+      outs.push(r.stdout);
     }
     if (commandsFor(this.settings, event, toolName).length === 0)
       this.log({ t: 'hook', event, command: null, payload });
+    return outs;
   }
 
   // --- input ---------------------------------------------------------------------------------
@@ -332,8 +336,23 @@ class FakeAgent {
       for (let i = 0; step.repeat.times === undefined || i < step.repeat.times; i++)
         await this.steps(step.repeat.steps);
     } else if ('permission' in step) {
-      // Claude's permission dialog: Enter accepts the highlighted "Yes".
       const { tool, input } = step.permission;
+      // PermissionRequest first (recorded payloads carry no tool_use_id): a hook's decision skips
+      // the dialog. Assumption to confirm on real Claude (§17.4): the dialog waits for the hook.
+      const decision = decisionOf(
+        await this.hook('PermissionRequest', {
+          tool_name: tool,
+          tool_input: input ?? {},
+          permission_mode: 'default',
+        }),
+      );
+      if (decision !== null) {
+        this.log({ t: 'permission', tool, answer: 'hook', approved: decision.allow });
+        if (decision.allow) await this.tool(tool, input ?? {});
+        else this.out(`Permission denied: ${decision.message ?? ''}\n`);
+        return;
+      }
+      // Claude's permission dialog: Enter accepts the highlighted "Yes".
       this.out(
         `╭────────────────────────────╮\n│ ${tool}\n│ Do you want to proceed?\n│ ❯ 1. Yes\n│   2. No\n╰────────────────────────────╯\n`,
       );
@@ -434,3 +453,24 @@ async function main(): Promise<void> {
 }
 
 await main();
+
+/** The first PermissionRequest decision among hook outputs, as Claude reads it. */
+function decisionOf(outs: readonly string[]): { allow: boolean; message?: string } | null {
+  for (const out of outs) {
+    try {
+      const parsed = JSON.parse(out) as {
+        hookSpecificOutput?: { decision?: { behavior?: unknown; message?: unknown } };
+      };
+      const d = parsed.hookSpecificOutput?.decision;
+      if (d?.behavior === 'allow') return { allow: true };
+      if (d?.behavior === 'deny') {
+        return typeof d.message === 'string'
+          ? { allow: false, message: d.message }
+          : { allow: false };
+      }
+    } catch {
+      /* not JSON: no decision */
+    }
+  }
+  return null;
+}

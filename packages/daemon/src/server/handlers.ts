@@ -14,7 +14,9 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
 import { Worktrees } from '../domains/git/index.ts';
+import { AsksService } from '../domains/asks/service.ts';
 import type { RunsService } from '../domains/runs/index.ts';
+import type { Logger } from '../log.ts';
 import type { Caller } from './identity.ts';
 
 export interface HandlerCtx {
@@ -42,6 +44,7 @@ export interface HandlerDeps {
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   bus: Bus;
+  log: Logger;
   defaultModel: string;
   status(): Omit<DaemonStatus, 'protocol'>;
 }
@@ -59,6 +62,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
     if (h.opts.dryRun !== true && out.events.length > 0) d.bus.emit('core.events', out.events);
     return out.result;
   };
+
+  const asks = new AsksService({
+    core: () => d.core(),
+    runs: () => d.runs(),
+    bus: d.bus,
+    log: d.log,
+  });
 
   return {
     'system.status': () => ({ protocol: PROTOCOL_VERSION, ...d.status() }),
@@ -120,18 +130,11 @@ export function createHandlers(d: HandlerDeps): Handlers {
       };
     },
 
-    'ask.create': (p, h) =>
-      run(
-        d.core().cmd.asks.create(ctx(h), {
-          body: p.body,
-          taskId: p.taskId,
-          routeTo: p.routeTo,
-          ...(h.caller.run === null ? {} : { runId: h.caller.run.id }),
-        }),
-        h,
-      ),
+    'ask.create': (p, h) => asks.create(h.caller, ctx(h), p),
     'ask.list': (p) => d.core().query.asks.list(p),
-    'ask.answer': (p, h) => run(d.core().cmd.asks.answer(ctx(h), p), h),
+    'ask.answer': (p, h) => asks.answer(ctx(h), p),
+    'ask.decide': (p, h) => asks.decide(ctx(h), p),
+    'ask.route': (p, h) => asks.route(ctx(h), p),
     'ask.dismiss': (p, h) => run(d.core().cmd.asks.dismiss(ctx(h), p), h),
 
     'events.tail': (p) => d.core().query.events.tail(p),
@@ -159,11 +162,15 @@ export function createHandlers(d: HandlerDeps): Handlers {
       );
       return { run };
     },
-    'run.signal': (p, { caller }) => {
+    'run.signal': async (p, { caller }) => {
       if (caller.run === null)
         throw new CaptainError('forbidden', 'run.signal is for agent runs only');
-      d.runs().ingestHook(caller.run.id, p.event, p.payload, p.at);
-      return {};
+      const events = d.runs().ingestHook(caller.run.id, p.event, p.payload, p.at);
+      // A permission request waits here for the person's decision; its hook prints the reply.
+      const approval = events.find((e) => e.t === 'needs_approval');
+      if (approval === undefined) return {};
+      const reply = await d.runs().awaitApproval(caller.run.id, approval.requestId);
+      return reply === undefined ? {} : { reply };
     },
     'run.heartbeat': (p, { caller }) => {
       if (caller.run === null)

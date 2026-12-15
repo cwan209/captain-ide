@@ -10,13 +10,21 @@ import { FrameDecoder, PROTOCOL_VERSION, encodeFrame } from '@captain/protocol';
  * delivers it as run.signal. It must be fast and never fail the agent: 1 s budget, and when the
  * daemon is unreachable (restarting, upgrading) the signal goes to the spool and is replayed on
  * startup (§7.2). Exit code is always 0 and nothing is printed for hooks, because some hooks' stdout
- * becomes part of the agent's context.
+ * becomes part of the agent's context; the one exception is a permission decision the person made
+ * in Captain, which PermissionRequest prints in the agent's format (§8.2).
  *
  * `cap hook statusline` is the exception: it must print a status line. It prints the user's own
  * statusLine command output, so Captain's statusLine is invisible to the person.
  */
 
 const BUDGET_MS = 1000;
+/**
+ * PermissionRequest waits for the person's decision in Captain (§8.2). The daemon gives up first
+ * (5 min by default); this only bounds a daemon that hangs. Below the 600 s hook timeout in the
+ * per-run settings, so Claude never sees our hook as failed.
+ */
+const APPROVAL_BUDGET_MS = 590_000;
+const WAITS_FOR_REPLY: ReadonlySet<string> = new Set(['PermissionRequest']);
 
 export interface HookEnv {
   runId: string | undefined;
@@ -59,6 +67,12 @@ async function readStdin(stream: NodeJS.ReadableStream, limitMs: number): Promis
 
 type Delivery = 'delivered' | 'unreachable' | 'refused';
 
+export interface DeliveryResult {
+  delivery: Delivery;
+  /** Text the daemon asks the hook to print for the agent (a permission decision). */
+  reply?: string;
+}
+
 /** hello + one run.signal request on a fresh connection. */
 export function deliverSignal(
   env: HookEnv,
@@ -66,17 +80,17 @@ export function deliverSignal(
   payload: unknown,
   at: string,
   timeoutMs = BUDGET_MS,
-): Promise<Delivery> {
+): Promise<DeliveryResult> {
   return new Promise((done) => {
     let settled = false;
     const sock = connect(env.socketPath);
     const dec = new FrameDecoder();
-    const finish = (d: Delivery) => {
+    const finish = (d: Delivery, reply?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       sock.destroy();
-      done(d);
+      done(reply === undefined ? { delivery: d } : { delivery: d, reply });
     };
     const timer = setTimeout(() => {
       finish('unreachable');
@@ -116,8 +130,14 @@ export function deliverSignal(
           return;
         }
         if (frame['t'] === 'res') {
-          if (frame['ok'] === true) finish('delivered');
-          else {
+          if (frame['ok'] === true) {
+            const result = frame['result'];
+            const reply =
+              typeof result === 'object' && result !== null
+                ? (result as Record<string, unknown>)['reply']
+                : undefined;
+            finish('delivered', typeof reply === 'string' ? reply : undefined);
+          } else {
             const code = (frame['error'] as { code?: unknown } | undefined)?.code;
             finish(code === 'daemon_unavailable' ? 'unreachable' : 'refused');
           }
@@ -223,10 +243,16 @@ export async function runHook(
       ),
     );
   }
+  const waits = WAITS_FOR_REPLY.has(event);
   work.push(
-    deliverSignal(env, event, payload, at).then(async (d) => {
-      if (d === 'unreachable') await spool(env, event, payload, at);
-    }),
+    deliverSignal(env, event, payload, at, waits ? APPROVAL_BUDGET_MS : BUDGET_MS).then(
+      async (d) => {
+        if (d.reply !== undefined) io.stdout(d.reply);
+        // A request nobody can answer any more is not worth replaying: the agent has already
+        // shown its own dialog, and a replayed ask would wait on a decision no hook can carry.
+        else if (d.delivery === 'unreachable' && !waits) await spool(env, event, payload, at);
+      },
+    ),
   );
   await Promise.allSettled(work);
   return 0;

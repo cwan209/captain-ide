@@ -1,0 +1,129 @@
+// #25 acceptance: an agent's permission request lands in Needs you, the user decides it there, and
+// the agent carries on; a worker's question goes to its leader and the answer comes back.
+// Runs with CAPTAIN_BLACKBOX_REAL=1 (set in CI).
+import type { Ask, Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { checkInvariants } from '../../invariants.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+async function openAsk(w: World, args: string, timeoutMs = 30_000): Promise<Ask> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const r = await w.capArgv(['ask', 'list', '--state', 'open', ...args.split(' '), '--json']);
+    const items = (JSON.parse(r.stdout) as { data: { items: Ask[] } }).data.items;
+    const [first] = items;
+    if (first !== undefined) return first;
+    if (Date.now() > until) throw new Error(`no open ask (${args})\n${w.daemon.output()}`);
+    await new Promise((res) => setTimeout(res, 200));
+  }
+}
+
+describe.skipIf(!realDaemonAvailable())('asks: Needs you', () => {
+  test('permission: allow and deny in Captain reach the waiting agent', async () => {
+    const w = await world({ agents: { worker: 'ask-permission' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+
+    const first = await openAsk(w, '--route-to user');
+    expect(first).toMatchObject({ kind: 'permission', runId: run.id, taskId: task.id });
+    expect(first.body).toContain('touch approved.txt');
+    // The home badge counts it while it is open.
+    const tree = await w.capJson<{
+      nodes: { id: string; badges: { asksForUser: number } }[];
+    }>`task tree`;
+    expect(tree.nodes.find((n) => n.id === task.id)?.badges.asksForUser).toBe(1);
+
+    await w.capJson`ask decide ${first.id} --decision allow`;
+    const second = await openAsk(w, '--route-to user');
+    expect(second.id).not.toBe(first.id);
+    expect(second.body).toContain('Write');
+    await w.capJson`ask decide ${second.id} --decision deny --message ${'not outside the repo'}`;
+
+    const waited = await w.capJson<{ outcome: string }>`wait --any ${run.id}:idle --timeout 60s`;
+    expect(waited.outcome).toBe('met');
+    const decisions = w
+      .agentLog()
+      .filter((e) => e.t === 'permission')
+      .map((e) => ({ tool: e['tool'], answer: e['answer'], approved: e['approved'] }));
+    expect(decisions).toEqual([
+      { tool: 'Bash', answer: 'hook', approved: true },
+      { tool: 'Write', answer: 'hook', approved: false },
+    ]);
+    const answered = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+    expect(answered.items.map((a) => [a.state, a.answer])).toEqual([
+      ['answered', 'deny: not outside the repo'],
+      ['answered', 'allow'],
+    ]);
+
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('no decision in time: the agent asks in its terminal and the ask closes itself', async () => {
+    const w = await world({
+      agents: { worker: 'ask-permission' },
+      env: { CAPTAIN_APPROVAL_WAIT_S: '1' },
+    });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    // Past the wait the hook has returned with no decision; deciding now can't reach the agent.
+    await new Promise((res) => setTimeout(res, 2000));
+    const late = await w.capArgv(['ask', 'decide', first.id, '--decision', 'allow', '--json']);
+    expect(late.code).toBe(4);
+    expect(late.stdout).toContain('no longer waiting');
+
+    // The person answers the dialog in the terminal instead (Enter = Yes).
+    await w.capArgv(['run', 'send', run.id, '--text', '1', '--json']);
+    const second = await openAsk(w, '--route-to user');
+    expect(second.id).not.toBe(first.id);
+    const all = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+    expect(all.items.find((a) => a.id === first.id)).toMatchObject({ state: 'dismissed' });
+    expect(w.agentLog().find((e) => e.t === 'permission' && e['tool'] === 'Bash')).toMatchObject({
+      answer: '1',
+      approved: true,
+    });
+    await w.cap`run stop ${run.id} --yes`;
+  });
+
+  test("a worker's question goes to its leader, and the answer goes back to the worker", async () => {
+    const w = await world({ agents: { leader: 'leader-answers', worker: 'ask-leader' } });
+    const { task: parent } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Pick a store'} --parent ${parent.id}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${parent.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle,working --timeout 30s`;
+    const { run: worker } = await w.capJson<{ run: Run }>`run start ${child.id}`;
+
+    const waited = await w.capJson<{ outcome: string }>`wait --any ${worker.id}:idle --timeout 60s`;
+    expect(waited.outcome).toBe('met');
+    const asks = await w.capJson<{ items: Ask[] }>`ask list --task-id ${child.id}`;
+    expect(asks.items).toEqual([
+      expect.objectContaining({
+        routeTo: `leader:${leader.id}`,
+        author: `run:${worker.id}`,
+        state: 'answered',
+        answer: 'SQLite: it is a cache.',
+      }),
+    ]);
+    // Never reached the user.
+    const tree = await w.capJson<{
+      nodes: { id: string; badges: { asksForUser: number } }[];
+    }>`task tree`;
+    expect(tree.nodes.find((n) => n.id === parent.id)?.badges.asksForUser).toBe(0);
+    const inputs = w
+      .agentLog()
+      .filter((e) => e.t === 'input' && typeof e['text'] === 'string')
+      .map((e) => String(e['text']));
+    expect(inputs.some((t) => t.includes('Answer to your question') && t.includes('SQLite'))).toBe(
+      true,
+    );
+
+    await w.cap`run stop ${worker.id} --yes`;
+    await w.cap`run stop ${leader.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+});

@@ -27,6 +27,12 @@ const TOOL_EVENTS: ReadonlySet<HookEvent> = new Set([
 
 /** `cap hook` gives up after 1 s and spools; the agent-side timeout is only a backstop. */
 const HOOK_TIMEOUT_S = 5;
+/**
+ * PermissionRequest holds the hook open while the person decides in Captain (§8.2). The daemon
+ * stops waiting well before this, so Claude falls back to its own dialog rather than to a hook
+ * timeout.
+ */
+export const PERMISSION_HOOK_TIMEOUT_S = 600;
 
 /** POSIX single-quote: hook commands run through a shell, and cap may live under a path with spaces. */
 export function shellQuote(s: string): string {
@@ -49,7 +55,13 @@ export function buildSettings(capPath: string): ClaudeSettings {
     hooks[event] = [
       {
         ...(TOOL_EVENTS.has(event) ? { matcher: '*' } : {}),
-        hooks: [{ type: 'command', command: `${cap} hook ${event}`, timeout: HOOK_TIMEOUT_S }],
+        hooks: [
+          {
+            type: 'command',
+            command: `${cap} hook ${event}`,
+            timeout: event === 'PermissionRequest' ? PERMISSION_HOOK_TIMEOUT_S : HOOK_TIMEOUT_S,
+          },
+        ],
       },
     ];
   }

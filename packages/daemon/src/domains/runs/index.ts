@@ -44,6 +44,7 @@ export interface RunsDomainOptions {
   taskCwd?: (taskId: TaskId) => Promise<string>;
   graceMs?: number;
   probeDelayMs?: number;
+  approvalWaitMs?: number;
   now?: () => string;
 }
 
@@ -108,6 +109,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
+    ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),
   });
   ref.service = service;
   return {

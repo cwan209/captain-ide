@@ -87,7 +87,14 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         update: runCmd.update,
         touch: runCmd.touch,
       }),
-      asks: bindAll(e, { create: askCmd.create, answer: askCmd.answer, dismiss: askCmd.dismiss }),
+      asks: bindAll(e, {
+        create: askCmd.create,
+        answer: askCmd.answer,
+        decide: askCmd.decide,
+        route: askCmd.route,
+        reroute: askCmd.reroute,
+        dismiss: askCmd.dismiss,
+      }),
       meta: bindAll(e, {
         startDaemon: metaCmd.startDaemon,
         pruneIdempotency: metaCmd.pruneIdempotency,
@@ -107,7 +114,12 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         byToken: bind(db, runQuery.byToken),
         record: bind(db, runQuery.record),
       },
-      asks: { get: bind(db, askQuery.get), list: bind(db, askQuery.list) },
+      asks: {
+        get: bind(db, askQuery.get),
+        list: bind(db, askQuery.list),
+        openPermission: bind(db, askQuery.openPermission),
+        openPermissionsOfRun: bind(db, askQuery.openPermissionsOfRun),
+      },
       cleanup: { pending: () => pendingJobs(db) },
       worktrees: {
         forTask: (taskId: string) => findWorktree(db, taskId),

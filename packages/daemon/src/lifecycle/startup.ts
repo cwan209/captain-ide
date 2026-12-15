@@ -75,6 +75,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       worktrees: () => need().git.worktrees,
       cleanup: (jobId) => runCleanups(need(), jobId),
       bus,
+      log,
       defaultModel: config.defaultModel,
       status: () => ({
         buildHash: config.buildHash,
@@ -90,6 +91,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     {
       task: (ref) => need().core.query.tasks.get({ id: ref }).task,
       taskOfRun: (ref) => need().core.query.runs.get({ id: ref }).run.taskId,
+      routeOfAsk: (ref) => need().core.query.asks.get(ref).ask.routeTo,
     },
   );
   const server = createSocketServer({
@@ -161,6 +163,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log,
     epoch: () => epoch,
     taskCwd: async (taskId) => (await git.worktrees.ensure(taskId)).path,
+    approvalWaitMs: config.approvalWaitMs,
     ...(config.fakeAgent === undefined
       ? {}
       : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),

@@ -2,7 +2,7 @@ import type { Ask } from '@captain/protocol';
 import { useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
 import { useQuery } from '../../api/useQuery.ts';
-import { age } from '../../shared/format.ts';
+import { age, shortId } from '../../shared/format.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 
 const KIND_LABEL: Record<Ask['kind'], string> = {
@@ -19,7 +19,7 @@ export function NeedsYou() {
   const asks = useQuery('ask.list', { state: 'open', routeTo: 'user' }, ['ask']);
   const items = asks.data?.items ?? [];
   return (
-    <aside className="needs-you" aria-label="Needs you">
+    <section className="needs-you" aria-label="Needs you">
       <h2 className="section-title">
         Needs you <span className="count">{items.length}</span>
       </h2>
@@ -30,26 +30,113 @@ export function NeedsYou() {
       {asks.data !== undefined && items.length === 0 ? (
         <p className="empty">Nothing is waiting on you.</p>
       ) : null}
-    </aside>
+    </section>
   );
 }
 
+/** Where an ask came from, so a question from an agent never passes for one from a person. */
+function source(ask: Ask): string {
+  if (ask.runId !== null) return `run ${shortId(ask.runId)}`;
+  return ask.author;
+}
+
 function AskCard(props: { ask: Ask }) {
+  const { ask } = props;
+  return ask.kind === 'permission' ? <PermissionCard ask={ask} /> : <QuestionCard ask={ask} />;
+}
+
+function CardHeader(props: { ask: Ask; tone: string }) {
+  const { ask, tone } = props;
+  return (
+    <header>
+      <span className={`kind tone-${tone}`}>{KIND_LABEL[ask.kind]}</span>
+      {ask.taskId === null ? null : (
+        <a className="mono" href={`#/task/${ask.taskId}`}>
+          {ask.taskId.slice(-8)}
+        </a>
+      )}
+      <span className="mono muted">from {source(ask)}</span>
+      <span className="mono muted push">{age(ask.createdAt)}</span>
+    </header>
+  );
+}
+
+/** A tool call waiting for approval: the agent is blocked until this is decided (§8.2). */
+function PermissionCard(props: { ask: Ask }) {
+  const { ask } = props;
+  const [denying, setDenying] = useState(false);
+  const [reason, setReason] = useState('');
+  const decide = useMutation('ask.decide');
+  return (
+    <article className="ask-card warn" data-ask-id={ask.id} data-kind="permission">
+      <CardHeader ask={ask} tone="warn" />
+      {/* Agent-written text: rendered as text, never as markup (§20.6). */}
+      <pre className="body mono ny-tool">{ask.body}</pre>
+      {denying ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void decide.mutate({
+              id: ask.id,
+              decision: 'deny',
+              ...(reason.trim() === '' ? {} : { message: reason.trim() }),
+            });
+          }}
+        >
+          <textarea
+            aria-label="Why deny (told to the agent)"
+            rows={2}
+            placeholder="Why not? (optional, told to the agent)"
+            value={reason}
+            autoFocus
+            onChange={(e) => {
+              setReason(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey))
+                e.currentTarget.form?.requestSubmit();
+              if (e.key === 'Escape') setDenying(false);
+            }}
+          />
+          <button className="btn small danger" disabled={decide.pending}>
+            Deny
+          </button>
+        </form>
+      ) : (
+        <div className="ny-actions">
+          <button
+            className="btn small primary"
+            disabled={decide.pending}
+            onClick={() => {
+              void decide.mutate({ id: ask.id, decision: 'allow' });
+            }}
+          >
+            Allow
+          </button>
+          <button
+            className="btn small"
+            disabled={decide.pending}
+            onClick={() => {
+              setDenying(true);
+            }}
+          >
+            Deny…
+          </button>
+        </div>
+      )}
+      <ErrorLine error={decide.error} />
+    </article>
+  );
+}
+
+function QuestionCard(props: { ask: Ask }) {
   const { ask } = props;
   const [text, setText] = useState('');
   const answer = useMutation('ask.answer');
   const tone = ask.kind === 'verify_fail' || ask.kind === 'stuck' ? 'bad' : 'warn';
   return (
     <article className={`ask-card ${tone}`} data-ask-id={ask.id}>
-      <header>
-        <span className={`kind tone-${tone}`}>{KIND_LABEL[ask.kind]}</span>
-        {ask.taskId === null ? null : (
-          <a className="mono" href={`#/task/${ask.taskId}`}>
-            {ask.taskId.slice(-8)}
-          </a>
-        )}
-        <span className="mono muted push">{age(ask.createdAt)}</span>
-      </header>
+      <CardHeader ask={ask} tone={tone} />
       {/* Agent-written text: rendered as text, never as markup (§20.6). */}
       <p className="body">{ask.body}</p>
       <form

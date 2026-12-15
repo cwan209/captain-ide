@@ -732,6 +732,10 @@ CREATE TABLE asks (
 
 首页父任务的徽标（`2 asks you`、`1 FAIL`）= 对子树聚合 `asks.state='open' AND route_to='user'`，递归 CTE。
 worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes to the task's leader"），leader 答不了再升级给用户。
+实现（#25）：worker / verifier 不指定 `routeTo` 时，daemon 向上找最近一个有活 leader run 的祖先任务，找到就 `leader:<run>`，
+否则 `user`。被路由到的 agent（leader 或 Captain）立刻收到一条消息，用 `cap ask answer` 回答或 `cap ask route --route-to user`
+升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
+未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
 
 ### 5.5 评论（计划评审）
@@ -1224,6 +1228,13 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
 - **idle**：Stop（确定）。**错误**：StopFailure。**被打断**：Interrupt。
 - **权限**：PermissionRequest。它不仅能通知，还能返回 allow/deny 决定，所以 Needs you 里的 permission
   ask 可以真的批准或拒绝，而不只是提醒你去终端里按键（`capabilities.approvals='decide'`）。
+  做法（#25）：`cap hook PermissionRequest` 发 `run.signal` 后**不立即返回**，daemon 建 ask（记下请求 id = 工具 + 输入指纹，
+  录制的载荷没有 `tool_use_id`），等用户在 Needs you 里 `ask.decide`，再把 adapter 生成的决定 JSON 作为 `run.signal` 的
+  `reply` 返回，hook 原样打印。等待上限 `CAPTAIN_APPROVAL_WAIT_S`（默认 300 秒；hook 自身超时设 600 秒，保证先由 daemon 放弃）。
+  超时、用户正在接管终端、或 daemon 不可达（这一种不写 spool）时 hook 不输出，Claude 走自己的终端对话框；ask 保持打开，
+  `ask.decide` 返回 conflict（“agent 已不在等”），run 之后出现任何 tool_call / turn_ended / 结束时自动关闭（“在终端里答了”）。
+  **未验证的假设**：Claude 在 hook 运行期间不显示自己的对话框（假 agent 按这个行为模拟）。如果真实 Claude 是两边同时显示，
+  上述流程依然正确（谁先答算谁的），只是等待期间终端也能答；Mac mini 契约测试（§17.4）要确认这一点。
 - **会话结束**：SessionEnd + pty onExit 双保险。
 - `cap hook` 必须快且永不失败：超时 1 秒；连不上 daemon 时写 spool（§7.2）后退出码 0。
 

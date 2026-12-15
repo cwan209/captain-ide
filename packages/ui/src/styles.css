@@ -281,18 +281,77 @@ p {
 
 /* --- home ----------------------------------------------------------------------------------- */
 .home {
-  display: flex;
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-areas: 'left center';
   height: 100%;
 }
-.needs-you {
-  flex: 0 0 300px;
+.home-left {
+  grid-area: left;
   padding: 14px 16px;
   border-right: 1px solid var(--line);
   background: var(--panel);
   overflow: auto;
   display: flex;
   flex-direction: column;
+  gap: 18px;
+}
+.home-center {
+  grid-area: center;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.home-card .kv {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 12px;
+}
+.home-card .kv dt {
+  color: var(--muted);
+}
+.home-card .kv dd {
+  margin: 0;
+}
+.needs-you {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+}
+.ny-tool {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+.ny-actions {
+  display: flex;
+  gap: 6px;
+}
+.usage-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.usage-meter .bar {
+  width: 60px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line-2);
+  overflow: hidden;
+}
+.usage-meter .fill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.usage-meter.tone-warn .fill {
+  background: var(--warn);
+}
+.usage-meter.tone-bad .fill {
+  background: var(--bad);
 }
 .needs-you .section-title {
   color: var(--warn);
