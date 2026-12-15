@@ -1861,6 +1861,8 @@ PKCE S256 + `resource` 参数，回调落在 daemon 自己的 web 端口 `http:/
 （不含 token，沙箱禁写）。agent 的 mcp.json 只拿到 `http://127.0.0.1:<port>/mcp/<name>` 和**自己 run 的 token**；
 daemon 的代理按 run token 查角色（不在 connector 的 roles 里就 403，带 Origin 头的请求一律拒绝），换上真 token
 转发，过期前 60 s 刷新，上游 401 时刷新重试一次。所以 agent 永远看不到 OAuth token，run 结束 token 就作废。
+在别的设备上点授权时，浏览器跳到的是那台设备自己的 127.0.0.1，daemon 收不到；这时把浏览器停下的地址粘回 app（或
+`capi connector complete '<url>'`），daemon 用 state 对上发起的登录再换 token。登录链接 30 分钟有效。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 

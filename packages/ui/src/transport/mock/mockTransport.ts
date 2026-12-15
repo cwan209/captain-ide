@@ -567,9 +567,17 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       const c = getConnector(p.name);
       connectors.set(p.name, { ...c, state: 'connected', expiresAt: ts() });
       return {
-        authorizeUrl: `https://auth.example.test/authorize?client=${p.name}`,
+        authorizeUrl: `https://auth.example.test/authorize?state=${p.name}`,
         expiresAt: ts(),
       };
+    },
+
+    'connector.complete': (p) => {
+      const state = /[?&]state=([^&]+)/.exec(p.url)?.[1] ?? '';
+      const c = getConnector(state);
+      const next: Connector = { ...c, state: 'connected', expiresAt: ts(), lastError: null };
+      connectors.set(c.name, next);
+      return { connector: next };
     },
 
     'connector.set': (p) => {

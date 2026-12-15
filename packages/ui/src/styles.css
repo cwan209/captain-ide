@@ -970,3 +970,17 @@ table.grid {
 .connector-state.error {
   color: #f0b3ad;
 }
+.connector-paste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  align-items: center;
+}
+.connector-paste p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.connector-paste input {
+  flex: 1;
+}

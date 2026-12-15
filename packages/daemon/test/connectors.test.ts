@@ -151,6 +151,18 @@ describe('connectors', () => {
     expect((await t.svc.callback(new URLSearchParams({ state, code: 'c' }))).status).toBe(400);
   });
 
+  test('a sign-in finished on another device: the pasted address completes it', async () => {
+    const t = setup();
+    t.svc.add({ name: 'atl', url: MCP, roles: ['captain'] });
+    const state = new URL((await t.svc.login('atl')).authorizeUrl).searchParams.get('state') ?? '';
+    await expect(t.svc.complete('http://127.0.0.1:4321/elsewhere?code=c')).rejects.toThrow(
+      /oauth\/callback/,
+    );
+    const landed = `http://127.0.0.1:4321/oauth/callback?code=the-code&state=${state}`;
+    expect(await t.svc.complete(landed)).toMatchObject({ name: 'atl', state: 'connected' });
+    await expect(t.svc.complete(landed)).rejects.toThrow(/unknown/);
+  });
+
   test('a late return says the link expired, and signing in again clears it', async () => {
     const t = setup();
     t.svc.add({ name: 'atl', url: MCP, roles: ['captain'] });

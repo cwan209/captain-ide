@@ -69,6 +69,19 @@ export const connectorMethods = defineMethods('connector', {
     cli: { positional: ['name'], examples: ['capi connector login atlassian'] },
   }),
 
+  complete: method({
+    summary:
+      'Finish a sign-in done on another device: paste the address the browser landed on (127.0.0.1/oauth/callback?code=…).',
+    params: z.object({ url: z.string().max(8000) }),
+    result: z.object({ connector: ConnectorSchema }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: {
+      positional: ['url'],
+      examples: ["capi connector complete 'http://127.0.0.1:4811/oauth/callback?code=…&state=…'"],
+    },
+  }),
+
   set: method({
     summary: "Change which roles get a connector's tools.",
     params: z.object({ name: ConnectorNameSchema, roles: z.array(RoleSchema) }),

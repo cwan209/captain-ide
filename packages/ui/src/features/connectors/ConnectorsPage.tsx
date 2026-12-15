@@ -66,12 +66,23 @@ function ConnectorRow(props: {
   const login = useMutation('connector.login');
   const set = useMutation('connector.set');
   const remove = useMutation('connector.remove');
+  const complete = useMutation('connector.complete');
+  const [started, setStarted] = useState(false);
+  const [landed, setLanded] = useState('');
+
+  const finish = async () => {
+    if ((await complete.mutate({ url: landed.trim() })) === undefined) return;
+    setLanded('');
+    setStarted(false);
+    onChanged();
+  };
 
   const connect = async () => {
     const r = await login.mutate({ name: c.name });
     if (r === undefined) return;
     // Electron asks before opening it in the browser; the browser version opens a tab.
     window.open(r.authorizeUrl, '_blank', 'noopener');
+    setStarted(true);
     onLoginStarted();
   };
 
@@ -119,7 +130,30 @@ function ConnectorRow(props: {
           Remove
         </button>
       </div>
-      <ErrorLine error={login.error ?? set.error ?? remove.error} />
+      {started && c.state !== 'connected' ? (
+        <div className="connector-paste">
+          <p className="muted">
+            Signed in on another device? Its browser lands on a 127.0.0.1 page that won&apos;t load.
+            Paste that page&apos;s address here.
+          </p>
+          <input
+            className="mono"
+            placeholder="http://127.0.0.1:…/oauth/callback?code=…&state=…"
+            value={landed}
+            onChange={(e) => {
+              setLanded(e.target.value);
+            }}
+          />
+          <button
+            className="btn"
+            disabled={complete.pending || landed.trim() === ''}
+            onClick={() => void finish()}
+          >
+            Finish sign-in
+          </button>
+        </div>
+      ) : null}
+      <ErrorLine error={login.error ?? set.error ?? remove.error ?? complete.error} />
     </li>
   );
 }

@@ -148,6 +148,9 @@ describe('mock connectors', () => {
 
     const login = await t.call('connector.login', { name: 'atl' });
     expect(login.authorizeUrl).toMatch(/^https:/);
+    await t.call('connector.complete', {
+      url: 'http://127.0.0.1:4811/oauth/callback?code=c&state=atl',
+    });
     const set = await t.call('connector.set', { name: 'atl', roles: ['captain', 'leader'] });
     expect(set.connector).toMatchObject({ state: 'connected', roles: ['captain', 'leader'] });
 

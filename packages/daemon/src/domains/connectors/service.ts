@@ -223,6 +223,23 @@ export class ConnectorsService {
     };
   }
 
+  /**
+   * Step 2 when the browser was on another device: its 127.0.0.1 is not this machine, so the
+   * person pastes the address it landed on. The state ties it to a login started here.
+   */
+  async complete(pasted: string): Promise<Connector> {
+    const u = URL.canParse(pasted.trim()) ? new URL(pasted.trim()) : null;
+    if (u?.pathname !== '/oauth/callback') {
+      throw new CaptainError('validation', 'paste the whole address, ending in /oauth/callback?…');
+    }
+    const name = this.pending.get(u.searchParams.get('state') ?? '')?.name;
+    const r = await this.callback(u.searchParams);
+    if (r.status !== 200 || name === undefined) throw new CaptainError('validation', r.text);
+    const c = this.list().find((x) => x.name === name);
+    if (c === undefined) throw new CaptainError('not_found', `no connector ${name}`);
+    return c;
+  }
+
   /** Step 2: the browser comes back with a code. Returns the page text to show. */
   async callback(params: URLSearchParams): Promise<{ status: number; text: string }> {
     const state = params.get('state') ?? '';
