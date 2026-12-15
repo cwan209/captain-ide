@@ -50,19 +50,26 @@ function parse(args: readonly string[]): Opts {
   return o;
 }
 
-const ReleaseSchema = z.object({ tag_name: z.string(), draft: z.boolean() });
+const ReleaseSchema = z.object({
+  tag_name: z.string(),
+  draft: z.boolean(),
+  prerelease: z.boolean(),
+});
 
-/**
- * Newest release, prereleases included: it is a personal tool and every release so far is one.
- * GitHub's `releases/latest` skips prereleases, so list instead.
- */
+/** Newest stable release, else the newest prerelease; install.sh uses the same rule. */
+export function pickRelease(list: readonly z.infer<typeof ReleaseSchema>[]): string | undefined {
+  const published = list.filter((r) => !r.draft);
+  return (published.find((r) => !r.prerelease) ?? published[0])?.tag_name;
+}
+
+/** GitHub's `releases/latest` skips prereleases, and every release so far is one, so list. */
 async function latestTag(): Promise<string> {
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, {
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=20`, {
     headers: { accept: 'application/vnd.github+json' },
   });
   if (!res.ok) throw new Error(`GitHub answered ${String(res.status)} listing releases`);
   const list = z.array(ReleaseSchema).parse(await res.json());
-  const tag = list.find((r) => !r.draft)?.tag_name;
+  const tag = pickRelease(list);
   if (tag === undefined) throw new Error(`${REPO} has no releases`);
   return tag;
 }

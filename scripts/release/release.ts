@@ -70,6 +70,8 @@ if (values.publish) {
       `Captain ${tag}`,
       '--notes',
       'Install: see docs/TECH_DESIGN.md §7.8.',
+      // v0.1.0-pre.2 and the like; install.sh and self-update still find them (newest stable first).
+      ...(tag.includes('-') ? ['--prerelease'] : []),
     ],
     { cwd: root, stdio: 'inherit' },
   );

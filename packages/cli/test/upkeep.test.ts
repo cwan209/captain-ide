@@ -35,7 +35,7 @@ import {
   releasePubkey,
   verifyTarball,
 } from '../src/local/layout.ts';
-import { prune, runSelfUpdate } from '../src/local/self-update.ts';
+import { pickRelease, prune, runSelfUpdate } from '../src/local/self-update.ts';
 import { planUninstall, runUninstall } from '../src/local/uninstall.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..');
@@ -147,6 +147,17 @@ describe('install layout', () => {
 });
 
 describe('capi self-update', () => {
+  test('picks the newest stable release, else the newest prerelease; never a draft', () => {
+    const r = (tag_name: string, prerelease: boolean, draft = false) => ({
+      tag_name,
+      prerelease,
+      draft,
+    });
+    expect(pickRelease([r('v3', false, true), r('v2-pre', true), r('v1', false)])).toBe('v1');
+    expect(pickRelease([r('v2-pre.2', true), r('v2-pre.1', true)])).toBe('v2-pre.2');
+    expect(pickRelease([r('v9', false, true)])).toBeUndefined();
+  });
+
   test('from a checkout it refuses and says how to update instead', async () => {
     const i = io({ HOME: dir, CAPTAIN_HOME: join(dir, '.captain') });
     await expect(runSelfUpdate([], i, G())).rejects.toThrow(/no installed Captain/);
