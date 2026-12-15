@@ -125,6 +125,9 @@ export function taskBrief(task: Pick<Task, 'title' | 'brief' | 'acceptance'>): s
 /** Events after which an agent is past any permission dialog it showed. */
 const MOVED_ON: ReadonlySet<AgentEvent['t']> = new Set([
   'tool_call',
+  // A new prompt: the dialog is gone (answered No, which Claude treats as an interrupt).
+  'turn_started',
+  'user_input',
   'turn_ended',
   'interrupted',
   'session_ended',
@@ -391,14 +394,21 @@ export class RunsService {
    * hook prints for the agent, or undefined: no decision in time, the person is at the terminal, or
    * the adapter can't take decisions. Then the agent shows its own dialog and the ask stays open
    * until the run moves on.
+   *
+   * `gone` fires when the hook's connection closes. Claude kills the hook when the person answers
+   * No in its dialog (Mac mini, 12/15), and nothing else says so: the ask closes then.
    */
-  async awaitApproval(runId: RunId, requestId: string): Promise<string | undefined> {
+  async awaitApproval(
+    runId: RunId,
+    requestId: string,
+    gone?: AbortSignal,
+  ): Promise<string | undefined> {
     const run = this.d.repo.get(runId);
     const adapter = this.adapterFor(run);
     if (adapter.capabilities.approvals !== 'decide' || adapter.approvalReply === undefined) {
       return undefined;
     }
-    // Someone typing in the terminal sees the dialog; don't hide it behind a wait.
+    // Whoever took over answers in the terminal; holding the hook would only delay Claude's dialog.
     if (run.takenOver) return undefined;
     const ask = this.d.repo.openPermission(runId, requestId);
     if (ask === null) return undefined;
@@ -408,7 +418,14 @@ export class RunsService {
         const finish = (a: Ask | null) => {
           clearTimeout(timer);
           off();
+          gone?.removeEventListener('abort', onGone);
           resolve(a);
+        };
+        const onGone = () => {
+          finish(null);
+          if (this.d.repo.getAsk(ask.id).state === 'open') {
+            this.d.repo.dismissAsk(ask.id, 'the agent stopped waiting (answered in its terminal)');
+          }
         };
         const off = this.d.bus.on('core.events', (events) => {
           if (!events.some((e) => e.entity === 'ask' && e.entityId === ask.id)) return;
@@ -418,6 +435,8 @@ export class RunsService {
         const timer = setTimeout(() => {
           finish(null);
         }, this.d.approvalWaitMs ?? DEFAULT_APPROVAL_WAIT_MS);
+        if (gone?.aborted === true) onGone();
+        else gone?.addEventListener('abort', onGone, { once: true });
       });
       if (decided?.state !== 'answered' || decided.answer === null) return undefined;
       const message = /^deny: (.*)$/s.exec(decided.answer)?.[1];
@@ -431,9 +450,15 @@ export class RunsService {
   }
 
   /** Permission asks the agent no longer waits on: it was answered in the terminal, or gave up. */
-  private closeStalePermissions(runId: RunId, reason: string): void {
-    for (const ask of this.d.repo.openPermissionsOfRun(runId)) {
-      if (!this.awaiting.has(ask.id)) this.d.repo.dismissAsk(ask.id, reason);
+  private closeStalePermissions(runId: RunId, reason: string, event?: AgentEvent): void {
+    // Claude shows its own dialog while the hook waits (Mac mini, 12/15), so a waited-on ask can
+    // be answered there too: the call running, or the turn ending, says so. Another tool call
+    // finishing says nothing about this one, so a waited-on ask stays for that.
+    const answered = new Set(event?.t === 'tool_call' ? (event.answers ?? []) : []);
+    for (const { ask, requestId } of this.d.repo.openPermissionsOfRun(runId)) {
+      const waited = this.awaiting.has(ask.id);
+      const ranIt = requestId !== null && answered.has(requestId);
+      if (!waited || event?.t !== 'tool_call' || ranIt) this.d.repo.dismissAsk(ask.id, reason);
     }
   }
 
@@ -494,7 +519,8 @@ export class RunsService {
           event.requestId,
         );
       }
-      if (MOVED_ON.has(event.t)) this.closeStalePermissions(runId, 'answered in the terminal');
+      if (MOVED_ON.has(event.t))
+        this.closeStalePermissions(runId, 'answered in the terminal', event);
       if (event.t === 'blocked') {
         this.needsUser(
           run,

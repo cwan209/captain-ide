@@ -1233,10 +1233,21 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
   做法（#25）：`cap hook PermissionRequest` 发 `run.signal` 后**不立即返回**，daemon 建 ask（记下请求 id = 工具 + 输入指纹，
   录制的载荷没有 `tool_use_id`），等用户在 Needs you 里 `ask.decide`，再把 adapter 生成的决定 JSON 作为 `run.signal` 的
   `reply` 返回，hook 原样打印。等待上限 `CAPTAIN_APPROVAL_WAIT_S`（默认 300 秒；hook 自身超时设 600 秒，保证先由 daemon 放弃）。
-  超时、用户正在接管终端、或 daemon 不可达（这一种不写 spool）时 hook 不输出，Claude 走自己的终端对话框；ask 保持打开，
-  `ask.decide` 返回 conflict（“agent 已不在等”），run 之后出现任何 tool_call / turn_ended / 结束时自动关闭（“在终端里答了”）。
-  **未验证的假设**：Claude 在 hook 运行期间不显示自己的对话框（假 agent 按这个行为模拟）。如果真实 Claude 是两边同时显示，
-  上述流程依然正确（谁先答算谁的），只是等待期间终端也能答；Mac mini 契约测试（§17.4）要确认这一点。
+  超时、用户正在接管终端、或 daemon 不可达（这一种不写 spool）时 hook 不输出；ask 保持打开，`ask.decide` 返回 conflict
+  （“agent 已不在等”），run 之后出现任何 tool_call / turn_ended / 结束时自动关闭（“在终端里答了”）。
+  **实测（Mac mini，Claude Code 2.1.347，12/15）**：hook 运行期间 Claude **同时**在 pty 里显示自己的 “Do you want to proceed?”
+  对话框，不等 hook，谁先答算谁的：
+  - Needs you 先答：hook 返回 allow → 对话框自动关闭、命令执行；返回 deny + message → 对话框关闭、命令不执行，Claude 原文收到
+    原因（不触发 PostToolUseFailure）。hook 80 秒后才返回也有效。
+  - 终端按 Yes：命令只执行一次，PostToolUse、Stop 立刻到；hook **不会被杀**，晚到的决定被忽略。daemon 靠 PostToolUse 带回的
+    请求 id（`tool_call.answers`：工具 + 输入指纹，及 `tool_use_id`）关闭这条 ask 并让挂着的 hook 立即返回空；
+    PermissionRequest 与 Pre/PostToolUse 的 `tool_input` 序列化后逐字节一致（含键顺序），指纹可靠。别的工具调用结束不会关掉
+    正在等的 ask（并行调用不代表这条被答了）；turn_ended / interrupted / 新的 user_input 会。
+  - 终端按 No：等同中断（“Interrupted · What should Claude do instead?”），**hook 进程被 Claude 杀掉**，之后没有
+    PostToolUse / Failure / Stop。daemon 以 hook 的连接断开为信号关闭 ask（`run.signal` 的 handler 拿到连接的 AbortSignal）。
+    Interrupt hook 是否触发未验证，不依赖它。
+  - PermissionRequest 后约 6 秒有一次 Notification `permission_prompt`（之后 80 秒内不再发）；adapter 忽略它。
+  - 假 agent 按以上行为模拟（黑盒用例：Needs you 里 allow/deny、超时后终端里答、等待中终端 Yes、等待中终端 No）。
 - **会话结束**：SessionEnd + pty onExit 双保险。
 - `cap hook` 必须快且永不失败：超时 1 秒；连不上 daemon 时写 spool（§7.2）后退出码 0。
 
@@ -1762,6 +1773,23 @@ cap watch list --task t_9c1d --json
 - **M2 末尾**：通用层 + `github-pr` + 全局订阅（`ask_user`），直接替代现在的 PR Watcher。
 - **M3**：任务级订阅，`wake_run` + `wake_leader`（默认两边都发）、handler 与分支租约、`cap events claim`、自动升级，`spawn_run` / `set_task`，和 leader、PR 自动挂接一起；`http-json`、`command`。
 - **以后**：文档类预设。
+
+**实现说明（M2 line F，#28）**：
+- 代码在 `daemon/src/domains/sources/`（`kinds/githubPr.ts`、`scheduler.ts`、`service.ts`、`defaults.ts`）和
+  `daemon/src/domains/subscriptions/`（`match.ts`、`coalesce.ts`、`service.ts`）；表在 core 迁移 0005（`sources`、`watch_state`、
+  `subscriptions`）。方法：`source.add/list/set/remove/poll/item`、`watch.add/list/remove/test`（协议里叫 Watch，避免和传输层的
+  Subscription 重名）。`cap source test` 用 `cap source poll --dry-run` 代替。
+- github-pr 一次 GraphQL（`gh api graphql --input -`）：viewer 的开放 PR + 配置里的 PR + 之前见过且仍开放的 PR（合并后还能报
+  `pr.merged`）。变化 key：`ci_failed@sha`、`commented` 按评论 id、`approved`/`changes_requested` 按 review id。摘要只用模板，
+  不带标题和评论正文；评论正文只在给人的 ask 里出现，放在围栏里。`data.self` 标记 gh 用户自己（及用同一登录的 agent）的评论。
+- 首次启动自动加 `gh-mine` + 全局订阅（`ci_failed`、`changes_requested`、`approved`、`commented`（非 self）、`conflict` →
+  `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。比上面列的多了评论和冲突，
+  因为旧 PR Watcher 也报这些。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。
+- 任务级订阅从 M3 提前到 M2（协调者要求），但只有 `wake_run` + `wake_leader` + handler 规则；租约、`cap events claim`、
+  自动升级仍是 M3。没有 handler run 时 leader 成为 handler；连 leader 都没有时转 `ask_user`。合并窗口和限速：
+  `CAPTAIN_COALESCE_S`（60）、`CAPTAIN_WAKE_MIN_INTERVAL_S`（300）。投递时 run 已结束 → 转成 ask（M3 再做 resume）。
+- 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `cap source poll` 的失败直接报错，不计数。
+- agent 只能订阅自己的任务（worker 本任务、leader 子树），不能建全局订阅。
 
 ### 14.9 限制
 

@@ -61,6 +61,7 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
         {
           t: 'tool_call',
           name: p.data.tool_name,
+          answers: answersOf(ctx.run.id, p.data),
           ...summarizeTool(p.data.tool_name, p.data.tool_input, p.data.tool_response),
         },
       ];
@@ -72,6 +73,7 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
         {
           t: 'tool_call',
           name: p.data.tool_name,
+          answers: answersOf(ctx.run.id, p.data),
           ...summarizeToolFailure(p.data.tool_name, p.data.tool_input, p.data.error),
         },
       ];
@@ -85,9 +87,7 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
           t: 'needs_approval',
           // Recorded PermissionRequest payloads have no tool_use_id: tool + input tells requests
           // apart well enough to send each decision to the hook waiting on it.
-          requestId:
-            p.data.tool_use_id ??
-            `${ctx.run.id}:${p.data.tool_name}:${fnv1a(JSON.stringify(p.data.tool_input ?? null))}`,
+          requestId: p.data.tool_use_id ?? callKey(ctx.run.id, p.data.tool_name, p.data.tool_input),
           tool: p.data.tool_name,
           detail: summary,
         },
@@ -175,6 +175,18 @@ function translateStream(data: unknown): AgentEvent[] {
 }
 
 /** 32-bit FNV-1a, hex: a short stable fingerprint, not a security boundary. */
+function callKey(runId: string, tool: string, input: unknown): string {
+  return `${runId}:${tool}:${fnv1a(JSON.stringify(input ?? null))}`;
+}
+
+function answersOf(
+  runId: string,
+  p: { tool_name: string; tool_input?: unknown; tool_use_id?: string | undefined },
+): string[] {
+  const key = callKey(runId, p.tool_name, p.tool_input);
+  return p.tool_use_id === undefined ? [key] : [key, p.tool_use_id];
+}
+
 function fnv1a(text: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RunIdSchema, TokenIdSchema } from './ids.ts';
+import { RunIdSchema, SourceIdSchema, TokenIdSchema } from './ids.ts';
 
 /** All timestamps are UTC ISO-8601 strings; local time is a UI concern. */
 export const TimestampSchema = z.iso.datetime({ offset: false });
@@ -14,6 +14,8 @@ export const ActorSchema = z.union([
   z.enum(['user', 'captain', 'system', 'external']),
   z.templateLiteral(['run:', RunIdSchema]),
   z.templateLiteral(['token:', TokenIdSchema]),
+  /** A polled source reporting what it saw (§14.3). */
+  z.templateLiteral(['source:', SourceIdSchema]),
 ]);
 export type Actor = z.infer<typeof ActorSchema>;
 

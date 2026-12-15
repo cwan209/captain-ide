@@ -36,6 +36,11 @@ export interface DaemonConfig {
   agentLimits: AgentLimitValues;
   /** This many crashes inside windowMs → safe mode (§7.5). */
   crashLoop: { count: number; windowMs: number };
+  /** Source events to one run are merged for this long, and a run is woken at most this often (§14.5). */
+  coalesceMs: number;
+  wakeMinIntervalMs: number;
+  /** Add gh-mine and the global PR subscription on first start (off in tests and with CAPTAIN_GITHUB_WATCH=0). */
+  githubWatch: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
@@ -74,6 +79,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
           ? Number(env['CAPTAIN_TEST_CRASH_WINDOW_MS'])
           : 60_000,
     },
+    coalesceMs: seconds(env['CAPTAIN_COALESCE_S'], 60) * 1000,
+    wakeMinIntervalMs: seconds(env['CAPTAIN_WAKE_MIN_INTERVAL_S'], 300) * 1000,
+    githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
   };
 }
 

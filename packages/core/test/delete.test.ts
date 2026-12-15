@@ -94,6 +94,19 @@ describe('task.delete', () => {
     expect({ ...rebuilt, runs: strip(rebuilt.runs) }).toEqual({ ...live, runs: strip(live.runs) });
   });
 
+  test('a child archived with the root and moved out before the delete stays archived', () => {
+    const c = makeCore();
+    const root = newTask(c, 'root');
+    const child = newTask(c, 'child', root.id);
+    c.cmd.tasks.archive(c.ctx(), { id: root.id });
+    c.cmd.tasks.move(c.ctx(), { id: child.id, expectVersion: 1, newParentId: null });
+    c.cmd.tasks.delete(c.ctx(), { id: root.id });
+    expect(c.query.tasks.get({ id: child.id }).task.archivedAt).not.toBeNull();
+    const fresh = openDb(':memory:');
+    replay(fresh, c.query.events.read({ limit: 10_000 }));
+    expect(tables({ ...c, db: fresh }).tasks).toEqual(tables(c).tasks);
+  });
+
   test('records a cleanup job for the log files, which the daemon reports on', () => {
     const { c, root } = world();
     const { cleanupJobId } = c.cmd.tasks.delete(c.ctx(), { id: root.id }).result;

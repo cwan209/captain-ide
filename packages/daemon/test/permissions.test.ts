@@ -19,6 +19,11 @@ const asks: Record<string, string> = {
   a_captains: 'captain',
   a_users: 'user',
 };
+const watches: Record<string, string | null> = {
+  sb_mine: 't_root',
+  sb_other: 't_other',
+  sb_global: null,
+};
 const runs: Record<string, string> = { r_mine: 't_root', r_childs: 't_child', r_others: 't_other' };
 const lookup: ScopeLookup = {
   task: (ref) => {
@@ -31,6 +36,11 @@ const lookup: ScopeLookup = {
     const route = asks[ref];
     if (route === undefined) throw new CaptainError('not_found', ref);
     return route;
+  },
+  taskOfWatch: (ref) => {
+    const task = watches[ref];
+    if (task === undefined) throw new CaptainError('not_found', ref);
+    return task;
   },
 };
 
@@ -151,5 +161,30 @@ describe('authorize scopes', () => {
       }),
     ).toBe('forbidden');
     expect(ok(leader, 'ask.answer', 'a_nope')).toBe('not_found');
+  });
+
+  test('watch: agents subscribe and unsubscribe their own tasks, never globally', () => {
+    const w = agent('worker', 't_root');
+    const add = (c: Caller, p: Record<string, unknown>) =>
+      code(() => {
+        authorize(
+          c,
+          METHODS['watch.add'],
+          { match: {}, actions: [{ do: 'notify' }], ...p },
+          lookup,
+        );
+      });
+    const rm = (c: Caller, id: string) =>
+      code(() => {
+        authorize(c, METHODS['watch.remove'], { id }, lookup);
+      });
+    expect(add(w, { taskId: 't_root' })).toBeNull();
+    expect(add(w, { taskId: 't_other' })).toBe('forbidden');
+    expect(add(w, {})).toBe('forbidden');
+    expect(rm(w, 'sb_mine')).toBeNull();
+    expect(rm(w, 'sb_other')).toBe('forbidden');
+    expect(rm(w, 'sb_global')).toBe('forbidden');
+    expect(rm(w, 'sb_nope')).toBe('not_found');
+    expect(rm(agent('leader', 't_root'), 'sb_mine')).toBeNull();
   });
 });

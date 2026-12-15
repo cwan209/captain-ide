@@ -65,7 +65,7 @@ async function runAgent(opts: {
       [
         {
           ...(opts.matcher && e.includes('ToolUse') ? { matcher: opts.matcher } : {}),
-          hooks: [{ type: 'command', command: `{ cat; echo; } >> ${rec}` }],
+          hooks: [{ type: 'command', command: `line=$(cat); printf "%s\\n" "$line" >> ${rec}` }],
         },
       ],
     ]),

@@ -37,6 +37,11 @@ export const AgentEventSchema = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('tool_call'),
     name: z.string(),
+    /**
+     * Ids a `needs_approval` for this same call would have carried: the call ran, so a permission
+     * ask for it was answered elsewhere (in the agent's own dialog).
+     */
+    answers: z.array(z.string()).optional(),
     /** One line for humans, e.g. "gh pr create → owner/repo#12". */
     summary: z.string(),
     ok: z.boolean().optional(),

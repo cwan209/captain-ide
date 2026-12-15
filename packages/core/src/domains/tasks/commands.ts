@@ -353,6 +353,39 @@ export const remove = command(
       .all({ t: tasksJson, r: runsJson })
       .filter((x): x is string => typeof x === 'string');
     const asksJson = JSON.stringify(askIds);
+    const subIds = db
+      .prepare(`SELECT id FROM subscriptions WHERE task_id ${IN('@t')}`)
+      .pluck()
+      .all({ t: tasksJson })
+      .filter((x): x is string => typeof x === 'string');
+    const subsJson = JSON.stringify(subIds);
+
+    // An archive names its whole subtree as of then; a child moved out since survives the delete,
+    // so its part of the event is kept (re-keyed to it) instead of purged with the root.
+    const deleted = new Set<string>(taskIds);
+    const shared: unknown[] = db
+      .prepare(
+        `SELECT seq, payload FROM events
+         WHERE type IN ('task.archived', 'task.unarchived') AND entity = 'task' AND entity_id ${IN('?')}`,
+      )
+      .all(tasksJson);
+    for (const row of shared) {
+      const { seq, payload: raw } = row as { seq: unknown; payload: unknown };
+      if (typeof seq !== 'number' || typeof raw !== 'string') continue;
+      const payload: unknown = JSON.parse(raw);
+      if (typeof payload !== 'object' || payload === null) continue;
+      const ids: unknown = (payload as Record<string, unknown>)['ids'];
+      const kept = (Array.isArray(ids) ? ids : []).filter(
+        (id): id is string => typeof id === 'string' && !deleted.has(id),
+      );
+      const first = kept[0];
+      if (first === undefined) continue;
+      db.prepare('UPDATE events SET entity_id = ?, payload = ? WHERE seq = ?').run(
+        first,
+        JSON.stringify({ ...payload, ids: kept }),
+        seq,
+      );
+    }
 
     const eventsPurged = db
       .prepare(
@@ -360,13 +393,15 @@ export const remove = command(
          (entity = 'task' AND entity_id ${IN('@t')})
       OR (entity = 'run' AND entity_id ${IN('@r')})
       OR (entity = 'ask' AND entity_id ${IN('@a')})
+      OR (entity = 'subscription' AND entity_id ${IN('@s')})
       OR (type = 'task.deps_changed' AND (
             coalesce(json_extract(payload, '$.added.blockerId'), json_extract(payload, '$.removed.blockerId')) ${IN('@t')}
          OR coalesce(json_extract(payload, '$.added.blockedId'), json_extract(payload, '$.removed.blockedId')) ${IN('@t')}))`,
       )
-      .run({ t: tasksJson, r: runsJson, a: asksJson }).changes;
+      .run({ t: tasksJson, r: runsJson, a: asksJson, s: subsJson }).changes;
 
     db.prepare(`DELETE FROM asks WHERE id ${IN('?')}`).run(asksJson);
+    db.prepare(`DELETE FROM subscriptions WHERE id ${IN('?')}`).run(subsJson);
     db.prepare(`DELETE FROM task_deps WHERE blocker_id ${IN('@t')} OR blocked_id ${IN('@t')}`).run({
       t: tasksJson,
     });

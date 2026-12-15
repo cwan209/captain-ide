@@ -16,7 +16,7 @@ import { authorize, type ScopeLookup } from './permissions.ts';
 /** While starting, hooks must still land (spool order) and clients may ask how far along we are (§7.2). */
 const SERVED_WHILE_STARTING = new Set(['system.status', 'run.signal']);
 
-const CORE_WRITES = /^(task|ask)\./;
+const CORE_WRITES = /^(task|ask|source|watch)\./;
 
 export type DispatchResult = { ok: true; result: unknown } | { ok: false; error: ErrorBody };
 
@@ -26,6 +26,7 @@ export interface Dispatcher {
     method: string,
     params: unknown,
     opts?: CallOptions,
+    signal?: AbortSignal,
   ): Promise<DispatchResult>;
 }
 
@@ -41,7 +42,7 @@ export function createDispatcher(
   scope: ScopeLookup,
 ): Dispatcher {
   return {
-    async dispatch(caller, method, params, opts = {}) {
+    async dispatch(caller, method, params, opts = {}, signal) {
       try {
         if (!isMethodName(method)) {
           throw new CaptainError(
@@ -91,7 +92,11 @@ export function createDispatcher(
         if (handler === undefined) {
           throw new CaptainError('internal', `${method} is not implemented yet`);
         }
-        const result: unknown = await handler(parsed.data as never, { caller, opts });
+        const result: unknown = await handler(parsed.data as never, {
+          caller,
+          opts,
+          ...(signal === undefined ? {} : { signal }),
+        });
         const checked = def.result.safeParse(result);
         if (!checked.success) {
           log.error('handler result does not match its schema', {

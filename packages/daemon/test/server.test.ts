@@ -115,6 +115,8 @@ describe('handshake and dispatch', () => {
         core: () => ({}) as never,
         runs: () => ({}) as never,
         worktrees: () => ({}) as never,
+        sources: () => ({}) as never,
+        subscriptions: () => ({}) as never,
         cleanup: () => Promise.resolve(),
         captain: () => ({}) as never,
         clock: {} as never,

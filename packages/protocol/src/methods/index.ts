@@ -3,8 +3,10 @@ import { askMethods } from './ask.ts';
 import { captainMethods } from './captain.ts';
 import { eventsMethods } from './events.ts';
 import { runMethods } from './run.ts';
+import { sourceMethods } from './source.ts';
 import { systemMethods } from './system.ts';
 import { taskMethods } from './task.ts';
+import { watchMethods } from './watch.ts';
 
 export * from './define.ts';
 export {
@@ -28,6 +30,8 @@ export const METHODS = {
   ...askMethods,
   ...captainMethods,
   ...eventsMethods,
+  ...sourceMethods,
+  ...watchMethods,
 };
 
 export type Methods = typeof METHODS;

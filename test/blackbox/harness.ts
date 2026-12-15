@@ -17,6 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptainError, ErrorBodySchema } from '@captain/protocol';
 import { z } from 'zod';
+import type { FakePr } from '../fake-gh/state.ts';
 import { startStubDaemon, type StubDaemon } from './stub-daemon.ts';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -24,6 +25,7 @@ export const CAP_BUNDLE = join(REPO_ROOT, 'packages/cli/dist/cap.mjs');
 export const DAEMON_ENTRY = join(REPO_ROOT, 'packages/daemon/src/main.ts');
 export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
 export const FAKE_AGENT_SCRIPTS = join(REPO_ROOT, 'test/fake-agent/scripts');
+export const FAKE_GH = join(REPO_ROOT, 'test/fake-gh/main.ts');
 
 /**
  * Real-daemon cases need CAPTAIN_BLACKBOX_REAL=1. CI sets it (#21); locally it stays opt-in because
@@ -57,6 +59,15 @@ export interface WorldOptions {
   agents?: Readonly<Record<string, string>>;
   /** Extra env for the daemon. */
   env?: Readonly<Record<string, string>>;
+  /** Put a fake `gh` on PATH that answers from `w.github.set(…)` (as login `viewer`). */
+  github?: { viewer: string };
+}
+
+export interface FakeGitHub {
+  /** What GitHub shows from now on; the next poll sees it. An empty viewer = logged out. */
+  set(prs: readonly FakePr[], viewer?: string): void;
+  /** argv of every gh call so far. */
+  calls(): string[][];
 }
 
 export interface World {
@@ -76,6 +87,8 @@ export interface World {
   readonly clock: { advance(duration: string): Promise<void> };
   /** Everything every fake agent in this world logged, in order. */
   agentLog(): AgentLogEntry[];
+  /** Present when the world was built with `github`. */
+  readonly github: FakeGitHub | null;
   close(): Promise<void>;
 }
 
@@ -125,6 +138,32 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
   writeFileSync(capShim, `#!/bin/sh\nexec "${process.execPath}" "${CAP_BUNDLE}" "$@"\n`);
   chmodSync(capShim, 0o755);
 
+  let github: FakeGitHub | null = null;
+  const ghEnv: Record<string, string> = {};
+  if (opts.github !== undefined) {
+    const stateFile = join(root, 'github.json');
+    const callsFile = join(root, 'gh-calls.jsonl');
+    let viewer = opts.github.viewer;
+    github = {
+      set(prs, as) {
+        viewer = as ?? viewer;
+        writeFileSync(stateFile, JSON.stringify({ viewer, prs }));
+      },
+      calls: () =>
+        existsSync(callsFile)
+          ? readFileSync(callsFile, 'utf8')
+              .split('\n')
+              .filter((l) => l !== '')
+              .map((l) => z.array(z.string()).parse(JSON.parse(l)))
+          : [],
+    };
+    github.set([]);
+    const ghShim = join(bin, 'gh');
+    writeFileSync(ghShim, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`);
+    chmodSync(ghShim, 0o755);
+    Object.assign(ghEnv, { FAKE_GH_STATE: stateFile, FAKE_GH_CALLS: callsFile });
+  }
+
   const { repo, remote } = makeRepo(root);
   const userKey = 'u'.repeat(16) + Math.random().toString(16).slice(2).padEnd(16, '0');
   writeFileSync(join(home, 'user.key'), userKey, { mode: 0o600 });
@@ -153,6 +192,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
         script,
       ]),
     ),
+    ...ghEnv,
     ...opts.env,
   };
 
@@ -196,6 +236,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       },
     },
     agentLog: () => readAgentLogs(logs),
+    github,
     async close() {
       worlds.delete(w);
       await daemon.stop();

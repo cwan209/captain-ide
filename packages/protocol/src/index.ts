@@ -11,3 +11,4 @@ export * from './transitions.ts';
 export * from './transport.ts';
 export * from './version.ts';
 export * from './wire/index.ts';
+export * from './fence.ts';
