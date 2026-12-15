@@ -19,6 +19,13 @@ export const FAKE_CLAUDE = join(FIXTURES, 'fake-claude.sh');
 // Stand-in for the installed cap (lives with the cli package; referenced by path only).
 export const CAP = resolve(import.meta.dirname, '../../cli/test/fixtures/cap.ts');
 
+// Run from a git hook (lefthook's pre-push), git exports GIT_DIR and friends. A scratch repo's
+// `git init`/`commit` would then write into the repository being pushed: a commit "initial" that
+// deletes every file landed on a real branch that way. Every test that imports this file is safe.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('GIT_')) Reflect.deleteProperty(process.env, key);
+}
+
 /** Short tmp paths: Unix socket paths are capped at ~104 bytes. */
 export function tmpHome(): string {
   return mkdtempSync('/tmp/cpt-');
