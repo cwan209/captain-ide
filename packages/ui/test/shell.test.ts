@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CSP_NONCE_PLACEHOLDER, contentSecurityPolicy, injectNonce } from '../src/csp.ts';
 import { hrefFor, parseRoute } from '../src/routes.ts';
-import { age } from '../src/shared/format.ts';
+import { age, runLabel, runStateTone } from '../src/shared/format.ts';
 
 describe('csp', () => {
   test('is strict: no inline or eval, nothing third-party', () => {
@@ -44,4 +44,12 @@ test('age', () => {
   expect(age('2026-12-14T11:55:00Z', now)).toBe('5m');
   expect(age('2026-12-14T09:00:00Z', now)).toBe('3h');
   expect(age('2026-12-12T12:00:00Z', now)).toBe('2d');
+});
+
+test('a run Captain stopped reads as stopped, not as a failure, unless it never started', () => {
+  expect(runLabel({ state: 'killed', lastSignal: 'process:exit' })).toBe('stopped');
+  expect(runStateTone({ state: 'killed', lastSignal: 'process:exit' })).toBe('muted');
+  expect(runLabel({ state: 'killed', lastSignal: 'spawn_failed' })).toBe('failed to start');
+  expect(runStateTone({ state: 'killed', lastSignal: 'spawn_failed' })).toBe('bad');
+  expect(runLabel({ state: 'exited', lastSignal: null })).toBe('exited');
 });

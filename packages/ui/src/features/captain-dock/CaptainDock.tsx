@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
 import { useQuery } from '../../api/useQuery.ts';
 import { useTransport } from '../../transport/context.tsx';
-import { RUN_LABEL, clock, cost, isLive, runTone, shortId } from '../../shared/format.ts';
+import { RUN_LABEL, clock, cost, isLive, runStateTone, shortId } from '../../shared/format.ts';
 import { XtermView } from '../../shared/terminal/XtermView.tsx';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
@@ -195,7 +195,7 @@ export function CaptainDock() {
   return (
     <section className="dock" aria-label="Captain chat">
       <header className="dock-head">
-        <span className={`dot ${run === null ? 'muted' : runTone(run.state)}`} />
+        <span className={`dot ${run === null ? 'muted' : runStateTone(run)}`} />
         <span className="dock-title">Captain</span>
         <DockStatus run={run} mode={mode} pending={status.data?.pendingTurns ?? 0} />
         <span className="push" />

@@ -149,6 +149,8 @@ captain_install() {
   rm -rf "$dest"
   mv "$1" "$dest"
   ln -s "$node" "$dest/node"
+  # The tarball keeps the exec bit, but an unpacker that drops it breaks every pty (spike §10).
+  chmod 755 "$dest"/node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true
   if [ "$os" = darwin ]; then
     # Apple Silicon needs at least an ad-hoc signature on native code (§7.8).
     for f in "$dest"/node_modules/*/prebuilds/*/*.node "$dest"/node_modules/*/prebuilds/*.node \
