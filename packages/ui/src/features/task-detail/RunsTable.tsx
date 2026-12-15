@@ -1,5 +1,5 @@
 import type { Run } from '@captain/protocol';
-import { RUN_LABEL, cost, runTone, shortId, tokens } from '../../shared/format.ts';
+import { cost, runLabel, runStateTone, shortId, tokens } from '../../shared/format.ts';
 
 export function RunsTable(props: {
   runs: readonly Run[];
@@ -38,8 +38,8 @@ export function RunsTable(props: {
               {r.model}
               {r.effort === null ? '' : ` · ${r.effort}`}
             </td>
-            <td className={`tone-${runTone(r.state)}`}>
-              {RUN_LABEL[r.state]}
+            <td className={`tone-${runStateTone(r)}`}>
+              {runLabel(r)}
               {r.takenOver ? <span className="badge warn">taken over</span> : null}
             </td>
             <td className="mono num">{cost(r)}</td>
