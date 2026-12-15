@@ -19,9 +19,13 @@ export interface InvariantReport {
 export async function checkInvariants(w: World): Promise<InvariantReport> {
   const violations: string[] = [];
   const unchecked: string[] = [];
+  // Read the agent log before asking the daemon. A run's row exists before its process starts and a
+  // hook is recorded before the agent logs it delivered, so everything in this log is then covered
+  // by the snapshots below. The other order raced the daemon's own work (a fresh run started after
+  // a failed resume) and reported processes and hooks newer than the snapshot as violations.
+  const log = w.agentLog();
   const runs = (await w.capJson<{ items: Run[] }>`run list --limit 500`).items;
   const events = await allEvents(w);
-  const log = w.agentLog();
 
   // 1. Every run's state is a known state, and its recorded transitions follow the table.
   for (const r of runs) {
@@ -37,8 +41,11 @@ export async function checkInvariants(w: World): Promise<InvariantReport> {
     }
   }
 
-  // 2. No orphans: a living fake agent (or a process it detached) belongs to a live run.
-  const live = new Set(runs.filter((r) => isLive(r.state)).map((r) => r.id));
+  // 2. No orphans: a living fake agent (or a process it detached) belongs to a live run. A `queued`
+  // row owns its process too: the spawn happens before the row records it.
+  const live = new Set(
+    runs.filter((r) => isLive(r.state) || r.state === 'queued').map((r) => r.id),
+  );
   const runOfPid = new Map<number, string | null>();
   for (const e of log) {
     if (e.t === 'start') runOfPid.set(e.pid, typeof e['runId'] === 'string' ? e['runId'] : null);
