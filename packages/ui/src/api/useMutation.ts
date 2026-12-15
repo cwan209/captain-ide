@@ -35,7 +35,7 @@ export function useMutation<M extends MethodName>(method: M): MutationState<M> {
       let opts: CallOptions | undefined;
       if (METHODS[method].destructive === true) {
         if (confirm === undefined) throw new Error(`${method} is destructive: pass a confirmation`);
-        const ok = await transport.confirm({ ...confirm, method });
+        const ok = await transport.confirm({ ...confirm, method, params });
         if (!ok) return undefined;
         opts = { confirmed: true };
       }

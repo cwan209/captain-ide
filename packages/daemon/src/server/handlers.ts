@@ -23,6 +23,8 @@ import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import type { Logger } from '../log.ts';
 import { taskBrief, type RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
+import type { WebAuth } from './web/auth.ts';
+import type { WebConfirm } from './web/confirm.ts';
 import type { AgentLimits } from './limits.ts';
 
 export interface HandlerCtx {
@@ -62,6 +64,11 @@ export interface HandlerDeps {
   log: Logger;
   defaultModel: string;
   status(): Omit<DaemonStatus, 'protocol'>;
+  /**
+   * The browser shell (§9.4): its sign-in, its confirm page, and the ports they listen on
+   * (null: off or not bound).
+   */
+  web: { auth: WebAuth; confirm: WebConfirm; port(): number | null; confirmPort(): number | null };
 }
 
 /** Method name → domain service or core call (§4.6). Parsing, auth and result checks live in dispatch. */
@@ -87,6 +94,41 @@ export function createHandlers(d: HandlerDeps): Handlers {
 
   return {
     'system.status': () => ({ protocol: PROTOCOL_VERSION, ...d.status() }),
+    'web.login': () => {
+      const port = d.web.port();
+      if (port === null) {
+        throw new CaptainError(
+          'daemon_unavailable',
+          'the browser version is not running',
+          'its port may be taken or CAPTAIN_WEB_PORT=off; see the daemon log',
+        );
+      }
+      const { code, expiresAtMs } = d.web.auth.mintCode();
+      return {
+        url: `http://127.0.0.1:${String(port)}/auth?code=${code}`,
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      };
+    },
+    'web.sessions': () => ({ items: d.web.auth.list() }),
+    'web.logout': () => ({ revoked: d.web.auth.revokeAll() }),
+    'web.confirmStart': (p) => {
+      const port = d.web.confirmPort();
+      if (port === null) {
+        throw new CaptainError(
+          'daemon_unavailable',
+          'the confirm page is not running',
+          'use the desktop app or `cap … --yes`; see the daemon log',
+        );
+      }
+      const { host, ...ask } = p;
+      const { id, expiresAtMs } = d.web.confirm.start(ask);
+      return {
+        id,
+        url: `http://${host}:${String(port)}/confirm/${id}`,
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      };
+    },
+    'web.confirmStatus': (p) => ({ state: d.web.confirm.status(p.id) }),
     'system.whoami': (_p, { caller }) => ({
       actor: caller.actor,
       kind: caller.kind,

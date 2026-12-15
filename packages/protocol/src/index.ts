@@ -12,3 +12,4 @@ export * from './transport.ts';
 export * from './version.ts';
 export * from './wire/index.ts';
 export * from './fence.ts';
+export { CSP_NONCE_PLACEHOLDER, contentSecurityPolicy, injectNonce } from './csp.ts';

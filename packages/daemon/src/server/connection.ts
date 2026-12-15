@@ -1,4 +1,3 @@
-import type { Socket } from 'node:net';
 import {
   AttachSchema,
   CaptainError,
@@ -40,6 +39,39 @@ export interface ConnectionDeps {
   log: Logger;
 }
 
+/**
+ * The byte stream a connection runs on: a Unix socket (net.Socket fits as is) or a WebSocket from
+ * the browser shell (server/web), which carries the same frames (§9.4).
+ */
+export interface FrameStream {
+  write(bytes: Uint8Array): unknown;
+  // Two overloads, not one optional parameter: net.Socket must stay assignable, and none of its
+  // end() overloads takes `Uint8Array | undefined`.
+  end(): unknown;
+  // eslint-disable-next-line @typescript-eslint/unified-signatures
+  end(bytes: Uint8Array): unknown;
+  destroy(): unknown;
+  readonly destroyed: boolean;
+  /** Bytes queued but not yet sent: the backpressure signal for slow clients. */
+  readonly writableLength: number;
+  on(event: 'data', listener: (chunk: Buffer) => void): unknown;
+  on(event: 'error', listener: (err: Error) => void): unknown;
+  on(event: 'close', listener: () => void): unknown;
+}
+
+export interface ConnectionOptions {
+  /**
+   * Already authenticated by the transport: the browser shell's session cookie (§22.6). The hello's
+   * credential is then ignored; the protocol version is still checked.
+   */
+  preauthenticated?: Caller;
+  /**
+   * Destructive calls from a browser page: `confirmed` is the page's word, which an XSS controls,
+   * so it counts only if the person confirmed this method on the daemon's confirm page (§22.6).
+   */
+  confirmGrant?: (method: string, params: unknown) => boolean;
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -48,7 +80,11 @@ const decoder = new TextDecoder();
  * Decoding is one frame at a time so a terminal connection can switch to binary framing right after
  * `attach` without losing the bytes that followed it in the same chunk.
  */
-export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
+export function handleConnection(
+  sock: FrameStream,
+  deps: ConnectionDeps,
+  opts: ConnectionOptions = {},
+): void {
   const json = new FrameDecoder();
   let caller: Caller | null = null;
   let mode: 'hello' | 'control' | 'attach' | 'terminal' | 'closed' = 'hello';
@@ -144,7 +180,7 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
         return;
       }
       try {
-        caller = identify(hello.data.credential, deps.identity);
+        caller = opts.preauthenticated ?? identify(hello.data.credential, deps.identity);
       } catch (err) {
         fail(
           err instanceof CaptainError
@@ -221,13 +257,21 @@ export function handleConnection(sock: Socket, deps: ConnectionDeps): void {
     switch (f.t) {
       case 'req': {
         const who = caller;
+        let callOpts = f.opts;
+        if (opts.confirmGrant !== undefined && callOpts?.confirmed === true) {
+          if (!opts.confirmGrant(f.method, f.params)) {
+            const rest = { ...callOpts };
+            delete rest.confirmed;
+            callOpts = rest;
+          }
+        }
         // Requests on one connection answer in order; callers rely on it for read-your-writes.
         chain = chain.then(async () => {
           const res = await deps.dispatcher.dispatch(
             who,
             f.method,
             f.params,
-            f.opts,
+            callOpts,
             closed.signal,
           );
           send(
