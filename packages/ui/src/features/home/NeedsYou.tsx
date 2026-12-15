@@ -38,7 +38,8 @@ export function NeedsYou() {
 /** Where an ask came from, so a question from an agent never passes for one from a person. */
 function source(ask: Ask): string {
   if (ask.runId !== null) return `run ${shortId(ask.runId)}`;
-  return ask.author;
+  const fromSource = /^source:(.+)$/.exec(ask.author)?.[1];
+  return fromSource === undefined ? ask.author : `source ${shortId(fromSource)}`;
 }
 
 function AskCard(props: { ask: Ask }) {

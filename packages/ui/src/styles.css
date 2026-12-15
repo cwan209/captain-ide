@@ -305,7 +305,7 @@ p {
 }
 .home-card .kv {
   display: grid;
-  grid-template-columns: 48px 1fr;
+  grid-template-columns: max-content 1fr;
   gap: 4px 8px;
   margin: 0;
   font-size: 12px;
@@ -369,6 +369,7 @@ p {
 }
 .ask-card header {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: baseline;
   font-size: 12px;
@@ -379,8 +380,10 @@ p {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-.ask-card .body {
+.ask-card .body,
+.ask-card header span {
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 .ask-card form {
   display: flex;

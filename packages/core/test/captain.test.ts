@@ -102,3 +102,29 @@ describe('captain messages', () => {
     expect(fresh.query.captain.history({})).toEqual(c.query.captain.history({}));
   });
 });
+
+describe('captain checkpoints', () => {
+  test('the latest one wins, survives a replay, and remembers whether it rotated', () => {
+    const c = makeCore();
+    expect(c.query.captain.latestCheckpoint()).toBeNull();
+    const run = captainRun(c);
+    c.cmd.captain.checkpoint(c.ctx(), { runId: null, note: 'a', digest: '# a', rotate: false });
+    const out = c.cmd.captain.checkpoint(c.ctx({ actor: 'captain' }), {
+      runId: run.id,
+      note: 'b',
+      digest: '# b',
+      rotate: true,
+    });
+    expect(out.events.map((e) => [e.type, e.entity])).toEqual([
+      ['captain.checkpointed', 'captain'],
+    ]);
+    expect(c.query.captain.latestCheckpoint()).toMatchObject({
+      note: 'b',
+      runId: run.id,
+      rotate: true,
+    });
+    const fresh = createCore(openDb(':memory:'));
+    replay(fresh.db, c.query.events.read({ since: 0, limit: 1000 }));
+    expect(fresh.query.captain.latestCheckpoint()).toEqual(c.query.captain.latestCheckpoint());
+  });
+});

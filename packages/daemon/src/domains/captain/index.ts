@@ -16,6 +16,8 @@ export interface CaptainDomainOptions {
   home: string;
   workspace: string;
   model: string;
+  checkpointEveryMs?: number;
+  checkpointAtCtxPct?: number;
 }
 
 export interface CaptainDomain {
@@ -35,10 +37,18 @@ export function createCaptainDomain(opts: CaptainDomainOptions): CaptainDomain {
     workspace: opts.workspace,
     model: opts.model,
     stateFile: join(opts.home, 'captain-resume.json'),
+    home: opts.home,
+    ...(opts.checkpointEveryMs === undefined ? {} : { checkpointEveryMs: opts.checkpointEveryMs }),
+    ...(opts.checkpointAtCtxPct === undefined
+      ? {}
+      : { checkpointAtCtxPct: opts.checkpointAtCtxPct }),
   });
   return {
     service,
-    recover: () => service.recover(),
+    recover: async () => {
+      await service.recover();
+      service.startCheckpointNudges();
+    },
     stop: async () => {
       await service.beforeShutdown();
       service.dispose();

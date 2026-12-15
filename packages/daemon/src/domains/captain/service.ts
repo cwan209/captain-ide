@@ -21,6 +21,7 @@ import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { RunsService, SendOutcome } from '../runs/index.ts';
 import { Chat, type ChatRow } from './chat.ts';
+import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
 
 /**
  * "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and Bash
@@ -54,11 +55,11 @@ export interface CaptainServiceDeps {
   model: string;
   /** Written at shutdown so the next daemon resumes Captain (`captain-resume.json`). */
   stateFile: string;
-  /**
-   * Brief for a fresh Captain session (no session to resume), put before its first message: the
-   * checkpoint digest from `cap captain prime` once that exists (§11, #27).
-   */
-  prime?: () => string;
+  /** Captain's home: checkpoint digests and task snapshots go under snapshots/ (§5.7). */
+  home?: string;
+  /** When to remind Captain to checkpoint (§11; config `captain.checkpointEveryMin/AtCtxPct`). */
+  checkpointEveryMs?: number;
+  checkpointAtCtxPct?: number;
   now?: () => string;
 }
 
@@ -86,6 +87,11 @@ export class CaptainService {
   private launchBrief = '';
   /** A session `--resume` could not open; the next launch starts fresh instead. */
   private badSession: string | null = null;
+  /** A Captain run that wrote a rotating checkpoint: replaced once its current turn ends. */
+  private rotateAfter: RunId | null = null;
+  /** `run|checkpoint` already reminded, so one reminder per session and checkpoint. */
+  private nudged: string | null = null;
+  private nudgeTimer: NodeJS.Timeout | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly d: CaptainServiceDeps;
   private readonly now: () => string;
@@ -99,6 +105,11 @@ export class CaptainService {
         if (env.runId !== this.runId) return;
         if (env.event.t === 'session_started') this.sessionUp = true;
         for (const row of this.chat.onEvent(env.event)) this.record(env.runId, row);
+        if (env.event.t === 'turn_ended' && this.rotateAfter === env.runId) {
+          void this.rotate().catch((err: unknown) => {
+            this.d.log.error('captain rotation failed', errorFields(err));
+          });
+        }
       }),
       deps.bus.on('core.events', (events) => {
         this.onCoreEvents(events);
@@ -108,6 +119,8 @@ export class CaptainService {
 
   dispose(): void {
     for (const off of this.offs.splice(0)) off();
+    if (this.nudgeTimer !== null) clearInterval(this.nudgeTimer);
+    this.nudgeTimer = null;
   }
 
   /** One thing at a time: starting, switching and sending must not interleave. */
@@ -150,7 +163,117 @@ export class CaptainService {
       run,
       mode: this.live() === null ? 'off' : this.mode,
       pendingTurns: this.chat.pendingTurns,
+      lastCheckpointAt: this.d.core().query.captain.latestCheckpoint()?.createdAt ?? null,
     };
+  }
+
+  /**
+   * `cap captain checkpoint` (§11): store Captain's note with the daemon's digest, write the files,
+   * and (rotate, the default) replace the session once its current turn is over, so the next one
+   * starts small from `cap captain prime`. Only a headless Captain rotates: a terminal belongs to
+   * the person.
+   */
+  async checkpoint(
+    callerRun: RunId | null,
+    p: ParsedParamsOf<'captain.checkpoint'>,
+  ): Promise<ResultOf<'captain.checkpoint'>> {
+    const live = this.live();
+    const now = this.now();
+    const rotate = (p.rotate ?? true) && live !== null && this.mode === 'headless';
+    const out = this.d.core().cmd.captain.checkpoint(
+      { actor: callerRun === null ? 'user' : 'captain', now },
+      {
+        runId: live?.id ?? null,
+        note: p.note,
+        digest: buildDigest(this.d.core(), p.note, now),
+        rotate,
+      },
+    );
+    this.d.bus.emit('core.events', out.events);
+    const { checkpoint } = out.result;
+    let files: string[] = [];
+    if (this.d.home !== undefined) {
+      try {
+        files = await writeCheckpointFiles(
+          this.d.core(),
+          this.d.home,
+          this.d.workspace,
+          checkpoint,
+        );
+      } catch (err) {
+        // The checkpoint is in the database either way; files are a convenience copy.
+        this.d.log.warn('checkpoint files not written', errorFields(err));
+      }
+    }
+    if (live !== null) this.note(live.id, `Checkpoint ${shortId(checkpoint.id)} written`);
+    if (!rotate) return { checkpoint, files, rotation: 'none' };
+    // Captain calling this is mid-turn (it is a tool call): wait for the turn to end. The person
+    // calling it while Captain is idle: rotate now.
+    if (callerRun === null && live.state === 'idle') {
+      await this.rotate(live.id);
+      return { checkpoint, files, rotation: 'done' };
+    }
+    this.rotateAfter = live.id;
+    return { checkpoint, files, rotation: 'pending' };
+  }
+
+  prime(): ResultOf<'captain.prime'> {
+    const latest = this.d.core().query.captain.latestCheckpoint();
+    return { text: primeText(latest), checkpointId: latest?.id ?? null };
+  }
+
+  /** End the session that checkpointed and start a fresh one from the checkpoint. */
+  private rotate(expected?: RunId): Promise<void> {
+    return this.serial(async () => {
+      const target = expected ?? this.rotateAfter;
+      this.rotateAfter = null;
+      const live = this.live();
+      if (live === null || target === null || live.id !== target || this.mode !== 'headless') {
+        return;
+      }
+      await this.stopForSwitch(live);
+      // Through deliver, so the first input is a dock row: it is what makes the new session one
+      // that can be resumed later (resumableRun).
+      const { runId } = await this.deliver({
+        origin: 'system',
+        text: 'Continue from the checkpoint above. Nothing new has arrived yet.',
+      });
+      this.note(runId, `Fresh session from the checkpoint (was ${shortId(live.id)})`);
+    });
+  }
+
+  /** Remind Captain to checkpoint after a while or when its context fills up (§11). */
+  startCheckpointNudges(tickMs = 60_000): void {
+    if (this.nudgeTimer !== null) return;
+    this.nudgeTimer = setInterval(() => {
+      this.nudgeCheck();
+    }, tickMs);
+    this.nudgeTimer.unref();
+  }
+
+  private nudgeCheck(): void {
+    const live = this.live();
+    if (live === null || this.mode !== 'headless' || this.rotateAfter !== null) return;
+    const last = this.d.core().query.captain.latestCheckpoint();
+    const key = `${live.id}|${last?.id ?? ''}`;
+    if (this.nudged === key) return;
+    const since = Math.max(
+      Date.parse(last?.createdAt ?? live.startedAt ?? live.createdAt),
+      Date.parse(live.startedAt ?? live.createdAt),
+    );
+    const age = Date.parse(this.now()) - since;
+    const every = this.d.checkpointEveryMs ?? 120 * 60_000;
+    const atPct = this.d.checkpointAtCtxPct ?? 70;
+    const full = live.ctxPct !== null && live.ctxPct >= atPct;
+    if (age < every && !full) return;
+    this.nudged = key;
+    const why = full
+      ? `your context is ${Math.round(live.ctxPct ?? 0)}% full`
+      : 'it has been a while';
+    void this.notify(
+      'system',
+      `Checkpoint time (${why}). Run \`cap captain checkpoint --note "<what the next session must know that the task tree and asks don't say>"\`. After this turn a fresh session continues from it.`,
+    );
   }
 
   history(p: ParsedParamsOf<'captain.history'>): ResultOf<'captain.history'> {
@@ -217,8 +340,16 @@ export class CaptainService {
   private async launch(opts: { brief: string; interactive: boolean }): Promise<Run> {
     const latest = this.d.core().query.captain.latestRun();
     const kept = this.d.core().query.captain.resumableRun();
-    const resumable = kept !== null && kept.sessionRef !== this.badSession ? kept : null;
-    const prime = resumable === null ? (this.d.prime?.() ?? '') : '';
+    // A session that wrote a rotating checkpoint is finished: the next one starts from the
+    // checkpoint instead of resuming it.
+    const cp = this.d.core().query.captain.latestCheckpoint();
+    const rotatedRef =
+      cp !== null && cp.rotate && cp.runId !== null ? this.d.runs.get(cp.runId).sessionRef : null;
+    const resumable =
+      kept !== null && kept.sessionRef !== this.badSession && kept.sessionRef !== rotatedRef
+        ? kept
+        : null;
+    const prime = resumable === null ? primeText(cp) : '';
     const run = await this.d.runs.startRun(
       {
         taskId: null,

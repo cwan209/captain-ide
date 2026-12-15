@@ -41,6 +41,9 @@ export interface DaemonConfig {
   wakeMinIntervalMs: number;
   /** Add gh-mine and the global PR subscription on first start (off in tests and with CAPTAIN_GITHUB_WATCH=0). */
   githubWatch: boolean;
+  /** Remind Captain to checkpoint this often, or once its context is this full (§11). */
+  checkpointEveryMs: number;
+  checkpointAtCtxPct: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
@@ -82,6 +85,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     coalesceMs: seconds(env['CAPTAIN_COALESCE_S'], 60) * 1000,
     wakeMinIntervalMs: seconds(env['CAPTAIN_WAKE_MIN_INTERVAL_S'], 300) * 1000,
     githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
+    checkpointEveryMs: seconds(env['CAPTAIN_CHECKPOINT_EVERY_MIN'], 120) * 60_000,
+    checkpointAtCtxPct: Math.min(100, seconds(env['CAPTAIN_CHECKPOINT_AT_CTX_PCT'], 70)),
   };
 }
 

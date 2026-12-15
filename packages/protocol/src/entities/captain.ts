@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
 import { OriginSchema } from '../enums.ts';
-import { CaptainMessageIdSchema, RunIdSchema } from '../ids.ts';
+import { CaptainMessageIdSchema, CheckpointIdSchema, RunIdSchema } from '../ids.ts';
 
 /**
  * One row of the Captain dock (§11, `captain_messages`). Rows of one turn share `turnId`: an input
@@ -38,3 +38,19 @@ export type CaptainMessage = z.infer<typeof CaptainMessageSchema>;
 /** Whether Captain runs headless (the dock) or in a terminal the person took over (`/term`). */
 export const CaptainModeSchema = z.enum(['off', 'headless', 'terminal']);
 export type CaptainMode = z.infer<typeof CaptainModeSchema>;
+
+/**
+ * A Captain checkpoint (§11): what a fresh Captain session needs to carry on. `note` is Captain's
+ * own summary; `digest` is the daemon's (tree, open asks, recent decisions) with the note in it.
+ * With `rotate`, the session that wrote it ends and the next one starts from `cap captain prime`.
+ */
+export const CheckpointSchema = z.object({
+  id: CheckpointIdSchema,
+  createdAt: TimestampSchema,
+  /** The Captain run that was live when it was taken, if any. */
+  runId: RunIdSchema.nullable(),
+  note: z.string(),
+  digest: z.string(),
+  rotate: z.boolean(),
+});
+export type Checkpoint = z.infer<typeof CheckpointSchema>;

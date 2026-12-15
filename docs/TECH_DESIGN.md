@@ -1531,6 +1531,13 @@ agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变�
 - Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `cap captain checkpoint`：写 digest（树摘要 +
   未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `cap captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。
+  实现（#27，line F）：`captain.checkpoint {note, rotate?}` 存 Captain 的 note + daemon 生成的 digest（顶层任务及徽标、
+  未决 ask、48 小时内被回答的问题 = “决定”，先只存在 digest 里，wiki 以后接）到 `checkpoints` 表（迁移 0007），并写
+  `~/.captain/snapshots/<workspace>-<hash>/checkpoints/<时间>.md` 和 `tasks.json`。rotate（默认开，只在 dock 模式）：
+  Captain 当前这一轮结束后停掉旧会话，起**新会话**（不 resume），首条输入是 `cap captain prime` 的内容。之后再起 Captain 时，
+  写过 rotate checkpoint 的那个会话不再被 resume。提醒：daemon 每分钟检查，距上次 checkpoint（或会话开始）超过
+  `CAPTAIN_CHECKPOINT_EVERY_MIN`（120）或上下文超过 `CAPTAIN_CHECKPOINT_AT_CTX_PCT`（70）时，给 Captain 发一条 `[system]`
+  提醒（每个会话每个 checkpoint 一次）；写不写由 Captain 决定。快照目前只有 tasks.json（PLAN / wiki 还不存在）。
 - 窗口关着时 Captain 照常工作；需要人的事进 `asks`，可选用 macOS 通知提醒（参数化传参，不拼接 `osascript` 字符串，§22.5）。
 
 **Leader**（设计稿里有，初稿漏了，review 指出后补上）

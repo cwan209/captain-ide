@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { PageParamsSchema, pageOf } from '../common.ts';
-import { CaptainMessageSchema, CaptainModeSchema } from '../entities/captain.ts';
+import { PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
+import { CaptainMessageSchema, CaptainModeSchema, CheckpointSchema } from '../entities/captain.ts';
 import { RunSchema } from '../entities/run.ts';
 import { USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
@@ -17,6 +17,7 @@ export const captainMethods = defineMethods('captain', {
       mode: CaptainModeSchema,
       /** Inputs written to Captain whose turn has not ended yet. */
       pendingTurns: z.int().nonnegative(),
+      lastCheckpointAt: TimestampSchema.nullable(),
     }),
     mutates: false,
     perm: { user: 'any', captain: 'any', leader: 'any', worker: 'any', verifier: 'any' },
@@ -91,5 +92,38 @@ export const captainMethods = defineMethods('captain', {
     mutates: true,
     perm: USER_ONLY,
     cli: { examples: ['cap captain terminal --on', 'cap captain terminal --no-on'] },
+  }),
+
+  checkpoint: method({
+    summary:
+      'Write a checkpoint: your note plus a digest of the tree, open asks and recent decisions. With rotate (default), this session ends after the current turn and a fresh one starts from it.',
+    params: z.object({
+      /** What matters now that the digest can't see: intentions, half-made plans, promises. */
+      note: z.string().min(1).max(20_000),
+      rotate: z.boolean().optional(),
+    }),
+    result: z.object({
+      checkpoint: CheckpointSchema,
+      /** Files written: the digest (markdown) and the task snapshot (§5.7). */
+      files: z.array(z.string()),
+      /** pending: after Captain's current turn. none: rotate was off or Captain isn't running. */
+      rotation: z.enum(['none', 'pending', 'done']),
+    }),
+    mutates: true,
+    perm: DOCK_READERS,
+    cli: {
+      examples: [
+        `cap captain checkpoint --note "Auth refactor half done; waiting on Luke about token TTL" --json`,
+      ],
+    },
+  }),
+
+  prime: method({
+    summary: 'The brief a fresh Captain session starts from: the latest checkpoint, or nothing.',
+    params: z.object({}),
+    result: z.object({ text: z.string(), checkpointId: CheckpointSchema.shape.id.nullable() }),
+    mutates: false,
+    perm: DOCK_READERS,
+    cli: { examples: ['cap captain prime --json'] },
   }),
 });

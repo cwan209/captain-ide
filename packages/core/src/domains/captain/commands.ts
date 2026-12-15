@@ -1,14 +1,16 @@
 import {
   CaptainError,
   CaptainMessageSchema,
+  CheckpointSchema,
   type CaptainMessage,
+  type Checkpoint,
   type CaptainMessageKind,
   type Origin,
 } from '@captain/protocol';
 import { resolveId } from '../../sql.ts';
 import { command } from '../../tx.ts';
 import { loadRun } from '../runs/rows.ts';
-import { insertCaptainMessage } from './rows.ts';
+import { insertCaptainMessage, insertCheckpoint } from './rows.ts';
 
 export interface AddMessageParams {
   runId: string;
@@ -46,5 +48,37 @@ export const addMessage = command(
       payload: { message },
     });
     return { message };
+  },
+);
+
+export interface CheckpointParams {
+  runId: string | null;
+  note: string;
+  digest: string;
+  rotate: boolean;
+}
+
+/** One checkpoint (§11). The digest is built by the daemon; core only keeps it. */
+export const checkpoint = command(
+  'captain.checkpoint',
+  (tx, p: CheckpointParams): { checkpoint: Checkpoint } => {
+    const { db, ctx } = tx;
+    const runId = p.runId === null ? null : loadRun(db, resolveId(db, 'run', p.runId)).id;
+    const checkpoint = CheckpointSchema.parse({
+      id: tx.newId('checkpoint'),
+      createdAt: ctx.now,
+      runId,
+      note: p.note,
+      digest: p.digest,
+      rotate: p.rotate,
+    });
+    insertCheckpoint(db, checkpoint);
+    tx.emit({
+      type: 'captain.checkpointed',
+      entity: 'captain',
+      entityId: checkpoint.id,
+      payload: { checkpoint },
+    });
+    return { checkpoint };
   },
 );

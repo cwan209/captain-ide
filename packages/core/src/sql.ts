@@ -4,7 +4,7 @@ import type { Db } from './db/types.ts';
 export type SqlValue = string | number | bigint | null;
 
 /** Columns stored as INTEGER 0/1 but exposed as booleans. */
-const BOOL_COLUMNS = new Set(['taken_over', 'cost_is_estimate', 'enabled', 'paused']);
+const BOOL_COLUMNS = new Set(['taken_over', 'cost_is_estimate', 'enabled', 'paused', 'rotate']);
 
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 const camel = (col: string) => col.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
