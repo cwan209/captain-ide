@@ -27,6 +27,9 @@ interface Input {
   via: 'prompt' | 'stdin' | 'socket';
 }
 
+/** A headless interrupt (control_request) unwinds the current turn. */
+class TurnInterrupted extends Error {}
+
 /** Thrown to unwind the script and end the session cleanly. */
 class ExitRequest extends Error {
   readonly code: number;
@@ -46,6 +49,12 @@ class FakeAgent {
   private lastMessage = '';
   private exiting = false;
   private stdinEnded = false;
+  /** `-p --input-format stream-json --output-format stream-json`: JSON lines in, JSON lines out. */
+  private readonly headless: boolean;
+  /** Headless: a turn is running (between its first input and its result). */
+  private inTurn = false;
+  private interruptRequested = false;
+  private costUsd = 0;
   private readonly args: ClaudeArgs;
   private readonly script: Script;
   private readonly settings: Settings;
@@ -58,6 +67,7 @@ class FakeAgent {
     this.script = script;
     this.settings = settings;
     this.sessionId = args.resume ?? args.sessionId ?? randomUUID();
+    this.headless = args.print;
     const env = process.env;
     this.logPath =
       env['FAKE_AGENT_LOG'] ??
@@ -76,8 +86,27 @@ class FakeAgent {
     );
   }
 
+  /** Terminal output. Headless runs have no terminal: what the TUI would print is not sent. */
   out(text: string): void {
+    if (this.headless) return;
     process.stdout.write(text.replace(/\r?\n/g, '\r\n'));
+  }
+
+  /** One stream-json line on stdout (headless only). */
+  emit(event: Record<string, unknown>): void {
+    if (!this.headless) return;
+    const line = { ...event, session_id: this.sessionId };
+    this.log({ t: 'stream', event: line });
+    process.stdout.write(`${JSON.stringify(line)}\n`);
+  }
+
+  /** Assistant text: the TUI prints it, headless streams it as an assistant message. */
+  say(text: string): void {
+    this.out(`${text}\n`);
+    this.emit({
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text }] },
+    });
   }
 
   private transcriptPath(): string {
@@ -125,7 +154,10 @@ class FakeAgent {
       this.stdinBuf += chunk;
       const parts = this.stdinBuf.split(/\r\n|\r|\n/);
       this.stdinBuf = parts.pop() ?? '';
-      for (const line of parts) this.push({ text: line, via: 'stdin' });
+      for (const line of parts) {
+        if (this.headless) this.stdinJson(line);
+        else this.push({ text: line, via: 'stdin' });
+      }
     });
     process.stdin.on('end', () => {
       // Pipes, not a terminal (tests): finish what was typed, then exit like Claude at EOF.
@@ -162,6 +194,56 @@ class FakeAgent {
     }
   }
 
+  /** Headless stdin: user messages start or join a turn; control requests interrupt it (spike §3). */
+  private stdinJson(line: string): void {
+    if (line.trim() === '') return;
+    let frame: unknown;
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      this.log({ t: 'bad_stdin_line', line });
+      return;
+    }
+    const f = frame as {
+      type?: unknown;
+      message?: { content?: unknown };
+      request_id?: unknown;
+      request?: { subtype?: unknown };
+    };
+    if (f.type === 'user') {
+      const c = f.message?.content;
+      const text =
+        typeof c === 'string'
+          ? c
+          : Array.isArray(c)
+            ? c
+                .map((b: unknown) =>
+                  typeof b === 'object' &&
+                  b !== null &&
+                  typeof (b as { text?: unknown }).text === 'string'
+                    ? (b as { text: string }).text
+                    : '',
+                )
+                .join('')
+            : '';
+      this.push({ text, via: 'stdin' });
+    } else if (f.type === 'control_request' && f.request?.subtype === 'interrupt') {
+      this.emit({
+        type: 'control_response',
+        response: { subtype: 'success', request_id: f.request_id ?? null },
+      });
+      this.log({ t: 'interrupt', inTurn: this.inTurn });
+      if (this.inTurn) {
+        this.interruptRequested = true;
+        const w = this.waiter;
+        this.waiter = null;
+        w?.();
+      }
+    } else {
+      this.log({ t: 'ignored_stdin', line });
+    }
+  }
+
   /** Next input, consumed. UserPromptSubmit fires as Claude would when a turn begins. */
   async nextInput(timeoutMs?: number): Promise<Input | null> {
     for (;;) {
@@ -172,9 +254,11 @@ class FakeAgent {
         }
         if (this.script.auto_hooks)
           await this.hook('UserPromptSubmit', { prompt: next.text, permission_mode: 'default' });
+        this.inTurn = true;
         return next;
       }
-      if (this.noMoreInput()) throw new ExitRequest(0, 'other');
+      // Claude -p exits 1 once its stdin closes, though nothing failed (spike §3).
+      if (this.noMoreInput()) throw new ExitRequest(this.headless ? 1 : 0, 'other');
       const arrived = await new Promise<boolean>((res) => {
         const timer =
           timeoutMs === undefined
@@ -188,6 +272,7 @@ class FakeAgent {
         };
       });
       if (!arrived) return null;
+      await this.checkInterrupt();
     }
   }
 
@@ -225,15 +310,36 @@ class FakeAgent {
         model: this.args.model ?? 'fake',
       });
     }
+    this.emit({
+      type: 'system',
+      subtype: 'init',
+      cwd: process.cwd(),
+      model: this.args.model ?? 'fake',
+      permissionMode: this.args.other['--permission-mode'] ?? 'default',
+      messaging_socket_path: this.args.messagingSocketPath,
+    });
     try {
-      // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
-      if (this.args.prompt !== null) await this.nextInput();
-      await this.steps(this.script.steps);
-      if (this.script.end === 'exit') throw new ExitRequest(0, 'other');
+      try {
+        // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
+        // Headless runs get their first message on stdin, and the steps answer that one.
+        if (this.args.prompt !== null || this.headless) await this.nextInput();
+        await this.steps(this.script.steps);
+        // Headless: every message gets a result, even when the script never says `stop`.
+        if (this.headless && this.inTurn)
+          await this.stop(this.script.reply.replaceAll('{input}', ''));
+        if (this.script.end === 'exit') throw new ExitRequest(0, 'other');
+      } catch (e) {
+        if (!(e instanceof TurnInterrupted)) throw e;
+        // The rest of the script belonged to the interrupted turn; from here on, idle answers.
+      }
       for (;;) {
-        this.out(this.script.prompt);
-        const input = await this.nextInput();
-        if (input) await this.stop('ok');
+        try {
+          this.out(this.script.prompt);
+          const input = await this.nextInput();
+          if (input) await this.stop(this.script.reply.replaceAll('{input}', input.text));
+        } catch (e) {
+          if (!(e instanceof TurnInterrupted)) throw e;
+        }
       }
     } catch (e) {
       if (e instanceof ExitRequest) await this.shutdown(e.code, e.reason);
@@ -241,18 +347,60 @@ class FakeAgent {
     }
   }
 
+  /** Headless: an interrupt arrived; end the turn as Claude does and unwind it. */
+  private async checkInterrupt(): Promise<void> {
+    if (!this.interruptRequested) return;
+    this.interruptRequested = false;
+    this.inTurn = false;
+    await this.hook('Interrupt', {});
+    this.emit({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      total_cost_usd: this.costUsd,
+    });
+    throw new TurnInterrupted();
+  }
+
   private async steps(steps: readonly Step[]): Promise<void> {
-    for (const step of steps) await this.step(step);
+    for (const step of steps) {
+      await this.checkInterrupt();
+      await this.step(step);
+    }
   }
 
   private async stop(message: string): Promise<void> {
+    await this.checkInterrupt();
     this.lastMessage = message;
-    this.out(`${message}\n`);
+    this.say(message);
     await this.hook('Stop', {
       last_assistant_message: message,
       stop_hook_active: false,
       background_tasks: [],
     });
+    if (this.headless) {
+      // Cumulative for the session, as Claude reports it (spike §3).
+      this.costUsd = Math.round((this.costUsd + this.script.turn_cost_usd) * 1e6) / 1e6;
+      this.emit({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: message,
+        num_turns: 1,
+        total_cost_usd: this.costUsd,
+        usage: { input_tokens: 1000, output_tokens: 50 },
+      });
+    }
+    this.inTurn = false;
+  }
+
+  /** Sleep that a headless interrupt cuts short. */
+  private async pause(ms: number): Promise<void> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (this.interruptRequested) return;
+      await sleep(Math.min(50, end - Date.now()));
+    }
   }
 
   private async tool(
@@ -263,6 +411,13 @@ class FakeAgent {
   ): Promise<number> {
     // One id for both hooks, as Claude sends it.
     const toolUseId = `toolu_${randomUUID()}`;
+    this.emit({
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: toolUseId, name, input }],
+      },
+    });
     await this.hook('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: toolUseId });
     let exitCode = 0;
     let result: unknown = response ?? {};
@@ -288,6 +443,20 @@ class FakeAgent {
       output = `${r.stderr}${r.stdout}`.replace(/\n$/, '');
       this.log({ t: 'tool', name, run, exitCode, stdout: r.stdout, stderr: r.stderr });
     }
+    this.emit({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: toolUseId,
+            content: output,
+            is_error: exitCode !== 0,
+          },
+        ],
+      },
+    });
     const base = { tool_name: name, tool_input: input, tool_use_id: toolUseId };
     // A failed call gets PostToolUseFailure instead of PostToolUse (recorded from Claude 2.1.347).
     if (exitCode === 0) await this.hook('PostToolUse', { ...base, tool_response: result });
@@ -302,8 +471,8 @@ class FakeAgent {
   }
 
   private async step(step: Step): Promise<void> {
-    if ('print' in step) this.out(`${step.print}\n`);
-    else if ('sleep' in step) await sleep(durationMs(step.sleep));
+    if ('print' in step) this.say(step.print);
+    else if ('sleep' in step) await this.pause(durationMs(step.sleep));
     else if ('emit' in step) await this.hook(step.emit.hook, step.emit.payload ?? {});
     else if ('tool' in step)
       await this.tool(step.tool.name, step.tool.input ?? {}, step.tool.run, step.tool.response);
@@ -432,9 +601,13 @@ export function resolveScript(name: string | null): { text: string; source: stri
 
 async function main(): Promise<void> {
   const args = parseClaudeArgs(process.argv.slice(2));
-  if (args.print) {
-    // Headless stream-json mode (Captain, verifier) arrives with the Captain dock tests (M2).
-    process.stderr.write('fake-agent: -p (headless) is not implemented yet\n');
+  if (
+    args.print &&
+    (args.other['--input-format'] !== 'stream-json' ||
+      args.other['--output-format'] !== 'stream-json')
+  ) {
+    // Captain and verifiers only use the long-lived stream-json form (§11).
+    process.stderr.write('fake-agent: -p needs --input-format and --output-format stream-json\n');
     process.exit(2);
   }
   // Scripts call helpers next to this file (jget.ts) through $FAKE_AGENT_DIR.

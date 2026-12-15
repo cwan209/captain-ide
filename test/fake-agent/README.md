@@ -41,7 +41,20 @@ Steps (see `script.ts` for the schema):
 With a prompt argument the steps are the first turn's answer (UserPromptSubmit fires before them);
 without one they start right away.
 
-Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: exit|ignore`.
-A bare list is just the steps.
+Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: exit|ignore`,
+`reply` (the idle answer after the steps, `{input}` = the message; default `ok`), `turn_cost_usd`
+(headless). A bare list is just the steps.
 
-Not yet: headless `-p` stream-json mode (needed for the Captain dock tests, M2).
+**Headless** (`-p --input-format stream-json --output-format stream-json`, how Captain and
+verifiers run, spike §3): no terminal output; stdout is one JSON event per line instead.
+
+- Starts with `{"type":"system","subtype":"init",…}`; the steps answer the first stdin message.
+- `print` and `stop` become assistant text messages, `tool`/`sh` an assistant `tool_use` plus a
+  `user` `tool_result`. Each `stop` ends the turn with a `result` whose `total_cost_usd` is
+  cumulative for the session. Hooks fire as in the TUI.
+- stdin lines are `{"type":"user","message":{"content":"…"}}`; each one is its own turn (real
+  Claude may merge a message sent mid-turn into the running turn; the fake does not).
+- `{"type":"control_request","request":{"subtype":"interrupt"}}` answers with `control_response`,
+  fires `Interrupt` and ends the turn with `result.subtype = error_during_execution`; the rest of
+  the script is dropped and idle answers follow.
+- When stdin closes it exits with code 1, like `claude -p`.
