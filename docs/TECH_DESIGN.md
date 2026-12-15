@@ -1115,10 +1115,25 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   Node 固定为 v22.22.0，SHA-256 写死在脚本里。
 - 已在 Mac mini 的临时 HOME 里真装通过：下载 Node、验签、launchd 起 daemon、`capi status` 正常；篡改过的包和其他密钥签的包都会被拒；
   重复安装是幂等的。黑盒测试 `test/blackbox/cases/install/` 在 CI 里用测试密钥跑同一份脚本。
-- 还没做：`capi self-update`、`capi uninstall`、`capi doctor`。
+- `capi self-update`、`capi uninstall`、`capi doctor`（2026-12-15）：
+  - `self-update`：下载最新 release（含预发布；`--version <tag>` 指定，`--from <tarball>` 用拷来的包，公司电脑上不通 github.com 时用这个）
+    → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
+    所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
+    保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - **和 §7.6 的差距（如实）**：daemon 还没有 drain 模式。现在的做法是：有存活 run 时拒绝升级，`--force` 才继续；升级会重启 daemon，
+    run 按崩溃恢复（§7.5）的路径用 `--resume` 接上，不是无损的 drain。drain 留到后面做。
+  - `cap daemon install` 现在会保留旧 plist 里的 `CAPTAIN_WORKSPACE`，否则不带 `--workspace` 重跑 install.sh 或 self-update 会把 workspace 丢掉。
+  - `uninstall`：停 daemon、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
+    `runtime/`；数据目录（DB、run 日志、worktree、checkpoint）默认保留，`--purge` 才删，删之前列出会丢的 worktree。没有 `--yes` 只列清单不动手。
+  - `doctor`：逐项检查并给出修复命令，`--json` 给 agent 用，有失败时退出码 1。检查项：安装/checkout、node-pty `spawn-helper` 执行位、
+    原生模块 codesign（macOS）、用安装的 Node 真加载两个原生模块并开一个 pty、daemon 是否在跑（safe mode、build hash 不一致）、
+    LaunchAgent 是否加载及其指向的文件是否还在、PATH 上同名命令冲突和旧 `cap` shim、daemon PATH 上的 `claude`、
+    用户全局 Claude hooks（会在每个 agent 里跑）、`~/.claude.json` 能否解析（信任记录，§8.2）、Electron 二进制（只在 checkout 里，
+    提示 `ELECTRON_MIRROR`）、workspace 是不是 git 仓库、数据目录权限。
 
 **更新**：
-- `capi self-update`（界面上也有按钮）：下载新 tarball → 验签 → 解压到 `daemon/<新 hash>/` → 走 §7.6 的 drain 升级。
+- `capi self-update`（界面上也有按钮，未做）：下载新 tarball → 验签 → 解压到 `daemon/<新 hash>/` → 走 §7.6 的 drain 升级
+  （drain 未做，现状见上）。
 - Electron 的 `.app` 在它关闭时替换；浏览器版发现 build hash 变了就自动刷新页面（§7.7）。
 - 不用 Electron 的 autoUpdater / Squirrel：它要求正式签名的应用，而且我们已经有自己的升级通道。
 - 默认不自动更新，只在有新版本时在界面上提示。

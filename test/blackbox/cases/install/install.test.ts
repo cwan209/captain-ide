@@ -2,7 +2,7 @@
 // install.sh into a temp HOME. Test mode swaps in this Node and the throwaway key; everything else
 // (signature check, layout, `current` switch, capi shim) is the shipped path. launchd stays out.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,6 +23,11 @@ const INSTALL = join(REPO_ROOT, 'scripts', 'install.sh');
 let dir = '';
 let tarball = '';
 let pubkey = '';
+let releaseKey: KeyObject | undefined;
+const signingKey = (): KeyObject => {
+  if (releaseKey === undefined) throw new Error('beforeAll did not run');
+  return releaseKey;
+};
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'cpt-install-'));
@@ -34,6 +40,7 @@ beforeAll(() => {
   copyFileSync(join(dir, built), tarball);
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   pubkey = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  releaseKey = privateKey;
   writeFileSync(`${tarball}.sig`, sign(null, readFileSync(tarball), privateKey).toString('base64'));
 }, 120_000);
 
@@ -127,4 +134,124 @@ describe('install.sh', () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+});
+
+/** The built tarball again, as if from a later build: its BUILD_HASH and directory get a suffix. */
+function nextBuild(suffix: string): string {
+  const work = mkdtempSync(join(tmpdir(), 'cpt-next-'));
+  try {
+    execFileSync('tar', ['-xzf', tarball, '-C', work]);
+    const [top] = readdirSync(work);
+    if (top === undefined) throw new Error('empty tarball');
+    const hash = readFileSync(join(work, top, 'BUILD_HASH'), 'utf8').trim();
+    const name = top.replace(hash, `${hash}-${suffix}`);
+    renameSync(join(work, top), join(work, name));
+    writeFileSync(join(work, name, 'BUILD_HASH'), `${hash}-${suffix}\n`);
+    const out = join(dir, `next-${suffix}.tar.gz`);
+    execFileSync('tar', ['-czf', out, name], { cwd: work });
+    writeFileSync(`${out}.sig`, sign(null, readFileSync(out), signingKey()).toString('base64'));
+    return out;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+function capi(home: string, args: string[]) {
+  return spawnSync(join(home, '.local', 'bin', 'capi'), args, {
+    encoding: 'utf8',
+    env: {
+      PATH: `${join(home, '.local', 'bin')}:${process.env['PATH'] ?? '/usr/bin:/bin'}`,
+      HOME: home,
+      CAPTAIN_INSTALL_TEST: '1',
+      CAPTAIN_INSTALL_TEST_NODE: process.execPath,
+      CAPTAIN_INSTALL_TEST_PUBKEY: pubkey,
+    },
+  });
+}
+
+describe('capi self-update, doctor, uninstall on an installed build', () => {
+  test('self-update installs a newer signed build, keeps the old one, refuses a tampered one', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      expect(install(home, tarball).status).toBe(0);
+      const current = join(home, '.captain', 'daemon', 'current');
+      const before = readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
+
+      const same = capi(home, ['self-update', '--from', tarball]);
+      expect(same.stdout).toMatch(/already on build/);
+      expect(same.status).toBe(0);
+
+      const next = nextBuild('next');
+      const up = capi(home, ['self-update', '--from', next]);
+      expect(up.stderr).toBe('');
+      expect(up.status).toBe(0);
+      expect(up.stdout).toMatch(/signature OK/);
+      expect(readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim()).toBe(`${before}-next`);
+      expect(existsSync(join(home, '.captain', 'daemon', before))).toBe(true);
+      // The updated CLI runs.
+      expect(capi(home, ['--help']).status).toBe(0);
+
+      const bad = join(dir, 'bad.tar.gz');
+      const bytes = readFileSync(nextBuild('bad'));
+      bytes[bytes.length >> 1] = (bytes[bytes.length >> 1] ?? 0) ^ 1;
+      writeFileSync(bad, bytes);
+      copyFileSync(join(dir, 'next-bad.tar.gz.sig'), `${bad}.sig`);
+      const refused = capi(home, ['self-update', '--from', bad]);
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toMatch(/signature check FAILED/);
+      expect(readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim()).toBe(`${before}-next`);
+
+      // A third build drops the oldest; current and the one before stay.
+      expect(capi(home, ['self-update', '--from', nextBuild('third')]).status).toBe(0);
+      expect(existsSync(join(home, '.captain', 'daemon', before))).toBe(false);
+      expect(existsSync(join(home, '.captain', 'daemon', `${before}-next`))).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('doctor checks the installed build: native modules load and a pty opens', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      expect(install(home, tarball).status).toBe(0);
+      const r = capi(home, ['doctor', '--json']);
+      const out = JSON.parse(r.stdout) as {
+        data: { checks: { id: string; status: string; summary: string }[] };
+      };
+      const by = (id: string) => out.data.checks.find((c) => c.id === id);
+      expect(by('install')?.status).toBe('ok');
+      expect(by('pty')).toMatchObject({ status: 'ok' });
+      expect(by('path')).toMatchObject({ status: 'ok' });
+      // No daemon in this test: that is a failure, so the exit code says so.
+      expect(by('daemon')?.status).toBe('fail');
+      expect(r.status).toBe(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test('uninstall keeps the data directory; --purge removes it', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      expect(install(home, tarball).status).toBe(0);
+      const data = join(home, '.captain');
+      writeFileSync(join(data, 'captain.db'), '');
+
+      const refused = capi(home, ['uninstall']);
+      expect(refused.status).toBe(9);
+      expect(existsSync(join(data, 'daemon'))).toBe(true);
+
+      const r = capi(home, ['uninstall', '--yes']);
+      expect(r.status).toBe(0);
+      expect(existsSync(join(data, 'daemon'))).toBe(false);
+      expect(existsSync(join(home, '.local', 'bin', 'capi'))).toBe(false);
+      expect(existsSync(join(data, 'captain.db'))).toBe(true);
+
+      expect(install(home, tarball).status).toBe(0);
+      expect(capi(home, ['uninstall', '--purge', '--yes']).status).toBe(0);
+      expect(existsSync(data)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

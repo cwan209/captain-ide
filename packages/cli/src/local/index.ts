@@ -1,23 +1,22 @@
-import type { Files } from '../args.ts';
-import type { Env } from '../env.ts';
-import type { Out } from '../output.ts';
+import type { GlobalOpts } from '../args.ts';
 import { DAEMON_USAGE, runDaemonCommand } from './daemon.ts';
 import { runHook } from './hook.ts';
+import type { LocalIo } from './io.ts';
+import { DOCTOR_USAGE, runDoctor } from './doctor.ts';
 import { runOpen } from './open.ts';
-
-export interface LocalIo extends Out, Files {
-  env: Env;
-}
+import { runSelfUpdate, SELF_UPDATE_USAGE } from './self-update.ts';
+import { runUninstall, UNINSTALL_USAGE } from './uninstall.ts';
 
 /**
  * Hand-written commands that must work without the daemon (§4.7): `capi hook` (writes a spool when
- * captaind is down), `capi daemon *`. Everything else is generated from the method table.
+ * captaind is down), `capi daemon *`, and install upkeep (`self-update`, `uninstall`, `doctor`).
+ * Everything else is generated from the method table.
  */
 export interface LocalCommand {
   path: readonly string[];
   summary: string;
   usage: string;
-  run(args: readonly string[], io: LocalIo): Promise<number>;
+  run(args: readonly string[], io: LocalIo, globals: GlobalOpts): Promise<number>;
 }
 
 export const LOCAL_COMMANDS: readonly LocalCommand[] = [
@@ -44,4 +43,27 @@ export const LOCAL_COMMANDS: readonly LocalCommand[] = [
     usage: 'capi open [--print]',
     run: (args, io) => runOpen(args, io),
   },
+  {
+    path: ['self-update'],
+    summary:
+      'Install the newest signed release (or --from a tarball); refuses while runs are live unless --force.',
+    usage: SELF_UPDATE_USAGE,
+    run: (args, io, globals) => runSelfUpdate(args, io, globals),
+  },
+  {
+    path: ['uninstall'],
+    summary:
+      'Remove the LaunchAgent, shims, builds and pinned Node; --purge also deletes the data directory.',
+    usage: UNINSTALL_USAGE,
+    run: (args, io, globals) => runUninstall(args, io, globals),
+  },
+  {
+    path: ['doctor'],
+    summary:
+      'Check the install: native modules and pty, daemon, LaunchAgent, PATH clashes, claude, global hooks.',
+    usage: DOCTOR_USAGE,
+    run: (args, io, globals) => runDoctor(args, io, globals),
+  },
 ];
+
+export type { LocalIo } from './io.ts';
