@@ -1,0 +1,284 @@
+{
+  "SessionStart": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "hook_event_name": "SessionStart",
+    "source": "startup",
+    "model": "claude-haiku-5-5"
+  },
+  "UserPromptSubmit": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "prompt_id": "0d94e36c-f8fc-40d1-bf4b-6f250fc4809e",
+    "permission_mode": "auto",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Contract run: run 'echo captain-contract' with Bash, then append the line 'ok' to README.md with the Edit tool, then reply DONE and stop."
+  },
+  "PostToolUse.read": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "prompt_id": "0d94e36c-f8fc-40d1-bf4b-6f250fc4809e",
+    "permission_mode": "auto",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+      "file_path": "/Users/me/.captain-dev/worktrees/contract/README.md"
+    },
+    "tool_response": {
+      "type": "text",
+      "file": {
+        "filePath": "/Users/me/.captain-dev/worktrees/contract/README.md",
+        "content": "# contract\n",
+        "numLines": 2,
+        "startLine": 1,
+        "totalLines": 2
+      }
+    },
+    "tool_use_id": "toolu_01QsJ7v7nKQJjAmUXb7LEtvN",
+    "duration_ms": 12
+  },
+  "PostToolUse.bash": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "prompt_id": "0d94e36c-f8fc-40d1-bf4b-6f250fc4809e",
+    "permission_mode": "auto",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo captain-contract"
+    },
+    "tool_response": {
+      "stdout": "captain-contract",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+    },
+    "tool_use_id": "toolu_01EakSfp9t1KrYi4ZBzME1nE",
+    "duration_ms": 36
+  },
+  "PostToolUse.edit": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "prompt_id": "0d94e36c-f8fc-40d1-bf4b-6f250fc4809e",
+    "permission_mode": "auto",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+      "file_path": "/Users/me/.captain-dev/worktrees/contract/README.md",
+      "old_string": "# contract\n",
+      "new_string": "# contract\nok\n",
+      "replace_all": false
+    },
+    "tool_response": {
+      "filePath": "/Users/me/.captain-dev/worktrees/contract/README.md",
+      "oldString": "# contract\n",
+      "newString": "# contract\nok\n",
+      "originalFile": "# contract\n",
+      "structuredPatch": [
+        {
+          "oldStart": 1,
+          "oldLines": 1,
+          "newStart": 1,
+          "newLines": 2,
+          "lines": [" # contract", "+ok"]
+        }
+      ],
+      "userModified": false,
+      "replaceAll": false
+    },
+    "tool_use_id": "toolu_013ff7tXCb1pJPRcRR5KKtUn",
+    "duration_ms": 10
+  },
+  "PostToolUseFailure": {
+    "session_id": "ba96f227-2f96-4868-9a28-5b66e9551366",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/ba96f227-2f96-4868-9a28-5b66e9551366.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "prompt_id": "920ba324-8751-4c25-af8d-831423b16dd6",
+    "permission_mode": "auto",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "ls ./no-such-file",
+      "description": "List a nonexistent path to check the error output"
+    },
+    "tool_use_id": "toolu_01EcxiDjL4kUDEsX9Ho3kjwK",
+    "error": "Exit code 1\nls: ./no-such-file: No such file or directory",
+    "is_interrupt": false,
+    "duration_ms": 630
+  },
+  "PermissionRequest": {
+    "session_id": "ddaae91f-fbc2-4ae6-b1e2-c42247330b4c",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/ddaae91f-fbc2-4ae6-b1e2-c42247330b4c.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "prompt_id": "be8cceae-5005-40b3-bcec-6728017ae828",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "touch made-by-claude.txt && ls -l made-by-claude.txt",
+      "description": "Create made-by-claude.txt in the working directory and confirm it exists"
+    },
+    "permission_suggestions": [
+      {
+        "type": "addDirectories",
+        "directories": ["/Users/me/.captain-dev/worktrees/contract"],
+        "destination": "session"
+      },
+      {
+        "type": "setMode",
+        "mode": "acceptEdits",
+        "destination": "session"
+      }
+    ]
+  },
+  "Stop": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "prompt_id": "0d94e36c-f8fc-40d1-bf4b-6f250fc4809e",
+    "permission_mode": "auto",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "DONE",
+    "background_tasks": [],
+    "session_crons": []
+  },
+  "SessionEnd": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "prompt_id": "0c8ef8f6-0c9e-4af0-bad9-fe07e3409aca",
+    "hook_event_name": "SessionEnd",
+    "reason": "prompt_input_exit"
+  },
+  "statusline": {
+    "session_id": "7739c215-7aab-4cce-9538-c96d234d7c3e",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me--captain-dev-worktrees-contract/7739c215-7aab-4cce-9538-c96d234d7c3e.jsonl",
+    "cwd": "/Users/me/.captain-dev/worktrees/contract",
+    "scratchpad_dir": "/private/tmp/claude-501/s/000000000000/scratchpad",
+    "prompt_id": "0d94e36c-f8fc-40d1-bf4b-6f250fc4809e",
+    "effort": {
+      "level": "medium"
+    },
+    "session_name": "Captain-contract run with README.md",
+    "model": {
+      "id": "claude-haiku-5-5",
+      "display_name": "Haiku 5.5"
+    },
+    "workspace": {
+      "current_dir": "/Users/me/.captain-dev/worktrees/contract",
+      "project_dir": "/Users/me/.captain-dev/worktrees/contract",
+      "added_dirs": []
+    },
+    "version": "2.1.347",
+    "output_style": {
+      "name": "default"
+    },
+    "cost": {
+      "total_cost_usd": 0.007895649999999999,
+      "total_duration_ms": 10573,
+      "total_api_duration_ms": 9351,
+      "total_lines_added": 1,
+      "total_lines_removed": 0
+    },
+    "context_window": {
+      "total_input_tokens": 50334,
+      "total_output_tokens": 279,
+      "context_window_size": 1000000,
+      "current_usage": {
+        "input_tokens": 2,
+        "output_tokens": 279,
+        "cache_creation_input_tokens": 525,
+        "cache_read_input_tokens": 49807
+      },
+      "used_percentage": 13,
+      "remaining_percentage": 87
+    },
+    "exceeds_200k_tokens": false,
+    "prompt_cache": {
+      "warm": true,
+      "caching_observed": true,
+      "ttl": "1h",
+      "expires_at": 1797294714,
+      "requests": 3,
+      "misses": 0,
+      "expected_rebuilds": 0,
+      "hit_ratio": 0.786865864144454,
+      "cache_write_tokens": 29739,
+      "miss_recache_tokens": 0,
+      "last_miss_at": null,
+      "last_miss_cause": null,
+      "miss_causes": {},
+      "recache_tokens_if_cold": 50334
+    },
+    "fast_mode": false,
+    "thinking": {
+      "enabled": true
+    },
+    "rate_limits": {
+      "five_hour": {
+        "used_percentage": 61,
+        "resets_at": 1797297600
+      },
+      "seven_day": {
+        "used_percentage": 14,
+        "resets_at": 1797703200
+      }
+    }
+  }
+}

@@ -1,0 +1,121 @@
+import type { LaunchPlan, Precondition, SpawnSpec } from '../types.ts';
+import { rolePrompt } from './role-prompt.ts';
+import { buildSettings } from './settings.ts';
+
+/**
+ * Variables copied from the daemon's environment. Everything else is dropped: a daemon started from
+ * inside another Claude session carries CLAUDE_CODE_* variables that change the child's behaviour,
+ * and some (DISABLE_TELEMETRY, DO_NOT_TRACK…) switch off the inbox socket (spike §2, §9).
+ */
+export const ENV_ALLOWLIST = [
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'PATH',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TMPDIR',
+] as const;
+
+/** Unix socket paths are limited to 104 bytes on macOS (108 on Linux). */
+export const MAX_SOCKET_PATH = 103;
+
+function dirname(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i <= 0 ? '/' : path.slice(0, i);
+}
+
+export function buildEnv(spec: SpawnSpec, kind: LaunchPlan['kind']): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of ENV_ALLOWLIST) {
+    const value = spec.hostEnv[key];
+    if (value !== undefined && value !== '') env[key] = value;
+  }
+  // Agents call `cap`; the daemon's own copy comes first so agent and daemon never differ (§7.7).
+  const capDir = dirname(spec.capPath);
+  env['PATH'] = env['PATH'] === undefined ? capDir : `${capDir}:${env['PATH']}`;
+  if (kind === 'pty') {
+    env['TERM'] = 'xterm-256color';
+    env['COLORTERM'] = 'truecolor';
+  }
+  return { ...env, ...spec.captainEnv };
+}
+
+export function plan(spec: SpawnSpec): LaunchPlan {
+  const kind: LaunchPlan['kind'] =
+    spec.role === 'captain' || spec.role === 'verifier' ? 'headless' : 'pty';
+  const settingsPath = `${spec.runDir}/claude-settings.json`;
+  const inboxPath = `${spec.runDir}/inbox.sock`;
+  if (inboxPath.length > MAX_SOCKET_PATH) {
+    throw new Error(
+      `inbox socket path is ${inboxPath.length} bytes, over the ${MAX_SOCKET_PATH}-byte limit: ${inboxPath}`,
+    );
+  }
+
+  const args: string[] = [];
+  if (kind === 'headless') {
+    // stream-json output requires --verbose in print mode.
+    args.push('-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose');
+  }
+  // A resume keeps the session id; a fresh run pre-allocates it so hooks can be matched at once.
+  if (spec.resume === undefined) args.push('--session-id', spec.sessionRef);
+  else args.push('--resume', spec.sessionRef);
+  args.push('--model', spec.model);
+  if (spec.effort !== undefined) args.push('--effort', spec.effort);
+  args.push('--settings', settingsPath);
+  args.push('--messaging-socket-path', inboxPath);
+  // On resume Claude reuses the system prompt recorded at the first request (§8.2).
+  if (spec.resume === undefined) args.push('--append-system-prompt', rolePrompt(spec.role));
+
+  const p = spec.policy;
+  if (p.allowedTools !== undefined)
+    args.push('--allowedTools', ...p.allowedTools, ...(p.allowRules ?? []));
+  else if (p.allowRules !== undefined && p.allowRules.length > 0)
+    args.push('--allowedTools', ...p.allowRules);
+  const deny = [...(p.disallowedTools ?? []), ...(p.denyRules ?? [])];
+  if (deny.length > 0) args.push('--disallowedTools', ...deny);
+  if (p.permissionMode !== undefined) args.push('--permission-mode', p.permissionMode);
+  if (kind === 'headless') {
+    if (p.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(p.maxBudgetUsd));
+    if (p.maxTurns !== undefined) args.push('--max-turns', String(p.maxTurns));
+  }
+
+  const firstMessage = spec.resume === undefined ? spec.brief : (spec.resume.note ?? spec.brief);
+  let stdinLines: unknown[] | undefined;
+  if (kind === 'pty') {
+    // Variadic flags (--allowedTools) swallow a trailing prompt unless `--` ends the options (spike §4).
+    args.push('--', firstMessage);
+  } else {
+    stdinLines = [userLine(firstMessage)];
+  }
+
+  // `-p` skips the trust dialog, so only interactive runs need the directory trusted (spike §8).
+  const preconditions: Precondition[] =
+    kind === 'pty' ? [{ kind: 'workspace_trust', path: spec.cwd }] : [];
+
+  return {
+    kind,
+    file: spec.agentPath ?? 'claude',
+    args,
+    env: buildEnv(spec, kind),
+    cwd: spec.cwd,
+    sessionRef: spec.sessionRef,
+    inboxPath,
+    ...(stdinLines === undefined ? {} : { stdinLines }),
+    setupFiles: [
+      {
+        path: settingsPath,
+        content: `${JSON.stringify(buildSettings(spec.capPath), null, 2)}\n`,
+        mode: 0o600,
+      },
+    ],
+    preconditions,
+  };
+}
+
+/** One user message on a stream-json stdin. */
+export function userLine(text: string): unknown {
+  return { type: 'user', message: { role: 'user', content: text } };
+}

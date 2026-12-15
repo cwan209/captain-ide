@@ -1,5 +1,9 @@
 # captain-ide
-Captain: a task-centric, model-agnostic agent IDE
+
+Captain: a task-centric, model-agnostic agent IDE.
+
+Status: early. Design in [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md); development setup in
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 

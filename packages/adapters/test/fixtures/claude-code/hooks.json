@@ -1,0 +1,109 @@
+{
+  "SessionStart": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "transcript_path": "/Users/me/.claude/projects/x/6f1d2c3b.jsonl",
+    "cwd": "/Users/me/repos/demo",
+    "hook_event_name": "SessionStart",
+    "source": "startup"
+  },
+  "UserPromptSubmit": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "run the tests before changing anything",
+    "permission_mode": "default"
+  },
+  "PostToolUse.bash_pr": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_use_id": "toolu_01",
+    "tool_input": {
+      "command": "gh pr create --fill",
+      "description": "Open PR"
+    },
+    "tool_response": {
+      "stdout": "https://github.com/owner/repo/pull/12\n",
+      "stderr": "",
+      "interrupted": false
+    },
+    "duration_ms": 2140,
+    "model": "claude-haiku-4-5",
+    "effort": {
+      "level": "medium"
+    },
+    "context_window": {
+      "context_window_size": 200000
+    }
+  },
+  "PostToolUse.edit": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+      "file_path": "/Users/me/repos/demo/src/a.ts",
+      "old_string": "a",
+      "new_string": "b"
+    },
+    "tool_response": {
+      "filePath": "/Users/me/repos/demo/src/a.ts"
+    }
+  },
+  "PermissionRequest": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "rm -rf build"
+    }
+  },
+  "Stop": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "Stop",
+    "last_assistant_message": "Done. Tests pass.",
+    "background_tasks": [],
+    "session_crons": [],
+    "stop_hook_active": false
+  },
+  "Stop.background": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "Stop",
+    "last_assistant_message": "Started the dev server.",
+    "background_tasks": [
+      {
+        "id": "bg1",
+        "command": "pnpm dev"
+      }
+    ],
+    "stop_hook_active": false
+  },
+  "StopFailure": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "StopFailure",
+    "error_type": "rate_limit_error",
+    "message": "429 rate limit reached"
+  },
+  "Interrupt": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "Interrupt"
+  },
+  "SessionEnd": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "hook_event_name": "SessionEnd",
+    "reason": "prompt_input_exit"
+  },
+  "statusline": {
+    "session_id": "6f1d2c3b-0000-4000-8000-000000000001",
+    "model": {
+      "id": "claude-haiku-4-5"
+    },
+    "cost": {
+      "total_cost_usd": 0.0123,
+      "total_duration_ms": 45000
+    },
+    "context_window": {
+      "total_input_tokens": 62000,
+      "context_window_size": 1000000,
+      "used_percentage": 15
+    }
+  }
+}

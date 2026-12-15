@@ -1,0 +1,211 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { newId, type RunId } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { collectTree, parsePs, type ProcRow } from '../src/domains/runs/procTree.ts';
+import { Screen } from '../src/domains/runs/screen.ts';
+import { Supervisor, listProcesses, type ExitInfo } from '../src/domains/runs/supervisor.ts';
+import { quietLog, until } from './helpers.ts';
+import type { LaunchPlan } from '@captain/adapters';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function supervisor(exits: Map<RunId, ExitInfo>) {
+  const runsDir = mkdtempSync('/tmp/cpt-runs-');
+  dirs.push(runsDir);
+  return new Supervisor({
+    runsDir,
+    log: quietLog,
+    trust: () => Promise.resolve('trusted'),
+    graceMs: 300,
+    procRefreshMs: 100,
+    hooks: {
+      streamLine: () => undefined,
+      screenChanged: () => undefined,
+      exited: (id, info) => exits.set(id, info),
+    },
+  });
+}
+
+function shPlan(script: string, over: Partial<LaunchPlan> = {}): LaunchPlan {
+  return {
+    kind: 'pty',
+    file: '/bin/sh',
+    args: ['-c', script],
+    env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', TERM: 'xterm-256color' },
+    cwd: '/tmp',
+    sessionRef: crypto.randomUUID(),
+    setupFiles: [],
+    preconditions: [],
+    ...over,
+  };
+}
+
+const isAlive = async (pid: number) => (await listProcesses()).some((p) => p.pid === pid);
+
+describe('Supervisor', () => {
+  test('stop reaps the whole tree, including a child that left the process group', async () => {
+    const exits = new Map<RunId, ExitInfo>();
+    const sup = supervisor(exits);
+    const id = newId('run') as RunId;
+    const started = await sup.start(
+      id,
+      shPlan(
+        "sleep 300 & perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 301 & echo ready; wait",
+      ),
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    // Wait until both sleeps exist and a proc record has captured them.
+    const kids = await until<ProcRow[]>(
+      async () => {
+        const tree = collectTree(await listProcesses(), started.pid, started.pid);
+        return tree.length >= 3 ? tree : undefined;
+      },
+      5000,
+      'children',
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    const info = await sup.stop(id);
+    expect(info?.stoppedByUs).toBe(true);
+    expect(exits.get(id)?.stoppedByUs).toBe(true);
+    for (const k of kids)
+      await until(async () => !(await isAlive(k.pid)), 3000, `pid ${k.pid} gone`);
+    expect(sup.active()).toEqual([]);
+  }, 15_000);
+
+  test('one live process per session', async () => {
+    const sup = supervisor(new Map());
+    const plan = shPlan('sleep 30');
+    const a = newId('run') as RunId;
+    await sup.start(a, plan);
+    await expect(sup.start(newId('run') as RunId, plan)).rejects.toThrow(/one process per session/);
+    await sup.stop(a, { force: true });
+  });
+
+  test('pty bytes only at an empty prompt; untrusted directory never spawns', async () => {
+    const sup = supervisor(new Map());
+    const id = newId('run') as RunId;
+    await sup.start(id, shPlan("printf 'Do you trust this folder?'; sleep 30"));
+    await until(() => sup.probe(id)?.lines[0]?.includes('trust'), 3000, 'dialog');
+    expect(
+      await sup.deliver(id, { via: 'pty', bytes: '\r', requireInputPrompt: true }, () => false),
+    ).toBe('not_at_prompt');
+    await sup.stop(id, { force: true });
+
+    const blocked = new Supervisor({
+      runsDir: '/tmp',
+      log: quietLog,
+      trust: () => Promise.resolve('untrusted'),
+      hooks: {
+        streamLine: () => undefined,
+        screenChanged: () => undefined,
+        exited: () => undefined,
+      },
+    });
+    const r = await blocked.start(
+      newId('run') as RunId,
+      shPlan('true', { preconditions: [{ kind: 'workspace_trust', path: '/x' }] }),
+    );
+    expect(r).toEqual({ ok: false, reason: 'workspace_trust', path: '/x' });
+
+    // A directory Captain owns: the grant is recorded, then the run starts.
+    let trusted = false;
+    const granting = new Supervisor({
+      runsDir: mkdtempSync('/tmp/cpt-runs-'),
+      log: quietLog,
+      trust: () => Promise.resolve(trusted ? 'trusted' : 'untrusted'),
+      grantTrust: (dir) => {
+        trusted = dir === '/captain/worktrees/w1';
+        return Promise.resolve(trusted);
+      },
+      hooks: {
+        streamLine: () => undefined,
+        screenChanged: () => undefined,
+        exited: () => undefined,
+      },
+    });
+    const ok = await granting.start(
+      newId('run') as RunId,
+      shPlan('true', {
+        preconditions: [{ kind: 'workspace_trust', path: '/captain/worktrees/w1' }],
+      }),
+    );
+    expect(ok).toMatchObject({ ok: true });
+  });
+
+  test('headless: stdin lines in, stream lines out, closing stdin ends it normally', async () => {
+    const lines: unknown[] = [];
+    const exits = new Map<RunId, ExitInfo>();
+    const runsDir = mkdtempSync('/tmp/cpt-runs-');
+    dirs.push(runsDir);
+    const sup = new Supervisor({
+      runsDir,
+      log: quietLog,
+      trust: () => Promise.resolve('trusted'),
+      graceMs: 2000,
+      hooks: {
+        streamLine: (_id, d) => lines.push(d),
+        screenChanged: () => undefined,
+        exited: (id, i) => exits.set(id, i),
+      },
+    });
+    const id = newId('run') as RunId;
+    // Echo each stdin line back as {"type":"echo",...}; exit 1 on EOF like claude -p (spike §3).
+    const script =
+      'while IFS= read -r l; do printf \'{"type":"echo","got":%s}\\n\' "$l"; done; exit 1';
+    await sup.start(id, { ...shPlan(script), kind: 'headless', stdinLines: [{ n: 1 }] });
+    expect(await sup.deliver(id, { via: 'stdin', line: { n: 2 } }, () => false)).toBe('delivered');
+    await until(() => lines.length === 2, 3000, 'two lines');
+    expect(lines).toEqual([
+      { type: 'echo', got: { n: 1 } },
+      { type: 'echo', got: { n: 2 } },
+    ]);
+    const info = await sup.stop(id);
+    expect(info).toMatchObject({ exitCode: 1, stoppedByUs: true });
+  });
+});
+
+describe('Screen', () => {
+  test('snapshot + pending reproduce the screen while parsing is in flight', async () => {
+    const s = new Screen(40, 6);
+    s.write('line one\r\n\u001b[1mbold\u001b[0m\r\n');
+    const { snapshot, pending } = s.snapshot();
+    s.write('after\r\n');
+    await s.flush();
+    const { Terminal } = (await import('@xterm/headless')).default;
+    const t = new Terminal({ cols: snapshot.cols, rows: snapshot.rows, allowProposedApi: true });
+    await new Promise<void>((r) => {
+      t.write(snapshot.data + pending + 'after\r\n', r);
+    });
+    expect(s.text(10)).toBe('line one\nbold\nafter');
+    const shown = [0, 1, 2].map((i) => t.buffer.active.getLine(i)?.translateToString(true));
+    expect(shown).toEqual(['line one', 'bold', 'after']);
+    t.dispose();
+    s.dispose();
+  });
+});
+
+describe('procTree', () => {
+  test('parsePs and collectTree follow ppid and group', () => {
+    const rows = parsePs(
+      [
+        '  10     1    10 Mon Dec 14 21:56:56 2026',
+        '  11    10    10 Mon Dec 14 21:56:57 2026',
+        '  12    11    12 Mon Dec 14 21:56:58 2026',
+        '  13     1    10 Mon Dec 14 21:56:59 2026',
+        '  14     1    14 Mon Dec 14 21:57:00 2026',
+        'garbage',
+      ].join('\n'),
+    );
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toEqual({ pid: 10, ppid: 1, pgid: 10, start: 'Mon Dec 14 21:56:56 2026' });
+    expect(
+      collectTree(rows, 10, 10)
+        .map((r) => r.pid)
+        .sort(),
+    ).toEqual([10, 11, 12, 13]);
+  });
+});

@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+design/
+docs/
+dist/
+coverage/
+test-results/
+playwright-report/

@@ -1,0 +1,72 @@
+import { expect, test } from './fixtures.ts';
+
+test('a live run shows its terminal; messages go to the agent', async ({ app }) => {
+  await app.getByRole('link', { name: 'Model-agnostic agent adapters' }).click();
+  await app.getByRole('link', { name: 'Codex adapter' }).click();
+  await expect(app.getByRole('heading', { name: 'Codex adapter' })).toBeVisible();
+
+  const terminal = app.getByTestId('terminal');
+  await expect(terminal).toHaveAttribute('data-phase', 'live');
+  await expect(terminal).toContainText('Claude Code');
+
+  await app.getByLabel('Message to agent').fill('run the tests before changing anything');
+  await app.getByRole('button', { name: 'Send' }).click();
+  await expect(app.getByText(/Queued|Delivered/)).toBeVisible();
+});
+
+test('Run starts a run whose terminal streams, then Stop ends it', async ({ app }) => {
+  await app.getByLabel('New task title').fill('Smoke run');
+  await app.keyboard.press('Enter');
+  await app.getByRole('link', { name: 'Smoke run' }).click();
+  await expect(app.getByText('No runs yet.')).toBeVisible();
+
+  await app.getByRole('button', { name: /^Run/ }).click();
+  const terminal = app.getByTestId('terminal');
+  await expect(terminal).toContainText('Two tests pass');
+  await expect(app.locator('tr[data-run-id]')).toHaveCount(1);
+  await expect(app.locator('tr[data-run-id]')).toContainText('idle, at prompt');
+
+  await app.getByRole('button', { name: 'Stop run' }).click();
+  await expect(app.locator('tr[data-run-id]')).toContainText('exited');
+  await expect(app.getByText('This run has ended.')).toBeVisible();
+  await expect(app.getByRole('button', { name: /^Run/ })).toBeVisible();
+});
+
+test('take over sends keystrokes to the terminal until handed back', async ({ app }) => {
+  await app.getByRole('link', { name: 'Wiki ↔ task backlinks + superseded' }).click();
+  await app.getByRole('link', { name: 'FTS over wiki pages' }).click();
+  const terminal = app.getByTestId('terminal');
+  await expect(terminal).toHaveAttribute('data-phase', 'live');
+
+  await app.getByRole('tab', { name: 'Take over terminal' }).click();
+  await expect(app.getByText('Automatic messages are paused')).toBeVisible();
+  await expect(app.locator('tr[data-run-id]').first()).toContainText('taken over');
+  await terminal.click();
+  await app.keyboard.type('echo hi');
+  await app.keyboard.press('Enter');
+  await expect(terminal).toContainText('(you typed) echo hi');
+
+  await app.getByRole('button', { name: 'Hand back' }).click();
+  await expect(app.getByLabel('Message to agent')).toBeVisible();
+  await terminal.click();
+  await app.keyboard.type('nope');
+  await expect(terminal).not.toContainText('nope');
+});
+
+test('a finished run is not attached; back returns home', async ({ app }) => {
+  await app.getByRole('link', { name: 'Model-agnostic agent adapters' }).click();
+  await app.getByRole('link', { name: 'Claude Code adapter' }).click();
+  await expect(app.locator('tr[data-run-id]')).toContainText('exited');
+  await expect(app.getByText('This run has ended.')).toBeVisible();
+  await expect(app.getByTestId('terminal')).toHaveCount(0);
+  await expect(app.getByRole('button', { name: /^Run/ })).toBeVisible();
+  await app.goBack();
+  await app.goBack();
+  await expect(app.locator('tbody tr')).toHaveCount(5);
+});
+
+test('unknown task id shows an error, not a blank page', async ({ app }) => {
+  await app.goto('/?latency=5#/task/t_deadbeef');
+  await expect(app.getByRole('alert')).toContainText('no task');
+  await expect(app.getByRole('link', { name: 'Back to tasks' })).toBeVisible();
+});

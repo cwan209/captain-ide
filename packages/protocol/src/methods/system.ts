@@ -1,0 +1,62 @@
+import { z } from 'zod';
+import { ActorSchema } from '../common.ts';
+import { ActorKindSchema } from '../enums.ts';
+import { RunIdSchema, TaskIdSchema } from '../ids.ts';
+import { READ_ANY } from '../permissions.ts';
+import { defineMethods, method } from './define.ts';
+
+export const IdentitySchema = z.object({
+  actor: ActorSchema,
+  kind: ActorKindSchema,
+  runId: RunIdSchema.nullable(),
+  taskId: TaskIdSchema.nullable(),
+  /** Root of the subtree a leader may change. */
+  scopeRootId: TaskIdSchema.nullable(),
+  /** Method names this caller may call (scope still applies per resource). */
+  allowedMethods: z.array(z.string()),
+  limits: z.object({
+    spawnsPerMinute: z.int().nonnegative(),
+    maxTreeDepth: z.int().positive(),
+    maxChildrenPerAgent: z.int().nonnegative(),
+  }),
+});
+export type Identity = z.infer<typeof IdentitySchema>;
+
+/**
+ * `starting`: only system.status and run.signal are served while hooks are replayed and runs
+ * reconciled (§7.2). `safe_mode`: crash loop, nothing is resumed or scheduled (§7.5).
+ */
+export const DaemonPhaseSchema = z.enum(['starting', 'ready', 'draining', 'safe_mode']);
+export type DaemonPhase = z.infer<typeof DaemonPhaseSchema>;
+
+export const DaemonStatusSchema = z.object({
+  protocol: z.string(),
+  buildHash: z.string(),
+  daemonEpoch: z.int().nonnegative(),
+  phase: DaemonPhaseSchema,
+  pid: z.int().positive(),
+  startedAt: z.iso.datetime({ offset: false }),
+  liveRuns: z.int().nonnegative(),
+});
+export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
+
+export const systemMethods = defineMethods('system', {
+  whoami: method({
+    summary:
+      'Who am I: actor, role, task, permissions and limits. An agent should call this first.',
+    params: z.object({}),
+    result: IdentitySchema,
+    mutates: false,
+    perm: READ_ANY,
+    cli: { path: ['whoami'], examples: ['cap whoami --json'] },
+  }),
+
+  status: method({
+    summary: 'Daemon status: build, epoch, startup phase and live runs. Served during startup too.',
+    params: z.object({}),
+    result: DaemonStatusSchema,
+    mutates: false,
+    perm: READ_ANY,
+    cli: { path: ['status'], examples: ['cap status --json'] },
+  }),
+});

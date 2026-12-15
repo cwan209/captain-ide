@@ -1,0 +1,102 @@
+import { CaptainError, type MethodDef } from '@captain/protocol';
+import type { Caller } from './identity.ts';
+
+/** What a scope check needs from the task store: parents of tasks and the task of a run. */
+export interface ScopeLookup {
+  /** Full task id and its parent; throws not_found for an unknown ref. */
+  task(ref: string): { id: string; parentId: string | null };
+  /** The task a run belongs to; throws not_found for an unknown ref. */
+  taskOfRun(ref: string): string | null;
+}
+
+/** Params that name a task, per method family. Run methods name a run by `id`. */
+const TASK_KEYS = ['id', 'parentId', 'newParentId', 'taskId', 'blockerId', 'blockedId'] as const;
+
+/**
+ * Evaluates protocol's declarative rule for one call (§10.4).
+ * - own_task: every task the call names is the caller's own task.
+ * - subtree: every task the call names is the caller's task or below it.
+ * Asks routing (routed_to_me) and external tokens are refused until they exist: refusing is the
+ * safe direction while they can't be checked.
+ */
+export function authorize(
+  caller: Caller,
+  def: MethodDef,
+  params: unknown,
+  lookup: ScopeLookup,
+): void {
+  const scope = def.perm[caller.kind];
+  if (scope === undefined) {
+    throw new CaptainError('forbidden', `${caller.kind} may not call ${def.name}`);
+  }
+  const p: Record<string, unknown> =
+    typeof params === 'object' && params !== null ? (params as Record<string, unknown>) : {};
+  switch (scope) {
+    case 'any':
+      return;
+    case 'own_run': {
+      if (caller.run === null)
+        throw new CaptainError('forbidden', `${def.name} is for agent runs only`);
+      // Without an id the method acts on the caller's own run.
+      if (p['id'] === undefined || p['id'] === caller.run.id) return;
+      throw new CaptainError('forbidden', `${def.name}: a run may only act on itself`);
+    }
+    case 'own_task':
+    case 'subtree': {
+      const root = caller.run?.taskId ?? null;
+      if (root === null)
+        throw new CaptainError('forbidden', `${def.name}: the caller's run has no task`);
+      const targets = targetsOf(def.name, p, lookup);
+      // A call that names no task acts on the caller's own (ask.create) or creates a top-level
+      // task (task.create), which only the user and Captain may do.
+      if (targets.length === 0 && def.name === 'task.create') {
+        throw new CaptainError('forbidden', `${def.name}: agents create tasks under their own`);
+      }
+      for (const t of targets) {
+        const ok = scope === 'own_task' ? t === root : isWithin(t, root, lookup);
+        if (!ok) {
+          throw new CaptainError(
+            'forbidden',
+            `${def.name}: ${t} is outside this run's ${scope === 'own_task' ? 'task' : 'subtree'}`,
+          );
+        }
+      }
+      return;
+    }
+    case 'routed_to_me':
+    case 'token':
+      throw new CaptainError(
+        'forbidden',
+        `${def.name}: scope '${scope}' for ${caller.kind} is not enforceable yet`,
+      );
+  }
+}
+
+function targetsOf(method: string, p: Record<string, unknown>, lookup: ScopeLookup): string[] {
+  if (method.startsWith('run.')) {
+    const ref = p['id'] ?? p['taskId'];
+    if (typeof ref !== 'string') return [];
+    // run.start names a task; the others name a run.
+    if (method === 'run.start') return [lookup.task(ref).id];
+    const task = lookup.taskOfRun(ref);
+    if (task === null) throw new CaptainError('forbidden', `${method}: run ${ref} has no task`);
+    return [task];
+  }
+  const out: string[] = [];
+  for (const key of TASK_KEYS) {
+    const ref = p[key];
+    if (typeof ref === 'string') out.push(lookup.task(ref).id);
+  }
+  return out;
+}
+
+function isWithin(task: string, root: string, lookup: ScopeLookup): boolean {
+  const seen = new Set<string>();
+  let cur: string | null = task;
+  while (cur !== null && !seen.has(cur)) {
+    if (cur === root) return true;
+    seen.add(cur);
+    cur = lookup.task(cur).parentId;
+  }
+  return false;
+}

@@ -1,0 +1,41 @@
+import type { z } from 'zod';
+import { askMethods } from './ask.ts';
+import { eventsMethods } from './events.ts';
+import { runMethods } from './run.ts';
+import { systemMethods } from './system.ts';
+import { taskMethods } from './task.ts';
+
+export * from './define.ts';
+export {
+  DaemonPhaseSchema,
+  DaemonStatusSchema,
+  IdentitySchema,
+  type DaemonPhase,
+  type DaemonStatus,
+  type Identity,
+} from './system.ts';
+export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
+
+/**
+ * The one method table (§10.1). Daemon dispatch, permission checks, `cap` and the UI all derive
+ * from it. A UI action that is not a method here does not exist.
+ */
+export const METHODS = {
+  ...systemMethods,
+  ...taskMethods,
+  ...runMethods,
+  ...askMethods,
+  ...eventsMethods,
+};
+
+export type Methods = typeof METHODS;
+export type MethodName = keyof Methods;
+export type ParamsOf<M extends MethodName> = z.input<Methods[M]['params']>;
+export type ParsedParamsOf<M extends MethodName> = z.output<Methods[M]['params']>;
+export type ResultOf<M extends MethodName> = z.output<Methods[M]['result']>;
+
+export const METHOD_NAMES = Object.keys(METHODS) as MethodName[];
+
+export function isMethodName(name: string): name is MethodName {
+  return Object.hasOwn(METHODS, name);
+}

@@ -1,0 +1,135 @@
+import type {
+  CleanupJob,
+  Core,
+  CommandOutput,
+  CreateRunParams,
+  Ctx,
+  RunRecord,
+  UsageParams,
+} from '@captain/core';
+import {
+  CaptainError,
+  type Actor,
+  type AskKind,
+  type ParsedParamsOf,
+  type ResultOf,
+  type Run,
+  type RunId,
+  type RunState,
+  type Confidence,
+} from '@captain/protocol';
+import type { Bus } from '../../bus.ts';
+
+/**
+ * The runs domain's door into core: every write is a core command (one transaction = state +
+ * events), and every command's events are published on the bus afterwards (§4.6).
+ */
+export class RunRepo {
+  private readonly core: Core;
+  private readonly bus: Bus;
+  private readonly now: () => string;
+
+  constructor(core: Core, bus: Bus, now: () => string) {
+    this.core = core;
+    this.bus = bus;
+    this.now = now;
+  }
+
+  private ctx(actor: Actor = 'system'): Ctx {
+    return { actor, now: this.now() };
+  }
+
+  private publish<R>(out: CommandOutput<R>): R {
+    if (out.events.length > 0) this.bus.emit('core.events', out.events);
+    return out.result;
+  }
+
+  private changed(rec: RunRecord): RunRecord {
+    this.bus.emit('run.changed', this.core.query.runs.get({ id: rec.id }).run);
+    return rec;
+  }
+
+  create(p: CreateRunParams, actor: Actor): RunRecord {
+    return this.changed(this.publish(this.core.cmd.runs.create(this.ctx(actor), p)).run);
+  }
+
+  started(p: Parameters<Core['cmd']['runs']['started']>[1]): RunRecord {
+    return this.changed(this.publish(this.core.cmd.runs.started(this.ctx(), p)).run);
+  }
+
+  /** A legal transition, or null when the table forbids it (a late hook must not move a run back). */
+  transition(
+    id: RunId,
+    to: RunState,
+    confidence: Confidence,
+    signal?: string,
+    exitCode?: number | null,
+  ): RunRecord | null {
+    try {
+      const out = this.core.cmd.runs.transition(this.ctx(), {
+        id,
+        to,
+        confidence,
+        ...(signal === undefined ? {} : { signal }),
+        ...(exitCode === undefined ? {} : { exitCode }),
+      });
+      return this.changed(this.publish(out).run);
+    } catch (err) {
+      if (err instanceof CaptainError && err.code === 'conflict') return null;
+      throw err;
+    }
+  }
+
+  touch(id: RunId, p: { signal?: string; outputAt?: string }): void {
+    this.core.cmd.runs.touch(this.ctx(), { id, ...p });
+  }
+
+  usage(p: UsageParams): void {
+    this.changed(this.publish(this.core.cmd.runs.usage(this.ctx(), p)).run);
+  }
+
+  update(p: Parameters<Core['cmd']['runs']['update']>[1], actor: Actor = 'system'): RunRecord {
+    return this.changed(this.publish(this.core.cmd.runs.update(this.ctx(actor), p)).run);
+  }
+
+  /** Internal row (pids, token): daemon only. */
+  record(ref: string): RunRecord {
+    return this.core.query.runs.record(ref);
+  }
+
+  get(ref: string): Run {
+    return this.core.query.runs.get({ id: ref }).run;
+  }
+
+  list(p: ParsedParamsOf<'run.list'>): ResultOf<'run.list'> {
+    return this.core.query.runs.list(p);
+  }
+
+  active(): RunRecord[] {
+    return this.core.query.runs.active();
+  }
+
+  byToken(token: string): RunRecord | null {
+    return this.core.query.runs.byToken(token);
+  }
+
+  ask(p: { body: string; kind: AskKind; runId: RunId; taskId: string | null }): void {
+    this.publish(
+      this.core.cmd.asks.create(this.ctx(), {
+        body: p.body,
+        kind: p.kind,
+        runId: p.runId,
+        ...(p.taskId === null ? {} : { taskId: p.taskId }),
+      }),
+    );
+  }
+
+  /** Cleanup jobs left by task.delete (§5.9): files are removed after the delete commits. */
+  pendingCleanups(): CleanupJob[] {
+    return this.core.query.cleanup.pending();
+  }
+
+  reportCleanup(id: string, results: readonly { target: string; error?: string }[]): CleanupJob {
+    return this.core.cmd.cleanup.report(this.ctx(), { id, results }).result.job;
+  }
+}
