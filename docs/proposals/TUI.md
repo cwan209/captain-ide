@@ -51,6 +51,8 @@
 
 ## 3. 布局草图
 
+设计稿（6 屏：Home、全屏 run、Needs you、分屏、树、键位）：https://claude.ai/artifact/LQqj2hLpBhvQgF88ZRdKx1 。下面是 ASCII 版。
+
 **Home（默认）**
 
 ```
