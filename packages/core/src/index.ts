@@ -42,7 +42,7 @@ export type {
   TouchParams,
 } from './domains/runs/commands.ts';
 export type { CreateAskParams } from './domains/asks/commands.ts';
-export type { AddMessageParams } from './domains/captain/commands.ts';
+export type { AddMessageParams, CheckpointParams } from './domains/captain/commands.ts';
 export type { ObserveParams, ObservedItem } from './domains/sources/commands.ts';
 export type { ItemState } from './domains/sources/rows.ts';
 export type { Command, CommandOutput, CoreEnv, Ctx, EventInput, NewId } from './tx.ts';
@@ -102,7 +102,10 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         reroute: askCmd.reroute,
         dismiss: askCmd.dismiss,
       }),
-      captain: bindAll(e, { addMessage: captainCmd.addMessage }),
+      captain: bindAll(e, {
+        addMessage: captainCmd.addMessage,
+        checkpoint: captainCmd.checkpoint,
+      }),
       sources: bindAll(e, {
         add: sourceCmd.add,
         set: sourceCmd.set,
@@ -144,6 +147,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         history: bind(db, captainQuery.history),
         latestRun: () => captainQuery.latestRun(db),
         resumableRun: () => captainQuery.resumableRun(db),
+        latestCheckpoint: () => captainQuery.latestCheckpoint(db),
       },
       sources: {
         list: () => sourceQuery.list(db),

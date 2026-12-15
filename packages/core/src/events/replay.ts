@@ -1,7 +1,7 @@
 import type { Event } from '@captain/protocol';
 import type { Db } from '../db/types.ts';
 import { ASK_COLUMNS } from '../domains/asks/rows.ts';
-import { CAPTAIN_MESSAGE_COLUMNS } from '../domains/captain/rows.ts';
+import { CAPTAIN_MESSAGE_COLUMNS, CHECKPOINT_COLUMNS } from '../domains/captain/rows.ts';
 import { RUN_COLUMNS } from '../domains/runs/rows.ts';
 import { TASK_COLUMNS } from '../domains/tasks/rows.ts';
 import { asRecord, insertRow, toColumns, updateRow } from '../sql.ts';
@@ -98,6 +98,9 @@ function apply(db: Db, e: Event): void {
       return;
     case 'captain.message_added':
       insertRow(db, 'captain_messages', toColumns(asRecord(p['message']), CAPTAIN_MESSAGE_COLUMNS));
+      return;
+    case 'captain.checkpointed':
+      insertRow(db, 'checkpoints', toColumns(asRecord(p['checkpoint']), CHECKPOINT_COLUMNS));
       return;
     case 'daemon.started':
       db.prepare(

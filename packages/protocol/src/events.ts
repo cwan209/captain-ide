@@ -30,6 +30,7 @@ export const EVENT_TYPES = [
   'ask.dismissed',
   'ask.routed',
   'captain.message_added',
+  'captain.checkpointed',
   'source.added',
   'source.updated',
   'source.removed',

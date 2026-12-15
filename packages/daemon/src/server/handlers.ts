@@ -235,6 +235,8 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'captain.history': (p) => d.captain().history(p),
     'captain.raw': (p) => d.captain().raw(p),
     'captain.terminal': (p) => d.captain().terminal(p.on),
+    'captain.checkpoint': (p, { caller }) => d.captain().checkpoint(caller.run?.id ?? null, p),
+    'captain.prime': () => d.captain().prime(),
     'source.add': (p, h) => d.sources().add(ctx(h), p),
     'source.list': () => ({ items: d.sources().list() }),
     'source.set': (p, h) => d.sources().set(ctx(h), p),

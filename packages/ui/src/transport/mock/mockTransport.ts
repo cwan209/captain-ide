@@ -490,6 +490,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         run,
         mode: run !== null && LIVE.has(run.state) ? captainMode : 'off',
         pendingTurns: 0,
+        lastCheckpointAt: '2026-12-14T10:05:00.000Z',
       };
     },
 

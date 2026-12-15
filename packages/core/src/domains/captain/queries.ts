@@ -1,13 +1,19 @@
 import {
   CaptainError,
   isTerminal,
+  type Checkpoint,
   type ParsedParamsOf,
   type ResultOf,
   type Run,
 } from '@captain/protocol';
 import type { Db } from '../../db/types.ts';
 import { selectRuns, toWire } from '../runs/rows.ts';
-import { captainMessageFromRow, CAPTAIN_MESSAGE_SELECT } from './rows.ts';
+import {
+  captainMessageFromRow,
+  checkpointFromRow,
+  CAPTAIN_MESSAGE_SELECT,
+  CHECKPOINT_SELECT,
+} from './rows.ts';
 
 /**
  * The latest page, oldest first, as a chat reads. `nextCursor` points at older messages. Ids are
@@ -55,4 +61,9 @@ export function resumableRun(db: Db): Run | null {
   );
   const run = runs.find((r) => isTerminal(r.state));
   return run === undefined ? null : toWire(run);
+}
+
+export function latestCheckpoint(db: Db): Checkpoint | null {
+  const row: unknown = db.prepare(`${CHECKPOINT_SELECT} ORDER BY id DESC LIMIT 1`).get();
+  return row === undefined ? null : checkpointFromRow(row);
 }

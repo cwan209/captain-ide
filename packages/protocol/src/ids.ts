@@ -22,6 +22,7 @@ export const ID_PREFIXES = {
   subscription: 'sb',
   delivery: 'd',
   cleanupJob: 'cj',
+  checkpoint: 'ck',
   token: 'tk',
 } as const;
 
@@ -50,6 +51,7 @@ export const SubscriptionIdSchema = idString('subscription').brand<'Subscription
 export const DeliveryIdSchema = idString('delivery').brand<'DeliveryId'>();
 export const CleanupJobIdSchema = idString('cleanupJob').brand<'CleanupJobId'>();
 export const TokenIdSchema = idString('token').brand<'TokenId'>();
+export const CheckpointIdSchema = idString('checkpoint').brand<'CheckpointId'>();
 
 export type TaskId = z.infer<typeof TaskIdSchema>;
 export type RunId = z.infer<typeof RunIdSchema>;
@@ -60,6 +62,7 @@ export type CommentThreadId = z.infer<typeof CommentThreadIdSchema>;
 export type WikiId = z.infer<typeof WikiIdSchema>;
 export type ArtifactId = z.infer<typeof ArtifactIdSchema>;
 export type CaptainMessageId = z.infer<typeof CaptainMessageIdSchema>;
+export type CheckpointId = z.infer<typeof CheckpointIdSchema>;
 export type SourceId = z.infer<typeof SourceIdSchema>;
 export type SubscriptionId = z.infer<typeof SubscriptionIdSchema>;
 export type DeliveryId = z.infer<typeof DeliveryIdSchema>;

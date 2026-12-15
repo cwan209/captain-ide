@@ -19,6 +19,8 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'routed to you, runs that ended, tasks that changed) or [system] (the daemon) are not from the person,',
     'and your replies to them are folded away unread. When one of them needs the person, tell them with',
     '`cap captain say "<text>"`; that is the only way to reach them during such a turn. Do it sparingly.',
+    'When the daemon says it is checkpoint time, run `cap captain checkpoint --note "<what the next session',
+    'must know that the task tree and asks don\'t show>"`; a fresh session continues from it after your turn.',
   ].join(' '),
   leader:
     'You are the leader of a task subtree. Plan the work, split it with `cap task child`, and verify results.',
