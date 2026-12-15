@@ -84,7 +84,14 @@ async function run(io: Io, globals: GlobalOpts, words: string[]): Promise<number
   }
 
   const localCmd = LOCAL_COMMANDS.find((l) => l.path.every((p, i) => words[i] === p));
-  if (localCmd) return localCmd.run(words.slice(localCmd.path.length), io, globals);
+  if (localCmd) {
+    // Before run: `capi daemon install --help` used to install the LaunchAgent (Mac mini, 12/15).
+    if (globals.help) {
+      io.stdout(`${localCmd.summary}\n\nUsage: ${localCmd.usage}\n`);
+      return 0;
+    }
+    return localCmd.run(words.slice(localCmd.path.length), io, globals);
+  }
 
   let method: MethodDef;
   let rest: string[];
