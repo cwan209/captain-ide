@@ -1,7 +1,7 @@
 import type { Run } from '@captain/protocol';
 import { useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
-import { RUN_LABEL, isLive, shortId } from '../../shared/format.ts';
+import { isLive, runLabel, shortId } from '../../shared/format.ts';
 import { ReplayView } from '../../shared/terminal/ReplayView.tsx';
 import { XtermView } from '../../shared/terminal/XtermView.tsx';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
@@ -43,7 +43,7 @@ export function TerminalPane(props: { run: Run }) {
         {live ? <span className="badge live">LIVE</span> : <span className="badge">ended</span>}
         <span className="muted">
           {run.model}
-          {run.effort === null ? '' : ` ${run.effort}`} · {RUN_LABEL[run.state]}
+          {run.effort === null ? '' : ` ${run.effort}`} · {runLabel(run)}
           {run.ctxPct === null ? '' : ` · ${Math.round(run.ctxPct)}% ctx`}
         </span>
       </header>

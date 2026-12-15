@@ -61,7 +61,7 @@ export const RUN_LABEL: Record<RunState, string> = {
   errored: 'errored',
   stuck: 'stuck',
   exited: 'exited',
-  killed: 'killed',
+  killed: 'stopped',
   interrupted: 'interrupted',
 };
 
@@ -102,7 +102,25 @@ export function runTone(s: RunState): Tone {
     case 'interrupted':
       return 'warn';
     case 'errored':
-    case 'killed':
       return 'bad';
+    case 'killed':
+      return 'muted';
   }
+}
+
+/** Signals under which Captain ended a run that never got going: a failure, not a Stop. */
+const NEVER_STARTED = new Set(['spawn_failed', 'reconciler:never_started']);
+
+/**
+ * `killed` means Captain ended the process (§6.1). Nearly always the person pressed Stop, which
+ * is no failure; a run that could not start is.
+ */
+export function runLabel(r: { state: RunState; lastSignal: string | null }): string {
+  if (r.state === 'killed' && NEVER_STARTED.has(r.lastSignal ?? '')) return 'failed to start';
+  return RUN_LABEL[r.state];
+}
+
+export function runStateTone(r: { state: RunState; lastSignal: string | null }): Tone {
+  if (r.state === 'killed' && NEVER_STARTED.has(r.lastSignal ?? '')) return 'bad';
+  return runTone(r.state);
 }
