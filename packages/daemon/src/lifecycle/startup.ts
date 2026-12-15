@@ -14,6 +14,7 @@ import {
 import { errorFields, type Logger } from '../log.ts';
 import { createDispatcher } from '../server/dispatch.ts';
 import { createHandlers } from '../server/handlers.ts';
+import { AgentLimits } from '../server/limits.ts';
 import { loadOrCreateUserKey } from '../server/identity.ts';
 import { createSocketServer, restrictSocket } from '../server/socketServer.ts';
 import { acquireSocket, stillOwner } from './singleInstance.ts';
@@ -80,6 +81,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       cleanup: (jobId) => runCleanups(need(), jobId),
       clock,
       testMode: config.test,
+      limits: new AgentLimits(config.agentLimits, clock.nowMs),
       bus,
       log,
       defaultModel: config.defaultModel,

@@ -118,6 +118,7 @@ describe('handshake and dispatch', () => {
         cleanup: () => Promise.resolve(),
         clock: {} as never,
         testMode: true,
+        limits: {} as never,
         bus: {} as never,
         log: {} as never,
         defaultModel: 'opus',

@@ -8,7 +8,7 @@ import * as runCmd from './domains/runs/commands.ts';
 import * as runQuery from './domains/runs/queries.ts';
 import * as taskCmd from './domains/tasks/commands.ts';
 import * as taskQuery from './domains/tasks/queries.ts';
-import { subtreeIds } from './domains/tasks/rows.ts';
+import { depthOf, subtreeIds } from './domains/tasks/rows.ts';
 import * as worktreeCmd from './domains/worktrees/commands.ts';
 import { allWorktrees, findWorktree, worktreesOf } from './domains/worktrees/rows.ts';
 import { resolveId } from './sql.ts';
@@ -107,6 +107,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         tree: bind(db, taskQuery.tree),
         history: bind(db, taskQuery.history),
         nodes: () => taskQuery.nodes(db),
+        depth: (ref: string) => depthOf(db, resolveId(db, 'task', ref)),
       },
       runs: {
         get: bind(db, runQuery.get),
@@ -132,6 +133,14 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         tail: bind(db, tail),
         read: bind(db, readEvents),
         lastSeq: () => lastSeq(db),
+        /** How many events of a type an actor has written (agent limits, §10.4). */
+        countBy: (type: string, actor: string): number => {
+          const v: unknown = db
+            .prepare('SELECT count(*) FROM events WHERE type = ? AND actor = ?')
+            .pluck()
+            .get(type, actor);
+          return typeof v === 'number' ? v : 0;
+        },
       },
     },
   };

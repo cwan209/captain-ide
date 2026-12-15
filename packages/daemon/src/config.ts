@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_LIMITS, type AgentLimitValues } from './server/limits.ts';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -29,6 +30,8 @@ export interface DaemonConfig {
   fakeAgent: string | undefined;
   /** How long a permission waits for a decision in Captain before the terminal dialog (§8.2). */
   approvalWaitMs: number;
+  /** What agents may start and create (§10.4); config.json (§15) will set these. */
+  agentLimits: AgentLimitValues;
   /** This many crashes inside windowMs → safe mode (§7.5). */
   crashLoop: { count: number; windowMs: number };
 }
@@ -59,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     defaultModel: env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
     fakeAgent: env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_TEST_FAKE_AGENT'] : undefined,
     approvalWaitMs: seconds(env['CAPTAIN_APPROVAL_WAIT_S'], 300) * 1000,
+    agentLimits: DEFAULT_AGENT_LIMITS,
     crashLoop: {
       count: 3,
       // Chaos tests kill the daemon faster than once every 20 s; they shrink the window.
