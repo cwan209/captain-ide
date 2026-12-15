@@ -53,6 +53,8 @@ class FakeAgent {
   private readonly headless: boolean;
   /** Headless: a turn is running (between its first input and its result). */
   private inTurn = false;
+  /** The input that opened the current turn, until a `branch` has matched on it. */
+  private openInput: Input | null = null;
   private interruptRequested = false;
   private costUsd = 0;
   private readonly args: ClaudeArgs;
@@ -255,6 +257,7 @@ class FakeAgent {
         if (this.script.auto_hooks)
           await this.hook('UserPromptSubmit', { prompt: next.text, permission_mode: 'default' });
         this.inTurn = true;
+        if (this.headless) this.openInput = next;
         return next;
       }
       // Claude -p exits 1 once its stdin closes, though nothing failed (spike §3).
@@ -352,6 +355,7 @@ class FakeAgent {
     if (!this.interruptRequested) return;
     this.interruptRequested = false;
     this.inTurn = false;
+    this.openInput = null;
     await this.hook('Interrupt', {});
     this.emit({
       type: 'result',
@@ -392,6 +396,7 @@ class FakeAgent {
       });
     }
     this.inTurn = false;
+    this.openInput = null;
   }
 
   /** Sleep that a headless interrupt cuts short. */
@@ -495,8 +500,12 @@ class FakeAgent {
         this.out(this.script.prompt);
       }
     } else if ('branch' in step) {
-      this.out(this.script.prompt);
-      const input = await this.nextInput();
+      // A turn that is open and not yet branched on is matched first, so a headless script can
+      // branch on the message that started the process.
+      const open = this.openInput;
+      if (!open) this.out(this.script.prompt);
+      const input = open ?? (await this.nextInput());
+      this.openInput = null;
       const text = input?.text ?? '';
       const hit = step.branch.cases.find((c) => text.includes(c.contains));
       this.log({ t: 'branch', text, matched: hit?.contains ?? null });

@@ -49,6 +49,8 @@ Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: 
 verifiers run, spike §3): no terminal output; stdout is one JSON event per line instead.
 
 - Starts with `{"type":"system","subtype":"init",…}`; the steps answer the first stdin message.
+  A `branch` inside an open turn matches that turn's message instead of waiting for a new one,
+  so `repeat: {steps: [branch …]}` answers every message, the first included.
 - `print` and `stop` become assistant text messages, `tool`/`sh` an assistant `tool_use` plus a
   `user` `tool_result`. Each `stop` ends the turn with a `result` whose `total_cost_usd` is
   cumulative for the session. Hooks fire as in the TUI.
