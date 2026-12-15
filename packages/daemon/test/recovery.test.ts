@@ -115,6 +115,8 @@ describe('session recovery after a daemon crash (§7.5)', () => {
     expect(fresh.sessionRef).not.toBe('0b0e7a3e-6a35-4b0c-9a51-3c2f9d1e8a11');
     const resumed = core.query.runs.list({}).items.find((r) => r.resumedFrom === runId);
     expect(resumed?.state).toBe('exited');
+    // The ask is written once the fresh run has started, a moment after its row appears.
+    await until(() => core.query.asks.list({}).items.length > 0, 8000, 'ask');
     expect(core.query.asks.list({}).items).toMatchObject([
       { kind: 'interrupted', runId: fresh.id },
     ]);
