@@ -21,7 +21,7 @@ import {
 import { homedir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
-import { chromium } from '@playwright/test';
+import { chromium, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { runJourney } from './journey.ts';
 import { reportIssue, writeReport } from './report.ts';
@@ -83,12 +83,25 @@ async function launchctl(args: readonly string[]): Promise<void> {
   await run('launchctl', [...args]).catch(() => undefined);
 }
 
-/** Sub-process env for the installed CLI: the temp HOME, never the person's CAPTAIN_* settings. */
+/**
+ * Sub-process env for the installed CLI, as a person who just installed it would have it: the temp
+ * HOME with its ~/.local/bin first on PATH and the real ~/.local/bin (the person's own capi) off
+ * it, and none of the person's CAPTAIN_* settings.
+ */
 function cliEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env))
     if (!k.startsWith('CAPTAIN_') && v !== undefined) env[k] = v;
-  return { ...env, HOME: fakeHome, ...extra };
+  const realBin = join(realHome, '.local', 'bin');
+  const path = (process.env['PATH'] ?? '/usr/bin:/bin')
+    .split(':')
+    .filter((d) => d !== '' && resolve(d) !== realBin);
+  return {
+    ...env,
+    HOME: fakeHome,
+    PATH: [join(fakeHome, '.local', 'bin'), ...path].join(':'),
+    ...extra,
+  };
 }
 
 /** The daemon's settings; install.sh hands them to `capi daemon install`, which keeps them in the plist. */
@@ -296,8 +309,8 @@ async function main(): Promise<number> {
         }
       }
       ctx.note(`$ capi status\n${status}`);
-      const doctor = await capi(['doctor']).catch((e: unknown) => String(e));
-      ctx.note(`$ capi doctor\n${doctor}`);
+      // A doctor problem on a fresh install is a real failure: it is what a person sees first.
+      ctx.note(`$ capi doctor\n${await capi(['doctor'])}`);
     },
   );
 
@@ -311,13 +324,23 @@ async function main(): Promise<number> {
     headless: !values.headed,
     ...(executablePath === undefined ? {} : { executablePath }),
   });
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-    ...(values.video
-      ? { recordVideo: { dir: reportDir, size: { width: 1440, height: 900 } } }
-      : {}),
+  const viewport = { width: 1440, height: 900 };
+  let context = await browser.newContext({
+    viewport,
+    ...(values.video ? { recordVideo: { dir: reportDir, size: viewport } } : {}),
   });
-  const page = await context.newPage();
+  let page: Page;
+  try {
+    page = await context.newPage();
+  } catch (e) {
+    // Recording needs Playwright's own ffmpeg build, which may not be downloaded; the test itself
+    // does not, so carry on without a video rather than fail every step.
+    if (!values.video) throw e;
+    log(`smoke: no video (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
+    await context.close();
+    context = await browser.newContext({ viewport });
+    page = await context.newPage();
+  }
   rec.attachPage(page);
   try {
     await runJourney(rec, { capi, context, page, workerModel: values['worker-model'] }, loginUrl);

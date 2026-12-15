@@ -11,10 +11,14 @@ export interface Installed {
   workerModel: string;
 }
 
+/** `capi … --json` wraps every answer in {ok, data}. */
 const TreeSchema = z.object({
-  nodes: z.array(
-    z.object({ id: z.string(), parentId: z.string().nullable(), title: z.string() }).loose(),
-  ),
+  ok: z.literal(true),
+  data: z.object({
+    nodes: z.array(
+      z.object({ id: z.string(), parentId: z.string().nullable(), title: z.string() }).loose(),
+    ),
+  }),
 });
 
 const MINUTE = 60_000;
@@ -115,6 +119,8 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       title: `\`capi task tree ${parentId}\`: the parent has three subtasks`,
       expect:
         'The evidence is `capi task tree` output: the parent task with exactly three child tasks under it, one of them titled "Say hello".',
+
+      textOnly: true,
     },
     ['captain-plan'],
     async (ctx) => {
@@ -122,7 +128,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       const tree = TreeSchema.parse(
         JSON.parse(await app.capi(['task', 'tree', parentId, '--json'])),
       );
-      const kids = tree.nodes.filter((n) => n.parentId === parentId);
+      const kids = tree.data.nodes.filter((n) => n.parentId === parentId);
       if (kids.length !== 3) throw new Error(`expected 3 subtasks, got ${kids.length}`);
       const hello = kids.find((k) => /hello/i.test(k.title));
       if (hello === undefined) throw new Error('no subtask titled "Say hello"');

@@ -11,6 +11,8 @@ export interface StepSpec {
   journey: string;
   title: string;
   expect: string;
+  /** The step is about command output, not the page: no screenshot (it would repeat the last one). */
+  textOnly?: boolean;
 }
 
 export type StepStatus = 'pass' | 'fail' | 'skip';
@@ -94,7 +96,7 @@ export class Recorder {
       status = 'fail';
       error = e instanceof Error ? e.message : String(e);
     }
-    const shot = await this.screenshot(spec.id);
+    const shot = spec.textOnly === true ? undefined : await this.screenshot(spec.id);
     const result: StepResult = { ...spec, status, ms: Date.now() - started };
     if (error !== undefined) result.error = trimEvidence(error);
     if (shot !== undefined) result.screenshot = shot;
