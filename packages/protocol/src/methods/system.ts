@@ -71,4 +71,30 @@ export const systemMethods = defineMethods('system', {
     perm: { user: 'any' },
     cli: { hidden: true, examples: ['cap system clockAdvance --by 20m'] },
   }),
+
+  orphans: method({
+    summary:
+      'Files no task or run accounts for: run directories and worktrees (§5.9). Listed, never removed on their own.',
+    params: z.object({}),
+    result: z.object({ runDirs: z.array(z.string()), worktrees: z.array(z.string()) }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { path: ['orphans', 'list'], examples: ['cap orphans list --json'] },
+  }),
+
+  removeOrphans: method({
+    summary:
+      'Remove orphans the person confirmed. Each path is checked again; anything no longer an orphan is skipped.',
+    params: z.object({ paths: z.array(z.string()).min(1) }),
+    result: z.object({ removed: z.array(z.string()), skipped: z.array(z.string()) }),
+    mutates: true,
+    destructive: true,
+    perm: { user: 'any' },
+    cli: {
+      path: ['orphans', 'remove'],
+      examples: [
+        `cap orphans remove --params '{"paths":["/Users/me/.captain/runs/r_1234"]}' --yes`,
+      ],
+    },
+  }),
 });

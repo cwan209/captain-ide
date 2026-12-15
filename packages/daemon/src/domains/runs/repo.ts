@@ -111,6 +111,16 @@ export class RunRepo {
     return this.core.query.runs.active();
   }
 
+  /** Is there a row for this run id (any state)? */
+  exists(id: string): boolean {
+    // Exact ids only: a record lookup also resolves short prefixes.
+    try {
+      return this.core.query.runs.record(id).id === id;
+    } catch {
+      return false;
+    }
+  }
+
   task(id: string): Task {
     return this.core.query.tasks.get({ id }).task;
   }

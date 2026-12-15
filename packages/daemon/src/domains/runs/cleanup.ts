@@ -62,3 +62,27 @@ export async function purge(
   }
   return results;
 }
+
+/**
+ * Run directories no run row accounts for (§5.9 step 4): left by a delete whose cleanup was lost,
+ * or by hand. Listed for the person; removal only through system.removeOrphans.
+ */
+export async function orphanRunDirs(
+  runsDir: string,
+  known: (id: string) => boolean,
+): Promise<string[]> {
+  let names: string[];
+  try {
+    names = await readdir(runsDir);
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const name of names.sort()) {
+    const path = join(runsDir, name);
+    const st = await lstat(path).catch(() => null);
+    if (st?.isDirectory() !== true) continue;
+    if (!known(name)) out.push(path);
+  }
+  return out;
+}

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   stripControls,
@@ -32,7 +33,7 @@ import {
 import type { RunRecord } from '@captain/core';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
-import { bytesOf, purge } from './cleanup.ts';
+import { bytesOf, orphanRunDirs, purge } from './cleanup.ts';
 import { DEFAULT_REAPER_LIMITS, stuckRuns, type ReaperLimits } from './reaper.ts';
 import { stateAfter } from './reduce.ts';
 import type { RunRepo } from './repo.ts';
@@ -190,6 +191,18 @@ export class RunsService {
         });
       }
     }
+  }
+
+  /** Run directories with no run row (§5.9 step 4). */
+  orphanRunDirs(): Promise<string[]> {
+    return orphanRunDirs(this.d.supervisor.runsDir, (id) => this.d.repo.exists(id));
+  }
+
+  /** Remove one orphaned run directory, after checking again that it still is one. */
+  async removeOrphanRunDir(path: string): Promise<boolean> {
+    if (!(await this.orphanRunDirs()).includes(path)) return false;
+    await rm(path, { recursive: true, force: true });
+    return true;
   }
 
   /** `cap run takeover`: the person's keystrokes reach the pty only while this is on (§7.3). */
