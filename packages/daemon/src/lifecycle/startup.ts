@@ -7,6 +7,7 @@ import { CaptainError, type DaemonPhase, type Role } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
+import { Scheduler } from '../domains/scheduler/index.ts';
 import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
@@ -287,6 +288,15 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       bus.emit('core.events', out.events);
     },
   });
+  const scheduler = new Scheduler({
+    core: () => core,
+    startRun: (req, actor) => runs.service.startRun(req, actor),
+    now: () => clock.now(),
+    defaultModel: config.defaultModel,
+    bus,
+    log: log.child({ domain: 'scheduler' }),
+    config: config.scheduler,
+  });
   live = { core, runs, git, captain, sources, subscriptions };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
@@ -310,6 +320,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       await captain.stop();
       sources.stop();
       subscriptions.stop();
+      scheduler.stop();
       await runs.stop('shutdown');
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
@@ -358,6 +369,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
     subscriptions.start();
     sources.start();
+    scheduler.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).
       web = await startWebServer({

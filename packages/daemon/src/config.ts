@@ -1,5 +1,6 @@
 import { DEFAULT_AGENT_LIMITS, type AgentLimitValues } from './server/limits.ts';
 import { DEFAULT_ALLOWED_DOMAINS } from '@captain/adapters';
+import type { SchedulerConfig } from './domains/scheduler/index.ts';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -59,6 +60,11 @@ export interface DaemonConfig {
   /** Remind Captain to checkpoint this often, or once its context is this full (§11). */
   checkpointEveryMs: number;
   checkpointAtCtxPct: number;
+  /**
+   * Auto-dispatch of ready subtasks (§13). CAPTAIN_SCHEDULER=0 is manual mode; off by default in
+   * test mode (CAPTAIN_SCHEDULER=1 turns it on there). CAPTAIN_MAX_WORKERS caps live worker runs.
+   */
+  scheduler: SchedulerConfig;
 }
 
 /**
@@ -137,6 +143,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
     checkpointEveryMs: seconds(env['CAPTAIN_CHECKPOINT_EVERY_MIN'], 120) * 60_000,
     checkpointAtCtxPct: Math.min(100, seconds(env['CAPTAIN_CHECKPOINT_AT_CTX_PCT'], 70)),
+    scheduler: {
+      enabled:
+        env['CAPTAIN_TEST'] === '1'
+          ? env['CAPTAIN_SCHEDULER'] === '1'
+          : env['CAPTAIN_SCHEDULER'] !== '0',
+      maxWorkers: Math.max(1, seconds(env['CAPTAIN_MAX_WORKERS'], 3)),
+      settleMs: seconds(
+        env['CAPTAIN_SCHEDULER_SETTLE_MS'],
+        env['CAPTAIN_TEST'] === '1' ? 300 : 3000,
+      ),
+    },
   };
 }
 
