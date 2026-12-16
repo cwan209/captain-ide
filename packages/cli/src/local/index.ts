@@ -1,4 +1,5 @@
 import type { GlobalOpts } from '../args.ts';
+import { ATTACH_USAGE, processTty, runAttach } from './attach.ts';
 import { DAEMON_USAGE, runDaemonCommand } from './daemon.ts';
 import { runHook } from './hook.ts';
 import type { LocalIo } from './io.ts';
@@ -35,6 +36,13 @@ export const LOCAL_COMMANDS: readonly LocalCommand[] = [
       runDaemonCommand(args, (line) => {
         io.stdout(`${line}\n`);
       }),
+  },
+  {
+    path: ['run', 'attach'],
+    summary:
+      "Put a run's terminal in this one (raw passthrough). Ctrl+] detaches; the agent keeps running.",
+    usage: ATTACH_USAGE,
+    run: (args, io) => runAttach(args, io, { tty: processTty() }),
   },
   {
     path: ['open'],
