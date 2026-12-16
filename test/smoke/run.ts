@@ -3,7 +3,7 @@
 // Code, a screenshot after every step, and an independent Claude that judges each step from the
 // screenshots alone. See test/smoke/README.md.
 //
-//   node test/smoke/run.ts [--release <tag>] [--keep] [--headed] [--video] [--report-issue]
+//   node test/smoke/run.ts [--cli] [--release <tag>] [--keep] [--headed] [--video] [--report-issue]
 //
 // Exit code: 0 all steps passed and the verifier agreed, 1 otherwise, 2 bad usage or unsafe setup.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -24,6 +24,7 @@ import { parseArgs, promisify } from 'node:util';
 import { chromium, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { runJourney } from './journey.ts';
+import { runCliJourney } from './journey-cli.ts';
 import { reportIssue, writeReport } from './report.ts';
 import { Recorder } from './steps.ts';
 import { disagreements, verify, type VerifyOutcome } from './verify.ts';
@@ -42,6 +43,7 @@ const { values } = parseArgs({
     claude: { type: 'string', default: 'claude' },
     keep: { type: 'boolean', default: false },
     headed: { type: 'boolean', default: false },
+    cli: { type: 'boolean', default: false },
     video: { type: 'boolean', default: false },
     'no-verify': { type: 'boolean', default: false },
     'report-issue': { type: 'boolean', default: false },
@@ -210,12 +212,51 @@ function forgetTrust(): string {
   return `removed ${gone.length} smoke entries from ~/.claude.json`;
 }
 
+/** The full tier: the journeys in the browser version, with a screenshot after each step. */
+async function browserJourney(rec: Recorder): Promise<void> {
+  let loginUrl = '';
+  if (rec.passed('daemon-up')) {
+    loginUrl = (await capi(['open', '--print']).catch(() => '')).trim();
+  }
+
+  const executablePath = process.env['PW_CHROMIUM_PATH'];
+  const browser = await chromium.launch({
+    headless: !values.headed,
+    ...(executablePath === undefined ? {} : { executablePath }),
+  });
+  const viewport = { width: 1440, height: 900 };
+  let context = await browser.newContext({
+    viewport,
+    ...(values.video ? { recordVideo: { dir: reportDir, size: viewport } } : {}),
+  });
+  let page: Page;
+  try {
+    page = await context.newPage();
+  } catch (e) {
+    // Recording needs Playwright's own ffmpeg build, which may not be downloaded; the test itself
+    // does not, so carry on without a video rather than fail every step.
+    if (!values.video) throw e;
+    log(`smoke: no video (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
+    await context.close();
+    context = await browser.newContext({ viewport });
+    page = await context.newPage();
+  }
+  rec.attachPage(page);
+  try {
+    await runJourney(rec, { capi, context, page, workerModel: values['worker-model'] }, loginUrl);
+  } finally {
+    rec.attachPage(undefined);
+    await context.close();
+    await browser.close();
+  }
+}
+
 async function main(): Promise<number> {
   const startedAt = Date.now();
   await prepare();
   log(`smoke: report in ${reportDir}`);
   const rec = new Recorder(reportDir, log);
-  const mode = values.release === undefined ? 'this checkout' : `release ${values.release}`;
+  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${values.cli ? 'CLI only (quick tier)' : 'browser (full tier)'}`;
   let linuxDaemon: ChildProcess | undefined;
 
   let tarball: { tarball: string; pubkey: string } | undefined;
@@ -318,40 +359,10 @@ async function main(): Promise<number> {
     },
   );
 
-  let loginUrl = '';
-  if (rec.passed('daemon-up')) {
-    loginUrl = (await capi(['open', '--print']).catch(() => '')).trim();
-  }
-
-  const executablePath = process.env['PW_CHROMIUM_PATH'];
-  const browser = await chromium.launch({
-    headless: !values.headed,
-    ...(executablePath === undefined ? {} : { executablePath }),
-  });
-  const viewport = { width: 1440, height: 900 };
-  let context = await browser.newContext({
-    viewport,
-    ...(values.video ? { recordVideo: { dir: reportDir, size: viewport } } : {}),
-  });
-  let page: Page;
-  try {
-    page = await context.newPage();
-  } catch (e) {
-    // Recording needs Playwright's own ffmpeg build, which may not be downloaded; the test itself
-    // does not, so carry on without a video rather than fail every step.
-    if (!values.video) throw e;
-    log(`smoke: no video (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
-    await context.close();
-    context = await browser.newContext({ viewport });
-    page = await context.newPage();
-  }
-  rec.attachPage(page);
-  try {
-    await runJourney(rec, { capi, context, page, workerModel: values['worker-model'] }, loginUrl);
-  } finally {
-    rec.attachPage(undefined);
-    await context.close();
-    await browser.close();
+  if (values.cli) {
+    await runCliJourney(rec, { capi, workerModel: values['worker-model'] });
+  } else {
+    await browserJourney(rec);
   }
 
   // Cost of the whole run as Captain itself accounts it.

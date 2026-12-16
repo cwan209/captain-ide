@@ -2102,6 +2102,8 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
 - **便宜模型**：Captain、worker、验收都用 haiku（Luke 12/16 定；都可改）。这要求 `capi daemon install` 把
   `CAPTAIN_WEB_PORT`、`CAPTAIN_DEFAULT_MODEL`、`CAPTAIN_CAPTAIN_MODEL`、`CAPTAIN_GITHUB_WATCH` 也写进 plist（重装时沿用旧值），
   在 config.json（§15）出现之前它们只能靠环境变量。
+- **两档（Luke 12/16 定）**：快速档 `--cli` 只走 `capi`，不起浏览器、不截图，验收 agent 读命令输出，每次修完就跑；完整档是浏览器版加截图，
+  合并前和每晚跑。报告里有每步用时、验收用时和总用时。
 - **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout
   重置到 origin/main 再跑；失败开/追加 GitHub issue（标签 `smoke-test`）并弹 macOS 通知，下次通过自动关闭。
 

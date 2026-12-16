@@ -1,5 +1,12 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
-import { z } from 'zod';
+import {
+  AGENT_REPLY_MS,
+  CAPTAIN_PLAN_MS,
+  echoMessage,
+  newScenario,
+  pickChildren,
+  planMessage,
+} from './scenario.ts';
 import type { Recorder } from './steps.ts';
 
 /** What the journey needs from the installed Captain; run.ts provides it. */
@@ -11,23 +18,6 @@ export interface Installed {
   workerModel: string;
 }
 
-/** `capi … --json` wraps every answer in {ok, data}. */
-const TreeSchema = z.object({
-  ok: z.literal(true),
-  data: z.object({
-    nodes: z.array(
-      z.object({ id: z.string(), parentId: z.string().nullable(), title: z.string() }).loose(),
-    ),
-  }),
-});
-
-const MINUTE = 60_000;
-/** Real Claude is slow on a cold start; these bound one step, not the whole run. */
-const CAPTAIN_PLAN_MS = 6 * MINUTE;
-const AGENT_REPLY_MS = 4 * MINUTE;
-
-const rnd = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo));
-
 /**
  * The critical user journeys that exist today (M2): open the app, create a task, have Captain plan
  * it into subtasks, work with those nodes, run one and talk to its agent in the terminal, stop it.
@@ -36,12 +26,8 @@ const rnd = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo
  */
 export async function runJourney(rec: Recorder, app: Installed, loginUrl: string): Promise<void> {
   const { page } = app;
-  const nonce = rnd(100_000, 999_999).toString();
-  const parentTitle = `Smoke ${nonce}: add a short CONTRIBUTING.md to the repo`;
-  // The agent must transform a word (lowercase in, capitals out), so its answer cannot be an echo
-  // of our own prompt, and a cheap model gets it right every time (arithmetic it sometimes did not).
-  const hello = `zebra-${rnd(1000, 9999).toString()}`;
-  const echo = `lynx-${rnd(1000, 9999).toString()}`;
+  const sc = newScenario();
+  const { nonce, parentTitle, hello, echo } = sc;
   let parentId = '';
   let helloId = '';
   let otherId = '';
@@ -94,15 +80,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     async (ctx) => {
       const dock = page.getByRole('region', { name: 'Captain chat' });
       const input = dock.getByRole('textbox', { name: 'Message Captain' });
-      await input.fill(
-        [
-          `Smoke test ${nonce}. Plan task ${parentId} ("${parentTitle}") into exactly three subtasks with`,
-          `\`capi task new --parent ${parentId} --model ${app.workerModel} --brief "…" "<title>"\`.`,
-          `The first subtask: title "Say hello", brief "Reply with only this word in capital letters: ${hello}. Do not use any tools. Then wait for my next message."`,
-          'Make up the other two from the parent title. Do not start any runs.',
-          `When the three exist, reply to me with PLAN-DONE-${nonce}.`,
-        ].join(' '),
-      );
+      await input.fill(planMessage(sc, parentId, app.workerModel));
       await input.press('Enter');
       const reply = dock.locator('.dock-bubble.captain', { hasText: `PLAN-DONE-${nonce}` });
       try {
@@ -130,15 +108,10 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     ['captain-plan'],
     async (ctx) => {
       ctx.note(await app.capi(['task', 'tree', parentId]));
-      const tree = TreeSchema.parse(
-        JSON.parse(await app.capi(['task', 'tree', parentId, '--json'])),
-      );
-      const kids = tree.data.nodes.filter((n) => n.parentId === parentId);
-      if (kids.length !== 3) throw new Error(`expected 3 subtasks, got ${kids.length}`);
-      const hello = kids.find((k) => /hello/i.test(k.title));
-      if (hello === undefined) throw new Error('no subtask titled "Say hello"');
-      helloId = hello.id;
-      otherId = kids.find((k) => k.id !== helloId)?.id ?? '';
+      ({ helloId, otherId } = pickChildren(
+        await app.capi(['task', 'tree', parentId, '--json']),
+        parentId,
+      ));
     },
   );
 
@@ -202,9 +175,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     },
     ['run-node'],
     async () => {
-      await page
-        .getByLabel('Message to agent')
-        .fill(`Reply with only this word in capital letters: ${echo}`);
+      await page.getByLabel('Message to agent').fill(echoMessage(sc));
       await page.getByRole('button', { name: 'Send' }).click();
       await expect(page.getByTestId('terminal')).toContainText(echo.toUpperCase(), {
         timeout: AGENT_REPLY_MS,
