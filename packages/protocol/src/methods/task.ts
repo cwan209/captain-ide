@@ -3,7 +3,7 @@ import { ActorSchema, PageParamsSchema, TimestampSchema, pageOf } from '../commo
 import { EventTypeSchema } from '../events.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
 import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
-import { IdRefSchema, TaskIdSchema } from '../ids.ts';
+import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 import { VerifyStartedSchema } from './verdict.ts';
@@ -184,6 +184,25 @@ export const taskMethods = defineMethods('task', {
       positional: ['id'],
       examples: ['capi task verify t_9c1d', 'capi task verify t_9c1d --verifiers haiku,sonnet'],
     },
+  }),
+
+  commits: method({
+    summary:
+      "A task's branch and the commits found on it (§19.3); a merged subtask also has its merge commit on the parent's branch.",
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({
+      /** null until the task has had a worktree. */
+      branch: z.string().nullable(),
+      baseSha: z.string().nullable(),
+      /** The merge commit on the parent's branch, once this subtask is merged into it. */
+      mergedSha: z.string().nullable(),
+      items: z.array(
+        z.object({ sha: z.string(), runId: RunIdSchema.nullable(), createdAt: TimestampSchema }),
+      ),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi task commits t_9c1d --json'] },
   }),
 
   history: method({

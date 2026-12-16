@@ -30,6 +30,8 @@ export const AgentConfigSchema = z.looseObject({
   agents: z.object({ loadUserSettings: z.boolean().optional() }).optional(),
   /** Checks `task.verify` runs in the task's worktree before a verifier looks (§4.10). */
   verify: z.object({ commands: z.array(z.string().min(1)).optional() }).optional(),
+  /** §19.3: `tree` (default) cuts subtasks from their parent's branch and merges them back. */
+  git: z.object({ integration: z.enum(['tree', 'direct']).optional() }).optional(),
   mcp: z
     .object({
       servers: z.record(NameSchema, z.looseObject({})),

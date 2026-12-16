@@ -1,6 +1,7 @@
 import type { CommandOutput, Core, Ctx } from '@captain/core';
 import {
   CaptainError,
+  RunIdSchema,
   METHOD_NAMES,
   METHODS,
   PROTOCOL_VERSION,
@@ -188,6 +189,21 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.removeDep': (p, h) => run(d.core().cmd.tasks.removeDep(ctx(h), p), h),
     'task.log': (p, h) => run(d.core().cmd.tasks.log(ctx(h), p), h),
     'task.history': (p) => d.core().query.tasks.history(p),
+    'task.commits': (p) => {
+      const core = d.core();
+      const { task } = core.query.tasks.get({ id: p.id });
+      const wt = core.query.worktrees.forTask(task.id);
+      return {
+        branch: wt?.branch ?? null,
+        baseSha: wt?.baseSha ?? null,
+        mergedSha: wt?.mergedSha ?? null,
+        items: core.query.worktrees.commits(task.id).map((c) => ({
+          sha: c.sha,
+          runId: c.runId === null ? null : RunIdSchema.parse(c.runId),
+          createdAt: c.createdAt,
+        })),
+      };
+    },
     'task.brief': (p) => d.core().query.tasks.brief(p),
     'task.verify': (p, h) => {
       if (h.opts.dryRun === true)

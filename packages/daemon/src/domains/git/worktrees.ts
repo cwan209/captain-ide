@@ -16,6 +16,24 @@ export interface WorktreeDeps {
   /** A worktree directory is gone: drop what was granted for it (Claude trust, §8.2). */
   onRemoved?: (path: string) => Promise<void>;
   now?: () => string;
+  /**
+   * `tree` (default, §19.3): a subtask's branch is cut from its parent's branch, and a finished
+   * subtask is merged back into it. `direct`: every task branch is cut from the default branch.
+   */
+  integration?: () => IntegrationMode;
+}
+
+export type IntegrationMode = 'tree' | 'direct';
+
+/** Why a finished subtask is not on its parent's branch yet. */
+export interface MergeProblem {
+  taskId: TaskId;
+  parentId: TaskId;
+  branch: string;
+  into: string;
+  /** Files both sides changed, when it is a conflict. */
+  conflicts: string[];
+  detail: string;
 }
 
 export interface EnsuredWorktree {
@@ -39,15 +57,22 @@ export interface SubtreeWorktrees {
 export const branchOf = (taskId: string): string => `captain/${taskId}`;
 
 /**
- * One git worktree per task (issue #58; §19.3 minimal): `<worktreesDir>/<task>` on branch
- * `captain/<task>`, cut from the repository's default branch. A run's cwd is its task's worktree.
- * Integration branches, leases and commit scanning stay in M3.
+ * One git worktree per task (issue #58, §19.3): `<worktreesDir>/<task>` on branch `captain/<task>`.
+ * A top-level task's branch is cut from the default branch and is its tree's integration branch; a
+ * subtask's is cut from its parent's, after every finished sibling has been merged into it, so a
+ * task that waits on another starts with that work (Mac mini 12/16: without it, workers
+ * cherry-picked from each other and no branch held the whole result). A run's cwd is its worktree.
  */
 export class Worktrees {
   private readonly d: WorktreeDeps;
   private readonly now: () => string;
   /** One ensure per task at a time: two runs started together must not both `worktree add`. */
   private readonly inflight = new Map<string, Promise<EnsuredWorktree>>();
+  /** Merges into one parent branch run one at a time. */
+  private readonly merging = new Map<string, Promise<unknown>>();
+  /** Told about a finished subtask that could not be merged (an ask, set at startup). */
+  onMergeProblem: ((problem: MergeProblem) => void) | null = null;
+  private readonly reported = new Set<string>();
 
   constructor(deps: WorktreeDeps) {
     this.d = deps;
@@ -108,7 +133,7 @@ export class Worktrees {
       baseSha = rec?.baseSha ?? (await this.g(repo, ['rev-parse', `refs/heads/${branch}`]));
       await this.g(repo, ['worktree', 'add', '--quiet', path, branch]);
     } else {
-      baseSha = await this.defaultSha(repo);
+      baseSha = await this.cutPoint(repo, taskId);
       await this.g(repo, ['worktree', 'add', '--quiet', '-b', branch, path, baseSha]);
     }
     this.d.core.cmd.worktrees.record(
@@ -117,6 +142,138 @@ export class Worktrees {
     );
     this.d.log.info('worktree ready', { taskId, path, branch, baseSha });
     return { path, branch, baseSha, created: true };
+  }
+
+  private mode(): IntegrationMode {
+    return this.d.integration?.() ?? 'tree';
+  }
+
+  /** Where a new task branch starts: its parent's branch with finished siblings merged in. */
+  private async cutPoint(repo: string, taskId: TaskId): Promise<string> {
+    const { task } = this.d.core.query.tasks.get({ id: taskId });
+    if (task.parentId === null || this.mode() === 'direct') return this.defaultSha(repo);
+    const parent = await this.ensure(task.parentId);
+    await this.integrate(task.parentId);
+    return this.g(repo, ['rev-parse', `refs/heads/${parent.branch}`]);
+  }
+
+  /**
+   * Merge every finished (done) child of `parentId` that is not on the parent's branch yet, in its
+   * worktree, one merge commit each (§19.3). A conflict is aborted and reported, never resolved here.
+   */
+  integrate(parentId: TaskId): Promise<MergeProblem[]> {
+    const prev = this.merging.get(parentId) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(() => this.doIntegrate(parentId));
+    this.merging.set(parentId, next);
+    void next.finally(() => {
+      if (this.merging.get(parentId) === next) this.merging.delete(parentId);
+    });
+    return next;
+  }
+
+  private async doIntegrate(parentId: TaskId): Promise<MergeProblem[]> {
+    if (this.mode() === 'direct') return [];
+    const core = this.d.core;
+    const children = core.query.worktrees.all().filter((w) => {
+      const { task } = core.query.tasks.get({ id: w.taskId });
+      return task.parentId === parentId && task.intent === 'done';
+    });
+    if (children.length === 0) return [];
+    const parent = await this.ensure(parentId);
+    const repo = await this.repoRoot();
+    const problems: MergeProblem[] = [];
+    for (const child of children) {
+      if (!(await this.branchExists(repo, child.branch))) continue;
+      const contained = await this.raw(repo, [
+        'merge-base',
+        '--is-ancestor',
+        `refs/heads/${child.branch}`,
+        `refs/heads/${parent.branch}`,
+      ]);
+      if (contained.code === 0) continue;
+      const { task } = core.query.tasks.get({ id: child.taskId });
+      const problem = await this.mergeOne(parent.path, child.branch, task.title);
+      if (problem === null) {
+        const sha = await this.g(parent.path, ['rev-parse', 'HEAD']);
+        core.cmd.worktrees.markMerged(
+          { actor: 'system', now: this.now() },
+          { taskId: child.taskId, mergedSha: sha },
+        );
+        this.d.log.info('subtask merged into its parent branch', {
+          task: child.taskId,
+          into: parent.branch,
+          sha,
+        });
+        continue;
+      }
+      const p: MergeProblem = {
+        taskId: child.taskId,
+        parentId,
+        branch: child.branch,
+        into: parent.branch,
+        ...problem,
+      };
+      problems.push(p);
+      const head = await this.g(repo, ['rev-parse', `refs/heads/${child.branch}`]);
+      const into = await this.g(repo, ['rev-parse', `refs/heads/${parent.branch}`]);
+      const key = `${child.taskId}:${head}:${into}`;
+      if (!this.reported.has(key)) {
+        this.reported.add(key);
+        this.onMergeProblem?.(p);
+      }
+    }
+    return problems;
+  }
+
+  /** One `git merge --no-ff`; null when it merged, else what went wrong (the merge is aborted). */
+  private async mergeOne(
+    cwd: string,
+    branch: string,
+    title: string,
+  ): Promise<{ conflicts: string[]; detail: string } | null> {
+    // The person's identity when git has one, else a plain Captain one: the merge must not fail
+    // for want of user.name on a fresh machine.
+    const ident = await this.raw(cwd, ['var', 'GIT_COMMITTER_IDENT']);
+    const who =
+      ident.code === 0 ? [] : ['-c', 'user.name=Captain', '-c', 'user.email=captain@localhost'];
+    const r = await this.raw(cwd, [
+      ...who,
+      'merge',
+      '--no-ff',
+      '--no-edit',
+      '-m',
+      `Merge ${branch}: ${title}`,
+      `refs/heads/${branch}`,
+    ]);
+    if (r.code === 0) return null;
+    const unmerged = await this.raw(cwd, ['diff', '--name-only', '--diff-filter=U']);
+    const conflicts = unmerged.stdout.split('\n').filter((l) => l.trim() !== '');
+    const merging = await this.raw(cwd, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']);
+    if (merging.code === 0) await this.raw(cwd, ['merge', '--abort']);
+    return { conflicts, detail: `${r.stdout}${r.stderr}`.trim() };
+  }
+
+  /**
+   * Record the commits on a task's own line of work: first-parent, without merges, from its base.
+   * On a parent's branch that leaves its own commits, not the subtasks merged into it.
+   */
+  async scanCommits(taskId: TaskId, runId: string | null): Promise<number> {
+    const rec = this.d.core.query.worktrees.forTask(taskId);
+    if (rec?.removedAt !== null || !(await this.isWorktree(rec.path))) return 0;
+    const r = await this.raw(rec.path, [
+      'rev-list',
+      '--reverse',
+      '--first-parent',
+      '--no-merges',
+      `${rec.baseSha}..HEAD`,
+    ]);
+    if (r.code !== 0) return 0;
+    const shas = r.stdout.split('\n').filter((l) => /^[0-9a-f]{40,64}$/.test(l.trim()));
+    if (shas.length === 0) return 0;
+    return this.d.core.cmd.worktrees.recordCommits(
+      { actor: 'system', now: this.now() },
+      { taskId, runId, shas },
+    ).result.added;
   }
 
   /** The workspace's top level; a workspace that is not a git repository cannot host task runs. */

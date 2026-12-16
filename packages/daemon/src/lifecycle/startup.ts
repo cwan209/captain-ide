@@ -11,7 +11,7 @@ import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
 import { VerifyService } from '../domains/verify/index.ts';
-import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
+import { createGitDomain, Integration, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
@@ -210,6 +210,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     onWorktreeRemoved: async (path) => {
       await late.runs?.revokeTrust(path);
     },
+    // Read when a branch is cut or merged, so changing it in config.json needs no restart.
+    integration: () => loadAgentConfig(config.home).config.git?.integration ?? 'tree',
   });
   // Read once at start, like the rest of the config; secrets are read at each spawn.
   const agentCfg = loadAgentConfig(config.home);
@@ -312,6 +314,17 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'scheduler' }),
     config: config.scheduler,
   });
+  const integration = new Integration({
+    core: () => core,
+    worktrees: git.worktrees,
+    bus,
+    log: log.child({ domain: 'integration' }),
+    now: () => clock.now(),
+    routeFor: (taskId) => {
+      const leader = routing.leaderFor(taskId);
+      return leader === null ? 'user' : (`leader:${leader.id}` as const);
+    },
+  });
   const finished = new FinishedTasks({
     core: () => core,
     stopRun: (id) => runs.service.stopRun(id),
@@ -365,6 +378,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       subscriptions.stop();
       scheduler.stop();
       finished.stop();
+      integration.stop();
       verify.stop();
       await runs.stop('shutdown');
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
@@ -416,6 +430,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     sources.start();
     scheduler.start();
     finished.start();
+    integration.start();
     verify.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).

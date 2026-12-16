@@ -2324,6 +2324,15 @@ main ──●──────────────────────
 - 父任务全部完成后，父分支对 `main` 开一个 PR。
 - 多层树同理：中间层任务也有自己的集成分支，指向它的父分支。
 
+实现（#104，12/16 Luke 选了提前做；`daemon/src/domains/git/worktrees.ts`、`integration.ts`）：
+- 集成分支就是父任务自己的 `captain/<task>` 分支，在它的 worktree 里（leader 就在这里跑）。子任务第一次要 worktree 时，先确保父任务的 worktree 在，
+  把父任务下已经 done、还没合进去的子任务合进父分支，再从父分支的 HEAD 切。所以等着别的任务的子任务一开始就有前置任务的代码。
+- 子任务变成 done 时 daemon 立刻在父 worktree 里 `git merge --no-ff`（"Merge captain/<t>: <标题>"，一个子任务一个合并提交），记 `merged_sha`。
+  这是本地合并，不走 PR：子任务 PR 指向父分支那一步等 #105 再说。冲突就 `merge --abort`，父分支不动，发一条 `stuck` ask（leader 或人），同一对 HEAD 只报一次。
+- `task_commits`：run 变 idle 或结束时扫它任务 worktree 的 `git rev-list --first-parent --no-merges <base_sha>..HEAD`；父任务因此只记自己的提交，不记合进来的子任务。
+  `capi task commits <task>` 看分支、base、merged_sha 和提交。trailer（prepare-commit-msg）没做：要改仓库配置（worktreeConfig），先不动。
+- 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。
+
 **数据**
 
 ```sql

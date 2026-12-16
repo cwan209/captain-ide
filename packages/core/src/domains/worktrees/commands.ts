@@ -49,3 +49,28 @@ export const markRemoved = command(
     return { removed: res.changes === 1 };
   },
 );
+
+/** A finished subtask's branch was merged into its parent's branch (§19.3). */
+export const markMerged = command(
+  'worktree.merged',
+  (tx, p: { taskId: string; mergedSha: string }): { merged: boolean } => {
+    const res = tx.db
+      .prepare('UPDATE worktrees SET merged_sha = ? WHERE task_id = ?')
+      .run(p.mergedSha, p.taskId);
+    return { merged: res.changes === 1 };
+  },
+);
+
+/** Commits found on a task's branch; ones already known are kept as first recorded. */
+export const recordCommits = command(
+  'task.commits_scanned',
+  (tx, p: { taskId: string; runId: string | null; shas: readonly string[] }): { added: number } => {
+    const task = loadTask(tx.db, p.taskId);
+    const insert = tx.db.prepare(
+      'INSERT OR IGNORE INTO task_commits (task_id, sha, run_id, created_at) VALUES (?, ?, ?, ?)',
+    );
+    let added = 0;
+    for (const sha of p.shas) added += insert.run(task.id, sha, p.runId, tx.ctx.now).changes;
+    return { added };
+  },
+);
