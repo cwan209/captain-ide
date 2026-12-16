@@ -1587,6 +1587,11 @@ agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变�
   之间：拆分和调整本父任务的子树、批准 worker 的 draft 子任务、先回答 worker 的问题，答不了才升级给用户。
 - 任务详情里的 "Send to leader" / "routed via leader"、计划评论"回复给 owner（leader）"都由 `route_to` 实现。
 - leader 是可选的：小任务（无子任务）不起 leader，worker 直接归 Captain 管。
+- 实现（#101）：Scheduler 每一轮先处理 leader。顶层任务已批准、下面有已批准且没完成的子任务、还没有过 leader 时，起一个 `role='leader'` 的 run
+  （模型取该任务的，brief = `task.brief` + 一段“你怎么当 leader”的说明），记到 `tasks.leader_run_id`。和 worker 一样每棵树最多自动起一次：
+  崩溃的由恢复流程 `--resume`，正常结束的等人处理。树里子任务 intent 变化、worker 停下，攒成一条 `[captain]` 消息每轮发给 leader；
+  子任务全部完成时提醒它验收后把顶层任务设为 verify；顶层任务 done/cancelled 时停掉 leader。leader 不能批准自己那棵树的计划（#99），
+  不能改别的树（权限表 `subtree`）。
 
 ## 12. 策略层（机械检查）
 

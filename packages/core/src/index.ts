@@ -80,6 +80,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         update: taskCmd.update,
         move: taskCmd.move,
         addDep: taskCmd.addDep,
+        setLeader: taskCmd.setLeader,
         removeDep: taskCmd.removeDep,
         log: taskCmd.log,
         archive: taskCmd.archive,

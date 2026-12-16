@@ -1,0 +1,20 @@
+# A leader started by the scheduler (#101): tries to touch another tree (must be refused), answers
+# the worker's question, and records that Captain told it about the worker's progress.
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    ME=$(capi whoami --json | $J data.taskId)
+    OTHER=$(capi task tree --json | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{console.log(JSON.parse(s).data.nodes.find((n)=>n.id!==process.argv[1]).id)})' "$ME")
+    if capi task set "$OTHER" --title hijacked --expect-version 0 --json; then R=allowed; else R=refused; fi
+    capi task log "$ME" --kind note --text "other tree: $R" --json
+- wait_input: { contains: 'for you from', timeout: 60s }
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    ASK=$(capi ask list --state open --route-to "leader:$CAPTAIN_RUN_ID" --json | $J data.items.0.id)
+    capi ask answer "$ASK" --text "SQLite: it is a cache." --json
+- wait_input: { contains: 'is now verify', timeout: 60s }
+- sh: |
+    set -e
+    ME=$(capi whoami --json | node $FAKE_AGENT_DIR/jget.ts data.taskId)
+    capi task log "$ME" --kind note --text "heard: subtask in verify" --json
+- stop: 'Leader done.'

@@ -1,0 +1,68 @@
+// #101 acceptance: approving a plan starts its leader; workers' questions reach it, it hears about
+// progress in its tree, and it cannot touch another tree (§11, §5.4, §10.4).
+import type { Ask, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { checkInvariants } from '../../invariants.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+async function until(what: string, fn: () => Promise<boolean>, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+const notes = async (w: World, id: string) =>
+  (await w.capJson<{ items: { text: string }[] }>`task history ${id}`).items.map((i) => i.text);
+
+describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
+  test('approve → leader starts → answers the worker → hears it reach verify', async () => {
+    const w = await world({
+      agents: { leader: 'leader-m3', worker: 'ask-then-finish' },
+      env: { CAPTAIN_SCHEDULER: '1' },
+    });
+    const { task: other } = await w.capJson<{ task: Task }>`task new ${'Someone else'}`;
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Cache layer'} --phase draft --model haiku`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+
+    await until('the leader to hear the worker reached verify', async () =>
+      (await notes(w, root.id)).includes('note: heard: subtask in verify'),
+    );
+    const got = (await w.capJson<{ task: Task & { leaderRunId: string } }>`task get ${root.id}`)
+      .task;
+    expect(got.leaderRunId).toMatch(/^r_/);
+    expect(await notes(w, root.id)).toContain('note: other tree: refused');
+    expect((await w.capJson<{ task: Task }>`task get ${other.id}`).task.title).toBe('Someone else');
+
+    const asks = await w.capJson<{ items: Ask[] }>`ask list --task-id ${child.id}`;
+    expect(asks.items).toEqual([
+      expect.objectContaining({
+        routeTo: `leader:${got.leaderRunId}`,
+        state: 'answered',
+        answer: 'SQLite: it is a cache.',
+      }),
+    ]);
+    expect((await w.capJson<{ task: Task }>`task get ${child.id}`).task.intent).toBe('verify');
+
+    // Finishing the tree stops its leader.
+    const child2 = (await w.capJson<{ task: Task }>`task get ${child.id}`).task;
+    await w.capJson`task set ${child.id} --intent done --expect-version ${child2.version}`;
+    for (const intent of ['verify', 'done']) {
+      const t = (await w.capJson<{ task: Task }>`task get ${root.id}`).task;
+      await w.capJson`task set ${root.id} --intent ${intent} --expect-version ${t.version}`;
+    }
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${got.leaderRunId}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+});

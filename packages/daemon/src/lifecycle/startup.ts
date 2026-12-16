@@ -8,6 +8,7 @@ import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
+import { Leaders } from '../domains/scheduler/leaders.ts';
 import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
@@ -289,6 +290,16 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     },
   });
   const scheduler = new Scheduler({
+    leaders: new Leaders({
+      core: () => core,
+      startRun: (req, actor) => runs.service.startRun(req, actor),
+      sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
+      stopRun: (id) => runs.service.stopRun(id),
+      now: () => clock.now(),
+      defaultModel: config.defaultModel,
+      bus,
+      log: log.child({ domain: 'leaders' }),
+    }),
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
     now: () => clock.now(),
