@@ -99,7 +99,7 @@ const ASK: Ask = {
   answeredAt: null,
 } as Ask;
 
-function world() {
+function world(opts: { workerEnded?: boolean } = {}) {
   const nodes = [
     node(1, null, '修登录重试', {
       leaderRunId: rid(1) as TaskNode['leaderRunId'],
@@ -138,7 +138,12 @@ function world() {
           return Promise.resolve({ nodes, deps: [{ blockerId: tid(2), blockedId: tid(3) }] });
         case 'run.list':
           return Promise.resolve({
-            items: [run(1, 1, 'leader'), run(2, 2, 'worker')],
+            items: [
+              run(1, 1, 'leader'),
+              opts.workerEnded === true
+                ? { ...run(2, 2, 'worker'), state: 'killed', endedAt: AT, exitCode: 143 }
+                : run(2, 2, 'worker'),
+            ],
             nextCursor: null,
           });
         case 'ask.list':
@@ -399,5 +404,17 @@ describe('capi tui app', () => {
     await tick();
     const ready = w.calls.filter((c) => c.method === 'captain.send').at(-1);
     expect(JSON.stringify(ready?.params)).toContain('ready for review');
+  });
+
+  test('a finished run shows how it ended instead of attaching a dead terminal', async () => {
+    const w = world({ workerEnded: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    w.app.input(']');
+    const s = screen(w.app);
+    expect(s).toContain('run 已结束（killed · exit 143）');
+    expect(s).not.toContain('连接中…');
+    expect(w.panes).toHaveLength(0);
   });
 });

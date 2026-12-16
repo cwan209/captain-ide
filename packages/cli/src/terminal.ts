@@ -64,6 +64,7 @@ export function openTerminal(opts: TerminalClientOptions): TerminalClient {
     const s = connectFn(opts.socketPath);
     socket = s;
     let pre: Uint8Array | null = new Uint8Array(0);
+    let awaitingAttach: Uint8Array | null = null;
     const frames = new TerminalFrameDecoder();
 
     s.on('connect', () => {
@@ -99,6 +100,27 @@ export function openTerminal(opts: TerminalClientOptions): TerminalClient {
             return;
           }
           bytes = split.rest;
+          awaitingAttach = new Uint8Array(0);
+        }
+        // The attach itself can be refused (a run that ended, a bad id): the daemon answers with a
+        // JSON reject frame where the first binary frame would be. JSON frames start with a u32
+        // length (first byte 0 below 16 MiB); binary frames with their type byte, never 0.
+        if (awaitingAttach !== null && bytes.length > 0) {
+          const joined = new Uint8Array(awaitingAttach.length + bytes.length);
+          joined.set(awaitingAttach);
+          joined.set(bytes, awaitingAttach.length);
+          if (joined[0] === 0) {
+            const split = splitFirstJsonFrame(joined);
+            if (split === null) {
+              awaitingAttach = joined;
+              return;
+            }
+            opts.onError(rejectMessage(split.message));
+            close();
+            return;
+          }
+          awaitingAttach = null;
+          bytes = joined;
         }
         for (const f of frames.push(bytes)) {
           switch (f.type) {

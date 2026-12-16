@@ -447,10 +447,18 @@ function drawTermPanel(
   const run = n ? runOf(d, n) : null;
   const focused = ui.taskFocus === 'term';
   const title = run ? `${run.role} · ${run.model} · ${run.state}` : '终端';
-  const hint = focused ? '接管中，自动消息已暂停 · ^b o 交还' : 'enter 接管终端';
+  // A finished run has no live terminal to attach to; its output stays in the run log.
+  const over = run !== null && run.endedAt !== null && pane?.runId !== run.id;
+  const hint = over ? '' : focused ? '接管中，自动消息已暂停 · ^b o 交还' : 'enter 接管终端';
   panel(g, r, title, focused, hint);
   // The pane is the box's inside, without padding: a real terminal uses every column.
   const area = { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 };
+  if (run && over) {
+    const exit = run.exitCode === null ? '' : ` · exit ${String(run.exitCode)}`;
+    g.text(area.x + 1, area.y, `run 已结束（${run.state}${exit}）`, S.dim, area);
+    g.text(area.x + 1, area.y + 1, `输出记录：capi run log ${run.id.slice(-8)}`, S.dim, area);
+    return null;
+  }
   if (!run || pane?.runId !== run.id) {
     g.text(area.x + 1, area.y, run ? '连接中…' : '这个节点还没有 run', S.dim, area);
     return run ? area : null;

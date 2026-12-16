@@ -381,6 +381,19 @@ describe('terminal client edge cases', () => {
     expect(log).toEqual(['err:run has no live terminal']);
   });
 
+  test('an attach refused after the welcome (the run ended) is an error, not a bad frame', async () => {
+    const reject = encodeFrame({
+      t: 'reject',
+      error: { code: 'not_found', message: 'run r_1 has no live terminal' },
+    });
+    // Split mid-frame: the client must wait for the rest instead of reading binary.
+    const path = await serveRaw(() => [welcome, reject.subarray(0, 3), reject.subarray(3)]);
+    const log: string[] = [];
+    client(path, log);
+    await until(log, 1);
+    expect(log).toEqual(['err:run r_1 has no live terminal']);
+  });
+
   test('ended carries state and exit code; a bad payload still ends', async () => {
     const path = await serveRaw(() => [
       welcome,
