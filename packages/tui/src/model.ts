@@ -1,0 +1,172 @@
+import type { Ask, CaptainMessage, DisplayState, Run, TaskDep, TaskNode } from '@captain/protocol';
+import type { TreeItem } from './tree.ts';
+
+/** Everything the views draw, as the daemon last told us. */
+export interface Data {
+  nodes: TaskNode[];
+  deps: TaskDep[];
+  /** Open asks routed to the person, oldest first (the order to work through them). */
+  asks: Ask[];
+  /** Runs by id, live and recent, for role/model labels and the terminal pane. */
+  runs: Map<string, Run>;
+  captain: {
+    mode: 'off' | 'headless' | 'terminal';
+    state: string | null;
+    ctxPct: number | null;
+    pendingTurns: number;
+  };
+  chat: CaptainMessage[];
+  /** Links per task id, from its history (T1: PR URLs and evidence). */
+  links: Map<string, Link[]>;
+  connected: boolean;
+  /** False until the first refresh lands: "no tasks" before that would be a lie. */
+  loaded: boolean;
+  error: string | null;
+}
+
+export interface Link {
+  group: 'PR' | '证据' | 'Wiki' | '计划';
+  label: string;
+  status: string;
+  /** Opened with `o` (browser) when set. */
+  url: string | null;
+}
+
+export const EMPTY: Data = {
+  nodes: [],
+  deps: [],
+  asks: [],
+  runs: new Map(),
+  captain: { mode: 'off', state: null, ctxPct: null, pendingTurns: 0 },
+  chat: [],
+  links: new Map(),
+  connected: false,
+  loaded: false,
+  error: null,
+};
+
+/**
+ * Status emoji (canvas). Only characters that are emoji-presentation on their own: a VS16
+ * sequence like ⏸️ is two cells in iTerm2 but one in some terminals, which shifts a whole row.
+ */
+const ICON: Record<DisplayState, string> = {
+  draft: '📝',
+  todo: '⚪',
+  ready: '⚪',
+  running: '🔄',
+  failed: '❌',
+  blocked: '⏳',
+  verify: '🔍',
+  done: '✅',
+  cancelled: '⛔',
+  archived: '📦',
+};
+
+export function iconOf(n: TaskNode, asks: readonly Ask[], run: Run | null = null): string {
+  if (asks.some((a) => a.taskId === n.id)) return '🙋';
+  // A running leaf whose agent sits at its prompt is waiting for input, not working; a parent's
+  // leader idles while its children work, so it keeps 🔄.
+  if (n.displayState === 'running' && n.childCount === 0 && run?.state === 'idle') return '💤';
+  return ICON[n.displayState];
+}
+
+export function topLevel(d: Data): TaskNode[] {
+  return d.nodes.filter((n) => n.parentId === null);
+}
+
+/** The node and all its descendants, in tree order (task.tree returns depth-first). */
+export function subtree(d: Data, rootId: string): TaskNode[] {
+  const ids = new Set<string>([rootId]);
+  const out: TaskNode[] = [];
+  for (const n of d.nodes) {
+    if (n.id === rootId || (n.parentId !== null && ids.has(n.parentId))) {
+      ids.add(n.id);
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+export function rootOf(d: Data, id: string): string {
+  const byId = new Map<string, TaskNode>(d.nodes.map((n) => [n.id, n]));
+  let cur = byId.get(id);
+  while (cur?.parentId) {
+    const up = byId.get(cur.parentId);
+    if (!up) break;
+    cur = up;
+  }
+  return cur?.id ?? id;
+}
+
+/** The run whose terminal a node shows: the live one, else the one that did the work. */
+export function runOf(d: Data, n: TaskNode): Run | null {
+  const id = n.currentRunId ?? n.leaderRunId ?? n.pickedRunId;
+  return id === null ? null : (d.runs.get(id) ?? null);
+}
+
+export function progress(n: TaskNode): number | null {
+  return n.badges.total > 0 ? n.badges.done / n.badges.total : null;
+}
+
+export function metaOf(d: Data, n: TaskNode): string {
+  const run = runOf(d, n);
+  const parts: string[] = [];
+  if (run) parts.push(run.role, run.model);
+  else if (n.model !== null) parts.push(n.model);
+  if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
+  return parts.join(' · ');
+}
+
+export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boolean): TreeItem[] {
+  const title = new Map(d.nodes.map((n) => [n.id, n.title]));
+  return nodes.map((n) => ({
+    id: n.id,
+    parentId: n.parentId,
+    icon: iconOf(n, d.asks, runOf(d, n)),
+    title: n.title,
+    meta: metaOf(d, n),
+    waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),
+    progress: withProgress && n.parentId === null ? progress(n) : null,
+  }));
+}
+
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+
+/** T1 links: PR URLs mentioned in a task's history, and its evidence entries. */
+export function linksFrom(history: readonly { type: string; text: string }[]): Link[] {
+  const out: Link[] = [];
+  const seen = new Set<string>();
+  for (const h of history) {
+    for (const url of h.text.match(PR_URL) ?? []) {
+      if (seen.has(url)) continue;
+      seen.add(url);
+      const m = /\/([\w.-]+)\/pull\/(\d+)$/.exec(url);
+      out.push({ group: 'PR', label: m ? `${m[1] ?? ''}#${m[2] ?? ''}` : url, status: '', url });
+    }
+    if (h.type === 'task.logged' && /^evidence\b/i.test(h.text)) {
+      out.push({
+        group: '证据',
+        label: h.text.replace(/^evidence:?\s*/i, ''),
+        status: '',
+        url: null,
+      });
+    }
+  }
+  return out;
+}
+
+const GROUP_ORDER: readonly Link['group'][] = ['PR', '证据', 'Wiki', '计划'];
+
+/** Links of a set of nodes as the panel lists them: grouped, and each URL once (several nodes often cite one PR). */
+export function linksOf(d: Data, nodes: readonly TaskNode[]): Link[] {
+  const seen = new Set<string>();
+  const out: Link[] = [];
+  for (const n of nodes)
+    for (const l of d.links.get(n.id) ?? []) {
+      const key = l.url ?? `${l.group}:${l.label}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(l);
+    }
+  return GROUP_ORDER.flatMap((g) => out.filter((l) => l.group === g));
+}

@@ -1,0 +1,516 @@
+import type { Ask, TaskNode } from '@captain/protocol';
+import { chatLines } from './dock.ts';
+import {
+  type Data,
+  type Link,
+  linksOf,
+  metaOf,
+  progress,
+  runOf,
+  subtree,
+  topLevel,
+  treeItems,
+} from './model.ts';
+import { type Grid, inner, type Rect, type Style } from './screen.ts';
+import type { TermPane } from './termpane.ts';
+import { S, TREE_STYLES } from './theme.ts';
+import { drawBoxes, drawList, layoutBoxes, listOrder, scrollTo } from './tree.ts';
+import { asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
+import { fit, textWidth, truncate, wrap } from './width.ts';
+
+export interface Frame {
+  /** Where the terminal pane sits, so the app can size the run's pty to it. */
+  termArea: Rect | null;
+}
+
+const bar = (p: number, w: number): [string, string] => {
+  const n = Math.round(Math.max(0, Math.min(1, p)) * w);
+  return ['█'.repeat(n), '░'.repeat(w - n)];
+};
+
+function panel(g: Grid, r: Rect, title: string, focused: boolean, extra?: string): Rect {
+  g.box(r, focused ? S.borderFocus : S.border, {
+    text: title,
+    style: focused ? S.accentBold : S.title,
+  });
+  if (extra !== undefined && r.w > textWidth(title) + textWidth(extra) + 10) {
+    const x = r.x + r.w - 2 - textWidth(extra) - 2;
+    g.text(x, r.y, ` ${extra} `, S.dim);
+  }
+  return inner(r, 1);
+}
+
+export function captainLabel(d: Data): string {
+  if (d.captain.mode === 'off') return 'captain ⚫ 未启动';
+  const busy =
+    d.captain.state === 'working' || d.captain.state === 'starting' || d.captain.pendingTurns > 0;
+  const ctx = d.captain.ctxPct === null ? '' : ` ctx ${Math.round(d.captain.ctxPct)}%`;
+  return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${ctx}`;
+}
+
+function askLine(d: Data, a: Ask): string {
+  const task = d.nodes.find((n) => n.id === a.taskId);
+  const body = (a.body.split('\n')[0] ?? '').trim();
+  return `${task ? task.title : 'captain'} · ${body}`;
+}
+
+// --- Home ----------------------------------------------------------------------------------------
+
+export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
+  const W = g.cols;
+  const H = g.rows - 1;
+  const L = Math.max(30, Math.min(52, Math.floor(W * 0.34)));
+
+  // Left: Needs you over the Captain chat.
+  const needsH = Math.max(4, Math.min(d.asks.length + 3, Math.floor(H * 0.4)));
+  const needs = panel(
+    g,
+    { x: 0, y: 0, w: L, h: needsH },
+    `🙋 等你 (${d.asks.length})`,
+    ui.homeFocus === 'needs',
+  );
+  if (d.asks.length === 0) g.text(needs.x, needs.y, '没有等你的事', S.dim, needs);
+  d.asks.slice(0, needs.h - (ui.homeFocus === 'needs' ? 1 : 0)).forEach((a, i) => {
+    const sel = ui.homeFocus === 'needs' && i === ui.needsIdx;
+    const st = sel ? S.selected : S.text;
+    if (sel) g.fill({ x: needs.x, y: needs.y + i, w: needs.w, h: 1 }, st);
+    g.text(needs.x, needs.y + i, `${sel ? '▸ ' : '  '}${askLine(d, a)}`, st, needs);
+  });
+  if (ui.homeFocus === 'needs' && d.asks.length > 0)
+    g.text(needs.x, needs.y + needs.h - 1, 'enter 进详情', S.dim, needs);
+
+  const chatR = { x: 0, y: needsH, w: L, h: H - needsH };
+  const cursor = drawChat(g, d, ui, chatR);
+
+  // Right: top-level tasks, then the selected one's tree and its links.
+  const tops = topLevel(d);
+  const root = homeRoot(d, ui);
+  const listH = Math.max(4, Math.min(tops.length + 2, Math.floor(H * 0.3)));
+  const list = panel(g, { x: L, y: 0, w: W - L, h: listH }, '主任务', ui.homeFocus === 'tasks');
+  if (!d.loaded) g.text(list.x, list.y, '加载中…', S.dim, list);
+  else if (tops.length === 0)
+    g.text(list.x, list.y, '还没有任务。跟 captain 说要做什么，或 capi task new', S.dim, list);
+  const scrollTop = Math.max(0, tops.findIndex((t) => t.id === root?.id) - list.h + 1);
+  tops.slice(scrollTop, scrollTop + list.h).forEach((t, i) => {
+    const y = list.y + i;
+    const sel = t.id === root?.id;
+    const st = sel && ui.homeFocus === 'tasks' ? S.selected : S.text;
+    if (st === S.selected) g.fill({ x: list.x, y, w: list.w, h: 1 }, st);
+    const items = treeItems(d, [t], false)[0];
+    const right = drawProgress(t);
+    const rightW = textWidth(right.text) + 1;
+    g.text(
+      list.x,
+      y,
+      fit(`${sel ? '▸ ' : '  '}${items?.icon ?? ''} ${t.title}`, list.w - rightW),
+      st,
+      list,
+    );
+    const bx = list.x + list.w - rightW + 1;
+    const [done, todo] = bar(t.badges.total > 0 ? t.badges.done / t.badges.total : 0, right.barW);
+    let x = g.text(bx, y, done, { ...S.accent, bg: st.bg }, list);
+    // faint ░ disappeared on the dark background in Terminal.app; dim stays readable.
+    x = g.text(x, y, todo, { ...S.dim, bg: st.bg }, list);
+    g.text(x, y, right.text.slice(right.barW), { ...S.dim, bg: st.bg }, list);
+  });
+
+  const linksW = Math.min(34, Math.max(24, Math.floor((W - L) * 0.3)));
+  const treeR = { x: L, y: listH, w: W - L - linksW, h: H - listH };
+  const linksR = { x: W - linksW, y: listH, w: linksW, h: H - listH };
+  const treeCursor = drawTreePanel(
+    g,
+    d,
+    ui,
+    treeR,
+    root ? `${root.title} 的树` : '树',
+    ui.homeFocus === 'tree',
+    false,
+  );
+  drawLinks(g, d, ui, linksR, root ? subtree(d, root.id) : [], ui.homeFocus === 'links');
+
+  drawStatus(g, d, ui);
+  g.cursor = ui.homeFocus === 'chat' ? cursor : ui.inline ? treeCursor : null;
+  return { termArea: null };
+}
+
+function drawProgress(t: TaskNode): { text: string; barW: number } {
+  const barW = 12;
+  const asks = t.badges.asksForUser > 0 ? `  🙋${t.badges.asksForUser}` : '';
+  const failed = t.badges.failed > 0 ? `  ❌${t.badges.failed}` : '';
+  return { text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}`, barW };
+}
+
+function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } | null {
+  const focused = ui.homeFocus === 'chat';
+  const body = panel(g, r, captainLabel(d), focused);
+  const inputH = 1;
+  const area = { ...body, h: Math.max(0, body.h - inputH - 1) };
+  const lines: { text: string; style: Style }[] = [];
+  for (const l of chatLines(d.chat)) {
+    switch (l.kind) {
+      case 'you':
+      case 'captain': {
+        const who = l.kind === 'you' ? 'you ' : 'cap ';
+        const st = l.kind === 'you' ? S.accent : S.text;
+        wrap(l.text, area.w - 4).forEach((t, i) =>
+          lines.push({ text: `${i === 0 ? who : '    '}${t}`, style: st }),
+        );
+        break;
+      }
+      case 'tools':
+        lines.push({
+          text: `    ▸ ${l.count} 个命令${l.failed > 0 ? `（${l.failed} 失败）` : ''} · ${l.last}`,
+          style: l.failed > 0 ? S.red : S.dim,
+        });
+        break;
+      case 'folded':
+        lines.push({ text: `  ┄ ${l.text}`, style: S.faint });
+        break;
+      case 'note':
+        lines.push({ text: `  ── ${l.text} ──`, style: S.faint });
+        break;
+    }
+  }
+  if (lines.length === 0)
+    lines.push({ text: '跟 captain 说要做什么（c 或 ^b C 到这里打字）', style: S.dim });
+  lines.slice(-area.h).forEach((l, i) => g.text(area.x, area.y + i, l.text, l.style, area));
+  const iy = body.y + body.h - 1;
+  g.text(body.x, iy - 1, '─'.repeat(body.w), S.border, body);
+  const shown = `> ${ui.chatInput}`;
+  const tail = textWidth(shown) > body.w - 1 ? `…${truncateLeft(shown, body.w - 2)}` : shown;
+  const end = g.text(body.x, iy, tail, focused ? S.text : S.dim, body);
+  return { x: Math.min(end, body.x + body.w - 1), y: iy };
+}
+
+function truncateLeft(s: string, w: number): string {
+  const chars = Array.from(s);
+  let out = '';
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const next = `${chars[i] ?? ''}${out}`;
+    if (textWidth(next) > w) break;
+    out = next;
+  }
+  return out;
+}
+
+function drawTreePanel(
+  g: Grid,
+  d: Data,
+  ui: Ui,
+  r: Rect,
+  title: string,
+  focused: boolean,
+  compact: boolean,
+): { x: number; y: number } | null {
+  const area = panel(g, r, title, focused, ui.treeMode === 'boxes' ? 'v 列表' : 'v 方框');
+  const tree = currentTree(d, ui);
+  if (!tree) return null;
+  const sel = tree.sel?.id ?? null;
+  const items = treeItems(d, tree.nodes, !compact).map((it) =>
+    ui.inline?.nodeId === it.id ? { ...it, input: ui.inline.text } : it,
+  );
+  if (ui.treeMode === 'list') {
+    const idx = listOrder(items).findIndex((x) => x.item.id === sel);
+    drawList(
+      g,
+      area,
+      items,
+      TREE_STYLES,
+      focused || compact ? sel : null,
+      Math.max(0, idx - area.h + 1),
+    );
+    return null;
+  }
+  const layout = layoutBoxes(items, { compact, maxBoxWidth: compact ? 26 : 30 });
+  ui.treeScroll = scrollTo(layout, sel, area, ui.treeScroll);
+  return drawBoxes(g, area, layout, TREE_STYLES, sel, ui.treeScroll);
+}
+
+const ACTIONS: Record<Link['group'], string> = {
+  PR: 'o 浏览器打开',
+  证据: 'enter 看',
+  Wiki: 'enter 看',
+  计划: 'p plan',
+};
+
+function drawLinks(
+  g: Grid,
+  d: Data,
+  ui: Ui,
+  r: Rect,
+  nodes: readonly TaskNode[],
+  focused: boolean,
+): void {
+  const area = panel(g, r, 'Links', focused);
+  const links = linksOf(d, nodes);
+  if (links.length === 0) {
+    g.text(area.x, area.y, '还没有链接', S.dim, area);
+    return;
+  }
+  let y = area.y;
+  let i = 0;
+  for (const group of ['PR', '证据', 'Wiki', '计划'] as const) {
+    const rows = links.filter((l) => l.group === group);
+    if (rows.length === 0) continue;
+    if (y >= area.y + area.h) break;
+    g.text(area.x, y++, group, S.title, area);
+    for (const l of rows) {
+      if (y >= area.y + area.h) break;
+      const sel = focused && i === ui.linkIdx;
+      const st = sel ? S.selected : S.text;
+      if (sel) g.fill({ x: area.x, y, w: area.w, h: 1 }, st);
+      const status = l.status === '' ? '' : ` ${l.status}`;
+      g.text(
+        area.x,
+        y,
+        fit(`${sel ? '▸ ' : '  '}${l.label}`, area.w - textWidth(status)),
+        st,
+        area,
+      );
+      if (status !== '')
+        g.text(area.x + area.w - textWidth(status), y, status, { ...S.dim, bg: st.bg }, area);
+      y++;
+      if (sel && y < area.y + area.h) g.text(area.x + 4, y++, ACTIONS[l.group], S.key, area);
+      i++;
+    }
+  }
+}
+
+// --- Task page -----------------------------------------------------------------------------------
+
+export function drawTask(g: Grid, d: Data, ui: Ui, pane: TermPane | null): Frame {
+  const W = g.cols;
+  const H = g.rows - 1;
+  const tree = currentTree(d, ui);
+  const root = tree?.nodes[0] ?? null;
+  drawTopBar(g, d, root);
+  const top = 1;
+  const sel = tree?.sel ?? null;
+
+  if (ui.zoom) {
+    const termR = { x: 0, y: top, w: W, h: H - top };
+    const termArea = drawTermPanel(g, d, ui, termR, sel, pane);
+    drawStatus(g, d, ui);
+    return { termArea };
+  }
+
+  const L = Math.max(34, Math.min(56, Math.floor(W * 0.34)));
+  const linksW = Math.min(32, Math.max(22, Math.floor(W * 0.2)));
+  const treeH = Math.max(6, Math.floor((H - top) * 0.5));
+  const treeCursor = drawTreePanel(
+    g,
+    d,
+    ui,
+    { x: 0, y: top, w: L, h: treeH },
+    '树',
+    ui.taskFocus === 'tree',
+    true,
+  );
+  const detailCursor = drawDetail(
+    g,
+    d,
+    ui,
+    { x: 0, y: top + treeH, w: L, h: H - top - treeH },
+    sel,
+  );
+  const termR = { x: L, y: top, w: W - L - linksW, h: H - top };
+  const termArea = drawTermPanel(g, d, ui, termR, sel, pane);
+  drawLinks(
+    g,
+    d,
+    ui,
+    { x: W - linksW, y: top, w: linksW, h: H - top },
+    tree?.nodes ?? [],
+    ui.taskFocus === 'links',
+  );
+  drawStatus(g, d, ui);
+  if (ui.taskFocus === 'tree') g.cursor = ui.inline ? treeCursor : ui.reply ? detailCursor : null;
+  return { termArea };
+}
+
+function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
+  g.fill({ x: 0, y: 0, w: g.cols, h: 1 }, S.dim);
+  let x = g.text(0, 0, 'home › ', S.dim);
+  if (root) {
+    const icon = treeItems(d, [root], false)[0]?.icon ?? '';
+    x = g.text(x, 0, `${icon} ${truncate(root.title, 30)}`, S.bold);
+    const p = progress(root);
+    if (p !== null) {
+      const [done, todo] = bar(p, 10);
+      x = g.text(x, 0, ' · ', S.dim);
+      x = g.text(x, 0, done, S.accent);
+      x = g.text(x, 0, todo, S.faint);
+      x = g.text(x, 0, ` ${root.badges.done}/${root.badges.total}`, S.dim);
+    }
+  }
+  x = g.text(x, 0, '  ', S.dim);
+  x = g.text(x, 0, ' 1 任务 ', { ...S.accentBold, inverse: true });
+  x = g.text(x, 0, ' 2 plan ', S.faint);
+  const right = `🙋 ${d.asks.length} 等你 ^b a · ${captainLabel(d)} ^b C`;
+  g.text(
+    Math.max(x + 2, g.cols - textWidth(right) - 1),
+    0,
+    right,
+    d.asks.length > 0 ? S.accent : S.dim,
+  );
+}
+
+function drawDetail(
+  g: Grid,
+  d: Data,
+  ui: Ui,
+  r: Rect,
+  n: TaskNode | null,
+): { x: number; y: number } | null {
+  const area = panel(g, r, '节点', false);
+  if (!n) return null;
+  let y = area.y;
+  const line = (text: string, st: Style): void => {
+    if (y < area.y + area.h) g.text(area.x, y++, text, st, area);
+  };
+  const para = (text: string, st: Style, max: number): void => {
+    const ls = wrap(text, area.w);
+    ls.slice(0, max).forEach((l, i) => {
+      line(i === max - 1 && ls.length > max ? truncate(`${l}…`, area.w) : l, st);
+    });
+  };
+  const item = treeItems(d, [n], false)[0];
+  line(`${item?.icon ?? ''} ${n.title}`, S.bold);
+  const meta = metaOf(d, n);
+  if (meta !== '') line(meta, S.dim);
+  y++;
+
+  let cursor: { x: number; y: number } | null = null;
+  const asks = asksFor(d, n.id);
+  const ask = asks[0];
+  if (ask) {
+    const idx = d.asks.indexOf(ask) + 1;
+    const card = { x: area.x, y, w: area.w, h: Math.min(area.y + area.h - y, 7) };
+    if (card.h >= 4) {
+      g.box(card, S.borderFocus, {
+        text: `needs you ${idx}/${d.asks.length} · ] 下一件`,
+        style: S.accentBold,
+      });
+      const ci = inner(card, 1);
+      let cy = ci.y;
+      for (const l of wrap(ask.body, ci.w).slice(0, Math.max(1, ci.h - 1)))
+        g.text(ci.x, cy++, l, S.text, ci);
+      const last = ci.y + ci.h - 1;
+      if (ui.reply?.askId === ask.id) {
+        const end = g.text(ci.x, last, `> ${ui.reply.text}`, S.text, ci);
+        cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
+      } else {
+        const keys =
+          ask.kind === 'permission' ? 'y 允许  n 拒绝并说明  r 转给 leader' : 'a 回答  x 不处理';
+        g.text(ci.x, last, keys, S.key, ci);
+      }
+      y += card.h + 1;
+    }
+  }
+  if (n.brief.trim() !== '') {
+    line('brief', S.title);
+    para(n.brief, S.text, 4);
+    y++;
+  }
+  if (n.acceptance.trim() !== '') {
+    line('完成条件', S.title);
+    para(n.acceptance, S.text, 4);
+  }
+  return cursor;
+}
+
+function drawTermPanel(
+  g: Grid,
+  d: Data,
+  ui: Ui,
+  r: Rect,
+  n: TaskNode | null,
+  pane: TermPane | null,
+): Rect | null {
+  const run = n ? runOf(d, n) : null;
+  const focused = ui.taskFocus === 'term';
+  const title = run ? `${run.role} · ${run.model} · ${run.state}` : '终端';
+  const hint = focused ? '接管中，自动消息已暂停 · ^b o 交还' : 'enter 接管终端';
+  panel(g, r, title, focused, hint);
+  // The pane is the box's inside, without padding: a real terminal uses every column.
+  const area = { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 };
+  if (!run || pane?.runId !== run.id) {
+    g.text(area.x + 1, area.y, run ? '连接中…' : '这个节点还没有 run', S.dim, area);
+    return run ? area : null;
+  }
+  const c = pane.draw(g, area);
+  if (pane.ended !== null || pane.error !== null) {
+    const msg = pane.error ?? `run 已结束（${pane.ended ?? ''}）`;
+    g.text(area.x, area.y + area.h - 1, fit(` ${msg}`, area.w), { ...S.dim, inverse: true }, area);
+  }
+  if (focused && c) g.cursor = c;
+  return area;
+}
+
+// --- shared ----------------------------------------------------------------------------------
+
+function drawStatus(g: Grid, d: Data, ui: Ui): void {
+  const y = g.rows - 1;
+  g.fill({ x: 0, y, w: g.cols, h: 1 }, S.dim);
+  if (ui.prefix) {
+    g.text(
+      0,
+      y,
+      ' ^b … 0 Home · 1-9 任务 · a 等你 · C captain · o 树/终端 · z 放大 · ? 键位 · d 退出',
+      S.key,
+    );
+    return;
+  }
+  if (!d.connected && !d.loaded && d.error === null) {
+    g.text(0, y, ' 连接 captaind…', S.dim);
+    return;
+  }
+  if (!d.connected) {
+    g.text(0, y, ` 没连上 captaind${d.error ? `：${d.error}` : ''}，重试中…`, S.red);
+    return;
+  }
+  if (ui.flash) {
+    g.text(0, y, ` ${ui.flash.text}`, ui.flash.error ? S.red : S.green);
+    return;
+  }
+  const hint =
+    ui.screen.kind === 'home'
+      ? ' tab 换区 · j/k 选 · enter 进任务 · i 发消息 · v 树形 · c 聊天 · ] 下一件等你 · ^b ? 键位'
+      : ui.taskFocus === 'term'
+        ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
+        : ' j/k/h/l 选节点 · enter 接管终端 · i 发消息（经 captain）· ] 下一件等你 · tab Links · ^b 0 Home';
+  g.text(0, y, hint, S.faint);
+}
+
+const HELP = [
+  ['^b 0', 'Home'],
+  ['^b 1–9', '第 N 个主任务'],
+  ['^b n / p', '下 / 上一个主任务'],
+  ['^b a  或 ]', '下一件等你的事'],
+  ['^b C', '回 Home 跟 captain 说话'],
+  ['^b o', '树 ↔ 终端'],
+  ['^b z', '放大 / 还原终端'],
+  ['^b ^b', '把 Ctrl+b 发给 agent'],
+  ['^b d', '退出（agent 继续跑）'],
+  ['j k / ↑↓', '选'],
+  ['h l / ←→', '父节点 / 子节点'],
+  ['enter', '进任务 / 进终端 / 打开'],
+  ['i', '给选中的节点发消息（经 captain）'],
+  ['v', '方框树 ↔ 列表'],
+  ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
+  ['a  x', '回答 / 不处理'],
+  ['o', '浏览器打开链接'],
+  ['tab', '换区'],
+];
+
+export function drawHelp(g: Grid): void {
+  const w = Math.min(56, g.cols - 4);
+  const h = Math.min(HELP.length + 4, g.rows - 2);
+  const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
+  g.fill(r, { ...S.text, bg: '#15181D' });
+  const a = panel(g, r, '键位 · 任意键关闭', true);
+  HELP.slice(0, a.h).forEach(([k, v], i) => {
+    g.text(a.x, a.y + i, fit(k ?? '', 14), { ...S.key, bg: '#15181D' }, a);
+    g.text(a.x + 14, a.y + i, v ?? '', { ...S.text, bg: '#15181D' }, a);
+  });
+}

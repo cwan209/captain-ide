@@ -126,7 +126,7 @@ flowchart LR
 
 ### 4.1 包与依赖方向
 
-pnpm workspace，7 个包（Dashboard 自定义 widget 的 SDK 推迟到“以后”，§18.6）。依赖**只能朝一个方向**：
+pnpm workspace，8 个包（Dashboard 自定义 widget 的 SDK 推迟到“以后”，§18.6）。依赖**只能朝一个方向**：
 
 ```mermaid
 flowchart BT
@@ -135,12 +135,14 @@ flowchart BT
   adapters[adapters<br/>agent 翻译层]
   daemon[daemon<br/>captaind]
   cli[cli<br/>capi]
+  tui[tui<br/>capi tui]
   ui[ui<br/>React 前端]
   desktop[desktop<br/>Electron 外壳]
   core --> protocol
   adapters --> protocol
   daemon --> core & adapters & protocol
   cli --> protocol
+  tui --> cli & protocol
   ui --> protocol
   desktop --> ui & protocol
 ```
@@ -152,6 +154,7 @@ flowchart BT
 | `adapters` | 每种 agent 的翻译：命令行、settings、hook/流 → 中性事件、消息投递方式 | protocol | core、daemon、`child_process`、node-pty | 只在 daemon 里 |
 | `daemon` | 把以上组装成常驻服务：所有副作用（进程、git、网络、钥匙串、文件监视）都在这里 | core、adapters、protocol、node-pty、@xterm/headless、web-tree-sitter | cli、app | launchd 下的固定版本 Node |
 | `cli` | `capi`：方法表 → 命令行；少量不需要 daemon 的本地命令 | protocol | core、daemon、任何原生模块 | 任意 Node（随 daemon 安装） |
+| `tui` | `capi tui`：终端里的全屏界面（Home、任务页、嵌入 agent 的真终端），自己画字符网格；单独打包，`capi tui` 时才加载（Luke 12/16 定，docs/proposals/TUI.md） | protocol、cli（socket 客户端）、@xterm/headless | core、daemon、adapters、ui、任何原生模块 | 任意 Node（随 capi 安装） |
 | `ui` | 全部界面（React）。只认一个 `Transport` 接口，不知道自己跑在 Electron 还是浏览器里 | protocol、Monaco、React Flow、xterm.js | core、daemon、adapters、`electron`、任何 `node:` 模块 | Electron renderer 或浏览器 |
 | `desktop` | Electron 外壳：main 只做 socket 客户端和字节桥，preload 实现 `Transport`，原生对话框和通知 | ui、protocol | core、daemon、adapters | Electron |
 
@@ -1091,7 +1094,8 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   - 看状态：`capi task tree`、`capi ask list`、`capi events tail --follow` 的文本输出；回答 ask、批准计划都有对应命令（方法表本来就覆盖全部动作，§10）。
   - 进 agent 的终端：`capi run attach <run>` 把 daemon 里的 pty 接到当前终端（raw 模式，纯 JS，不需要原生模块），
     `Ctrl+]` 脱离，agent 继续跑。Captain 用 §11 的终端退路（交互式会话），同样 attach 进去。
-  - 代价：没有任务树图、diff 查看器、Dashboard；计划评审只能看生成的 `PLAN.md`。v1 不做全屏 TUI，真成了主要用法再考虑。
+  - 代价：没有任务树图、diff 查看器、Dashboard；计划评审只能看生成的 `PLAN.md`。
+  - 全屏 TUI：`capi tui`（Luke 12/16 改主意，原先写的是 v1 不做）。Home + 任务页 + 嵌入 agent 的真终端，仿 herdr 的手感，键位照 tmux（前缀 `Ctrl+b`）。设计和分步见 docs/proposals/TUI.md。
   - 前提：daemon 本身得能跑（官方 Node + 原生模块）。如果连这个都被拦，Captain 在那台电脑上就用不了，只能在 Mac mini 上跑。
 - 另外，公司是否允许在公司电脑上跑这类工具、让 agent 碰公司代码，是 Luke 要自己确认的事，文档不替他判断。
 - ad-hoc 签名每次构建都变，钥匙串访问控制和 macOS 隐私授权（如自动化权限）会在升级后重新询问（§22.9）。
@@ -1922,6 +1926,9 @@ agent 沙箱和用户凭据（§22.2、§22.3）；浏览器版（WebSocket 传�
 **M3 · 任务树视图（约 1 周）**
 React Flow + ELK；父任务双击打开树（运行态）；wave/关键路径在 core 里派生；leader；Scheduler 自动派叶子；
 headless verifier + verdicts（含交叉验收，§21.1）；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接；任务级事件订阅（§14.4）；代码阅读第一步：run 改动 diff、PR diff、文件查看、搜索（§19.6）。
+
+**T1–T3 · `capi tui`（Luke 12/16 插入，docs/proposals/TUI.md §9）**
+T1（约 6–7 天）：Home（Needs you、Captain 聊天、主任务 + 进度、方框树、只读 Links）、任务页（树 + 节点详情 + 嵌入真终端，进终端即接管 §6.2）、`capi run attach`。T2：Links 动作、plan 页（依赖 M4）。T3：鼠标、通知。完成标准：Mac mini 真机冒烟（真 Claude）+ 录屏。
 
 **M3.5 · Dashboard（约 3–4 天）**
 内置 widget 和数据源、钥匙串密钥、热加载、`capi dashboard`、批准流程（§18.6）。

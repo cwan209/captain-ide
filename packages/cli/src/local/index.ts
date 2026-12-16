@@ -1,5 +1,6 @@
 import type { GlobalOpts } from '../args.ts';
 import { ATTACH_USAGE, processTty, runAttach } from './attach.ts';
+import { runTuiCommand, TUI_USAGE } from './tui.ts';
 import { DAEMON_USAGE, runDaemonCommand } from './daemon.ts';
 import { runHook } from './hook.ts';
 import type { LocalIo } from './io.ts';
@@ -43,6 +44,13 @@ export const LOCAL_COMMANDS: readonly LocalCommand[] = [
       "Put a run's terminal in this one (raw passthrough). Ctrl+] detaches; the agent keeps running.",
     usage: ATTACH_USAGE,
     run: (args, io) => runAttach(args, io, { tty: processTty() }),
+  },
+  {
+    path: ['tui'],
+    summary:
+      "Full-screen Captain in this terminal: tasks, Needs you, Captain chat, agents' real terminals.",
+    usage: TUI_USAGE,
+    run: (_args, io) => runTuiCommand(io),
   },
   {
     path: ['open'],

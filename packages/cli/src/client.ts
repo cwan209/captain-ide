@@ -5,9 +5,11 @@ import {
   type Credential,
   encodeFrame,
   ErrorBodySchema,
+  type Event,
   FrameDecoder,
   PROTOCOL_VERSION,
   ServerFrameSchema,
+  type Topic,
 } from '@captain/protocol';
 
 export interface ClientOptions {
@@ -22,6 +24,14 @@ export interface ClientOptions {
 export interface Connection {
   readonly actor: string;
   call(method: string, params: unknown, opts?: CallOptions): Promise<unknown>;
+  /**
+   * Stream events for `topics` (§9.2). On `lagged` the client resubscribes from the last seq it
+   * saw, so a slow reader (the TUI under load) misses nothing. Optional: `capi` itself never
+   * subscribes, and test doubles may leave it out.
+   */
+  subscribe?(topics: readonly Topic[], onEvent: (e: Event) => void, sinceSeq?: number): () => void;
+  /** Called once when the connection drops (daemon restart, socket error). */
+  onClose?(fn: (e: CaptainError) => void): void;
   close(): void;
 }
 
@@ -40,9 +50,16 @@ export async function connect(opts: ClientOptions): Promise<Connection> {
   let closedError: CaptainError | null = null;
   let onWelcome: ((actor: string) => void) | null = null;
   let onHandshakeError: ((e: CaptainError) => void) | null = null;
+  const subs = new Map<
+    number,
+    { topics: readonly Topic[]; onEvent: (e: Event) => void; lastSeq: number | undefined }
+  >();
+  const closeListeners: ((e: CaptainError) => void)[] = [];
 
   const fail = (e: CaptainError): void => {
+    const first = closedError === null;
     closedError ??= e;
+    if (first) for (const l of closeListeners) l(e);
     onHandshakeError?.(e);
     for (const p of pending.values()) p.reject(e);
     pending.clear();
@@ -81,10 +98,25 @@ export async function connect(opts: ClientOptions): Promise<Connection> {
           else p.reject(CaptainError.fromBody(ErrorBodySchema.parse(f.error)));
           break;
         }
-        case 'evt':
-        case 'lagged':
-          // The CLI does not subscribe; `capi wait` waits on the daemon side.
+        case 'evt': {
+          const sub = subs.get(f.sub);
+          if (!sub) break;
+          // Replay and live can overlap by a few events around the switch; seq makes it exact.
+          if (sub.lastSeq !== undefined && f.event.seq <= sub.lastSeq) break;
+          sub.lastSeq = f.event.seq;
+          sub.onEvent(f.event);
           break;
+        }
+        case 'lagged': {
+          const sub = subs.get(f.sub);
+          if (!sub) break;
+          sub.lastSeq = Math.max(sub.lastSeq ?? 0, f.lastSeq);
+          socket.write(encodeFrame({ t: 'unsub', id: f.sub }));
+          socket.write(
+            encodeFrame({ t: 'sub', id: f.sub, topics: [...sub.topics], sinceSeq: sub.lastSeq }),
+          );
+          break;
+        }
       }
     }
   });
@@ -148,6 +180,26 @@ export async function connect(opts: ClientOptions): Promise<Connection> {
           }),
         );
       });
+    },
+    subscribe(topics, onEvent, sinceSeq) {
+      const id = nextId++;
+      subs.set(id, { topics, onEvent, lastSeq: sinceSeq });
+      socket.write(
+        encodeFrame({
+          t: 'sub',
+          id,
+          topics: [...topics],
+          ...(sinceSeq === undefined ? {} : { sinceSeq }),
+        }),
+      );
+      return () => {
+        if (!subs.delete(id) || closedError) return;
+        socket.write(encodeFrame({ t: 'unsub', id }));
+      };
+    },
+    onClose(fn) {
+      if (closedError) fn(closedError);
+      else closeListeners.push(fn);
     },
     close() {
       socket.end();
