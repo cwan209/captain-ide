@@ -8,6 +8,7 @@ import {
   type TaskDep,
   type TaskId,
   type TaskNode,
+  type VerdictBrief,
 } from '@captain/protocol';
 
 /** The slice of a run that display state depends on. */
@@ -25,6 +26,8 @@ export interface DeriveInput {
   userAsks: ReadonlyMap<TaskId, number>;
   /** Summed run cost per task (its own runs only); absent = no cost recorded. */
   runCost?: ReadonlyMap<TaskId, { usd: number; estimate: boolean }>;
+  /** Newest verdict per task; absent = never verified. */
+  verdicts?: ReadonlyMap<TaskId, VerdictBrief>;
 }
 
 /** States that mean the run needs a person, shown as failed. */
@@ -141,6 +144,7 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
       currentRunId: run?.id ?? null,
       childCount: kids.length,
       badges,
+      verdict: input.verdicts?.get(t.id) ?? null,
     };
     out.set(t.id, node);
     return node;

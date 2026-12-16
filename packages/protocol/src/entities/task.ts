@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
-import { DisplayStateSchema, SizeSchema, TaskIntentSchema, TaskPhaseSchema } from '../enums.ts';
+import {
+  DisplayStateSchema,
+  SizeSchema,
+  TaskIntentSchema,
+  TaskPhaseSchema,
+  VerdictResultSchema,
+} from '../enums.ts';
 import { RunIdSchema, TaskIdSchema } from '../ids.ts';
 
 /** A task definition (§5.2). Runs are separate (run.ts): one task, many runs. */
@@ -47,6 +53,16 @@ export const TaskBadgesSchema = z.object({
 });
 export type TaskBadges = z.infer<typeof TaskBadgesSchema>;
 
+/** The newest verdict on a task, as tree views show it: `PASS`, `PARTIAL 10/12`, `FAIL`. */
+export const VerdictBriefSchema = z.object({
+  stage: z.enum(['commands', 'verifier']),
+  result: VerdictResultSchema,
+  passed: z.int().nonnegative().nullable(),
+  total: z.int().nonnegative().nullable(),
+  createdAt: TimestampSchema,
+});
+export type VerdictBrief = z.infer<typeof VerdictBriefSchema>;
+
 /** A task plus everything core derives about it. Derived fields are read-only. */
 export const TaskNodeSchema = TaskSchema.extend({
   displayState: DisplayStateSchema,
@@ -56,6 +72,8 @@ export const TaskNodeSchema = TaskSchema.extend({
   currentRunId: RunIdSchema.nullable(),
   childCount: z.int().nonnegative(),
   badges: TaskBadgesSchema,
+  /** The task's newest verdict (§5.3); null when it was never verified. Since 1.4.0. */
+  verdict: VerdictBriefSchema.nullable(),
 });
 export type TaskNode = z.infer<typeof TaskNodeSchema>;
 
