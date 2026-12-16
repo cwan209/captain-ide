@@ -1,6 +1,7 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import {
   AGENT_REPLY_MS,
+  answerPattern,
   CAPTAIN_PLAN_MS,
   echoMessage,
   newScenario,
@@ -154,7 +155,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       id: 'run-node',
       journey: 'Run a task node and talk to its agent',
       title: 'Open "Say hello" and press Run: a real Claude Code starts in the terminal',
-      expect: `The "Say hello" task page with a LIVE terminal running Claude Code; the agent has answered ${hello.toUpperCase()} (the word ${hello} in capitals).`,
+      expect: `The "Say hello" task page with a LIVE terminal running Claude Code; the agent has answered ${hello.want}.`,
     },
     ['tree-cli', 'tree-ui'],
     async () => {
@@ -162,7 +163,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       await page.getByRole('button', { name: /^Run/ }).click();
       const terminal = page.getByTestId('terminal');
       await expect(terminal).toHaveAttribute('data-phase', 'live', { timeout: 60_000 });
-      await expect(terminal).toContainText(hello.toUpperCase(), { timeout: AGENT_REPLY_MS });
+      await expect(terminal).toContainText(answerPattern(hello), { timeout: AGENT_REPLY_MS });
     },
   );
 
@@ -170,14 +171,14 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     {
       id: 'message-agent',
       journey: 'Run a task node and talk to its agent',
-      title: `Send the agent a message from the terminal pane: "Reply with only this word in capital letters: ${echo}"`,
-      expect: `The terminal shows the message and the agent's answer ${echo.toUpperCase()}.`,
+      title: `Send the agent a message from the terminal pane: "${echo.ask}"`,
+      expect: `The terminal shows the message and the agent's answer ${echo.want}.`,
     },
     ['run-node'],
     async () => {
       await page.getByLabel('Message to agent').fill(echoMessage(sc));
       await page.getByRole('button', { name: 'Send' }).click();
-      await expect(page.getByTestId('terminal')).toContainText(echo.toUpperCase(), {
+      await expect(page.getByTestId('terminal')).toContainText(answerPattern(echo), {
         timeout: AGENT_REPLY_MS,
       });
     },

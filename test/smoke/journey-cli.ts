@@ -172,7 +172,9 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
     const text = ScreenSchema.parse(
       JSON.parse(await app.capi(['run', 'screen', runId, '--lines', '80', '--json'])),
     ).data.text;
-    return text.includes(token) ? { done: text } : { seen: text.slice(-1500) };
+    return text.toLowerCase().includes(token.toLowerCase())
+      ? { done: text }
+      : { seen: text.slice(-1500) };
   };
 
   await rec.step(
@@ -180,7 +182,7 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
       id: 'run-node',
       journey: 'Run a task node and talk to its agent',
       title: '`capi run start` on "Say hello": a real Claude Code starts in a terminal',
-      expect: `The run starts, and the agent's screen (\`capi run screen\`) shows its answer ${hello.toUpperCase()} (the word ${hello} in capitals).`,
+      expect: `The run starts, and the agent's screen (\`capi run screen\`) shows its answer ${hello.want}.`,
       textOnly,
     },
     ['tree-cli'],
@@ -188,7 +190,7 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
       runId = RunSchema.parse(JSON.parse(await capi(ctx, ['run', 'start', helloId, '--json']))).data
         .run.id;
       ctx.note(
-        `$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(hello.toUpperCase()))}`,
+        `$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(hello.want))}`,
       );
     },
   );
@@ -198,14 +200,14 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
       id: 'message-agent',
       journey: 'Run a task node and talk to its agent',
       title: `\`capi run send\`: "${echoMessage(sc)}"`,
-      expect: `The message is delivered, and the agent's screen shows its answer ${echo.toUpperCase()}.`,
+      expect: `The message is delivered, and the agent's screen shows its answer ${echo.want}.`,
       textOnly,
     },
     ['run-node'],
     async (ctx) => {
       await capi(ctx, ['run', 'send', runId, '--text', echoMessage(sc)]);
       ctx.note(
-        `$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(echo.toUpperCase()))}`,
+        `$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(echo.want))}`,
       );
     },
   );

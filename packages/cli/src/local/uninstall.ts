@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CaptainError } from '@captain/protocol';
+import { z } from 'zod';
 import type { GlobalOpts } from '../args.ts';
 import { runDaemonCommand } from './daemon.ts';
 import type { LocalIo } from './io.ts';
@@ -93,10 +94,31 @@ export async function runUninstall(
     await runDaemonCommand(['uninstall'], say);
   }
   for (const p of plan.remove) {
-    await rm(p, { recursive: true, force: true });
+    await removeTree(p);
     say(`removed ${p}`);
   }
   for (const p of plan.keep) say(`kept    ${p}`);
   say('Captain is uninstalled');
   return 0;
+}
+
+/**
+ * rm -r that survives a process still writing into the tree (a daemon that outlived the launchd
+ * wait, an agent flushing on exit): ENOTEMPTY means a file appeared mid-walk, so walk again.
+ */
+export async function removeTree(
+  path: string,
+  remove: (p: string) => Promise<void> = (p) => rm(p, { recursive: true, force: true }),
+  tries = 5,
+): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      await remove(path);
+      return;
+    } catch (e) {
+      const code = z.object({ code: z.string() }).safeParse(e).data?.code;
+      if (i >= tries || (code !== 'ENOTEMPTY' && code !== 'EBUSY')) throw e;
+      await new Promise((r) => setTimeout(r, 200 * i));
+    }
+  }
 }

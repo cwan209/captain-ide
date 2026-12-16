@@ -100,6 +100,8 @@ export class Recorder {
     const result: StepResult = { ...spec, status, ms: Date.now() - started };
     if (error !== undefined) result.error = trimEvidence(error);
     if (shot !== undefined) result.screenshot = shot;
+    // A failed command's output is evidence too; without it the verifier can only say unclear.
+    if (error !== undefined) notes.push(`Output when the step stopped:\n${error}`);
     if (notes.length > 0) result.evidence = trimEvidence(notes.join('\n\n'));
     this.results.push(result);
     this.log(

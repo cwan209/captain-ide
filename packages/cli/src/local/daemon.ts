@@ -294,6 +294,11 @@ export async function runDaemonCommand(
     }
     case 'uninstall': {
       await launchctl(['bootout', `${domain}/${label}`]);
+      // bootout returns while the daemon is still shutting down (stopping agents, writing
+      // captain-resume.json). Callers delete its home next, so wait until the job is gone.
+      for (let i = 0; i < 150 && (await launchctl(['print', `${domain}/${label}`])).ok; i++) {
+        await sleep(100);
+      }
       await rm(plist, { force: true });
       out(`removed ${label}`);
       return 0;

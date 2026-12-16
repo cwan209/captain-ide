@@ -4,9 +4,30 @@ import { z } from 'zod';
 export interface Scenario {
   nonce: string;
   parentTitle: string;
-  /** Lowercase words the agent must answer in capitals: its answer can't be an echo of our prompt. */
-  hello: string;
-  echo: string;
+  /**
+   * What the agent must answer: a word and a number joined by a dash. The prompt gives the two
+   * parts separately, so the answer can't be an echo of our own text in the terminal.
+   */
+  hello: Answer;
+  echo: Answer;
+}
+
+export interface Answer {
+  /** What we send. */
+  ask: string;
+  /** What the agent must say (match case-insensitively). */
+  want: string;
+}
+
+const WORDS = ['ZEBRA', 'LYNX', 'OTTER', 'HERON', 'BISON', 'MOOSE'] as const;
+
+function answer(i: number): Answer {
+  const word = WORDS[i % WORDS.length] ?? 'ZEBRA';
+  const n = rnd(1000, 9999).toString();
+  return {
+    ask: `Reply with exactly one word and nothing else: ${word} and ${n} joined by a dash.`,
+    want: `${word}-${n}`,
+  };
 }
 
 const rnd = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo));
@@ -16,9 +37,10 @@ export function newScenario(): Scenario {
   return {
     nonce,
     parentTitle: `Smoke ${nonce}: add a short CONTRIBUTING.md to the repo`,
-    // Arithmetic was the first idea; haiku got a four-digit sum wrong once. Capitals it never does.
-    hello: `zebra-${rnd(1000, 9999).toString()}`,
-    echo: `lynx-${rnd(1000, 9999).toString()}`,
+    // Haiku got a four-digit sum wrong once and ignored "in capital letters" once; joining two
+    // given parts is the least it can get wrong.
+    hello: answer(rnd(0, 3)),
+    echo: answer(rnd(3, 6)),
   };
 }
 
@@ -26,14 +48,17 @@ export function planMessage(s: Scenario, parentId: string, workerModel: string):
   return [
     `Smoke test ${s.nonce}. Plan task ${parentId} ("${s.parentTitle}") into exactly three subtasks with`,
     `\`capi task new --parent ${parentId} --model ${workerModel} --brief "…" "<title>"\`.`,
-    `The first subtask: title "Say hello", brief "Reply with only this word in capital letters: ${s.hello}. Do not use any tools. Then wait for my next message."`,
+    `The first subtask: title "Say hello", brief "${s.hello.ask} Do not use any tools. Then wait for my next message."`,
     'Make up the other two from the parent title. Do not start any runs.',
     `When the three exist, reply to me with PLAN-DONE-${s.nonce}.`,
   ].join(' ');
 }
 
-export const echoMessage = (s: Scenario) =>
-  `Reply with only this word in capital letters: ${s.echo}`;
+export const echoMessage = (s: Scenario) => s.echo.ask;
+
+/** Case-insensitive match for an agent's answer in terminal text. */
+export const answerPattern = (a: Answer) =>
+  new RegExp(a.want.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 
 /** `capi … --json` wraps every answer in {ok, data}. */
 export const envelope = <T extends z.ZodType>(data: T) => z.object({ ok: z.literal(true), data });

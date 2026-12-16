@@ -383,14 +383,17 @@ async function main(): Promise<number> {
       },
       ['install'],
       async (ctx) => {
-        ctx.note(await capi(['uninstall', '--purge', '--yes']));
-        await launchctl(['bootout', `gui/${String(userInfo().uid)}/${label}`]);
-        linuxDaemon?.kill('SIGTERM');
-        // Agents killed with the daemon still write their session stats to ~/.claude.json on the
-        // way out, which can re-add an entry; sweep again once they have had time to exit.
-        ctx.note(forgetTrust());
-        await new Promise((r) => setTimeout(r, 10_000));
-        ctx.note(forgetTrust());
+        try {
+          ctx.note(await capi(['uninstall', '--purge', '--yes']));
+        } finally {
+          await launchctl(['bootout', `gui/${String(userInfo().uid)}/${label}`]);
+          linuxDaemon?.kill('SIGTERM');
+          // Agents killed with the daemon still write their session stats to ~/.claude.json on the
+          // way out, which can re-add an entry; sweep again once they have had time to exit.
+          ctx.note(forgetTrust());
+          await new Promise((r) => setTimeout(r, 10_000));
+          ctx.note(forgetTrust());
+        }
       },
     );
   } else {
