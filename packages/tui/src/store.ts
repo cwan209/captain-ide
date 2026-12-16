@@ -8,8 +8,9 @@ import {
 } from '@captain/protocol';
 import type { ClientOptions, Connection } from '@captain/cli';
 import { type Data, EMPTY, linksFrom } from './model.ts';
+import { parsePr, prKey } from './pr.ts';
 
-const TOPICS: readonly Topic[] = ['task', 'run', 'ask', 'captain'];
+const TOPICS: readonly Topic[] = ['task', 'run', 'ask', 'captain', 'source'];
 /** Events come in bursts (a run's hooks, a tree materializing); one refetch per burst. */
 const DEBOUNCE_MS = 60;
 const RECONNECT_MS = 1000;
@@ -33,6 +34,8 @@ export class Store {
   private dirty = new Set<Part>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private linkTasks = new Set<string>();
+  private prUrls = new Set<string>();
+  private prTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private readonly listeners: (() => void)[] = [];
 
@@ -73,6 +76,7 @@ export class Store {
         });
         await this.refresh(['tree', 'runs', 'asks', 'captain']);
         this.set({ connected: true, loaded: true, error: null });
+        for (const url of this.prUrls) void this.loadPr(url);
         await closed;
       } catch (e) {
         this.set({ error: e instanceof Error ? e.message : String(e) });
@@ -104,6 +108,14 @@ export class Store {
   }
 
   private onEvent(e: Event): void {
+    if (e.entity === 'source') {
+      // A poll saw something: refresh the PR rows, once per burst.
+      this.prTimer ??= setTimeout(() => {
+        this.prTimer = null;
+        for (const url of this.prUrls) void this.loadPr(url);
+      }, DEBOUNCE_MS);
+      return;
+    }
     const part = PART_OF.get(e.entity);
     if (part === undefined) return;
     // Badges and display state depend on runs and asks too.
@@ -159,6 +171,46 @@ export class Store {
       }),
     );
     this.set(patch);
+  }
+
+  /** Keep a PR row's status fresh (the Links panel asks for every PR it shows). */
+  watchPr(url: string): void {
+    if (this.prUrls.has(url)) return;
+    this.prUrls.add(url);
+    void this.loadPr(url);
+  }
+
+  /**
+   * `u` on a PR row: poll its source now. The poll's events refresh the row; reloading here too
+   * covers a poll that saw no change (no event).
+   */
+  async pollPr(url: string): Promise<void> {
+    const s = this.data.prs.get(url);
+    if (!s) throw new Error('没有 github-pr 源在跟这个 PR（capi source list）');
+    await this.call('source.poll', { source: s.source });
+    await this.loadPr(url);
+  }
+
+  private async loadPr(url: string): Promise<void> {
+    const key = prKey(url);
+    if (key === null) return;
+    try {
+      // github-pr is the only kind in v1; a later kind's items would fail parsePr and read as null.
+      const sources = (await this.call('source.list', {})).items;
+      let status = null;
+      for (const s of sources) {
+        const item = await this.call('source.item', { source: s.name, key }).catch(() => null);
+        if (item) {
+          status = parsePr(s.name, item.snapshot);
+          break;
+        }
+      }
+      const prs = new Map(this.data.prs);
+      prs.set(url, status);
+      this.set({ prs });
+    } catch {
+      // Dropped connection: the reconnect's refresh brings the panel back and it asks again.
+    }
   }
 
   private async loadLinks(taskId: string): Promise<void> {

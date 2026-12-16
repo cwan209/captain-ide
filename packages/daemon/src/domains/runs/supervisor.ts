@@ -85,6 +85,8 @@ interface Managed {
   screen: Screen;
   log: WriteStream;
   sinks: Set<TerminalSink>;
+  /** The size each attached client asked for; the pty takes the smallest (tmux's default). */
+  sizes: Map<TerminalSink, { cols: number; rows: number }>;
   stopping: boolean;
   exited: Promise<ExitInfo>;
   /** Resolves after cleanup and hooks.exited ran: the state the service records is final. */
@@ -261,6 +263,7 @@ export class Supervisor {
       screen,
       log,
       sinks,
+      sizes: new Map(),
       stopping: false,
       exited,
       procTimer: setInterval(() => {
@@ -398,11 +401,32 @@ export class Supervisor {
     if (m !== undefined) m.takenOver = on;
   }
 
-  resize(runId: RunId, cols: number, rows: number): void {
+  /**
+   * With `client`, that attached client's size counts and the pty takes the smallest of all of
+   * them, so a narrow pane (the TUI's middle column) and a wide browser tab can watch one run
+   * without one squeezing the other's view mid-line. Without it, the size is applied as is.
+   */
+  resize(runId: RunId, cols: number, rows: number, client?: TerminalSink): void {
     const m = this.runs.get(runId);
     if (m === undefined) return;
-    m.pty?.resize(cols, rows);
-    m.screen.resize(cols, rows);
+    if (client !== undefined && m.sinks.has(client)) m.sizes.set(client, { cols, rows });
+    this.applySize(m, client === undefined ? { cols, rows } : null);
+  }
+
+  private applySize(m: Managed, exact: { cols: number; rows: number } | null): void {
+    let want = exact;
+    if (want === null) {
+      for (const s of m.sizes.values())
+        want =
+          want === null
+            ? { ...s }
+            : { cols: Math.min(want.cols, s.cols), rows: Math.min(want.rows, s.rows) };
+    }
+    if (want === null) return;
+    const cur = m.screen.size;
+    if (cur.cols === want.cols && cur.rows === want.rows) return;
+    m.pty?.resize(want.cols, want.rows);
+    m.screen.resize(want.cols, want.rows);
   }
 
   /** Snapshot, then live output (§7.4). The pending part is output the snapshot does not include yet. */
@@ -414,7 +438,15 @@ export class Supervisor {
     if (m === undefined) return null;
     const { snapshot, pending } = m.screen.snapshot();
     m.sinks.add(sink);
-    return { snapshot, pending, detach: () => m.sinks.delete(sink) };
+    return {
+      snapshot,
+      pending,
+      detach: () => {
+        m.sinks.delete(sink);
+        // The smallest client left: the others get their room back.
+        if (m.sizes.delete(sink)) this.applySize(m, null);
+      },
+    };
   }
 
   /**

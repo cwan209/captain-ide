@@ -136,7 +136,11 @@ export class App {
       this.ui.screen = { kind: 'home' };
     }
     const tree = currentTree(d, this.ui);
-    if (tree) for (const n of tree.nodes) this.deps.store.watchLinks(n.id);
+    if (tree) {
+      for (const n of tree.nodes) this.deps.store.watchLinks(n.id);
+      for (const l of linksOf(d, tree.nodes))
+        if (l.group === 'PR' && l.url) this.deps.store.watchPr(l.url);
+    }
     if (this.ui.screen.kind === 'home') {
       drawHome(g, d, this.ui);
       this.setPane(null, null);
@@ -533,6 +537,7 @@ export class App {
   private linksKey(k: Key, root: TaskNode | null): void {
     const d = this.data;
     const links = root ? linksOf(d, subtree(d, root.id)) : [];
+    if (k.name !== 'r') this.readyArmed = null;
     if (k.name === 'j' || k.name === 'down')
       this.ui.linkIdx = Math.min(links.length - 1, this.ui.linkIdx + 1);
     else if (k.name === 'k' || k.name === 'up') this.ui.linkIdx = Math.max(0, this.ui.linkIdx - 1);
@@ -542,7 +547,43 @@ export class App {
         this.deps.openUrl(l.url);
         this.flash(`已在浏览器打开 ${l.label}`);
       } else if (l) this.flash(l.label);
+    } else if (k.name === 'u' || k.name === 'f' || k.name === 'r') {
+      const l = links[this.ui.linkIdx];
+      if (l?.group !== 'PR' || !l.url || !root) return;
+      this.prAction(k.name, l.url, l.label, root);
     }
+  }
+
+  /** The `r` waiting for its second press, so one stray key can't mark a PR ready. */
+  private readyArmed: string | null = null;
+
+  /**
+   * PR actions. `u` polls the PR's source here; `f` and `r` go to Captain with the task and the PR
+   * (Q5, Luke 12/16): Captain picks the agent that owns the branch, and nothing merges from here.
+   */
+  private prAction(key: 'u' | 'f' | 'r', url: string, label: string, root: TaskNode): void {
+    const store = this.deps.store;
+    if (key === 'u') {
+      void this.act(() => store.pollPr(url), `${label} 已刷新`);
+      return;
+    }
+    const about = `[关于任务「${root.title}」(${root.id.slice(-8)})，PR ${url}]`;
+    if (key === 'f') {
+      const text = `${about} 请让负责这个 PR 的 agent 修好它：看失败的 CI 和 review 意见，修完推到同一个分支。不要合并。`;
+      void this.act(() => store.call('captain.send', { text }), `已让 captain 安排修 ${label}`);
+      return;
+    }
+    if (this.readyArmed !== url) {
+      this.readyArmed = url;
+      this.flash(`再按一次 r，把 ${label} 标成 ready for review`);
+      return;
+    }
+    this.readyArmed = null;
+    const text = `${about} 请把这个 PR 从 draft 标成 ready for review（gh pr ready）。只做这一步，不要合并。`;
+    void this.act(
+      () => store.call('captain.send', { text }),
+      `已让 captain 把 ${label} 标成 ready`,
+    );
   }
 
   private typeText(text: string): void {

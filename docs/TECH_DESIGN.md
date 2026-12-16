@@ -999,7 +999,7 @@ pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
 2. 之后转发实时字节流。两者之间用字节序号对齐：`@xterm/headless` 的 `write()` 是异步解析的，
    daemon 用 write 回调维护"已解析到第几个字节"，快照带上这个序号和当时的 cols/rows，之后只转发
    这个序号之后的字节。客户端先按快照尺寸 resize 再写入。
-3. 窗口大小：pty 尺寸跟随"最后一个获得焦点的客户端"；改尺寸时 headless 也 resize。
+3. 窗口大小：pty 取所有已 attach 客户端里最小的 cols 和 rows（tmux 的默认做法，TUI T2 起）；某个客户端离开后其余的拿回空间；改尺寸时 headless 也 resize。
 
 代价：每个活跃 run 多一个 headless 终端的内存（几 MB）和 CPU 解析。个人场景下几个到十几个 run 可以接受，M0 实测。
 已结束的 run 用 log 文件完整回放（离线，不需要 headless）。

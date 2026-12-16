@@ -227,11 +227,18 @@ function drawTreePanel(
 }
 
 const ACTIONS: Record<Link['group'], string> = {
-  PR: 'o 浏览器打开',
+  PR: 'u 刷新 o 打开 f 修 r ready',
   证据: 'enter 看',
   Wiki: 'enter 看',
   计划: 'p plan',
 };
+
+/** Red for what needs action, green for done or ready, dim otherwise. */
+function statusStyle(status: string): Style {
+  if (/❌|要改|冲突/.test(status)) return S.red;
+  if (/✅|已合并/.test(status)) return S.green;
+  return S.dim;
+}
 
 function drawLinks(
   g: Grid,
@@ -268,9 +275,19 @@ function drawLinks(
         area,
       );
       if (status !== '')
-        g.text(area.x + area.w - textWidth(status), y, status, { ...S.dim, bg: st.bg }, area);
+        g.text(
+          area.x + area.w - textWidth(status),
+          y,
+          status,
+          { ...statusStyle(l.status), bg: st.bg },
+          area,
+        );
       y++;
-      if (sel && y < area.y + area.h) g.text(area.x + 4, y++, ACTIONS[l.group], S.key, area);
+      if (sel)
+        for (const line of wrap(ACTIONS[l.group], area.w - 4)) {
+          if (y >= area.y + area.h) break;
+          g.text(area.x + 4, y++, line, S.key, area);
+        }
       i++;
     }
   }

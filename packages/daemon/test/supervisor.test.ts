@@ -167,6 +167,37 @@ describe('Supervisor', () => {
     const info = await sup.stop(id);
     expect(info).toMatchObject({ exitCode: 1, stoppedByUs: true });
   });
+  test('the pty takes the smallest attached client; a client leaving gives the room back', async () => {
+    const sup = supervisor(new Map());
+    const id = newId('run') as RunId;
+    // Prints the pty's size whenever asked, so the test reads what the agent would see.
+    const started = await sup.start(id, shPlan('while read _; do stty size; done'));
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const sink = () => ({ output: () => undefined, ended: () => undefined });
+    const wide = sink();
+    const narrow = sink();
+    const a = sup.attach(id, wide);
+    const b = sup.attach(id, narrow);
+    if (a === null || b === null) throw new Error('no terminal');
+    sup.resize(id, 200, 50, wide);
+    sup.resize(id, 90, 60, narrow);
+    sup.setTakenOver(id, true);
+    const size = async (): Promise<string> => {
+      sup.input(id, '\n');
+      await new Promise((r) => setTimeout(r, 150));
+      const lines = sup.probe(id)?.lines.filter((l) => /^\d+ \d+$/.test(l.trim()));
+      return lines?.at(-1)?.trim() ?? '';
+    };
+    expect(
+      await until(async () => ((await size()) === '50 90' ? 'ok' : undefined), 3000, 'min size'),
+    ).toBe('ok');
+    b.detach();
+    expect(
+      await until(async () => ((await size()) === '50 200' ? 'ok' : undefined), 3000, 'room back'),
+    ).toBe('ok');
+    await sup.stop(id);
+  }, 15_000);
 });
 
 describe('Screen', () => {
