@@ -86,6 +86,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         unarchive: taskCmd.unarchive,
         delete: taskCmd.remove,
       }),
+      plans: bindAll(e, { approve: taskCmd.approve }),
       cleanup: bindAll(e, { report: cleanupCmd.report }),
       worktrees: bindAll(e, { record: worktreeCmd.record, markRemoved: worktreeCmd.markRemoved }),
       runs: bindAll(e, {
@@ -129,6 +130,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         get: bind(db, taskQuery.get),
         tree: bind(db, taskQuery.tree),
         history: bind(db, taskQuery.history),
+        brief: bind(db, taskQuery.brief),
         nodes: () => taskQuery.nodes(db),
         depth: (ref: string) => depthOf(db, resolveId(db, 'task', ref)),
       },

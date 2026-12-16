@@ -1611,6 +1611,11 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
 - 每当有 `task.*` 或 `run.exited` 事件，重算 `ready` 集合。
 - 排序：叶子优先、wave 小的优先、关键路径上的优先（都由 core 从依赖图派生，§5.2）；在并发上限内派发。
 - 派发 = 建 run → Supervisor spawn，brief 由 `capi task brief <task>` 生成（任务说明 + 验收 + 父任务上下文 + 相关 wiki）。
+  实现（#99，协议 1.2.0）：`task.brief` 拼任务说明、验收、从顶层到它的路径、父任务 brief（截 1500 字）、它等的任务、兄弟任务、子任务；
+  `run.start` 不传 brief 时就用它。wiki 等 M5。`plan.approve {id, expectVersion}` 是 M4 评审之前的最小版：草稿子树里每个叶子要有 brief 和验收、
+  不能有死锁、父任务不能还是草稿，全部通过才在一个事务里改成 approved，否则 `validation` 带 `data.problems` 列出每一条。
+  leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
+  （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
 - 限额：agent 发起的 spawn 每分钟上限、树最大深度、单 agent 建子任务数上限（§10.4）。

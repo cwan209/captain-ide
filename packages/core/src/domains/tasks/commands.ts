@@ -5,6 +5,7 @@ import {
   type CleanupJobId,
   isTerminal,
   type ParsedParamsOf,
+  type PlanProblem,
   type Task,
   type TaskDep,
   type TaskId,
@@ -17,7 +18,17 @@ import { dismissOpenAsks } from '../asks/commands.ts';
 import { insertJob, type CleanupItem } from '../cleanup/rows.ts';
 import { runsOfTasks, selectRuns, writeRun } from '../runs/rows.ts';
 import { worktreesOf } from '../worktrees/rows.ts';
-import { childrenOf, findTask, insertTask, loadTask, subtreeIds, writeTask } from './rows.ts';
+import { deadlocked } from './derive.ts';
+import {
+  allDeps,
+  allTasks,
+  childrenOf,
+  findTask,
+  insertTask,
+  loadTask,
+  subtreeIds,
+  writeTask,
+} from './rows.ts';
 
 const asTaskId = (id: string): TaskId => TaskSchema.shape.id.parse(id);
 const resolveTask = (db: Db, ref: string): Task => loadTask(db, resolveId(db, 'task', ref));
@@ -104,6 +115,8 @@ export const move = command(
       version: before.version + 1,
       updatedAt: tx.ctx.now,
     };
+    const tasks = allTasks(db).map((t) => (t.id === after.id ? after : t));
+    refuseNewDeadlock(db, tasks, allDeps(db), 'this move');
     writeChange(tx, 'task.moved', before, after);
     return { task: after };
   },
@@ -136,6 +149,7 @@ export const addDep = command(
     if (cycle !== undefined) {
       throw new CaptainError('validation', 'this dependency would create a cycle', undefined, dep);
     }
+    refuseNewDeadlock(db, allTasks(db), [...allDeps(db), dep], 'this dependency');
     db.prepare('INSERT INTO task_deps (blocker_id, blocked_id) VALUES (?, ?)').run(
       dep.blockerId,
       dep.blockedId,
@@ -248,6 +262,105 @@ export const unarchive = command(
       });
     }
     return { restored };
+  },
+);
+
+/**
+ * Dependency cycles are caught above, but a dependency can also deadlock with tree edges: a parent
+ * finishes only after its children, so "P blocks X" plus "X blocks a child of P" can never run.
+ */
+function refuseNewDeadlock(db: Db, tasks: Task[], deps: TaskDep[], what: string): void {
+  const before = deadlocked(allTasks(db), allDeps(db));
+  const added = [...deadlocked(tasks, deps)].filter((id) => !before.has(id));
+  if (added.length > 0) {
+    throw new CaptainError(
+      'validation',
+      `${what} would deadlock with the task tree: ${added.join(', ')} could never start`,
+      'a parent finishes only after all its children, so a child cannot wait on what waits on its parent',
+      { deadlocked: added },
+    );
+  }
+}
+
+/**
+ * Approve a plan (§5.2, §12): validate the draft part of the subtree and turn it approved in one
+ * transaction. Only drafts change; approved tasks in the subtree are left as they are.
+ */
+export const approve = command(
+  'plan.approve',
+  (tx, p: ParsedParamsOf<'plan.approve'>): { approved: TaskId[]; task: Task } => {
+    const { db } = tx;
+    const root = casLoad(tx, p.id, p.expectVersion);
+    const tasks = allTasks(db);
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const inSubtree = new Set(subtreeIds(db, root.id));
+    const drafts = tasks.filter(
+      (t) =>
+        inSubtree.has(t.id) &&
+        t.phase === 'draft' &&
+        t.archivedAt === null &&
+        t.intent !== 'cancelled',
+    );
+    if (drafts.length === 0) return { approved: [], task: root };
+
+    const problems: PlanProblem[] = [];
+    const parent = root.parentId === null ? undefined : byId.get(root.parentId);
+    if (parent?.phase === 'draft') {
+      problems.push({
+        taskId: root.id,
+        problem: 'parent_is_draft',
+        message: `its parent ${parent.id} is still a draft: approve the parent's plan`,
+      });
+    }
+    const hasKids = new Set(
+      tasks.filter((t) => t.archivedAt === null && t.intent !== 'cancelled').map((t) => t.parentId),
+    );
+    for (const t of drafts) {
+      if (hasKids.has(t.id)) continue;
+      if (t.brief.trim() === '') {
+        problems.push({ taskId: t.id, problem: 'no_brief', message: `"${t.title}" has no brief` });
+      }
+      if (t.acceptance.trim() === '') {
+        problems.push({
+          taskId: t.id,
+          problem: 'no_acceptance',
+          message: `"${t.title}" has no acceptance criteria`,
+        });
+      }
+    }
+    const stuck = deadlocked(tasks, allDeps(db));
+    for (const t of drafts) {
+      if (stuck.has(t.id)) {
+        problems.push({
+          taskId: t.id,
+          problem: 'deadlock',
+          message: `"${t.title}" waits on a cycle of dependencies and could never start`,
+        });
+      }
+    }
+    if (problems.length > 0) {
+      throw new CaptainError(
+        'validation',
+        `the plan has ${problems.length} problem(s): ${problems.map((x) => x.message).join('; ')}`,
+        'fix them (capi task set / task unblock) and approve again',
+        { problems },
+      );
+    }
+
+    const approved: TaskId[] = [];
+    let task = root;
+    for (const t of drafts) {
+      const after: Task = {
+        ...t,
+        phase: 'approved',
+        version: t.version + 1,
+        updatedAt: tx.ctx.now,
+      };
+      writeChange(tx, 'task.updated', t, after);
+      approved.push(t.id);
+      if (t.id === root.id) task = after;
+    }
+    return { approved, task };
   },
 );
 
