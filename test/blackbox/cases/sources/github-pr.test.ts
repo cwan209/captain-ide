@@ -163,6 +163,67 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
     },
   );
 
+  test('Needs you retires PR items that went stale: CI passed, then merged; also at start', async () => {
+    const w = await world({ github: { viewer: 'luke' }, env: FAST });
+    const gh = w.github;
+    if (gh === null) throw new Error('no fake GitHub');
+    const pr: FakePr = { repo: 'acme/app', number: 12, checks: 'PENDING' };
+    const other: FakePr = { repo: 'acme/app', number: 13, checks: 'PENDING' };
+    gh.set([pr, other]);
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.cap`watch add --source gh-mine --match ${{ kind: { in: ['pr.ci_failed', 'pr.conflict'] } }} --actions ${[{ do: 'ask_user' }]}`;
+    await w.capJson<PollResult>`source poll gh-mine`;
+
+    gh.set([
+      { ...pr, checks: 'FAILURE', mergeable: 'CONFLICTING' },
+      { ...other, checks: 'FAILURE' },
+    ]);
+    await w.capJson<PollResult>`source poll gh-mine`;
+    const asks = await openEventAsks(w);
+    expect(asks.map((a) => a.body.split('\n')[0]).sort()).toEqual([
+      'PR acme/app#12: CI failed on 0000000',
+      'PR acme/app#12: conflicts with its base',
+      'PR acme/app#13: CI failed on 0000000',
+    ]);
+
+    // CI passes: only that PR's "CI failed" goes; the conflict is still true.
+    gh.set([
+      { ...pr, checks: 'SUCCESS', mergeable: 'CONFLICTING' },
+      { ...other, checks: 'FAILURE' },
+    ]);
+    await w.capJson<PollResult>`source poll gh-mine`;
+    expect((await openEventAsks(w)).map((a) => a.body.split('\n')[0]).sort()).toEqual([
+      'PR acme/app#12: conflicts with its base',
+      'PR acme/app#13: CI failed on 0000000',
+    ]);
+
+    // Merged: everything about #12 goes, #13 stays.
+    gh.set([
+      { ...pr, state: 'MERGED' },
+      { ...other, checks: 'FAILURE' },
+    ]);
+    await w.capJson<PollResult>`source poll gh-mine`;
+    const left = await openEventAsks(w);
+    expect(left.map((a) => a.body.split('\n')[0])).toEqual([
+      'PR acme/app#13: CI failed on 0000000',
+    ]);
+    const all = await w.capJson<{ items: Ask[] }>`ask list --state dismissed`;
+    expect(all.items.every((a) => a.body.startsWith('PR acme/app#12'))).toBe(true);
+    expect(all.items).toHaveLength(2);
+
+    // #13 disappears while the daemon is down (closed elsewhere, no longer listed): the next
+    // start retires its item once the source has polled since.
+    await w.daemon.kill9();
+    gh.set([]);
+    await w.daemon.start();
+    await w.capJson<PollResult>`source poll gh-mine`;
+    const until = Date.now() + 10_000;
+    while ((await openEventAsks(w)).length > 0 && Date.now() < until)
+      await new Promise((r) => setTimeout(r, 200));
+    expect(await openEventAsks(w)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('source pr answers from the last poll and says when it has no data', async () => {
     const w = await world({ github: { viewer: 'luke' }, env: FAST });
     const gh = w.github;

@@ -70,8 +70,15 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
   const H = g.rows - 1;
   const L = Math.max(30, Math.min(52, Math.floor(W * 0.34)));
 
+  const tops = topLevel(d);
+  // No tasks yet: no tree or links to show, so the chat takes the whole width under the top row
+  // instead of leaving two big empty panels.
+  const empty = d.loaded && tops.length === 0;
+  const listH = Math.max(4, Math.min(tops.length + 2, Math.floor(H * 0.3)));
+
   // Left: Needs you over the Captain chat.
-  const needsH = Math.max(4, Math.min(d.asks.length + 3, Math.floor(H * 0.4)));
+  let needsH = Math.max(4, Math.min(d.asks.length + 3, Math.floor(H * 0.4)));
+  if (empty) needsH = Math.max(needsH, listH);
   const needs = panel(
     g,
     { x: 0, y: 0, w: L, h: needsH },
@@ -91,16 +98,14 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
   if (ui.homeFocus === 'needs' && d.asks.length > 0)
     g.text(needs.x, needs.y + needs.h - 1, 'enter 进详情', S.dim, needs);
 
-  const chatR = { x: 0, y: needsH, w: L, h: H - needsH };
+  const chatR = { x: 0, y: needsH, w: empty ? W : L, h: H - needsH };
   const cursor = drawChat(g, d, ui, chatR);
 
   // Right: top-level tasks, then the selected one's tree and its links.
-  const tops = topLevel(d);
   const root = homeRoot(d, ui);
-  const listH = Math.max(4, Math.min(tops.length + 2, Math.floor(H * 0.3)));
   const list = panel(
     g,
-    { x: L, y: 0, w: W - L, h: listH },
+    { x: L, y: 0, w: W - L, h: empty ? needsH : listH },
     '主任务',
     ui.homeFocus === 'tasks',
     undefined,
@@ -138,6 +143,11 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     g.text(x, y, right.text.slice(right.barW), { ...S.dim, bg: st.bg }, list);
   });
 
+  if (empty) {
+    drawStatus(g, d, ui);
+    g.cursor = ui.homeFocus === 'chat' ? cursor : null;
+    return { termArea: null };
+  }
   const linksW = Math.min(34, Math.max(24, Math.floor((W - L) * 0.3)));
   const treeR = { x: L, y: listH, w: W - L - linksW, h: H - listH };
   const linksR = { x: W - linksW, y: listH, w: linksW, h: H - listH };
@@ -195,10 +205,11 @@ function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } |
         });
         break;
       case 'folded':
-        lines.push({ text: `  ┄ ${l.text}`, style: S.faint });
-        break;
       case 'note':
-        lines.push({ text: `  ── ${l.text} ──`, style: S.faint });
+        // Wrapped, not cut at the border: these were unreadable in a narrow chat column.
+        wrap(l.kind === 'note' ? `── ${l.text} ──` : `┄ ${l.text}`, area.w - 6).forEach((t, i) =>
+          lines.push({ text: `${i === 0 ? '  ' : '    '}${t}`, style: S.faint }),
+        );
         break;
     }
   }

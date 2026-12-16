@@ -165,6 +165,7 @@ export class SourcesService {
       }),
       ctx,
     );
+    this.d.bus.emit('source.polled', { sourceId: source.id });
     return {
       items: polled.length,
       baseline: out.baseline,

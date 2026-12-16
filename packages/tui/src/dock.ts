@@ -71,5 +71,62 @@ export function chatLines(messages: readonly CaptainMessage[]): ChatLine[] {
     }
     for (const r of says) out.push({ kind: 'captain', text: r.body });
   }
+  return compactSystem(out);
+}
+
+/** Ids mean nothing to a person (the UI shows names, not ids): drop them from system lines. */
+export function stripIds(text: string): string {
+  return text
+    .replace(/\b[a-z]_[0-9a-f]{8,}\b,?\s*/g, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * What a daemon/system line is about, so a run of them reads as counts instead of a wall. Each
+ * restart and each checkpoint writes two lines; only the first of the pair counts.
+ */
+function systemKind(l: ChatLine): { label: string; counts: boolean } | null {
+  if (l.kind !== 'note' && l.kind !== 'folded') return null;
+  if (/resumed its session|^Captain started/.test(l.text)) return { label: '重启', counts: true };
+  if (l.text.startsWith('Resumed after the daemon restarted'))
+    return { label: '重启', counts: false };
+  if (l.text.startsWith('Checkpoint time')) return { label: '换新会话', counts: true };
+  if (l.text.startsWith('Continue from the checkpoint'))
+    return { label: '换新会话', counts: false };
+  return { label: '其他', counts: true };
+}
+
+/**
+ * Consecutive system lines (restarts, resumes, checkpoint rotations) fold into one line with
+ * counts: a daemon that restarts hourly otherwise buries the conversation (seen on the Mac mini).
+ * A lone line stays as it was, minus ids.
+ */
+function compactSystem(lines: readonly ChatLine[]): ChatLine[] {
+  const out: ChatLine[] = [];
+  let run: ChatLine[] = [];
+  const flush = (): void => {
+    const only = run[0];
+    if (run.length === 1 && only && (only.kind === 'note' || only.kind === 'folded'))
+      out.push({ kind: only.kind, text: stripIds(only.text) });
+    else if (run.length > 1) {
+      const counts = new Map<string, number>();
+      for (const l of run) {
+        const k = systemKind(l);
+        if (k) counts.set(k.label, (counts.get(k.label) ?? 0) + (k.counts ? 1 : 0));
+      }
+      const parts = [...counts].filter(([, n]) => n > 0).map(([k, n]) => `${k} ×${String(n)}`);
+      out.push({ kind: 'note', text: `后台：${parts.join(' · ')}` });
+    }
+    run = [];
+  };
+  for (const l of lines) {
+    if (systemKind(l) === null) {
+      flush();
+      out.push(l);
+    } else run.push(l);
+  }
+  flush();
   return out;
 }

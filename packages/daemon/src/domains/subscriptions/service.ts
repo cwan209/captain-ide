@@ -76,7 +76,19 @@ export class SubscriptionsService {
   }
 
   start(): void {
-    this.off = this.d.bus.on('core.events', (events) => {
+    try {
+      this.retireFinished();
+    } catch (err) {
+      this.d.log.warn('retiring stale PR asks failed', errorFields(err));
+    }
+    const offPolled = this.d.bus.on('source.polled', () => {
+      try {
+        this.retireFinished();
+      } catch (err) {
+        this.d.log.warn('retiring stale PR asks failed', errorFields(err));
+      }
+    });
+    const offEvents = this.d.bus.on('core.events', (events) => {
       const observed = events.flatMap((e) => this.observedOf(e));
       if (observed.length === 0) return;
       try {
@@ -85,10 +97,15 @@ export class SubscriptionsService {
         this.d.log.error('subscription dispatch failed', errorFields(err));
       }
     });
+    this.off = () => {
+      offPolled();
+      offEvents();
+    };
   }
 
   stop(): void {
     this.off?.();
+    this.off = null;
     this.coalescer.stop();
   }
 
@@ -183,7 +200,82 @@ export class SubscriptionsService {
     return out;
   }
 
+  /**
+   * Needs-you items a later change made moot: a merged or closed PR retires every open ask its
+   * source filed about it, and passing CI retires the "CI failed" ones. Matched by the PR's URL
+   * in the ask body (asks carry no item reference) and the source as author, so nothing a person
+   * or an agent wrote is ever closed here.
+   */
+  private retireStale(observed: readonly Observed[]): void {
+    const moot = observed.filter((o) =>
+      ['pr.merged', 'pr.closed', 'pr.ci_passed'].includes(o.change.kind),
+    );
+    if (moot.length === 0) return;
+    const open = this.d
+      .core()
+      .query.asks.list({ state: 'open', routeTo: 'user', limit: 500 }).items;
+    for (const o of moot) {
+      const url = o.change.data['url'];
+      if (typeof url !== 'string' || url === '') continue;
+      const all = o.change.kind !== 'pr.ci_passed';
+      for (const a of open) {
+        if (a.state !== 'open' || a.kind !== 'event' || a.author !== `source:${o.sourceId}`)
+          continue;
+        const [first, second] = a.body.split('\n');
+        if (second !== url) continue;
+        if (!all && !/: CI failed\b/.test(first ?? '')) continue;
+        this.publish(
+          this.d.core().cmd.asks.dismiss(this.sys(), {
+            id: a.id,
+            reason: `${o.change.summary} (closed by the daemon)`,
+          }),
+        );
+        a.state = 'dismissed';
+      }
+    }
+  }
+
+  /**
+   * Asks about PRs that are no longer open: the last snapshot says merged/closed, or the PR has
+   * dropped out of the source (a merged PR is followed for one more poll, then forgotten). Run at
+   * start, for asks filed before the daemon retired them (Needs you showed long-merged PRs), and
+   * after every poll. Only once the source has polled since the ask was filed, so an
+   * item is never "missing" just because nobody looked yet.
+   */
+  private retireFinished(): void {
+    const core = this.d.core();
+    const open = core.query.asks.list({ state: 'open', routeTo: 'user', limit: 500 }).items;
+    const sources = new Map(core.query.sources.list().items.map((x) => [`source:${x.id}`, x]));
+    for (const a of open) {
+      if (a.kind !== 'event') continue;
+      const source = sources.get(a.author);
+      if (source?.kind !== 'github-pr' || source.lastPolledAt === null) continue;
+      if (source.lastPolledAt <= a.createdAt) continue;
+      const key = /^PR (\S+#\d+):/.exec(a.body)?.[1];
+      if (key === undefined) continue;
+      let state: unknown = 'GONE';
+      try {
+        const snap = core.query.sources.item({ source: source.id, key }).snapshot;
+        state =
+          typeof snap === 'object' && snap !== null
+            ? (snap as Record<string, unknown>)['state']
+            : null;
+      } catch {
+        // Not followed any more: no longer one of the open PRs this source watches.
+      }
+      if (state !== 'MERGED' && state !== 'CLOSED' && state !== 'GONE') continue;
+      const why = state === 'GONE' ? 'is no longer open' : `is ${state.toLowerCase()}`;
+      this.publish(
+        core.cmd.asks.dismiss(this.sys(), {
+          id: a.id,
+          reason: `PR ${key} ${why} (closed by the daemon)`,
+        }),
+      );
+    }
+  }
+
   private handle(observed: readonly Observed[]): void {
+    this.retireStale(observed);
     const perSource = new Map<string, number>();
     for (const o of observed) perSource.set(o.sourceId, (perSource.get(o.sourceId) ?? 0) + 1);
     const threshold = this.d.stormThreshold ?? 10;

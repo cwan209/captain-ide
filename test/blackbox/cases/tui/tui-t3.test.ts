@@ -32,6 +32,25 @@ async function getTask(w: World, id: string): Promise<Task> {
 }
 
 describe.skipIf(!realDaemonAvailable())('capi tui T3', { timeout: 120_000 }, () => {
+  test('no tasks yet: the chat takes the width; restarts fold into one line without ids', async () => {
+    const w = await world({ agents: { captain: 'captain' } });
+    // Two Captain starts/resumes leave system lines in the chat history.
+    await w.capJson`captain send ${'hello'}`;
+    await w.daemon.kill9();
+    await w.daemon.start();
+    await w.capJson`captain send ${'again'}`;
+    const tui = ptyCapi(w, ['tui']);
+    const s = await tui.waitFor('还没有任务');
+    // Chat panel spans the full width: its top border reaches the last column.
+    const top = s.split('\n').find((l) => l.includes('captain') && l.startsWith('╭'));
+    expect(top?.endsWith('╮')).toBe(true);
+    expect(top !== undefined && top.length > 100).toBe(true);
+    expect(s).not.toMatch(/r_[0-9a-f]{8}/);
+    expect(s).not.toContain('Links');
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
   test('mouse: click selects, double-click opens, right-click menu, click home', async () => {
     const w = await world();
     await w.capJson`task new ${'Alpha 任务'}`;

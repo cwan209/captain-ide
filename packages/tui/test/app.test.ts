@@ -491,9 +491,12 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     const done = w.app.run();
     await tick();
     expect(w.out()).toContain('\x1b[?1000h\x1b[?1006h');
+    // Autowrap off while the TUI owns the screen, back on when it leaves.
+    expect(w.out()).toContain('\x1b[?7l');
     w.app.input('\x02d');
     await done;
     expect(w.out()).toContain('\x1b[?1000l');
+    expect(w.out()).toContain('\x1b[?7h');
   });
 
   test('click selects a task, double-click opens it; click home goes back', async () => {

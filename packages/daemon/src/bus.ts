@@ -8,6 +8,8 @@ export interface BusEvents {
   /** Events core committed, in seq order; client subscriptions stream these. */
   'core.events': readonly Event[];
   'run.changed': Run;
+  /** A poll committed (with or without changes): stale Needs-you items about it can be retired. */
+  'source.polled': { sourceId: string };
   'run.agent_event': AgentEventEnvelope;
   /** The run cannot proceed without a person (e.g. workspace trust). An ask is created as well. */
   'run.needs_user': {

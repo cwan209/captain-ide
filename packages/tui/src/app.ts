@@ -52,8 +52,11 @@ export interface AppDeps {
 }
 
 // Mouse: 1000 = clicks and wheel, 1006 = SGR coordinates (no 223-column limit).
-const ENTER = '\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[H\x1b[2J';
-const LEAVE = '\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?25h\x1b[0m\x1b[?1049l';
+// Autowrap off (?7l): when the outer terminal draws a character wider than we counted (Terminal.app
+// with ambiguous-width-as-wide makes │ and ╯ two cells), the last column would wrap, and on the
+// bottom row that scrolls the whole screen, leaving old frames stacked above the new one.
+const ENTER = '\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[H\x1b[2J';
+const LEAVE = '\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l';
 const DOUBLE_CLICK_MS = 400;
 /** How long a lone ESC waits to see whether it starts a sequence. */
 const ESC_WAIT_MS = 30;
