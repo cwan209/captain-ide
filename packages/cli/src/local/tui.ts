@@ -16,7 +16,10 @@ export function tuiEntry(env: LocalIo['env'], here: string): string | null {
   if (override !== undefined) return override;
   const candidates = [
     join(here, 'capi-tui.mjs'),
+    // packages/cli/dist/capi.mjs, the bundle.
     join(here, '..', '..', 'tui', 'dist', 'capi-tui.mjs'),
+    // packages/cli/src/local/tui.ts, capi run from source (the Mac mini install did this).
+    join(here, '..', '..', '..', 'tui', 'dist', 'capi-tui.mjs'),
   ];
   return candidates.find((p) => existsSync(p)) ?? null;
 }
