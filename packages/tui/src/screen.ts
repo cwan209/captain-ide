@@ -1,3 +1,4 @@
+import type { Hit, HitTarget } from './hits.ts';
 import { graphemes, graphemeWidth } from './width.ts';
 
 /** A color is `#rrggbb`, an xterm palette index 0–255, or null for the terminal's default. */
@@ -53,11 +54,17 @@ export class Grid {
   readonly cells: Cell[];
   /** Where the terminal cursor should end up, and whether it shows (focused text input). */
   cursor: { x: number; y: number } | null = null;
+  /** Clickable regions of this frame, in drawing order (hits.ts). */
+  readonly hits: Hit[] = [];
 
   constructor(cols: number, rows: number) {
     this.cols = Math.max(1, cols);
     this.rows = Math.max(1, rows);
     this.cells = Array.from({ length: this.cols * this.rows }, () => BLANK);
+  }
+
+  hit(r: Rect, target: HitTarget): void {
+    if (r.w > 0 && r.h > 0) this.hits.push({ ...r, target });
   }
 
   get(x: number, y: number): Cell {

@@ -1,0 +1,137 @@
+// TUI T3 at the black-box layer (docs/proposals/TUI.md §9): mouse (SGR 1006), notifications and
+// the tmux-style keys, through `capi tui` in a real pty against a real daemon.
+import type { Ask, Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { type PtyCapi, ptyCapi } from '../../pty.ts';
+
+afterEach(closeAllWorlds);
+
+const CTRL_B = '\x02';
+
+async function until<T>(fn: () => Promise<T | undefined> | T | undefined, ms = 30_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v !== undefined) return v;
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+/** An SGR 1006 report at `text`: button 0 left, 2 right, 64 wheel up. */
+function click(tui: PtyCapi, text: string, button = 0): void {
+  const { x, y } = tui.at(text);
+  const at = `${String(x + 1)};${String(y + 1)}`;
+  tui.write(`\x1b[<${String(button)};${at}M`);
+  if (button < 64) tui.write(`\x1b[<${String(button)};${at}m`);
+}
+
+async function getTask(w: World, id: string): Promise<Task> {
+  return (await w.capJson<{ task: Task }>`task get ${id}`).task;
+}
+
+describe.skipIf(!realDaemonAvailable())('capi tui T3', { timeout: 120_000 }, () => {
+  test('mouse: click selects, double-click opens, right-click menu, click home', async () => {
+    const w = await world();
+    await w.capJson`task new ${'Alpha 任务'}`;
+    const { task: beta } = await w.capJson<{ task: Task }>`task new ${'Beta 任务'}`;
+    await w.capJson`task new ${'Beta 子任务'} --parent ${beta.id}`;
+
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('Beta 任务');
+    // The TUI asks the terminal for SGR mouse reports.
+    expect(tui.raw()).toContain('\x1b[?1006h');
+
+    click(tui, 'Beta 任务');
+    await tui.waitFor('Beta 任务 的树');
+    await tui.waitFor('Beta 子任务');
+    click(tui, 'Beta 任务');
+    click(tui, 'Beta 任务');
+    await tui.waitFor('home › ');
+
+    click(tui, 'Beta 子任务', 2);
+    // The status line also says "发消息（经 captain）", so wait for an item only the menu has.
+    const menu = await tui.waitFor('在浏览器打开');
+    expect(menu).not.toContain('拒绝');
+    expect(menu).not.toContain('打开任务页');
+    tui.write('\x1b');
+    await tui.waitFor((s) => !s.includes('在浏览器打开'));
+
+    click(tui, 'home');
+    await tui.waitFor('主任务');
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+    expect(tui.raw()).toContain('\x1b[?1006l');
+  });
+
+  test('notifications: a new ask and a finished task ring and send OSC 9; 🔵 until seen', async () => {
+    const w = await world({ agents: { worker: 'ask-permission' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Notify 任务'}`;
+    const { task: other } = await w.capJson<{ task: Task }>`task new ${'Other 任务'}`;
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('Notify 任务');
+    expect(tui.raw()).not.toContain('\x1b]9;');
+
+    await w.capJson<{ run: Run }>`run start ${root.id}`;
+    await until(() => (tui.raw().includes('\x1b]9;🙋 Notify 任务 等你') ? true : undefined));
+    await until(async () => {
+      const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open --route-to user`).items;
+      return asks.length > 0 ? asks : undefined;
+    });
+
+    // Finish the other task while Home has the first one selected.
+    await w.capJson`task set ${other.id} --intent done --expect-version ${(await getTask(w, other.id)).version}`;
+    await until(() => (tui.raw().includes('\x1b]9;✅ Other 任务 完成\x07') ? true : undefined));
+    expect(tui.raw()).toContain('\x07\x1b]9;✅ Other 任务 完成');
+    await tui.waitFor('🔵');
+    // Selecting it on Home counts as seeing it.
+    tui.write('j');
+    await tui.waitFor((s) => !s.includes('🔵'));
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
+  test('^b c creates, ^b , renames, ^b & twice archives, ^b : runs capi', async () => {
+    const w = await world();
+    await w.capJson`task new ${'Seed 任务'}`;
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('Seed 任务');
+
+    tui.write(`${CTRL_B}c`);
+    await tui.waitFor('新主任务');
+    tui.write('Gamma 任务\r');
+    await tui.waitFor('▸ ⚪ Gamma 任务');
+    const tree = await w.capJson<{ nodes: Task[] }>`task tree`;
+    const gamma = tree.nodes.find((t) => t.title === 'Gamma 任务');
+    expect(gamma).toBeDefined();
+    if (!gamma) return;
+
+    tui.write(`${CTRL_B},`);
+    await tui.waitFor('改名');
+    tui.write('\x15Delta 任务\r');
+    await tui.waitFor('▸ ⚪ Delta 任务');
+    expect((await getTask(w, gamma.id)).title).toBe('Delta 任务');
+
+    tui.write(`${CTRL_B}&`);
+    await tui.waitFor('再按一次 ^b &');
+    expect((await getTask(w, gamma.id)).archivedAt).toBeNull();
+    tui.write(`${CTRL_B}&`);
+    await tui.waitFor('已归档');
+    await until(async () => ((await getTask(w, gamma.id)).archivedAt !== null ? true : undefined));
+    await tui.waitFor((s) => !s.includes('Delta 任务'));
+
+    tui.write(`${CTRL_B}:`);
+    tui.write('task tree\r');
+    const out = await tui.waitFor('exit 0');
+    expect(out).toContain('Seed 任务');
+    tui.write('x');
+    await tui.waitFor((s) => !s.includes('exit 0'));
+
+    tui.write(`${CTRL_B}:`);
+    tui.write('run attach r_x\r');
+    await tui.waitFor('要在 TUI 外面跑');
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+});

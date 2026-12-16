@@ -1,5 +1,6 @@
 import type { Credential, TaskNode } from '@captain/protocol';
-import { type InputEvent, type Key, KeyParser } from './keys.ts';
+import { hitAt, type HitTarget } from './hits.ts';
+import { type InputEvent, type Key, KeyParser, type Mouse } from './keys.ts';
 import { type Data, linksOf, rootOf, runOf, subtree, topLevel, treeItems } from './model.ts';
 import { diff, Grid } from './screen.ts';
 import type { Store } from './store.ts';
@@ -10,11 +11,13 @@ import {
   currentTree,
   homeRoot,
   initialUi,
+  type MenuAction,
   nextNeedsYou,
   openTask,
   type Ui,
 } from './ui.ts';
-import { drawHelp, drawHome, drawTask } from './views.ts';
+import { notices, notifySequence, type Seen, seenOf } from './notify.ts';
+import { drawHelp, drawHome, drawMenu, drawOutput, drawTask } from './views.ts';
 
 /** The terminal the TUI runs in (the same shape `capi run attach` uses). */
 export interface Screen {
@@ -37,10 +40,16 @@ export interface AppDeps {
     credential?: Credential | undefined;
   };
   openUrl: (url: string) => void;
+  /** `^b :` runs a capi command in-process; returns its exit code and what it printed. */
+  runCli?: (argv: string[]) => Promise<{ code: number; out: string }>;
+  /** Background changes: bell plus an OSC 9 desktop notification, bell only, or nothing. */
+  notify?: 'all' | 'bell' | 'off';
 }
 
-const ENTER = '\x1b[?1049h\x1b[?2004h\x1b[?25l\x1b[H\x1b[2J';
-const LEAVE = '\x1b[?2004l\x1b[?25h\x1b[0m\x1b[?1049l';
+// Mouse: 1000 = clicks and wheel, 1006 = SGR coordinates (no 223-column limit).
+const ENTER = '\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[H\x1b[2J';
+const LEAVE = '\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?25h\x1b[0m\x1b[?1049l';
+const DOUBLE_CLICK_MS = 400;
 /** How long a lone ESC waits to see whether it starts a sequence. */
 const ESC_WAIT_MS = 30;
 const FRAME_MS = 16;
@@ -70,6 +79,11 @@ export class App {
   private takenOver: string | null = null;
   /** After ^b d nothing may draw again: a late event would re-attach a terminal and keep us alive. */
   private stopped = false;
+  private lastClick: { key: string; at: number } | null = null;
+  /** Node states and open asks as last seen, to notice what changed in the background. */
+  private seen: Seen | null = null;
+  /** Output of `^b :`, shown until a key. */
+  output: { title: string; text: string } | null = null;
 
   constructor(deps: AppDeps) {
     this.deps = deps;
@@ -93,6 +107,7 @@ export class App {
       }),
     );
     this.deps.store.onChange(() => {
+      this.noticeChanges();
       this.schedule();
     });
     this.render();
@@ -135,6 +150,12 @@ export class App {
       // The task was deleted or archived under us.
       this.ui.screen = { kind: 'home' };
     }
+    // Looking at a finished task clears its 🔵.
+    if (this.ui.screen.kind === 'task') this.ui.unseen.delete(this.ui.screen.rootId);
+    else if (this.ui.homeFocus === 'tasks') {
+      const sel = homeRoot(d, this.ui);
+      if (sel) this.ui.unseen.delete(sel.id);
+    }
     const tree = currentTree(d, this.ui);
     if (tree) {
       for (const n of tree.nodes) this.deps.store.watchLinks(n.id);
@@ -150,16 +171,26 @@ export class App {
       // Draw once to learn where the terminal goes, attach or resize, then draw with its screen.
       const frame = drawTask(g, d, this.ui, this.pane);
       this.setPane(run?.endedAt === null ? run.id : null, frame.termArea);
+      if (this.pendingTakeover) {
+        this.pendingTakeover = false;
+        if (this.pane) this.ui.taskFocus = 'term';
+      }
       if (this.pane && frame.termArea) {
         const again = new Grid(g.cols, g.rows);
         drawTask(again, d, this.ui, this.pane);
-        if (this.ui.help) drawHelp(again);
+        this.overlays(again);
         this.flush(again);
         return;
       }
     }
-    if (this.ui.help) drawHelp(g);
+    this.overlays(g);
     this.flush(g);
+  }
+
+  private overlays(g: Grid): void {
+    drawMenu(g, this.ui);
+    if (this.output) drawOutput(g, this.output);
+    if (this.ui.help) drawHelp(g);
   }
 
   /** Take over the focused terminal's run, and hand back the one we held before, if any. */
@@ -224,6 +255,26 @@ export class App {
     this.schedule();
   }
 
+  /** Bell and desktop notification for background changes; 🔵 for finished tasks not looked at. */
+  private noticeChanges(): void {
+    const d = this.data;
+    if (!d.loaded) return;
+    const prev = this.seen;
+    this.seen = seenOf(d);
+    if (prev === null || this.stopped) return;
+    const list = notices(prev, d);
+    const looking = this.ui.screen.kind === 'task' ? this.ui.screen.rootId : null;
+    for (const n of list)
+      if (n.finishedRoot !== undefined && n.finishedRoot !== looking)
+        this.ui.unseen.add(n.finishedRoot);
+    const mode = this.deps.notify ?? 'all';
+    const first = list[0];
+    if (mode === 'off' || first === undefined) return;
+    const text =
+      list.length === 1 ? first.text : `${first.text}（还有 ${String(list.length - 1)} 件）`;
+    this.deps.screen.write(notifySequence(text, mode));
+  }
+
   // --- input -------------------------------------------------------------------------------------
 
   input(text: string): void {
@@ -240,8 +291,30 @@ export class App {
 
   private handle(ev: InputEvent): void {
     const ui = this.ui;
+    if (ev.type === 'mouse') {
+      ui.prefix = false;
+      this.mouse(ev.mouse);
+      return;
+    }
     if (ui.help) {
       ui.help = false;
+      return;
+    }
+    if (this.output) {
+      this.output = null;
+      return;
+    }
+    if (ui.menu) {
+      if (ev.type === 'key') this.menuKey(ev.key);
+      return;
+    }
+    if (ui.prompt && !ui.prefix) {
+      if (ev.type === 'paste') ui.prompt.text += ev.text.replace(/\r?\n/g, ' ');
+      else this.promptKey(ev.key);
+      return;
+    }
+    if (ui.scrollMode && !(ev.type === 'key' && ev.key.ctrl && ev.key.name === 'b')) {
+      if (ev.type === 'key') this.scrollKey(ev.key);
       return;
     }
     if (ev.type === 'key' && ev.key.ctrl && ev.key.name === 'b' && !ui.prefix) {
@@ -337,6 +410,51 @@ export class App {
         return;
       case '?':
         ui.help = true;
+        return;
+      case 'c':
+        ui.prompt = { kind: 'new', label: '新主任务', text: '' };
+        return;
+      case ',': {
+        const t = this.currentTop();
+        if (!t) return;
+        ui.prompt = {
+          kind: 'rename',
+          label: '改名',
+          text: t.title,
+          taskId: t.id,
+          version: t.version,
+        };
+        return;
+      }
+      case '&': {
+        const t = this.currentTop();
+        if (!t) return;
+        if (this.archiveArmed !== t.id) {
+          this.archiveArmed = t.id;
+          this.flash(
+            `再按一次 ^b &，归档「${t.title}」（会停掉它的 run，可以 capi task unarchive 找回）`,
+          );
+          return;
+        }
+        this.archiveArmed = null;
+        ui.screen = { kind: 'home' };
+        void this.act(
+          () => this.deps.store.call('task.archive', { id: t.id, stopRuns: true }),
+          `已归档「${t.title}」`,
+        );
+        return;
+      }
+      case '[':
+        if (ui.screen.kind === 'task' && this.pane) {
+          ui.scrollMode = true;
+          this.flash('回看：k/j 一行，u/d 半屏，g/G 顶/底，q 退出');
+        } else this.flash('先在任务页选一个有终端的节点', true);
+        return;
+      case ':':
+        ui.prompt = { kind: 'command', label: 'capi', text: '' };
+        return;
+      case 'B':
+        void this.openInBrowser();
         return;
       default:
         this.flash(`^b ${k.name} 没有绑定，^b ? 看键位`, true);
@@ -586,6 +704,326 @@ export class App {
     );
   }
 
+  /** The top-level task the screen is about: the task page's, or Home's selection. */
+  private currentTop(): TaskNode | null {
+    const d = this.data;
+    const id = this.ui.screen.kind === 'task' ? this.ui.screen.rootId : homeRoot(d, this.ui)?.id;
+    return d.nodes.find((n) => n.id === id) ?? null;
+  }
+
+  private archiveArmed: string | null = null;
+
+  /** `^b B`: the same page in the browser version, through a one-time login link. */
+  private async openInBrowser(): Promise<void> {
+    try {
+      const { url } = await this.deps.store.call('web.login', {});
+      const ui = this.ui;
+      // The fragment survives the login redirect, so the browser lands on this task.
+      const hash = ui.screen.kind === 'task' ? `#/task/${ui.screen.rootId}` : '#/';
+      this.deps.openUrl(`${url}${hash}`);
+      this.flash('已在浏览器打开（登录链接 60 秒内有效）');
+    } catch (e) {
+      this.flash(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
+  // --- mouse -------------------------------------------------------------------------------------
+
+  private mouse(m: Mouse): void {
+    const ui = this.ui;
+    const hit = this.last ? hitAt(this.last.hits, m.x, m.y) : null;
+    if (ui.menu) {
+      if (m.kind !== 'down') return;
+      const menu = ui.menu;
+      ui.menu = null;
+      if (hit?.kind === 'menu' && m.button === 'left') {
+        const item = menu.items[hit.index];
+        if (item) this.runMenu(item.action, menu.nodeId);
+      }
+      return;
+    }
+    if (ui.help || this.output) {
+      if (m.kind === 'down') {
+        ui.help = false;
+        this.output = null;
+      }
+      return;
+    }
+    if (hit === null) return;
+    if (m.kind === 'wheel') {
+      this.wheel(hit, m.button === 'up' ? -1 : 1);
+      return;
+    }
+    if (m.kind !== 'down') return;
+    const key = JSON.stringify(hit);
+    const now = Date.now();
+    const double = this.lastClick?.key === key && now - this.lastClick.at < DOUBLE_CLICK_MS;
+    this.lastClick = double ? null : { key, at: now };
+    if (m.button === 'right') {
+      if (hit.kind === 'node') this.openMenu(hit.id, m.x, m.y);
+      return;
+    }
+    if (m.button === 'left') this.click(hit, double);
+  }
+
+  private click(hit: HitTarget, double: boolean): void {
+    const ui = this.ui;
+    const d = this.data;
+    ui.scrollMode = false;
+    switch (hit.kind) {
+      case 'home':
+        ui.screen = { kind: 'home' };
+        return;
+      case 'home-focus':
+        if (ui.screen.kind === 'home') ui.homeFocus = hit.focus;
+        return;
+      case 'task-focus':
+        if (ui.screen.kind !== 'task') return;
+        if (hit.focus === 'term') {
+          if (this.pane) ui.taskFocus = 'term';
+          else this.flash('这个节点没有活着的 run');
+        } else ui.taskFocus = hit.focus;
+        return;
+      case 'top':
+        ui.homeTask = hit.id;
+        ui.homeFocus = 'tasks';
+        if (double) openTask(d, ui, ui.treeSel.get(hit.id) ?? hit.id);
+        return;
+      case 'needs': {
+        ui.needsIdx = hit.index;
+        ui.homeFocus = 'needs';
+        const a = d.asks[hit.index];
+        if (double && a?.taskId) openTask(d, ui, a.taskId);
+        return;
+      }
+      case 'node': {
+        const root = rootOf(d, hit.id);
+        ui.treeSel.set(root, hit.id);
+        if (ui.screen.kind === 'home') {
+          ui.homeFocus = 'tree';
+          if (double) openTask(d, ui, hit.id);
+        } else {
+          ui.taskFocus = 'tree';
+          if (double) this.pendingTakeover = true;
+        }
+        return;
+      }
+      case 'link': {
+        ui.linkIdx = hit.index;
+        if (ui.screen.kind === 'home') ui.homeFocus = 'links';
+        else ui.taskFocus = 'links';
+        if (double) {
+          const root = this.currentTop();
+          const l = root ? linksOf(d, subtree(d, root.id))[hit.index] : undefined;
+          if (l?.url) {
+            this.deps.openUrl(l.url);
+            this.flash(`已在浏览器打开 ${l.label}`);
+          }
+        }
+        return;
+      }
+      case 'menu':
+        return;
+    }
+  }
+
+  /** Double-click on a node on the task page: once its terminal is attached, take it over. */
+  private pendingTakeover = false;
+
+  private wheel(hit: HitTarget, dir: -1 | 1): void {
+    const ui = this.ui;
+    const step = (name: string): Key => ({ name, raw: '', ctrl: false, alt: false, shift: false });
+    if (hit.kind === 'task-focus' && hit.focus === 'term') {
+      this.pane?.scroll(dir * 3);
+      return;
+    }
+    if (
+      hit.kind === 'node' ||
+      ((hit.kind === 'home-focus' || hit.kind === 'task-focus') && hit.focus === 'tree')
+    ) {
+      this.moveTree(step(dir < 0 ? 'k' : 'j'));
+      return;
+    }
+    if (hit.kind === 'top' || (hit.kind === 'home-focus' && hit.focus === 'tasks')) {
+      const prev = ui.homeFocus;
+      ui.homeFocus = 'tasks';
+      this.homeKey(step(dir < 0 ? 'k' : 'j'));
+      ui.homeFocus = prev;
+      return;
+    }
+    if (hit.kind === 'needs' || (hit.kind === 'home-focus' && hit.focus === 'needs')) {
+      const n = this.data.asks.length;
+      ui.needsIdx = Math.max(0, Math.min(n - 1, ui.needsIdx + dir));
+    }
+  }
+
+  private openMenu(nodeId: string, x: number, y: number): void {
+    const d = this.data;
+    const node = d.nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    this.ui.treeSel.set(rootOf(d, nodeId), nodeId);
+    const run = runOf(d, node);
+    const ask = asksFor(d, nodeId)[0];
+    const items: { label: string; action: MenuAction }[] = [];
+    if (this.ui.screen.kind === 'home') items.push({ label: '打开任务页', action: 'open' });
+    items.push({ label: '发消息（经 captain）', action: 'message' });
+    if (run?.endedAt === null) items.push({ label: '接管终端', action: 'takeover' });
+    if (ask?.kind === 'permission') {
+      items.push({ label: '允许', action: 'allow' });
+      items.push({ label: '拒绝', action: 'deny' });
+    }
+    items.push({ label: '在浏览器打开', action: 'browser' });
+    this.ui.menu = { x, y, nodeId, items, index: 0 };
+  }
+
+  private menuKey(k: Key): void {
+    const menu = this.ui.menu;
+    if (!menu) return;
+    if (k.name === 'escape' || k.name === 'q') this.ui.menu = null;
+    else if (k.name === 'j' || k.name === 'down')
+      menu.index = Math.min(menu.items.length - 1, menu.index + 1);
+    else if (k.name === 'k' || k.name === 'up') menu.index = Math.max(0, menu.index - 1);
+    else if (k.name === 'enter') {
+      this.ui.menu = null;
+      const item = menu.items[menu.index];
+      if (item) this.runMenu(item.action, menu.nodeId);
+    }
+  }
+
+  private runMenu(action: MenuAction, nodeId: string): void {
+    const ui = this.ui;
+    const d = this.data;
+    const ask = asksFor(d, nodeId)[0];
+    switch (action) {
+      case 'open':
+        openTask(d, ui, nodeId);
+        return;
+      case 'message':
+        if (ui.screen.kind === 'home') ui.homeFocus = 'tree';
+        else ui.taskFocus = 'tree';
+        ui.inline = { nodeId, text: '' };
+        return;
+      case 'takeover':
+        if (ui.screen.kind === 'home') openTask(d, ui, nodeId);
+        this.pendingTakeover = true;
+        return;
+      case 'allow':
+        if (ask)
+          void this.act(
+            () => this.deps.store.call('ask.decide', { id: ask.id, decision: 'allow' }),
+            '已允许',
+          );
+        return;
+      case 'deny':
+        if (ask) {
+          if (ui.screen.kind === 'home') openTask(d, ui, nodeId);
+          ui.reply = { askId: ask.id, kind: 'deny', text: '' };
+        }
+        return;
+      case 'browser':
+        void this.openInBrowser();
+        return;
+    }
+  }
+
+  // --- scroll mode and prompts -------------------------------------------------------------------
+
+  private scrollKey(k: Key): void {
+    const pane = this.pane;
+    const half = Math.max(1, Math.floor(this.deps.screen.rows() / 2));
+    if (!pane || k.name === 'q' || k.name === 'escape') {
+      this.ui.scrollMode = false;
+      pane?.toBottom();
+      return;
+    }
+    const by: Record<string, number> = {
+      k: -1,
+      up: -1,
+      j: 1,
+      down: 1,
+      u: -half,
+      pageup: -half,
+      d: half,
+      pagedown: half,
+      g: -1_000_000,
+      G: 1_000_000,
+    };
+    const n = by[k.name];
+    if (n !== undefined) pane.scroll(n);
+  }
+
+  private promptKey(k: Key): void {
+    const p = this.ui.prompt;
+    if (!p) return;
+    switch (k.name) {
+      case 'escape':
+        this.ui.prompt = null;
+        return;
+      case 'backspace':
+        p.text = Array.from(p.text).slice(0, -1).join('');
+        return;
+      case 'enter':
+        this.ui.prompt = null;
+        this.submitPrompt(p.kind, p.text.trim(), p.taskId, p.version);
+        return;
+      default:
+        if (k.ctrl && k.name === 'u') p.text = '';
+        else if (!k.ctrl && !k.alt && k.raw.length > 0 && !k.raw.startsWith('\x1b'))
+          p.text += k.raw;
+    }
+  }
+
+  private submitPrompt(
+    kind: 'new' | 'rename' | 'command',
+    text: string,
+    taskId?: string,
+    version?: number,
+  ): void {
+    if (text === '') return;
+    const store = this.deps.store;
+    if (kind === 'new') {
+      void this.act(async () => {
+        const { task } = await store.call('task.create', { title: text });
+        this.ui.homeTask = task.id;
+        this.ui.screen = { kind: 'home' };
+        this.ui.homeFocus = 'tasks';
+      }, `已建「${text}」`);
+      return;
+    }
+    if (kind === 'rename') {
+      if (taskId === undefined || version === undefined) return;
+      void this.act(
+        () =>
+          store.call('task.update', {
+            id: taskId,
+            expectVersion: version,
+            patch: { title: text },
+          }),
+        '已改名',
+      );
+      return;
+    }
+    void this.command(text);
+  }
+
+  /** `^b :` — a capi command, in-process; its output in an overlay. */
+  private async command(line: string): Promise<void> {
+    const run = this.deps.runCli;
+    if (!run) {
+      this.flash('这个版本不能在这里跑命令', true);
+      return;
+    }
+    const argv = splitArgs(line.replace(/^capi\s+/, ''));
+    // These take over the terminal themselves; inside the TUI they would fight it.
+    if (argv[0] === 'tui' || (argv[0] === 'run' && argv[1] === 'attach') || argv[0] === 'open') {
+      this.flash(`capi ${argv.slice(0, 2).join(' ')} 要在 TUI 外面跑`, true);
+      return;
+    }
+    const r = await run(argv);
+    this.output = { title: `capi ${line} · exit ${String(r.code)}`, text: r.out };
+    this.schedule();
+  }
+
   private typeText(text: string): void {
     const ui = this.ui;
     if (ui.inline) ui.inline.text += text;
@@ -682,4 +1120,27 @@ export class App {
 /** For callers that know a node id and want the page it lives on. */
 export function rootFor(d: Data, id: string): string {
   return rootOf(d, id);
+}
+
+/** Shell-like split: spaces separate, quotes group, no expansion (nothing runs a shell). */
+export function splitArgs(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  let any = false;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      any = true;
+    } else if (ch === ' ' || ch === '\t') {
+      if (any || cur !== '') out.push(cur);
+      cur = '';
+      any = false;
+    } else cur += ch;
+  }
+  if (any || cur !== '') out.push(cur);
+  return out;
 }

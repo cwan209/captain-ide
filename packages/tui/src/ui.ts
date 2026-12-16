@@ -20,9 +20,36 @@ export interface Ui {
   /** `n` on a permission card, or `a` on a question: the text being typed under the card. */
   reply: { askId: string; kind: 'deny' | 'answer'; text: string } | null;
   zoom: boolean;
+  /** Right-click menu on a tree node; keys and clicks go to it while open. */
+  menu: Menu | null;
+  /** `^b [`: keys scroll the terminal pane's scrollback until q or Esc. */
+  scrollMode: boolean;
+  /** `^b c` / `^b ,`: a one-line prompt in the status bar. */
+  prompt: Prompt | null;
+  /** Top-level tasks that finished while you were looking elsewhere (🔵 until you look). */
+  unseen: Set<string>;
   prefix: boolean;
   help: boolean;
   flash: { text: string; error: boolean } | null;
+}
+
+export type MenuAction = 'open' | 'message' | 'takeover' | 'allow' | 'deny' | 'browser';
+
+export interface Menu {
+  x: number;
+  y: number;
+  nodeId: string;
+  items: { label: string; action: MenuAction }[];
+  index: number;
+}
+
+export interface Prompt {
+  kind: 'new' | 'rename' | 'command';
+  label: string;
+  text: string;
+  /** rename: the task and the version read when the prompt opened (task.update is CAS). */
+  taskId?: string;
+  version?: number;
 }
 
 export function initialUi(): Ui {
@@ -40,6 +67,10 @@ export function initialUi(): Ui {
     inline: null,
     reply: null,
     zoom: false,
+    menu: null,
+    scrollMode: false,
+    prompt: null,
+    unseen: new Set(),
     prefix: false,
     help: false,
     flash: null,
