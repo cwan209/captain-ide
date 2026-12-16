@@ -32,18 +32,15 @@ describe.skipIf(!realDaemonAvailable())('runs: fake agent completes a task', () 
     const log = w.agentLog();
     const start = log.find((e) => e.t === 'start' && e['runId'] === run.id);
     expect(start).toBeDefined();
-    // Commits and pushes of its own branch run without asking; skipping hooks is refused.
+    // Bash runs without asking (Luke 12/16: deny list, not allow list); force pushes and skipping
+    // hooks are refused.
     const args = (start?.['args'] ?? []) as string[];
-    expect(args).toEqual(
-      expect.arrayContaining([
-        'Bash(git commit *)',
-        `Bash(git push origin captain/${task.id})`,
-        'Bash(git commit *--no-verify*)',
-      ]),
-    );
-    expect(args.indexOf('Bash(git commit *--no-verify*)')).toBeGreaterThan(
-      args.indexOf('--disallowedTools'),
-    );
+    const allowAt = args.indexOf('--allowedTools');
+    const denyAt = args.indexOf('--disallowedTools');
+    expect(args.slice(allowAt + 1)).toContain('Bash');
+    for (const rule of ['Bash(*--no-verify*)', 'Bash(git push *--force*)', 'Bash(gh pr merge*)']) {
+      expect(args.indexOf(rule)).toBeGreaterThan(denyAt);
+    }
     expect(log.filter((e) => e.t === 'hook').map((e) => e['event'])).toEqual(
       expect.arrayContaining(['SessionStart', 'UserPromptSubmit', 'Stop']),
     );

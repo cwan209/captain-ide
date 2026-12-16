@@ -100,10 +100,13 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
     ...HOME_WRITE_DENY.map((e) => join(s.userHome, e)),
   ];
   const allowWrite: string[] = [];
-  if (s.gitCommonDir !== undefined) {
+  const readOnly = s.readOnlyDirs ?? [];
+  // A read-only run gets no git directory either: commits, refs and the index all live there.
+  if (s.gitCommonDir !== undefined && readOnly.length === 0) {
     allowWrite.push(s.gitCommonDir);
     denyWrite.push(join(s.gitCommonDir, 'hooks'), join(s.gitCommonDir, 'config'));
   }
+  denyWrite.push(...readOnly);
   return {
     sandbox: {
       enabled: true,
@@ -122,6 +125,7 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
         ...secrets.flatMap((p) => [`Read(/${p})`, `Edit(/${p})`]),
         ...dirs.flatMap((p) => [`Read(/${p}/**)`, `Edit(/${p}/**)`]),
         `Edit(/${join(s.captainHome, 'config.json')})`,
+        ...readOnly.map((d) => `Edit(/${d}/**)`),
       ],
     },
   };

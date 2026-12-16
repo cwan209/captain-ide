@@ -327,12 +327,7 @@ export class RunsService {
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),
       ...(req.interactive === true ? { interactive: true } : {}),
       policy: {
-        // A worker's cwd is its task's worktree, on branch captain/<task> (#58).
-        ...withRoleRules(
-          req.role,
-          req.taskId === null ? null : `captain/${req.taskId}`,
-          req.policy,
-        ),
+        ...withRoleRules(req.role, req.policy),
         ...this.d.env.agentSetup?.(req.role, token),
       },
       capPath: this.d.env.capPath,

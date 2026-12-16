@@ -1,50 +1,50 @@
 import { describe, expect, test } from 'vitest';
-import { LEADER_POLICY, withRoleRules, workerGitPolicy } from '../src/domains/runs/policy.ts';
+import { DANGEROUS_BASH, LEADER_POLICY, withRoleRules } from '../src/domains/runs/policy.ts';
 
-describe('worker git policy (Luke 12/16: commit and push need no approval)', () => {
-  test('commits and pushes of its own branch only; skipping hooks is refused', () => {
-    const p = workerGitPolicy('captain/t_1');
-    expect(p.allowRules).toEqual(
+describe('agent Bash: open inside the sandbox, dangerous commands denied (Luke 12/16)', () => {
+  test('workers and verifiers run any Bash, never leave the sandbox, keep the caller rules', () => {
+    for (const role of ['worker', 'verifier'] as const) {
+      const p = withRoleRules(role, { allowRules: ['mcp__x'], denyRules: ['X'] });
+      expect(p.allowRules).toContain('Bash');
+      expect(p.allowRules).toContain('mcp__x');
+      expect(p.denyRules).toEqual(expect.arrayContaining([...DANGEROUS_BASH, 'X']));
+      // A broad Bash allow would also approve a retry outside the sandbox.
+      expect(p.sandboxEscape).toBe(false);
+    }
+  });
+
+  test('the deny list covers shared history, hooks, merges, the keychain and the daemon', () => {
+    expect(DANGEROUS_BASH).toEqual(
       expect.arrayContaining([
-        'Bash(git add *)',
-        'Bash(git commit *)',
-        'Bash(git push origin captain/t_1)',
-        'Bash(git push -u origin captain/t_1)',
+        'Bash(*--no-verify*)',
+        'Bash(git push *--force*)',
+        'Bash(git push *--delete*)',
+        'Bash(git push * main)',
+        'Bash(gh pr merge*)',
+        'Bash(sudo *)',
+        'Bash(sh)',
+        'Bash(security *)',
+        'Bash(capi daemon *)',
       ]),
     );
-    // No wildcard push: another branch, --force and --delete all still ask.
-    expect(p.allowRules?.filter((r) => r.startsWith('Bash(git push') && r.includes('*'))).toEqual(
-      [],
-    );
-    expect(p.denyRules).toEqual(
-      expect.arrayContaining(['Bash(git commit *--no-verify*)', 'Bash(git push *--no-verify*)']),
-    );
   });
 
-  test('only workers get it, on top of the caller policy', () => {
-    expect(withRoleRules('verifier', 'captain/t_1', { allowRules: ['Read'] })).toEqual({
-      allowRules: ['Read'],
-    });
-    const w = withRoleRules('worker', 'captain/t_1', { allowRules: ['Read'], denyRules: ['X'] });
-    expect(w.allowRules?.[0]).toBe('Read');
-    expect(w.allowRules).toContain('Bash(git commit *)');
-    expect(w.denyRules?.[0]).toBe('X');
-    expect(withRoleRules('worker', null, undefined)).toEqual({});
+  test('Captain keeps its own policy', () => {
+    expect(withRoleRules('captain', { allowRules: ['Read'] })).toEqual({ allowRules: ['Read'] });
   });
 
-  test('a leader is locked: read tools only, no edits, and nothing it may be asked into', () => {
-    const p = withRoleRules('leader', 'captain/t_1', {
+  test('a leader is locked: no edit tools, read-only worktree, nothing it may be asked into', () => {
+    const p = withRoleRules('leader', {
       allowedTools: ['Bash', 'Edit', 'Write'],
-      allowRules: ['Bash(*)'],
       permissionMode: 'acceptEdits',
+      sandboxEscape: true,
+      denyRules: ['X'],
     });
     expect(p.allowedTools).toEqual(['Bash', 'Read', 'Grep', 'Glob']);
     expect(p.allowRules).toEqual(LEADER_POLICY.allowRules);
+    expect(p.denyRules).toEqual(expect.arrayContaining([...DANGEROUS_BASH, 'X']));
     expect(p.permissionMode).toBe('dontAsk');
-    // Being sandboxed approves nothing for a leader: only its allow list does.
-    expect(p.sandboxAutoAllow).toBe(false);
     expect(p.sandboxEscape).toBe(false);
-    expect(p.allowRules).not.toContain('Bash(git commit *)');
-    expect(p.allowRules?.every((r) => !r.startsWith('Bash(git push'))).toBe(true);
+    expect(p.readOnlyCwd).toBe(true);
   });
 });

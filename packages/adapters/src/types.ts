@@ -38,6 +38,11 @@ export interface RunPolicy {
    */
   sandboxAutoAllow?: boolean;
   /**
+   * The run's cwd is read-only for Bash and the Edit tools, and its git directory is not writable
+   * either. For a leader: with Bash broadly allowed, this is what keeps it from writing code.
+   */
+  readOnlyCwd?: boolean;
+  /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
    */
@@ -84,6 +89,8 @@ export interface SandboxSpec {
   allowEscape?: boolean;
   /** false: sandboxed commands still need an allow rule (RunPolicy.sandboxAutoAllow). Default true. */
   autoAllow?: boolean;
+  /** Directories no Bash command may write, even the run's own cwd (RunPolicy.readOnlyCwd). */
+  readOnlyDirs?: readonly string[];
 }
 
 export interface SpawnSpec {

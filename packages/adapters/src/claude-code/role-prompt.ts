@@ -41,7 +41,8 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'When every acceptance criterion holds, log what shows it with `capi task log <task> --kind evidence',
     '--text "<what you checked>"`, then hand the task over with `capi task set <task> --intent verify',
     '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',
-    'Plain commands run without asking; commands with shell variables, `$?`, `$(…)` or loops wait for the person to approve them, so avoid those.',
+    'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merges, sudo…), which are refused.',
+    'A command the sandbox stops (writing outside this directory, an unlisted host) fails and is not retried; if the task truly needs it, ask with `capi ask create`.',
   ].join(' '),
   verifier:
     'You are a verifier. Check the work against the task criteria and report a verdict; do not change code.',

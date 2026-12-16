@@ -132,6 +132,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
             : { secretFiles: [...(spec.sandbox.secretFiles ?? []), mcpPath] }),
           ...(p.sandboxEscape === false ? { allowEscape: false } : {}),
           ...(p.sandboxAutoAllow === false ? { autoAllow: false } : {}),
+          ...(p.readOnlyCwd === true ? { readOnlyDirs: [spec.cwd] } : {}),
         };
 
   return {

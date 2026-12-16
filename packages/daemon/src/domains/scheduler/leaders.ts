@@ -52,10 +52,10 @@ Your job:
 - Do not poll: every change in your tree and every question for you comes to you as a message,
   with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
   Look things up only when a message leaves you unsure.
-- You can read files, git history and PRs, and run \`capi\`, but you cannot edit, commit or run
-  anything else: such commands are refused, not asked. Run one plain command per Bash call: no
-  pipes, \`&&\`, \`;\`, loops, \`$VAR\` or \`$(…)\`. A refused command means only that form is refused;
-  the plain \`capi\` commands above always work.`;
+- You can read files, git history and PRs, and run \`capi\` and other commands, but this directory
+  and its git history are read-only for you: you cannot edit or commit. When code must change,
+  add a subtask or send the work back to its worker. A command that fails on a read-only file
+  means exactly that; the \`capi\` commands above always work.`;
 
 /**
  * One leader run per top-level task that is being worked on (§11): started when the task has

@@ -1638,6 +1638,12 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
+  Luke 12/16 改为黑名单：worker、verifier、leader 的 Bash 都默认放行（allow 规则 `Bash`），只拒 `DANGEROUS_BASH`（`runs/policy.ts`：force push、
+  删远端分支、推 main/master、`--no-verify`、`gh pr merge`、sudo、管道给 `sh`/`bash`、`security`（钥匙串，Seatbelt 不关）、`launchctl`、`capi daemon` 等）。
+  三者都不许出沙箱重试（`sandboxEscape: false`）：宽的 `Bash` allow 会把沙箱外重试也自动批掉，沙箱就不是边界了。沙箱拦下的命令直接失败，
+  worker 真需要时自己 `capi ask create`（Luke 选的）。leader 的"不写代码"改由沙箱保证：`readOnlyCwd` 把它的 worktree 放进 denyWrite、
+  加 `Edit(//<cwd>/**)` deny、不给 git 目录写权限，仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
+  worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。

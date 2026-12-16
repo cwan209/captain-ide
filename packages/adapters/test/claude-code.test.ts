@@ -652,6 +652,34 @@ describe('sandbox escape', () => {
   });
 });
 
+describe('read-only cwd (a leader)', () => {
+  test('the cwd and its git directory are closed to Bash writes and to the Edit tools', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      gitCommonDir: '/Users/me/repo/.git',
+      allowedDomains: [],
+    };
+    const settingsOf = (readOnlyCwd: boolean) =>
+      JSON.parse(
+        claude.plan(spec({ sandbox, role: 'leader', policy: { readOnlyCwd } })).setupFiles[0]
+          ?.content ?? '{}',
+      ) as {
+        sandbox: { filesystem: { allowWrite: string[]; denyWrite: string[] } };
+        permissions: { deny: string[] };
+      };
+    const cwd = spec({}).cwd;
+    const ro = settingsOf(true);
+    expect(ro.sandbox.filesystem.denyWrite).toContain(cwd);
+    expect(ro.sandbox.filesystem.allowWrite).not.toContain('/Users/me/repo/.git');
+    expect(ro.permissions.deny).toContain(`Edit(/${cwd}/**)`);
+    const rw = settingsOf(false);
+    expect(rw.sandbox.filesystem.denyWrite).not.toContain(cwd);
+    expect(rw.sandbox.filesystem.allowWrite).toContain('/Users/me/repo/.git');
+  });
+});
+
 describe('claude.ai connectors', () => {
   test('agents never get the person’s claude.ai connectors; Captain keeps them', () => {
     const settingsOf = (role: SpawnSpec['role']) => {

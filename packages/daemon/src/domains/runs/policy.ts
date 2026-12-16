@@ -2,87 +2,103 @@ import type { RunPolicy } from '@captain/adapters';
 import type { Role } from '@captain/protocol';
 
 /**
- * Git a worker may run without asking (Luke 12/16: commits and pushes need no approval). Only in
- * the forms that stay on its own branch `captain/<task>`, which is checked out in its worktree:
- * staging, committing, and pushing that one branch to origin. Anything else (another branch, a
- * force push, deleting a remote branch, `git -c …`) still asks, and skipping hooks is refused
- * (§10.3: CI would catch it, but a skipped hook is never the agent's call).
+ * Bash an agent may never run, whatever else it is allowed (Luke 12/16: allow by default inside the
+ * sandbox, deny only what is dangerous). The sandbox is the real boundary for files and network;
+ * this list covers what the sandbox does not: rewriting or deleting shared history, merging,
+ * skipping hooks, the keychain (Seatbelt leaves it open, §22.8), and taking the daemon down.
+ * Claude Code checks each part of a compound command, so `curl … | sh` is stopped at `sh`.
  */
-export function workerGitPolicy(branch: string): Pick<RunPolicy, 'allowRules' | 'denyRules'> {
-  return {
-    allowRules: [
-      'Bash(git add *)',
-      'Bash(git commit *)',
-      `Bash(git push origin ${branch})`,
-      `Bash(git push -u origin ${branch})`,
-      `Bash(git push --set-upstream origin ${branch})`,
-    ],
-    denyRules: [
-      'Bash(git commit *--no-verify*)',
-      'Bash(git commit -n *)',
-      'Bash(git commit * -n *)',
-      'Bash(git commit * -n)',
-      'Bash(git push *--no-verify*)',
-    ],
-  };
-}
+export const DANGEROUS_BASH: readonly string[] = [
+  'Bash(*--no-verify*)',
+  'Bash(git commit -n *)',
+  'Bash(git commit * -n *)',
+  'Bash(git commit * -n)',
+  'Bash(git push *--force*)',
+  'Bash(git push -f*)',
+  'Bash(git push * -f*)',
+  'Bash(git push *+*)',
+  'Bash(git push *--delete*)',
+  'Bash(git push * -d *)',
+  'Bash(git push *--mirror*)',
+  'Bash(git push *--all*)',
+  'Bash(git push *:*)',
+  'Bash(git push * main)',
+  'Bash(git push * master)',
+  'Bash(gh pr merge*)',
+  'Bash(gh repo delete*)',
+  'Bash(gh repo edit*)',
+  'Bash(gh release delete*)',
+  'Bash(gh secret *)',
+  'Bash(gh auth *)',
+  'Bash(gh api *DELETE*)',
+  'Bash(sudo *)',
+  'Bash(su *)',
+  'Bash(sh)',
+  'Bash(bash)',
+  'Bash(zsh)',
+  'Bash(sh -s*)',
+  'Bash(bash -s*)',
+  'Bash(rm -rf /)',
+  'Bash(rm -rf /*)',
+  'Bash(rm -rf ~*)',
+  'Bash(rm -rf $HOME*)',
+  'Bash(security *)',
+  'Bash(launchctl *)',
+  'Bash(crontab *)',
+  'Bash(osascript *)',
+  'Bash(capi daemon *)',
+  'Bash(capi uninstall*)',
+  'Bash(capi self-update*)',
+];
 
 /**
- * A leader plans, answers and checks; it never writes code (Luke 12/16: "lock it"). Only read tools
- * exist, Bash runs only for `capi`, read-only git and reading or opening PRs, being sandboxed
- * approves nothing by itself, and dontAsk refuses everything else instead of asking, so no
- * approval can turn it into a worker.
+ * Every agent role but Captain: Bash runs without asking, except DANGEROUS_BASH. The sandbox is
+ * never left: a command it stops fails instead of being retried outside, because a broad `Bash`
+ * allow rule would approve that retry too and the sandbox would bound nothing. An agent that needs
+ * more than its sandbox gives asks the person itself (`capi ask`).
  */
-export const LEADER_POLICY = {
-  allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
-  allowRules: [
-    'Read',
-    'Grep',
-    'Glob',
-    'Bash(capi *)',
-    'Bash(git status *)',
-    'Bash(git log *)',
-    'Bash(git diff *)',
-    'Bash(git show *)',
-    'Bash(ls *)',
-    'Bash(gh pr view *)',
-    'Bash(gh pr list *)',
-    'Bash(gh pr diff *)',
-    'Bash(gh pr checks *)',
-    'Bash(gh pr create *)',
-  ],
-  permissionMode: 'dontAsk',
-  // Without these, any command that runs in the sandbox is approved for being sandboxed, so the
-  // allow list above locked nothing (Mac mini 12/16: `capi … | python3 -c …` ran).
-  sandboxAutoAllow: false,
+const OPEN_BASH = {
+  allowRules: ['Bash', 'Read', 'Grep', 'Glob'],
+  denyRules: DANGEROUS_BASH,
   sandboxEscape: false,
 } as const satisfies RunPolicy;
 
 /**
- * The role's own rules merged under the run's: a caller's policy adds to a worker's, never drops
- * them. A leader's lock wins over whatever the caller passed.
+ * A leader plans, answers and checks; it never writes code (Luke 12/16: "lock it"). It has no
+ * Edit or Write tool, and its sandbox makes its worktree and git directory read-only, so even an
+ * open Bash cannot change code. dontAsk: nothing it runs ever waits for a person.
  */
-export function withRoleRules(
-  role: Role,
-  branch: string | null,
-  policy: RunPolicy | undefined,
-): RunPolicy {
+export const LEADER_POLICY = {
+  allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
+  allowRules: OPEN_BASH.allowRules,
+  denyRules: OPEN_BASH.denyRules,
+  permissionMode: 'dontAsk',
+  sandboxEscape: false,
+  readOnlyCwd: true,
+} as const satisfies RunPolicy;
+
+/**
+ * The role's own rules merged with the run's: a caller's policy adds to a worker's or verifier's,
+ * never drops the deny list. A leader's lock wins over whatever the caller passed.
+ */
+export function withRoleRules(role: Role, policy: RunPolicy | undefined): RunPolicy {
   const base = policy ?? {};
   if (role === 'leader') {
     return {
       ...base,
       allowedTools: LEADER_POLICY.allowedTools,
       allowRules: LEADER_POLICY.allowRules,
+      denyRules: [...LEADER_POLICY.denyRules, ...(base.denyRules ?? [])],
       permissionMode: LEADER_POLICY.permissionMode,
-      sandboxAutoAllow: LEADER_POLICY.sandboxAutoAllow,
       sandboxEscape: LEADER_POLICY.sandboxEscape,
+      readOnlyCwd: LEADER_POLICY.readOnlyCwd,
     };
   }
-  if (role !== 'worker' || branch === null) return base;
-  const git = workerGitPolicy(branch);
+  if (role !== 'worker' && role !== 'verifier') return base;
   return {
     ...base,
-    allowRules: [...(base.allowRules ?? []), ...(git.allowRules ?? [])],
-    denyRules: [...(base.denyRules ?? []), ...(git.denyRules ?? [])],
+    allowRules: [...OPEN_BASH.allowRules, ...(base.allowRules ?? [])],
+    denyRules: [...OPEN_BASH.denyRules, ...(base.denyRules ?? [])],
+    sandboxEscape: false,
   };
 }

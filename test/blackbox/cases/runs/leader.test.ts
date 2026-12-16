@@ -44,6 +44,10 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     const args = (start?.['args'] ?? []) as string[];
     expect(args[args.indexOf('--tools') + 1]).toBe('Bash,Read,Grep,Glob');
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk');
+    // Its Bash is open except the dangerous list; its read-only worktree is the sandbox's job.
+    expect(args.indexOf('Bash(git push *--force*)')).toBeGreaterThan(
+      args.indexOf('--disallowedTools'),
+    );
     expect(await notes(w, root.id)).toContain('note: other tree: refused');
     expect((await w.capJson<{ task: Task }>`task get ${other.id}`).task.title).toBe('Someone else');
 
