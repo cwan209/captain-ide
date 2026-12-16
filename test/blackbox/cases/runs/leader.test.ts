@@ -39,6 +39,11 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     const got = (await w.capJson<{ task: Task & { leaderRunId: string } }>`task get ${root.id}`)
       .task;
     expect(got.leaderRunId).toMatch(/^r_/);
+    // Locked (Luke 12/16): read tools only, and dontAsk refuses instead of asking.
+    const start = w.agentLog().find((e) => e.t === 'start' && e['runId'] === got.leaderRunId);
+    const args = (start?.['args'] ?? []) as string[];
+    expect(args[args.indexOf('--tools') + 1]).toBe('Bash,Read,Grep,Glob');
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk');
     expect(await notes(w, root.id)).toContain('note: other tree: refused');
     expect((await w.capJson<{ task: Task }>`task get ${other.id}`).task.title).toBe('Someone else');
 

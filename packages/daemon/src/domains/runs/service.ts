@@ -37,6 +37,7 @@ import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import { bytesOf, orphanRunDirs, purge } from './cleanup.ts';
 import { DEFAULT_REAPER_LIMITS, stuckRuns, type ReaperLimits } from './reaper.ts';
+import { withRoleRules } from './policy.ts';
 import { stateAfter } from './reduce.ts';
 import type { RunRepo } from './repo.ts';
 import type { ExitInfo, Supervisor } from './supervisor.ts';
@@ -325,7 +326,15 @@ export class RunsService {
         ? {}
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),
       ...(req.interactive === true ? { interactive: true } : {}),
-      policy: { ...req.policy, ...this.d.env.agentSetup?.(req.role, token) },
+      policy: {
+        // A worker's cwd is its task's worktree, on branch captain/<task> (#58).
+        ...withRoleRules(
+          req.role,
+          req.taskId === null ? null : `captain/${req.taskId}`,
+          req.policy,
+        ),
+        ...this.d.env.agentSetup?.(req.role, token),
+      },
       capPath: this.d.env.capPath,
       ...(sandbox === undefined ? {} : { sandbox }),
       runDir: this.d.supervisor.runDir(id),

@@ -42,7 +42,11 @@ Your job:
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (\`capi run start <task>\`), change it, or ask the person.
 - When every subtask is done, check the whole result against the acceptance above, then set this
-  task to verify: \`capi task set <id> --intent verify --expect-version <v>\`.`;
+  task to verify: \`capi task set <id> --intent verify --expect-version <v>\` (read <v> with
+  \`capi task get <id> --json\` first).
+- You can read files, git history and PRs, and run \`capi\`, but you cannot edit, commit or run
+  anything else: such commands are refused, not asked. Run one plain command per Bash call (no
+  pipes, \`&&\` or \`$(…)\`).`;
 
 /**
  * One leader run per top-level task that is being worked on (§11): started when the task has

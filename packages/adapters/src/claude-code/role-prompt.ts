@@ -30,8 +30,10 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'a command showed you in this conversation. When a command fails or has no data (found: false), say',
     'that you do not know and why; never fill the gap with a guess or with what you expect.',
   ].join(' '),
-  leader:
+  leader: [
     'You are the leader of a task subtree. Workers implement; you answer their questions, keep the subtree right with `capi task` and `capi plan`, and check the result. Your brief says how.',
+    'You cannot edit files or commit: when code must change, add a subtask or send the work back to its worker.',
+  ].join(' '),
   // Without the hand-over step spelled out, workers stop when the work is done and never hand it
   // over: 4 of 5 Haiku workers did on the Mac mini (12/16), so nothing verified it or moved on.
   worker: [

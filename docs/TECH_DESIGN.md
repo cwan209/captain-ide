@@ -569,6 +569,9 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 **agent 写的代码**
 - agent 的 worktree 是同一个仓库，lefthook 的 hooks 同样生效。
 - Bash 权限规则里拒绝 `git commit --no-verify` 和 `git push --no-verify`（§11 的允许规则同一套机制）；即使绕过，CI 也会拦住。
+  实现（Luke 12/16 定：commit 和 push 不用他批，`daemon/src/domains/runs/policy.ts`）：worker 不问就能 `git add`、`git commit`、
+  `git push [-u|--set-upstream] origin captain/<自己的任务>`（只这几种写法，不带通配）；push 别的分支、`--force`、删远端分支、`git -c …` 照旧要批；
+  `--no-verify` / `-n` 直接拒绝。
 - **验收门槛**：`capi task verify` 先跑工作区配置的检查命令（对这个仓库就是 `pnpm lint && pnpm typecheck && pnpm test:unit`），
   不通过就不会进入 verifier，任务也不能 `done`。这是策略层的一条规则（§12），不是给 agent 的建议。
 - 仓库根目录放 `CLAUDE.md` 和 `CONTRIBUTING.md`，写明上面这些约定，worker 的角色提示指向它们。

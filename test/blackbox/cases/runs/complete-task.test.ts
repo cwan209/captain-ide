@@ -30,7 +30,20 @@ describe.skipIf(!realDaemonAvailable())('runs: fake agent completes a task', () 
 
     // The fake agent saw its brief and its hooks ran.
     const log = w.agentLog();
-    expect(log.some((e) => e.t === 'start' && e['runId'] === run.id)).toBe(true);
+    const start = log.find((e) => e.t === 'start' && e['runId'] === run.id);
+    expect(start).toBeDefined();
+    // Commits and pushes of its own branch run without asking; skipping hooks is refused.
+    const args = (start?.['args'] ?? []) as string[];
+    expect(args).toEqual(
+      expect.arrayContaining([
+        'Bash(git commit *)',
+        `Bash(git push origin captain/${task.id})`,
+        'Bash(git commit *--no-verify*)',
+      ]),
+    );
+    expect(args.indexOf('Bash(git commit *--no-verify*)')).toBeGreaterThan(
+      args.indexOf('--disallowedTools'),
+    );
     expect(log.filter((e) => e.t === 'hook').map((e) => e['event'])).toEqual(
       expect.arrayContaining(['SessionStart', 'UserPromptSubmit', 'Stop']),
     );
