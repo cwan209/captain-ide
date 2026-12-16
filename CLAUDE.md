@@ -4,7 +4,7 @@ Design: `docs/TECH_DESIGN.md` (architecture, data model, protocol). UI mockups: 
 
 ## Layout
 
-pnpm workspace, seven packages under `packages/`. Dependencies point one way only (TECH_DESIGN §4.1):
+pnpm workspace, eight packages under `packages/`. Dependencies point one way only (TECH_DESIGN §4.1):
 
 | package    | may depend on                  |
 | ---------- | ------------------------------ |
@@ -13,6 +13,7 @@ pnpm workspace, seven packages under `packages/`. Dependencies point one way onl
 | `adapters` | protocol                       |
 | `daemon`   | core, adapters, protocol       |
 | `cli`      | protocol                       |
+| `tui`      | protocol, cli (pure JS)        |
 | `ui`       | protocol (never electron/node) |
 | `desktop`  | ui, protocol                   |
 

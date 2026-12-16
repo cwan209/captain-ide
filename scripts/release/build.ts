@@ -72,6 +72,13 @@ await build({
   outfile: join(stage, 'capi.mjs'),
   minify: true,
 });
+// `capi tui` loads this from next to capi.mjs only when asked (packages/cli/src/local/tui.ts).
+await build({
+  ...common,
+  entryPoints: [join(root, 'packages/tui/src/main.ts')],
+  outfile: join(stage, 'capi-tui.mjs'),
+  minify: true,
+});
 
 // Native modules: package.json, lib and this platform's prebuilds only; no sources, no other arches.
 const req = createRequire(join(root, 'packages/daemon/package.json'));

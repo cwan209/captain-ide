@@ -1,0 +1,101 @@
+import type { Ask, TaskNode } from '@captain/protocol';
+import { type Data, rootOf, subtree, topLevel } from './model.ts';
+
+/** Where the person is and what is focused. Pure data: views draw it, `keys` in app.ts change it. */
+export interface Ui {
+  screen: { kind: 'home' } | { kind: 'task'; rootId: string };
+  homeFocus: 'needs' | 'chat' | 'tasks' | 'tree' | 'links';
+  taskFocus: 'tree' | 'term' | 'links';
+  /** Selected top-level task on Home. */
+  homeTask: string | null;
+  /** Selected node per tree (by root id), so going back to a task keeps your place. */
+  treeSel: Map<string, string>;
+  treeMode: 'boxes' | 'list';
+  treeScroll: { x: number; y: number };
+  needsIdx: number;
+  linkIdx: number;
+  chatInput: string;
+  /** `i` on a tree node: the message being typed inside the node's box. */
+  inline: { nodeId: string; text: string } | null;
+  /** `n` on a permission card, or `a` on a question: the text being typed under the card. */
+  reply: { askId: string; kind: 'deny' | 'answer'; text: string } | null;
+  zoom: boolean;
+  prefix: boolean;
+  help: boolean;
+  flash: { text: string; error: boolean } | null;
+}
+
+export function initialUi(): Ui {
+  return {
+    screen: { kind: 'home' },
+    homeFocus: 'tasks',
+    taskFocus: 'tree',
+    homeTask: null,
+    treeSel: new Map(),
+    treeMode: 'boxes',
+    treeScroll: { x: 0, y: 0 },
+    needsIdx: 0,
+    linkIdx: 0,
+    chatInput: '',
+    inline: null,
+    reply: null,
+    zoom: false,
+    prefix: false,
+    help: false,
+    flash: null,
+  };
+}
+
+/** The top-level task Home shows: the selected one if it still exists, else the first. */
+export function homeRoot(d: Data, ui: Ui): TaskNode | null {
+  const tops = topLevel(d);
+  return tops.find((t) => t.id === ui.homeTask) ?? tops[0] ?? null;
+}
+
+/** The tree the current screen shows, and its selected node. */
+export function currentTree(
+  d: Data,
+  ui: Ui,
+): { rootId: string; nodes: TaskNode[]; sel: TaskNode | null } | null {
+  const rootId = ui.screen.kind === 'task' ? ui.screen.rootId : homeRoot(d, ui)?.id;
+  if (rootId === undefined) return null;
+  const nodes = subtree(d, rootId);
+  if (nodes.length === 0) return null;
+  const selId = ui.treeSel.get(rootId);
+  return { rootId, nodes, sel: nodes.find((n) => n.id === selId) ?? nodes[0] ?? null };
+}
+
+export function asksFor(d: Data, taskId: string): Ask[] {
+  return d.asks.filter((a) => a.taskId === taskId);
+}
+
+/** Open a task page with `nodeId` selected (Needs you, enter on Home). */
+export function openTask(d: Data, ui: Ui, nodeId: string): void {
+  const rootId = rootOf(d, nodeId);
+  ui.screen = { kind: 'task', rootId };
+  ui.treeSel.set(rootId, nodeId);
+  ui.taskFocus = 'tree';
+  ui.inline = null;
+  ui.reply = null;
+  ui.linkIdx = 0;
+  ui.treeScroll = { x: 0, y: 0 };
+}
+
+/** `]`/`^b a`: the next open ask after the one on screen, wrapping; asks without a task go Home. */
+export function nextNeedsYou(d: Data, ui: Ui): void {
+  if (d.asks.length === 0) {
+    ui.flash = { text: '没有等你的事', error: false };
+    return;
+  }
+  const tree = currentTree(d, ui);
+  const cur = tree?.sel ? d.asks.findIndex((a) => a.taskId === tree.sel?.id) : -1;
+  const next = d.asks[(cur + 1) % d.asks.length];
+  if (!next) return;
+  ui.needsIdx = d.asks.indexOf(next);
+  if (next.taskId === null) {
+    ui.screen = { kind: 'home' };
+    ui.homeFocus = 'needs';
+  } else {
+    openTask(d, ui, next.taskId);
+  }
+}
