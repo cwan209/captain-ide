@@ -111,15 +111,24 @@ function bruteForce(input: DeriveInput, t: Task): Expected {
   const run = input.currentRun.get(t.id);
   const failed = run !== undefined && ['errored', 'stuck', 'interrupted'].includes(run.state);
   const active = run !== undefined && !failed && (run.state === 'queued' || isLive(run.state));
-  const blockers = input.deps
-    .filter((d) => d.blockedId === t.id)
-    .map((d) => input.tasks.find((x) => x.id === d.blockerId));
+  const blockersOf = (x: Task) =>
+    input.deps
+      .filter((d) => d.blockedId === x.id)
+      .map((d) => input.tasks.find((y) => y.id === d.blockerId));
+  const ancestors: Task[] = [];
+  for (let at = t.parentId; at !== null;) {
+    const a = input.tasks.find((x) => x.id === at);
+    if (a === undefined) break;
+    ancestors.push(a);
+    at = a.parentId;
+  }
   const ready =
     t.phase === 'approved' &&
     t.archivedAt === null &&
     t.intent === 'todo' &&
     kidsOf(t).length === 0 &&
-    blockers.every((b) => b?.intent === 'done') &&
+    [t, ...ancestors].every((x) => blockersOf(x).every((b) => b?.intent === 'done')) &&
+    ancestors.every((a) => a.intent !== 'cancelled') &&
     !active;
   const display = (() => {
     if (t.archivedAt !== null) return 'archived';

@@ -1618,6 +1618,11 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
+  实现（#100）：只派**子任务**（顶层任务是 Luke 手动点 Run 的卡片）；每个任务最多自动派一次（之前有过 worker run 的，不管失败还是结束了没标 done，都等人或 leader 处理），
+  所以失败不会循环重试，daemon 重启也不会重复派。ready 现在也看祖先的 blocker 和祖先是否 cancelled，和批次一致。
+  并发上限只算忙的 worker（queued/starting/working/waiting_permission），idle 的不占位：做完的 worker 会一直 idle，算进去队列就永远卡住。
+  事件后等 3 秒（`CAPTAIN_SCHEDULER_SETTLE_MS`）没有新的任务事件才派，免得 Captain 一条条建树时第一个叶子先跑。启动失败的任务生成一条 `stuck` ask，
+  任务被改过之前不再重试。配置：`CAPTAIN_SCHEDULER=0` 手动模式，`CAPTAIN_MAX_WORKERS`（默认 3）；测试模式默认关。
 - 限额：agent 发起的 spawn 每分钟上限、树最大深度、单 agent 建子任务数上限（§10.4）。
 
 ## 14. 外部事件：通用轮询与事件订阅

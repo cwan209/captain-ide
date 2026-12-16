@@ -57,8 +57,9 @@ export function displayStateOf(
  * Derived fields for every task in one pass: children are indexed once and badges are summed
  * bottom-up, so the whole tree costs O(tasks + deps) instead of a subtree walk per node.
  *
- * - ready: approved, not archived, intent todo, a leaf (no unarchived children), every blocker done,
- *   and no active run. It means "a scheduler may start this now".
+ * - ready: approved, not archived, intent todo, a leaf (no unarchived children), every blocker of
+ *   it and of its ancestors done, no ancestor cancelled, and no active run. It means "a scheduler may
+ *   start this now"; a parent's blockers hold back its whole subtree, as batches do.
  * - badges count descendants (not the task itself), skipping archived ones unless the task is
  *   archived too; asksForUser also counts the task's own asks.
  * - wave and onCriticalPath come from schedulePositions below.
@@ -79,6 +80,21 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
     else list.push(d.blockerId);
   }
 
+  // Whether the task or an ancestor still waits on a blocker, or an ancestor was cancelled.
+  const heldBack = new Map<TaskId, boolean>();
+  const isHeldBack = (t: Task, seen = new Set<TaskId>()): boolean => {
+    const known = heldBack.get(t.id);
+    if (known !== undefined) return known;
+    if (seen.has(t.id)) return true;
+    seen.add(t.id);
+    const parent = t.parentId === null ? undefined : byId.get(t.parentId);
+    const held =
+      (blockers.get(t.id) ?? []).some((b) => byId.get(b)?.intent !== 'done') ||
+      (parent !== undefined && (parent.intent === 'cancelled' || isHeldBack(parent, seen)));
+    heldBack.set(t.id, held);
+    return held;
+  };
+
   const visibleKids = (t: Task): Task[] =>
     (children.get(t.id) ?? []).filter((c) => t.archivedAt !== null || c.archivedAt === null);
 
@@ -94,7 +110,7 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
       t.archivedAt === null &&
       t.intent === 'todo' &&
       kids.length === 0 &&
-      (blockers.get(t.id) ?? []).every((b) => byId.get(b)?.intent === 'done') &&
+      !isHeldBack(t) &&
       !runIsActive(run);
     const displayState = displayStateOf(t, run, ready);
     const badges: TaskBadges = {
