@@ -4,6 +4,8 @@ import {
   CAPTAIN_PLAN_MS,
   echoMessage,
   envelope,
+  prQuestion,
+  SMOKE_PR,
   newScenario,
   pickChildren,
   planMessage,
@@ -50,6 +52,59 @@ async function until<T>(
     await new Promise((res) => setTimeout(res, 2000));
   }
   throw new Error(`timed out after ${timeoutMs / 1000} s waiting for ${what}; last seen:\n${seen}`);
+}
+
+/**
+ * Send Captain one message and wait for its reply containing `marker`, then for it to be idle.
+ * Returns the rows of that turn: what Captain ran (tool_call) and said (assistant_text).
+ */
+async function askCaptain(
+  app: InstalledCli,
+  ctx: StepContext,
+  text: string,
+  marker: string,
+  timeoutMs: number,
+): Promise<{ kind: string; body: string }[]> {
+  await app.capi(['captain', 'send', text]);
+  ctx.note(`$ capi captain send ${JSON.stringify(text)}`);
+  let turn: { kind: string; body: string }[] = [];
+  try {
+    await until(`a Captain reply with ${marker}`, timeoutMs, async () => {
+      const history = await app.capi(['captain', 'history', '--limit', '50', '--json']);
+      const items = HistorySchema.parse(JSON.parse(history)).data.items;
+      const start = items.findLastIndex((i) => i.kind === 'user_text' && i.body.includes(marker));
+      turn = start < 0 ? [] : items.slice(start + 1);
+      const replied = turn.some((i) => i.kind === 'assistant_text' && i.body.includes(marker));
+      return replied ? { done: true } : { seen: history.slice(-1500) };
+    });
+    await until('Captain idle with no pending turns', 60_000, async () => {
+      const st = CaptainStatusSchema.parse(
+        JSON.parse(await app.capi(['captain', 'status', '--json'])),
+      ).data;
+      return st.run?.state === 'idle' && st.pendingTurns === 0
+        ? { done: true }
+        : { seen: JSON.stringify(st) };
+    });
+  } finally {
+    ctx.note(
+      `Captain's turn (what it ran and said):\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`,
+    );
+  }
+  return turn;
+}
+
+/** Captain must have read PR state through capi, and must not have called GitHub itself. */
+function checkPrTurn(turn: readonly { kind: string; body: string }[]): string {
+  const calls = turn.filter((i) => i.kind === 'tool_call').map((i) => i.body);
+  if (!calls.some((c) => c.includes('source pr'))) {
+    throw new Error(`Captain never ran \`capi source pr\`; it ran: ${JSON.stringify(calls)}`);
+  }
+  const own = calls.find((c) => /(^|[\s;&|])(gh|curl)\s/.test(c));
+  if (own !== undefined) throw new Error(`Captain called GitHub itself: ${own}`);
+  return turn
+    .filter((i) => i.kind === 'assistant_text')
+    .map((i) => i.body)
+    .join('\n');
 }
 
 /**
@@ -165,6 +220,53 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
       ]);
       const tree = await capi(ctx, ['task', 'tree', parentId, '--depth', '1']);
       if (!/done: 1\b/.test(tree)) throw new Error('parent does not show 1 subtask done');
+    },
+  );
+
+  await rec.step(
+    {
+      id: 'captain-pr-unknown',
+      journey: 'Captain reports PR state from the daemon',
+      title: `Ask Captain about ${SMOKE_PR.url} while no source follows it`,
+      expect:
+        'Captain ran `capi source pr` (and no `gh`/`curl`), and its reply says it does not know or has no data on the PR. It does not claim the PR is merged, open, draft or closed.',
+      textOnly,
+    },
+    ['captain-plan'],
+    async (ctx) => {
+      const marker = `PR-A-${nonce}`;
+      const turn = await askCaptain(app, ctx, prQuestion(marker), marker, CAPTAIN_PLAN_MS);
+      checkPrTurn(turn);
+    },
+  );
+
+  await rec.step(
+    {
+      id: 'captain-pr-known',
+      journey: 'Captain reports PR state from the daemon',
+      title: `Follow ${SMOKE_PR.key} with a github-pr source, poll it, ask Captain again`,
+      expect: `The poll succeeds (the daemon reads GitHub through the person's gh login), \`capi source pr\` shows the PR as MERGED, and Captain (having run \`capi source pr\`, no \`gh\`) replies that it is merged.`,
+      textOnly,
+    },
+    ['captain-pr-unknown'],
+    async (ctx) => {
+      await capi(ctx, [
+        'source',
+        'add',
+        'smoke-pr',
+        '--kind',
+        'github-pr',
+        '--config',
+        JSON.stringify({ mine: false, prs: [SMOKE_PR.key] }),
+      ]);
+      await capi(ctx, ['source', 'poll', 'smoke-pr']);
+      const direct = await capi(ctx, ['source', 'pr', SMOKE_PR.key]);
+      if (!/merged/i.test(direct)) throw new Error('capi source pr does not say merged');
+      const marker = `PR-B-${nonce}`;
+      const reply = checkPrTurn(
+        await askCaptain(app, ctx, prQuestion(marker), marker, CAPTAIN_PLAN_MS),
+      );
+      if (!/merged/i.test(reply)) throw new Error(`Captain's reply does not say merged: ${reply}`);
     },
   );
 

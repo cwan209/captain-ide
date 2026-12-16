@@ -1518,6 +1518,9 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   --output-format stream-json --verbose --session-id <uuid>` 进程（`LaunchPlan.kind='headless'`）。
   stdin 一行一条用户消息，stdout 一行一个事件。工作中收到的消息会排队到下一轮，不需要我们自己排队。
   权限：`--permission-mode dontAsk` + 上面的工具白名单和 Bash 允许规则，不存在会卡住的权限对话框。
+  注意：沙箱设置里的 `autoAllowBashIfSandboxed` 让任何 Bash 命令在沙箱里不问就跑，所以“Bash 只允许 `capi`”
+  目前并不成立（12/16 T2 验收：Captain 自己跑了 `gh pr view`，沙箱无网失败，它就猜 PR 还是草稿）。Luke 12/16 定：
+  先不收紧；外部状态一律从 daemon 读（PR 用 `capi source pr`，§14.7），读不到就说不知道，不许猜，写在角色提示里。
   进程由 Supervisor 用普通子进程（管道而非 pty）持有，日志、对账、`--resume` 恢复和 worker 完全一样。
 - **消息来源打标**：所有写进 Captain stdin 的消息都先在 daemon 里记一条 `captain_messages`，带
   `origin`：`user`（对话坞里打的字）、`agent`（路由给 Captain 的 ask、worker 完成/失败等事件）、
@@ -1608,7 +1611,7 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
 - 每当有 `task.*` 或 `run.exited` 事件，重算 `ready` 集合。
 - 排序：叶子优先、wave 小的优先、关键路径上的优先（都由 core 从依赖图派生，§5.2）；在并发上限内派发。
 - 派发 = 建 run → Supervisor spawn，brief 由 `capi task brief <task>` 生成（任务说明 + 验收 + 父任务上下文 + 相关 wiki）。
-  实现（#99，协议 1.1.0）：`task.brief` 拼任务说明、验收、从顶层到它的路径、父任务 brief（截 1500 字）、它等的任务、兄弟任务、子任务；
+  实现（#99，协议 1.2.0）：`task.brief` 拼任务说明、验收、从顶层到它的路径、父任务 brief（截 1500 字）、它等的任务、兄弟任务、子任务；
   `run.start` 不传 brief 时就用它。wiki 等 M5。`plan.approve {id, expectVersion}` 是 M4 评审之前的最小版：草稿子树里每个叶子要有 brief 和验收、
   不能有死锁、父任务不能还是草稿，全部通过才在一个事务里改成 approved，否则 `validation` 带 `data.problems` 列出每一条。
   leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
@@ -1807,6 +1810,7 @@ capi source add --kind http-json --id design-docs --config-file docs-source.json
 capi source test design-docs            # 干跑一轮：取到哪些条目、和当前快照比会产出哪些事件（不写库）
 capi source list / pause / remove
 capi source item gh-mine owner/repo#12 --json
+capi source pr owner/repo#12 --json          # 这个 PR 上次轮询时的状态（合并/草稿/CI/review）和距今多久；没源在跟就 found:false
 capi watch add --task t_9c1d --source gh-mine --match-file m.json --do wake_run
 capi watch test --event '{"kind":"pr.ci_failed","data":{...}}'   # 会命中哪些订阅、执行哪些动作
 capi watch list --task t_9c1d --json

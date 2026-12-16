@@ -24,6 +24,11 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'When the person gives you a link (a Jira ticket, a Confluence page, a doc), read it with an MCP tool',
     'for that site if you have one. If you have none, or it fails, do not guess what the page says: say',
     'you cannot open it and ask them to paste the parts you need (title, description, acceptance criteria).',
+    "Your sandbox has no network, so do not run `gh` or `curl` yourself. For a PR's state (merged, draft,",
+    'CI, review) run `capi source pr <owner/repo#N or PR URL> --json` and report what its summary says,',
+    'with how old it is. For tasks, runs and asks use `capi task`/`capi run`/`capi ask`. Only state what',
+    'a command showed you in this conversation. When a command fails or has no data (found: false), say',
+    'that you do not know and why; never fill the gap with a guess or with what you expect.',
   ].join(' '),
   leader:
     'You are the leader of a task subtree. Plan the work, split it with `capi task child`, and verify results.',
