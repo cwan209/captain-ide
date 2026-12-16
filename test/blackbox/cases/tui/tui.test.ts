@@ -1,0 +1,130 @@
+// TUI T1 acceptance at the black-box layer (docs/proposals/TUI.md §9): `capi tui` in a real pty
+// against a real daemon and fake agents. The real-Claude run on the Mac mini is the smoke test.
+import type { Ask, Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { ptyCapi } from '../../pty.ts';
+
+afterEach(closeAllWorlds);
+
+async function openAsks(w: World): Promise<Ask[]> {
+  return (await w.capJson<{ items: Ask[] }>`ask list --state open --route-to user`).items;
+}
+
+async function until<T>(fn: () => Promise<T | undefined> | T | undefined, ms = 30_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v !== undefined) return v;
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+const CTRL_B = '\x02';
+
+describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => {
+  test('Home → Needs you → allow in the task page → the agent carries on; ^b d leaves it running', async () => {
+    const w = await world({ agents: { worker: 'ask-permission' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'修登录重试'}`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'复现 bug'} --parent ${root.id}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${child.id}`;
+    const first = await until(async () => (await openAsks(w))[0]);
+
+    const tui = ptyCapi(w, ['tui']);
+    const home = await tui.waitFor('主任务');
+    expect(home).toContain('修登录重试');
+    expect(home).toContain('🙋 等你 (1)');
+    // The tree draws the child under its parent, in boxes.
+    await tui.waitFor('复现 bug');
+
+    tui.write(']');
+    const page = await tui.waitFor('needs you 1/1');
+    expect(page).toContain('home › ');
+    expect(page).toContain('touch approved.txt');
+    expect(page).toContain('y 允许');
+
+    tui.write('y');
+    await tui.waitFor('已允许');
+    const answered = await until(async () => {
+      const items = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${child.id}`).items;
+      return items.find((a) => a.id === first.id && a.state === 'answered');
+    });
+    expect(answered.answer).toBe('allow');
+
+    // The second request arrives; deny it with a reason typed under the card.
+    await tui.waitFor('Write: /etc/hosts');
+    tui.write('n');
+    tui.write('不许碰 /etc');
+    tui.write('\r');
+    await tui.waitFor('已拒绝');
+
+    // The agent's real terminal is in the middle pane.
+    await tui.waitFor('Done asking for permissions.');
+
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+    const after = await w.capJson<{ run: Run }>`run get ${run.id}`;
+    expect(after.run.endedAt).toBeNull();
+    const asks = await w.capJson<{ items: Ask[] }>`ask list --task-id ${child.id}`;
+    expect(asks.items.map((a) => a.answer)).toEqual(['deny: 不许碰 /etc', 'allow']);
+  });
+
+  test('enter takes the terminal over, typing reaches the agent, ^b o hands it back', async () => {
+    const w = await world({ agents: { worker: 'answer' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Echo task'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('Echo task');
+    tui.write('\r');
+    await tui.waitFor('enter 接管终端');
+    tui.write('\r');
+    await tui.waitFor('^b o 交还');
+    // Keys reach a pty only while the run is taken over (§6.2).
+    await until(async () =>
+      (await w.capJson<{ run: Run }>`run get ${run.id}`).run.takenOver ? true : undefined,
+    );
+    tui.write('hello from the tui\r');
+    const inputs = await until(() => {
+      const got = w
+        .agentLog()
+        .filter((e) => e.t === 'input' && String(e['text']).includes('hello from the tui'));
+      return got.length > 0 ? got : undefined;
+    });
+    expect(inputs.length).toBeGreaterThan(0);
+    // The agent's answer to it shows in the pane (the fake agent does not echo what it reads).
+    await tui.waitFor((s) => /^│.*│ok\b/m.test(s) || s.includes('│ok'));
+    tui.write(`${CTRL_B}o`);
+    await tui.waitFor('enter 接管终端');
+    await until(async () =>
+      (await w.capJson<{ run: Run }>`run get ${run.id}`).run.takenOver ? undefined : true,
+    );
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
+  test('i on a tree node sends the message to Captain with the task named', async () => {
+    const w = await world({ agents: { captain: 'captain' } });
+    await w.capJson<{ task: Task }>`task new ${'Wiki import'}`;
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('Wiki import');
+    tui.write('i');
+    tui.write('先导入 Confluence 吧');
+    await tui.waitFor('先导入 Confluence 吧');
+    tui.write('\r');
+    await tui.waitFor('已发给 captain');
+    const history = await until(async () => {
+      const h = await w.capJson<{ items: { kind: string; body: string }[] }>`captain history`;
+      return h.items.find((m) => m.kind === 'user_text') ? h.items : undefined;
+    });
+    const sent = history.find((m) => m.kind === 'user_text')?.body ?? '';
+    expect(sent).toContain('Wiki import');
+    expect(sent).toContain('先导入 Confluence 吧');
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+});

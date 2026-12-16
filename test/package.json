@@ -3,13 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Black-box tests, the fake agent and the test harness (docs/TECH_DESIGN.md \u00a717). Drives Captain only from outside.",
+  "description": "Black-box tests, the fake agent and the test harness (docs/TECH_DESIGN.md §17). Drives Captain only from outside.",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "smoke": "node smoke/run.ts"
   },
   "dependencies": {
     "@captain/protocol": "workspace:*",
+    "@xterm/headless": "^6.0.0",
     "yaml": "^2.8.0",
     "zod": "^4.6.7"
   },

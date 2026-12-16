@@ -126,4 +126,65 @@ describe('socket client', () => {
     const conn = await connect(opts(path));
     await expect(conn.call('task.get', {})).rejects.toMatchObject({ code: 'daemon_unavailable' });
   });
+
+  test('subscribe: events by sub id, duplicates by seq dropped, lagged resubscribes from lastSeq', async () => {
+    const frames: Record<string, unknown>[] = [];
+    let sockRef: Socket | null = null;
+    const path = await serve((f, reply, sock) => {
+      const frame = f as Record<string, unknown>;
+      frames.push(frame);
+      sockRef = sock;
+      if (frame['t'] === 'hello')
+        reply({ t: 'welcome', protocol: '1.0.0', buildHash: 'dev', actor: 'user', daemonEpoch: 1 });
+    });
+    const conn = await connect(opts(path));
+    const seen: number[] = [];
+    let closedWith = '';
+    conn.onClose?.((e) => (closedWith = e.code));
+    const off = conn.subscribe?.(['task'], (e) => seen.push(e.seq));
+    await new Promise((r) => setTimeout(r, 20));
+    const sub = frames.find((f) => f['t'] === 'sub');
+    expect(sub).toMatchObject({ topics: ['task'] });
+    const id = sub?.['id'];
+    const evt = (seq: number) => ({
+      t: 'evt',
+      sub: id,
+      event: {
+        seq,
+        ts: '2026-12-16T00:00:00.000Z',
+        actor: 'user',
+        type: 'task.created',
+        entity: 'task',
+        entityId: 't_1',
+        payload: {},
+        cmdId: null,
+      },
+    });
+    const w = (x: unknown): void => {
+      sockRef?.write(encodeFrame(x));
+    };
+    w(evt(1));
+    w(evt(2));
+    w(evt(2));
+    w({ t: 'evt', sub: 999, event: evt(3).event });
+    w({ t: 'lagged', sub: id, lastSeq: 5 });
+    w({ t: 'lagged', sub: 999, lastSeq: 5 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toEqual([1, 2]);
+    expect(frames.filter((f) => f['t'] === 'sub').at(-1)).toMatchObject({ id, sinceSeq: 5 });
+    w(evt(4));
+    w(evt(6));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toEqual([1, 2, 6]);
+    off?.();
+    off?.();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(frames.filter((f) => f['t'] === 'unsub').length).toBe(2);
+    conn.close();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(closedWith).toBe('daemon_unavailable');
+    let late = '';
+    conn.onClose?.((e) => (late = e.code));
+    expect(late).toBe('daemon_unavailable');
+  });
 });
