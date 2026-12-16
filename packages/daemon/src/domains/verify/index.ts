@@ -25,23 +25,17 @@ import { shellCommand, type CommandResult, type RunCommand } from './shell.ts';
 export type { CommandResult, RunCommand };
 
 /**
- * A verifier reads and judges; it never edits (§10.4, §13). Only read tools exist, Bash runs
- * without asking only for `capi` and read-only git, and dontAsk refuses the rest (as for Captain).
+ * A verifier reads, runs and judges; it never edits (§10.4, §13). No edit tools exist. Bash runs in
+ * the sandbox without asking (it has to run the program to judge it), is never retried outside it,
+ * and nothing asks: on the Mac mini (12/16) dontAsk refused its sandboxed commands too, and Haiku
+ * then quit without a verdict. That it changed nothing is checked by the daemon, not trusted: a
+ * verdict from a verifier whose worktree changed is void.
  */
 export const VERIFIER_POLICY: RunPolicy = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
-  allowRules: [
-    'Read',
-    'Grep',
-    'Glob',
-    'Bash(capi:*)',
-    'Bash(git status:*)',
-    'Bash(git log:*)',
-    'Bash(git diff:*)',
-    'Bash(git show:*)',
-    'Bash(ls:*)',
-  ],
-  permissionMode: 'dontAsk',
+  allowRules: ['Read', 'Grep', 'Glob', 'Bash(capi *)'],
+  permissionMode: 'default',
+  sandboxEscape: false,
   noUserMcp: true,
 };
 
@@ -51,6 +45,12 @@ interface Panel {
   verdicts: Map<RunId, Verdict>;
   /** Verifiers that ended their turn without a verdict. */
   silent: Set<RunId>;
+  /** What started them, to start them again once if they all go quiet. */
+  models: string[];
+  brief: string;
+  /** The worktree's HEAD and status when they started: a verifier must leave it as it was. */
+  before: string;
+  retried: boolean;
 }
 
 type Flight = 'commands' | Panel;
@@ -78,6 +78,8 @@ export interface VerifyDeps {
   stopRun(runId: RunId): Promise<unknown>;
   /** The task's worktree, created if needed (the git domain's ensure). */
   worktreeOf(taskId: TaskId): Promise<{ path: string; baseSha: string }>;
+  /** HEAD plus `git status --porcelain` of the task's worktree: what a verifier may not change. */
+  worktreeState(taskId: TaskId): Promise<string>;
   /** `leader:<run>` when the task has a live leader above it, else `user` (asks routing, §5.4). */
   routeFor(taskId: TaskId): RouteTo;
   /** Workspace `verify.commands` (§4.10, §15), read when a verification starts. */
@@ -168,27 +170,49 @@ export class VerifyService {
           return { verdict, verifierRunId: null, verifierRunIds: [] };
         }
       }
-      const flight: Panel = { runs: [], verdicts: new Map(), silent: new Set() };
-      const brief = this.brief(task, wt.baseSha, commands);
-      for (const m of models) {
-        try {
-          const run = await this.d.startRun(
-            { taskId: task.id, role: 'verifier', brief, model: m, policy: VERIFIER_POLICY },
-            'system',
-          );
-          flight.runs.push(run.id);
-          this.inFlight.set(task.id, flight);
-        } catch (err) {
-          // Verifiers already started still count; the panel is just smaller.
-          if (flight.runs.length === 0) throw err;
-          this.d.log.warn('a cross-verifier failed to start', { task: task.id, model: m });
-        }
-      }
+      const flight = await this.startPanel(
+        task.id,
+        models,
+        this.brief(task, wt.baseSha, commands),
+        false,
+      );
       return { verdict: null, verifierRunId: flight.runs[0] ?? null, verifierRunIds: flight.runs };
     } catch (err) {
       this.inFlight.delete(task.id);
       throw err;
     }
+  }
+
+  private async startPanel(
+    taskId: TaskId,
+    models: string[],
+    brief: string,
+    retried: boolean,
+  ): Promise<Panel> {
+    const flight: Panel = {
+      runs: [],
+      verdicts: new Map(),
+      silent: new Set(),
+      models,
+      brief,
+      before: await this.d.worktreeState(taskId),
+      retried,
+    };
+    for (const m of models) {
+      try {
+        const run = await this.d.startRun(
+          { taskId, role: 'verifier', brief, model: m, policy: VERIFIER_POLICY },
+          'system',
+        );
+        flight.runs.push(run.id);
+        this.inFlight.set(taskId, flight);
+      } catch (err) {
+        // Verifiers already started still count; the panel is just smaller.
+        if (flight.runs.length === 0) throw err;
+        this.d.log.warn('a cross-verifier failed to start', { task: taskId, model: m });
+      }
+    }
+    return flight;
   }
 
   /** verdict.record by the verifier itself (perm: own run). */
@@ -286,10 +310,34 @@ export class VerifyService {
       if (flight.verdicts.size + flight.silent.size < flight.runs.length) return;
       if (this.inFlight.get(taskId) !== flight) return;
       this.inFlight.delete(taskId);
+      if ((await this.d.worktreeState(taskId)) !== flight.before) {
+        this.void(taskId);
+        return;
+      }
+      if (flight.silent.size > 0 && !flight.retried) {
+        // Haiku sometimes ends its turn without the one command that matters; once more, fresh.
+        this.d.log.warn('verifier ended without a verdict; starting it again', { task: taskId });
+        await this.startPanel(taskId, flight.models, flight.brief, true);
+        return;
+      }
       await this.judged(taskId, flight);
     })().catch((err: unknown) => {
       this.d.log.error('acting on a verdict failed', { task: taskId, ...errorFields(err) });
     });
+  }
+
+  /** A verifier changed the worktree it was judging: its verdict counts for nothing. */
+  private void(taskId: TaskId): void {
+    const out = this.d.core().cmd.asks.create(
+      { actor: 'system', now: this.d.now() },
+      {
+        kind: 'stuck',
+        taskId,
+        routeTo: 'user',
+        body: `A verifier changed the worktree of ${shortId(taskId)} (its HEAD or files differ from when it started), so its verdict is void. Look at \`git status\` there, undo what it did, and verify again (\`capi task verify ${shortId(taskId)}\`).`,
+      },
+    );
+    this.d.bus.emit('core.events', out.events);
   }
 
   private async judged(taskId: TaskId, flight: Panel): Promise<void> {
@@ -446,6 +494,7 @@ export class VerifyService {
         'Count the acceptance criteria. For each, decide from what you read whether it holds. Then run exactly once:',
         '`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary "<one line per criterion that does not hold, with why; or: all N criteria hold>"`',
         'pass = every criterion holds; partial = some do; fail = none do, or the work is missing.',
+        'You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. If a command is refused or fails, judge from what you can read, and say so in the summary. Always record a verdict before you stop, even an uncertain one.',
       ].join('\n\n'),
     ].join('\n\n');
   }

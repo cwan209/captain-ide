@@ -57,12 +57,20 @@ describe('finished tasks free their workers', () => {
     run(a.id, 'leader', 'idle');
     const other = run(b.id, 'worker', 'working');
 
+    const ask = (kind: 'stuck' | 'question') =>
+      core.cmd.asks.create(ctx(), { kind, taskId: a.id, routeTo: 'user', body: kind }).result.ask
+        .id;
+    const stuck = ask('stuck');
+    const question = ask('question');
     set(a.id, 'verify');
     await tick();
     expect(stopped).toEqual([]);
     set(a.id, 'done');
     await tick();
     expect(stopped).toEqual([worker]);
+    // Leftover stuck asks close with the task; a question stays on record.
+    expect(core.query.asks.get(stuck).ask.state).toBe('dismissed');
+    expect(core.query.asks.get(question).ask.state).toBe('open');
     set(b.id, 'cancelled');
     await tick();
     expect(stopped).toEqual([worker, other]);

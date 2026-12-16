@@ -28,13 +28,42 @@ export class FinishedTasks {
   start(): void {
     if (this.off !== null) return;
     this.off = this.d.bus.on('core.events', (events) => {
-      for (const id of finishedTasks(events)) void this.stopWorkers(id);
+      for (const id of finishedTasks(events)) {
+        this.closeAsks(id);
+        void this.stopWorkers(id);
+      }
     });
   }
 
   stop(): void {
     this.off?.();
     this.off = null;
+  }
+
+  /**
+   * A finished task's leftover stuck, verify_fail and interrupted asks have nothing left to ask
+   * (Mac mini 12/16: they stayed open in Needs you). Questions are left: someone may still want the
+   * answer on record.
+   */
+  private closeAsks(taskId: TaskId): void {
+    const core = this.d.core();
+    const { items } = core.query.asks.list({ taskId, state: 'open', limit: 200 });
+    for (const ask of items) {
+      if (ask.kind !== 'stuck' && ask.kind !== 'verify_fail' && ask.kind !== 'interrupted')
+        continue;
+      try {
+        const out = core.cmd.asks.dismiss(
+          { actor: 'system', now: new Date().toISOString() },
+          { id: ask.id, reason: 'its task is finished' },
+        );
+        this.d.bus.emit('core.events', out.events);
+      } catch (err) {
+        this.d.log.warn('could not close an ask of a finished task', {
+          ask: ask.id,
+          ...errorFields(err),
+        });
+      }
+    }
   }
 
   private async stopWorkers(taskId: TaskId): Promise<void> {

@@ -120,9 +120,15 @@ export function plan(spec: SpawnSpec): LaunchPlan {
 
   // The MCP file holds tokens: closed to the agent's Bash and Read like Captain's own secrets.
   const sandbox =
-    spec.sandbox === undefined || mcpNames.length === 0
-      ? spec.sandbox
-      : { ...spec.sandbox, secretFiles: [...(spec.sandbox.secretFiles ?? []), mcpPath] };
+    spec.sandbox === undefined
+      ? undefined
+      : {
+          ...spec.sandbox,
+          ...(mcpNames.length === 0
+            ? {}
+            : { secretFiles: [...(spec.sandbox.secretFiles ?? []), mcpPath] }),
+          ...(p.sandboxEscape === false ? { allowEscape: false } : {}),
+        };
 
   return {
     kind,

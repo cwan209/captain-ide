@@ -28,6 +28,11 @@ export interface RunPolicy {
   denyRules?: readonly string[];
   permissionMode?: 'default' | 'acceptEdits' | 'dontAsk' | 'plan';
   /**
+   * false: a Bash command the sandbox stops fails there; it is never retried outside the sandbox
+   * (so never asks). For a verifier: it runs code to judge it, inside the sandbox only.
+   */
+  sandboxEscape?: boolean;
+  /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
    */
@@ -70,6 +75,8 @@ export interface SandboxSpec {
   allowedDomains: readonly string[];
   /** More files no agent may read: the run's MCP config, which holds tokens. */
   secretFiles?: readonly string[];
+  /** false: no retry outside the sandbox (RunPolicy.sandboxEscape). Default true. */
+  allowEscape?: boolean;
 }
 
 export interface SpawnSpec {

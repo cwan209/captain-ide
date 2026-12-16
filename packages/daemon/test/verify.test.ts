@@ -34,6 +34,7 @@ function setup(opts: { commands?: string[]; failing?: string; auto?: boolean } =
   const sent: { runId: RunId; text: string }[] = [];
   const stopped: RunId[] = [];
   const ran: string[] = [];
+  const state = { value: 'clean' };
   let n = 0;
   const makeRun = (taskId: TaskId, role: Run['role'], model = 'sonnet'): Run => {
     const { run } = publish(
@@ -75,6 +76,7 @@ function setup(opts: { commands?: string[]; failing?: string; auto?: boolean } =
       return Promise.resolve();
     },
     worktreeOf: () => Promise.resolve({ path: '/wt', baseSha: 'abc123' }),
+    worktreeState: () => Promise.resolve(state.value),
     routeFor: () => 'user',
     commands: () => opts.commands ?? [],
     bus,
@@ -125,6 +127,7 @@ function setup(opts: { commands?: string[]; failing?: string; auto?: boolean } =
     intent,
     asks,
     setRun,
+    state,
   };
 }
 
@@ -224,8 +227,35 @@ describe('task.verify (§12, §13)', () => {
     s.setRun(verifierId, 'working');
     s.setRun(verifierId, 'idle');
     await tick();
+    // Once more, fresh; only a second silence reaches Needs you.
+    expect(s.asks()).toEqual([]);
+    expect(s.started).toHaveLength(2);
+    const again = s.core.query.runs
+      .list({ taskId: s.task.id })
+      .items.find((r) => r.role === 'verifier' && r.id !== verifierId)?.id;
+    if (again === undefined) throw new Error('no second verifier');
+    s.setRun(again, 'working');
+    s.setRun(again, 'idle');
+    await tick();
     expect(s.asks()).toEqual([expect.objectContaining({ kind: 'stuck', taskId: s.task.id })]);
-    expect(s.stopped).toEqual([verifierId]);
+    expect(s.stopped).toEqual([verifierId, again]);
+    expect(s.started).toHaveLength(2);
+  });
+
+  test('a verifier that changed the worktree has its verdict voided', async () => {
+    const s = setup();
+    s.handOver();
+    await tick();
+    const verifierId = s.core.query.runs
+      .list({ taskId: s.task.id })
+      .items.find((r) => r.role === 'verifier')?.id;
+    if (verifierId === undefined) throw new Error('no verifier run');
+    s.state.value = 'edited';
+    s.verify.recordFromVerifier(verifierId, { result: 'pass', summary: 'looks fine' });
+    await tick();
+    expect(s.intent()).toBe('verify');
+    expect(s.asks()).toEqual([expect.objectContaining({ kind: 'stuck' })]);
+    expect(s.asks()[0]?.body).toContain('verdict is void');
   });
 });
 
@@ -310,6 +340,15 @@ describe('cross-verify (§21.1, #40)', () => {
     s.verify.recordFromVerifier(a.id, { result: 'pass', summary: 'ok' });
     s.setRun(b.id, 'working');
     s.setRun(b.id, 'idle');
+    await tick();
+    // The panel is started again once; quiet again, it is stuck.
+    const second = verifiersOf(s).filter((r) => r.id !== a.id && r.id !== b.id);
+    expect(second).toHaveLength(2);
+    const [c, d] = second;
+    if (c === undefined || d === undefined) throw new Error('two verifiers expected');
+    s.verify.recordFromVerifier(c.id, { result: 'pass', summary: 'ok' });
+    s.setRun(d.id, 'working');
+    s.setRun(d.id, 'idle');
     await tick();
     expect(s.asks()).toEqual([expect.objectContaining({ kind: 'stuck' })]);
     expect(s.asks()[0]?.body).toContain('The others said');

@@ -340,6 +340,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       const wt = await git.worktrees.ensure(taskId);
       return { path: wt.path, baseSha: wt.baseSha };
     },
+    worktreeState: async (taskId) => git.worktrees.state((await git.worktrees.ensure(taskId)).path),
     routeFor: (taskId) => {
       const leader = routing.leaderFor(taskId);
       return leader === null ? 'user' : (`leader:${leader.id}` as const);

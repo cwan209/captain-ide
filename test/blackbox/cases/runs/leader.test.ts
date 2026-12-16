@@ -89,6 +89,9 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     await until('a leader', async () => (await leaderOf()) !== null);
     const first = (await leaderOf()) ?? '';
     await w.capJson`wait --any ${first}:idle --timeout 30s`;
+    const { ask } = await w.capJson<{
+      ask: Ask;
+    }>`ask create ${'Which store?'} --task-id ${child.id} --route-to ${`leader:${first}`}`;
 
     await w.daemon.kill9();
     await w.daemon.start();
@@ -101,6 +104,11 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
       await w.capJson<{ run: { resumedFrom: string | null; role: string } }>`run get ${resumed}`
     ).run;
     expect(run).toMatchObject({ role: 'leader', resumedFrom: first });
+    // What waited on the interrupted leader now waits on the resumed one.
+    const moved = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${child.id}`).items.find(
+      (a) => a.id === ask.id,
+    );
+    expect(moved).toMatchObject({ state: 'open', routeTo: `leader:${resumed}` });
 
     for (const [id, intents] of [
       [child.id, ['verify', 'done']],

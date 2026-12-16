@@ -697,7 +697,12 @@ export class RunsService {
     for (const { run, was } of items) {
       const ask = (body: string) => {
         this.d.repo.ask({ body, kind: 'interrupted', runId: run.id, taskId: run.taskId });
+        // Not resumed: what waited on this leader goes to the person.
+        if (run.role === 'leader') this.d.repo.rerouteFromLeader(run.id);
       };
+      // The process that asked is gone, so nobody can act on an answer; a resumed run asks again
+      // if it still needs to (Mac mini 12/16: these stayed open and `ask decide` said conflict).
+      this.closeStalePermissions(run.id, 'its run was interrupted by a Captain restart');
       const task = run.taskId === null ? null : this.d.repo.task(run.taskId);
       if (task !== null && task.archivedAt !== null) continue;
       const adapter = this.d.adapters.get(run.adapter);
@@ -740,6 +745,7 @@ export class RunsService {
           });
         }
         report.resumed.push(next.id);
+        if (run.role === 'leader') this.d.repo.rerouteLeader(run.id, next.id);
         if (!lossless) {
           ask(
             was === 'idle'

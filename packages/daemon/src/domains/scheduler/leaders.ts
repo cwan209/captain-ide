@@ -44,6 +44,9 @@ Your job:
 - When every subtask is done, check the whole result against the acceptance above, then set this
   task to verify: \`capi task set <id> --intent verify --expect-version <v>\` (read <v> with
   \`capi task get <id> --json\` first).
+- Do not poll: every change in your tree and every question for you comes to you as a message,
+  with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
+  Look things up only when a message leaves you unsure.
 - You can read files, git history and PRs, and run \`capi\`, but you cannot edit, commit or run
   anything else: such commands are refused, not asked. Run one plain command per Bash call (no
   pipes, \`&&\` or \`$(…)\`).`;
@@ -196,11 +199,40 @@ export class Leaders {
     try {
       await this.d.sendToRun(
         leaderId,
-        `[captain] News in your tree "${root.title}":\n${lines.map((l) => `- ${l}`).join('\n')}`,
+        `[captain] News in your tree "${root.title}":\n${lines.map((l) => `- ${l}`).join('\n')}\n\n${this.snapshot(root, leaderId)}`,
       );
     } catch (err) {
       this.d.log.warn('could not tell the leader', { leader: leaderId, ...errorFields(err) });
     }
+  }
+
+  /**
+   * Where the tree stands, sent with every piece of news so the leader need not look it up: on the
+   * Mac mini (12/16) a Haiku leader polled `task tree` and `ask list` until its context reached
+   * 224k tokens and it cost 95% of the run.
+   */
+  private snapshot(root: TaskNode, leaderId: RunId): string {
+    const core = this.d.core();
+    const nodes = core.query.tasks.nodes();
+    const lines: string[] = [];
+    const walk = (id: TaskId, depth: number): void => {
+      const kids = [...nodes.values()]
+        .filter((n) => n.parentId === id && n.archivedAt === null)
+        .sort((a, b) => a.ord - b.ord);
+      for (const n of kids) {
+        lines.push(`${'  '.repeat(depth)}- ${n.id} "${n.title}": ${n.intent}`);
+        walk(n.id, depth + 1);
+      }
+    };
+    walk(root.id, 0);
+    const asks = core.query.asks
+      .list({ state: 'open', routeTo: `leader:${leaderId}`, limit: 20 })
+      .items.map((a) => `- ${a.id} (${a.kind}): ${a.body.split('\n')[0]?.slice(0, 160) ?? ''}`);
+    return [
+      `Tree now (version ${root.version} of ${root.id}):`,
+      ...lines,
+      asks.length === 0 ? 'No open asks for you.' : `Open asks for you:\n${asks.join('\n')}`,
+    ].join('\n');
   }
 
   private async start(root: TaskNode): Promise<void> {

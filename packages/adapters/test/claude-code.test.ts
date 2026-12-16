@@ -609,3 +609,23 @@ describe('role prompt', () => {
     expect(p).toContain('--intent verify');
   });
 });
+
+describe('sandbox escape', () => {
+  test('a policy without escape never retries outside the sandbox', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: [],
+    };
+    const settings = (over: Partial<SpawnSpec>) =>
+      JSON.parse(claude.plan(spec({ sandbox, ...over })).setupFiles[0]?.content ?? '{}') as {
+        sandbox: { allowUnsandboxedCommands: boolean };
+      };
+    expect(settings({}).sandbox.allowUnsandboxedCommands).toBe(true);
+    expect(
+      settings({ role: 'verifier', policy: { allowedTools: ['Bash'], sandboxEscape: false } })
+        .sandbox.allowUnsandboxedCommands,
+    ).toBe(false);
+  });
+});

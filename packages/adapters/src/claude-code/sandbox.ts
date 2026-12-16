@@ -85,7 +85,7 @@ export interface ClaudeSandboxSettings {
   sandbox: {
     enabled: true;
     autoAllowBashIfSandboxed: true;
-    allowUnsandboxedCommands: true;
+    allowUnsandboxedCommands: boolean;
     filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
     network: { allowUnixSockets: string[]; allowedDomains: string[] };
   };
@@ -111,7 +111,7 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
       // retried outside it, and that retry is a permission request like any other: it lands in
       // Needs you instead of failing silently with EPERM (Luke 12/16: out-of-scope work must ask).
       autoAllowBashIfSandboxed: true,
-      allowUnsandboxedCommands: true,
+      allowUnsandboxedCommands: s.allowEscape !== false,
       filesystem: { denyRead: [...secrets, ...dirs], allowWrite, denyWrite },
       network: { allowUnixSockets: [s.socketPath], allowedDomains: [...s.allowedDomains] },
     },

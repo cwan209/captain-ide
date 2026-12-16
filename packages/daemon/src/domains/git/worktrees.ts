@@ -276,6 +276,13 @@ export class Worktrees {
     ).result.added;
   }
 
+  /** HEAD and `git status --porcelain` (ignored files left out): what a verifier must not change. */
+  async state(path: string): Promise<string> {
+    const head = await this.raw(path, ['rev-parse', 'HEAD']);
+    const status = await this.raw(path, ['status', '--porcelain', '--untracked-files=all']);
+    return `${head.stdout.trim()}\n${status.stdout}`;
+  }
+
   /** The workspace's top level; a workspace that is not a git repository cannot host task runs. */
   async repoRoot(): Promise<string> {
     const r = await this.raw(this.d.workspace, ['rev-parse', '--show-toplevel']);

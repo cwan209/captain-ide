@@ -117,6 +117,9 @@ describe('leaders (§11)', () => {
     expect(sent[0]?.runId).toBe(leader);
     expect(sent[0]?.text).toContain('"a" is now verify');
     expect(sent[0]?.text).toContain('"b" is now blocked');
+    // The tree's state comes along, so the leader need not poll for it.
+    expect(sent[0]?.text).toContain(`- ${a.id} "a": verify`);
+    expect(sent[0]?.text).toContain('No open asks for you.');
     await leaders.pass();
     expect(sent).toHaveLength(1);
   });
