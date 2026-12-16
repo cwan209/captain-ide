@@ -28,6 +28,8 @@ const NameSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, 'letters, digits, _ and 
 
 export const AgentConfigSchema = z.looseObject({
   agents: z.object({ loadUserSettings: z.boolean().optional() }).optional(),
+  /** Checks `task.verify` runs in the task's worktree before a verifier looks (§4.10). */
+  verify: z.object({ commands: z.array(z.string().min(1)).optional() }).optional(),
   mcp: z
     .object({
       servers: z.record(NameSchema, z.looseObject({})),

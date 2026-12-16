@@ -6,6 +6,7 @@ import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
 import { IdRefSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
+import { VerifyStartedSchema } from './verdict.ts';
 
 const ExpectVersion = z.int().nonnegative();
 
@@ -159,6 +160,21 @@ export const taskMethods = defineMethods('task', {
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['id'], examples: ['capi task brief t_9c1d'] },
+  }),
+
+  verify: method({
+    summary:
+      "Check a task's work: run the workspace's verify.commands in its worktree, then a verifier agent against its acceptance.",
+    params: z.object({
+      id: IdRefSchema,
+      /** Verifier model; default the daemon's verifier model (haiku). */
+      model: z.string().optional(),
+    }),
+    result: VerifyStartedSchema,
+    mutates: true,
+    // §10.4: judging acceptance is the person's (or the verifier's own record); agents ask for it.
+    perm: { user: 'any' },
+    cli: { positional: ['id'], examples: ['capi task verify t_9c1d'] },
   }),
 
   history: method({

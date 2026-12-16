@@ -217,6 +217,8 @@ export default tseslint.config(
       'packages/daemon/src/domains/runs/ptyProcess.ts',
       'packages/daemon/src/domains/runs/pipeProcess.ts',
       'packages/daemon/src/domains/sources/kinds/command.ts',
+      // verify.commands from the person's config.json, in a task's worktree (§4.10, #102).
+      'packages/daemon/src/domains/verify/shell.ts',
     ],
     rules: {
       'no-restricted-imports': [

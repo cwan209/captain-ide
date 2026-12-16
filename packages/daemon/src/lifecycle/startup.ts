@@ -9,6 +9,7 @@ import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
+import { VerifyService } from '../domains/verify/index.ts';
 import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
@@ -71,6 +72,7 @@ interface Live {
   captain: CaptainDomain;
   sources: SourcesDomain;
   subscriptions: SubscriptionsService;
+  verify: VerifyService;
 }
 
 /**
@@ -111,6 +113,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       worktrees: () => need().git.worktrees,
       sources: () => need().sources.service,
       subscriptions: () => need().subscriptions,
+      verify: () => need().verify,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
       connectors: needConnectors,
@@ -308,7 +311,29 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'scheduler' }),
     config: config.scheduler,
   });
-  live = { core, runs, git, captain, sources, subscriptions };
+  const verify = new VerifyService({
+    core: () => core,
+    startRun: (req, actor) => runs.service.startRun(req, actor),
+    sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
+    stopRun: (id) => runs.service.stopRun(id),
+    worktreeOf: async (taskId) => {
+      const wt = await git.worktrees.ensure(taskId);
+      return { path: wt.path, baseSha: wt.baseSha };
+    },
+    routeFor: (taskId) => {
+      const leader = routing.leaderFor(taskId);
+      return leader === null ? 'user' : (`leader:${leader.id}` as const);
+    },
+    // Read at each verification, so a changed config.json applies without a restart.
+    commands: () => loadAgentConfig(config.home).config.verify?.commands ?? [],
+    bus,
+    log: log.child({ domain: 'verify' }),
+    now: () => clock.now(),
+    model: config.verify.model,
+    auto: config.verify.auto,
+    commandTimeoutMs: config.verify.commandTimeoutMs,
+  });
+  live = { core, runs, git, captain, sources, subscriptions, verify };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -332,6 +357,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources.stop();
       subscriptions.stop();
       scheduler.stop();
+      verify.stop();
       await runs.stop('shutdown');
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
@@ -381,6 +407,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     subscriptions.start();
     sources.start();
     scheduler.start();
+    verify.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).
       web = await startWebServer({

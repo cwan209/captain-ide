@@ -546,6 +546,7 @@ export const remove = command(
       .filter((w) => w.removedAt === null)
       .map((w) => w.path);
     db.prepare(`DELETE FROM worktrees WHERE task_id ${IN('?')}`).run(tasksJson);
+    db.prepare(`DELETE FROM verdicts WHERE task_id ${IN('?')}`).run(tasksJson);
     db.prepare(`DELETE FROM runs WHERE id ${IN('?')}`).run(runsJson);
     db.prepare(`DELETE FROM tasks WHERE id ${IN('?')}`).run(tasksJson);
 

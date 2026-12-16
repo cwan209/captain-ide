@@ -1,0 +1,143 @@
+// #102 acceptance: an agent handing its task to verification runs the workspace's verify commands,
+// then a verifier agent that records a verdict. PASS finishes the task and frees the worker; a
+// failed check or a partial verdict goes back to the worker and to the Needs-you list (§13).
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Ask, Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { checkInvariants } from '../../invariants.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+async function until(what: string, fn: () => Promise<boolean>, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+interface VerdictRow {
+  stage: string;
+  result: string;
+  passed: number | null;
+  total: number | null;
+  summary: string;
+  verifierRunId: string | null;
+}
+
+const verdicts = async (w: World, id: string) =>
+  (await w.capJson<{ items: VerdictRow[] }>`verdict list ${id}`).items;
+const asksOf = async (w: World, id: string) =>
+  (await w.capJson<{ items: Ask[] }>`ask list --task-id ${id}`).items;
+const getTask = async (w: World, id: string) =>
+  (await w.capJson<{ task: Task }>`task get ${id}`).task;
+
+function verifyCommands(w: World, commands: string[]): void {
+  writeFileSync(join(w.home, 'config.json'), JSON.stringify({ verify: { commands } }));
+}
+
+async function startWorker(w: World, title: string): Promise<{ task: Task; run: Run }> {
+  const { task } = await w.capJson<{
+    task: Task;
+  }>`task new ${title} --brief ${'do it'} --acceptance ${'it works'}`;
+  const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+  return { task, run };
+}
+
+describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
+  test('commands pass → verifier PASS → task done, worker and verifier stopped', async () => {
+    const w = await world({
+      agents: { worker: 'complete-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    verifyCommands(w, ['true']);
+    const { task, run } = await startWorker(w, 'Add login page');
+
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
+    const got = await verdicts(w, task.id);
+    expect(got.map((v) => [v.stage, v.result])).toEqual(
+      expect.arrayContaining([
+        ['commands', 'pass'],
+        ['verifier', 'pass'],
+      ]),
+    );
+    const judged = got.find((v) => v.stage === 'verifier');
+    expect(judged).toMatchObject({ passed: 2, total: 2, summary: 'all 2 criteria hold' });
+    expect(judged?.verifierRunId).toMatch(/^r_/);
+
+    for (const id of [run.id, judged?.verifierRunId ?? '']) {
+      const stopped = await w.capJson<{
+        outcome: string;
+      }>`wait --any ${id}:exited,killed --timeout 30s`;
+      expect(stopped.outcome).toBe('met');
+    }
+    expect(await asksOf(w, task.id)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a failing verify command → fail verdict, Needs you, task back to todo, no verifier', async () => {
+    const w = await world({
+      agents: { worker: 'complete-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    verifyCommands(w, ['echo lint broke >&2; exit 3']);
+    const { task, run } = await startWorker(w, 'Fix the build');
+
+    await until('a verify_fail ask', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail'),
+    );
+    const [ask] = await asksOf(w, task.id);
+    expect(ask).toMatchObject({ kind: 'verify_fail', routeTo: 'user', state: 'open' });
+    expect(ask?.body).toMatch(/lint broke/);
+    expect(await verdicts(w, task.id)).toEqual([
+      expect.objectContaining({ stage: 'commands', result: 'fail', verifierRunId: null }),
+    ]);
+    expect((await getTask(w, task.id)).intent).toBe('todo');
+    const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`;
+    expect(runs.items.map((r) => r.role)).toEqual(['worker']);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a partial verdict carries its score to Needs you and keeps the worker', async () => {
+    const w = await world({
+      agents: { worker: 'complete-task', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task, run } = await startWorker(w, 'Document the API');
+
+    await until('a verify_fail ask', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail'),
+    );
+    const [ask] = await asksOf(w, task.id);
+    expect(ask?.body).toMatch(/partial \(1\/2\)/);
+    expect(ask?.body).toMatch(/README not updated/);
+    expect(await verdicts(w, task.id)).toEqual([
+      expect.objectContaining({ stage: 'verifier', result: 'partial', passed: 1, total: 2 }),
+    ]);
+    expect((await getTask(w, task.id)).intent).toBe('todo');
+    const worker = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
+    expect(['idle', 'working']).toContain(worker.state);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a person runs task verify; a verifier that records nothing raises stuck', async () => {
+    const w = await world({ agents: { verifier: 'verify-silent' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Check by hand'}`;
+    const started = await w.capJson<{
+      verdict: unknown;
+      verifierRunId: string | null;
+    }>`task verify ${task.id}`;
+    expect(started.verdict).toBeNull();
+    expect(started.verifierRunId).toMatch(/^r_/);
+
+    await until('a stuck ask', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'stuck'),
+    );
+    expect(await verdicts(w, task.id)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+});

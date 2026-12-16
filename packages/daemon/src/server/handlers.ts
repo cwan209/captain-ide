@@ -21,6 +21,7 @@ import type { ConnectorsService } from '../domains/connectors/service.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
+import type { VerifyService } from '../domains/verify/index.ts';
 import type { Logger } from '../log.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
@@ -54,6 +55,7 @@ export interface HandlerDeps {
   worktrees(): Worktrees;
   sources(): SourcesService;
   subscriptions(): SubscriptionsService;
+  verify(): VerifyService;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   captain(): CaptainService;
@@ -187,6 +189,17 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.log': (p, h) => run(d.core().cmd.tasks.log(ctx(h), p), h),
     'task.history': (p) => d.core().query.tasks.history(p),
     'task.brief': (p) => d.core().query.tasks.brief(p),
+    'task.verify': (p, h) => {
+      if (h.opts.dryRun === true)
+        throw new CaptainError('validation', 'task.verify has no dry run: it runs checks');
+      return d.verify().verify(p.id, p.model);
+    },
+    'verdict.record': (p, h) => {
+      if (h.caller.run === null)
+        throw new CaptainError('forbidden', 'verdict.record is for verifiers');
+      return { verdict: d.verify().recordFromVerifier(h.caller.run.id, p) };
+    },
+    'verdict.list': (p) => ({ items: d.core().query.verdicts.list(p.taskId) }),
     'plan.approve': (p, h) => {
       // The perm table lets a leader approve within its subtree; the top-level plan stays a person's
       // call (or Captain's on their behalf), so a leader cannot approve its own task's plan.
