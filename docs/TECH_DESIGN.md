@@ -1642,7 +1642,8 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   删远端分支、推 main/master、`--no-verify`、`gh pr merge`、sudo、管道给 `sh`/`bash`、`security`（钥匙串，Seatbelt 不关）、`launchctl`、`capi daemon` 等）。
   三者都不许出沙箱重试（`sandboxEscape: false`）：宽的 `Bash` allow 会把沙箱外重试也自动批掉，沙箱就不是边界了。沙箱拦下的命令直接失败，
   worker 真需要时自己 `capi ask create`（Luke 选的）。leader 的"不写代码"改由沙箱保证：`readOnlyCwd` 把它的 worktree 放进 denyWrite、
-  加 `Edit(//<cwd>/**)` deny、不给 git 目录写权限，仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
+  加 `Edit(//<cwd>/**)` deny、git 公共目录显式放进 denyWrite（第四轮真机：只不放进 allowWrite 不够，Claude 沙箱自己会放开它，leader 的 `git commit`/`checkout -b` 成功了），
+  另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
   worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。

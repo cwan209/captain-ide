@@ -46,5 +46,10 @@ describe('agent Bash: open inside the sandbox, dangerous commands denied (Luke 1
     expect(p.permissionMode).toBe('dontAsk');
     expect(p.sandboxEscape).toBe(false);
     expect(p.readOnlyCwd).toBe(true);
+    expect(p.denyRules).toEqual(
+      expect.arrayContaining(['Bash(git commit*)', 'Bash(git checkout*)', 'Bash(git update-ref*)']),
+    );
+    // Workers keep committing.
+    expect(withRoleRules('worker', undefined).denyRules).not.toContain('Bash(git commit*)');
   });
 });

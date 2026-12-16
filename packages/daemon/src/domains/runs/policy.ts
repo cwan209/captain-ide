@@ -64,6 +64,36 @@ const OPEN_BASH = {
 } as const satisfies RunPolicy;
 
 /**
+ * Git that changes refs, the index or files. A leader's sandbox already closes its worktree and git
+ * directory; these are refused as well, so a gap in the sandbox (Mac mini 12/16: Claude opened the
+ * git directory on its own) still leaves a leader unable to commit.
+ */
+const GIT_WRITES: readonly string[] = [
+  'add',
+  'am',
+  'apply',
+  'branch',
+  'checkout',
+  'cherry-pick',
+  'clean',
+  'commit',
+  'merge',
+  'mv',
+  'pull',
+  'push',
+  'rebase',
+  'reset',
+  'restore',
+  'revert',
+  'rm',
+  'stash',
+  'switch',
+  'tag',
+  'update-ref',
+  'worktree',
+].map((c) => `Bash(git ${c}*)`);
+
+/**
  * A leader plans, answers and checks; it never writes code (Luke 12/16: "lock it"). It has no
  * Edit or Write tool, and its sandbox makes its worktree and git directory read-only, so even an
  * open Bash cannot change code. dontAsk: nothing it runs ever waits for a person.
@@ -71,7 +101,7 @@ const OPEN_BASH = {
 export const LEADER_POLICY = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
   allowRules: OPEN_BASH.allowRules,
-  denyRules: OPEN_BASH.denyRules,
+  denyRules: [...OPEN_BASH.denyRules, ...GIT_WRITES],
   permissionMode: 'dontAsk',
   sandboxEscape: false,
   readOnlyCwd: true,

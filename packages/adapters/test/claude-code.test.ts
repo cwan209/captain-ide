@@ -673,6 +673,7 @@ describe('read-only cwd (a leader)', () => {
     const ro = settingsOf(true);
     expect(ro.sandbox.filesystem.denyWrite).toContain(cwd);
     expect(ro.sandbox.filesystem.allowWrite).not.toContain('/Users/me/repo/.git');
+    expect(ro.sandbox.filesystem.denyWrite).toContain('/Users/me/repo/.git');
     expect(ro.permissions.deny).toContain(`Edit(/${cwd}/**)`);
     const rw = settingsOf(false);
     expect(rw.sandbox.filesystem.denyWrite).not.toContain(cwd);

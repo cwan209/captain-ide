@@ -101,10 +101,16 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
   ];
   const allowWrite: string[] = [];
   const readOnly = s.readOnlyDirs ?? [];
-  // A read-only run gets no git directory either: commits, refs and the index all live there.
-  if (s.gitCommonDir !== undefined && readOnly.length === 0) {
-    allowWrite.push(s.gitCommonDir);
-    denyWrite.push(join(s.gitCommonDir, 'hooks'), join(s.gitCommonDir, 'config'));
+  if (s.gitCommonDir !== undefined) {
+    if (readOnly.length === 0) {
+      allowWrite.push(s.gitCommonDir);
+      denyWrite.push(join(s.gitCommonDir, 'hooks'), join(s.gitCommonDir, 'config'));
+    } else {
+      // Leaving it out of allowWrite is not enough: Claude's sandbox opens a repository's git
+      // directory to commands run in it by itself (Mac mini 12/16: a leader's `git commit` and
+      // `git checkout -b` succeeded). Only an explicit deny closes it.
+      denyWrite.push(s.gitCommonDir);
+    }
   }
   denyWrite.push(...readOnly);
   return {
@@ -126,6 +132,9 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
         ...dirs.flatMap((p) => [`Read(/${p}/**)`, `Edit(/${p}/**)`]),
         `Edit(/${join(s.captainHome, 'config.json')})`,
         ...readOnly.map((d) => `Edit(/${d}/**)`),
+        ...(readOnly.length > 0 && s.gitCommonDir !== undefined
+          ? [`Edit(/${s.gitCommonDir}/**)`]
+          : []),
       ],
     },
   };
