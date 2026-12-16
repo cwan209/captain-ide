@@ -1629,6 +1629,8 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   PASS：任务从 verify 改成 done，停掉 worker 和 verifier。PARTIAL/FAIL：`verify_fail` ask（有活 leader 就给 leader，否则给人，带分数），
   任务回到 todo，消息发给 worker 让它修完再交。verifier 结束了还没记 verdict → `stuck` ask。
   agent（`run:` 发起）把任务设成 verify 时自动验收（`CAPTAIN_AUTO_VERIFY`，测试模式默认关）；人设 verify 不自动，可能要自己判。
+- 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
+  daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
   实现（#100）：只派**子任务**（顶层任务是 Luke 手动点 Run 的卡片）；每个任务最多自动派一次（之前有过 worker run 的，不管失败还是结束了没标 done，都等人或 leader 处理），
   所以失败不会循环重试，daemon 重启也不会重复派。ready 现在也看祖先的 blocker 和祖先是否 cancelled，和批次一致。

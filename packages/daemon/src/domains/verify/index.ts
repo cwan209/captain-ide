@@ -345,10 +345,9 @@ export class VerifyService {
         { actor: 'system', now: this.d.now() },
         { id: task.id, expectVersion: task.version, patch: { intent: 'done' } },
       );
+      // Its worker is stopped by FinishedTasks, as for a task finished any other way.
       this.d.bus.emit('core.events', out.events);
     }
-    // A finished worker sits idle for good; its work is judged, so free the process.
-    if (worker !== null && isLive(worker.state)) await this.stopQuietly(worker.id);
   }
 
   /** One line per verifier: its model, result, score and summary. */

@@ -119,8 +119,7 @@ export class Leaders {
       if (root.parentId !== null || root.archivedAt !== null) continue;
       const below = subtree(root.id);
       if (below.length === 0) continue;
-      const leader =
-        root.leaderRunId === null ? null : core.query.runs.get({ id: root.leaderRunId }).run;
+      const leader = this.currentLeader(root);
       const alive = leader !== null && (leader.state === 'queued' || isLive(leader.state));
 
       if (FINISHED.has(root.intent)) {
@@ -147,6 +146,37 @@ export class Leaders {
       if (open.length > 0) this.toldDone.delete(root.id);
       await this.flush(root, leader.id);
     }
+  }
+
+  /**
+   * The tree's leader run. After a daemon restart the recorded run is interrupted and a resumed run
+   * carries on its session; follow the resume chain and record the newest one, or the leader would
+   * hear nothing and never be stopped.
+   */
+  private currentLeader(root: TaskNode): Run | null {
+    if (root.leaderRunId === null) return null;
+    const core = this.d.core();
+    let leader = core.query.runs.get({ id: root.leaderRunId }).run;
+    if (leader.state === 'queued' || isLive(leader.state)) return leader;
+    const leaders = core.query.runs
+      .list({ taskId: root.id, limit: 200 })
+      .items.filter((r) => r.role === 'leader');
+    const seen = new Set<RunId>([leader.id]);
+    for (;;) {
+      const from: RunId = leader.id;
+      const next = leaders.find((r) => r.resumedFrom === from && !seen.has(r.id));
+      if (next === undefined) break;
+      seen.add(next.id);
+      leader = next;
+    }
+    if (leader.id === root.leaderRunId) return leader;
+    const out = core.cmd.tasks.setLeader(
+      { actor: 'system', now: this.d.now() },
+      { id: root.id, runId: leader.id },
+    );
+    this.d.bus.emit('core.events', out.events);
+    this.d.log.info('leader resumed', { task: root.id, run: leader.id });
+    return leader;
   }
 
   private note(rootId: TaskId, line: string): void {

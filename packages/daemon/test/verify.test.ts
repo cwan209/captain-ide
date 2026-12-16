@@ -169,7 +169,8 @@ describe('task.verify (§12, §13)', () => {
     });
     await tick();
     expect(s.intent()).toBe('done');
-    expect(s.stopped.sort()).toEqual([s.worker.id, verifierId].sort());
+    // The worker is FinishedTasks' to stop.
+    expect(s.stopped).toEqual([verifierId]);
     expect(s.core.query.verdicts.list(s.task.id).map((v) => [v.stage, v.result])).toEqual([
       ['verifier', 'pass'],
       ['commands', 'pass'],

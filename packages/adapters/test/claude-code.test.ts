@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { AgentEventSchema, newId, type Run, type RunId, type RunState } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { claudeCodeAdapter as claude, stripControls } from '../src/index.ts';
+import { rolePrompt } from '../src/claude-code/role-prompt.ts';
 import type { LaunchPlan, RunContext, ScreenProbe, SpawnSpec } from '../src/types.ts';
 
 const fixtures = JSON.parse(
@@ -598,5 +599,13 @@ describe('send', () => {
       { via: 'pty', bytes: '/exit\r', requireInputPrompt: true },
     ]);
     expect(stripControls('a\u001b[201~b\u0007c\nd')).toBe('a[201~bc\nd');
+  });
+});
+
+describe('role prompt', () => {
+  test('a worker is told to hand its task over to verify', () => {
+    const p = rolePrompt('worker');
+    expect(p).toContain('--kind evidence');
+    expect(p).toContain('--intent verify');
   });
 });

@@ -65,4 +65,51 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     expect(stopped.outcome).toBe('met');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  test('after kill -9 the resumed leader is the leader: finishing the tree stops it', async () => {
+    const w = await world({
+      agents: { leader: 'idle', worker: 'idle' },
+      env: { CAPTAIN_SCHEDULER: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Cache layer'} --phase draft --model haiku`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+    const leaderOf = async () =>
+      (await w.capJson<{ task: Task & { leaderRunId: string | null } }>`task get ${root.id}`).task
+        .leaderRunId;
+    await until('a leader', async () => (await leaderOf()) !== null);
+    const first = (await leaderOf()) ?? '';
+    await w.capJson`wait --any ${first}:idle --timeout 30s`;
+
+    await w.daemon.kill9();
+    await w.daemon.start();
+    let resumed = '';
+    await until('the resumed leader to be recorded', async () => {
+      resumed = (await leaderOf()) ?? '';
+      return resumed !== first;
+    });
+    const run = (
+      await w.capJson<{ run: { resumedFrom: string | null; role: string } }>`run get ${resumed}`
+    ).run;
+    expect(run).toMatchObject({ role: 'leader', resumedFrom: first });
+
+    for (const [id, intents] of [
+      [child.id, ['verify', 'done']],
+      [root.id, ['verify', 'done']],
+    ] as const) {
+      for (const intent of intents) {
+        const t = (await w.capJson<{ task: Task }>`task get ${id}`).task;
+        await w.capJson`task set ${id} --intent ${intent} --expect-version ${t.version}`;
+      }
+    }
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${resumed}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 });

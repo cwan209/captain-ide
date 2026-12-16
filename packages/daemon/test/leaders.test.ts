@@ -142,4 +142,43 @@ describe('leaders (§11)', () => {
     await leaders.pass();
     expect(stopped).toEqual([leader]);
   });
+
+  test('after a daemon restart it follows the resumed leader: news, all-done and stop reach it', async () => {
+    const { core, leaders, sent, stopped, started, track } = setup();
+    const root = task(core, 'Ship it');
+    const a = task(core, 'a', root.id);
+    await leaders.pass();
+    const old = core.query.tasks.get({ id: root.id }).task.leaderRunId ?? '';
+    // Restart: the old run is interrupted, a resumed run carries on its session.
+    setRun(core, old, 'interrupted');
+    const resumed = core.cmd.runs.create(ctx(), {
+      taskId: root.id,
+      role: 'leader',
+      adapter: 'claude-code',
+      model: 'haiku',
+      cwd: '/tmp',
+      resumedFrom: old,
+      runToken: 'tok-resumed-0123456789abcdef',
+      logPath: '/tmp/x.log',
+    }).result.run;
+    setRun(core, resumed.id, 'starting');
+
+    track(
+      core.cmd.tasks.update(ctx(), { id: a.id, expectVersion: 0, patch: { intent: 'verify' } }),
+    );
+    await leaders.pass();
+    expect(core.query.tasks.get({ id: root.id }).task.leaderRunId).toBe(resumed.id);
+    expect(started).toHaveLength(1);
+    expect(sent.at(-1)).toMatchObject({ runId: resumed.id });
+
+    track(core.cmd.tasks.update(ctx(), { id: a.id, expectVersion: 1, patch: { intent: 'done' } }));
+    await leaders.pass();
+    expect(sent.at(-1)?.text).toContain('Every subtask is done');
+    for (const intent of ['verify', 'done'] as const) {
+      const v = core.query.tasks.get({ id: root.id }).task.version;
+      core.cmd.tasks.update(ctx(), { id: root.id, expectVersion: v, patch: { intent } });
+    }
+    await leaders.pass();
+    expect(stopped).toEqual([resumed.id]);
+  });
 });

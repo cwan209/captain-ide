@@ -35,7 +35,11 @@ describe.skipIf(!realDaemonAvailable())('runs: fake agent completes a task', () 
       expect.arrayContaining(['SessionStart', 'UserPromptSubmit', 'Stop']),
     );
 
-    await w.cap`run stop ${run.id} --yes`;
+    // Done frees the worker without anyone stopping it (Mac mini 12/16: it sat idle for good).
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${run.id}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
     const report = await checkInvariants(w);
     expect(report.violations).toEqual([]);
   });

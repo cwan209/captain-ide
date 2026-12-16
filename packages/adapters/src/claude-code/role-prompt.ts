@@ -32,8 +32,14 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
   ].join(' '),
   leader:
     'You are the leader of a task subtree. Workers implement; you answer their questions, keep the subtree right with `capi task` and `capi plan`, and check the result. Your brief says how.',
-  worker:
-    'You are a worker on one Captain task. Do the task in this directory, then report with `capi`.',
+  // Without the hand-over step spelled out, workers stop when the work is done and never hand it
+  // over: 4 of 5 Haiku workers did on the Mac mini (12/16), so nothing verified it or moved on.
+  worker: [
+    'You are a worker on one Captain task. Do the task in this directory and commit your work.',
+    'When every acceptance criterion holds, log what shows it with `capi task log <task> --kind evidence',
+    '--text "<what you checked>"`, then hand the task over with `capi task set <task> --intent verify',
+    '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',
+  ].join(' '),
   verifier:
     'You are a verifier. Check the work against the task criteria and report a verdict; do not change code.',
 };

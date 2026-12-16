@@ -9,6 +9,7 @@ import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
+import { FinishedTasks } from '../domains/scheduler/finished.ts';
 import { VerifyService } from '../domains/verify/index.ts';
 import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
@@ -311,6 +312,12 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'scheduler' }),
     config: config.scheduler,
   });
+  const finished = new FinishedTasks({
+    core: () => core,
+    stopRun: (id) => runs.service.stopRun(id),
+    bus,
+    log: log.child({ domain: 'finished' }),
+  });
   const verify = new VerifyService({
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
@@ -357,6 +364,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources.stop();
       subscriptions.stop();
       scheduler.stop();
+      finished.stop();
       verify.stop();
       await runs.stop('shutdown');
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
@@ -407,6 +415,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     subscriptions.start();
     sources.start();
     scheduler.start();
+    finished.start();
     verify.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).
