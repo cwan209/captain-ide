@@ -686,6 +686,25 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     expect(screen(w.app)).not.toContain('row 100');
   });
 
+  test('chat: Ctrl+J and Alt+Enter add lines, the box grows, Enter sends all of it', async () => {
+    const w = await ready();
+    w.app.input('c');
+    w.app.input('第一行');
+    w.app.input('\n');
+    w.app.input('第二行');
+    w.app.input('\x1b\r');
+    w.app.input('第三行');
+    const s = screen(w.app);
+    expect(s).toContain('> 第一行');
+    expect(s).toMatch(/│ {3}第二行/);
+    expect(s).toMatch(/│ {3}第三行/);
+    w.app.input('\r');
+    await tick();
+    const sent = w.calls.filter((c) => c.method === 'captain.send').at(-1);
+    expect(JSON.stringify(sent?.params)).toContain('第一行\\n第二行\\n第三行');
+    expect(screen(w.app)).not.toContain('第二行');
+  });
+
   test('^b B opens the page in the browser; ^b [ scrolls back on the task page only', async () => {
     const w = await ready();
     w.app.input('\x02[');

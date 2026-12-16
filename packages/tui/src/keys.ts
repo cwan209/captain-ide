@@ -184,6 +184,8 @@ export class KeyParser {
     const params = (m[1] ?? '').split(';');
     if (final === '~') return key(TILDE[params[0] ?? ''] ?? raw, raw, mods(params[1]));
     if (final === 'Z') return key('tab', raw, { shift: true });
+    // CSI u (kitty / fixterms): only Enter matters here, so Shift+Enter can mean newline.
+    if (final === 'u' && params[0] === '13') return key('enter', raw, mods(params[1]));
     const name = CSI_FINAL[final];
     if (name !== undefined) return key(name, raw, mods(params[1]));
     return key(raw, raw);
@@ -200,7 +202,9 @@ function parseSingle(ch: string): Key {
     shift: false,
     ...extra,
   });
-  if (ch === '\r' || ch === '\n') return k('enter');
+  if (ch === '\r') return k('enter');
+  // Ctrl+J: a newline in text boxes; Enter sends (raw mode keeps \r and \n apart).
+  if (ch === '\n') return k('j', { ctrl: true });
   if (ch === '\t') return k('tab');
   if (c === 0x7f || c === 0x08) return k('backspace');
   if (c === 0x00) return k('space', { ctrl: true });

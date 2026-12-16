@@ -15,6 +15,8 @@ export interface Ui {
   needsIdx: number;
   linkIdx: number;
   chatInput: string;
+  /** Captain chat lines scrolled back from the newest (0 = following new messages). */
+  chatBack: number;
   /** `i` on a tree node: the message being typed inside the node's box. */
   inline: { nodeId: string; text: string } | null;
   /** `n` on a permission card, or `a` on a question: the text being typed under the card. */
@@ -64,6 +66,7 @@ export function initialUi(): Ui {
     needsIdx: 0,
     linkIdx: 0,
     chatInput: '',
+    chatBack: 0,
     inline: null,
     reply: null,
     zoom: false,
