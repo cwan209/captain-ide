@@ -657,6 +657,28 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     expect(screen(w.app)).toContain('要在 TUI 外面跑');
   });
 
+  test('^b : long output starts at the top and scrolls; q closes it', async () => {
+    const text = Array.from({ length: 100 }, (_, i) => `row ${String(i + 1)}`).join('\n');
+    const w = await ready({ runCli: () => Promise.resolve({ code: 0, out: text }) });
+    w.app.input('\x02:');
+    w.app.input('task tree\r');
+    await tick();
+    let s = screen(w.app);
+    expect(s).toMatch(/row 1\b/);
+    expect(s).toContain('1–36/100');
+    expect(s).not.toContain('row 100');
+    w.app.input('j');
+    s = screen(w.app);
+    expect(s).not.toMatch(/row 1\b/);
+    expect(s).toContain('2–37/100');
+    w.app.input('G');
+    expect(screen(w.app)).toContain('row 100');
+    w.app.input('\x1b[<64;70;20M');
+    expect(screen(w.app)).toContain('62–97/100');
+    w.app.input('q');
+    expect(screen(w.app)).not.toContain('row 100');
+  });
+
   test('^b B opens the page in the browser; ^b [ scrolls back on the task page only', async () => {
     const w = await ready();
     w.app.input('\x02[');
