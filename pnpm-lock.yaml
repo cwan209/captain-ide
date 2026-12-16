@@ -173,6 +173,25 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/tui:
+    dependencies:
+      '@captain/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@captain/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@xterm/headless':
+        specifier: ^6.0.0
+        version: 6.0.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22.19.0
+        version: 22.20.8
+      esbuild:
+        specifier: ^0.27.7
+        version: 0.27.7
+
   packages/ui:
     dependencies:
       '@captain/protocol':
@@ -209,6 +228,9 @@ importers:
       '@captain/protocol':
         specifier: workspace:*
         version: link:../packages/protocol
+      '@xterm/headless':
+        specifier: ^6.0.0
+        version: 6.0.0
       yaml:
         specifier: ^2.8.0
         version: 2.9.1
