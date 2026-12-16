@@ -29,8 +29,9 @@ export function workerGitPolicy(branch: string): Pick<RunPolicy, 'allowRules' | 
 
 /**
  * A leader plans, answers and checks; it never writes code (Luke 12/16: "lock it"). Only read tools
- * exist, Bash runs without asking only for `capi`, read-only git and reading or opening PRs, and
- * dontAsk refuses everything else instead of asking, so no approval can turn it into a worker.
+ * exist, Bash runs only for `capi`, read-only git and reading or opening PRs, being sandboxed
+ * approves nothing by itself, and dontAsk refuses everything else instead of asking, so no
+ * approval can turn it into a worker.
  */
 export const LEADER_POLICY = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
@@ -51,6 +52,10 @@ export const LEADER_POLICY = {
     'Bash(gh pr create *)',
   ],
   permissionMode: 'dontAsk',
+  // Without these, any command that runs in the sandbox is approved for being sandboxed, so the
+  // allow list above locked nothing (Mac mini 12/16: `capi … | python3 -c …` ran).
+  sandboxAutoAllow: false,
+  sandboxEscape: false,
 } as const satisfies RunPolicy;
 
 /**
@@ -69,6 +74,8 @@ export function withRoleRules(
       allowedTools: LEADER_POLICY.allowedTools,
       allowRules: LEADER_POLICY.allowRules,
       permissionMode: LEADER_POLICY.permissionMode,
+      sandboxAutoAllow: LEADER_POLICY.sandboxAutoAllow,
+      sandboxEscape: LEADER_POLICY.sandboxEscape,
     };
   }
   if (role !== 'worker' || branch === null) return base;

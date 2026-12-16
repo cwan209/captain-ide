@@ -23,6 +23,11 @@ export interface LeaderDeps {
   defaultModel: string;
   bus: Bus;
   log: Logger;
+  /**
+   * Hand a tree whose subtasks are all done to verification (task.verify), when verification runs
+   * on its own. Unset: the leader is asked to do it.
+   */
+  verifyTree?: (rootId: TaskId) => Promise<unknown>;
 }
 
 const FINISHED = new Set(['done', 'cancelled']);
@@ -41,15 +46,16 @@ Your job:
   then \`capi plan approve <id> --expect-version <v>\`; change order with \`capi task block\` / \`unblock\`.
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (\`capi run start <task>\`), change it, or ask the person.
-- When every subtask is done, check the whole result against the acceptance above, then set this
-  task to verify: \`capi task set <id> --intent verify --expect-version <v>\` (read <v> with
+- When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
+  set it to verify: \`capi task set <id> --intent verify --expect-version <v>\`, reading <v> with
   \`capi task get <id> --json\` first).
 - Do not poll: every change in your tree and every question for you comes to you as a message,
   with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
   Look things up only when a message leaves you unsure.
 - You can read files, git history and PRs, and run \`capi\`, but you cannot edit, commit or run
-  anything else: such commands are refused, not asked. Run one plain command per Bash call (no
-  pipes, \`&&\` or \`$(…)\`).`;
+  anything else: such commands are refused, not asked. Run one plain command per Bash call: no
+  pipes, \`&&\`, \`;\`, loops, \`$VAR\` or \`$(…)\`. A refused command means only that form is refused;
+  the plain \`capi\` commands above always work.`;
 
 /**
  * One leader run per top-level task that is being worked on (§11): started when the task has
@@ -145,10 +151,16 @@ export class Leaders {
       if (!alive) continue;
       if (open.length === 0 && !this.toldDone.has(root.id)) {
         this.toldDone.add(root.id);
-        this.note(
-          root.id,
-          "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
-        );
+        if (this.d.verifyTree === undefined || root.intent !== 'todo') {
+          this.note(
+            root.id,
+            "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
+          );
+        } else {
+          // Done by the daemon, not left to the leader: on the Mac mini (12/16) a Haiku leader
+          // had a command refused here, decided it could not set verify, and the tree sat for 13 min.
+          await this.handOver(root);
+        }
       }
       if (open.length > 0) this.toldDone.delete(root.id);
       await this.flush(root, leader.id);
@@ -184,6 +196,31 @@ export class Leaders {
     this.d.bus.emit('core.events', out.events);
     this.d.log.info('leader resumed', { task: root.id, run: leader.id });
     return leader;
+  }
+
+  private async handOver(root: TaskNode): Promise<void> {
+    const core = this.d.core();
+    try {
+      const out = core.cmd.tasks.update(
+        { actor: 'system', now: this.d.now() },
+        { id: root.id, expectVersion: root.version, patch: { intent: 'verify' } },
+      );
+      this.d.bus.emit('core.events', out.events);
+      await this.d.verifyTree?.(root.id);
+      this.note(
+        root.id,
+        "Every subtask is done. Captain set this task to verify and started its verifier against this task's acceptance; you will hear the result. If it fails, decide what to change.",
+      );
+    } catch (err) {
+      this.d.log.warn('could not hand a finished tree to verification', {
+        task: root.id,
+        ...errorFields(err),
+      });
+      this.note(
+        root.id,
+        "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
+      );
+    }
   }
 
   private note(rootId: TaskId, line: string): void {

@@ -9,7 +9,7 @@ import { quietLog } from './helpers.ts';
 const ctx = (actor: 'user' | 'captain' = 'user'): Ctx => ({ actor, now: new Date().toISOString() });
 const ready = { brief: 'b', acceptance: 'a' };
 
-function setup() {
+function setup(opts: { verifyTree?: (id: string) => Promise<void> } = {}) {
   const core = createCore(openDb(':memory:'));
   const started: StartRunRequest[] = [];
   const sent: { runId: RunId; text: string }[] = [];
@@ -44,6 +44,7 @@ function setup() {
     defaultModel: 'haiku',
     bus,
     log: quietLog,
+    ...(opts.verifyTree === undefined ? {} : { verifyTree: opts.verifyTree }),
   });
   // What the scheduler does: everything core commits reaches the leaders.
   const track = <T extends { events: Parameters<Leaders['observe']>[0] }>(out: T): T => {
@@ -183,5 +184,28 @@ describe('leaders (§11)', () => {
     }
     await leaders.pass();
     expect(stopped).toEqual([resumed.id]);
+  });
+
+  test('with verification on its own, a finished tree is handed to it, not left to the leader', async () => {
+    const verified: string[] = [];
+    const { core, leaders, sent, track } = setup({
+      verifyTree: (id) => {
+        verified.push(id);
+        return Promise.resolve();
+      },
+    });
+    const root = task(core, 'Ship it');
+    const a = task(core, 'a', root.id);
+    await leaders.pass();
+    for (const [v, intent] of [
+      [0, 'verify'],
+      [1, 'done'],
+    ] as const) {
+      track(core.cmd.tasks.update(ctx(), { id: a.id, expectVersion: v, patch: { intent } }));
+    }
+    await leaders.pass();
+    expect(verified).toEqual([root.id]);
+    expect(core.query.tasks.get({ id: root.id }).task.intent).toBe('verify');
+    expect(sent.at(-1)?.text).toContain('Captain set this task to verify');
   });
 });

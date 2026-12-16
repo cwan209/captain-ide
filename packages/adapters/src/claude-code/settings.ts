@@ -49,9 +49,14 @@ export interface ClaudeSettings extends Partial<ClaudeSandboxSettings> {
   >;
   statusLine: { type: 'command'; command: string };
   crossSessionInbound: 'accept';
+  disableClaudeAiConnectors?: true;
 }
 
-export function buildSettings(capPath: string, sandbox?: SandboxSpec): ClaudeSettings {
+export function buildSettings(
+  capPath: string,
+  sandbox?: SandboxSpec,
+  opts: { claudeAiConnectors?: boolean } = {},
+): ClaudeSettings {
   const cap = shellQuote(capPath);
   const hooks: ClaudeSettings['hooks'] = {};
   for (const event of HOOK_EVENTS) {
@@ -74,6 +79,11 @@ export function buildSettings(capPath: string, sandbox?: SandboxSpec): ClaudeSet
     statusLine: { type: 'command', command: `${cap} hook statusline` },
     // Default is `hold` (ask a person). Without this, Captain's messages wait forever (spike §2).
     crossSessionInbound: 'accept',
+    // The person's claude.ai connectors (Gmail, Drive, Notion…) are not for agents: on the Mac mini
+    // (12/16) a leader started with 158 of their tool definitions, ~160k tokens, before doing
+    // anything. Agents get only the MCP servers Captain gives them (--mcp-config). Captain itself
+    // keeps them: it talks to the person, who may point it at their own connectors.
+    ...(opts.claudeAiConnectors === true ? {} : { disableClaudeAiConnectors: true as const }),
     ...(sandbox === undefined ? {} : buildSandbox(sandbox)),
   };
 }

@@ -3,7 +3,7 @@ import { ConnectorsService } from '../domains/connectors/service.ts';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
-import { CaptainError, type DaemonPhase, type Role } from '@captain/protocol';
+import { CaptainError, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
@@ -295,6 +295,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       bus.emit('core.events', out.events);
     },
   });
+  // Set once the verify service exists; leaders only call it later, from a scheduler pass.
+  let verifyRef: VerifyService | null = null;
   const scheduler = new Scheduler({
     leaders: new Leaders({
       core: () => core,
@@ -305,6 +307,14 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       defaultModel: config.defaultModel,
       bus,
       log: log.child({ domain: 'leaders' }),
+      ...(config.verify.auto
+        ? {
+            verifyTree: (rootId: TaskId) => {
+              if (verifyRef === null) return Promise.reject(new Error('verify not started'));
+              return verifyRef.verify(rootId);
+            },
+          }
+        : {}),
     }),
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
@@ -331,7 +341,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'finished' }),
   });
-  const verify = new VerifyService({
+  const verify: VerifyService = new VerifyService({
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
     sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
@@ -354,6 +364,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     auto: config.verify.auto,
     commandTimeoutMs: config.verify.commandTimeoutMs,
   });
+  verifyRef = verify;
   live = { core, runs, git, captain, sources, subscriptions, verify };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,

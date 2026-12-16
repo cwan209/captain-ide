@@ -26,15 +26,18 @@ export type { CommandResult, RunCommand };
 
 /**
  * A verifier reads, runs and judges; it never edits (§10.4, §13). No edit tools exist. Bash runs in
- * the sandbox without asking (it has to run the program to judge it), is never retried outside it,
- * and nothing asks: on the Mac mini (12/16) dontAsk refused its sandboxed commands too, and Haiku
- * then quit without a verdict. That it changed nothing is checked by the daemon, not trusted: a
- * verdict from a verifier whose worktree changed is void.
+ * the sandbox without asking (it has to run the program to judge it) and is never retried outside
+ * it. Commands Claude will not approve by sandbox alone (`$VAR`, `$?`, `$(…)`, loops) are refused;
+ * the brief says to avoid them, and a panel that records nothing is retried once. That it changed
+ * nothing is checked by the daemon, not trusted: a verdict from a verifier whose worktree changed
+ * is void.
  */
 export const VERIFIER_POLICY: RunPolicy = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
   allowRules: ['Read', 'Grep', 'Glob', 'Bash(capi *)'],
-  permissionMode: 'default',
+  // Nothing asks: a person approving a verifier's commands one by one defeats it (Mac mini round 2:
+  // 3 of 4 verifiers asked, each for a command with `$?`). Sandboxed plain commands still run.
+  permissionMode: 'dontAsk',
   sandboxEscape: false,
   noUserMcp: true,
 };
@@ -494,7 +497,7 @@ export class VerifyService {
         'Count the acceptance criteria. For each, decide from what you read whether it holds. Then run exactly once:',
         '`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary "<one line per criterion that does not hold, with why; or: all N criteria hold>"`',
         'pass = every criterion holds; partial = some do; fail = none do, or the work is missing.',
-        'You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. If a command is refused or fails, judge from what you can read, and say so in the summary. Always record a verdict before you stop, even an uncertain one.',
+        'You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. Run plain commands, one per Bash call: no shell variables, no `$?`, no `$(…)`, no loops; such commands are refused. The output already shows whether a command failed. If a command is refused or fails, judge from what you can read, and say so in the summary. Always record a verdict before you stop, even an uncertain one.',
       ].join('\n\n'),
     ].join('\n\n');
   }

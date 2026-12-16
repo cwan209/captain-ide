@@ -41,6 +41,9 @@ describe('worker git policy (Luke 12/16: commit and push need no approval)', () 
     expect(p.allowedTools).toEqual(['Bash', 'Read', 'Grep', 'Glob']);
     expect(p.allowRules).toEqual(LEADER_POLICY.allowRules);
     expect(p.permissionMode).toBe('dontAsk');
+    // Being sandboxed approves nothing for a leader: only its allow list does.
+    expect(p.sandboxAutoAllow).toBe(false);
+    expect(p.sandboxEscape).toBe(false);
     expect(p.allowRules).not.toContain('Bash(git commit *)');
     expect(p.allowRules?.every((r) => !r.startsWith('Bash(git push'))).toBe(true);
   });

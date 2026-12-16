@@ -628,4 +628,46 @@ describe('sandbox escape', () => {
         .sandbox.allowUnsandboxedCommands,
     ).toBe(false);
   });
+
+  test('a policy without auto-allow approves sandboxed commands only by its allow rules', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: [],
+    };
+    const s = JSON.parse(
+      claude.plan(
+        spec({
+          sandbox,
+          role: 'leader',
+          policy: { sandboxAutoAllow: false, sandboxEscape: false },
+        }),
+      ).setupFiles[0]?.content ?? '{}',
+    ) as { sandbox: { autoAllowBashIfSandboxed: boolean; allowUnsandboxedCommands: boolean } };
+    expect(s.sandbox).toMatchObject({
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: false,
+    });
+  });
+});
+
+describe('claude.ai connectors', () => {
+  test('agents never get the person’s claude.ai connectors; Captain keeps them', () => {
+    const settingsOf = (role: SpawnSpec['role']) => {
+      const p = claude.plan(spec({ role }));
+      return {
+        settings: JSON.parse(p.setupFiles[0]?.content ?? '{}') as Record<string, unknown>,
+        env: p.env,
+      };
+    };
+    for (const role of ['worker', 'leader', 'verifier'] as const) {
+      const { settings, env } = settingsOf(role);
+      expect(settings['disableClaudeAiConnectors']).toBe(true);
+      expect(env['ENABLE_CLAUDEAI_MCP_SERVERS']).toBe('false');
+    }
+    const captain = settingsOf('captain');
+    expect(captain.settings['disableClaudeAiConnectors']).toBeUndefined();
+    expect(captain.env['ENABLE_CLAUDEAI_MCP_SERVERS']).toBeUndefined();
+  });
 });

@@ -84,7 +84,7 @@ function join(dir: string, ...parts: string[]): string {
 export interface ClaudeSandboxSettings {
   sandbox: {
     enabled: true;
-    autoAllowBashIfSandboxed: true;
+    autoAllowBashIfSandboxed: boolean;
     allowUnsandboxedCommands: boolean;
     filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
     network: { allowUnixSockets: string[]; allowedDomains: string[] };
@@ -110,7 +110,7 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
       // Inside the sandbox a Bash command needs no prompt. A command the sandbox stops may be
       // retried outside it, and that retry is a permission request like any other: it lands in
       // Needs you instead of failing silently with EPERM (Luke 12/16: out-of-scope work must ask).
-      autoAllowBashIfSandboxed: true,
+      autoAllowBashIfSandboxed: s.autoAllow !== false,
       allowUnsandboxedCommands: s.allowEscape !== false,
       filesystem: { denyRead: [...secrets, ...dirs], allowWrite, denyWrite },
       network: { allowUnixSockets: [s.socketPath], allowedDomains: [...s.allowedDomains] },

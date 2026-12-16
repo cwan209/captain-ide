@@ -125,4 +125,35 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     expect(stopped.outcome).toBe('met');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  test('a finished tree is verified on its own: PASS finishes the root and stops the leader', async () => {
+    const w = await world({
+      agents: { leader: 'idle', worker: 'complete-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Cache layer'} --phase draft --brief ${'ship'} --acceptance ${'shipped'}`;
+    await w.capJson`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+
+    await until(
+      'the root to be done',
+      async () => (await w.capJson<{ task: Task }>`task get ${root.id}`).task.intent === 'done',
+    );
+    const got = (await w.capJson<{ task: Task & { leaderRunId: string } }>`task get ${root.id}`)
+      .task;
+    const verdicts = await w.capJson<{
+      items: { stage: string; result: string }[];
+    }>`verdict list ${root.id}`;
+    expect(verdicts.items).toEqual([
+      expect.objectContaining({ stage: 'verifier', result: 'pass' }),
+    ]);
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${got.leaderRunId}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
+    expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 });

@@ -33,6 +33,11 @@ export interface RunPolicy {
    */
   sandboxEscape?: boolean;
   /**
+   * false: a sandboxed Bash command is not approved just for being sandboxed; only allowRules
+   * approve. For a leader, whose lock is its allow list (with dontAsk, everything else is refused).
+   */
+  sandboxAutoAllow?: boolean;
+  /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
    */
@@ -77,6 +82,8 @@ export interface SandboxSpec {
   secretFiles?: readonly string[];
   /** false: no retry outside the sandbox (RunPolicy.sandboxEscape). Default true. */
   allowEscape?: boolean;
+  /** false: sandboxed commands still need an allow rule (RunPolicy.sandboxAutoAllow). Default true. */
+  autoAllow?: boolean;
 }
 
 export interface SpawnSpec {

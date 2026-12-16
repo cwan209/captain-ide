@@ -36,6 +36,9 @@ export function buildEnv(spec: SpawnSpec, kind: LaunchPlan['kind']): Record<stri
   // Agents call `capi`; the daemon's own copy comes first so agent and daemon never differ (§7.7).
   const capDir = dirname(spec.capPath);
   env['PATH'] = env['PATH'] === undefined ? capDir : `${capDir}:${env['PATH']}`;
+  // Belt and braces with disableClaudeAiConnectors in --settings: the person's claude.ai
+  // connectors never reach an agent (Captain keeps them).
+  if (spec.role !== 'captain') env['ENABLE_CLAUDEAI_MCP_SERVERS'] = 'false';
   if (kind === 'pty') {
     env['TERM'] = 'xterm-256color';
     env['COLORTERM'] = 'truecolor';
@@ -128,6 +131,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
             ? {}
             : { secretFiles: [...(spec.sandbox.secretFiles ?? []), mcpPath] }),
           ...(p.sandboxEscape === false ? { allowEscape: false } : {}),
+          ...(p.sandboxAutoAllow === false ? { autoAllow: false } : {}),
         };
 
   return {
@@ -143,7 +147,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
     setupFiles: [
       {
         path: settingsPath,
-        content: `${JSON.stringify(buildSettings(spec.capPath, sandbox), null, 2)}\n`,
+        content: `${JSON.stringify(buildSettings(spec.capPath, sandbox, { claudeAiConnectors: spec.role === 'captain' }), null, 2)}\n`,
         mode: 0o600,
       },
       ...(mcpNames.length === 0
