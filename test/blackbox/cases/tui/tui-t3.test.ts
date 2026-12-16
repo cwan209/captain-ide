@@ -51,6 +51,99 @@ describe.skipIf(!realDaemonAvailable())('capi tui T3', { timeout: 120_000 }, () 
     expect(await tui.exited).toBe(0);
   });
 
+  test('arrow keys move the selection, in both cursor-key modes', async () => {
+    const w = await world();
+    await w.capJson`task new ${'Arrow A'}`;
+    await w.capJson`task new ${'Arrow B'}`;
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('▸ ⚪ Arrow A');
+    // Normal mode (CSI) and application mode (SS3), as terminals send them.
+    tui.write('\x1b[B');
+    await tui.waitFor('▸ ⚪ Arrow B');
+    tui.write('\x1bOA');
+    await tui.waitFor('▸ ⚪ Arrow A');
+    tui.write('\x1bOB');
+    await tui.waitFor('▸ ⚪ Arrow B');
+    tui.write('\x1b[A');
+    await tui.waitFor('▸ ⚪ Arrow A');
+    // Into the task page with enter, back with ^b 0.
+    tui.write('\r');
+    await tui.waitFor('home › ');
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
+  test('no tasks: the arrows scroll the captain chat back and forth', async () => {
+    const w = await world({ agents: { captain: 'captain' } });
+    for (let i = 1; i <= 8; i++) await w.capJson`captain send ${`msg ${String(i)}`}`;
+    const tui = ptyCapi(w, ['tui'], { cols: 100, rows: 14 });
+    await tui.waitFor('msg 8');
+    tui.write('\x1b[A');
+    await tui.waitFor('还有 1 行');
+    tui.write('\x1bOA\x1bOA');
+    await tui.waitFor('还有 3 行');
+    tui.write('\x1b[B\x1b[B\x1b[B');
+    await tui.waitFor((s) => !s.includes('还有') && s.includes('msg 8'));
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
+  test('chat input takes several lines (Ctrl+J, Alt+Enter) and Enter sends them', async () => {
+    const w = await world({ agents: { captain: 'captain' } });
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('还没有任务');
+    tui.write('c');
+    tui.write('line one\nline two\x1b\rline three');
+    await tui.waitFor((s) => s.includes('> line one') && s.includes('  line three'));
+    tui.write('\r');
+    const history = await until(async () => {
+      const h = await w.capJson<{ items: { kind: string; body: string }[] }>`captain history`;
+      return h.items.find((m) => m.kind === 'user_text') ? h.items : undefined;
+    });
+    expect(history.find((m) => m.kind === 'user_text')?.body).toContain(
+      'line one\nline two\nline three',
+    );
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
+  test('^b h: archived tasks with their tree; r restores, D twice deletes for good', async () => {
+    const w = await world();
+    const { task: keep } = await w.capJson<{ task: Task }>`task new ${'Keep 任务'}`;
+    const { task: old } = await w.capJson<{ task: Task }>`task new ${'Old 任务'}`;
+    await w.capJson`task new ${'Old 子任务'} --parent ${old.id}`;
+    await w.capJson`task archive ${old.id}`;
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('Keep 任务');
+    expect(tui.screen()).not.toContain('Old 任务');
+
+    tui.write(`${CTRL_B}h`);
+    const list = await tui.waitFor('已归档 (1)');
+    expect(list).toContain('▸ Old 任务');
+    expect(list).toContain('└ Old 子任务');
+    tui.write('r');
+    await tui.waitFor('没有归档的任务');
+    expect((await getTask(w, old.id)).archivedAt).toBeNull();
+    tui.write('q');
+    await tui.waitFor('Old 任务');
+
+    await w.capJson`task archive ${old.id}`;
+    await tui.waitFor((s) => !s.includes('Old 任务'));
+    tui.write(`${CTRL_B}h`);
+    await tui.waitFor('▸ Old 任务');
+    tui.write('D');
+    const armed = await tui.waitFor('再按一次 D 彻底删除');
+    expect(armed).toContain('会删掉 2 个任务');
+    expect((await getTask(w, old.id)).archivedAt).not.toBeNull();
+    tui.write('D');
+    await tui.waitFor('没有归档的任务');
+    const gone = await w.capArgv(['task', 'get', old.id, '--json']);
+    expect(gone.code).not.toBe(0);
+    expect((await getTask(w, keep.id)).archivedAt).toBeNull();
+    tui.write(`q${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
   test('mouse: click selects, double-click opens, right-click menu, click home', async () => {
     const w = await world();
     await w.capJson`task new ${'Alpha 任务'}`;

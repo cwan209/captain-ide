@@ -57,6 +57,17 @@ describe('key parser', () => {
     expect(names(p.push('2;3M'))).toEqual(['mouse:down:left@11,2']);
   });
 
+  test('Enter vs newline keys: Ctrl+J, Alt+Enter, CSI u Shift+Enter', () => {
+    const p = new KeyParser();
+    expect(names(p.push('\r\n\x1b\r\x1b[13;2u\x1b[13u'))).toEqual([
+      'enter',
+      'C-j',
+      'M-enter',
+      'S-enter',
+      'enter',
+    ]);
+  });
+
   test('a sequence split across chunks waits for the rest', () => {
     const p = new KeyParser();
     expect(p.push('\x1b[')).toEqual([]);

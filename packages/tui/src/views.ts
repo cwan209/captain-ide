@@ -16,7 +16,7 @@ import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
 import { drawBoxes, drawList, layoutBoxes, listOrder, scrollTo } from './tree.ts';
-import { asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
+import { type Archived, asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
 import { fit, textWidth, truncate, wrap } from './width.ts';
 
 export interface Frame {
@@ -184,7 +184,9 @@ function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } |
     kind: 'home-focus',
     focus: 'chat',
   });
-  const inputH = 1;
+  // The input grows with what is typed (Alt+Enter / Ctrl+J add lines), up to a third of the panel.
+  const inputLines = chatInputLines(ui.chatInput, body.w - 1);
+  const inputH = Math.max(1, Math.min(inputLines.length, Math.floor(body.h / 3)));
   const area = { ...body, h: Math.max(0, body.h - inputH - 1) };
   const lines: { text: string; style: Style }[] = [];
   for (const l of chatLines(d.chat)) {
@@ -215,24 +217,34 @@ function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } |
   }
   if (lines.length === 0)
     lines.push({ text: '跟 captain 说要做什么（c 或 ^b C 到这里打字）', style: S.dim });
-  lines.slice(-area.h).forEach((l, i) => g.text(area.x, area.y + i, l.text, l.style, area));
-  const iy = body.y + body.h - 1;
+  const maxBack = Math.max(0, lines.length - area.h);
+  ui.chatBack = Math.min(ui.chatBack, maxBack);
+  const end0 = lines.length - ui.chatBack;
+  lines
+    .slice(Math.max(0, end0 - area.h), end0)
+    .forEach((l, i) => g.text(area.x, area.y + i, l.text, l.style, area));
+  if (ui.chatBack > 0) {
+    const hint = ` ↓ 还有 ${String(ui.chatBack)} 行 `;
+    g.text(area.x + area.w - textWidth(hint), area.y + area.h - 1, hint, S.accent, area);
+  }
+  const iy = body.y + body.h - inputH;
   g.text(body.x, iy - 1, '─'.repeat(body.w), S.border, body);
-  const shown = `> ${ui.chatInput}`;
-  const tail = textWidth(shown) > body.w - 1 ? `…${truncateLeft(shown, body.w - 2)}` : shown;
-  const end = g.text(body.x, iy, tail, focused ? S.text : S.dim, body);
-  return { x: Math.min(end, body.x + body.w - 1), y: iy };
+  // The newest lines stay visible: that is where the cursor is.
+  const shown = inputLines.slice(-inputH);
+  let end = body.x;
+  shown.forEach((l, i) => {
+    end = g.text(body.x, iy + i, l, focused ? S.text : S.dim, body);
+  });
+  return { x: Math.min(end, body.x + body.w - 1), y: iy + shown.length - 1 };
 }
 
-function truncateLeft(s: string, w: number): string {
-  const chars = Array.from(s);
-  let out = '';
-  for (let i = chars.length - 1; i >= 0; i--) {
-    const next = `${chars[i] ?? ''}${out}`;
-    if (textWidth(next) > w) break;
-    out = next;
-  }
-  return out;
+/** The chat input as screen lines: "> " on the first, two spaces after a break, wrapped. */
+function chatInputLines(text: string, w: number): string[] {
+  return text.split('\n').flatMap((line, i) => {
+    const prefixed = `${i === 0 ? '> ' : '  '}${line}`;
+    const wrapped = wrap(prefixed, Math.max(4, w));
+    return wrapped.length === 0 ? [prefixed] : wrapped;
+  });
 }
 
 function drawTreePanel(
@@ -250,7 +262,7 @@ function drawTreePanel(
   if (!tree) return null;
   const sel = tree.sel?.id ?? null;
   const items = treeItems(d, tree.nodes, !compact).map((it) =>
-    ui.inline?.nodeId === it.id ? { ...it, input: ui.inline.text } : it,
+    ui.inline?.nodeId === it.id ? { ...it, input: ui.inline.text.replace(/\n/g, ' ⏎ ') } : it,
   );
   if (ui.treeMode === 'list') {
     const idx = listOrder(items).findIndex((x) => x.item.id === sel);
@@ -462,7 +474,7 @@ function drawDetail(
         g.text(ci.x, cy++, l, S.text, ci);
       const last = ci.y + ci.h - 1;
       if (ui.reply?.askId === ask.id) {
-        const end = g.text(ci.x, last, `> ${ui.reply.text}`, S.text, ci);
+        const end = g.text(ci.x, last, `> ${ui.reply.text.replace(/\n/g, ' ⏎ ')}`, S.text, ci);
         cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
       } else {
         const keys =
@@ -582,6 +594,8 @@ const HELP = [
   ['^b &', '归档主任务（按两次）'],
   ['^b [', '终端回看（q 退出）'],
   ['^b :', '跑一条 capi 命令'],
+  ['^b h', '已归档的任务：看树、恢复、彻底删除'],
+  ['enter / ⌥enter', '发送 / 换行（也可 ^j；支持的终端里 ⇧enter）'],
   ['^b B', '在浏览器打开这一页'],
   ['^b ^b', '把 Ctrl+b 发给 agent'],
   ['^b d', '退出（agent 继续跑）'],
@@ -659,4 +673,62 @@ export function drawOutput(g: Grid, out: Output): void {
   lines
     .slice(out.top, out.top + a.h)
     .forEach((l, i) => g.text(a.x, a.y + i, l, { ...S.text, bg }, a));
+}
+
+/** `^b h`: archived tasks on the left, the selected one's subtree on the right. */
+export function drawArchived(g: Grid, a: Archived): void {
+  const w = Math.min(120, g.cols - 4);
+  const h = Math.min(g.rows - 2, 30);
+  const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
+  const bg = '#15181D';
+  g.fill(r, { ...S.text, bg });
+  const body = panel(
+    g,
+    r,
+    `已归档 (${String(a.items.length)}) · j/k 选 · r 恢复 · D 彻底删除（按两次）· q 关闭`,
+    true,
+  );
+  const st = { ...S.text, bg };
+  const dim = { ...S.dim, bg };
+  if (a.loading) {
+    g.text(body.x, body.y, '加载中…', dim, body);
+    return;
+  }
+  if (a.items.length === 0) {
+    g.text(body.x, body.y, '没有归档的任务', dim, body);
+    return;
+  }
+  const footer = a.armed ? wrap(a.armed.summary, body.w) : [];
+  const listH = body.h - (footer.length > 0 ? footer.length + 1 : 0);
+  const leftW = Math.floor(body.w * 0.45);
+  const top = Math.max(0, a.index - listH + 1);
+  a.items.slice(top, top + listH).forEach((it, i) => {
+    const sel = top + i === a.index;
+    const day = (it.root.archivedAt ?? '').slice(0, 10);
+    const line = `${sel ? '▸ ' : '  '}${it.root.title}`;
+    const right = `${String(it.nodes.length)} 个 · ${day}`;
+    const rowSt = sel ? { ...S.selected } : st;
+    if (sel) g.fill({ x: body.x, y: body.y + i, w: leftW, h: 1 }, rowSt);
+    g.text(body.x, body.y + i, fit(line, leftW - textWidth(right) - 1), rowSt, body);
+    g.text(body.x + leftW - textWidth(right), body.y + i, right, sel ? rowSt : dim, body);
+  });
+  // The selected subtree, indented, as it was when archived.
+  const cur = a.items[a.index];
+  if (cur) {
+    const depth = new Map<string, number>([[cur.root.id, 0]]);
+    const tx = body.x + leftW + 2;
+    const area = { x: tx, y: body.y, w: body.w - leftW - 2, h: listH };
+    cur.nodes.slice(0, listH).forEach((n, i) => {
+      const dd = n.parentId === null ? 0 : (depth.get(n.parentId) ?? 0) + 1;
+      depth.set(n.id, dd);
+      g.text(
+        tx,
+        body.y + i,
+        `${'  '.repeat(dd)}${dd > 0 ? '└ ' : ''}${n.title}`,
+        i === 0 ? st : dim,
+        area,
+      );
+    });
+  }
+  footer.forEach((l, i) => g.text(body.x, body.y + listH + 1 + i, l, { ...S.red, bg }, body));
 }
