@@ -2099,7 +2099,7 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
   加法 → "Message agent" 再问一个乘法，终端里看到答案 → Stop run 走 daemon 的确认页 → 回放 → `capi uninstall --purge`。
 - **每步截图 + 独立验收**：脚本每步截图；结束后另起一个 `claude -p`（只有 Read 工具，不加载用户设置、hooks、MCP），只给它每步的动作、
   预期、截图和文字证据，不给脚本和脚本自己的判定，逐步判 pass / fail / unclear。脚本全过且验收者每步都同意才算通过。
-- **便宜模型**：Captain 用 sonnet，worker 用 haiku，验收用 sonnet（都可改）。这要求 `capi daemon install` 把
+- **便宜模型**：Captain 用 sonnet，worker 用 haiku，验收用 haiku（Luke 12/16 定；都可改）。这要求 `capi daemon install` 把
   `CAPTAIN_WEB_PORT`、`CAPTAIN_DEFAULT_MODEL`、`CAPTAIN_CAPTAIN_MODEL`、`CAPTAIN_GITHUB_WATCH` 也写进 plist（重装时沿用旧值），
   在 config.json（§15）出现之前它们只能靠环境变量。
 - **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout

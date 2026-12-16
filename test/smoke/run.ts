@@ -38,7 +38,7 @@ const { values } = parseArgs({
     port: { type: 'string', default: '4891' },
     'captain-model': { type: 'string', default: 'sonnet' },
     'worker-model': { type: 'string', default: 'haiku' },
-    'verifier-model': { type: 'string', default: 'sonnet' },
+    'verifier-model': { type: 'string', default: 'haiku' },
     claude: { type: 'string', default: 'claude' },
     keep: { type: 'boolean', default: false },
     headed: { type: 'boolean', default: false },

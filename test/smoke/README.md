@@ -11,7 +11,7 @@ node test/smoke/run.ts --video --headed         # watch it; video lands in the r
 ```
 
 Options: `--captain-model` (default `sonnet`), `--worker-model` (`haiku`), `--verifier-model`
-(`sonnet`), `--port` (`4891`), `--keep` (leave the install running to poke at it), `--no-verify`,
+(`haiku`), `--port` (`4891`), `--keep` (leave the install running to poke at it), `--no-verify`,
 `--report-issue` (open/comment/close the `smoke-test` GitHub issue).
 
 ## What it covers
