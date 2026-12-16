@@ -23,6 +23,11 @@ export interface LeaderDeps {
   defaultModel: string;
   bus: Bus;
   log: Logger;
+  /**
+   * Hand a tree whose subtasks are all done to verification (task.verify), when verification runs
+   * on its own. Unset: the leader is asked to do it.
+   */
+  verifyTree?: (rootId: TaskId) => Promise<unknown>;
 }
 
 const FINISHED = new Set(['done', 'cancelled']);
@@ -41,8 +46,16 @@ Your job:
   then \`capi plan approve <id> --expect-version <v>\`; change order with \`capi task block\` / \`unblock\`.
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (\`capi run start <task>\`), change it, or ask the person.
-- When every subtask is done, check the whole result against the acceptance above, then set this
-  task to verify: \`capi task set <id> --intent verify --expect-version <v>\`.`;
+- When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
+  set it to verify: \`capi task set <id> --intent verify --expect-version <v>\`, reading <v> with
+  \`capi task get <id> --json\` first).
+- Do not poll: every change in your tree and every question for you comes to you as a message,
+  with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
+  Look things up only when a message leaves you unsure.
+- You can read files, git history and PRs, and run \`capi\` and other commands, but this directory
+  and its git history are read-only for you: you cannot edit or commit. When code must change,
+  add a subtask or send the work back to its worker. A command that fails on a read-only file
+  means exactly that; the \`capi\` commands above always work.`;
 
 /**
  * One leader run per top-level task that is being worked on (§11): started when the task has
@@ -119,8 +132,7 @@ export class Leaders {
       if (root.parentId !== null || root.archivedAt !== null) continue;
       const below = subtree(root.id);
       if (below.length === 0) continue;
-      const leader =
-        root.leaderRunId === null ? null : core.query.runs.get({ id: root.leaderRunId }).run;
+      const leader = this.currentLeader(root);
       const alive = leader !== null && (leader.state === 'queued' || isLive(leader.state));
 
       if (FINISHED.has(root.intent)) {
@@ -139,13 +151,75 @@ export class Leaders {
       if (!alive) continue;
       if (open.length === 0 && !this.toldDone.has(root.id)) {
         this.toldDone.add(root.id);
-        this.note(
-          root.id,
-          "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
-        );
+        if (this.d.verifyTree === undefined || root.intent !== 'todo') {
+          this.note(
+            root.id,
+            "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
+          );
+        } else {
+          // Done by the daemon, not left to the leader: on the Mac mini (12/16) a Haiku leader
+          // had a command refused here, decided it could not set verify, and the tree sat for 13 min.
+          await this.handOver(root);
+        }
       }
       if (open.length > 0) this.toldDone.delete(root.id);
       await this.flush(root, leader.id);
+    }
+  }
+
+  /**
+   * The tree's leader run. After a daemon restart the recorded run is interrupted and a resumed run
+   * carries on its session; follow the resume chain and record the newest one, or the leader would
+   * hear nothing and never be stopped.
+   */
+  private currentLeader(root: TaskNode): Run | null {
+    if (root.leaderRunId === null) return null;
+    const core = this.d.core();
+    let leader = core.query.runs.get({ id: root.leaderRunId }).run;
+    if (leader.state === 'queued' || isLive(leader.state)) return leader;
+    const leaders = core.query.runs
+      .list({ taskId: root.id, limit: 200 })
+      .items.filter((r) => r.role === 'leader');
+    const seen = new Set<RunId>([leader.id]);
+    for (;;) {
+      const from: RunId = leader.id;
+      const next = leaders.find((r) => r.resumedFrom === from && !seen.has(r.id));
+      if (next === undefined) break;
+      seen.add(next.id);
+      leader = next;
+    }
+    if (leader.id === root.leaderRunId) return leader;
+    const out = core.cmd.tasks.setLeader(
+      { actor: 'system', now: this.d.now() },
+      { id: root.id, runId: leader.id },
+    );
+    this.d.bus.emit('core.events', out.events);
+    this.d.log.info('leader resumed', { task: root.id, run: leader.id });
+    return leader;
+  }
+
+  private async handOver(root: TaskNode): Promise<void> {
+    const core = this.d.core();
+    try {
+      const out = core.cmd.tasks.update(
+        { actor: 'system', now: this.d.now() },
+        { id: root.id, expectVersion: root.version, patch: { intent: 'verify' } },
+      );
+      this.d.bus.emit('core.events', out.events);
+      await this.d.verifyTree?.(root.id);
+      this.note(
+        root.id,
+        "Every subtask is done. Captain set this task to verify and started its verifier against this task's acceptance; you will hear the result. If it fails, decide what to change.",
+      );
+    } catch (err) {
+      this.d.log.warn('could not hand a finished tree to verification', {
+        task: root.id,
+        ...errorFields(err),
+      });
+      this.note(
+        root.id,
+        "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
+      );
     }
   }
 
@@ -162,11 +236,40 @@ export class Leaders {
     try {
       await this.d.sendToRun(
         leaderId,
-        `[captain] News in your tree "${root.title}":\n${lines.map((l) => `- ${l}`).join('\n')}`,
+        `[captain] News in your tree "${root.title}":\n${lines.map((l) => `- ${l}`).join('\n')}\n\n${this.snapshot(root, leaderId)}`,
       );
     } catch (err) {
       this.d.log.warn('could not tell the leader', { leader: leaderId, ...errorFields(err) });
     }
+  }
+
+  /**
+   * Where the tree stands, sent with every piece of news so the leader need not look it up: on the
+   * Mac mini (12/16) a Haiku leader polled `task tree` and `ask list` until its context reached
+   * 224k tokens and it cost 95% of the run.
+   */
+  private snapshot(root: TaskNode, leaderId: RunId): string {
+    const core = this.d.core();
+    const nodes = core.query.tasks.nodes();
+    const lines: string[] = [];
+    const walk = (id: TaskId, depth: number): void => {
+      const kids = [...nodes.values()]
+        .filter((n) => n.parentId === id && n.archivedAt === null)
+        .sort((a, b) => a.ord - b.ord);
+      for (const n of kids) {
+        lines.push(`${'  '.repeat(depth)}- ${n.id} "${n.title}": ${n.intent}`);
+        walk(n.id, depth + 1);
+      }
+    };
+    walk(root.id, 0);
+    const asks = core.query.asks
+      .list({ state: 'open', routeTo: `leader:${leaderId}`, limit: 20 })
+      .items.map((a) => `- ${a.id} (${a.kind}): ${a.body.split('\n')[0]?.slice(0, 160) ?? ''}`);
+    return [
+      `Tree now (version ${root.version} of ${root.id}):`,
+      ...lines,
+      asks.length === 0 ? 'No open asks for you.' : `Open asks for you:\n${asks.join('\n')}`,
+    ].join('\n');
   }
 
   private async start(root: TaskNode): Promise<void> {

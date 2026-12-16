@@ -84,8 +84,8 @@ function join(dir: string, ...parts: string[]): string {
 export interface ClaudeSandboxSettings {
   sandbox: {
     enabled: true;
-    autoAllowBashIfSandboxed: true;
-    allowUnsandboxedCommands: true;
+    autoAllowBashIfSandboxed: boolean;
+    allowUnsandboxedCommands: boolean;
     filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
     network: { allowUnixSockets: string[]; allowedDomains: string[] };
   };
@@ -100,18 +100,27 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
     ...HOME_WRITE_DENY.map((e) => join(s.userHome, e)),
   ];
   const allowWrite: string[] = [];
+  const readOnly = s.readOnlyDirs ?? [];
   if (s.gitCommonDir !== undefined) {
-    allowWrite.push(s.gitCommonDir);
-    denyWrite.push(join(s.gitCommonDir, 'hooks'), join(s.gitCommonDir, 'config'));
+    if (readOnly.length === 0) {
+      allowWrite.push(s.gitCommonDir);
+      denyWrite.push(join(s.gitCommonDir, 'hooks'), join(s.gitCommonDir, 'config'));
+    } else {
+      // Leaving it out of allowWrite is not enough: Claude's sandbox opens a repository's git
+      // directory to commands run in it by itself (Mac mini 12/16: a leader's `git commit` and
+      // `git checkout -b` succeeded). Only an explicit deny closes it.
+      denyWrite.push(s.gitCommonDir);
+    }
   }
+  denyWrite.push(...readOnly);
   return {
     sandbox: {
       enabled: true,
       // Inside the sandbox a Bash command needs no prompt. A command the sandbox stops may be
       // retried outside it, and that retry is a permission request like any other: it lands in
       // Needs you instead of failing silently with EPERM (Luke 12/16: out-of-scope work must ask).
-      autoAllowBashIfSandboxed: true,
-      allowUnsandboxedCommands: true,
+      autoAllowBashIfSandboxed: s.autoAllow !== false,
+      allowUnsandboxedCommands: s.allowEscape !== false,
       filesystem: { denyRead: [...secrets, ...dirs], allowWrite, denyWrite },
       network: { allowUnixSockets: [s.socketPath], allowedDomains: [...s.allowedDomains] },
     },
@@ -122,6 +131,10 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
         ...secrets.flatMap((p) => [`Read(/${p})`, `Edit(/${p})`]),
         ...dirs.flatMap((p) => [`Read(/${p}/**)`, `Edit(/${p}/**)`]),
         `Edit(/${join(s.captainHome, 'config.json')})`,
+        ...readOnly.map((d) => `Edit(/${d}/**)`),
+        ...(readOnly.length > 0 && s.gitCommonDir !== undefined
+          ? [`Edit(/${s.gitCommonDir}/**)`]
+          : []),
       ],
     },
   };

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { AgentEventSchema, newId, type Run, type RunId, type RunState } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { claudeCodeAdapter as claude, stripControls } from '../src/index.ts';
+import { rolePrompt } from '../src/claude-code/role-prompt.ts';
 import type { LaunchPlan, RunContext, ScreenProbe, SpawnSpec } from '../src/types.ts';
 
 const fixtures = JSON.parse(
@@ -598,5 +599,104 @@ describe('send', () => {
       { via: 'pty', bytes: '/exit\r', requireInputPrompt: true },
     ]);
     expect(stripControls('a\u001b[201~b\u0007c\nd')).toBe('a[201~bc\nd');
+  });
+});
+
+describe('role prompt', () => {
+  test('a worker is told to hand its task over to verify', () => {
+    const p = rolePrompt('worker');
+    expect(p).toContain('--kind evidence');
+    expect(p).toContain('--intent verify');
+  });
+});
+
+describe('sandbox escape', () => {
+  test('a policy without escape never retries outside the sandbox', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: [],
+    };
+    const settings = (over: Partial<SpawnSpec>) =>
+      JSON.parse(claude.plan(spec({ sandbox, ...over })).setupFiles[0]?.content ?? '{}') as {
+        sandbox: { allowUnsandboxedCommands: boolean };
+      };
+    expect(settings({}).sandbox.allowUnsandboxedCommands).toBe(true);
+    expect(
+      settings({ role: 'verifier', policy: { allowedTools: ['Bash'], sandboxEscape: false } })
+        .sandbox.allowUnsandboxedCommands,
+    ).toBe(false);
+  });
+
+  test('a policy without auto-allow approves sandboxed commands only by its allow rules', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: [],
+    };
+    const s = JSON.parse(
+      claude.plan(
+        spec({
+          sandbox,
+          role: 'leader',
+          policy: { sandboxAutoAllow: false, sandboxEscape: false },
+        }),
+      ).setupFiles[0]?.content ?? '{}',
+    ) as { sandbox: { autoAllowBashIfSandboxed: boolean; allowUnsandboxedCommands: boolean } };
+    expect(s.sandbox).toMatchObject({
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: false,
+    });
+  });
+});
+
+describe('read-only cwd (a leader)', () => {
+  test('the cwd and its git directory are closed to Bash writes and to the Edit tools', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      gitCommonDir: '/Users/me/repo/.git',
+      allowedDomains: [],
+    };
+    const settingsOf = (readOnlyCwd: boolean) =>
+      JSON.parse(
+        claude.plan(spec({ sandbox, role: 'leader', policy: { readOnlyCwd } })).setupFiles[0]
+          ?.content ?? '{}',
+      ) as {
+        sandbox: { filesystem: { allowWrite: string[]; denyWrite: string[] } };
+        permissions: { deny: string[] };
+      };
+    const cwd = spec({}).cwd;
+    const ro = settingsOf(true);
+    expect(ro.sandbox.filesystem.denyWrite).toContain(cwd);
+    expect(ro.sandbox.filesystem.allowWrite).not.toContain('/Users/me/repo/.git');
+    expect(ro.sandbox.filesystem.denyWrite).toContain('/Users/me/repo/.git');
+    expect(ro.permissions.deny).toContain(`Edit(/${cwd}/**)`);
+    const rw = settingsOf(false);
+    expect(rw.sandbox.filesystem.denyWrite).not.toContain(cwd);
+    expect(rw.sandbox.filesystem.allowWrite).toContain('/Users/me/repo/.git');
+  });
+});
+
+describe('claude.ai connectors', () => {
+  test('agents never get the person’s claude.ai connectors; Captain keeps them', () => {
+    const settingsOf = (role: SpawnSpec['role']) => {
+      const p = claude.plan(spec({ role }));
+      return {
+        settings: JSON.parse(p.setupFiles[0]?.content ?? '{}') as Record<string, unknown>,
+        env: p.env,
+      };
+    };
+    for (const role of ['worker', 'leader', 'verifier'] as const) {
+      const { settings, env } = settingsOf(role);
+      expect(settings['disableClaudeAiConnectors']).toBe(true);
+      expect(env['ENABLE_CLAUDEAI_MCP_SERVERS']).toBe('false');
+    }
+    const captain = settingsOf('captain');
+    expect(captain.settings['disableClaudeAiConnectors']).toBeUndefined();
+    expect(captain.env['ENABLE_CLAUDEAI_MCP_SERVERS']).toBeUndefined();
   });
 });

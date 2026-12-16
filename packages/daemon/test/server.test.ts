@@ -123,6 +123,7 @@ describe('handshake and dispatch', () => {
         worktrees: () => ({}) as never,
         sources: () => ({}) as never,
         subscriptions: () => ({}) as never,
+        verify: () => ({}) as never,
         cleanup: () => Promise.resolve(),
         captain: () => ({}) as never,
         connectors: () => ({}) as never,

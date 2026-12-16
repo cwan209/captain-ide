@@ -3,13 +3,15 @@ import { ConnectorsService } from '../domains/connectors/service.ts';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
-import { CaptainError, type DaemonPhase, type Role } from '@captain/protocol';
+import { CaptainError, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import type { DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
-import { createGitDomain, type GitDomain } from '../domains/git/index.ts';
+import { FinishedTasks } from '../domains/scheduler/finished.ts';
+import { VerifyService } from '../domains/verify/index.ts';
+import { createGitDomain, Integration, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
@@ -71,6 +73,7 @@ interface Live {
   captain: CaptainDomain;
   sources: SourcesDomain;
   subscriptions: SubscriptionsService;
+  verify: VerifyService;
 }
 
 /**
@@ -111,6 +114,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       worktrees: () => need().git.worktrees,
       sources: () => need().sources.service,
       subscriptions: () => need().subscriptions,
+      verify: () => need().verify,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
       connectors: needConnectors,
@@ -206,6 +210,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     onWorktreeRemoved: async (path) => {
       await late.runs?.revokeTrust(path);
     },
+    // Read when a branch is cut or merged, so changing it in config.json needs no restart.
+    integration: () => loadAgentConfig(config.home).config.git?.integration ?? 'tree',
   });
   // Read once at start, like the rest of the config; secrets are read at each spawn.
   const agentCfg = loadAgentConfig(config.home);
@@ -289,6 +295,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       bus.emit('core.events', out.events);
     },
   });
+  // Set once the verify service exists; leaders only call it later, from a scheduler pass.
+  let verifyRef: VerifyService | null = null;
   const scheduler = new Scheduler({
     leaders: new Leaders({
       core: () => core,
@@ -299,6 +307,14 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       defaultModel: config.defaultModel,
       bus,
       log: log.child({ domain: 'leaders' }),
+      ...(config.verify.auto
+        ? {
+            verifyTree: (rootId: TaskId) => {
+              if (verifyRef === null) return Promise.reject(new Error('verify not started'));
+              return verifyRef.verify(rootId);
+            },
+          }
+        : {}),
     }),
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
@@ -308,7 +324,48 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'scheduler' }),
     config: config.scheduler,
   });
-  live = { core, runs, git, captain, sources, subscriptions };
+  const integration = new Integration({
+    core: () => core,
+    worktrees: git.worktrees,
+    bus,
+    log: log.child({ domain: 'integration' }),
+    now: () => clock.now(),
+    routeFor: (taskId) => {
+      const leader = routing.leaderFor(taskId);
+      return leader === null ? 'user' : (`leader:${leader.id}` as const);
+    },
+  });
+  const finished = new FinishedTasks({
+    core: () => core,
+    stopRun: (id) => runs.service.stopRun(id),
+    bus,
+    log: log.child({ domain: 'finished' }),
+  });
+  const verify: VerifyService = new VerifyService({
+    core: () => core,
+    startRun: (req, actor) => runs.service.startRun(req, actor),
+    sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
+    stopRun: (id) => runs.service.stopRun(id),
+    worktreeOf: async (taskId) => {
+      const wt = await git.worktrees.ensure(taskId);
+      return { path: wt.path, baseSha: wt.baseSha };
+    },
+    worktreeState: async (taskId) => git.worktrees.state((await git.worktrees.ensure(taskId)).path),
+    routeFor: (taskId) => {
+      const leader = routing.leaderFor(taskId);
+      return leader === null ? 'user' : (`leader:${leader.id}` as const);
+    },
+    // Read at each verification, so a changed config.json applies without a restart.
+    commands: () => loadAgentConfig(config.home).config.verify?.commands ?? [],
+    bus,
+    log: log.child({ domain: 'verify' }),
+    now: () => clock.now(),
+    model: config.verify.model,
+    auto: config.verify.auto,
+    commandTimeoutMs: config.verify.commandTimeoutMs,
+  });
+  verifyRef = verify;
+  live = { core, runs, git, captain, sources, subscriptions, verify };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -332,6 +389,9 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources.stop();
       subscriptions.stop();
       scheduler.stop();
+      finished.stop();
+      integration.stop();
+      verify.stop();
       await runs.stop('shutdown');
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
@@ -381,6 +441,9 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     subscriptions.start();
     sources.start();
     scheduler.start();
+    finished.start();
+    integration.start();
+    verify.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).
       web = await startWebServer({

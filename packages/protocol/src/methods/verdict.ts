@@ -1,0 +1,45 @@
+import { z } from 'zod';
+import { VerdictSchema } from '../entities/verdict.ts';
+import { VerdictResultSchema } from '../enums.ts';
+import { IdRefSchema, RunIdSchema } from '../ids.ts';
+import { READ_ANY } from '../permissions.ts';
+import { defineMethods, method } from './define.ts';
+
+export const verdictMethods = defineMethods('verdict', {
+  record: method({
+    summary:
+      "Record a verifier's verdict on its task: how many acceptance criteria hold, and what fails.",
+    params: z.object({
+      result: VerdictResultSchema,
+      passed: z.int().nonnegative().optional(),
+      total: z.int().nonnegative().optional(),
+      summary: z.string().min(1),
+    }),
+    result: z.object({ verdict: VerdictSchema }),
+    mutates: true,
+    // §10.4: only the verifier judges, and only the task it was started on (the run's own task).
+    perm: { verifier: 'own_run' },
+    cli: {
+      examples: [
+        'capi verdict record --result partial --passed 2 --total 3 --summary "criterion 3: no test for empty input"',
+      ],
+    },
+  }),
+
+  list: method({
+    summary: "A task's verdicts, newest first.",
+    params: z.object({ taskId: IdRefSchema }),
+    result: z.object({ items: z.array(VerdictSchema) }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['taskId'], examples: ['capi verdict list t_9c1d --json'] },
+  }),
+});
+
+/** What `task.verify` started: a commands verdict when those failed, else the verifier runs. */
+export const VerifyStartedSchema = z.object({
+  verdict: VerdictSchema.nullable(),
+  /** The first of `verifierRunIds`. */
+  verifierRunId: RunIdSchema.nullable(),
+  verifierRunIds: z.array(RunIdSchema),
+});

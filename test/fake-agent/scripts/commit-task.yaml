@@ -1,0 +1,14 @@
+# A worker that commits one file named after its task, logs evidence and hands over (#104).
+# It also records which files it found, so a test can see what it was cut from.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    capi task log "$TASK" --kind note --text "found: $(ls *.txt 2>/dev/null | tr '\n' ' ')" --json
+    echo "$TASK" > "$TASK.txt"
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+    capi task log "$TASK" --kind evidence --text "committed $TASK.txt" --json
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Committed and handed over.'

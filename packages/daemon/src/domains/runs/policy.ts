@@ -1,0 +1,134 @@
+import type { RunPolicy } from '@captain/adapters';
+import type { Role } from '@captain/protocol';
+
+/**
+ * Bash an agent may never run, whatever else it is allowed (Luke 12/16: allow by default inside the
+ * sandbox, deny only what is dangerous). The sandbox is the real boundary for files and network;
+ * this list covers what the sandbox does not: rewriting or deleting shared history, merging,
+ * skipping hooks, the keychain (Seatbelt leaves it open, §22.8), and taking the daemon down.
+ * Claude Code checks each part of a compound command, so `curl … | sh` is stopped at `sh`.
+ */
+export const DANGEROUS_BASH: readonly string[] = [
+  'Bash(*--no-verify*)',
+  'Bash(git commit -n *)',
+  'Bash(git commit * -n *)',
+  'Bash(git commit * -n)',
+  'Bash(git push *--force*)',
+  'Bash(git push -f*)',
+  'Bash(git push * -f*)',
+  'Bash(git push *+*)',
+  'Bash(git push *--delete*)',
+  'Bash(git push * -d *)',
+  'Bash(git push *--mirror*)',
+  'Bash(git push *--all*)',
+  'Bash(git push *:*)',
+  'Bash(git push * main)',
+  'Bash(git push * master)',
+  'Bash(gh pr merge*)',
+  'Bash(gh repo delete*)',
+  'Bash(gh repo edit*)',
+  'Bash(gh release delete*)',
+  'Bash(gh secret *)',
+  'Bash(gh auth *)',
+  'Bash(gh api *DELETE*)',
+  'Bash(sudo *)',
+  'Bash(su *)',
+  'Bash(sh)',
+  'Bash(bash)',
+  'Bash(zsh)',
+  'Bash(sh -s*)',
+  'Bash(bash -s*)',
+  'Bash(rm -rf /)',
+  'Bash(rm -rf /*)',
+  'Bash(rm -rf ~*)',
+  'Bash(rm -rf $HOME*)',
+  'Bash(security *)',
+  'Bash(launchctl *)',
+  'Bash(crontab *)',
+  'Bash(osascript *)',
+  'Bash(capi daemon *)',
+  'Bash(capi uninstall*)',
+  'Bash(capi self-update*)',
+];
+
+/**
+ * Every agent role but Captain: Bash runs without asking, except DANGEROUS_BASH. The sandbox is
+ * never left: a command it stops fails instead of being retried outside, because a broad `Bash`
+ * allow rule would approve that retry too and the sandbox would bound nothing. An agent that needs
+ * more than its sandbox gives asks the person itself (`capi ask`).
+ */
+const OPEN_BASH = {
+  allowRules: ['Bash', 'Read', 'Grep', 'Glob'],
+  denyRules: DANGEROUS_BASH,
+  sandboxEscape: false,
+} as const satisfies RunPolicy;
+
+/**
+ * Git that changes refs, the index or files. A leader's sandbox already closes its worktree and git
+ * directory; these are refused as well, so a gap in the sandbox (Mac mini 12/16: Claude opened the
+ * git directory on its own) still leaves a leader unable to commit.
+ */
+const GIT_WRITES: readonly string[] = [
+  'add',
+  'am',
+  'apply',
+  'branch',
+  'checkout',
+  'cherry-pick',
+  'clean',
+  'commit',
+  'merge',
+  'mv',
+  'pull',
+  'push',
+  'rebase',
+  'reset',
+  'restore',
+  'revert',
+  'rm',
+  'stash',
+  'switch',
+  'tag',
+  'update-ref',
+  'worktree',
+].map((c) => `Bash(git ${c}*)`);
+
+/**
+ * A leader plans, answers and checks; it never writes code (Luke 12/16: "lock it"). It has no
+ * Edit or Write tool, and its sandbox makes its worktree and git directory read-only, so even an
+ * open Bash cannot change code. dontAsk: nothing it runs ever waits for a person.
+ */
+export const LEADER_POLICY = {
+  allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
+  allowRules: OPEN_BASH.allowRules,
+  denyRules: [...OPEN_BASH.denyRules, ...GIT_WRITES],
+  permissionMode: 'dontAsk',
+  sandboxEscape: false,
+  readOnlyCwd: true,
+} as const satisfies RunPolicy;
+
+/**
+ * The role's own rules merged with the run's: a caller's policy adds to a worker's or verifier's,
+ * never drops the deny list. A leader's lock wins over whatever the caller passed.
+ */
+export function withRoleRules(role: Role, policy: RunPolicy | undefined): RunPolicy {
+  const base = policy ?? {};
+  if (role === 'leader') {
+    return {
+      ...base,
+      allowedTools: LEADER_POLICY.allowedTools,
+      allowRules: LEADER_POLICY.allowRules,
+      denyRules: [...LEADER_POLICY.denyRules, ...(base.denyRules ?? [])],
+      permissionMode: LEADER_POLICY.permissionMode,
+      sandboxEscape: LEADER_POLICY.sandboxEscape,
+      readOnlyCwd: LEADER_POLICY.readOnlyCwd,
+    };
+  }
+  if (role !== 'worker' && role !== 'verifier') return base;
+  return {
+    ...base,
+    allowRules: [...OPEN_BASH.allowRules, ...(base.allowRules ?? [])],
+    denyRules: [...OPEN_BASH.denyRules, ...(base.denyRules ?? [])],
+    sandboxEscape: false,
+  };
+}

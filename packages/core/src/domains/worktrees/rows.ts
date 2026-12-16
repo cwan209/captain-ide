@@ -11,10 +11,20 @@ export interface WorktreeRecord {
   baseSha: string;
   createdAt: string;
   removedAt: string | null;
+  /** The merge commit this task's branch made on its parent's branch (§19.3), once merged. */
+  mergedSha: string | null;
+}
+
+/** A commit found on a task's branch, and the run whose worktree it was found in. */
+export interface TaskCommit {
+  taskId: TaskId;
+  sha: string;
+  runId: string | null;
+  createdAt: string;
 }
 
 const SELECT =
-  'SELECT task_id, repo, path, branch, base_sha, created_at, removed_at FROM worktrees';
+  'SELECT task_id, repo, path, branch, base_sha, created_at, removed_at, merged_sha FROM worktrees';
 
 function str(o: Record<string, unknown>, k: string): string {
   const v = o[k];
@@ -33,6 +43,7 @@ function fromRow(row: unknown): WorktreeRecord {
     baseSha: str(o, 'base_sha'),
     createdAt: str(o, 'created_at'),
     removedAt: typeof removed === 'string' ? removed : null,
+    mergedSha: typeof o['merged_sha'] === 'string' ? o['merged_sha'] : null,
   };
 }
 
@@ -51,4 +62,23 @@ export function worktreesOf(db: Db, taskIds: readonly string[]): WorktreeRecord[
 
 export function allWorktrees(db: Db): WorktreeRecord[] {
   return db.prepare(`${SELECT} ORDER BY task_id`).all().map(fromRow);
+}
+
+/** A task's commits, oldest first. */
+export function commitsOf(db: Db, taskId: string): TaskCommit[] {
+  return db
+    .prepare(
+      'SELECT task_id, sha, run_id, created_at FROM task_commits WHERE task_id = ? ORDER BY created_at, rowid',
+    )
+    .all(taskId)
+    .map((row) => {
+      const o = asRecord(row);
+      const run = o['run_id'];
+      return {
+        taskId: str(o, 'task_id') as TaskId,
+        sha: str(o, 'sha'),
+        runId: typeof run === 'string' ? run : null,
+        createdAt: str(o, 'created_at'),
+      };
+    });
 }

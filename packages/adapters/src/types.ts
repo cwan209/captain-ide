@@ -28,6 +28,21 @@ export interface RunPolicy {
   denyRules?: readonly string[];
   permissionMode?: 'default' | 'acceptEdits' | 'dontAsk' | 'plan';
   /**
+   * false: a Bash command the sandbox stops fails there; it is never retried outside the sandbox
+   * (so never asks). For a verifier: it runs code to judge it, inside the sandbox only.
+   */
+  sandboxEscape?: boolean;
+  /**
+   * false: a sandboxed Bash command is not approved just for being sandboxed; only allowRules
+   * approve. For a leader, whose lock is its allow list (with dontAsk, everything else is refused).
+   */
+  sandboxAutoAllow?: boolean;
+  /**
+   * The run's cwd is read-only for Bash and the Edit tools, and its git directory is not writable
+   * either. For a leader: with Bash broadly allowed, this is what keeps it from writing code.
+   */
+  readOnlyCwd?: boolean;
+  /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
    */
@@ -70,6 +85,12 @@ export interface SandboxSpec {
   allowedDomains: readonly string[];
   /** More files no agent may read: the run's MCP config, which holds tokens. */
   secretFiles?: readonly string[];
+  /** false: no retry outside the sandbox (RunPolicy.sandboxEscape). Default true. */
+  allowEscape?: boolean;
+  /** false: sandboxed commands still need an allow rule (RunPolicy.sandboxAutoAllow). Default true. */
+  autoAllow?: boolean;
+  /** Directories no Bash command may write, even the run's own cwd (RunPolicy.readOnlyCwd). */
+  readOnlyDirs?: readonly string[];
 }
 
 export interface SpawnSpec {

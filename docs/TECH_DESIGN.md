@@ -569,6 +569,9 @@ test/contract/              # 真实 Claude Code 的契约测试与 fixture 录�
 **agent 写的代码**
 - agent 的 worktree 是同一个仓库，lefthook 的 hooks 同样生效。
 - Bash 权限规则里拒绝 `git commit --no-verify` 和 `git push --no-verify`（§11 的允许规则同一套机制）；即使绕过，CI 也会拦住。
+  实现（Luke 12/16 定：commit 和 push 不用他批，`daemon/src/domains/runs/policy.ts`）：worker 不问就能 `git add`、`git commit`、
+  `git push [-u|--set-upstream] origin captain/<自己的任务>`（只这几种写法，不带通配）；push 别的分支、`--force`、删远端分支、`git -c …` 照旧要批；
+  `--no-verify` / `-n` 直接拒绝。
 - **验收门槛**：`capi task verify` 先跑工作区配置的检查命令（对这个仓库就是 `pnpm lint && pnpm typecheck && pnpm test:unit`），
   不通过就不会进入 verifier，任务也不能 `done`。这是策略层的一条规则（§12），不是给 agent 的建议。
 - 仓库根目录放 `CLAUDE.md` 和 `CONTRIBUTING.md`，写明上面这些约定，worker 的角色提示指向它们。
@@ -1622,6 +1625,29 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
   （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
+  实现（#102，协议 1.3.0）：`task.verify {id, model?}` 先在任务的 worktree 里依次跑 `verify.commands`（每条默认 600 秒超时），
+  有命令配置就记一条 `stage=commands` 的 verdict；失败就不起 verifier。通过后起 verifier（默认 haiku，`CAPTAIN_VERIFIER_MODEL`），
+  只读策略（Read/Grep/Glob，Bash 只放行 `capi` 和只读 git，dontAsk 拒绝其余），brief 里有任务 brief、看改动用的 `git diff <baseSha>`、
+  worker 的 evidence，让它跑一次 `capi verdict record --result --passed --total --summary`（只有 verifier 自己的 run 能记，每次验收只记一条）。
+  PASS：任务从 verify 改成 done，停掉 worker 和 verifier。PARTIAL/FAIL：`verify_fail` ask（有活 leader 就给 leader，否则给人，带分数），
+  任务回到 todo，消息发给 worker 让它修完再交。verifier 结束了还没记 verdict → `stuck` ask。
+  agent（`run:` 发起）把任务设成 verify 时自动验收（`CAPTAIN_AUTO_VERIFY`，测试模式默认关）；人设 verify 不自动，可能要自己判。
+  12/16 真机验收后改：verifier 不再用 dontAsk（它连沙箱里的命令也拒，Haiku 被拒就不记结论退出）。现在 Bash 在沙箱里不问就跑、不许出沙箱重试
+  （`sandboxEscape: false`），没有编辑工具；"不改代码"由 daemon 机械检查：开始前和结论后比对 worktree 的 HEAD + `git status --porcelain`，
+  变了结论作废并发 `stuck`。一组 verifier 都没给结论时自动重来一次，第二次还没有才 `stuck`。顶层任务 PASS 也自动 done（Luke 12/16 定）。
+  第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
+  leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
+  子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
+  Luke 12/16 改为黑名单：worker、verifier、leader 的 Bash 都默认放行（allow 规则 `Bash`），只拒 `DANGEROUS_BASH`（`runs/policy.ts`：force push、
+  删远端分支、推 main/master、`--no-verify`、`gh pr merge`、sudo、管道给 `sh`/`bash`、`security`（钥匙串，Seatbelt 不关）、`launchctl`、`capi daemon` 等）。
+  三者都不许出沙箱重试（`sandboxEscape: false`）：宽的 `Bash` allow 会把沙箱外重试也自动批掉，沙箱就不是边界了。沙箱拦下的命令直接失败，
+  worker 真需要时自己 `capi ask create`（Luke 选的）。leader 的"不写代码"改由沙箱保证：`readOnlyCwd` 把它的 worktree 放进 denyWrite、
+  加 `Edit(//<cwd>/**)` deny、git 公共目录显式放进 denyWrite（第四轮真机：只不放进 allowWrite 不够，Claude 沙箱自己会放开它，leader 的 `git commit`/`checkout -b` 成功了），
+  另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
+  worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
+  除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
+- 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
+  daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
   实现（#100）：只派**子任务**（顶层任务是 Luke 手动点 Run 的卡片）；每个任务最多自动派一次（之前有过 worker run 的，不管失败还是结束了没标 done，都等人或 leader 处理），
   所以失败不会循环重试，daemon 重启也不会重复派。ready 现在也看祖先的 blocker 和祖先是否 cancelled，和批次一致。
@@ -2312,6 +2338,15 @@ main ──●──────────────────────
 - 父任务全部完成后，父分支对 `main` 开一个 PR。
 - 多层树同理：中间层任务也有自己的集成分支，指向它的父分支。
 
+实现（#104，12/16 Luke 选了提前做；`daemon/src/domains/git/worktrees.ts`、`integration.ts`）：
+- 集成分支就是父任务自己的 `captain/<task>` 分支，在它的 worktree 里（leader 就在这里跑）。子任务第一次要 worktree 时，先确保父任务的 worktree 在，
+  把父任务下已经 done、还没合进去的子任务合进父分支，再从父分支的 HEAD 切。所以等着别的任务的子任务一开始就有前置任务的代码。
+- 子任务变成 done 时 daemon 立刻在父 worktree 里 `git merge --no-ff`（"Merge captain/<t>: <标题>"，一个子任务一个合并提交），记 `merged_sha`。
+  这是本地合并，不走 PR：子任务 PR 指向父分支那一步等 #105 再说。冲突就 `merge --abort`，父分支不动，发一条 `stuck` ask（leader 或人），同一对 HEAD 只报一次。
+- `task_commits`：run 变 idle 或结束时扫它任务 worktree 的 `git rev-list --first-parent --no-merges <base_sha>..HEAD`；父任务因此只记自己的提交，不记合进来的子任务。
+  `capi task commits <task>` 看分支、base、merged_sha 和提交。trailer（prepare-commit-msg）没做：要改仓库配置（worktreeConfig），先不动。
+- 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。
+
 **数据**
 
 ```sql
@@ -2516,6 +2551,9 @@ Captain 和 leader 也要能通过 `capi` 自己发起、读结构化结果、�
 | 成本 | 高：N 倍执行 + N 次验收 | 低：只多几次 headless 验收 |
 
 交叉验收很便宜，可以作为 `task.verify` 的一个选项（`--verifiers haiku,sonnet`）：结论不一致时生成一个 ask，不自动判定。
+实现（#40，协议 1.3.0，和 #102 同一版）：`task.verify --verifiers haiku,sonnet`（逗号或重复写都行，不能和 `--model` 同时给）每个模型起一个 verifier，
+brief 相同。全部给出结论后：结论都一样就照单个 verifier 处理（都 PASS → done；都不过 → 报最低分和每个 verifier 的理由）；
+不一样就发一条 `verify_fail` ask，列出每个模型的结论和分数，任务留在 verify，不通知 worker，由 leader 或人决定。有一个没给结论 → `stuck`。
 
 ### 21.2 trial 怎么跑
 

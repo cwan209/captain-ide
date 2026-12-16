@@ -9,7 +9,7 @@ import { quietLog } from './helpers.ts';
 const ctx = (actor: 'user' | 'captain' = 'user'): Ctx => ({ actor, now: new Date().toISOString() });
 const ready = { brief: 'b', acceptance: 'a' };
 
-function setup() {
+function setup(opts: { verifyTree?: (id: string) => Promise<void> } = {}) {
   const core = createCore(openDb(':memory:'));
   const started: StartRunRequest[] = [];
   const sent: { runId: RunId; text: string }[] = [];
@@ -44,6 +44,7 @@ function setup() {
     defaultModel: 'haiku',
     bus,
     log: quietLog,
+    ...(opts.verifyTree === undefined ? {} : { verifyTree: opts.verifyTree }),
   });
   // What the scheduler does: everything core commits reaches the leaders.
   const track = <T extends { events: Parameters<Leaders['observe']>[0] }>(out: T): T => {
@@ -117,6 +118,9 @@ describe('leaders (§11)', () => {
     expect(sent[0]?.runId).toBe(leader);
     expect(sent[0]?.text).toContain('"a" is now verify');
     expect(sent[0]?.text).toContain('"b" is now blocked');
+    // The tree's state comes along, so the leader need not poll for it.
+    expect(sent[0]?.text).toContain(`- ${a.id} "a": verify`);
+    expect(sent[0]?.text).toContain('No open asks for you.');
     await leaders.pass();
     expect(sent).toHaveLength(1);
   });
@@ -141,5 +145,67 @@ describe('leaders (§11)', () => {
     core.cmd.tasks.update(ctx(), { id: root.id, expectVersion: v + 1, patch: { intent: 'done' } });
     await leaders.pass();
     expect(stopped).toEqual([leader]);
+  });
+
+  test('after a daemon restart it follows the resumed leader: news, all-done and stop reach it', async () => {
+    const { core, leaders, sent, stopped, started, track } = setup();
+    const root = task(core, 'Ship it');
+    const a = task(core, 'a', root.id);
+    await leaders.pass();
+    const old = core.query.tasks.get({ id: root.id }).task.leaderRunId ?? '';
+    // Restart: the old run is interrupted, a resumed run carries on its session.
+    setRun(core, old, 'interrupted');
+    const resumed = core.cmd.runs.create(ctx(), {
+      taskId: root.id,
+      role: 'leader',
+      adapter: 'claude-code',
+      model: 'haiku',
+      cwd: '/tmp',
+      resumedFrom: old,
+      runToken: 'tok-resumed-0123456789abcdef',
+      logPath: '/tmp/x.log',
+    }).result.run;
+    setRun(core, resumed.id, 'starting');
+
+    track(
+      core.cmd.tasks.update(ctx(), { id: a.id, expectVersion: 0, patch: { intent: 'verify' } }),
+    );
+    await leaders.pass();
+    expect(core.query.tasks.get({ id: root.id }).task.leaderRunId).toBe(resumed.id);
+    expect(started).toHaveLength(1);
+    expect(sent.at(-1)).toMatchObject({ runId: resumed.id });
+
+    track(core.cmd.tasks.update(ctx(), { id: a.id, expectVersion: 1, patch: { intent: 'done' } }));
+    await leaders.pass();
+    expect(sent.at(-1)?.text).toContain('Every subtask is done');
+    for (const intent of ['verify', 'done'] as const) {
+      const v = core.query.tasks.get({ id: root.id }).task.version;
+      core.cmd.tasks.update(ctx(), { id: root.id, expectVersion: v, patch: { intent } });
+    }
+    await leaders.pass();
+    expect(stopped).toEqual([resumed.id]);
+  });
+
+  test('with verification on its own, a finished tree is handed to it, not left to the leader', async () => {
+    const verified: string[] = [];
+    const { core, leaders, sent, track } = setup({
+      verifyTree: (id) => {
+        verified.push(id);
+        return Promise.resolve();
+      },
+    });
+    const root = task(core, 'Ship it');
+    const a = task(core, 'a', root.id);
+    await leaders.pass();
+    for (const [v, intent] of [
+      [0, 'verify'],
+      [1, 'done'],
+    ] as const) {
+      track(core.cmd.tasks.update(ctx(), { id: a.id, expectVersion: v, patch: { intent } }));
+    }
+    await leaders.pass();
+    expect(verified).toEqual([root.id]);
+    expect(core.query.tasks.get({ id: root.id }).task.intent).toBe('verify');
+    expect(sent.at(-1)?.text).toContain('Captain set this task to verify');
   });
 });

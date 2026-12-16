@@ -5,6 +5,8 @@ import { sql as worktrees } from './0004_worktrees.ts';
 import { sql as captainMessages } from './0005_captain_messages.ts';
 import { sql as sources } from './0006_sources.ts';
 import { sql as checkpoints } from './0007_checkpoints.ts';
+import { sql as verdicts } from './0008_verdicts.ts';
+import { sql as taskCommits } from './0009_task_commits.ts';
 
 export interface Migration {
   version: number;
@@ -21,4 +23,6 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 5, name: 'captain_messages', sql: captainMessages },
   { version: 6, name: 'sources', sql: sources },
   { version: 7, name: 'checkpoints', sql: checkpoints },
+  { version: 8, name: 'verdicts', sql: verdicts },
+  { version: 9, name: 'task_commits', sql: taskCommits },
 ];

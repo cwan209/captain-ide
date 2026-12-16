@@ -1,9 +1,17 @@
 import type { Core } from '@captain/core';
 import type { Logger } from '../../log.ts';
-import { Worktrees, type WorktreeDeps } from './worktrees.ts';
+import { Worktrees, type IntegrationMode, type WorktreeDeps } from './worktrees.ts';
 
 export { runGh, type GhOptions, type GhResult } from './gh.ts';
-export { Worktrees, branchOf, type EnsuredWorktree, type SubtreeWorktrees } from './worktrees.ts';
+export {
+  Worktrees,
+  branchOf,
+  type EnsuredWorktree,
+  type IntegrationMode,
+  type MergeProblem,
+  type SubtreeWorktrees,
+} from './worktrees.ts';
+export { Integration } from './integration.ts';
 
 export interface GitDomainOptions {
   core: Core;
@@ -12,6 +20,7 @@ export interface GitDomainOptions {
   log: Logger;
   gitEnv?: WorktreeDeps['gitEnv'];
   onWorktreeRemoved?: (path: string) => Promise<void>;
+  integration?: () => IntegrationMode;
 }
 
 /** The git domain (§4.4): a leaf. Other domains get what they need injected at startup. */
@@ -28,6 +37,7 @@ export function createGitDomain(opts: GitDomainOptions): GitDomain {
       log: opts.log.child({ domain: 'git' }),
       ...(opts.gitEnv === undefined ? {} : { gitEnv: opts.gitEnv }),
       ...(opts.onWorktreeRemoved === undefined ? {} : { onRemoved: opts.onWorktreeRemoved }),
+      ...(opts.integration === undefined ? {} : { integration: opts.integration }),
     }),
   };
 }

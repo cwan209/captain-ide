@@ -168,3 +168,109 @@ describe('task worktrees (issue #58)', () => {
     expect(existsSync(w.path)).toBe(true);
   });
 });
+
+describe('integration branches (§19.3, #104)', () => {
+  const commit = (
+    git: (cwd: string, ...a: string[]) => string,
+    cwd: string,
+    file: string,
+    text: string,
+  ) => {
+    writeFileSync(join(cwd, file), text);
+    git(cwd, 'add', '-A');
+    git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', `edit ${file}`);
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+
+  function tree() {
+    const s = setup();
+    const child = (title: string, parentId: string): TaskId =>
+      s.core.cmd.tasks.create(s.ctx(), { title, parentId }).result.task.id;
+    const done = (id: TaskId) => {
+      for (const intent of ['verify', 'done'] as const) {
+        const v = s.core.query.tasks.get({ id }).task.version;
+        s.core.cmd.tasks.update(s.ctx(), { id, expectVersion: v, patch: { intent } });
+      }
+    };
+    return { ...s, child, done };
+  }
+
+  test('a subtask is cut from its parent branch; a later one starts with finished siblings merged', async () => {
+    const { wts, task, child, done, git, core, repo } = tree();
+    const root = task('Cache layer');
+    const a = child('store', root);
+    const b = child('readme', root);
+
+    const wa = await wts.ensure(a);
+    const wroot = core.query.worktrees.forTask(root);
+    expect(wroot?.branch).toBe(`captain/${root}`);
+    expect(wroot?.baseSha).toBe(git(repo, 'rev-parse', 'main'));
+    expect(wa.baseSha).toBe(git(repo, 'rev-parse', `captain/${root}`));
+
+    const sha = commit(git, wa.path, 'store.txt', 'sqlite\n');
+    expect(await wts.scanCommits(a, null)).toBe(1);
+    expect(core.query.worktrees.commits(a).map((c) => c.sha)).toEqual([sha]);
+    done(a);
+
+    // b waits on a: when it starts, a is already on the parent's branch.
+    const wb = await wts.ensure(b);
+    expect(readFileSync(join(wb.path, 'store.txt'), 'utf8')).toBe('sqlite\n');
+    const merged = core.query.worktrees.forTask(a)?.mergedSha;
+    expect(merged).toBe(git(repo, 'rev-parse', `captain/${root}`));
+    expect(git(repo, 'log', '-1', '--format=%s', `captain/${root}`)).toBe(
+      `Merge captain/${a}: store`,
+    );
+    // The parent's worktree (where its leader runs) shows the merged work too.
+    expect(readFileSync(join(wroot?.path ?? '', 'store.txt'), 'utf8')).toBe('sqlite\n');
+    // Merged commits are not the parent's own.
+    expect(await wts.scanCommits(root, null)).toBe(0);
+    // Integrating again is a no-op.
+    expect(await wts.integrate(root)).toEqual([]);
+    expect(git(repo, 'rev-parse', `captain/${root}`)).toBe(merged);
+  });
+
+  test('a conflict is aborted and reported once, the parent branch untouched', async () => {
+    const { wts, task, child, done, git, repo } = tree();
+    const root = task('root');
+    const a = child('a', root);
+    const b = child('b', root);
+    const [wa, wb] = [await wts.ensure(a), await wts.ensure(b)];
+    commit(git, wa.path, 'README.md', 'from a\n');
+    commit(git, wb.path, 'README.md', 'from b\n');
+    const reported: string[] = [];
+    wts.onMergeProblem = (p) => reported.push(`${p.taskId}:${p.conflicts.join(',')}`);
+    done(a);
+    done(b);
+    const before = git(repo, 'rev-parse', `captain/${root}`);
+    const problems = await wts.integrate(root);
+    const tip = git(repo, 'rev-parse', `captain/${root}`);
+    expect(tip).not.toBe(before);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]?.conflicts).toEqual(['README.md']);
+    await wts.integrate(root);
+    expect(reported).toHaveLength(1);
+    expect(git(repo, 'rev-parse', `captain/${root}`)).toBe(tip);
+    const rootPath = wts.pathFor(root);
+    expect(git(rootPath, 'status', '--porcelain')).toBe('');
+  });
+
+  test('direct mode: every branch is cut from main, nothing is merged', async () => {
+    const repo = tmpRepo();
+    const home = tmpHome();
+    dirs.push(repo, home);
+    const core = createCore(openDb(':memory:'));
+    const ctx = () => ({ actor: 'user' as const, now: new Date().toISOString() });
+    const wts = new Worktrees({
+      core,
+      workspace: repo,
+      worktreesDir: join(home, 'worktrees'),
+      log: quietLog,
+      integration: () => 'direct',
+    });
+    const root = core.cmd.tasks.create(ctx(), { title: 'r' }).result.task.id;
+    const a = core.cmd.tasks.create(ctx(), { title: 'a', parentId: root }).result.task.id;
+    await wts.ensure(a);
+    expect(core.query.worktrees.forTask(root)).toBeNull();
+    expect(await wts.integrate(root)).toEqual([]);
+  });
+});

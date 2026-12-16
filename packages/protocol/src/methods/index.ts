@@ -8,6 +8,7 @@ import { runMethods } from './run.ts';
 import { sourceMethods } from './source.ts';
 import { systemMethods } from './system.ts';
 import { taskMethods } from './task.ts';
+import { verdictMethods } from './verdict.ts';
 import { watchMethods } from './watch.ts';
 import { webMethods } from './web.ts';
 
@@ -22,6 +23,7 @@ export {
 } from './system.ts';
 export { WebSessionSchema, type WebSession } from './web.ts';
 export { ConnectorNameSchema, ConnectorSchema, type Connector } from './connector.ts';
+export { VerifyStartedSchema } from './verdict.ts';
 export { PlanProblemSchema, type PlanProblem } from './plan.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
@@ -33,6 +35,7 @@ export const METHODS = {
   ...systemMethods,
   ...taskMethods,
   ...planMethods,
+  ...verdictMethods,
   ...runMethods,
   ...askMethods,
   ...captainMethods,

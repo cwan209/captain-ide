@@ -1,0 +1,6 @@
+# A verifier that judges every criterion met and records its verdict through capi (#102).
+- print: 'Reading the diff…'
+- sh: |
+    set -e
+    capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+- stop: 'Verdict recorded.'

@@ -16,6 +16,8 @@ export const EVENT_TYPES = [
   'task.archived',
   'task.unarchived',
   'task.deleted', // tombstone (§5.9)
+  /** A verification of the task's work finished (entity task, payload { verdict }). */
+  'task.verdict_recorded',
   'run.created',
   'run.started',
   'run.state_changed',

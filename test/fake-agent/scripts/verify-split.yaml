@@ -1,0 +1,12 @@
+# Cross-verify (#40): the haiku verifier passes the work, any other model finds a gap.
+- print: 'Reading the diff…'
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    MODEL=$(capi run get "$CAPTAIN_RUN_ID" --json | $J data.run.model)
+    if [ "$MODEL" = haiku ]; then
+      capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+    else
+      capi verdict record --result partial --passed 1 --total 2 --summary "no test for empty input" --json
+    fi
+- stop: 'Verdict recorded.'

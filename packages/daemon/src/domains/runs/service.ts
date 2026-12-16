@@ -37,6 +37,7 @@ import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import { bytesOf, orphanRunDirs, purge } from './cleanup.ts';
 import { DEFAULT_REAPER_LIMITS, stuckRuns, type ReaperLimits } from './reaper.ts';
+import { withRoleRules } from './policy.ts';
 import { stateAfter } from './reduce.ts';
 import type { RunRepo } from './repo.ts';
 import type { ExitInfo, Supervisor } from './supervisor.ts';
@@ -325,7 +326,10 @@ export class RunsService {
         ? {}
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),
       ...(req.interactive === true ? { interactive: true } : {}),
-      policy: { ...req.policy, ...this.d.env.agentSetup?.(req.role, token) },
+      policy: {
+        ...withRoleRules(req.role, req.policy),
+        ...this.d.env.agentSetup?.(req.role, token),
+      },
       capPath: this.d.env.capPath,
       ...(sandbox === undefined ? {} : { sandbox }),
       runDir: this.d.supervisor.runDir(id),
@@ -688,7 +692,12 @@ export class RunsService {
     for (const { run, was } of items) {
       const ask = (body: string) => {
         this.d.repo.ask({ body, kind: 'interrupted', runId: run.id, taskId: run.taskId });
+        // Not resumed: what waited on this leader goes to the person.
+        if (run.role === 'leader') this.d.repo.rerouteFromLeader(run.id);
       };
+      // The process that asked is gone, so nobody can act on an answer; a resumed run asks again
+      // if it still needs to (Mac mini 12/16: these stayed open and `ask decide` said conflict).
+      this.closeStalePermissions(run.id, 'its run was interrupted by a Captain restart');
       const task = run.taskId === null ? null : this.d.repo.task(run.taskId);
       if (task !== null && task.archivedAt !== null) continue;
       const adapter = this.d.adapters.get(run.adapter);
@@ -731,6 +740,7 @@ export class RunsService {
           });
         }
         report.resumed.push(next.id);
+        if (run.role === 'leader') this.d.repo.rerouteLeader(run.id, next.id);
         if (!lossless) {
           ask(
             was === 'idle'

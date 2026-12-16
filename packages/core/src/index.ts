@@ -11,10 +11,11 @@ import * as sourceQuery from './domains/sources/queries.ts';
 import * as runCmd from './domains/runs/commands.ts';
 import * as runQuery from './domains/runs/queries.ts';
 import * as taskCmd from './domains/tasks/commands.ts';
+import * as verdicts from './domains/verdicts/index.ts';
 import * as taskQuery from './domains/tasks/queries.ts';
 import { depthOf, subtreeIds } from './domains/tasks/rows.ts';
 import * as worktreeCmd from './domains/worktrees/commands.ts';
-import { allWorktrees, findWorktree, worktreesOf } from './domains/worktrees/rows.ts';
+import { allWorktrees, commitsOf, findWorktree, worktreesOf } from './domains/worktrees/rows.ts';
 import { resolveId } from './sql.ts';
 import { readEvents, lastSeq, tail } from './events/read.ts';
 import { defaultEnv, type Command, type CommandOutput, type CoreEnv, type Ctx } from './tx.ts';
@@ -33,7 +34,7 @@ export {
 } from './domains/tasks/derive.ts';
 export type { RunRecord } from './domains/runs/rows.ts';
 export type { CleanupItem, CleanupJob, CleanupState } from './domains/cleanup/rows.ts';
-export type { WorktreeRecord } from './domains/worktrees/rows.ts';
+export type { TaskCommit, WorktreeRecord } from './domains/worktrees/rows.ts';
 export type { DeleteResult } from './domains/tasks/commands.ts';
 export type {
   CreateRunParams,
@@ -88,8 +89,14 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         delete: taskCmd.remove,
       }),
       plans: bindAll(e, { approve: taskCmd.approve }),
+      verdicts: bindAll(e, { record: verdicts.record }),
       cleanup: bindAll(e, { report: cleanupCmd.report }),
-      worktrees: bindAll(e, { record: worktreeCmd.record, markRemoved: worktreeCmd.markRemoved }),
+      worktrees: bindAll(e, {
+        record: worktreeCmd.record,
+        markRemoved: worktreeCmd.markRemoved,
+        markMerged: worktreeCmd.markMerged,
+        recordCommits: worktreeCmd.recordCommits,
+      }),
       runs: bindAll(e, {
         create: runCmd.create,
         started: runCmd.started,
@@ -163,11 +170,13 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         watch: bind(db, sourceQuery.watch),
       },
       cleanup: { pending: () => pendingJobs(db) },
+      verdicts: { list: (taskRef: string) => verdicts.list(db, taskRef) },
       worktrees: {
         forTask: (taskId: string) => findWorktree(db, taskId),
         /** Every task under `ref` (itself included) that has had a worktree. */
         inSubtree: (ref: string) => worktreesOf(db, subtreeIds(db, resolveId(db, 'task', ref))),
         all: () => allWorktrees(db),
+        commits: (taskId: string) => commitsOf(db, taskId),
       },
       events: {
         tail: bind(db, tail),

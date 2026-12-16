@@ -30,12 +30,26 @@ describe.skipIf(!realDaemonAvailable())('runs: fake agent completes a task', () 
 
     // The fake agent saw its brief and its hooks ran.
     const log = w.agentLog();
-    expect(log.some((e) => e.t === 'start' && e['runId'] === run.id)).toBe(true);
+    const start = log.find((e) => e.t === 'start' && e['runId'] === run.id);
+    expect(start).toBeDefined();
+    // Bash runs without asking (Luke 12/16: deny list, not allow list); force pushes and skipping
+    // hooks are refused.
+    const args = (start?.['args'] ?? []) as string[];
+    const allowAt = args.indexOf('--allowedTools');
+    const denyAt = args.indexOf('--disallowedTools');
+    expect(args.slice(allowAt + 1)).toContain('Bash');
+    for (const rule of ['Bash(*--no-verify*)', 'Bash(git push *--force*)', 'Bash(gh pr merge*)']) {
+      expect(args.indexOf(rule)).toBeGreaterThan(denyAt);
+    }
     expect(log.filter((e) => e.t === 'hook').map((e) => e['event'])).toEqual(
       expect.arrayContaining(['SessionStart', 'UserPromptSubmit', 'Stop']),
     );
 
-    await w.cap`run stop ${run.id} --yes`;
+    // Done frees the worker without anyone stopping it (Mac mini 12/16: it sat idle for good).
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${run.id}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
     const report = await checkInvariants(w);
     expect(report.violations).toEqual([]);
   });

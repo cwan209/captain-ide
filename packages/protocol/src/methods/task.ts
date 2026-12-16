@@ -3,9 +3,10 @@ import { ActorSchema, PageParamsSchema, TimestampSchema, pageOf } from '../commo
 import { EventTypeSchema } from '../events.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
 import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
-import { IdRefSchema, TaskIdSchema } from '../ids.ts';
+import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
+import { VerifyStartedSchema } from './verdict.ts';
 
 const ExpectVersion = z.int().nonnegative();
 
@@ -159,6 +160,49 @@ export const taskMethods = defineMethods('task', {
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['id'], examples: ['capi task brief t_9c1d'] },
+  }),
+
+  verify: method({
+    summary:
+      "Check a task's work: run the workspace's verify.commands in its worktree, then a verifier agent against its acceptance.",
+    params: z.object({
+      id: IdRefSchema,
+      /** Verifier model; default the daemon's verifier model (haiku). */
+      model: z.string().optional(),
+      /**
+       * Cross-verify (§21.1): one verifier per model, in place of `model`. If their results differ
+       * nobody decides automatically: the task stays in verify and an ask says who judged what.
+       * `--verifiers haiku,sonnet` and repeated flags both work.
+       */
+      verifiers: z.array(z.string().min(1)).max(8).optional(),
+    }),
+    result: VerifyStartedSchema,
+    mutates: true,
+    // §10.4: judging acceptance is the person's (or the verifier's own record); agents ask for it.
+    perm: { user: 'any' },
+    cli: {
+      positional: ['id'],
+      examples: ['capi task verify t_9c1d', 'capi task verify t_9c1d --verifiers haiku,sonnet'],
+    },
+  }),
+
+  commits: method({
+    summary:
+      "A task's branch and the commits found on it (§19.3); a merged subtask also has its merge commit on the parent's branch.",
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({
+      /** null until the task has had a worktree. */
+      branch: z.string().nullable(),
+      baseSha: z.string().nullable(),
+      /** The merge commit on the parent's branch, once this subtask is merged into it. */
+      mergedSha: z.string().nullable(),
+      items: z.array(
+        z.object({ sha: z.string(), runId: RunIdSchema.nullable(), createdAt: TimestampSchema }),
+      ),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi task commits t_9c1d --json'] },
   }),
 
   history: method({

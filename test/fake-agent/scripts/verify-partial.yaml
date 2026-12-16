@@ -1,0 +1,6 @@
+# A verifier that finds one of two criteria unmet (#102).
+- print: 'Reading the diff…'
+- sh: |
+    set -e
+    capi verdict record --result partial --passed 1 --total 2 --summary "README not updated" --json
+- stop: 'Verdict recorded.'

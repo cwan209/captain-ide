@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
-import { ConfidenceSchema, RoleSchema, RunStateSchema, VerdictResultSchema } from '../enums.ts';
-import { RunIdSchema, TaskIdSchema, VerdictIdSchema } from '../ids.ts';
+import { ConfidenceSchema, RoleSchema, RunStateSchema } from '../enums.ts';
+import { RunIdSchema, TaskIdSchema } from '../ids.ts';
 
 /**
  * A run as clients see it (§5.3). Process details (pid, pgid, sid, pid_start, daemon_epoch) and
@@ -40,15 +40,3 @@ export const RunSchema = z.object({
   endedAt: TimestampSchema.nullable(),
 });
 export type Run = z.infer<typeof RunSchema>;
-
-export const VerdictSchema = z.object({
-  id: VerdictIdSchema,
-  runId: RunIdSchema,
-  verifierRunId: RunIdSchema.nullable(),
-  result: VerdictResultSchema,
-  passed: z.int().nonnegative().nullable(),
-  total: z.int().nonnegative().nullable(),
-  evidenceRef: z.string().nullable(),
-  createdAt: TimestampSchema,
-});
-export type Verdict = z.infer<typeof VerdictSchema>;

@@ -174,6 +174,17 @@ export class RunRepo {
     );
   }
 
+  /** A leader resumed after a restart keeps the asks routed to the run it carries on (§7.5). */
+  rerouteLeader(from: RunId, to: RunId): void {
+    this.publish(
+      this.core.cmd.asks.reroute(this.ctx(), {
+        from: `leader:${from}`,
+        to: `leader:${to}`,
+        reason: `leader run ${from} resumed as ${to}`,
+      }),
+    );
+  }
+
   /** Cleanup jobs left by task.delete (§5.9): files are removed after the delete commits. */
   pendingCleanups(): CleanupJob[] {
     return this.core.query.cleanup.pending();

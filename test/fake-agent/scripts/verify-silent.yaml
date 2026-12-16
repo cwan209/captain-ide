@@ -1,0 +1,3 @@
+# A verifier that ends its turn without recording a verdict (#102).
+- print: 'Looked around.'
+- stop: 'Done.'

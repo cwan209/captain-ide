@@ -39,6 +39,15 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     const got = (await w.capJson<{ task: Task & { leaderRunId: string } }>`task get ${root.id}`)
       .task;
     expect(got.leaderRunId).toMatch(/^r_/);
+    // Locked (Luke 12/16): read tools only, and dontAsk refuses instead of asking.
+    const start = w.agentLog().find((e) => e.t === 'start' && e['runId'] === got.leaderRunId);
+    const args = (start?.['args'] ?? []) as string[];
+    expect(args[args.indexOf('--tools') + 1]).toBe('Bash,Read,Grep,Glob');
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk');
+    // Its Bash is open except the dangerous list; its read-only worktree is the sandbox's job.
+    expect(args.indexOf('Bash(git push *--force*)')).toBeGreaterThan(
+      args.indexOf('--disallowedTools'),
+    );
     expect(await notes(w, root.id)).toContain('note: other tree: refused');
     expect((await w.capJson<{ task: Task }>`task get ${other.id}`).task.title).toBe('Someone else');
 
@@ -63,6 +72,92 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
       outcome: string;
     }>`wait --any ${got.leaderRunId}:exited,killed --timeout 30s`;
     expect(stopped.outcome).toBe('met');
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('after kill -9 the resumed leader is the leader: finishing the tree stops it', async () => {
+    const w = await world({
+      agents: { leader: 'idle', worker: 'idle' },
+      env: { CAPTAIN_SCHEDULER: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Cache layer'} --phase draft --model haiku`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+    const leaderOf = async () =>
+      (await w.capJson<{ task: Task & { leaderRunId: string | null } }>`task get ${root.id}`).task
+        .leaderRunId;
+    await until('a leader', async () => (await leaderOf()) !== null);
+    const first = (await leaderOf()) ?? '';
+    await w.capJson`wait --any ${first}:idle --timeout 30s`;
+    const { ask } = await w.capJson<{
+      ask: Ask;
+    }>`ask create ${'Which store?'} --task-id ${child.id} --route-to ${`leader:${first}`}`;
+
+    await w.daemon.kill9();
+    await w.daemon.start();
+    let resumed = '';
+    await until('the resumed leader to be recorded', async () => {
+      resumed = (await leaderOf()) ?? '';
+      return resumed !== first;
+    });
+    const run = (
+      await w.capJson<{ run: { resumedFrom: string | null; role: string } }>`run get ${resumed}`
+    ).run;
+    expect(run).toMatchObject({ role: 'leader', resumedFrom: first });
+    // What waited on the interrupted leader now waits on the resumed one.
+    const moved = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${child.id}`).items.find(
+      (a) => a.id === ask.id,
+    );
+    expect(moved).toMatchObject({ state: 'open', routeTo: `leader:${resumed}` });
+
+    for (const [id, intents] of [
+      [child.id, ['verify', 'done']],
+      [root.id, ['verify', 'done']],
+    ] as const) {
+      for (const intent of intents) {
+        const t = (await w.capJson<{ task: Task }>`task get ${id}`).task;
+        await w.capJson`task set ${id} --intent ${intent} --expect-version ${t.version}`;
+      }
+    }
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${resumed}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a finished tree is verified on its own: PASS finishes the root and stops the leader', async () => {
+    const w = await world({
+      agents: { leader: 'idle', worker: 'complete-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Cache layer'} --phase draft --brief ${'ship'} --acceptance ${'shipped'}`;
+    await w.capJson`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+
+    await until(
+      'the root to be done',
+      async () => (await w.capJson<{ task: Task }>`task get ${root.id}`).task.intent === 'done',
+    );
+    const got = (await w.capJson<{ task: Task & { leaderRunId: string } }>`task get ${root.id}`)
+      .task;
+    const verdicts = await w.capJson<{
+      items: { stage: string; result: string }[];
+    }>`verdict list ${root.id}`;
+    expect(verdicts.items).toEqual([
+      expect.objectContaining({ stage: 'verifier', result: 'pass' }),
+    ]);
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${got.leaderRunId}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
+    expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });

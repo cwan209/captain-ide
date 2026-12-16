@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'vitest';
+import { DANGEROUS_BASH, LEADER_POLICY, withRoleRules } from '../src/domains/runs/policy.ts';
+
+describe('agent Bash: open inside the sandbox, dangerous commands denied (Luke 12/16)', () => {
+  test('workers and verifiers run any Bash, never leave the sandbox, keep the caller rules', () => {
+    for (const role of ['worker', 'verifier'] as const) {
+      const p = withRoleRules(role, { allowRules: ['mcp__x'], denyRules: ['X'] });
+      expect(p.allowRules).toContain('Bash');
+      expect(p.allowRules).toContain('mcp__x');
+      expect(p.denyRules).toEqual(expect.arrayContaining([...DANGEROUS_BASH, 'X']));
+      // A broad Bash allow would also approve a retry outside the sandbox.
+      expect(p.sandboxEscape).toBe(false);
+    }
+  });
+
+  test('the deny list covers shared history, hooks, merges, the keychain and the daemon', () => {
+    expect(DANGEROUS_BASH).toEqual(
+      expect.arrayContaining([
+        'Bash(*--no-verify*)',
+        'Bash(git push *--force*)',
+        'Bash(git push *--delete*)',
+        'Bash(git push * main)',
+        'Bash(gh pr merge*)',
+        'Bash(sudo *)',
+        'Bash(sh)',
+        'Bash(security *)',
+        'Bash(capi daemon *)',
+      ]),
+    );
+  });
+
+  test('Captain keeps its own policy', () => {
+    expect(withRoleRules('captain', { allowRules: ['Read'] })).toEqual({ allowRules: ['Read'] });
+  });
+
+  test('a leader is locked: no edit tools, read-only worktree, nothing it may be asked into', () => {
+    const p = withRoleRules('leader', {
+      allowedTools: ['Bash', 'Edit', 'Write'],
+      permissionMode: 'acceptEdits',
+      sandboxEscape: true,
+      denyRules: ['X'],
+    });
+    expect(p.allowedTools).toEqual(['Bash', 'Read', 'Grep', 'Glob']);
+    expect(p.allowRules).toEqual(LEADER_POLICY.allowRules);
+    expect(p.denyRules).toEqual(expect.arrayContaining([...DANGEROUS_BASH, 'X']));
+    expect(p.permissionMode).toBe('dontAsk');
+    expect(p.sandboxEscape).toBe(false);
+    expect(p.readOnlyCwd).toBe(true);
+    expect(p.denyRules).toEqual(
+      expect.arrayContaining(['Bash(git commit*)', 'Bash(git checkout*)', 'Bash(git update-ref*)']),
+    );
+    // Workers keep committing.
+    expect(withRoleRules('worker', undefined).denyRules).not.toContain('Bash(git commit*)');
+  });
+});

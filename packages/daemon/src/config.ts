@@ -65,6 +65,12 @@ export interface DaemonConfig {
    * test mode (CAPTAIN_SCHEDULER=1 turns it on there). CAPTAIN_MAX_WORKERS caps live worker runs.
    */
   scheduler: SchedulerConfig;
+  /**
+   * task.verify (§13): the verifier's model (CAPTAIN_VERIFIER_MODEL, default haiku), whether an
+   * agent setting verify starts it (CAPTAIN_AUTO_VERIFY; on, off in test mode unless =1), and the
+   * time each verify command may take (CAPTAIN_VERIFY_TIMEOUT_S, default 600).
+   */
+  verify: { model: string; auto: boolean; commandTimeoutMs: number };
 }
 
 /**
@@ -143,6 +149,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
     checkpointEveryMs: seconds(env['CAPTAIN_CHECKPOINT_EVERY_MIN'], 120) * 60_000,
     checkpointAtCtxPct: Math.min(100, seconds(env['CAPTAIN_CHECKPOINT_AT_CTX_PCT'], 70)),
+    verify: {
+      model: env['CAPTAIN_VERIFIER_MODEL'] ?? 'haiku',
+      auto:
+        env['CAPTAIN_TEST'] === '1'
+          ? env['CAPTAIN_AUTO_VERIFY'] === '1'
+          : env['CAPTAIN_AUTO_VERIFY'] !== '0',
+      commandTimeoutMs: seconds(env['CAPTAIN_VERIFY_TIMEOUT_S'], 600) * 1000,
+    },
     scheduler: {
       enabled:
         env['CAPTAIN_TEST'] === '1'
