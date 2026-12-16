@@ -86,8 +86,28 @@ export class TermPane {
     this.client.resize(cols, rows);
   }
 
+  /** Look back through the scrollback (wheel, ^b [); negative is up. Output keeps arriving. */
+  scroll(lines: number): void {
+    this.term.scrollLines(lines);
+    this.onChange();
+  }
+
+  /** How many lines above the live screen the view is; 0 = following the output. */
+  get back(): number {
+    const b = this.term.buffer.active;
+    return b.baseY - b.viewportY;
+  }
+
+  toBottom(): void {
+    if (this.back === 0) return;
+    this.term.scrollToBottom();
+    this.onChange();
+  }
+
   /** A key as typed in the outer terminal; arrows re-encoded for the agent's cursor-key mode. */
   key(raw: string): void {
+    // Typing means you are back at the prompt: show it.
+    this.toBottom();
     const app = this.term.modes.applicationCursorKeysMode;
     // eslint-disable-next-line no-control-regex -- an arrow key is ESC [ A..D
     const m = /^\x1b\[([ABCDHF])$/.exec(raw);
@@ -139,7 +159,7 @@ export class TermPane {
     }
     const cx = buf.cursorX;
     const cy = buf.cursorY;
-    if (cx < w && cy < h) return { x: area.x + cx, y: area.y + cy };
+    if (this.back === 0 && cx < w && cy < h) return { x: area.x + cx, y: area.y + cy };
     return null;
   }
 

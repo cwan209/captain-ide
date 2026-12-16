@@ -54,6 +54,30 @@ describe('terminal pane', () => {
     expect(cursor).toEqual({ x: 2 + 6, y: 2 });
   });
 
+  test('scrollback: scroll shows older lines, any key goes back to live', async () => {
+    const f = fake();
+    const pane = new TermPane('r_1', { cols: 20, rows: 4 }, base, f.open, () => undefined);
+    f.opts.onOutput(
+      enc.encode(Array.from({ length: 10 }, (_, i) => `line ${String(i)}`).join('\r\n')),
+    );
+    await flush();
+    const view = (): string[] => {
+      const g = new Grid(20, 4);
+      pane.draw(g, { x: 0, y: 0, w: 20, h: 4 });
+      return gridText(g).split('\n');
+    };
+    expect(view()[3]).toBe('line 9');
+    expect(pane.back).toBe(0);
+    pane.scroll(-3);
+    expect(pane.back).toBe(3);
+    expect(view()).toEqual(['line 3', 'line 4', 'line 5', 'line 6']);
+    pane.scroll(-100);
+    expect(view()[0]).toBe('line 0');
+    pane.key('x');
+    expect(pane.back).toBe(0);
+    expect(f.sent).toEqual(['x']);
+  });
+
   test('arrows follow application cursor mode; paste is bracketed only if the agent asked', async () => {
     const f = fake();
     const pane = new TermPane('r_1', { cols: 20, rows: 4 }, base, f.open, () => undefined);

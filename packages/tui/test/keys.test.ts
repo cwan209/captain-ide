@@ -5,7 +5,9 @@ const names = (evs: InputEvent[]): string[] =>
   evs.map((e) =>
     e.type === 'paste'
       ? `paste:${e.text}`
-      : `${e.key.ctrl ? 'C-' : ''}${e.key.alt ? 'M-' : ''}${e.key.shift ? 'S-' : ''}${e.key.name}`,
+      : e.type === 'mouse'
+        ? `mouse:${e.mouse.kind}:${e.mouse.button}@${String(e.mouse.x)},${String(e.mouse.y)}`
+        : `${e.key.ctrl ? 'C-' : ''}${e.key.alt ? 'M-' : ''}${e.key.shift ? 'S-' : ''}${e.key.name}`,
   );
 
 describe('key parser', () => {
@@ -32,6 +34,27 @@ describe('key parser', () => {
       'S-tab',
       'down',
     ]);
+  });
+
+  test('SGR 1006 mouse: press, release, right, wheel, drag, modifiers', () => {
+    const p = new KeyParser();
+    expect(
+      names(
+        p.push('\x1b[<0;10;5M\x1b[<0;10;5m\x1b[<2;1;1M\x1b[<64;3;4M\x1b[<65;3;4M\x1b[<32;7;7M'),
+      ),
+    ).toEqual([
+      'mouse:down:left@9,4',
+      'mouse:up:left@9,4',
+      'mouse:down:right@0,0',
+      'mouse:wheel:up@2,3',
+      'mouse:wheel:down@2,3',
+      'mouse:drag:left@6,6',
+    ]);
+    const [ev] = p.push('\x1b[<20;1;1M');
+    expect(ev?.type === 'mouse' && ev.mouse.shift && ev.mouse.ctrl && !ev.mouse.alt).toBe(true);
+    // A mouse report split across reads still parses as one event, not keys.
+    expect(names(p.push('\x1b[<0;1'))).toEqual([]);
+    expect(names(p.push('2;3M'))).toEqual(['mouse:down:left@11,2']);
   });
 
   test('a sequence split across chunks waits for the rest', () => {

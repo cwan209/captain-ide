@@ -1,5 +1,6 @@
 import type { Ask, TaskNode } from '@captain/protocol';
 import { chatLines } from './dock.ts';
+import type { HitTarget } from './hits.ts';
 import {
   type Data,
   type Link,
@@ -28,7 +29,15 @@ const bar = (p: number, w: number): [string, string] => {
   return ['█'.repeat(n), '░'.repeat(w - n)];
 };
 
-function panel(g: Grid, r: Rect, title: string, focused: boolean, extra?: string): Rect {
+function panel(
+  g: Grid,
+  r: Rect,
+  title: string,
+  focused: boolean,
+  extra?: string,
+  target?: HitTarget,
+): Rect {
+  if (target) g.hit(r, target);
   g.box(r, focused ? S.borderFocus : S.border, {
     text: title,
     style: focused ? S.accentBold : S.title,
@@ -68,12 +77,15 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     { x: 0, y: 0, w: L, h: needsH },
     `🙋 等你 (${d.asks.length})`,
     ui.homeFocus === 'needs',
+    undefined,
+    { kind: 'home-focus', focus: 'needs' },
   );
   if (d.asks.length === 0) g.text(needs.x, needs.y, '没有等你的事', S.dim, needs);
   d.asks.slice(0, needs.h - (ui.homeFocus === 'needs' ? 1 : 0)).forEach((a, i) => {
     const sel = ui.homeFocus === 'needs' && i === ui.needsIdx;
     const st = sel ? S.selected : S.text;
     if (sel) g.fill({ x: needs.x, y: needs.y + i, w: needs.w, h: 1 }, st);
+    g.hit({ x: needs.x, y: needs.y + i, w: needs.w, h: 1 }, { kind: 'needs', index: i });
     g.text(needs.x, needs.y + i, `${sel ? '▸ ' : '  '}${askLine(d, a)}`, st, needs);
   });
   if (ui.homeFocus === 'needs' && d.asks.length > 0)
@@ -86,7 +98,14 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
   const tops = topLevel(d);
   const root = homeRoot(d, ui);
   const listH = Math.max(4, Math.min(tops.length + 2, Math.floor(H * 0.3)));
-  const list = panel(g, { x: L, y: 0, w: W - L, h: listH }, '主任务', ui.homeFocus === 'tasks');
+  const list = panel(
+    g,
+    { x: L, y: 0, w: W - L, h: listH },
+    '主任务',
+    ui.homeFocus === 'tasks',
+    undefined,
+    { kind: 'home-focus', focus: 'tasks' },
+  );
   if (!d.loaded) g.text(list.x, list.y, '加载中…', S.dim, list);
   else if (tops.length === 0)
     g.text(list.x, list.y, '还没有任务。跟 captain 说要做什么，或 capi task new', S.dim, list);
@@ -96,13 +115,17 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     const sel = t.id === root?.id;
     const st = sel && ui.homeFocus === 'tasks' ? S.selected : S.text;
     if (st === S.selected) g.fill({ x: list.x, y, w: list.w, h: 1 }, st);
+    g.hit({ x: list.x, y, w: list.w, h: 1 }, { kind: 'top', id: t.id });
     const items = treeItems(d, [t], false)[0];
     const right = drawProgress(t);
     const rightW = textWidth(right.text) + 1;
     g.text(
       list.x,
       y,
-      fit(`${sel ? '▸ ' : '  '}${items?.icon ?? ''} ${t.title}`, list.w - rightW),
+      fit(
+        `${sel ? '▸ ' : '  '}${ui.unseen.has(t.id) ? '🔵' : (items?.icon ?? '')} ${t.title}`,
+        list.w - rightW,
+      ),
       st,
       list,
     );
@@ -125,8 +148,12 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     root ? `${root.title} 的树` : '树',
     ui.homeFocus === 'tree',
     false,
+    { kind: 'home-focus', focus: 'tree' },
   );
-  drawLinks(g, d, ui, linksR, root ? subtree(d, root.id) : [], ui.homeFocus === 'links');
+  drawLinks(g, d, ui, linksR, root ? subtree(d, root.id) : [], ui.homeFocus === 'links', {
+    kind: 'home-focus',
+    focus: 'links',
+  });
 
   drawStatus(g, d, ui);
   g.cursor = ui.homeFocus === 'chat' ? cursor : ui.inline ? treeCursor : null;
@@ -142,7 +169,10 @@ function drawProgress(t: TaskNode): { text: string; barW: number } {
 
 function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } | null {
   const focused = ui.homeFocus === 'chat';
-  const body = panel(g, r, captainLabel(d), focused);
+  const body = panel(g, r, captainLabel(d), focused, undefined, {
+    kind: 'home-focus',
+    focus: 'chat',
+  });
   const inputH = 1;
   const area = { ...body, h: Math.max(0, body.h - inputH - 1) };
   const lines: { text: string; style: Style }[] = [];
@@ -201,8 +231,9 @@ function drawTreePanel(
   title: string,
   focused: boolean,
   compact: boolean,
+  target: HitTarget,
 ): { x: number; y: number } | null {
-  const area = panel(g, r, title, focused, ui.treeMode === 'boxes' ? 'v 列表' : 'v 方框');
+  const area = panel(g, r, title, focused, ui.treeMode === 'boxes' ? 'v 列表' : 'v 方框', target);
   const tree = currentTree(d, ui);
   if (!tree) return null;
   const sel = tree.sel?.id ?? null;
@@ -247,8 +278,9 @@ function drawLinks(
   r: Rect,
   nodes: readonly TaskNode[],
   focused: boolean,
+  target: HitTarget,
 ): void {
-  const area = panel(g, r, 'Links', focused);
+  const area = panel(g, r, 'Links', focused, undefined, target);
   const links = linksOf(d, nodes);
   if (links.length === 0) {
     g.text(area.x, area.y, '还没有链接', S.dim, area);
@@ -266,6 +298,7 @@ function drawLinks(
       const sel = focused && i === ui.linkIdx;
       const st = sel ? S.selected : S.text;
       if (sel) g.fill({ x: area.x, y, w: area.w, h: 1 }, st);
+      g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'link', index: i });
       const status = l.status === '' ? '' : ` ${l.status}`;
       g.text(
         area.x,
@@ -322,6 +355,7 @@ export function drawTask(g: Grid, d: Data, ui: Ui, pane: TermPane | null): Frame
     '树',
     ui.taskFocus === 'tree',
     true,
+    { kind: 'task-focus', focus: 'tree' },
   );
   const detailCursor = drawDetail(
     g,
@@ -339,6 +373,7 @@ export function drawTask(g: Grid, d: Data, ui: Ui, pane: TermPane | null): Frame
     { x: W - linksW, y: top, w: linksW, h: H - top },
     tree?.nodes ?? [],
     ui.taskFocus === 'links',
+    { kind: 'task-focus', focus: 'links' },
   );
   drawStatus(g, d, ui);
   if (ui.taskFocus === 'tree') g.cursor = ui.inline ? treeCursor : ui.reply ? detailCursor : null;
@@ -347,6 +382,7 @@ export function drawTask(g: Grid, d: Data, ui: Ui, pane: TermPane | null): Frame
 
 function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
   g.fill({ x: 0, y: 0, w: g.cols, h: 1 }, S.dim);
+  g.hit({ x: 0, y: 0, w: 5, h: 1 }, { kind: 'home' });
   let x = g.text(0, 0, 'home › ', S.dim);
   if (root) {
     const icon = treeItems(d, [root], false)[0]?.icon ?? '';
@@ -450,7 +486,7 @@ function drawTermPanel(
   // A finished run has no live terminal to attach to; its output stays in the run log.
   const over = run !== null && run.endedAt !== null && pane?.runId !== run.id;
   const hint = over ? '' : focused ? '接管中，自动消息已暂停 · ^b o 交还' : 'enter 接管终端';
-  panel(g, r, title, focused, hint);
+  panel(g, r, title, focused, hint, { kind: 'task-focus', focus: 'term' });
   // The pane is the box's inside, without padding: a real terminal uses every column.
   const area = { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 };
   if (run && over) {
@@ -464,6 +500,10 @@ function drawTermPanel(
     return run ? area : null;
   }
   const c = pane.draw(g, area);
+  if (pane.back > 0) {
+    const tag = ` ↑ ${String(pane.back)} 行 · 滚到底回到实时 `;
+    g.text(area.x + area.w - textWidth(tag), area.y, tag, { ...S.key, inverse: true }, area);
+  }
   if (pane.ended !== null || pane.error !== null) {
     const msg = pane.error ?? `run 已结束（${pane.ended ?? ''}）`;
     g.text(area.x, area.y + area.h - 1, fit(` ${msg}`, area.w), { ...S.dim, inverse: true }, area);
@@ -481,9 +521,19 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
     g.text(
       0,
       y,
-      ' ^b … 0 Home · 1-9 任务 · a 等你 · C captain · o 树/终端 · z 放大 · ? 键位 · d 退出',
+      ' ^b … 0 Home · 1-9 任务 · a 等你 · C captain · o 树/终端 · z 放大 · c 新任务 · [ 回看 · : 命令 · ? 键位 · d 退出',
       S.key,
     );
+    return;
+  }
+  if (ui.prompt) {
+    const end = g.text(0, y, ` ${ui.prompt.label}：${ui.prompt.text}`, S.text);
+    g.text(Math.max(end + 2, g.cols - 22), y, 'enter 确定 · esc 取消', S.faint);
+    g.cursor = { x: Math.min(end, g.cols - 1), y };
+    return;
+  }
+  if (ui.scrollMode) {
+    g.text(0, y, ' 回看中 · k/j 一行 · u/d 半屏 · g/G 顶/底 · q 回到实时', S.key);
     return;
   }
   if (!d.connected && !d.loaded && d.error === null) {
@@ -515,6 +565,12 @@ const HELP = [
   ['^b C', '回 Home 跟 captain 说话'],
   ['^b o', '树 ↔ 终端'],
   ['^b z', '放大 / 还原终端'],
+  ['^b c', '新建主任务'],
+  ['^b ,', '主任务改名'],
+  ['^b &', '归档主任务（按两次）'],
+  ['^b [', '终端回看（q 退出）'],
+  ['^b :', '跑一条 capi 命令'],
+  ['^b B', '在浏览器打开这一页'],
   ['^b ^b', '把 Ctrl+b 发给 agent'],
   ['^b d', '退出（agent 继续跑）'],
   ['j k / ↑↓', '选'],
@@ -526,6 +582,7 @@ const HELP = [
   ['a  x', '回答 / 不处理'],
   ['o', '浏览器打开链接'],
   ['tab', '换区'],
+  ['鼠标', '点击选中 · 双击进入 · 右键菜单 · 滚轮'],
 ];
 
 export function drawHelp(g: Grid): void {
@@ -538,4 +595,40 @@ export function drawHelp(g: Grid): void {
     g.text(a.x, a.y + i, fit(k ?? '', 14), { ...S.key, bg: '#15181D' }, a);
     g.text(a.x + 14, a.y + i, v ?? '', { ...S.text, bg: '#15181D' }, a);
   });
+}
+
+/** Right-click menu on a tree node, drawn where the click was and kept on screen. */
+export function drawMenu(g: Grid, ui: Ui): void {
+  const m = ui.menu;
+  if (!m) return;
+  const w = Math.max(...m.items.map((i) => textWidth(i.label))) + 6;
+  const h = m.items.length + 2;
+  const x = Math.max(0, Math.min(m.x, g.cols - w));
+  const y = Math.max(0, Math.min(m.y, g.rows - h));
+  const bg = '#15181D';
+  g.fill({ x, y, w, h }, { ...S.text, bg });
+  g.box({ x, y, w, h }, S.borderFocus);
+  m.items.forEach((it, i) => {
+    const sel = i === m.index;
+    const st = sel ? S.selected : { ...S.text, bg };
+    g.fill({ x: x + 1, y: y + 1 + i, w: w - 2, h: 1 }, st);
+    g.text(x + 2, y + 1 + i, `${sel ? '▸ ' : '  '}${it.label}`, st);
+    g.hit({ x: x + 1, y: y + 1 + i, w: w - 2, h: 1 }, { kind: 'menu', index: i });
+  });
+}
+
+/** `^b :` output: what the command printed, until any key or click. */
+export function drawOutput(g: Grid, out: { title: string; text: string }): void {
+  const w = Math.min(100, g.cols - 4);
+  const lines = out.text
+    .replace(/\n$/, '')
+    .split('\n')
+    .flatMap((l) => wrap(l, w - 4));
+  const h = Math.min(lines.length + 2, g.rows - 2);
+  const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
+  const bg = '#15181D';
+  g.fill(r, { ...S.text, bg });
+  const a = panel(g, r, `${truncate(out.title, w - 20)} · 任意键关闭`, true);
+  const shown = lines.length > a.h ? lines.slice(-a.h) : lines;
+  shown.forEach((l, i) => g.text(a.x, a.y + i, l, { ...S.text, bg }, a));
 }

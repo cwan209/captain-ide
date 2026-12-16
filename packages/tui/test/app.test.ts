@@ -1,7 +1,7 @@
 import type { ClientOptions, Connection, TerminalClientOptions } from '@captain/cli';
 import type { Ask, CaptainMessage, Event, Run, TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
-import { App } from '../src/app.ts';
+import { App, splitArgs } from '../src/app.ts';
 import { gridText } from '../src/screen.ts';
 import { Store } from '../src/store.ts';
 
@@ -99,7 +99,13 @@ const ASK: Ask = {
   answeredAt: null,
 } as Ask;
 
-function world(opts: { workerEnded?: boolean } = {}) {
+function world(
+  opts: {
+    workerEnded?: boolean;
+    notify?: 'all' | 'bell' | 'off';
+    runCli?: (argv: string[]) => Promise<{ code: number; out: string }>;
+  } = {},
+) {
   const nodes = [
     node(1, null, '修登录重试', {
       leaderRunId: rid(1) as TaskNode['leaderRunId'],
@@ -205,6 +211,18 @@ function world(opts: { workerEnded?: boolean } = {}) {
           return Promise.resolve({ items: 1, changes: [], baseline: false });
         case 'run.takeover':
           return Promise.resolve({ run: run(2, 2, 'worker') });
+        case 'task.create': {
+          const title = (params as { title: string }).title;
+          const t = node(5, null, title, { displayState: 'todo' });
+          nodes.push(t);
+          return Promise.resolve({ task: t });
+        }
+        case 'task.update':
+          return Promise.resolve({ task: nodes[0] });
+        case 'task.archive':
+          return Promise.resolve({ archived: 3, worktreesRemoved: 0 });
+        case 'web.login':
+          return Promise.resolve({ url: 'http://127.0.0.1:4797/login?t=abc', expiresAt: AT });
         default:
           return Promise.reject(new Error(`unexpected ${method}`));
       }
@@ -242,6 +260,8 @@ function world(opts: { workerEnded?: boolean } = {}) {
     },
     terminalBase: { socketPath: '/x', buildHash: 'dev', clientVersion: 'dev' },
     openUrl: (u) => calls.push({ method: 'open', params: u }),
+    ...(opts.notify ? { notify: opts.notify } : {}),
+    ...(opts.runCli ? { runCli: opts.runCli } : {}),
   });
   const fire = (entity: Event['entity']) =>
     onEvent?.({
@@ -254,7 +274,41 @@ function world(opts: { workerEnded?: boolean } = {}) {
       payload: {},
       cmdId: null,
     });
-  return { app, store, calls, panes, fire, out: () => out };
+  return {
+    app,
+    store,
+    calls,
+    panes,
+    fire,
+    nodes,
+    out: () => out,
+    setAsks: (a: Ask[]) => (asks = a),
+  };
+}
+
+/** Cell coordinates (0-based) of the first cell of `text` on the last frame. */
+function find(app: App, text: string): { x: number; y: number } {
+  const g = app.last;
+  if (!g) throw new Error('no frame');
+  for (let y = 0; y < g.rows; y++) {
+    let line = '';
+    const xs: number[] = [];
+    for (let x = 0; x < g.cols; x++) {
+      const c = g.get(x, y);
+      if (c.width === 0) continue;
+      xs.push(...new Array<number>(c.ch.length).fill(x));
+      line += c.ch;
+    }
+    const i = line.indexOf(text);
+    if (i >= 0) return { x: xs[i] ?? 0, y };
+  }
+  throw new Error(`not on screen: ${text}`);
+}
+
+/** An SGR 1006 mouse report at `text` (terminal coordinates are 1-based). */
+function mouseAt(app: App, text: string, button = 0, release = false): string {
+  const p = find(app, text);
+  return `\x1b[<${String(button)};${String(p.x + 1)};${String(p.y + 1)}${release ? 'm' : 'M'}`;
 }
 
 const tick = (ms = 120) => new Promise((r) => setTimeout(r, ms));
@@ -416,5 +470,228 @@ describe('capi tui app', () => {
     expect(s).toContain('run 已结束（killed · exit 143）');
     expect(s).not.toContain('连接中…');
     expect(w.panes).toHaveLength(0);
+  });
+});
+
+describe('capi tui T3: mouse, notifications, tmux keys', () => {
+  const ready = async (opts: Parameters<typeof world>[0] = {}) => {
+    const w = world(opts);
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    screen(w.app);
+    return w;
+  };
+
+  test('mouse modes are turned on and off with the screen', async () => {
+    const w = world();
+    void w.store.start();
+    const done = w.app.run();
+    await tick();
+    expect(w.out()).toContain('\x1b[?1000h\x1b[?1006h');
+    w.app.input('\x02d');
+    await done;
+    expect(w.out()).toContain('\x1b[?1000l');
+  });
+
+  test('click selects a task, double-click opens it; click home goes back', async () => {
+    const w = await ready();
+    w.app.input(mouseAt(w.app, 'Wiki import'));
+    expect(screen(w.app)).toContain('▸ ⚪ Wiki import');
+    expect(screen(w.app)).toContain('Wiki import 的树');
+    // Release reports are ignored; a second press on the same row inside 400 ms is a double-click.
+    w.app.input(mouseAt(w.app, 'Wiki import', 0, true));
+    w.app.input(mouseAt(w.app, 'Wiki import'));
+    expect(screen(w.app)).toContain('home › ⚪ Wiki import');
+    w.app.input(mouseAt(w.app, 'home'));
+    expect(screen(w.app)).toContain('主任务');
+  });
+
+  test('click on a tree box selects the node; wheel on the tree moves the selection', async () => {
+    const w = await ready();
+    w.app.input(mouseAt(w.app, '⚪ 改重试逻辑'));
+    w.app.input('\r');
+    let s = screen(w.app);
+    expect(s).toContain('home › ');
+    expect(s).toMatch(/节点 ─+╮[^]*⚪ 改重试逻辑/);
+    w.app.input(mouseAt(w.app, '🔄 修登录重试 │', 64));
+    s = screen(w.app);
+    expect(s).toMatch(/节点 ─+╮[^]*🙋 复现 bug/);
+  });
+
+  test('right-click opens the node menu; keys pick allow, a click picks the browser', async () => {
+    const w = await ready();
+    w.app.input(mouseAt(w.app, '🙋 复现 bug', 2));
+    let s = screen(w.app);
+    for (const item of [
+      '打开任务页',
+      '发消息（经 captain）',
+      '接管终端',
+      '允许',
+      '拒绝',
+      '在浏览器打开',
+    ])
+      expect(s).toContain(item);
+    w.app.input('jjj\r');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'ask.decide',
+      params: { id: ASK.id, decision: 'allow' },
+    });
+    expect(screen(w.app)).not.toContain('在浏览器打开');
+
+    w.app.input(mouseAt(w.app, '⚪ 改重试逻辑', 2));
+    s = screen(w.app);
+    expect(s).not.toContain('拒绝');
+    w.app.input(mouseAt(w.app, '在浏览器打开'));
+    await tick();
+    expect(w.calls).toContainEqual({ method: 'web.login', params: {} });
+    expect(w.calls).toContainEqual({
+      method: 'open',
+      params: 'http://127.0.0.1:4797/login?t=abc#/',
+    });
+    // A click outside closes the menu and does nothing else.
+    w.app.input(mouseAt(w.app, '⚪ 改重试逻辑', 2));
+    expect(screen(w.app)).toContain('打开任务页');
+    w.app.input('\x1b[<0;1;40M');
+    expect(screen(w.app)).not.toContain('打开任务页');
+    expect(screen(w.app)).not.toContain('home › ');
+  });
+
+  test('bell and OSC 9 on transitions only; 🔵 until the finished task is looked at', async () => {
+    const w = await ready();
+    // The first load notifies nothing, though everything is "new".
+    expect(w.out()).not.toContain('\x07');
+    const child = w.nodes[1];
+    const wiki = w.nodes[3];
+    if (!child || !wiki) throw new Error('fixture');
+    child.displayState = 'done';
+    wiki.displayState = 'done';
+    w.fire('task');
+    await tick();
+    expect(w.out()).toContain('\x07\x1b]9;✅ 复现 bug 完成（还有 1 件）\x07');
+    expect(screen(w.app)).toContain('🔵');
+    w.app.input('j');
+    expect(screen(w.app)).toContain('▸ ✅ Wiki import');
+    expect(screen(w.app)).not.toContain('🔵');
+
+    w.setAsks([
+      ASK,
+      { ...ASK, id: `a_${hex(8)}` as Ask['id'], body: 'Edit: src/a.ts\x1b]52;c;evil\x07' },
+    ]);
+    w.fire('ask');
+    await tick();
+    const tail = w.out().slice(w.out().lastIndexOf('\x1b]9;'));
+    expect(tail.startsWith('\x1b]9;🙋 修登录重试 等你：Edit: src/a.ts ]52;c;evil \x07')).toBe(true);
+  });
+
+  test('notify bell rings without OSC 9; off stays quiet', async () => {
+    for (const mode of ['bell', 'off'] as const) {
+      const w = await ready({ notify: mode });
+      const child = w.nodes[1];
+      if (!child) throw new Error('fixture');
+      child.displayState = 'failed';
+      w.fire('task');
+      await tick();
+      expect(w.out().includes('\x07')).toBe(mode === 'bell');
+      expect(w.out()).not.toContain('\x1b]9;');
+    }
+  });
+
+  test('^b c creates a top-level task; ^b , renames; ^b & archives on the second press', async () => {
+    const w = await ready();
+    w.app.input('\x02c');
+    expect(screen(w.app)).toContain('新主任务');
+    w.app.input('Docs');
+    w.app.input('\r');
+    await tick();
+    expect(w.calls).toContainEqual({ method: 'task.create', params: { title: 'Docs' } });
+    w.fire('task');
+    await tick();
+    expect(screen(w.app)).toContain('▸ ⚪ Docs');
+
+    w.app.input('\x020');
+    w.app.input('\x02,');
+    expect(screen(w.app)).toContain('修登录重试');
+    w.app.input('\x15新名');
+    w.app.input('\r');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'task.update',
+      params: { id: tid(5), expectVersion: 1, patch: { title: '新名' } },
+    });
+
+    w.app.input('\x02&');
+    expect(screen(w.app)).toContain('再按一次 ^b &');
+    expect(w.calls.some((c) => c.method === 'task.archive')).toBe(false);
+    w.app.input('\x02&');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'task.archive',
+      params: { id: tid(5), stopRuns: true },
+    });
+  });
+
+  test('^b : runs capi in-process and shows its output; attach-like commands are refused', async () => {
+    const argvs: string[][] = [];
+    const w = await ready({
+      runCli: (argv) => {
+        argvs.push(argv);
+        return Promise.resolve({ code: 0, out: 'hello from capi\n' });
+      },
+    });
+    w.app.input('\x02:');
+    w.app.input('capi task log t_1 --text "two words"\r');
+    await tick();
+    expect(argvs).toEqual([['task', 'log', 't_1', '--text', 'two words']]);
+    const s = screen(w.app);
+    expect(s).toContain('hello from capi');
+    expect(s).toContain('exit 0');
+    w.app.input('x');
+    expect(screen(w.app)).not.toContain('hello from capi');
+
+    w.app.input('\x02:');
+    w.app.input('run attach r_1\r');
+    await tick();
+    expect(argvs).toHaveLength(1);
+    expect(screen(w.app)).toContain('要在 TUI 外面跑');
+  });
+
+  test('^b B opens the page in the browser; ^b [ scrolls back on the task page only', async () => {
+    const w = await ready();
+    w.app.input('\x02[');
+    expect(screen(w.app)).toContain('先在任务页选一个有终端的节点');
+    w.app.input('\r');
+    w.app.input('\x02B');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'open',
+      params: `http://127.0.0.1:4797/login?t=abc#/task/${tid(1)}`,
+    });
+    w.app.input('\x02[');
+    expect(screen(w.app)).toContain('回看');
+    w.app.input('k');
+    // Keys in scroll mode never reach the agent.
+    expect(w.panes.at(-1)?.sent).toEqual([]);
+    w.app.input('q');
+    w.app.input('\r');
+    w.app.input('x');
+    await tick();
+    expect(w.panes.at(-1)?.sent).toEqual(['x']);
+  });
+});
+
+describe('splitArgs', () => {
+  test('quotes group words, nothing is expanded', () => {
+    expect(splitArgs('task log t_1 --text "a b" \'c d\' $HOME ""')).toEqual([
+      'task',
+      'log',
+      't_1',
+      '--text',
+      'a b',
+      'c d',
+      '$HOME',
+      '',
+    ]);
   });
 });

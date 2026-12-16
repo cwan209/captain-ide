@@ -1,8 +1,12 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
 import {
   buildHash,
+  captainHome,
   connect,
+  main as cliMain,
   credential,
   type Env,
   openTerminal,
@@ -14,6 +18,26 @@ import { App } from './app.ts';
 import { Store } from './store.ts';
 
 export { App } from './app.ts';
+
+const TuiConfigSchema = z.object({
+  tui: z
+    .object({ notify: z.enum(['all', 'bell', 'off']).optional() })
+    .optional()
+    .catch(undefined),
+});
+
+/** `tui` in ~/.captain/config.json. A missing or broken file means the defaults. */
+export function tuiConfig(
+  env: Env,
+  read: (p: string) => string,
+): { notify: 'all' | 'bell' | 'off' } {
+  try {
+    const raw: unknown = JSON.parse(read(join(captainHome(env), 'config.json')));
+    return { notify: TuiConfigSchema.parse(raw).tui?.notify ?? 'all' };
+  } catch {
+    return { notify: 'all' };
+  }
+}
 export { Store } from './store.ts';
 
 /**
@@ -49,6 +73,20 @@ export async function runTui(env: Env, tty: Tty = processTty()): Promise<number>
     store,
     openTerminal,
     terminalBase: base,
+    notify: tuiConfig(env, (p) => readFileSync(p, 'utf8')).notify,
+    runCli: async (argv) => {
+      let out = '';
+      const code = await cliMain({
+        argv,
+        env,
+        stdout: (t) => (out += t),
+        stderr: (t) => (out += t),
+        readFile: (p) => readFileSync(p, 'utf8'),
+        // No stdin inside the TUI: the keyboard belongs to it.
+        readStdin: () => '',
+      });
+      return { code, out };
+    },
     openUrl: (url) => {
       // execFile, not a shell: the URL is one argument.
       if (process.platform === 'darwin') execFile('open', [url], () => undefined);

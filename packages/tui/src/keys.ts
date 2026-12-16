@@ -12,7 +12,43 @@ export interface Key {
   raw: string;
 }
 
-export type InputEvent = { type: 'key'; key: Key } | { type: 'paste'; text: string; raw: string };
+/** A mouse report (SGR 1006), 0-based cell coordinates. */
+export interface Mouse {
+  kind: 'down' | 'up' | 'drag' | 'wheel';
+  /** left / middle / right; for wheel, up or down. */
+  button: 'left' | 'middle' | 'right' | 'up' | 'down';
+  x: number;
+  y: number;
+  shift: boolean;
+  alt: boolean;
+  ctrl: boolean;
+}
+
+export type InputEvent =
+  | { type: 'key'; key: Key }
+  | { type: 'paste'; text: string; raw: string }
+  | { type: 'mouse'; mouse: Mouse; raw: string };
+
+/** `CSI < b ; x ; y M|m` (xterm SGR mouse). */
+function sgrMouse(params: string, final: string, raw: string): InputEvent | null {
+  const [b, x, y] = params.slice(1).split(';').map(Number);
+  if (b === undefined || x === undefined || y === undefined) return null;
+  if (![b, x, y].every(Number.isInteger)) return null;
+  const base = b & 0b11;
+  const wheel = (b & 64) !== 0;
+  const drag = (b & 32) !== 0;
+  const buttons = ['left', 'middle', 'right'] as const;
+  const mouse: Mouse = {
+    kind: wheel ? 'wheel' : final === 'm' ? 'up' : drag ? 'drag' : 'down',
+    button: wheel ? (base === 0 ? 'up' : 'down') : (buttons[base] ?? 'left'),
+    x: x - 1,
+    y: y - 1,
+    shift: (b & 4) !== 0,
+    alt: (b & 8) !== 0,
+    ctrl: (b & 16) !== 0,
+  };
+  return { type: 'mouse', mouse, raw };
+}
 
 const CSI_FINAL: Record<string, string> = {
   A: 'up',
@@ -142,8 +178,10 @@ export class KeyParser {
       return null;
     }
     const raw = this.take(m[0].length);
-    const params = (m[1] ?? '').split(';');
     const final = m[2] ?? '';
+    if ((m[1] ?? '').startsWith('<') && (final === 'M' || final === 'm'))
+      return sgrMouse(m[1] ?? '', final, raw) ?? key(raw, raw);
+    const params = (m[1] ?? '').split(';');
     if (final === '~') return key(TILDE[params[0] ?? ''] ?? raw, raw, mods(params[1]));
     if (final === 'Z') return key('tab', raw, { shift: true });
     const name = CSI_FINAL[final];

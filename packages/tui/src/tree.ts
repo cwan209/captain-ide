@@ -217,6 +217,14 @@ export function drawBoxes(
       continue;
     const isSel = n.item.id === sel;
     const boxStyle = isSel ? st.selectedBox : st.box;
+    {
+      // Clickable: the part of the box inside the area.
+      const x0 = Math.max(area.x, bx);
+      const y0 = Math.max(area.y, by);
+      const x1 = Math.min(area.x + area.w, bx + n.w);
+      const y1 = Math.min(area.y + area.h, by + n.h);
+      g.hit({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, { kind: 'node', id: n.item.id });
+    }
     // Box border clipped to the area.
     const edges: [number, number, string][] = [
       [0, 0, '╭'],
@@ -297,6 +305,7 @@ export function drawList(
     const isSel = r.item.id === sel;
     const bg = isSel ? { bg: st.selectedBox.bg } : {};
     if (isSel) g.fill({ x: area.x, y, w: area.w, h: 1 }, { ...st.title, ...bg });
+    g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'node', id: r.item.id });
     let x = g.text(area.x, y, r.prefix, { ...st.line, ...bg }, area);
     const label = truncate(`${r.item.icon} ${r.item.title}`, area.x + area.w - x);
     x = g.text(x, y, label, { ...st.title, ...bg }, area);

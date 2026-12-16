@@ -45,6 +45,10 @@ export interface PtyCapi {
   write(data: string): void;
   /** Resolves when `text` is on screen (or `pred` holds); rejects with the screen after `ms`. */
   waitFor(text: string | ((screen: string) => boolean), ms?: number): Promise<string>;
+  /** 0-based cell of the first occurrence of `text` on screen (wide characters take two cells). */
+  at(text: string): { x: number; y: number };
+  /** Everything the program wrote, escapes included: for bells and OSC sequences. */
+  raw(): string;
   exited: Promise<number>;
   kill(): void;
 }
@@ -73,7 +77,9 @@ export function ptyCapi(
       stdio: ['pipe', 'pipe', 'inherit'],
     },
   );
+  let raw = '';
   p.stdout.on('data', (d: Buffer) => {
+    raw += d.toString('utf8');
     term.write(new Uint8Array(d));
   });
   const exited = new Promise<number>((resolve) => {
@@ -108,6 +114,26 @@ export function ptyCapi(
         await new Promise((r) => setTimeout(r, 100));
       }
     },
+    at(text) {
+      const buf = term.buffer.active;
+      for (let y = 0; y < term.rows; y++) {
+        const line = buf.getLine(buf.viewportY + y);
+        if (!line) continue;
+        let s = '';
+        const xs: number[] = [];
+        for (let x = 0; x < term.cols; x++) {
+          const c = line.getCell(x);
+          if (!c || c.getWidth() === 0) continue;
+          const ch = c.getChars() || ' ';
+          xs.push(...new Array<number>(ch.length).fill(x));
+          s += ch;
+        }
+        const i = s.indexOf(text);
+        if (i >= 0) return { x: xs[i] ?? 0, y };
+      }
+      throw new Error(`not on screen: ${text}\n${screen()}`);
+    },
+    raw: () => raw,
     exited,
     kill: () => {
       p.kill();
