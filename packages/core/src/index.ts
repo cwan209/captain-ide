@@ -25,6 +25,8 @@ export { MIGRATIONS, type Migration } from './db/migrations/index.ts';
 export { replay } from './events/replay.ts';
 export {
   deriveNodes,
+  schedulePositions,
+  type SchedulePositions,
   displayStateOf,
   type DeriveInput,
   type RunBrief,
