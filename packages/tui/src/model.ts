@@ -1,5 +1,6 @@
 import type { Ask, CaptainMessage, DisplayState, Run, TaskDep, TaskNode } from '@captain/protocol';
 import type { TreeItem } from './tree.ts';
+import { type PrStatus, prStatusText } from './pr.ts';
 
 /** Everything the views draw, as the daemon last told us. */
 export interface Data {
@@ -18,6 +19,8 @@ export interface Data {
   chat: CaptainMessage[];
   /** Links per task id, from its history (T1: PR URLs and evidence). */
   links: Map<string, Link[]>;
+  /** PR status per URL; null = no github-pr source follows it. Missing = not loaded yet. */
+  prs: Map<string, PrStatus | null>;
   connected: boolean;
   /** False until the first refresh lands: "no tasks" before that would be a lie. */
   loaded: boolean;
@@ -40,6 +43,7 @@ export const EMPTY: Data = {
   captain: { mode: 'off', state: null, ctxPct: null, pendingTurns: 0 },
   chat: [],
   links: new Map(),
+  prs: new Map(),
   connected: false,
   loaded: false,
   error: null,
@@ -166,7 +170,7 @@ export function linksOf(d: Data, nodes: readonly TaskNode[]): Link[] {
       const key = l.url ?? `${l.group}:${l.label}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push(l);
+      out.push(l.group === 'PR' && l.url ? { ...l, status: prStatusText(d.prs.get(l.url)) } : l);
     }
   return GROUP_ORDER.flatMap((g) => out.filter((l) => l.group === g));
 }

@@ -92,6 +92,7 @@ export function handleConnection(
   let terminal: TerminalFrameDecoder | null = null;
   let detach: (() => void) | null = null;
   let runIdForInput: RunId | null = null;
+  let sinkForSize: Parameters<RunsDomain['terminal']['attach']>[1] | undefined;
   let chain = Promise.resolve();
   // Aborts handlers still waiting for this caller, such as a permission hook Claude has killed.
   const closed = new AbortController();
@@ -237,13 +238,14 @@ export function handleConnection(
         attached.detach();
       };
       runIdForInput = runId;
+      sinkForSize = sink;
       mode = 'terminal';
       // The snapshot carries its size; the client resizes to it before writing (§7.4).
       sock.write(encodeTerminalFrame('snapshot', encodeSnapshot(attached.snapshot)));
       if (attached.pending !== '')
         sock.write(encodeTerminalFrame('output', encoder.encode(attached.pending)));
-      // The size a client asks for wins: the pty follows the last client that attached or resized.
-      deps.terminal.resize(runId, cols, rows);
+      // The pty takes the smallest size among attached clients (tmux's default).
+      deps.terminal.resize(runId, cols, rows, sink);
       terminal = new TerminalFrameDecoder();
       const rest = json.takeRest();
       if (rest.length > 0) onTerminalBytes(rest);
@@ -310,7 +312,7 @@ export function handleConnection(
           break;
         case 'resize': {
           const { cols, rows } = decodeResize(frame.payload);
-          deps.terminal.resize(runIdForInput, cols, rows);
+          deps.terminal.resize(runIdForInput, cols, rows, sinkForSize);
           break;
         }
         case 'detach':
