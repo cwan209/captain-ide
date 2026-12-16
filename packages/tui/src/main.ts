@@ -15,6 +15,7 @@ import {
   type Tty,
 } from '@captain/cli';
 import { App } from './app.ts';
+import { needsOsascript, osascriptArgs } from './notify.ts';
 import { Store } from './store.ts';
 
 export { App } from './app.ts';
@@ -74,6 +75,13 @@ export async function runTui(env: Env, tty: Tty = processTty()): Promise<number>
     openTerminal,
     terminalBase: base,
     notify: tuiConfig(env, (p) => readFileSync(p, 'utf8')).notify,
+    ...(needsOsascript(process.platform, env)
+      ? {
+          desktopNotify: (text: string) => {
+            execFile('osascript', osascriptArgs(text), () => undefined);
+          },
+        }
+      : {}),
     runCli: async (argv) => {
       let out = '';
       const code = await cliMain({

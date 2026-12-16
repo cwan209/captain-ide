@@ -46,10 +46,37 @@ export function notices(prev: Seen, d: Data): Notice[] {
   return out;
 }
 
+/** Task titles and ask bodies are not ours: no control characters may reach the terminal. */
+export function cleanNotice(text: string): string {
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+  return text.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
+}
+
 /** BEL, plus OSC 9 (iTerm2, WezTerm, kitty show it as a desktop notification). */
 export function notifySequence(text: string, mode: 'all' | 'bell'): string {
-  // Task titles and ask bodies are not ours: no control characters may reach the terminal.
-  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
-  const clean = text.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
-  return mode === 'bell' ? '\x07' : `\x07\x1b]9;${clean}\x07`;
+  return mode === 'bell' ? '\x07' : `\x07\x1b]9;${cleanNotice(text)}\x07`;
+}
+
+/**
+ * Terminal.app shows nothing for OSC 9, so there the TUI asks macOS directly. The text goes in as
+ * an argv item, never into the script source, so a task title cannot become AppleScript.
+ */
+export function osascriptArgs(text: string): string[] {
+  return [
+    '-e',
+    'on run argv',
+    '-e',
+    'display notification (item 1 of argv) with title "Captain"',
+    '-e',
+    'end run',
+    cleanNotice(text),
+  ];
+}
+
+/** Terminals known to ignore OSC 9; others (iTerm2, WezTerm, kitty, Ghostty) show it themselves. */
+export function needsOsascript(
+  platform: string,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return platform === 'darwin' && env['TERM_PROGRAM'] === 'Apple_Terminal';
 }

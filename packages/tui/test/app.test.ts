@@ -104,6 +104,7 @@ function world(
     workerEnded?: boolean;
     notify?: 'all' | 'bell' | 'off';
     runCli?: (argv: string[]) => Promise<{ code: number; out: string }>;
+    desktopNotify?: (text: string) => void;
   } = {},
 ) {
   const nodes = [
@@ -262,6 +263,7 @@ function world(
     openUrl: (u) => calls.push({ method: 'open', params: u }),
     ...(opts.notify ? { notify: opts.notify } : {}),
     ...(opts.runCli ? { runCli: opts.runCli } : {}),
+    ...(opts.desktopNotify ? { desktopNotify: opts.desktopNotify } : {}),
   });
   const fire = (entity: Event['entity']) =>
     onEvent?.({
@@ -585,16 +587,18 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     expect(tail.startsWith('\x1b]9;🙋 修登录重试 等你：Edit: src/a.ts ]52;c;evil \x07')).toBe(true);
   });
 
-  test('notify bell rings without OSC 9; off stays quiet', async () => {
-    for (const mode of ['bell', 'off'] as const) {
-      const w = await ready({ notify: mode });
+  test('notify bell rings without OSC 9; off stays quiet; desktop notice only with all', async () => {
+    for (const mode of ['all', 'bell', 'off'] as const) {
+      const desk: string[] = [];
+      const w = await ready({ notify: mode, desktopNotify: (t) => desk.push(t) });
       const child = w.nodes[1];
       if (!child) throw new Error('fixture');
       child.displayState = 'failed';
       w.fire('task');
       await tick();
-      expect(w.out().includes('\x07')).toBe(mode === 'bell');
-      expect(w.out()).not.toContain('\x1b]9;');
+      expect(w.out().includes('\x07')).toBe(mode !== 'off');
+      expect(w.out().includes('\x1b]9;')).toBe(mode === 'all');
+      expect(desk).toEqual(mode === 'all' ? ['❌ 复现 bug 失败'] : []);
     }
   });
 

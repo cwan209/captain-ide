@@ -16,7 +16,7 @@ import {
   openTask,
   type Ui,
 } from './ui.ts';
-import { notices, notifySequence, type Seen, seenOf } from './notify.ts';
+import { cleanNotice, notices, notifySequence, type Seen, seenOf } from './notify.ts';
 import { drawHelp, drawHome, drawMenu, drawOutput, drawTask, type Output } from './views.ts';
 
 /** The terminal the TUI runs in (the same shape `capi run attach` uses). */
@@ -44,6 +44,11 @@ export interface AppDeps {
   runCli?: (argv: string[]) => Promise<{ code: number; out: string }>;
   /** Background changes: bell plus an OSC 9 desktop notification, bell only, or nothing. */
   notify?: 'all' | 'bell' | 'off';
+  /**
+   * A system notification outside the terminal, for terminals that ignore OSC 9 (Terminal.app).
+   * Called with `notify: 'all'` only.
+   */
+  desktopNotify?: (text: string) => void;
 }
 
 // Mouse: 1000 = clicks and wheel, 1006 = SGR coordinates (no 223-column limit).
@@ -273,6 +278,7 @@ export class App {
     const text =
       list.length === 1 ? first.text : `${first.text}（还有 ${String(list.length - 1)} 件）`;
     this.deps.screen.write(notifySequence(text, mode));
+    if (mode === 'all') this.deps.desktopNotify?.(cleanNotice(text));
   }
 
   // --- input -------------------------------------------------------------------------------------
