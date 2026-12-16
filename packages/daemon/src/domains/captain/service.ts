@@ -19,7 +19,8 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
-import type { RunsService, SendOutcome } from '../runs/index.ts';
+import { DANGEROUS_BASH, GIT_WRITES, type RunsService, type SendOutcome } from '../runs/index.ts';
+import { ensureTaskSizingSkill, taskSizingPointer } from './skills.ts';
 import { Chat, type ChatRow, wireText } from './chat.ts';
 import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
 
@@ -27,6 +28,11 @@ import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
  * "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and Bash
  * runs without asking only for `capi` and a few read-only commands. dontAsk refuses the rest instead
  * of showing a dialog nobody would see. The real boundary is the sandbox (§22.2).
+ *
+ * Its sandbox still approves other commands it runs (Luke 12/16: don't limit Captain's Bash to
+ * capi), so writing is closed by other means (Luke 12/16: Captain set out to raise a PR itself):
+ * its workspace and git directory are read-only, and git writes, PR changes and the dangerous list
+ * are refused. Code and PRs are a worker's, through a task.
  */
 export const CAPTAIN_POLICY: RunPolicy = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
@@ -39,7 +45,15 @@ export const CAPTAIN_POLICY: RunPolicy = {
     'Bash(git log:*)',
     'Bash(ls:*)',
   ],
+  denyRules: [
+    ...DANGEROUS_BASH,
+    ...GIT_WRITES,
+    ...['create', 'edit', 'ready', 'close', 'reopen', 'comment', 'review'].map(
+      (c) => `Bash(gh pr ${c}*)`,
+    ),
+  ],
   permissionMode: 'dontAsk',
+  readOnlyCwd: true,
   noUserMcp: true,
 };
 
@@ -336,6 +350,13 @@ export class CaptainService {
     return { message };
   }
 
+  /** Captain's policy, pointing it at the task-sizing skill in its home. */
+  private async policy(): Promise<RunPolicy> {
+    if (this.d.home === undefined) return CAPTAIN_POLICY;
+    const path = await ensureTaskSizingSkill(this.d.home);
+    return { ...CAPTAIN_POLICY, appendPrompt: taskSizingPointer(path) };
+  }
+
   /** Start Captain, resuming the newest Captain session when there is one. */
   private async launch(opts: { brief: string; interactive: boolean }): Promise<Run> {
     const latest = this.d.core().query.captain.latestRun();
@@ -357,7 +378,7 @@ export class CaptainService {
         brief: prime === '' || opts.brief === '' ? opts.brief : `${prime}\n\n${opts.brief}`,
         model: latest?.model ?? this.d.model,
         cwd: this.d.workspace,
-        policy: CAPTAIN_POLICY,
+        policy: await this.policy(),
         ...(resumable === null
           ? {}
           : {

@@ -28,6 +28,7 @@ export {
   type SendOutcome,
   type StartRunRequest,
 } from './service.ts';
+export { DANGEROUS_BASH, GIT_WRITES } from './policy.ts';
 export { DEFAULT_REAPER_LIMITS, type ReaperLimits } from './reaper.ts';
 export { replaySpool, SpoolLineSchema, type SpoolLine } from './spool.ts';
 export type { Snapshot } from './screen.ts';

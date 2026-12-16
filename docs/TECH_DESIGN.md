@@ -1509,6 +1509,11 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   加允许规则（只允许 `capi` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
   也无法用前缀规则精确表达（`git -c alias.x='!sh' x`、`git diff --output=…`、`gh api -X POST` 都能写）。真正的限制靠沙箱
   只给 Captain 一个不可写的工作目录（§22.2）。
+  12/16 落实（Luke 反馈 Captain 想自己提 PR）：Captain 的 policy 加 `readOnlyCwd`（workspace 和 git 目录在沙箱里只读），
+  deny `DANGEROUS_BASH`、改 ref 的 git 子命令、`gh pr create/edit/ready/close/reopen/comment/review`；其余 Bash 不收紧（Luke：先不收紧）。
+- 新工作先判断大小（Luke 12/16）：简单 → 一个 `--phase approved` 的顶层任务，Captain 直接 `capi run start`；复杂 → 草稿树，
+  Luke 说批准后才 `capi plan approve`。判断标准是 Luke 可改的 skill 文件 `~/.captain/skills/task-sizing/SKILL.md`
+  （daemon 只在不存在时写默认版本），Captain 的系统提示指向它、每次新工作先读。Captain 建顶层任务没写 `--phase` 时 daemon 默认草稿。
 - 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_tokens/ctx_window/ctx_pct`
   （stream-json 里的 usage）和 `meta.last_checkpoint_at`。
 

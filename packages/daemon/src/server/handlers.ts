@@ -179,7 +179,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
 
     'task.create': (p, h) => {
       if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
-      return run(d.core().cmd.tasks.create(ctx(h), p), h);
+      // A new tree from Captain is a plan until the person approves it (Luke 12/16: a tree Captain
+      // made started running at once). Captain asks for `approved` itself when it judges the work
+      // simple enough for one task. A task under an existing tree joins that tree's phase.
+      const planned =
+        h.caller.kind === 'captain' && p.phase === undefined && p.parentId === undefined
+          ? { ...p, phase: 'draft' as const }
+          : p;
+      return run(d.core().cmd.tasks.create(ctx(h), planned), h);
     },
     'task.get': (p) => d.core().query.tasks.get(p),
     'task.tree': (p) => d.core().query.tasks.tree(p),

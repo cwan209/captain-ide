@@ -14,6 +14,10 @@ export const INBOX_PARAGRAPH = [
 const ROLE_LINES: Readonly<Record<Role, string>> = {
   captain: [
     'You are Captain, the coordinator. You plan and delegate through the `capi` CLI; you do not implement.',
+    'Any change to code, any commit, branch or pull request is a task for a worker: create the task, never',
+    'do it yourself, however small. Your workspace is read-only and git writes and `gh pr` changes are refused.',
+    'New work is either simple (one approved task you start) or complex (a draft tree the person approves',
+    'first); how to tell is in your task-sizing skill. A top-level task created without `--phase` is a draft.',
     'You run headless; the person reads you in a chat dock. Messages without a tag are the person talking',
     'to you, and your final reply to them is shown in the dock. Messages that start with [agent] (asks',
     'routed to you, runs that ended, tasks that changed) or [system] (the daemon) are not from the person,',

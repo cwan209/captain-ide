@@ -68,7 +68,7 @@ const OPEN_BASH = {
  * directory; these are refused as well, so a gap in the sandbox (Mac mini 12/16: Claude opened the
  * git directory on its own) still leaves a leader unable to commit.
  */
-const GIT_WRITES: readonly string[] = [
+export const GIT_WRITES: readonly string[] = [
   'add',
   'am',
   'apply',
