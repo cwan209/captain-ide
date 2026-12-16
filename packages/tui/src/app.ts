@@ -16,8 +16,8 @@ import {
   openTask,
   type Ui,
 } from './ui.ts';
-import { notices, notifySequence, type Seen, seenOf } from './notify.ts';
-import { drawHelp, drawHome, drawMenu, drawOutput, drawTask } from './views.ts';
+import { cleanNotice, notices, notifySequence, type Seen, seenOf } from './notify.ts';
+import { drawHelp, drawHome, drawMenu, drawOutput, drawTask, type Output } from './views.ts';
 
 /** The terminal the TUI runs in (the same shape `capi run attach` uses). */
 export interface Screen {
@@ -44,6 +44,11 @@ export interface AppDeps {
   runCli?: (argv: string[]) => Promise<{ code: number; out: string }>;
   /** Background changes: bell plus an OSC 9 desktop notification, bell only, or nothing. */
   notify?: 'all' | 'bell' | 'off';
+  /**
+   * A system notification outside the terminal, for terminals that ignore OSC 9 (Terminal.app).
+   * Called with `notify: 'all'` only.
+   */
+  desktopNotify?: (text: string) => void;
 }
 
 // Mouse: 1000 = clicks and wheel, 1006 = SGR coordinates (no 223-column limit).
@@ -83,7 +88,7 @@ export class App {
   /** Node states and open asks as last seen, to notice what changed in the background. */
   private seen: Seen | null = null;
   /** Output of `^b :`, shown until a key. */
-  output: { title: string; text: string } | null = null;
+  output: Output | null = null;
 
   constructor(deps: AppDeps) {
     this.deps = deps;
@@ -273,6 +278,7 @@ export class App {
     const text =
       list.length === 1 ? first.text : `${first.text}（还有 ${String(list.length - 1)} 件）`;
     this.deps.screen.write(notifySequence(text, mode));
+    if (mode === 'all') this.deps.desktopNotify?.(cleanNotice(text));
   }
 
   // --- input -------------------------------------------------------------------------------------
@@ -301,7 +307,7 @@ export class App {
       return;
     }
     if (this.output) {
-      this.output = null;
+      if (ev.type === 'key') this.outputKey(ev.key);
       return;
     }
     if (ui.menu) {
@@ -742,6 +748,10 @@ export class App {
       }
       return;
     }
+    if (this.output && m.kind === 'wheel') {
+      this.output.top += m.button === 'up' ? -3 : 3;
+      return;
+    }
     if (ui.help || this.output) {
       if (m.kind === 'down') {
         ui.help = false;
@@ -1006,6 +1016,29 @@ export class App {
     void this.command(text);
   }
 
+  /** Long output scrolls; a short one (nothing to scroll) closes on any key, as before. */
+  private outputKey(k: Key): void {
+    const out = this.output;
+    if (!out) return;
+    const page = Math.max(1, this.deps.screen.rows() - 4);
+    const by: Record<string, number> = {
+      k: -1,
+      up: -1,
+      j: 1,
+      down: 1,
+      u: -Math.floor(page / 2),
+      d: Math.floor(page / 2),
+      pageup: -page,
+      pagedown: page,
+      space: page,
+      g: -1_000_000,
+      G: 1_000_000,
+    };
+    const n = by[k.name];
+    if (n !== undefined && out.long === true) out.top = Math.max(0, out.top + n);
+    else this.output = null;
+  }
+
   /** `^b :` — a capi command, in-process; its output in an overlay. */
   private async command(line: string): Promise<void> {
     const run = this.deps.runCli;
@@ -1020,7 +1053,7 @@ export class App {
       return;
     }
     const r = await run(argv);
-    this.output = { title: `capi ${line} · exit ${String(r.code)}`, text: r.out };
+    this.output = { title: `capi ${line} · exit ${String(r.code)}`, text: r.out, top: 0 };
     this.schedule();
   }
 

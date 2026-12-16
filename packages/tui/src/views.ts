@@ -118,7 +118,8 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     g.hit({ x: list.x, y, w: list.w, h: 1 }, { kind: 'top', id: t.id });
     const items = treeItems(d, [t], false)[0];
     const right = drawProgress(t);
-    const rightW = textWidth(right.text) + 1;
+    // One spare column before the border: Terminal.app draws 🙋 a little wider than its two cells.
+    const rightW = textWidth(right.text) + 2;
     g.text(
       list.x,
       y,
@@ -617,8 +618,17 @@ export function drawMenu(g: Grid, ui: Ui): void {
   });
 }
 
-/** `^b :` output: what the command printed, until any key or click. */
-export function drawOutput(g: Grid, out: { title: string; text: string }): void {
+/** `^b :` output, from the top; scrolls when it is longer than the screen. */
+export interface Output {
+  title: string;
+  text: string;
+  /** First line shown; clamped here, where the height is known. */
+  top: number;
+  /** Set by the last draw: more lines than fit, so keys scroll instead of closing. */
+  long?: boolean;
+}
+
+export function drawOutput(g: Grid, out: Output): void {
   const w = Math.min(100, g.cols - 4);
   const lines = out.text
     .replace(/\n$/, '')
@@ -628,7 +638,14 @@ export function drawOutput(g: Grid, out: { title: string; text: string }): void 
   const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
   const bg = '#15181D';
   g.fill(r, { ...S.text, bg });
-  const a = panel(g, r, `${truncate(out.title, w - 20)} · 任意键关闭`, true);
-  const shown = lines.length > a.h ? lines.slice(-a.h) : lines;
-  shown.forEach((l, i) => g.text(a.x, a.y + i, l, { ...S.text, bg }, a));
+  const long = lines.length > h - 2;
+  out.long = long;
+  out.top = Math.max(0, Math.min(out.top, lines.length - (h - 2)));
+  const where = long
+    ? ` · ${String(out.top + 1)}–${String(out.top + h - 2)}/${String(lines.length)} · j/k/空格 滚动 · q 关闭`
+    : ' · 任意键关闭';
+  const a = panel(g, r, `${truncate(out.title, w - 6 - textWidth(where))}${where}`, true);
+  lines
+    .slice(out.top, out.top + a.h)
+    .forEach((l, i) => g.text(a.x, a.y + i, l, { ...S.text, bg }, a));
 }

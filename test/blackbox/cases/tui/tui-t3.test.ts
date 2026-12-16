@@ -128,6 +128,16 @@ describe.skipIf(!realDaemonAvailable())('capi tui T3', { timeout: 120_000 }, () 
     tui.write('x');
     await tui.waitFor((s) => !s.includes('exit 0'));
 
+    // Longer than the screen: starts at the top, scrolls to the end, q closes.
+    tui.write(`${CTRL_B}:`);
+    tui.write('--help\r');
+    const help = await tui.waitFor('drive Captain from the command line');
+    expect(help).toMatch(/1–\d+\/\d+/);
+    tui.write('G');
+    await tui.waitFor((s) => !s.includes('drive Captain from the command line'));
+    tui.write('q');
+    await tui.waitFor((s) => !/1–\d+\/\d+|\d+–\d+\/\d+ ·/.test(s));
+
     tui.write(`${CTRL_B}:`);
     tui.write('run attach r_x\r');
     await tui.waitFor('要在 TUI 外面跑');

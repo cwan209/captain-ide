@@ -104,6 +104,7 @@ function world(
     workerEnded?: boolean;
     notify?: 'all' | 'bell' | 'off';
     runCli?: (argv: string[]) => Promise<{ code: number; out: string }>;
+    desktopNotify?: (text: string) => void;
   } = {},
 ) {
   const nodes = [
@@ -262,6 +263,7 @@ function world(
     openUrl: (u) => calls.push({ method: 'open', params: u }),
     ...(opts.notify ? { notify: opts.notify } : {}),
     ...(opts.runCli ? { runCli: opts.runCli } : {}),
+    ...(opts.desktopNotify ? { desktopNotify: opts.desktopNotify } : {}),
   });
   const fire = (entity: Event['entity']) =>
     onEvent?.({
@@ -585,16 +587,18 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     expect(tail.startsWith('\x1b]9;🙋 修登录重试 等你：Edit: src/a.ts ]52;c;evil \x07')).toBe(true);
   });
 
-  test('notify bell rings without OSC 9; off stays quiet', async () => {
-    for (const mode of ['bell', 'off'] as const) {
-      const w = await ready({ notify: mode });
+  test('notify bell rings without OSC 9; off stays quiet; desktop notice only with all', async () => {
+    for (const mode of ['all', 'bell', 'off'] as const) {
+      const desk: string[] = [];
+      const w = await ready({ notify: mode, desktopNotify: (t) => desk.push(t) });
       const child = w.nodes[1];
       if (!child) throw new Error('fixture');
       child.displayState = 'failed';
       w.fire('task');
       await tick();
-      expect(w.out().includes('\x07')).toBe(mode === 'bell');
-      expect(w.out()).not.toContain('\x1b]9;');
+      expect(w.out().includes('\x07')).toBe(mode !== 'off');
+      expect(w.out().includes('\x1b]9;')).toBe(mode === 'all');
+      expect(desk).toEqual(mode === 'all' ? ['❌ 复现 bug 失败'] : []);
     }
   });
 
@@ -655,6 +659,28 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     await tick();
     expect(argvs).toHaveLength(1);
     expect(screen(w.app)).toContain('要在 TUI 外面跑');
+  });
+
+  test('^b : long output starts at the top and scrolls; q closes it', async () => {
+    const text = Array.from({ length: 100 }, (_, i) => `row ${String(i + 1)}`).join('\n');
+    const w = await ready({ runCli: () => Promise.resolve({ code: 0, out: text }) });
+    w.app.input('\x02:');
+    w.app.input('task tree\r');
+    await tick();
+    let s = screen(w.app);
+    expect(s).toMatch(/row 1\b/);
+    expect(s).toContain('1–36/100');
+    expect(s).not.toContain('row 100');
+    w.app.input('j');
+    s = screen(w.app);
+    expect(s).not.toMatch(/row 1\b/);
+    expect(s).toContain('2–37/100');
+    w.app.input('G');
+    expect(screen(w.app)).toContain('row 100');
+    w.app.input('\x1b[<64;70;20M');
+    expect(screen(w.app)).toContain('62–97/100');
+    w.app.input('q');
+    expect(screen(w.app)).not.toContain('row 100');
   });
 
   test('^b B opens the page in the browser; ^b [ scrolls back on the task page only', async () => {
