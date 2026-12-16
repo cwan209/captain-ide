@@ -211,6 +211,7 @@ function forgetTrust(): string {
 }
 
 async function main(): Promise<number> {
+  const startedAt = Date.now();
   await prepare();
   log(`smoke: report in ${reportDir}`);
   const rec = new Recorder(reportDir, log);
@@ -387,6 +388,7 @@ async function main(): Promise<number> {
   rec.write();
 
   let verdict: VerifyOutcome = { verdicts: null, error: 'skipped (--no-verify)' };
+  const verifyStarted = Date.now();
   if (!values['no-verify']) {
     log('smoke: asking an independent Claude to check every step from its screenshot');
     verdict = await verify(reportDir, rec.results, {
@@ -400,7 +402,16 @@ async function main(): Promise<number> {
     !rec.failed() &&
     !rec.results.some((r) => r.status === 'skip') &&
     (values['no-verify'] || (verdict.verdicts !== null && disputed.length === 0));
-  const md = writeReport(reportDir, { ok, mode, steps: rec.results, verdict, disputed, cost });
+  const md = writeReport(reportDir, {
+    ok,
+    mode,
+    steps: rec.results,
+    verdict,
+    disputed,
+    cost,
+    verifierMs: Date.now() - verifyStarted,
+    totalMs: Date.now() - startedAt,
+  });
   log(md);
   if (!ok && isMac) {
     // The issue is opened with the person's own gh login, and GitHub does not notify you of your
