@@ -48,6 +48,8 @@ export function verifierPrompt(steps: readonly StepResult[]): string {
     'Be strict: a spinner, an error line, an empty list, a "working" state that never ends, or text that',
     'does not match the expectation is a fail. If the screenshot does not show enough to tell, say unclear.',
     'Do not assume a step worked because a later step looks fine.',
+    'Judge EVERY step listed below. A step with "Screenshot: none" is still in scope: judge it from',
+    'its text evidence alone. Write your reasons in English.',
     '',
     'Answer with ONLY a JSON object, no prose around it:',
     '{"steps":[{"id":"<step id>","verdict":"pass|fail|unclear","reason":"<one sentence on what you saw>"}],"summary":"<one or two sentences>"}',
