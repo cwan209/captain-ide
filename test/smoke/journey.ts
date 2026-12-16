@@ -38,10 +38,10 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
   const { page } = app;
   const nonce = rnd(100_000, 999_999).toString();
   const parentTitle = `Smoke ${nonce}: add a short CONTRIBUTING.md to the repo`;
-  // Arithmetic the agent must do, so its answer cannot be an echo of our own prompt.
-  const a = rnd(1000, 4999);
-  const b = rnd(1000, 4999);
-  const c = rnd(10_000, 30_000);
+  // The agent must transform a word (lowercase in, capitals out), so its answer cannot be an echo
+  // of our own prompt, and a cheap model gets it right every time (arithmetic it sometimes did not).
+  const hello = `zebra-${rnd(1000, 9999).toString()}`;
+  const echo = `lynx-${rnd(1000, 9999).toString()}`;
   let parentId = '';
   let helloId = '';
   let otherId = '';
@@ -58,7 +58,10 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     async () => {
       await page.goto(loginUrl);
       await expect(page.getByLabel('New task title')).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByRole('region', { name: 'Captain chat' })).toBeVisible();
+      // Screenshot only once the first load settled: the dock says "Loading…" until its history is in.
+      await expect(
+        page.getByRole('region', { name: 'Captain chat' }).getByText(/No conversation yet/),
+      ).toBeVisible({ timeout: 15_000 });
     },
   );
 
@@ -95,7 +98,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
         [
           `Smoke test ${nonce}. Plan task ${parentId} ("${parentTitle}") into exactly three subtasks with`,
           `\`capi task new --parent ${parentId} --model ${app.workerModel} --brief "…" "<title>"\`.`,
-          `The first subtask: title "Say hello", brief "Reply with only the number that is the sum of ${a} and ${b}. Do not use any tools. Then wait for my next message and answer it the same way, digits only."`,
+          `The first subtask: title "Say hello", brief "Reply with only this word in capital letters: ${hello}. Do not use any tools. Then wait for my next message."`,
           'Make up the other two from the parent title. Do not start any runs.',
           `When the three exist, reply to me with PLAN-DONE-${nonce}.`,
         ].join(' '),
@@ -104,6 +107,8 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       const reply = dock.locator('.dock-bubble.captain', { hasText: `PLAN-DONE-${nonce}` });
       try {
         await expect(reply.first()).toBeVisible({ timeout: CAPTAIN_PLAN_MS });
+        // The reply can show before the dock's status catches up; a person would see "working".
+        await expect(dock.locator('.dock-status')).toContainText('idle', { timeout: 30_000 });
       } finally {
         // On a timeout this is the diagnosis: what Captain said, and the state it is stuck in.
         ctx.note(`Captain chat:\n${await dock.innerText().catch(() => '(unreadable)')}`);
@@ -176,7 +181,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       id: 'run-node',
       journey: 'Run a task node and talk to its agent',
       title: 'Open "Say hello" and press Run: a real Claude Code starts in the terminal',
-      expect: `The "Say hello" task page with a LIVE terminal running Claude Code; the agent has answered ${a + b} (the sum of ${a} and ${b}).`,
+      expect: `The "Say hello" task page with a LIVE terminal running Claude Code; the agent has answered ${hello.toUpperCase()} (the word ${hello} in capitals).`,
     },
     ['tree-cli', 'tree-ui'],
     async () => {
@@ -184,7 +189,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       await page.getByRole('button', { name: /^Run/ }).click();
       const terminal = page.getByTestId('terminal');
       await expect(terminal).toHaveAttribute('data-phase', 'live', { timeout: 60_000 });
-      await expect(terminal).toContainText(String(a + b), { timeout: AGENT_REPLY_MS });
+      await expect(terminal).toContainText(hello.toUpperCase(), { timeout: AGENT_REPLY_MS });
     },
   );
 
@@ -192,14 +197,16 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     {
       id: 'message-agent',
       journey: 'Run a task node and talk to its agent',
-      title: `Send the agent a message from the terminal pane: "What is ${c} times 3? Digits only."`,
-      expect: `The terminal shows the message and the agent's answer ${c * 3}.`,
+      title: `Send the agent a message from the terminal pane: "Reply with only this word in capital letters: ${echo}"`,
+      expect: `The terminal shows the message and the agent's answer ${echo.toUpperCase()}.`,
     },
     ['run-node'],
     async () => {
-      await page.getByLabel('Message to agent').fill(`What is ${c} times 3? Digits only.`);
+      await page
+        .getByLabel('Message to agent')
+        .fill(`Reply with only this word in capital letters: ${echo}`);
       await page.getByRole('button', { name: 'Send' }).click();
-      await expect(page.getByTestId('terminal')).toContainText(String(c * 3), {
+      await expect(page.getByTestId('terminal')).toContainText(echo.toUpperCase(), {
         timeout: AGENT_REPLY_MS,
       });
     },
