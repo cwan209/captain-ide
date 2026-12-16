@@ -61,7 +61,7 @@ export function displayStateOf(
  *   and no active run. It means "a scheduler may start this now".
  * - badges count descendants (not the task itself), skipping archived ones unless the task is
  *   archived too; asksForUser also counts the task's own asks.
- * - wave and critical path arrive with the scheduler (M3): null / false until then.
+ * - wave and onCriticalPath come from schedulePositions below.
  */
 export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
   const byId = new Map(input.tasks.map((t) => [t.id, t]));
@@ -82,6 +82,7 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
   const visibleKids = (t: Task): Task[] =>
     (children.get(t.id) ?? []).filter((c) => t.archivedAt !== null || c.archivedAt === null);
 
+  const positions = schedulePositions(input.tasks, input.deps);
   const out = new Map<TaskId, TaskNode>();
   const visit = (t: Task): TaskNode => {
     const done = out.get(t.id);
@@ -119,8 +120,8 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
       ...t,
       displayState,
       ready,
-      wave: null,
-      onCriticalPath: false,
+      wave: positions.wave.get(t.id) ?? null,
+      onCriticalPath: positions.critical.has(t.id),
       currentRunId: run?.id ?? null,
       childCount: kids.length,
       badges,
@@ -130,4 +131,143 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
   };
   for (const t of input.tasks) visit(t);
   return out;
+}
+
+/** Plan-time weight of a task (§5.2): S/M/L = 1/2/3; an unsized task counts as M. */
+const SIZE_WEIGHT = { S: 1, M: 2, L: 3 } as const;
+
+export interface SchedulePositions {
+  /** Batch (§13, "批次"), 0-based; absent for archived or cancelled tasks and anything in a cycle. */
+  wave: Map<TaskId, number>;
+  /** Tasks on the remaining critical path of their top-level tree. */
+  critical: Set<TaskId>;
+}
+
+/**
+ * Batches and critical path over the dependency graph (§5.2, §13). A task starts no earlier than
+ * its parent starts (a parent's blockers hold back its whole subtree) and no earlier than each of
+ * its blockers finishes; a parent finishes when its last child does. The same recurrence gives both
+ * numbers: with unit weight per leaf it is the batch, with size weights it is the time line whose
+ * longest chain is the critical path.
+ *
+ * Done tasks keep their batch (it is plan-time information) but weigh 0 on the critical path, so
+ * the path shows the remaining work the scheduler should favour. Archived and cancelled tasks drop
+ * out of the graph. addDep forbids dependency cycles, but a dependency between a task and its own
+ * ancestor still makes one together with the tree edges: such tasks, and everything waiting on
+ * them, get no batch and are never critical.
+ */
+export function schedulePositions(
+  tasks: readonly Task[],
+  deps: readonly TaskDep[],
+): SchedulePositions {
+  const live = new Map(
+    tasks.filter((t) => t.archivedAt === null && t.intent !== 'cancelled').map((t) => [t.id, t]),
+  );
+  const children = new Map<TaskId, Task[]>();
+  for (const t of live.values()) {
+    if (t.parentId === null || !live.has(t.parentId)) continue;
+    const list = children.get(t.parentId);
+    if (list === undefined) children.set(t.parentId, [t]);
+    else list.push(t);
+  }
+  const blockers = new Map<TaskId, Task[]>();
+  for (const d of deps) {
+    const blocker = live.get(d.blockerId);
+    if (blocker === undefined || !live.has(d.blockedId)) continue;
+    const list = blockers.get(d.blockedId);
+    if (list === undefined) blockers.set(d.blockedId, [blocker]);
+    else list.push(blocker);
+  }
+
+  const batches = timeline(live, children, blockers, () => 1);
+  const remaining = timeline(live, children, blockers, (t) =>
+    t.intent === 'done' ? 0 : SIZE_WEIGHT[t.size ?? 'M'],
+  );
+
+  const wave = new Map<TaskId, number>();
+  for (const t of live.values()) {
+    const start = batches.start(t);
+    if (start !== null) wave.set(t.id, start);
+  }
+
+  const critical = new Set<TaskId>();
+  const explainStart = (t: Task): void => {
+    const start = remaining.start(t);
+    if (start === null || start === 0) return;
+    // A blocker says more than "the parent started then", so it wins a tie.
+    const blocker = (blockers.get(t.id) ?? []).find((b) => remaining.finish(b) === start);
+    if (blocker !== undefined) {
+      explainFinish(blocker);
+      return;
+    }
+    const parent = t.parentId === null ? undefined : live.get(t.parentId);
+    if (parent !== undefined) explainStart(parent);
+  };
+  const explainFinish = (t: Task): void => {
+    if (critical.has(t.id)) return;
+    critical.add(t.id);
+    const finish = remaining.finish(t);
+    const kid = (children.get(t.id) ?? []).find((c) => remaining.finish(c) === finish);
+    if (kid !== undefined && finish !== remaining.start(t)) explainFinish(kid);
+    else explainStart(t);
+  };
+  for (const t of live.values()) {
+    if (t.parentId !== null && live.has(t.parentId)) continue;
+    const finish = remaining.finish(t);
+    if (finish !== null && finish > 0) explainFinish(t);
+  }
+  return { wave, critical };
+}
+
+interface Timeline {
+  /** null: the task sits in, or waits on, a cycle. */
+  start(t: Task): number | null;
+  finish(t: Task): number | null;
+}
+
+function timeline(
+  live: ReadonlyMap<TaskId, Task>,
+  children: ReadonlyMap<TaskId, readonly Task[]>,
+  blockers: ReadonlyMap<TaskId, readonly Task[]>,
+  weight: (t: Task) => number,
+): Timeline {
+  const memo = new Map<string, number | null>();
+  const inProgress = new Set<string>();
+  const memoized = (key: string, compute: () => number | null): number | null => {
+    if (memo.has(key)) return memo.get(key) ?? null;
+    // Re-entering a value still being computed means a cycle: everything on the stack waits on it.
+    if (inProgress.has(key)) return null;
+    inProgress.add(key);
+    const value = compute();
+    inProgress.delete(key);
+    memo.set(key, value);
+    return value;
+  };
+  const maxOf = (values: readonly (number | null)[], floor: number): number | null => {
+    let m = floor;
+    for (const v of values) {
+      if (v === null) return null;
+      m = Math.max(m, v);
+    }
+    return m;
+  };
+  const start = (t: Task): number | null =>
+    memoized(`s:${t.id}`, () => {
+      const parent = t.parentId === null ? undefined : live.get(t.parentId);
+      return maxOf(
+        [
+          ...(parent === undefined ? [] : [start(parent)]),
+          ...(blockers.get(t.id) ?? []).map(finish),
+        ],
+        0,
+      );
+    });
+  const finish = (t: Task): number | null =>
+    memoized(`f:${t.id}`, () => {
+      const s = start(t);
+      if (s === null) return null;
+      const kids = children.get(t.id) ?? [];
+      return kids.length === 0 ? s + weight(t) : maxOf(kids.map(finish), s);
+    });
+  return { start, finish };
 }
