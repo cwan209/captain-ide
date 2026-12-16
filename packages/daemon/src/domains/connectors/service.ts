@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import {
   CaptainError,
@@ -491,8 +492,15 @@ export class ConnectorsService {
       res.end();
       return;
     }
-    // Streamed: MCP answers with server-sent events that may stay open.
-    Readable.fromWeb(upstream.body as WebReadableStream).pipe(res);
+    // Streamed: MCP answers with server-sent events that may stay open. pipeline, not pipe: a
+    // remote that drops the stream (ECONNRESET) emits 'error', which unhandled kills the daemon.
+    try {
+      await pipeline(Readable.fromWeb(upstream.body as WebReadableStream), res);
+    } catch (err) {
+      // The agent hung up or the remote cut the stream: only this call is lost.
+      this.d.log.warn('connector stream ended early', { connector: name, error: String(err) });
+      res.destroy();
+    }
   }
 }
 
