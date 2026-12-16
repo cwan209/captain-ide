@@ -22,7 +22,7 @@ import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import type { Logger } from '../log.ts';
-import { taskBrief, type RunsService } from '../domains/runs/index.ts';
+import type { RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
 import type { WebAuth } from './web/auth.ts';
 import type { WebConfirm } from './web/confirm.ts';
@@ -186,6 +186,23 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.removeDep': (p, h) => run(d.core().cmd.tasks.removeDep(ctx(h), p), h),
     'task.log': (p, h) => run(d.core().cmd.tasks.log(ctx(h), p), h),
     'task.history': (p) => d.core().query.tasks.history(p),
+    'task.brief': (p) => d.core().query.tasks.brief(p),
+    'plan.approve': (p, h) => {
+      // The perm table lets a leader approve within its subtree; the top-level plan stays a person's
+      // call (or Captain's on their behalf), so a leader cannot approve its own task's plan.
+      const own = h.caller.run?.taskId ?? null;
+      if (h.caller.kind === 'leader' && own !== null) {
+        const { task } = d.core().query.tasks.get({ id: p.id });
+        if (task.id === own) {
+          throw new CaptainError(
+            'forbidden',
+            'plan.approve: a leader approves drafts below its task, not its own plan',
+            'ask the user (capi ask new) to approve this plan',
+          );
+        }
+      }
+      return run(d.core().cmd.plans.approve(ctx(h), p), h);
+    },
     // §5.9: live runs block it (core checks); dirty worktrees block it unless --force.
     'task.archive': async (p, h) => {
       if (p.stopRuns === true && h.opts.dryRun !== true) await stopSubtreeRuns(d, p.id);
@@ -239,7 +256,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
         throw new CaptainError('validation', 'run.start has no dry run: it starts a process');
       const { task } = d.core().query.tasks.get({ id: p.taskId });
       d.limits.spawn(h.caller);
-      const brief = p.brief ?? taskBrief(task);
+      const brief = p.brief ?? d.core().query.tasks.brief({ id: task.id }).brief;
       const effort = p.effort ?? task.effort;
       const run = await d.runs().startRun(
         {

@@ -151,6 +151,16 @@ export const taskMethods = defineMethods('task', {
     },
   }),
 
+  brief: method({
+    summary:
+      'The brief an agent starts from: the task, its acceptance, where it sits in the tree, what it waits on.',
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({ brief: z.string() }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi task brief t_9c1d'] },
+  }),
+
   history: method({
     summary: 'Notes, evidence and changes of one task, newest last.',
     params: PageParamsSchema.extend({ id: IdRefSchema }),

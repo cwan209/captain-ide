@@ -271,3 +271,16 @@ function timeline(
     });
   return { start, finish };
 }
+
+/**
+ * Tasks that can never start because a dependency deadlocks with the tree: they sit in, or wait on,
+ * a cycle of tree and dependency edges (§5.2). Archived and cancelled tasks are left out.
+ */
+export function deadlocked(tasks: readonly Task[], deps: readonly TaskDep[]): Set<TaskId> {
+  const { wave } = schedulePositions(tasks, deps);
+  return new Set(
+    tasks
+      .filter((t) => t.archivedAt === null && t.intent !== 'cancelled' && !wave.has(t.id))
+      .map((t) => t.id),
+  );
+}

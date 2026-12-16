@@ -36,7 +36,8 @@ function world() {
   const movedOut = newTask(c, 'moved out', child.id);
   c.cmd.tasks.move(c.ctx(), { id: movedOut.id, expectVersion: 0, newParentId: null });
   c.cmd.tasks.addDep(c.ctx(), { blockerId: child.id, blockedId: keep.id });
-  c.cmd.tasks.addDep(c.ctx(), { blockerId: keep.id, blockedId: root.id });
+  // keep blocking root would deadlock (root's subtree includes child, which keep waits on).
+  c.cmd.tasks.addDep(c.ctx(), { blockerId: movedOut.id, blockedId: root.id });
   const r1 = endedRun(c, child.id, '/logs/r1.log');
   // A run elsewhere that resumed a doomed run (unusual, but must not leave a dangling reference).
   const r2 = endedRun(c, keep.id, '/logs/r2.log', r1.id);
