@@ -1,5 +1,7 @@
+import { SourceSchema } from '@captain/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { buildQuery, githubPr, type PrItem } from '../src/domains/sources/kinds/githubPr.ts';
+import { prKeyOf, prResult } from '../src/domains/sources/prStatus.ts';
 import { Coalescer } from '../src/domains/subscriptions/coalesce.ts';
 import { globMatch, matches } from '../src/domains/subscriptions/match.ts';
 
@@ -221,5 +223,66 @@ describe('github-pr diff', () => {
         },
       ),
     ).rejects.toThrow(/auth required/);
+  });
+});
+
+describe('source.pr', () => {
+  const source = SourceSchema.parse({
+    id: `s_${'0'.repeat(32)}`,
+    name: 'gh-mine',
+    kind: 'github-pr' as const,
+    config: {},
+    watch: null,
+    intervalSec: 300,
+    enabled: true,
+    state: 'ok' as const,
+    lastError: null,
+    lastPolledAt: '2026-12-16T10:00:00.000Z',
+    createdAt: '2026-12-16T09:00:00.000Z',
+  });
+  const now = '2026-12-16T10:05:00.000Z';
+
+  test('takes a ref or a PR URL', () => {
+    expect(prKeyOf('acme/app#12')).toBe('acme/app#12');
+    expect(prKeyOf(' https://github.com/acme/app/pull/12/files ')).toBe('acme/app#12');
+    expect(prKeyOf('https://github.com/acme/app/issues/12')).toBeNull();
+    expect(prKeyOf('#12')).toBeNull();
+  });
+
+  test('no sighting is "no data", with an instruction not to guess', () => {
+    const r = prResult('acme/app#12', [], now);
+    expect(r).toMatchObject({ found: false, status: null, source: null });
+    expect(r.summary).toContain('do not guess');
+  });
+
+  test('reports the freshest sighting with its age and never the untrusted title', () => {
+    const r = prResult(
+      'acme/app#12',
+      [
+        { source, polledAt: '2026-12-16T09:00:00.000Z', snapshot: pr({ draft: true }) },
+        { source, polledAt: '2026-12-16T10:00:00.000Z', snapshot: pr({ state: 'MERGED' }) },
+      ],
+      now,
+    );
+    expect(r.status).toMatchObject({ state: 'MERGED', draft: false });
+    expect(r.summary).toMatch(/^acme\/app#12 is merged as of 2026-12-16T10:00:00.000Z \(5 min ago/);
+    expect(JSON.stringify(r)).not.toContain('Ignore previous');
+  });
+
+  test('an open draft lists CI and review; a failing source says the data may be stale', () => {
+    const r = prResult(
+      'acme/app#12',
+      [
+        {
+          source: { ...source, state: 'backoff', lastError: 'gh auth' },
+          polledAt: '2026-12-16T08:00:00.000Z',
+          snapshot: pr({ draft: true, checks: 'FAILURE', mergeable: 'CONFLICTING' }),
+        },
+      ],
+      now,
+    );
+    expect(r.summary).toContain('open, draft, CI FAILURE, has merge conflicts');
+    expect(r.summary).toContain('may be out of date');
+    expect(r.sourceState).toBe('backoff');
   });
 });

@@ -298,6 +298,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'source.remove': (p, h) => d.sources().remove(ctx(h), p),
     'source.poll': (p, h) => d.sources().poll(p.source, { dryRun: h.opts.dryRun === true }),
     'source.item': (p) => d.core().query.sources.item(p),
+    'source.pr': (p) => d.sources().pr(p.pr),
 
     'watch.add': (p, h) => d.subscriptions().add(ctx(h), p),
     'watch.list': (p) => d.subscriptions().list(p),

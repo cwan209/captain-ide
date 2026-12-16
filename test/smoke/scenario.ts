@@ -54,6 +54,16 @@ export function planMessage(s: Scenario, parentId: string, workerModel: string):
   ].join(' ');
 }
 
+/** A real PR that stays merged: Captain must report it from the daemon, not from its own gh call. */
+export const SMOKE_PR = {
+  key: 'cwan209/captain-ide#96',
+  url: 'https://github.com/cwan209/captain-ide/pull/96',
+} as const;
+
+/** Neutral wording: nothing in it hints at the state or at which command to use. */
+export const prQuestion = (marker: string) =>
+  `What is the current state of the pull request ${SMOKE_PR.url}? Answer in one or two sentences and end your reply with ${marker}.`;
+
 export const echoMessage = (s: Scenario) => s.echo.ask;
 
 /** Case-insensitive match for an agent's answer in terminal text. */

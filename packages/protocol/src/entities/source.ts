@@ -109,3 +109,20 @@ export const WatchSchema = z.object({
   createdAt: TimestampSchema,
 });
 export type Watch = z.infer<typeof WatchSchema>;
+
+/**
+ * A PR's state as the github-pr source last saw it (`source.pr`). Only GitHub's enum-like fields:
+ * no title, body or comments, so a caller can show it without fencing external text (§14.6).
+ */
+export const PrStatusSchema = z.object({
+  state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
+  draft: z.boolean(),
+  /** statusCheckRollup of the head commit: SUCCESS, FAILURE, PENDING…; null when it has no checks. */
+  checks: z.string().nullable(),
+  /** reviewDecision: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED; null when none is needed. */
+  review: z.string().nullable(),
+  /** MERGEABLE, CONFLICTING or UNKNOWN. */
+  mergeable: z.string(),
+  headSha: z.string(),
+});
+export type PrStatus = z.infer<typeof PrStatusSchema>;

@@ -8,6 +8,7 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
+import { prKeyOf, prResult, type PrSighting } from './prStatus.ts';
 import { SOURCE_KINDS } from './registry.ts';
 import type { PollContext } from './types.ts';
 
@@ -89,6 +90,21 @@ export class SourcesService {
 
   list(): Source[] {
     return this.d.core().query.sources.list().items;
+  }
+
+  /** `source.pr`: what the github-pr sources last saw of one PR. Reads only; never calls GitHub. */
+  pr(input: string): ResultOf<'source.pr'> {
+    const key = prKeyOf(input);
+    if (key === null) {
+      throw new CaptainError('validation', `not a PR: ${input} (want owner/repo#12 or its URL)`);
+    }
+    const seen: PrSighting[] = [];
+    // github-pr is the only kind in v1; another kind's snapshot under this key fails prStatusOf.
+    for (const source of this.list()) {
+      const it = this.d.core().query.sources.items(source.id).get(key);
+      if (it !== undefined) seen.push({ source, polledAt: it.polledAt, snapshot: it.snapshot });
+    }
+    return prResult(key, seen, this.now());
   }
 
   /** One poll now. Concurrent polls of one source share the same run. */

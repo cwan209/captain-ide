@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import {
   ChangeSchema,
+  PrStatusSchema,
   SourceKindNameSchema,
   SourceNameSchema,
   SourceSchema,
+  SourceStateSchema,
 } from '../entities/source.ts';
 import { TimestampSchema } from '../common.ts';
 import { READ_ANY } from '../permissions.ts';
@@ -110,6 +112,39 @@ export const sourceMethods = defineMethods('source', {
     cli: {
       positional: ['source', 'key'],
       examples: ['capi source item gh-mine owner/repo#12 --json'],
+    },
+  }),
+
+  pr: method({
+    summary:
+      "A PR's state from the daemon's github-pr sources, as of their last poll. Agents read PR state here instead of calling GitHub.",
+    params: z.object({
+      /** `owner/repo#12` or `https://github.com/owner/repo/pull/12`. */
+      pr: z.string().min(3).max(300),
+    }),
+    result: z.object({
+      /** `owner/repo#12`. */
+      key: z.string(),
+      /** Whether any github-pr source follows this PR. When false, the daemon has no data on it. */
+      found: z.boolean(),
+      source: z.string().nullable(),
+      /** When the source last fetched this PR. */
+      polledAt: TimestampSchema.nullable(),
+      /** The source's poll state: `error`/`backoff` means polls are failing and the data is stale. */
+      sourceState: SourceStateSchema.nullable(),
+      sourceError: z.string().nullable(),
+      status: PrStatusSchema.nullable(),
+      /** One plain sentence with the state, its age and what to do when there is no data. */
+      summary: z.string(),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      positional: ['pr'],
+      examples: [
+        'capi source pr owner/repo#12 --json',
+        'capi source pr https://github.com/owner/repo/pull/12',
+      ],
     },
   }),
 });
