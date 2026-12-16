@@ -163,6 +163,40 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
     },
   );
 
+  test('source pr answers from the last poll and says when it has no data', async () => {
+    const w = await world({ github: { viewer: 'luke' }, env: FAST });
+    const gh = w.github;
+    if (gh === null) throw new Error('no fake GitHub');
+    interface PrResult {
+      key: string;
+      found: boolean;
+      status: { state: string; checks: string | null } | null;
+      summary: string;
+    }
+
+    // No source yet: no data, and the summary tells an agent not to guess.
+    const none = await w.capJson<PrResult>`source pr https://github.com/acme/app/pull/12`;
+    expect(none).toMatchObject({ key: 'acme/app#12', found: false, status: null });
+    expect(none.summary).toContain('do not guess');
+
+    gh.set([{ repo: 'acme/app', number: 12, checks: 'PENDING' }]);
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`source poll gh-mine`;
+    const open = await w.capJson<PrResult>`source pr acme/app#12`;
+    expect(open).toMatchObject({ found: true, status: { state: 'OPEN', checks: 'PENDING' } });
+
+    // Merged on GitHub: the daemon reports it only after a poll has seen it, never before.
+    gh.set([{ repo: 'acme/app', number: 12, state: 'MERGED', checks: 'SUCCESS' }]);
+    expect((await w.capJson<PrResult>`source pr acme/app#12`).status?.state).toBe('OPEN');
+    await w.capJson`source poll gh-mine`;
+    const merged = await w.capJson<PrResult>`source pr acme/app#12`;
+    expect(merged.status?.state).toBe('MERGED');
+    expect(merged.summary).toMatch(/^acme\/app#12 is merged as of /);
+
+    const bad = await w.cap`source pr not-a-pr --json`;
+    expect(bad.code).not.toBe(0);
+  });
+
   test('a failed poll says why (here: gh is logged out)', async () => {
     const w = await world({ github: { viewer: '' }, env: FAST });
     await w.capJson`source add gh-mine --kind github-pr`;
