@@ -36,7 +36,7 @@ const { values } = parseArgs({
     root: { type: 'string', default: join(homedir(), '.captain-smoke') },
     release: { type: 'string' },
     port: { type: 'string', default: '4891' },
-    'captain-model': { type: 'string', default: 'sonnet' },
+    'captain-model': { type: 'string', default: 'haiku' },
     'worker-model': { type: 'string', default: 'haiku' },
     'verifier-model': { type: 'string', default: 'haiku' },
     claude: { type: 'string', default: 'claude' },

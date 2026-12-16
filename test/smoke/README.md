@@ -10,7 +10,7 @@ node test/smoke/run.ts --release v0.1.0-pre.2   # the real install.sh and signed
 node test/smoke/run.ts --video --headed         # watch it; video lands in the report directory
 ```
 
-Options: `--captain-model` (default `sonnet`), `--worker-model` (`haiku`), `--verifier-model`
+Options: `--captain-model` (default `haiku`), `--worker-model` (`haiku`), `--verifier-model`
 (`haiku`), `--port` (`4891`), `--keep` (leave the install running to poke at it), `--no-verify`,
 `--report-issue` (open/comment/close the `smoke-test` GitHub issue).
 
