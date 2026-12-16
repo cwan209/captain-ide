@@ -16,7 +16,7 @@ import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
 import { drawBoxes, drawList, layoutBoxes, listOrder, scrollTo } from './tree.ts';
-import { asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
+import { type Archived, asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
 import { fit, textWidth, truncate, wrap } from './width.ts';
 
 export interface Frame {
@@ -594,6 +594,7 @@ const HELP = [
   ['^b &', '归档主任务（按两次）'],
   ['^b [', '终端回看（q 退出）'],
   ['^b :', '跑一条 capi 命令'],
+  ['^b h', '已归档的任务：看树、恢复、彻底删除'],
   ['enter / ⌥enter', '发送 / 换行（也可 ^j；支持的终端里 ⇧enter）'],
   ['^b B', '在浏览器打开这一页'],
   ['^b ^b', '把 Ctrl+b 发给 agent'],
@@ -672,4 +673,62 @@ export function drawOutput(g: Grid, out: Output): void {
   lines
     .slice(out.top, out.top + a.h)
     .forEach((l, i) => g.text(a.x, a.y + i, l, { ...S.text, bg }, a));
+}
+
+/** `^b h`: archived tasks on the left, the selected one's subtree on the right. */
+export function drawArchived(g: Grid, a: Archived): void {
+  const w = Math.min(120, g.cols - 4);
+  const h = Math.min(g.rows - 2, 30);
+  const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
+  const bg = '#15181D';
+  g.fill(r, { ...S.text, bg });
+  const body = panel(
+    g,
+    r,
+    `已归档 (${String(a.items.length)}) · j/k 选 · r 恢复 · D 彻底删除（按两次）· q 关闭`,
+    true,
+  );
+  const st = { ...S.text, bg };
+  const dim = { ...S.dim, bg };
+  if (a.loading) {
+    g.text(body.x, body.y, '加载中…', dim, body);
+    return;
+  }
+  if (a.items.length === 0) {
+    g.text(body.x, body.y, '没有归档的任务', dim, body);
+    return;
+  }
+  const footer = a.armed ? wrap(a.armed.summary, body.w) : [];
+  const listH = body.h - (footer.length > 0 ? footer.length + 1 : 0);
+  const leftW = Math.floor(body.w * 0.45);
+  const top = Math.max(0, a.index - listH + 1);
+  a.items.slice(top, top + listH).forEach((it, i) => {
+    const sel = top + i === a.index;
+    const day = (it.root.archivedAt ?? '').slice(0, 10);
+    const line = `${sel ? '▸ ' : '  '}${it.root.title}`;
+    const right = `${String(it.nodes.length)} 个 · ${day}`;
+    const rowSt = sel ? { ...S.selected } : st;
+    if (sel) g.fill({ x: body.x, y: body.y + i, w: leftW, h: 1 }, rowSt);
+    g.text(body.x, body.y + i, fit(line, leftW - textWidth(right) - 1), rowSt, body);
+    g.text(body.x + leftW - textWidth(right), body.y + i, right, sel ? rowSt : dim, body);
+  });
+  // The selected subtree, indented, as it was when archived.
+  const cur = a.items[a.index];
+  if (cur) {
+    const depth = new Map<string, number>([[cur.root.id, 0]]);
+    const tx = body.x + leftW + 2;
+    const area = { x: tx, y: body.y, w: body.w - leftW - 2, h: listH };
+    cur.nodes.slice(0, listH).forEach((n, i) => {
+      const dd = n.parentId === null ? 0 : (depth.get(n.parentId) ?? 0) + 1;
+      depth.set(n.id, dd);
+      g.text(
+        tx,
+        body.y + i,
+        `${'  '.repeat(dd)}${dd > 0 ? '└ ' : ''}${n.title}`,
+        i === 0 ? st : dim,
+        area,
+      );
+    });
+  }
+  footer.forEach((l, i) => g.text(body.x, body.y + listH + 1 + i, l, { ...S.red, bg }, body));
 }

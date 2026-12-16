@@ -107,6 +107,43 @@ describe.skipIf(!realDaemonAvailable())('capi tui T3', { timeout: 120_000 }, () 
     expect(await tui.exited).toBe(0);
   });
 
+  test('^b h: archived tasks with their tree; r restores, D twice deletes for good', async () => {
+    const w = await world();
+    const { task: keep } = await w.capJson<{ task: Task }>`task new ${'Keep 任务'}`;
+    const { task: old } = await w.capJson<{ task: Task }>`task new ${'Old 任务'}`;
+    await w.capJson`task new ${'Old 子任务'} --parent ${old.id}`;
+    await w.capJson`task archive ${old.id}`;
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('Keep 任务');
+    expect(tui.screen()).not.toContain('Old 任务');
+
+    tui.write(`${CTRL_B}h`);
+    const list = await tui.waitFor('已归档 (1)');
+    expect(list).toContain('▸ Old 任务');
+    expect(list).toContain('└ Old 子任务');
+    tui.write('r');
+    await tui.waitFor('没有归档的任务');
+    expect((await getTask(w, old.id)).archivedAt).toBeNull();
+    tui.write('q');
+    await tui.waitFor('Old 任务');
+
+    await w.capJson`task archive ${old.id}`;
+    await tui.waitFor((s) => !s.includes('Old 任务'));
+    tui.write(`${CTRL_B}h`);
+    await tui.waitFor('▸ Old 任务');
+    tui.write('D');
+    const armed = await tui.waitFor('再按一次 D 彻底删除');
+    expect(armed).toContain('会删掉 2 个任务');
+    expect((await getTask(w, old.id)).archivedAt).not.toBeNull();
+    tui.write('D');
+    await tui.waitFor('没有归档的任务');
+    const gone = await w.capArgv(['task', 'get', old.id, '--json']);
+    expect(gone.code).not.toBe(0);
+    expect((await getTask(w, keep.id)).archivedAt).toBeNull();
+    tui.write(`q${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
   test('mouse: click selects, double-click opens, right-click menu, click home', async () => {
     const w = await world();
     await w.capJson`task new ${'Alpha 任务'}`;

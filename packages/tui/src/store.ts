@@ -1,4 +1,5 @@
 import {
+  type CallOptions,
   type Event,
   METHODS,
   type MethodName,
@@ -94,10 +95,14 @@ export class Store {
     this.conn?.close();
   }
 
-  async call<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+  async call<M extends MethodName>(
+    method: M,
+    params: ParamsOf<M>,
+    opts: CallOptions = {},
+  ): Promise<ResultOf<M>> {
     const conn = this.conn;
     if (!conn) throw new Error('not connected to captaind');
-    return METHODS[method].result.parse(await conn.call(method, params, {})) as ResultOf<M>;
+    return METHODS[method].result.parse(await conn.call(method, params, opts)) as ResultOf<M>;
   }
 
   /** Keep this task's links fresh from now on (the task page and Home's selection ask for it). */

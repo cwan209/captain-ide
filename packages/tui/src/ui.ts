@@ -17,6 +17,7 @@ export interface Ui {
   chatInput: string;
   /** Captain chat lines scrolled back from the newest (0 = following new messages). */
   chatBack: number;
+  archived: Archived | null;
   /** `i` on a tree node: the message being typed inside the node's box. */
   inline: { nodeId: string; text: string } | null;
   /** `n` on a permission card, or `a` on a question: the text being typed under the card. */
@@ -33,6 +34,16 @@ export interface Ui {
   prefix: boolean;
   help: boolean;
   flash: { text: string; error: boolean } | null;
+}
+
+/** `^b h`: archived tasks, to look at, restore or delete for good. */
+export interface Archived {
+  /** Archived subtree roots, newest archive first, each with its archived subtree. */
+  items: { root: TaskNode; nodes: TaskNode[] }[];
+  index: number;
+  /** Task id armed for permanent deletion (second D deletes) and what the dry run said. */
+  armed: { id: string; summary: string } | null;
+  loading: boolean;
 }
 
 export type MenuAction = 'open' | 'message' | 'takeover' | 'allow' | 'deny' | 'browser';
@@ -67,6 +78,7 @@ export function initialUi(): Ui {
     linkIdx: 0,
     chatInput: '',
     chatBack: 0,
+    archived: null,
     inline: null,
     reply: null,
     zoom: false,

@@ -7,6 +7,7 @@ import type { Store } from './store.ts';
 import { type OpenTerminal, TermPane } from './termpane.ts';
 import { layoutBoxes, listOrder } from './tree.ts';
 import {
+  type Archived,
   asksFor,
   currentTree,
   homeRoot,
@@ -17,7 +18,15 @@ import {
   type Ui,
 } from './ui.ts';
 import { cleanNotice, notices, notifySequence, type Seen, seenOf } from './notify.ts';
-import { drawHelp, drawHome, drawMenu, drawOutput, drawTask, type Output } from './views.ts';
+import {
+  drawArchived,
+  drawHelp,
+  drawHome,
+  drawMenu,
+  drawOutput,
+  drawTask,
+  type Output,
+} from './views.ts';
 
 /** The terminal the TUI runs in (the same shape `capi run attach` uses). */
 export interface Screen {
@@ -197,6 +206,7 @@ export class App {
 
   private overlays(g: Grid): void {
     drawMenu(g, this.ui);
+    if (this.ui.archived) drawArchived(g, this.ui.archived);
     if (this.output) drawOutput(g, this.output);
     if (this.ui.help) drawHelp(g);
   }
@@ -315,6 +325,10 @@ export class App {
     }
     if (ui.menu) {
       if (ev.type === 'key') this.menuKey(ev.key);
+      return;
+    }
+    if (ui.archived && !ui.prefix && !(ev.type === 'key' && ev.key.ctrl && ev.key.name === 'b')) {
+      if (ev.type === 'key') this.archivedKey(ev.key);
       return;
     }
     if (ui.prompt && !ui.prefix) {
@@ -465,6 +479,9 @@ export class App {
         return;
       case 'B':
         void this.openInBrowser();
+        return;
+      case 'h':
+        void this.openArchived();
         return;
       default:
         this.flash(`^b ${k.name} 没有绑定，^b ? 看键位`, true);
@@ -748,6 +765,111 @@ export class App {
       this.flash('已在浏览器打开（登录链接 60 秒内有效）');
     } catch (e) {
       this.flash(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
+  // --- archived tasks ----------------------------------------------------------------------------
+
+  /** `^b h`: archived subtrees (task.tree hides them), newest first. */
+  private async openArchived(keepIndex = 0): Promise<void> {
+    const ui = this.ui;
+    const view: Archived = { items: [], index: 0, armed: null, loading: true };
+    ui.archived = view;
+    this.schedule();
+    try {
+      const { nodes } = await this.deps.store.call('task.tree', {
+        depth: 32,
+        includeArchived: true,
+      });
+      const byId = new Map(nodes.map((n) => [n.id, n]));
+      const archived = nodes.filter((n) => n.archivedAt !== null);
+      // A root is archived while its parent is not (archiving takes the whole subtree).
+      const roots = archived
+        .filter((n) => n.parentId === null || byId.get(n.parentId)?.archivedAt === null)
+        .sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
+      const under = (rootId: string): TaskNode[] => {
+        const out: TaskNode[] = [];
+        const walk = (id: string): void => {
+          for (const c of archived.filter((n) => n.parentId === id)) {
+            out.push(c);
+            walk(c.id);
+          }
+        };
+        walk(rootId);
+        return out;
+      };
+      // Closed (or reopened) while loading: leave the current one alone.
+      if (ui.archived !== view) return;
+      view.items = roots.map((root) => ({ root, nodes: [root, ...under(root.id)] }));
+      view.index = Math.min(keepIndex, Math.max(0, roots.length - 1));
+      view.loading = false;
+    } catch (e) {
+      if (ui.archived === view) ui.archived = null;
+      this.flash(e instanceof Error ? e.message : String(e), true);
+    }
+    this.schedule();
+  }
+
+  private archivedKey(k: Key): void {
+    const a = this.ui.archived;
+    if (!a) return;
+    const cur = a.items[a.index];
+    if (k.name !== 'D') a.armed = null;
+    switch (k.name) {
+      case 'q':
+      case 'escape':
+        this.ui.archived = null;
+        return;
+      case 'j':
+      case 'down':
+        a.index = Math.min(a.items.length - 1, a.index + 1);
+        return;
+      case 'k':
+      case 'up':
+        a.index = Math.max(0, a.index - 1);
+        return;
+      case 'r':
+        if (!cur) return;
+        void this.act(async () => {
+          await this.deps.store.call('task.unarchive', { id: cur.root.id });
+          await this.openArchived(a.index);
+        }, `已恢复「${cur.root.title}」`);
+        return;
+      case 'D': {
+        if (!cur) return;
+        const id = cur.root.id;
+        if (a.armed?.id !== id) {
+          // First press: a dry run says what would go; the second press deletes.
+          void (async () => {
+            try {
+              const r = await this.deps.store.call('task.delete', { id }, { dryRun: true });
+              const warn = [
+                r.dirtyWorktrees.length > 0
+                  ? `${String(r.dirtyWorktrees.length)} 个工作区有未提交改动`
+                  : '',
+                r.unmergedBranches.length > 0
+                  ? `${String(r.unmergedBranches.length)} 个分支未合并`
+                  : '',
+                r.openPrs.length > 0 ? `${String(r.openPrs.length)} 个 PR 还开着` : '',
+              ].filter((x) => x !== '');
+              a.armed = {
+                id,
+                summary: `会删掉 ${String(r.tasks)} 个任务、${String(r.runs)} 个 run 和它们的日志${warn.length > 0 ? `；注意：${warn.join('，')}` : ''}。再按一次 D 彻底删除，不能恢复`,
+              };
+            } catch (e) {
+              this.flash(e instanceof Error ? e.message : String(e), true);
+            }
+            this.schedule();
+          })();
+          return;
+        }
+        a.armed = null;
+        void this.act(async () => {
+          await this.deps.store.call('task.delete', { id }, { confirmed: true });
+          await this.openArchived(a.index);
+        }, `已彻底删除「${cur.root.title}」`);
+        return;
+      }
     }
   }
 
