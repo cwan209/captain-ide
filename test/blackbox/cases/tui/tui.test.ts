@@ -34,7 +34,7 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
     const first = await until(async () => (await openAsks(w))[0]);
 
     const tui = ptyCapi(w, ['tui']);
-    const home = await tui.waitFor('主任务');
+    const home = await tui.waitFor('修登录重试');
     expect(home).toContain('修登录重试');
     expect(home).toContain('🙋 等你 (1)');
     // The tree draws the child under its parent, in boxes.

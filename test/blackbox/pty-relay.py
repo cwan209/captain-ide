@@ -10,6 +10,7 @@ import fcntl
 import os
 import pty
 import select
+import signal
 import struct
 import sys
 import termios
@@ -35,7 +36,12 @@ def main() -> int:
                 data = b""
             if not data:
                 break
-            os.write(stdout, data)
+            try:
+                os.write(stdout, data)
+            except BrokenPipeError:
+                # The test went away (it failed or timed out): take the child down with us.
+                os.kill(pid, signal.SIGTERM)
+                break
         if open_in and stdin in ready:
             data = os.read(stdin, 65536)
             if not data:

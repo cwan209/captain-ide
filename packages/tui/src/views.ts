@@ -87,7 +87,8 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
   const root = homeRoot(d, ui);
   const listH = Math.max(4, Math.min(tops.length + 2, Math.floor(H * 0.3)));
   const list = panel(g, { x: L, y: 0, w: W - L, h: listH }, '主任务', ui.homeFocus === 'tasks');
-  if (tops.length === 0)
+  if (!d.loaded) g.text(list.x, list.y, '加载中…', S.dim, list);
+  else if (tops.length === 0)
     g.text(list.x, list.y, '还没有任务。跟 captain 说要做什么，或 capi task new', S.dim, list);
   const scrollTop = Math.max(0, tops.findIndex((t) => t.id === root?.id) - list.h + 1);
   tops.slice(scrollTop, scrollTop + list.h).forEach((t, i) => {
@@ -457,6 +458,10 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
       ' ^b … 0 Home · 1-9 任务 · a 等你 · C captain · o 树/终端 · z 放大 · ? 键位 · d 退出',
       S.key,
     );
+    return;
+  }
+  if (!d.connected && !d.loaded && d.error === null) {
+    g.text(0, y, ' 连接 captaind…', S.dim);
     return;
   }
   if (!d.connected) {

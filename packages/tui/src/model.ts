@@ -19,6 +19,8 @@ export interface Data {
   /** Links per task id, from its history (T1: PR URLs and evidence). */
   links: Map<string, Link[]>;
   connected: boolean;
+  /** False until the first refresh lands: "no tasks" before that would be a lie. */
+  loaded: boolean;
   error: string | null;
 }
 
@@ -39,6 +41,7 @@ export const EMPTY: Data = {
   chat: [],
   links: new Map(),
   connected: false,
+  loaded: false,
   error: null,
 };
 

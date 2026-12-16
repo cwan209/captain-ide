@@ -231,8 +231,11 @@ const screen = (app: App) => {
 describe('capi tui app', () => {
   test('Home: needs you, tasks with progress, the tree with deps, links', async () => {
     const w = world();
-    void w.store.start();
     void w.app.run();
+    // Before the first refresh lands, Home says it is loading rather than "no tasks".
+    expect(screen(w.app)).toContain('加载中…');
+    expect(screen(w.app)).not.toContain('还没有任务');
+    void w.store.start();
     await tick();
     const s = screen(w.app);
     expect(s).toContain('🙋 等你 (1)');

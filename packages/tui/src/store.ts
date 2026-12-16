@@ -72,7 +72,7 @@ export class Store {
           this.onEvent(e);
         });
         await this.refresh(['tree', 'runs', 'asks', 'captain']);
-        this.set({ connected: true, error: null });
+        this.set({ connected: true, loaded: true, error: null });
         await closed;
       } catch (e) {
         this.set({ error: e instanceof Error ? e.message : String(e) });
