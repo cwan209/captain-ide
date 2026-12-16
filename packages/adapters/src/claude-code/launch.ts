@@ -89,7 +89,11 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   if (allowRules.length > 0) args.push('--allowedTools', ...allowRules);
   const deny = [...(p.disallowedTools ?? []), ...(p.denyRules ?? [])];
   if (deny.length > 0) args.push('--disallowedTools', ...deny);
-  if (p.permissionMode !== undefined) args.push('--permission-mode', p.permissionMode);
+  // Always explicit: Claude's own default moved to auto mode in 2.1.348 (Mac mini, 12/16), where a
+  // classifier decides instead of the person and nothing reaches Needs you. acceptEdits lets an
+  // agent edit inside its worktree without asking; anything beyond that asks, and asks land in
+  // Needs you through the PermissionRequest hook.
+  args.push('--permission-mode', p.permissionMode ?? 'acceptEdits');
   if (mcpNames.length > 0) args.push(`--mcp-config=${mcpPath}`);
   // Strict: only the servers in --mcp-config (none when there are none), never the person's own.
   if (p.noUserMcp === true) args.push('--strict-mcp-config');

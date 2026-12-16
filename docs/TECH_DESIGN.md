@@ -2618,8 +2618,11 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 
 实测结果见 `docs/spikes/M2-sandbox.md`（2026-12-15，Claude Code 2.1.347）。
 
-- 用 Claude Code 自带的沙箱（macOS 上基于 Seatbelt），通过每个 run 的 settings 打开，并关闭"沙箱外重试"
-  （`allowUnsandboxedCommands: false`）。代码在 `adapters/src/claude-code/sandbox.ts`，daemon 默认打开，
+- 用 Claude Code 自带的沙箱（macOS 上基于 Seatbelt），通过每个 run 的 settings 打开。"沙箱外重试"保留
+  （`allowUnsandboxedCommands: true`），但重试是一次权限请求，经 PermissionRequest hook 进 Needs you，由 Luke 决定；
+  原先关掉它会让越界命令直接 EPERM、悄悄失败（Luke 12/16：越界的要问，不能静默拒）。
+- agent 一律显式传 `--permission-mode`（默认 `acceptEdits`：worktree 里改文件不用问）。Claude Code 2.1.348 起交互模式
+  的默认是 auto（分类器替人批），不显式传的话 agent 的请求根本到不了 Needs you。代码在 `adapters/src/claude-code/sandbox.ts`，daemon 默认打开，
   `CAPTAIN_SANDBOX=0` 只用于调试。
 - 沙箱只管 Bash 命令。Read / Edit 工具不在沙箱里，所以同样的秘密文件再用权限规则（`Read(//…)`、`Edit(//…)`）禁一遍。
 - 规则（已实测生效）：

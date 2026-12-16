@@ -85,7 +85,7 @@ export interface ClaudeSandboxSettings {
   sandbox: {
     enabled: true;
     autoAllowBashIfSandboxed: true;
-    allowUnsandboxedCommands: false;
+    allowUnsandboxedCommands: true;
     filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
     network: { allowUnixSockets: string[]; allowedDomains: string[] };
   };
@@ -107,9 +107,11 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
   return {
     sandbox: {
       enabled: true,
-      // Inside the sandbox a Bash command needs no prompt; outside it none may run at all.
+      // Inside the sandbox a Bash command needs no prompt. A command the sandbox stops may be
+      // retried outside it, and that retry is a permission request like any other: it lands in
+      // Needs you instead of failing silently with EPERM (Luke 12/16: out-of-scope work must ask).
       autoAllowBashIfSandboxed: true,
-      allowUnsandboxedCommands: false,
+      allowUnsandboxedCommands: true,
       filesystem: { denyRead: [...secrets, ...dirs], allowWrite, denyWrite },
       network: { allowUnixSockets: [s.socketPath], allowedDomains: [...s.allowedDomains] },
     },

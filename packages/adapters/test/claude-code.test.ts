@@ -135,7 +135,7 @@ describe('plan', () => {
     expect(s['permissions']).toBeUndefined();
   });
 
-  test('sandbox: secrets unreadable, git hooks and config unwritable, one socket, no escape', () => {
+  test('sandbox: secrets unreadable, git hooks and config unwritable, one socket, escapes ask', () => {
     const p = claude.plan(
       spec({
         sandbox: {
@@ -158,7 +158,8 @@ describe('plan', () => {
       hooks: Record<string, unknown>;
     };
     expect(s.sandbox.enabled).toBe(true);
-    expect(s.sandbox.allowUnsandboxedCommands).toBe(false);
+    // A command the sandbox stops may be retried outside it only as a permission request (Needs you).
+    expect(s.sandbox.allowUnsandboxedCommands).toBe(true);
     expect(s.sandbox.filesystem.denyRead).toContain('/Users/me/.captain/user.key');
     expect(s.sandbox.filesystem.allowWrite).toEqual(['/Users/me/repos/demo/.git']);
     expect(s.sandbox.filesystem.denyWrite).toEqual(
@@ -222,6 +223,14 @@ describe('plan', () => {
     const p = claude.plan(spec({ role: 'captain', policy: { noUserMcp: true } }));
     expect(p.args).toContain('--strict-mcp-config');
     expect(claude.plan(spec()).args).not.toContain('--strict-mcp-config');
+  });
+
+  test("permission mode is always explicit: acceptEdits unless the role sets one (Claude's default is auto)", () => {
+    const args = claude.plan(spec()).args;
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('acceptEdits');
+    const cap = claude.plan(spec({ role: 'captain', policy: { permissionMode: 'dontAsk' } })).args;
+    expect(cap[cap.indexOf('--permission-mode') + 1]).toBe('dontAsk');
+    expect(cap.filter((a) => a === '--permission-mode')).toHaveLength(1);
   });
 
   test("user settings: left out unless asked for, so the person's own hooks stay out of agents", () => {

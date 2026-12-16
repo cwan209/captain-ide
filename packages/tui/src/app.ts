@@ -149,7 +149,7 @@ export class App {
       const run = sel ? runOf(d, sel) : null;
       // Draw once to learn where the terminal goes, attach or resize, then draw with its screen.
       const frame = drawTask(g, d, this.ui, this.pane);
-      this.setPane(run?.id ?? null, frame.termArea);
+      this.setPane(run?.endedAt === null ? run.id : null, frame.termArea);
       if (this.pane && frame.termArea) {
         const again = new Grid(g.cols, g.rows);
         drawTask(again, d, this.ui, this.pane);
