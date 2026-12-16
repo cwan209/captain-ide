@@ -36,8 +36,10 @@ export const verdictMethods = defineMethods('verdict', {
   }),
 });
 
-/** What `task.verify` started: a commands verdict when those failed, else the verifier run. */
+/** What `task.verify` started: a commands verdict when those failed, else the verifier runs. */
 export const VerifyStartedSchema = z.object({
   verdict: VerdictSchema.nullable(),
+  /** The first of `verifierRunIds`. */
   verifierRunId: RunIdSchema.nullable(),
+  verifierRunIds: z.array(RunIdSchema),
 });

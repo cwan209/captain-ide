@@ -2523,6 +2523,9 @@ Captain 和 leader 也要能通过 `capi` 自己发起、读结构化结果、�
 | 成本 | 高：N 倍执行 + N 次验收 | 低：只多几次 headless 验收 |
 
 交叉验收很便宜，可以作为 `task.verify` 的一个选项（`--verifiers haiku,sonnet`）：结论不一致时生成一个 ask，不自动判定。
+实现（#40，协议 1.3.0，和 #102 同一版）：`task.verify --verifiers haiku,sonnet`（逗号或重复写都行，不能和 `--model` 同时给）每个模型起一个 verifier，
+brief 相同。全部给出结论后：结论都一样就照单个 verifier 处理（都 PASS → done；都不过 → 报最低分和每个 verifier 的理由）；
+不一样就发一条 `verify_fail` ask，列出每个模型的结论和分数，任务留在 verify，不通知 worker，由 leader 或人决定。有一个没给结论 → `stuck`。
 
 ### 21.2 trial 怎么跑
 

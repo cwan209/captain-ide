@@ -1878,6 +1878,14 @@
           },
           "model": {
             "type": "string"
+          },
+          "verifiers": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
           }
         },
         "required": [
@@ -2000,11 +2008,19 @@
                 "type": "null"
               }
             ]
+          },
+          "verifierRunIds": {
+            "items": {
+              "pattern": "^r_[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "verdict",
-          "verifierRunId"
+          "verifierRunId",
+          "verifierRunIds"
         ],
         "type": "object"
       }

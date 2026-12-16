@@ -169,12 +169,21 @@ export const taskMethods = defineMethods('task', {
       id: IdRefSchema,
       /** Verifier model; default the daemon's verifier model (haiku). */
       model: z.string().optional(),
+      /**
+       * Cross-verify (§21.1): one verifier per model, in place of `model`. If their results differ
+       * nobody decides automatically: the task stays in verify and an ask says who judged what.
+       * `--verifiers haiku,sonnet` and repeated flags both work.
+       */
+      verifiers: z.array(z.string().min(1)).max(8).optional(),
     }),
     result: VerifyStartedSchema,
     mutates: true,
     // §10.4: judging acceptance is the person's (or the verifier's own record); agents ask for it.
     perm: { user: 'any' },
-    cli: { positional: ['id'], examples: ['capi task verify t_9c1d'] },
+    cli: {
+      positional: ['id'],
+      examples: ['capi task verify t_9c1d', 'capi task verify t_9c1d --verifiers haiku,sonnet'],
+    },
   }),
 
   history: method({

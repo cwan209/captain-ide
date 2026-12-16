@@ -45,6 +45,32 @@ export const VERIFIER_POLICY: RunPolicy = {
   noUserMcp: true,
 };
 
+/** The verifiers of one verification and what each has said so far. */
+interface Panel {
+  runs: RunId[];
+  verdicts: Map<RunId, Verdict>;
+  /** Verifiers that ended their turn without a verdict. */
+  silent: Set<RunId>;
+}
+
+type Flight = 'commands' | Panel;
+
+/** `--verifiers haiku,sonnet` or repeated flags; else the one model asked for, else the default. */
+export function verifierModels(
+  model: string | undefined,
+  verifiers: readonly string[] | undefined,
+  fallback: string,
+): string[] {
+  const listed = (verifiers ?? [])
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0);
+  if (listed.length > 0 && model !== undefined) {
+    throw new CaptainError('validation', 'give either --model or --verifiers, not both');
+  }
+  return listed.length > 0 ? listed : [model ?? fallback];
+}
+
 export interface VerifyDeps {
   core(): Core;
   startRun(req: StartRunRequest, actor: Actor): Promise<Run>;
@@ -75,8 +101,8 @@ export interface VerifyDeps {
 export class VerifyService {
   private readonly d: VerifyDeps;
   private readonly runCommand: RunCommand;
-  /** Verifications under way, per task: the verifier run once one is started. */
-  private readonly inFlight = new Map<TaskId, RunId | 'commands'>();
+  /** Verifications under way, per task: still in the commands stage, or waiting on verifiers. */
+  private readonly inFlight = new Map<TaskId, Flight>();
   private offs: (() => void)[] = [];
 
   constructor(deps: VerifyDeps) {
@@ -101,9 +127,14 @@ export class VerifyService {
     this.offs = [];
   }
 
-  async verify(taskRef: string, model?: string): Promise<ResultOf<'task.verify'>> {
+  async verify(
+    taskRef: string,
+    model?: string,
+    verifiers?: readonly string[],
+  ): Promise<ResultOf<'task.verify'>> {
     const core = this.d.core();
     const { task } = core.query.tasks.get({ id: taskRef });
+    const models = verifierModels(model, verifiers, this.d.model);
     if (this.inFlight.has(task.id)) {
       throw new CaptainError('conflict', `task ${task.id} is already being verified`);
     }
@@ -134,21 +165,26 @@ export class VerifyService {
         if (failed !== undefined) {
           this.inFlight.delete(task.id);
           await this.failed(task, verdict, worker);
-          return { verdict, verifierRunId: null };
+          return { verdict, verifierRunId: null, verifierRunIds: [] };
         }
       }
-      const run = await this.d.startRun(
-        {
-          taskId: task.id,
-          role: 'verifier',
-          brief: this.brief(task, wt.baseSha, commands),
-          model: model ?? this.d.model,
-          policy: VERIFIER_POLICY,
-        },
-        'system',
-      );
-      this.inFlight.set(task.id, run.id);
-      return { verdict: null, verifierRunId: run.id };
+      const flight: Panel = { runs: [], verdicts: new Map(), silent: new Set() };
+      const brief = this.brief(task, wt.baseSha, commands);
+      for (const m of models) {
+        try {
+          const run = await this.d.startRun(
+            { taskId: task.id, role: 'verifier', brief, model: m, policy: VERIFIER_POLICY },
+            'system',
+          );
+          flight.runs.push(run.id);
+          this.inFlight.set(task.id, flight);
+        } catch (err) {
+          // Verifiers already started still count; the panel is just smaller.
+          if (flight.runs.length === 0) throw err;
+          this.d.log.warn('a cross-verifier failed to start', { task: task.id, model: m });
+        }
+      }
+      return { verdict: null, verifierRunId: flight.runs[0] ?? null, verifierRunIds: flight.runs };
     } catch (err) {
       this.inFlight.delete(task.id);
       throw err;
@@ -169,7 +205,14 @@ export class VerifyService {
     if (run.role !== 'verifier' || run.taskId === null) {
       throw new CaptainError('forbidden', 'verdict.record is for verifier runs');
     }
-    if (this.inFlight.get(run.taskId) !== run.id) {
+    const flight = this.inFlight.get(run.taskId);
+    if (
+      flight === undefined ||
+      flight === 'commands' ||
+      !flight.runs.includes(run.id) ||
+      flight.verdicts.has(run.id) ||
+      flight.silent.has(run.id)
+    ) {
       throw new CaptainError(
         'conflict',
         'this verification already has a verdict',
@@ -197,14 +240,13 @@ export class VerifyService {
   private onEvent(e: Event): void {
     if (e.type === 'task.verdict_recorded') {
       const parsed = VerdictSchema.safeParse(e.payload['verdict']);
-      if (!parsed.success || parsed.data.stage !== 'verifier') return;
+      if (!parsed.success || parsed.data.verifierRunId === null) return;
       const verdict = parsed.data;
-      void this.judged(verdict).catch((err: unknown) => {
-        this.d.log.error('acting on a verdict failed', {
-          task: verdict.taskId,
-          ...errorFields(err),
-        });
-      });
+      const runId = parsed.data.verifierRunId;
+      const flight = this.inFlight.get(verdict.taskId);
+      if (flight === undefined || flight === 'commands' || !flight.runs.includes(runId)) return;
+      flight.verdicts.set(runId, verdict);
+      this.settle(verdict.taskId, flight, runId);
       return;
     }
     // An agent handing its task over starts a verification; a person setting verify does not
@@ -228,36 +270,74 @@ export class VerifyService {
 
   private onRunChanged(run: Run): void {
     if (run.role !== 'verifier' || run.taskId === null) return;
-    if (this.inFlight.get(run.taskId) !== run.id) return;
+    const flight = this.inFlight.get(run.taskId);
+    if (flight === undefined || flight === 'commands' || !flight.runs.includes(run.id)) return;
+    if (flight.verdicts.has(run.id) || flight.silent.has(run.id)) return;
     // A headless verifier goes idle after its one turn. Without a verdict by then it never will.
     if (run.state !== 'idle' && !isTerminal(run.state)) return;
-    this.inFlight.delete(run.taskId);
-    const taskId = run.taskId;
+    flight.silent.add(run.id);
+    this.settle(run.taskId, flight, run.id);
+  }
+
+  /** One verifier has answered (or gone quiet): stop it, and act once the whole panel has. */
+  private settle(taskId: TaskId, flight: Panel, runId: RunId): void {
     void (async () => {
-      const out = this.d.core().cmd.asks.create(
+      await this.stopQuietly(runId);
+      if (flight.verdicts.size + flight.silent.size < flight.runs.length) return;
+      if (this.inFlight.get(taskId) !== flight) return;
+      this.inFlight.delete(taskId);
+      await this.judged(taskId, flight);
+    })().catch((err: unknown) => {
+      this.d.log.error('acting on a verdict failed', { task: taskId, ...errorFields(err) });
+    });
+  }
+
+  private async judged(taskId: TaskId, flight: Panel): Promise<void> {
+    const core = this.d.core();
+    const { task } = core.query.tasks.get({ id: taskId });
+    const worker = this.workerOf(task.id);
+    const verdicts = flight.runs.flatMap((r) => {
+      const v = flight.verdicts.get(r);
+      return v === undefined ? [] : [v];
+    });
+    if (flight.silent.size > 0) {
+      const quiet = [...flight.silent].map((r) => shortId(r)).join(', ');
+      const out = core.cmd.asks.create(
         { actor: 'system', now: this.d.now() },
         {
           kind: 'stuck',
           taskId,
           routeTo: 'user',
-          body: `The verifier ${shortId(run.id)} stopped without a verdict. Look at its output (\`capi run log ${shortId(run.id)}\`) and verify again (\`capi task verify ${shortId(taskId)}\`).`,
+          body: `The verifier ${quiet} stopped without a verdict. Look at its output (\`capi run log ${shortId([...flight.silent][0] ?? '')}\`) and verify again (\`capi task verify ${shortId(taskId)}\`).${verdicts.length > 0 ? `\nThe others said:\n${this.panelLines(verdicts)}` : ''}`,
         },
       );
       this.d.bus.emit('core.events', out.events);
-      if (isLive(run.state)) await this.d.stopRun(run.id);
-    })().catch((err: unknown) => {
-      this.d.log.error('verifier without verdict', { run: run.id, ...errorFields(err) });
-    });
-  }
-
-  private async judged(verdict: Verdict): Promise<void> {
-    const core = this.d.core();
-    this.inFlight.delete(verdict.taskId);
-    const { task } = core.query.tasks.get({ id: verdict.taskId });
-    const worker = this.workerOf(task.id);
-    if (verdict.verifierRunId !== null) await this.stopQuietly(verdict.verifierRunId);
-    if (verdict.result !== 'pass') {
-      await this.failed(task, verdict, worker);
+      return;
+    }
+    const results = new Set(verdicts.map((v) => v.result));
+    if (results.size > 1) {
+      // Cross-verify disagreed: say who judged what and leave the call to whoever answers for it.
+      const out = core.cmd.asks.create(
+        { actor: 'system', now: this.d.now() },
+        {
+          kind: 'verify_fail',
+          taskId,
+          ...(worker === null ? {} : { runId: worker.id }),
+          routeTo: this.d.routeFor(taskId),
+          body: `Verifiers disagree on "${task.title}":\n${this.panelLines(verdicts)}\nDecide: \`capi task set ${shortId(taskId)} --intent done\`, or send it back to the worker.`,
+        },
+      );
+      this.d.bus.emit('core.events', out.events);
+      return;
+    }
+    const [first] = verdicts;
+    if (first === undefined) return;
+    if (first.result !== 'pass') {
+      // Agreeing on a non-pass: report the lowest score, and every verifier's reasons.
+      const lowest = verdicts.reduce((a, b) => ((b.passed ?? 0) < (a.passed ?? 0) ? b : a));
+      const combined =
+        verdicts.length === 1 ? lowest : { ...lowest, summary: this.panelLines(verdicts) };
+      await this.failed(task, combined, worker);
       return;
     }
     if (task.intent === 'verify') {
@@ -269,6 +349,20 @@ export class VerifyService {
     }
     // A finished worker sits idle for good; its work is judged, so free the process.
     if (worker !== null && isLive(worker.state)) await this.stopQuietly(worker.id);
+  }
+
+  /** One line per verifier: its model, result, score and summary. */
+  private panelLines(verdicts: readonly Verdict[]): string {
+    return verdicts
+      .map((v) => {
+        const model =
+          v.verifierRunId === null
+            ? '?'
+            : this.d.core().query.runs.get({ id: v.verifierRunId }).run.model;
+        const score = v.passed === null || v.total === null ? '' : ` ${v.passed}/${v.total}`;
+        return `- ${model}: ${v.result}${score}: ${v.summary}`;
+      })
+      .join('\n');
   }
 
   private async failed(task: Task, verdict: Verdict, worker: Run | null): Promise<void> {

@@ -10,7 +10,12 @@ import {
 import { describe, expect, test } from 'vitest';
 import { Bus } from '../src/bus.ts';
 import type { StartRunRequest } from '../src/domains/runs/index.ts';
-import { VERIFIER_POLICY, VerifyService, type CommandResult } from '../src/domains/verify/index.ts';
+import {
+  VERIFIER_POLICY,
+  VerifyService,
+  verifierModels,
+  type CommandResult,
+} from '../src/domains/verify/index.ts';
 import { quietLog } from './helpers.ts';
 
 const now = () => new Date().toISOString();
@@ -220,5 +225,92 @@ describe('task.verify (§12, §13)', () => {
     await tick();
     expect(s.asks()).toEqual([expect.objectContaining({ kind: 'stuck', taskId: s.task.id })]);
     expect(s.stopped).toEqual([verifierId]);
+  });
+});
+
+describe('cross-verify (§21.1, #40)', () => {
+  const verifiersOf = (s: ReturnType<typeof setup>) =>
+    s.core.query.runs.list({ taskId: s.task.id }).items.filter((r) => r.role === 'verifier');
+
+  test('--verifiers takes a comma list or repeated flags, and not with --model', () => {
+    expect(verifierModels(undefined, ['haiku,sonnet'], 'haiku')).toEqual(['haiku', 'sonnet']);
+    expect(verifierModels(undefined, ['haiku', ' opus '], 'haiku')).toEqual(['haiku', 'opus']);
+    expect(verifierModels('sonnet', undefined, 'haiku')).toEqual(['sonnet']);
+    expect(verifierModels(undefined, [], 'haiku')).toEqual(['haiku']);
+    expect(() => verifierModels('opus', ['haiku'], 'haiku')).toThrow(/not both/);
+  });
+
+  test('verifiers that disagree raise an ask and decide nothing', async () => {
+    const s = setup();
+    const out = await s.verify.verify(s.task.id, undefined, ['haiku', 'sonnet']);
+    expect(out.verifierRunIds).toHaveLength(2);
+    expect(s.started.map((r) => r.model)).toEqual(['haiku', 'sonnet']);
+    s.handOver('user');
+    const [a, b] = verifiersOf(s).sort((x, y) => (x.model < y.model ? -1 : 1));
+    if (a === undefined || b === undefined) throw new Error('two verifiers expected');
+    s.verify.recordFromVerifier(a.id, { result: 'pass', passed: 2, total: 2, summary: 'ok' });
+    await tick();
+    // Half the panel is no verdict yet.
+    expect(s.asks()).toEqual([]);
+    expect(s.intent()).toBe('verify');
+    s.verify.recordFromVerifier(b.id, {
+      result: 'partial',
+      passed: 1,
+      total: 2,
+      summary: 'a2 missing',
+    });
+    await tick();
+    const [ask] = s.asks();
+    expect(ask).toMatchObject({ kind: 'verify_fail', routeTo: 'user' });
+    expect(ask?.body).toContain('Verifiers disagree');
+    expect(ask?.body).toContain('- haiku: pass 2/2: ok');
+    expect(ask?.body).toContain('- sonnet: partial 1/2: a2 missing');
+    expect(s.intent()).toBe('verify');
+    expect(s.sent).toEqual([]);
+    expect(s.stopped.sort()).toEqual([a.id, b.id].sort());
+  });
+
+  test('verifiers that agree act as one: PASS finishes, a shared FAIL reports every reason', async () => {
+    const pass = setup();
+    pass.handOver('user');
+    await pass.verify.verify(pass.task.id, undefined, ['haiku,sonnet']);
+    for (const r of verifiersOf(pass)) {
+      pass.verify.recordFromVerifier(r.id, { result: 'pass', summary: 'ok' });
+    }
+    await tick();
+    expect(pass.intent()).toBe('done');
+    expect(pass.asks()).toEqual([]);
+
+    const fail = setup();
+    fail.handOver('user');
+    await fail.verify.verify(fail.task.id, undefined, ['haiku', 'sonnet']);
+    const scores = [2, 0];
+    for (const r of verifiersOf(fail)) {
+      fail.verify.recordFromVerifier(r.id, {
+        result: 'partial',
+        passed: scores.pop() ?? 0,
+        total: 3,
+        summary: `${r.model} says no`,
+      });
+    }
+    await tick();
+    const body = fail.asks()[0]?.body ?? '';
+    expect(body).toMatch(/partial \(0\/3\)/);
+    expect(body).toContain('haiku says no');
+    expect(body).toContain('sonnet says no');
+    expect(fail.intent()).toBe('todo');
+  });
+
+  test('one quiet verifier makes the panel stuck, with what the others said', async () => {
+    const s = setup();
+    await s.verify.verify(s.task.id, undefined, ['haiku', 'sonnet']);
+    const [a, b] = verifiersOf(s);
+    if (a === undefined || b === undefined) throw new Error('two verifiers expected');
+    s.verify.recordFromVerifier(a.id, { result: 'pass', summary: 'ok' });
+    s.setRun(b.id, 'working');
+    s.setRun(b.id, 'idle');
+    await tick();
+    expect(s.asks()).toEqual([expect.objectContaining({ kind: 'stuck' })]);
+    expect(s.asks()[0]?.body).toContain('The others said');
   });
 });

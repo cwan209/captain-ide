@@ -192,7 +192,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.verify': (p, h) => {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'task.verify has no dry run: it runs checks');
-      return d.verify().verify(p.id, p.model);
+      return d.verify().verify(p.id, p.model, p.verifiers);
     },
     'verdict.record': (p, h) => {
       if (h.caller.run === null)

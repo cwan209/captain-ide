@@ -140,4 +140,33 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect(await verdicts(w, task.id)).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  test('cross-verify (#40): verifiers that disagree reach Needs you, the task stays in verify', async () => {
+    const w = await world({ agents: { verifier: 'verify-split' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Parse dates'} --brief ${'parse'} --acceptance ${'parses\nhas tests'}`;
+    await w.capJson`task set ${task.id} --intent verify --expect-version ${task.version}`;
+    const started = await w.capJson<{
+      verifierRunIds: string[];
+    }>`task verify ${task.id} --verifiers ${'haiku,sonnet'}`;
+    expect(started.verifierRunIds).toHaveLength(2);
+
+    await until('a verify_fail ask', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail'),
+    );
+    const [ask] = await asksOf(w, task.id);
+    expect(ask?.body).toMatch(/Verifiers disagree/);
+    expect(ask?.body).toMatch(/haiku: pass 2\/2/);
+    expect(ask?.body).toMatch(/sonnet: partial 1\/2: no test for empty input/);
+    expect((await verdicts(w, task.id)).map((v) => v.result).sort()).toEqual(['partial', 'pass']);
+    expect((await getTask(w, task.id)).intent).toBe('verify');
+    for (const id of started.verifierRunIds) {
+      const stopped = await w.capJson<{
+        outcome: string;
+      }>`wait --any ${id}:exited,killed --timeout 30s`;
+      expect(stopped.outcome).toBe('met');
+    }
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 });
