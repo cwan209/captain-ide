@@ -10,6 +10,7 @@ import {
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { StartRunRequest } from '../runs/index.ts';
+import type { Leaders } from './leaders.ts';
 
 export interface SchedulerConfig {
   /** Off = manual mode (§13): nothing starts unless someone starts it. */
@@ -24,6 +25,8 @@ export interface SchedulerConfig {
 }
 
 export interface SchedulerDeps {
+  /** Leader runs for trees under way (§11); their pass runs before workers are started. */
+  leaders?: Leaders;
   core(): Core;
   startRun(req: StartRunRequest, actor: Actor): Promise<Run>;
   now(): string;
@@ -56,6 +59,7 @@ export class Scheduler {
   start(): void {
     if (!this.d.config.enabled || this.off !== null) return;
     this.off = this.d.bus.on('core.events', (events) => {
+      this.d.leaders?.observe(events);
       if (events.some(relevant)) this.poke();
     });
     this.poke();
@@ -123,6 +127,11 @@ export class Scheduler {
 
   private async dispatch(): Promise<void> {
     const core = this.d.core();
+    try {
+      await this.d.leaders?.pass();
+    } catch (err) {
+      this.d.log.error('leader pass failed', errorFields(err));
+    }
     for (const task of this.pick()) {
       try {
         const effort = task.effort;

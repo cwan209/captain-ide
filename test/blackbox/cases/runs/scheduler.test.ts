@@ -69,10 +69,11 @@ describe.skipIf(!realDaemonAvailable())('scheduler', { timeout: 120_000 }, () =>
     await markDone(w, c);
 
     // A restart finds every leaf already run: recovery resumes sessions, but no fresh run starts.
+    // Workers only: the tree's leader (#101) is a run too.
     const fresh = async () =>
-      (await w.capJson<{ items: { resumedFrom: string | null }[] }>`run list`).items.filter(
-        (r) => r.resumedFrom === null,
-      ).length;
+      (
+        await w.capJson<{ items: { role: string; resumedFrom: string | null }[] }>`run list`
+      ).items.filter((r) => r.role === 'worker' && r.resumedFrom === null).length;
     expect(await fresh()).toBe(3);
     await w.daemon.kill9();
     await w.daemon.start();

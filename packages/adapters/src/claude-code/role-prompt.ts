@@ -31,7 +31,7 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'that you do not know and why; never fill the gap with a guess or with what you expect.',
   ].join(' '),
   leader:
-    'You are the leader of a task subtree. Plan the work, split it with `capi task child`, and verify results.',
+    'You are the leader of a task subtree. Workers implement; you answer their questions, keep the subtree right with `capi task` and `capi plan`, and check the result. Your brief says how.',
   worker:
     'You are a worker on one Captain task. Do the task in this directory, then report with `capi`.',
   verifier:

@@ -6,6 +6,7 @@ import {
   isTerminal,
   type ParsedParamsOf,
   type PlanProblem,
+  type RunId,
   type Task,
   type TaskDep,
   type TaskId,
@@ -118,6 +119,25 @@ export const move = command(
     const tasks = allTasks(db).map((t) => (t.id === after.id ? after : t));
     refuseNewDeadlock(db, tasks, allDeps(db), 'this move');
     writeChange(tx, 'task.moved', before, after);
+    return { task: after };
+  },
+);
+
+/**
+ * Record a task's leader run (§11). Daemon-internal, not a protocol method: the scheduler sets it
+ * when it starts a leader, and it stays as a record that this tree has had one.
+ */
+export const setLeader = command(
+  'task.setLeader',
+  (tx, p: { id: string; runId: RunId }): { task: Task } => {
+    const before = resolveTask(tx.db, p.id);
+    const after: Task = {
+      ...before,
+      leaderRunId: p.runId,
+      version: before.version + 1,
+      updatedAt: tx.ctx.now,
+    };
+    writeChange(tx, 'task.updated', before, after);
     return { task: after };
   },
 );

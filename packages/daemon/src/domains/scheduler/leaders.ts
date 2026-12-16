@@ -1,0 +1,207 @@
+import type { Core } from '@captain/core';
+import {
+  isLive,
+  shortId,
+  TaskIdSchema,
+  type Actor,
+  type Event,
+  type Run,
+  type RunId,
+  type TaskId,
+  type TaskNode,
+} from '@captain/protocol';
+import type { Bus } from '../../bus.ts';
+import { errorFields, type Logger } from '../../log.ts';
+import type { StartRunRequest } from '../runs/index.ts';
+
+export interface LeaderDeps {
+  core(): Core;
+  startRun(req: StartRunRequest, actor: Actor): Promise<Run>;
+  sendToRun(runId: RunId, text: string): Promise<unknown>;
+  stopRun(runId: RunId): Promise<unknown>;
+  now(): string;
+  defaultModel: string;
+  bus: Bus;
+  log: Logger;
+}
+
+const FINISHED = new Set(['done', 'cancelled']);
+
+/**
+ * What a leader is for (§11). The brief says it because the role prompt is shared by every
+ * adapter and stays short; the commands here are the ones its permissions allow.
+ */
+const LEADER_GUIDE = `## You lead this task
+
+Subtasks below run on their own: Captain starts each ready leaf as a worker. You do not implement.
+Your job:
+- Questions from workers come to you first. Answer with \`capi ask answer <id> --text "…"\`; if you
+  can't, hand it to the person with \`capi ask route <id> --route-to user\`.
+- Keep the subtree right: add work with \`capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …\`,
+  then \`capi plan approve <id> --expect-version <v>\`; change order with \`capi task block\` / \`unblock\`.
+- Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
+  restarted on its own: decide whether to restart it (\`capi run start <task>\`), change it, or ask the person.
+- When every subtask is done, check the whole result against the acceptance above, then set this
+  task to verify: \`capi task set <id> --intent verify --expect-version <v>\`.`;
+
+/**
+ * One leader run per top-level task that is being worked on (§11): started when the task has
+ * approved subtasks still to do, told about changes in its tree, stopped when the task is finished.
+ * Like workers, a leader is started at most once per task (tasks.leader_run_id records it); a
+ * crashed leader is resumed by recovery, an ended one waits for a person.
+ */
+export class Leaders {
+  private readonly d: LeaderDeps;
+  private readonly notes = new Map<TaskId, string[]>();
+  private readonly toldDone = new Set<TaskId>();
+  /** Roots whose leader failed to start, at that version: retried once the task changes. */
+  private readonly failed = new Map<TaskId, number>();
+
+  constructor(deps: LeaderDeps) {
+    this.d = deps;
+  }
+
+  /** Collect what a leader should hear about; sent on the next pass, one message per leader. */
+  observe(events: readonly Event[]): void {
+    const nodes = this.d.core().query.tasks.nodes();
+    const rootOf = (id: TaskId | null): TaskNode | undefined => {
+      let n = id === null ? undefined : nodes.get(id);
+      while (n !== undefined && n.parentId !== null) {
+        const up = nodes.get(n.parentId);
+        if (up === undefined) break;
+        n = up;
+      }
+      return n;
+    };
+    for (const e of events) {
+      if (e.actor === 'system' && e.type !== 'run.ended') continue;
+      if (e.type === 'task.updated') {
+        const after = e.payload['after'];
+        const intent =
+          typeof after === 'object' && after !== null
+            ? (after as { intent?: unknown }).intent
+            : undefined;
+        if (typeof intent !== 'string') continue;
+        const id = TaskIdSchema.safeParse(e.entityId);
+        const task = id.success ? nodes.get(id.data) : undefined;
+        const root = rootOf(task?.id ?? null);
+        if (task === undefined || root === undefined || task.id === root.id) continue;
+        if (e.actor === `run:${root.leaderRunId ?? ''}`) continue;
+        this.note(root.id, `Subtask ${shortId(task.id)} "${task.title}" is now ${intent}.`);
+      } else if (e.type === 'run.ended') {
+        const run = this.d.core().query.runs.get({ id: e.entityId }).run;
+        if (run.role !== 'worker' || run.taskId === null) continue;
+        const task = nodes.get(run.taskId);
+        const root = rootOf(run.taskId);
+        if (task === undefined || root === undefined || task.id === root.id) continue;
+        this.note(
+          root.id,
+          `Worker ${shortId(run.id)} on "${task.title}" stopped (${run.state}); the task is ${task.intent}.`,
+        );
+      }
+    }
+  }
+
+  async pass(): Promise<void> {
+    const core = this.d.core();
+    const nodes = core.query.tasks.nodes();
+    const kids = new Map<TaskId, TaskNode[]>();
+    for (const n of nodes.values()) {
+      if (n.parentId === null || n.archivedAt !== null) continue;
+      const list = kids.get(n.parentId);
+      if (list === undefined) kids.set(n.parentId, [n]);
+      else list.push(n);
+    }
+    const subtree = (id: TaskId): TaskNode[] =>
+      (kids.get(id) ?? []).flatMap((c) => [c, ...subtree(c.id)]);
+
+    for (const root of nodes.values()) {
+      if (root.parentId !== null || root.archivedAt !== null) continue;
+      const below = subtree(root.id);
+      if (below.length === 0) continue;
+      const leader =
+        root.leaderRunId === null ? null : core.query.runs.get({ id: root.leaderRunId }).run;
+      const alive = leader !== null && (leader.state === 'queued' || isLive(leader.state));
+
+      if (FINISHED.has(root.intent)) {
+        if (alive) await this.stop(leader.id, root);
+        continue;
+      }
+      const open = below.filter((n) => !FINISHED.has(n.intent));
+      if (leader === null) {
+        // Start only for a plan that is under way: approved and with work left.
+        if (root.phase !== 'approved' || open.length === 0) continue;
+        if (!open.some((n) => n.phase === 'approved')) continue;
+        if (this.failed.get(root.id) === root.version) continue;
+        await this.start(root);
+        continue;
+      }
+      if (!alive) continue;
+      if (open.length === 0 && !this.toldDone.has(root.id)) {
+        this.toldDone.add(root.id);
+        this.note(
+          root.id,
+          "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
+        );
+      }
+      if (open.length > 0) this.toldDone.delete(root.id);
+      await this.flush(root, leader.id);
+    }
+  }
+
+  private note(rootId: TaskId, line: string): void {
+    const list = this.notes.get(rootId) ?? [];
+    list.push(line);
+    this.notes.set(rootId, list);
+  }
+
+  private async flush(root: TaskNode, leaderId: RunId): Promise<void> {
+    const lines = this.notes.get(root.id);
+    if (lines === undefined || lines.length === 0) return;
+    this.notes.delete(root.id);
+    try {
+      await this.d.sendToRun(
+        leaderId,
+        `[captain] News in your tree "${root.title}":\n${lines.map((l) => `- ${l}`).join('\n')}`,
+      );
+    } catch (err) {
+      this.d.log.warn('could not tell the leader', { leader: leaderId, ...errorFields(err) });
+    }
+  }
+
+  private async start(root: TaskNode): Promise<void> {
+    const core = this.d.core();
+    try {
+      const brief = `${core.query.tasks.brief({ id: root.id }).brief}\n\n${LEADER_GUIDE.replaceAll('<id>', root.id)}`;
+      const run = await this.d.startRun(
+        {
+          taskId: root.id,
+          role: 'leader',
+          brief,
+          model: root.model ?? this.d.defaultModel,
+          ...(root.effort === null ? {} : { effort: root.effort }),
+        },
+        'system',
+      );
+      const out = core.cmd.tasks.setLeader(
+        { actor: 'system', now: this.d.now() },
+        { id: root.id, runId: run.id },
+      );
+      this.d.bus.emit('core.events', out.events);
+      this.notes.delete(root.id);
+      this.d.log.info('leader started', { task: root.id, run: run.id });
+    } catch (err) {
+      this.failed.set(root.id, root.version);
+      this.d.log.error('could not start a leader', { task: root.id, ...errorFields(err) });
+    }
+  }
+
+  private async stop(runId: RunId, root: TaskNode): Promise<void> {
+    try {
+      await this.d.stopRun(runId);
+      this.d.log.info('leader stopped: its task is finished', { task: root.id, run: runId });
+    } catch (err) {
+      this.d.log.warn('could not stop a leader', { run: runId, ...errorFields(err) });
+    }
+  }
+}

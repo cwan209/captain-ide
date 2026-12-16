@@ -1,0 +1,10 @@
+# A worker that asks its leader, waits for the answer, then hands its task to verification.
+- sh: capi ask create "Postgres or SQLite for the cache?" --json
+- wait_input: { contains: 'Answer to your question', timeout: 60s }
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Done: answered, handed to verification.'
