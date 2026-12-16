@@ -348,7 +348,7 @@ describe('Captain with the fake agent', () => {
       () =>
         cap()
           .history({})
-          .items.some((m) => m.body === 'You said: again'),
+          .items.some((m) => m.body.startsWith('You said: again')),
       10_000,
       'fresh session answers',
     );

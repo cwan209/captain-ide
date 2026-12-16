@@ -182,7 +182,8 @@ describe('plan', () => {
     // The Read tool is not sandboxed: the same secret is denied to it by a permission rule.
     expect(s.permissions.deny).toContain('Read(//Users/me/.captain/user.key)');
     expect(s.permissions.deny.some((r) => r.endsWith('/.captain/**)'))).toBe(false);
-    expect(Object.keys(s.hooks)).toHaveLength(10);
+    // Ten events, plus PreToolUse for Bash because this run may leave the sandbox (it asks).
+    expect(Object.keys(s.hooks)).toHaveLength(11);
   });
 
   test('env: allow-list only, capi first on PATH, CAPTAIN_* added', () => {
@@ -678,6 +679,25 @@ describe('read-only cwd (a leader)', () => {
     const rw = settingsOf(false);
     expect(rw.sandbox.filesystem.denyWrite).not.toContain(cwd);
     expect(rw.sandbox.filesystem.allowWrite).toContain('/Users/me/repo/.git');
+  });
+});
+
+describe('PreToolUse hook (sandbox retries ask)', () => {
+  test('only for runs that may leave the sandbox, and only for Bash', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: [],
+    };
+    const hooksOf = (sandboxEscape: boolean) =>
+      (
+        JSON.parse(
+          claude.plan(spec({ sandbox, policy: { sandboxEscape } })).setupFiles[0]?.content ?? '{}',
+        ) as { hooks: Record<string, { matcher?: string }[] | undefined> }
+      ).hooks['PreToolUse'];
+    expect(hooksOf(true)?.[0]?.matcher).toBe('Bash');
+    expect(hooksOf(false)).toBeUndefined();
   });
 });
 

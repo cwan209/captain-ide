@@ -2,14 +2,14 @@ import { describe, expect, test } from 'vitest';
 import { DANGEROUS_BASH, LEADER_POLICY, withRoleRules } from '../src/domains/runs/policy.ts';
 
 describe('agent Bash: open inside the sandbox, dangerous commands denied (Luke 12/16)', () => {
-  test('workers and verifiers run any Bash, never leave the sandbox, keep the caller rules', () => {
+  test('workers and verifiers run any Bash, keep the caller rules', () => {
     for (const role of ['worker', 'verifier'] as const) {
       const p = withRoleRules(role, { allowRules: ['mcp__x'], denyRules: ['X'] });
       expect(p.allowRules).toContain('Bash');
       expect(p.allowRules).toContain('mcp__x');
       expect(p.denyRules).toEqual(expect.arrayContaining([...DANGEROUS_BASH, 'X']));
-      // A broad Bash allow would also approve a retry outside the sandbox.
-      expect(p.sandboxEscape).toBe(false);
+      // A worker's retry outside the sandbox asks (PreToolUse hook); a verifier never leaves it.
+      expect(p.sandboxEscape).toBe(role === 'worker');
     }
   });
 

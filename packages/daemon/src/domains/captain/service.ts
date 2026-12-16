@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunPolicy } from '@captain/adapters';
@@ -91,6 +92,8 @@ export class CaptainService {
   private runId: RunId | null = null;
   private mode: CaptainMode = 'off';
   private readonly chat = new Chat();
+  /** `<session>|<hash>`: the task-sizing skill text that Captain session has been given. */
+  private skillSeen = '';
   /** Agent and system input that arrived while the person had Captain in a terminal. */
   private backlog: Pending[] = [];
   /** Between stopping one Captain process and starting the next (dock ⇄ terminal). */
@@ -325,15 +328,18 @@ export class CaptainService {
   private async deliver(
     p: Pending,
   ): Promise<{ turnId: string; runId: RunId; outcome: SendOutcome }> {
-    const { turnId, wire, row } = this.chat.input(p.origin, p.text);
     const live = this.live();
+    const skill = p.origin === 'user' ? await this.skillUpdate(live?.sessionRef ?? null) : null;
+    const { turnId, wire, row } = this.chat.input(p.origin, p.text, skill?.note);
     if (live !== null) {
       this.record(live.id, row);
       const outcome = await this.d.runs.sendToRun(live.id, wire, p.origin);
+      if (skill !== null) this.skillSeen = `${live.sessionRef ?? ''}|${skill.hash}`;
       return { turnId, runId: live.id, outcome };
     }
     // Not running: this message starts it (or resumes its session) as the first input.
     const run = await this.launch({ brief: wire, interactive: false });
+    if (skill !== null) this.skillSeen = `${run.sessionRef ?? ''}|${skill.hash}`;
     this.record(run.id, row);
     return { turnId, runId: run.id, outcome: run.state === 'queued' ? 'queued' : 'delivered' };
   }
@@ -348,6 +354,30 @@ export class CaptainService {
       'captain',
     );
     return { message };
+  }
+
+  /**
+   * The task-sizing skill, when this Captain run has not seen its current text. Asking Captain to
+   * re-read the file was not enough (Mac mini 12/16: Haiku read it once and missed an edit), so
+   * the daemon hands it the new text with the person's next message.
+   */
+  private async skillUpdate(
+    session: string | null,
+  ): Promise<{ hash: string; note: string } | null> {
+    if (this.d.home === undefined) return null;
+    const path = await ensureTaskSizingSkill(this.d.home);
+    let text: string;
+    try {
+      text = await readFile(path, 'utf8');
+    } catch {
+      return null;
+    }
+    const hash = createHash('sha256').update(text).digest('hex').slice(0, 16);
+    if (session !== null && this.skillSeen === `${session}|${hash}`) return null;
+    return {
+      hash,
+      note: `[system] Your task-sizing skill (${path}) as it is now; follow this version for the request above:\n\n${text.trim()}`,
+    };
   }
 
   /** Captain's policy, pointing it at the task-sizing skill in its home. */

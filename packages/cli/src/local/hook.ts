@@ -208,6 +208,67 @@ function runUserStatusLine(cmd: string, input: string, timeoutMs: number): Promi
   });
 }
 
+/**
+ * PreToolUse for Bash: only a command Claude wants to run outside the sandbox matters. Agents'
+ * Bash is allowed by a rule that would approve that too, so it goes to Needs you as a permission
+ * request (Luke 12/16: "don't just fail, ask me") and the person's decision is printed in
+ * PreToolUse's format. Anything else prints nothing and Claude's own rules decide.
+ */
+async function preToolUse(
+  env: HookEnv,
+  payload: unknown,
+  at: string,
+  out: (s: string) => void,
+): Promise<void> {
+  const p =
+    typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+  const input =
+    typeof p['tool_input'] === 'object' && p['tool_input'] !== null
+      ? (p['tool_input'] as Record<string, unknown>)
+      : {};
+  if (p['tool_name'] !== 'Bash' || input['dangerouslyDisableSandbox'] !== true) return;
+  const d = await deliverSignal(env, 'PermissionRequest', payload, at, APPROVAL_BUDGET_MS);
+  out(
+    JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decisionOf(d.reply) } }),
+  );
+}
+
+/** A PermissionRequest reply turned into PreToolUse fields; no reply falls back to Claude's own ask. */
+export function decisionOf(reply: string | undefined): {
+  permissionDecision: 'allow' | 'deny' | 'ask';
+  permissionDecisionReason?: string;
+} {
+  let decision: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = reply === undefined ? null : JSON.parse(reply);
+    const hso =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)['hookSpecificOutput']
+        : undefined;
+    const dec =
+      typeof hso === 'object' && hso !== null
+        ? (hso as Record<string, unknown>)['decision']
+        : undefined;
+    if (typeof dec === 'object' && dec !== null) decision = dec as Record<string, unknown>;
+  } catch {
+    /* not a decision */
+  }
+  if (decision['behavior'] === 'allow') {
+    return { permissionDecision: 'allow', permissionDecisionReason: 'Approved in Captain.' };
+  }
+  if (decision['behavior'] === 'deny') {
+    const msg = decision['message'];
+    return {
+      permissionDecision: 'deny',
+      permissionDecisionReason: typeof msg === 'string' ? msg : 'Denied in Captain.',
+    };
+  }
+  return {
+    permissionDecision: 'ask',
+    permissionDecisionReason: 'Runs outside the sandbox; Captain could not ask the person.',
+  };
+}
+
 export async function runHook(
   argv: readonly string[],
   io: { stdin: NodeJS.ReadableStream; stdout: (s: string) => void } = {
@@ -242,6 +303,11 @@ export async function runHook(
         appendFile(join(dir, `${event}.jsonl`), `${JSON.stringify(payload)}\n`, { mode: 0o600 }),
       ),
     );
+  }
+  if (event === 'PreToolUse') {
+    work.push(preToolUse(env, payload, at, io.stdout));
+    await Promise.allSettled(work);
+    return 0;
   }
   const waits = WAITS_FOR_REPLY.has(event);
   work.push(

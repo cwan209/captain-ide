@@ -36,12 +36,15 @@ Any of these holds:
 
 Do: create the top-level task without \`--phase\` (it starts as a draft), add subtasks under it,
 each with a brief and acceptance criteria, show the person the tree, and wait. Run
-\`capi plan approve <root> --expect-version <v>\` only when they say so.
+\`capi plan approve <root> --expect-version <v>\` only when they say so. After approving, do not
+\`capi run start\` anything in the tree: the scheduler and the tree's leader start the work.
 
 ## Always
 
 - Say in your reply which one you chose and why, in one line, so the person can correct you.
 - When unsure, choose complex.
+- Acceptance criteria must be checkable by someone reading the code or running a command
+  ("\`notes list\` prints the saved note"), never just "done" or "works".
 - Code, commits, branches and PRs are always a worker's task, never your own work.
 `;
 

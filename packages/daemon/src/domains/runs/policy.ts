@@ -52,15 +52,14 @@ export const DANGEROUS_BASH: readonly string[] = [
 ];
 
 /**
- * Every agent role but Captain: Bash runs without asking, except DANGEROUS_BASH. The sandbox is
- * never left: a command it stops fails instead of being retried outside, because a broad `Bash`
- * allow rule would approve that retry too and the sandbox would bound nothing. An agent that needs
- * more than its sandbox gives asks the person itself (`capi ask`).
+ * Every agent role but Captain: Bash runs without asking, except DANGEROUS_BASH. A broad `Bash`
+ * allow rule would also approve a retry outside the sandbox; for a worker, Captain's PreToolUse
+ * hook turns such a retry into a question in Needs you (Luke 12/16: "don't just fail, ask me").
+ * Leaders and verifiers never leave their sandbox: nothing they do should wait on a person.
  */
 const OPEN_BASH = {
   allowRules: ['Bash', 'Read', 'Grep', 'Glob'],
   denyRules: DANGEROUS_BASH,
-  sandboxEscape: false,
 } as const satisfies RunPolicy;
 
 /**
@@ -129,6 +128,6 @@ export function withRoleRules(role: Role, policy: RunPolicy | undefined): RunPol
     ...base,
     allowRules: [...OPEN_BASH.allowRules, ...(base.allowRules ?? [])],
     denyRules: [...OPEN_BASH.denyRules, ...(base.denyRules ?? [])],
-    sandboxEscape: false,
+    sandboxEscape: role === 'worker',
   };
 }

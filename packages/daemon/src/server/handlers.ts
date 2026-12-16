@@ -2,6 +2,7 @@ import type { CommandOutput, Core, Ctx } from '@captain/core';
 import {
   CaptainError,
   RunIdSchema,
+  RunStateSchema,
   METHOD_NAMES,
   METHODS,
   PROTOCOL_VERSION,
@@ -14,6 +15,9 @@ import {
   type WaitCondition,
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
+
+/** Run states that still hold, or will hold, a process. */
+const UNFINISHED = RunStateSchema.options.filter((s) => !isTerminal(s));
 import { parseDuration, type Clock } from '../clock.ts';
 import { Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
@@ -291,13 +295,28 @@ export function createHandlers(d: HandlerDeps): Handlers {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'run.start has no dry run: it starts a process');
       const { task } = d.core().query.tasks.get({ id: p.taskId });
+      const role = p.role ?? 'worker';
+      // One worker per task at a time (Mac mini 12/16: Captain started leaves the scheduler had
+      // just started, and two workers edited one worktree). A leader or verifier may join it.
+      const busy = d
+        .core()
+        .query.runs.list({ taskId: task.id, states: UNFINISHED, limit: 50 })
+        .items.find((r) => r.role === role && role === 'worker');
+      if (busy !== undefined) {
+        throw new CaptainError(
+          'conflict',
+          `${task.id} already has a worker running (${busy.id})`,
+          `talk to it with capi run send ${busy.id}, or stop it first`,
+          { runId: busy.id },
+        );
+      }
       d.limits.spawn(h.caller);
       const brief = p.brief ?? d.core().query.tasks.brief({ id: task.id }).brief;
       const effort = p.effort ?? task.effort;
       const run = await d.runs().startRun(
         {
           taskId: task.id,
-          role: p.role ?? 'worker',
+          role,
           brief,
           model: p.model ?? task.model ?? d.defaultModel,
           ...(effort === null ? {} : { effort }),

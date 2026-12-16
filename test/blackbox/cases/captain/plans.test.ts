@@ -1,6 +1,6 @@
 // Luke 12/16: Captain judges the work. Complex: a draft tree that runs only after the person
 // approves it. Simple: one approved top-level task, started at once.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -78,5 +78,39 @@ describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, ()
     }
     const report = await checkInvariants(w);
     expect(report.violations).toEqual([]);
+  });
+
+  test('an edited skill reaches Captain with the next message, once per version', async () => {
+    const w = await world({ agents: { captain: 'captain' } });
+    await w.capJson`captain send ${'first'}`;
+    const skill = join(w.home, 'skills', 'task-sizing', 'SKILL.md');
+    await until('the skill file', async () => Promise.resolve(existsSync(skill)));
+    const inputs = () =>
+      w
+        .agentLog()
+        .filter((e) => e.t === 'input')
+        .map((e) => String(e['text']));
+    await until('the first message', async () => Promise.resolve(inputs().length >= 1));
+    expect(inputs()[0]).toContain('name: task-sizing');
+
+    await w.capJson`captain send ${'second'}`;
+    await until('the second message', async () => Promise.resolve(inputs().length >= 2));
+    expect(inputs()[1]).not.toContain('task-sizing');
+
+    writeFileSync(skill, `${readFileSync(skill, 'utf8')}\n- Anything about README is complex.\n`);
+    await w.capJson`captain send ${'third'}`;
+    await until('the third message', async () => Promise.resolve(inputs().length >= 3));
+    expect(inputs()[2]).toContain('Anything about README is complex.');
+    expect(inputs()[2]).toContain('third');
+  });
+
+  test('a task with a worker running refuses a second one', async () => {
+    const w = await world({ agents: { worker: 'idle' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'One at a time'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const again = await w.cap`run start ${task.id} --json`;
+    expect(again.code).not.toBe(0);
+    expect(again.stdout + again.stderr).toContain(run.id);
+    expect(await workers(w)).toHaveLength(1);
   });
 });
