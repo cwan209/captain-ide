@@ -4,14 +4,22 @@ The black-box suite (`test/blackbox`) runs against the fake agent. This one does
 installs Captain from scratch on a real Mac with real Claude Code and walks the critical user
 journeys in the browser version, the way a person would. TECH_DESIGN §17.9.
 
+Two tiers, both all-haiku by default:
+
+- **Quick (`--cli`)**: the same journeys through `capi` only. No browser, no screenshots; the
+  verifier judges each step from the command output. Run it after every fix.
+- **Full (default)**: the browser version with a screenshot after every step. Run it before a merge
+  and nightly.
+
 ```sh
-node test/smoke/run.ts                 # this checkout's build, installed with a throwaway key
+node test/smoke/run.ts --cli           # quick tier
+node test/smoke/run.ts                 # full tier: this checkout's build, installed with a throwaway key
 node test/smoke/run.ts --release v0.1.0-pre.2   # the real install.sh and signed tarball of a release
 node test/smoke/run.ts --video --headed         # watch it; video lands in the report directory
 ```
 
-Options: `--captain-model` (default `sonnet`), `--worker-model` (`haiku`), `--verifier-model`
-(`sonnet`), `--port` (`4891`), `--keep` (leave the install running to poke at it), `--no-verify`,
+Options: `--captain-model` (default `haiku`), `--worker-model` (`haiku`), `--verifier-model`
+(`haiku`), `--port` (`4891`), `--keep` (leave the install running to poke at it), `--no-verify`,
 `--report-issue` (open/comment/close the `smoke-test` GitHub issue).
 
 ## What it covers

@@ -1,5 +1,13 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
-import { z } from 'zod';
+import {
+  AGENT_REPLY_MS,
+  answerPattern,
+  CAPTAIN_PLAN_MS,
+  echoMessage,
+  newScenario,
+  pickChildren,
+  planMessage,
+} from './scenario.ts';
 import type { Recorder } from './steps.ts';
 
 /** What the journey needs from the installed Captain; run.ts provides it. */
@@ -11,23 +19,6 @@ export interface Installed {
   workerModel: string;
 }
 
-/** `capi … --json` wraps every answer in {ok, data}. */
-const TreeSchema = z.object({
-  ok: z.literal(true),
-  data: z.object({
-    nodes: z.array(
-      z.object({ id: z.string(), parentId: z.string().nullable(), title: z.string() }).loose(),
-    ),
-  }),
-});
-
-const MINUTE = 60_000;
-/** Real Claude is slow on a cold start; these bound one step, not the whole run. */
-const CAPTAIN_PLAN_MS = 6 * MINUTE;
-const AGENT_REPLY_MS = 4 * MINUTE;
-
-const rnd = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo));
-
 /**
  * The critical user journeys that exist today (M2): open the app, create a task, have Captain plan
  * it into subtasks, work with those nodes, run one and talk to its agent in the terminal, stop it.
@@ -36,12 +27,8 @@ const rnd = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo
  */
 export async function runJourney(rec: Recorder, app: Installed, loginUrl: string): Promise<void> {
   const { page } = app;
-  const nonce = rnd(100_000, 999_999).toString();
-  const parentTitle = `Smoke ${nonce}: add a short CONTRIBUTING.md to the repo`;
-  // Arithmetic the agent must do, so its answer cannot be an echo of our own prompt.
-  const a = rnd(1000, 4999);
-  const b = rnd(1000, 4999);
-  const c = rnd(10_000, 30_000);
+  const sc = newScenario();
+  const { nonce, parentTitle, hello, echo } = sc;
   let parentId = '';
   let helloId = '';
   let otherId = '';
@@ -58,7 +45,10 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     async () => {
       await page.goto(loginUrl);
       await expect(page.getByLabel('New task title')).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByRole('region', { name: 'Captain chat' })).toBeVisible();
+      // Screenshot only once the first load settled: the dock says "Loading…" until its history is in.
+      await expect(
+        page.getByRole('region', { name: 'Captain chat' }).getByText(/No conversation yet/),
+      ).toBeVisible({ timeout: 15_000 });
     },
   );
 
@@ -91,19 +81,13 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     async (ctx) => {
       const dock = page.getByRole('region', { name: 'Captain chat' });
       const input = dock.getByRole('textbox', { name: 'Message Captain' });
-      await input.fill(
-        [
-          `Smoke test ${nonce}. Plan task ${parentId} ("${parentTitle}") into exactly three subtasks with`,
-          `\`capi task new --parent ${parentId} --model ${app.workerModel} --brief "…" "<title>"\`.`,
-          `The first subtask: title "Say hello", brief "Reply with only the number that is the sum of ${a} and ${b}. Do not use any tools. Then wait for my next message and answer it the same way, digits only."`,
-          'Make up the other two from the parent title. Do not start any runs.',
-          `When the three exist, reply to me with PLAN-DONE-${nonce}.`,
-        ].join(' '),
-      );
+      await input.fill(planMessage(sc, parentId, app.workerModel));
       await input.press('Enter');
       const reply = dock.locator('.dock-bubble.captain', { hasText: `PLAN-DONE-${nonce}` });
       try {
         await expect(reply.first()).toBeVisible({ timeout: CAPTAIN_PLAN_MS });
+        // The reply can show before the dock's status catches up; a person would see "working".
+        await expect(dock.locator('.dock-status')).toContainText('idle', { timeout: 30_000 });
       } finally {
         // On a timeout this is the diagnosis: what Captain said, and the state it is stuck in.
         ctx.note(`Captain chat:\n${await dock.innerText().catch(() => '(unreadable)')}`);
@@ -125,15 +109,10 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     ['captain-plan'],
     async (ctx) => {
       ctx.note(await app.capi(['task', 'tree', parentId]));
-      const tree = TreeSchema.parse(
-        JSON.parse(await app.capi(['task', 'tree', parentId, '--json'])),
-      );
-      const kids = tree.data.nodes.filter((n) => n.parentId === parentId);
-      if (kids.length !== 3) throw new Error(`expected 3 subtasks, got ${kids.length}`);
-      const hello = kids.find((k) => /hello/i.test(k.title));
-      if (hello === undefined) throw new Error('no subtask titled "Say hello"');
-      helloId = hello.id;
-      otherId = kids.find((k) => k.id !== helloId)?.id ?? '';
+      ({ helloId, otherId } = pickChildren(
+        await app.capi(['task', 'tree', parentId, '--json']),
+        parentId,
+      ));
     },
   );
 
@@ -176,7 +155,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       id: 'run-node',
       journey: 'Run a task node and talk to its agent',
       title: 'Open "Say hello" and press Run: a real Claude Code starts in the terminal',
-      expect: `The "Say hello" task page with a LIVE terminal running Claude Code; the agent has answered ${a + b} (the sum of ${a} and ${b}).`,
+      expect: `The "Say hello" task page with a LIVE terminal running Claude Code; the agent has answered ${hello.want}.`,
     },
     ['tree-cli', 'tree-ui'],
     async () => {
@@ -184,7 +163,7 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
       await page.getByRole('button', { name: /^Run/ }).click();
       const terminal = page.getByTestId('terminal');
       await expect(terminal).toHaveAttribute('data-phase', 'live', { timeout: 60_000 });
-      await expect(terminal).toContainText(String(a + b), { timeout: AGENT_REPLY_MS });
+      await expect(terminal).toContainText(answerPattern(hello), { timeout: AGENT_REPLY_MS });
     },
   );
 
@@ -192,14 +171,14 @@ export async function runJourney(rec: Recorder, app: Installed, loginUrl: string
     {
       id: 'message-agent',
       journey: 'Run a task node and talk to its agent',
-      title: `Send the agent a message from the terminal pane: "What is ${c} times 3? Digits only."`,
-      expect: `The terminal shows the message and the agent's answer ${c * 3}.`,
+      title: `Send the agent a message from the terminal pane: "${echo.ask}"`,
+      expect: `The terminal shows the message and the agent's answer ${echo.want}.`,
     },
     ['run-node'],
     async () => {
-      await page.getByLabel('Message to agent').fill(`What is ${c} times 3? Digits only.`);
+      await page.getByLabel('Message to agent').fill(echoMessage(sc));
       await page.getByRole('button', { name: 'Send' }).click();
-      await expect(page.getByTestId('terminal')).toContainText(String(c * 3), {
+      await expect(page.getByTestId('terminal')).toContainText(answerPattern(echo), {
         timeout: AGENT_REPLY_MS,
       });
     },

@@ -19,7 +19,12 @@ export interface ReportInput {
   verdict: VerifyOutcome;
   disputed: readonly string[];
   cost: string;
+  /** Wall time of the whole run and of the verifier alone. */
+  totalMs: number;
+  verifierMs: number;
 }
+
+const secs = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 /** report.md beside the screenshots: one table row per step, script and verifier side by side. */
 export function renderReport(r: ReportInput): string {
@@ -27,7 +32,7 @@ export function renderReport(r: ReportInput): string {
     const v = r.verdict.verdicts?.steps.find((x) => x.id === s.id);
     const vCell = v === undefined ? '—' : `${ICON[v.verdict]} ${v.reason}`;
     const why = s.error === undefined ? '' : ` — ${s.error.split('\n')[0] ?? ''}`;
-    return `| ${s.journey} | ${s.id} | ${ICON[s.status]}${why.replaceAll('|', '\\|')} | ${vCell.replaceAll('|', '\\|')} | ${s.screenshot ?? ''} |`;
+    return `| ${s.journey} | ${s.id} | ${s.status === 'skip' ? '' : secs(s.ms)} | ${ICON[s.status]}${why.replaceAll('|', '\\|')} | ${vCell.replaceAll('|', '\\|')} | ${s.screenshot ?? ''} |`;
   });
   return [
     `# Captain smoke test: ${r.ok ? 'PASS' : 'FAIL'}`,
@@ -38,9 +43,11 @@ export function renderReport(r: ReportInput): string {
         : `${r.verdict.verdicts.summary}${r.verdict.costUsd === undefined ? '' : ` (verifier cost $${r.verdict.costUsd.toFixed(2)})`}`
     }`,
     '',
-    '| Journey | Step | Script | Independent verifier | Screenshot |',
-    '| --- | --- | --- | --- | --- |',
+    '| Journey | Step | Time | Script | Independent verifier | Screenshot |',
+    '| --- | --- | --- | --- | --- | --- |',
     ...rows,
+    '',
+    `Steps ${secs(r.steps.reduce((t, s) => t + s.ms, 0))} · verifier ${secs(r.verifierMs)} · whole run ${secs(r.totalMs)}`,
     '',
     ...(r.disputed.length === 0
       ? []

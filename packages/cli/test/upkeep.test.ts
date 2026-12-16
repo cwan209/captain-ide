@@ -36,7 +36,7 @@ import {
   verifyTarball,
 } from '../src/local/layout.ts';
 import { pickRelease, prune, runSelfUpdate } from '../src/local/self-update.ts';
-import { planUninstall, runUninstall } from '../src/local/uninstall.ts';
+import { planUninstall, removeTree, runUninstall } from '../src/local/uninstall.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..');
 const G = (o: Partial<GlobalOpts> = {}): GlobalOpts => ({
@@ -255,6 +255,19 @@ describe('agent runs', () => {
 });
 
 describe('capi uninstall', () => {
+  test('removeTree walks again when a dying daemon writes into the tree (ENOTEMPTY)', async () => {
+    let calls = 0;
+    const flaky = () => {
+      calls++;
+      if (calls < 3) return Promise.reject(Object.assign(new Error('busy'), { code: 'ENOTEMPTY' }));
+      return Promise.resolve();
+    };
+    await removeTree('/x', flaky, 5);
+    expect(calls).toBe(3);
+    const denied = () => Promise.reject(Object.assign(new Error('no'), { code: 'EACCES' }));
+    await expect(removeTree('/x', denied, 5)).rejects.toThrow('no');
+  });
+
   test('keeps data and foreign files; --purge takes the data directory and warns of worktrees', () => {
     const cap = fakeInstall(dir, 'h');
     writeFileSync(join(dir, '.local', 'bin', 'cap'), '#!/bin/sh\necho not ours\n');
