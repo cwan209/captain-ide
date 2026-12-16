@@ -119,19 +119,39 @@ export async function runAttach(
   });
 }
 
-/** The process's own terminal. Only `bin` paths reach this; tests pass their own Tty. */
-export function processTty(): Tty {
-  const stdin = process.stdin;
-  const stdout = process.stdout;
+/** The streams `processTty` needs: process.stdin/stdout, or fakes in tests. */
+export interface TtyStreams {
+  stdin: {
+    isTTY?: boolean;
+    setRawMode?: (on: boolean) => unknown;
+    resume(): unknown;
+    pause(): unknown;
+    on(ev: 'data', fn: (b: Buffer) => void): unknown;
+    off(ev: 'data', fn: (b: Buffer) => void): unknown;
+  };
+  stdout: {
+    isTTY?: boolean;
+    columns?: number | undefined;
+    rows?: number | undefined;
+    write(d: string | Uint8Array): unknown;
+    on(ev: 'resize', fn: () => void): unknown;
+    off(ev: 'resize', fn: () => void): unknown;
+  };
+}
+
+/** The process's own terminal. Only `bin` paths use the defaults; tests pass their own streams. */
+export function processTty(streams: TtyStreams = process): Tty {
+  const { stdin, stdout } = streams;
   return {
-    isTTY: stdin.isTTY && stdout.isTTY,
-    cols: () => stdout.columns,
-    rows: () => stdout.rows,
+    isTTY: stdin.isTTY === true && stdout.isTTY === true,
+    // A terminal that reports no size gets the classic 80×24 rather than a 0-sized pty.
+    cols: () => stdout.columns ?? 80,
+    rows: () => stdout.rows ?? 24,
     write: (d) => {
       stdout.write(d);
     },
     setRaw: (on) => {
-      stdin.setRawMode(on);
+      stdin.setRawMode?.(on);
       if (on) stdin.resume();
       else stdin.pause();
     },

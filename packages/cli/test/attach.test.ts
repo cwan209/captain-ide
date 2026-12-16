@@ -11,7 +11,8 @@ import {
 } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { Connection } from '../src/client.ts';
-import { DETACH_BYTE, runAttach, type Tty } from '../src/local/attach.ts';
+import { EventEmitter } from 'node:events';
+import { DETACH_BYTE, processTty, runAttach, type Tty } from '../src/local/attach.ts';
 import type { LocalIo } from '../src/local/io.ts';
 import { openTerminal, type TerminalClientOptions } from '../src/terminal.ts';
 
@@ -251,5 +252,181 @@ describe('terminal client', () => {
     client.close();
     await serverSaw;
     expect(inputs).toEqual(['hi']);
+  });
+});
+
+describe('processTty', () => {
+  test('wraps stdin/stdout: raw mode, data, resize, size defaults', () => {
+    const stdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      raw: [] as boolean[],
+      flowing: [] as string[],
+      setRawMode(on: boolean) {
+        this.raw.push(on);
+      },
+      resume() {
+        this.flowing.push('resume');
+      },
+      pause() {
+        this.flowing.push('pause');
+      },
+    });
+    let written = '';
+    const stdout = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      columns: undefined as number | undefined,
+      rows: 40,
+      write(d: string | Uint8Array) {
+        written += typeof d === 'string' ? d : dec.decode(d);
+      },
+    });
+    const tty = processTty({ stdin, stdout });
+    expect(tty.isTTY).toBe(true);
+    expect(tty.cols()).toBe(80);
+    expect(tty.rows()).toBe(40);
+    tty.write('x');
+    tty.write(enc.encode('y'));
+    expect(written).toBe('xy');
+    tty.setRaw(true);
+    tty.setRaw(false);
+    expect(stdin.raw).toEqual([true, false]);
+    expect(stdin.flowing).toEqual(['resume', 'pause']);
+    const got: string[] = [];
+    const offData = tty.onData((b) => got.push(dec.decode(b)));
+    stdin.emit('data', Buffer.from('hi'));
+    offData();
+    stdin.emit('data', Buffer.from('gone'));
+    expect(got).toEqual(['hi']);
+    let resized = 0;
+    const offResize = tty.onResize(() => resized++);
+    stdout.emit('resize');
+    offResize();
+    stdout.emit('resize');
+    expect(resized).toBe(1);
+    expect(
+      processTty({
+        stdin: Object.assign(new EventEmitter(), {
+          isTTY: false,
+          resume: () => undefined,
+          pause: () => undefined,
+        }),
+        stdout,
+      }).isTTY,
+    ).toBe(false);
+  });
+});
+
+describe('terminal client edge cases', () => {
+  /** A server that answers hello+attach with `reply` frames (already encoded). */
+  async function serveRaw(reply: (attempt: number) => Uint8Array[]): Promise<string> {
+    dir = mkdtempSync(join(tmpdir(), 'cap-term-'));
+    const path = join(dir, 'captaind.sock');
+    let attempt = 0;
+    server = createServer((sock) => {
+      const json = new FrameDecoder();
+      let n = 0;
+      sock.on('data', (chunk: Buffer) => {
+        if (n >= 2) return;
+        n += json.push(new Uint8Array(chunk)).length;
+        if (n < 2) return;
+        const frames = reply(attempt++);
+        // Split the reply in two writes so the client sees a partial first frame.
+        const all = Buffer.concat(frames.map((f) => Buffer.from(f)));
+        sock.write(all.subarray(0, 3));
+        setTimeout(() => sock.write(all.subarray(3)), 5);
+      });
+      sock.on('error', () => undefined);
+    });
+    await new Promise<void>((r) => server?.listen(path, r));
+    return path;
+  }
+
+  const welcome = encodeFrame({
+    t: 'welcome',
+    protocol: '1.0.0',
+    buildHash: 'dev',
+    actor: 'user',
+    daemonEpoch: 1,
+  });
+
+  function client(path: string, log: string[]): ReturnType<typeof openTerminal> {
+    return openTerminal({
+      socketPath: path,
+      buildHash: 'dev',
+      clientVersion: 'dev',
+      runId: RUN_ID,
+      cols: 80,
+      rows: 24,
+      onSnapshot: (a) => log.push(`snap:${a}`),
+      onOutput: (b) => log.push(`out:${dec.decode(b)}`),
+      onEnded: (e) => log.push(`ended:${e.state}:${String(e.exitCode)}`),
+      onError: (m) => log.push(`err:${m}`),
+    });
+  }
+
+  const until = async (log: string[], n: number): Promise<void> => {
+    for (let i = 0; i < 100 && log.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+  };
+
+  test('a reject becomes an error with its message', async () => {
+    const path = await serveRaw(() => [
+      encodeFrame({
+        t: 'reject',
+        error: { code: 'not_found', message: 'run has no live terminal' },
+      }),
+    ]);
+    const log: string[] = [];
+    client(path, log);
+    await until(log, 1);
+    expect(log).toEqual(['err:run has no live terminal']);
+  });
+
+  test('ended carries state and exit code; a bad payload still ends', async () => {
+    const path = await serveRaw(() => [
+      welcome,
+      encodeTerminalFrame('ended', enc.encode(JSON.stringify({ state: 'exited', exitCode: 3 }))),
+      encodeTerminalFrame('ended', enc.encode('not json')),
+    ]);
+    const log: string[] = [];
+    const c = client(path, log);
+    await until(log, 2);
+    expect(log).toEqual(['ended:exited:3', 'ended:exited:null']);
+    c.resize(100, 30);
+    c.close();
+    c.close();
+  });
+
+  test('lagged re-attaches for a fresh snapshot', async () => {
+    const path = await serveRaw((attempt) =>
+      attempt === 0
+        ? [welcome, encodeTerminalFrame('lagged')]
+        : [
+            welcome,
+            encodeTerminalFrame(
+              'snapshot',
+              encodeSnapshot({ cols: 80, rows: 24, seq: 9, data: 'AGAIN' }),
+            ),
+          ],
+    );
+    const log: string[] = [];
+    const c = client(path, log);
+    await until(log, 1);
+    expect(log).toEqual(['snap:AGAIN']);
+    c.close();
+  });
+
+  test('garbage from the daemon is reported, not thrown', async () => {
+    const path = await serveRaw(() => [welcome, new Uint8Array([99, 0, 0, 0, 0])]);
+    const log: string[] = [];
+    client(path, log);
+    await until(log, 1);
+    expect(log).toEqual(['err:bad frame from the daemon']);
+  });
+
+  test('no daemon: the socket error is reported', async () => {
+    const log: string[] = [];
+    client('/nonexistent-captain-home/captaind.sock', log);
+    await until(log, 1);
+    expect(log[0]).toMatch(/^err:/);
   });
 });
