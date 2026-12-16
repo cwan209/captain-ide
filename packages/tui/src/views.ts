@@ -109,7 +109,8 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     const bx = list.x + list.w - rightW + 1;
     const [done, todo] = bar(t.badges.total > 0 ? t.badges.done / t.badges.total : 0, right.barW);
     let x = g.text(bx, y, done, { ...S.accent, bg: st.bg }, list);
-    x = g.text(x, y, todo, { ...S.faint, bg: st.bg }, list);
+    // faint ░ disappeared on the dark background in Terminal.app; dim stays readable.
+    x = g.text(x, y, todo, { ...S.dim, bg: st.bg }, list);
     g.text(x, y, right.text.slice(right.barW), { ...S.dim, bg: st.bg }, list);
   });
 

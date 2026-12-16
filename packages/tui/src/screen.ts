@@ -205,7 +205,10 @@ export function diff(prev: Grid | null, next: Grid): string {
         cur = c.style;
       }
       out += c.ch;
-      cx = x + c.width;
+      // The outer terminal may disagree on how wide a non-ASCII character is (emoji, East Asian
+      // ambiguous blocks like █); placing the next cell explicitly keeps one disagreement from
+      // shifting the rest of the row and leaving stale cells behind.
+      cx = c.ch.length === 1 && c.ch.charCodeAt(0) < 0x7f ? x + c.width : -1;
       cy = y;
     }
   }

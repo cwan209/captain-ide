@@ -39,5 +39,5 @@ export const TREE_STYLES = {
   line: style({ fg: C.line }),
   dep: style({ fg: C.dim, italic: true }),
   barDone: style({ fg: C.accent }),
-  barTodo: style({ fg: C.faint }),
+  barTodo: style({ fg: C.dim }),
 };

@@ -62,8 +62,11 @@ const ICON: Record<DisplayState, string> = {
   archived: '📦',
 };
 
-export function iconOf(n: TaskNode, asks: readonly Ask[]): string {
+export function iconOf(n: TaskNode, asks: readonly Ask[], run: Run | null = null): string {
   if (asks.some((a) => a.taskId === n.id)) return '🙋';
+  // A running leaf whose agent sits at its prompt is waiting for input, not working; a parent's
+  // leader idles while its children work, so it keeps 🔄.
+  if (n.displayState === 'running' && n.childCount === 0 && run?.state === 'idle') return '💤';
   return ICON[n.displayState];
 }
 
@@ -119,7 +122,7 @@ export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boo
   return nodes.map((n) => ({
     id: n.id,
     parentId: n.parentId,
-    icon: iconOf(n, d.asks),
+    icon: iconOf(n, d.asks, runOf(d, n)),
     title: n.title,
     meta: metaOf(d, n),
     waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),

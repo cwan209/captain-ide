@@ -298,7 +298,8 @@ export function drawList(
     const bg = isSel ? { bg: st.selectedBox.bg } : {};
     if (isSel) g.fill({ x: area.x, y, w: area.w, h: 1 }, { ...st.title, ...bg });
     let x = g.text(area.x, y, r.prefix, { ...st.line, ...bg }, area);
-    x = g.text(x, y, `${r.item.icon} ${r.item.title}`, { ...st.title, ...bg }, area);
+    const label = truncate(`${r.item.icon} ${r.item.title}`, area.x + area.w - x);
+    x = g.text(x, y, label, { ...st.title, ...bg }, area);
     const extra = [
       r.item.meta,
       r.item.waitsFor.length > 0 ? `⇠ ${r.item.waitsFor.join(', ')}` : '',

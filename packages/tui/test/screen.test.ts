@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
+import headless from '@xterm/headless';
 import { diff, Grid, gridText, inner, PLAIN, sgr, style } from '../src/screen.ts';
-import { fit, textWidth, truncate } from '../src/width.ts';
+import { fit, textWidth, truncate, UNICODE_PROVIDER } from '../src/width.ts';
 
 describe('width', () => {
   test('ASCII 1, CJK 2, emoji 2, combining marks 0, text-presentation symbols 1', () => {
@@ -80,4 +81,47 @@ describe('diff', () => {
     g.cursor = { x: 2, y: 1 };
     expect(diff(null, g)).toContain('\x1b[2;3H\x1b[?25h');
   });
+});
+
+describe('diff against a real terminal emulator', () => {
+  // Draw random frames one after another, apply only the diffs to a headless xterm with the same
+  // width rules, and require the emulator's screen to equal the last grid: no stale cells left over.
+  test('a sequence of random frames leaves no residue', async () => {
+    const cols = 24;
+    const rows = 4;
+    const term = new headless.Terminal({ cols, rows, allowProposedApi: true });
+    term.unicode.register(UNICODE_PROVIDER);
+    term.unicode.activeVersion = UNICODE_PROVIDER.version;
+    const pieces = ['0/0', '0/2', '修', '登录', '🔄', '🙋', '✅', '█', '░', 'ab', ' ', '─', 'x'];
+    let seed = 7;
+    const rand = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    let prev: Grid | null = null;
+    for (let frame = 0; frame < 200; frame++) {
+      const g = new Grid(cols, rows);
+      for (let k = 0; k < 6; k++) {
+        let s = '';
+        for (let j = rand(6); j >= 0; j--) s += pieces[rand(pieces.length)] ?? '';
+        g.text(rand(cols), rand(rows), s, rand(2) === 0 ? PLAIN : style({ bold: true }));
+      }
+      await new Promise<void>((resolve) => {
+        term.write(diff(prev, g), resolve);
+      });
+      prev = g;
+      const shown: string[] = [];
+      for (let y = 0; y < rows; y++)
+        shown.push(
+          (term.buffer.active.getLine(y)?.translateToString(true) ?? '').replace(/\s+$/, ''),
+        );
+      expect(shown.join('\n'), `frame ${String(frame)}`).toBe(gridText(g));
+    }
+  });
+});
+
+test('after a non-ASCII cell the next cell is placed explicitly', () => {
+  const g = new Grid(6, 1);
+  g.text(0, 0, '█ab');
+  expect(diff(null, g)).toContain('█\x1b[1;2Hab');
 });
