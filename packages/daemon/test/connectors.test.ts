@@ -305,6 +305,49 @@ describe('connectors', () => {
     expect(refreshes()).toBe(2);
   });
 
+  test('proxy: a remote that drops an open stream costs that call, not the daemon', async () => {
+    const t = setup();
+    const realFetch = t.remote.fetch;
+    let drop = true;
+    const svc = new ConnectorsService({
+      home: t.home,
+      log: quietLog,
+      port: () => 4321,
+      runRole: (tok) => (tok === 'tok-captain' ? 'captain' : null),
+      fetch: async (url, init) => {
+        const r = await realFetch(url, init);
+        if (!drop || url !== MCP || r.status !== 200) return r;
+        // What undici surfaces when mcp.atlassian.com resets an idle SSE connection.
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('event: message\ndata: {}\n\n'));
+            setTimeout(() => {
+              c.error(new TypeError('terminated', { cause: new Error('read ECONNRESET') }));
+            }, 20);
+          },
+        });
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+      },
+    });
+    svc.add({ name: 'atl', url: MCP, roles: ['captain'] });
+    const state = new URL((await svc.login('atl')).authorizeUrl).searchParams.get('state') ?? '';
+    await svc.callback(new URLSearchParams({ state, code: 'the-code' }));
+    const port = await proxyServer(svc);
+    const call = () =>
+      fetch(`http://127.0.0.1:${String(port)}/mcp/atl`, {
+        method: 'GET',
+        headers: { Authorization: 'Bearer tok-captain', Accept: 'text/event-stream' },
+      });
+    const dropped = await call();
+    expect(dropped.status).toBe(200);
+    // Before the fix this was an unhandled 'error' event: vitest fails the run, launchd restarts captaind.
+    await expect(dropped.text()).rejects.toThrow();
+    drop = false;
+    const next = await call();
+    expect(next.status).toBe(200);
+    expect(await next.text()).toContain('jsonrpc');
+  });
+
   test('a new web port means a new redirect: the client registers again', async () => {
     const t = setup();
     await signIn(t);
