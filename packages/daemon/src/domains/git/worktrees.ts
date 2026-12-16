@@ -79,6 +79,11 @@ export class Worktrees {
     this.now = deps.now ?? (() => new Date().toISOString());
   }
 
+  /** The environment git runs with, for other read-only git callers (code.*). */
+  get gitEnv(): GitOptions['env'] {
+    return this.d.gitEnv;
+  }
+
   private g(cwd: string, args: readonly string[]) {
     return gitOk(cwd, args, this.d.gitEnv === undefined ? {} : { env: this.d.gitEnv });
   }
@@ -144,7 +149,8 @@ export class Worktrees {
     return { path, branch, baseSha, created: true };
   }
 
-  private mode(): IntegrationMode {
+  /** `tree` unless config.json says `git.integration: "direct"`. */
+  mode(): IntegrationMode {
     return this.d.integration?.() ?? 'tree';
   }
 
@@ -325,12 +331,13 @@ export class Worktrees {
     return r.stdout.trim();
   }
 
-  private async branchExists(repo: string, name: string): Promise<boolean> {
+  async branchExists(repo: string, name: string): Promise<boolean> {
     const r = await this.raw(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]);
     return r.code === 0;
   }
 
-  private async isWorktree(path: string): Promise<boolean> {
+  /** The directory exists and is the top level of a git worktree (not a leftover folder). */
+  async isWorktree(path: string): Promise<boolean> {
     if (!(await exists(path))) return false;
     const r = await this.raw(path, ['rev-parse', '--show-toplevel']);
     return r.code === 0 && r.stdout.trim() !== '' && (await samePath(r.stdout.trim(), path));

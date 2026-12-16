@@ -1,0 +1,9 @@
+# Work in progress for code.diff (#106): a tracked edit and an untracked file, nothing committed,
+# plus a link out of the worktree that code.read must refuse to follow.
+- sh: |
+    set -e
+    echo "wip line" >> README.md
+    printf 'one\ntwo\n' > notes.md
+    printf 'bin\000ary' > blob.bin
+    ln -s /etc leak
+- stop: 'Left work in progress.'

@@ -2,6 +2,7 @@ import type { Core } from '@captain/core';
 import type { Logger } from '../../log.ts';
 import { Worktrees, type IntegrationMode, type WorktreeDeps } from './worktrees.ts';
 
+export { git, gitOk, type GitOptions } from './git.ts';
 export { runGh, type GhOptions, type GhResult } from './gh.ts';
 export {
   Worktrees,
