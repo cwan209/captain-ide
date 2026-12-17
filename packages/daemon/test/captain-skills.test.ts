@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { captainDrafts, draftsDir } from '../src/domains/captain/service.ts';
 import {
   ensureTaskSizingSkill,
   TASK_SIZING_SKILL,
@@ -19,5 +20,20 @@ describe('task-sizing skill (Luke 12/16: a prompt he can edit, not code)', () =>
     expect(await ensureTaskSizingSkill(home)).toBe(path);
     expect(readFileSync(path, 'utf8')).toBe('mine');
     expect(taskSizingPointer(path)).toContain(path);
+  });
+});
+
+describe('captain drafts', () => {
+  test('Captain may write only in its drafts directory', () => {
+    const dir = draftsDir('/h/.captain');
+    expect(dir).toBe('/h/.captain/captain/drafts');
+    const p = captainDrafts(dir);
+    expect(p.allowedTools).toContain('Write');
+    expect(p.allowRules).toEqual(
+      expect.arrayContaining(['Write(//h/.captain/captain/drafts/**)', 'Bash(capi:*)']),
+    );
+    expect(
+      p.allowRules?.filter((r) => r.startsWith('Write(') || r.startsWith('Edit(')),
+    ).toHaveLength(2);
   });
 });
