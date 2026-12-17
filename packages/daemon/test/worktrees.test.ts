@@ -87,6 +87,22 @@ describe('task worktrees (issue #58)', () => {
     expect(await wts.commonDir(home)).toBeUndefined();
   });
 
+  test('localOriginDir: a path or file:// origin gives its git dir; a network origin or none, undefined', async () => {
+    const { repo, home, wts, task, git } = setup();
+    const wt = await wts.ensure(task('a'));
+    expect(await wts.localOriginDir(wt.path)).toBeUndefined();
+    const bare = join(home, 'origin.git');
+    git(home, 'init', '--bare', '-q', bare);
+    git(repo, 'remote', 'add', 'origin', bare);
+    expect(await wts.localOriginDir(wt.path)).toBe(realpathSync(bare));
+    git(repo, 'remote', 'set-url', 'origin', `file://${bare}`);
+    expect(await wts.localOriginDir(wt.path)).toBe(realpathSync(bare));
+    git(repo, 'remote', 'set-url', 'origin', 'git@github.com:me/demo.git');
+    expect(await wts.localOriginDir(wt.path)).toBeUndefined();
+    git(repo, 'remote', 'set-url', 'origin', join(home, 'missing.git'));
+    expect(await wts.localOriginDir(wt.path)).toBeUndefined();
+  });
+
   test('two tasks started together: separate trees, same file changed in each independently', async () => {
     const { wts, task } = setup();
     const [a, b] = [task('a'), task('b')];

@@ -113,6 +113,15 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
       denyWrite.push(s.gitCommonDir);
     }
   }
+  // A local-path origin (test setups, a bare repo on the same disk): sandboxed `git push` failed
+  // with EPERM writing its objects, so subtasks never reached done (Mac mini 12/16–17).
+  if (readOnly.length === 0) {
+    for (const dir of s.pushDirs ?? []) {
+      if (dir === s.gitCommonDir) continue;
+      allowWrite.push(dir);
+      denyWrite.push(join(dir, 'hooks'), join(dir, 'config'));
+    }
+  }
   denyWrite.push(...readOnly);
   return {
     sandbox: {
