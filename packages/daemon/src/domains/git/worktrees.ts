@@ -337,6 +337,14 @@ export class Worktrees {
     ).result.added;
   }
 
+  /** The task worktree's HEAD, or null without a live worktree: merge commits move it too. */
+  async head(taskId: TaskId): Promise<string | null> {
+    const rec = this.d.core.query.worktrees.forTask(taskId);
+    if (rec?.removedAt !== null || !(await this.isWorktree(rec.path))) return null;
+    const r = await this.raw(rec.path, ['rev-parse', 'HEAD']);
+    return r.code === 0 ? r.stdout.trim() : null;
+  }
+
   /**
    * What a verifier must not change: for a worktree, HEAD and `git status --porcelain` (ignored
    * files left out); for a plain directory, every file's path, size and modification time.

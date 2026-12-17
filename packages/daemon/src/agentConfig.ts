@@ -41,7 +41,13 @@ export const AgentConfigSchema = z.looseObject({
     })
     .optional(),
   /** §19.3: `tree` (default) cuts subtasks from their parent's branch and merges them back. */
-  git: z.object({ integration: z.enum(['tree', 'direct']).optional() }).optional(),
+  git: z
+    .object({
+      integration: z.enum(['tree', 'direct']).optional(),
+      /** A tree that passed verification goes out as a PR (#105): draft (default), ready or off. */
+      pullRequest: z.enum(['draft', 'ready', 'off']).optional(),
+    })
+    .optional(),
   /** §12 reply style check: rules for the replies people read (domains/policies). */
   replyStyle: ReplyStyleConfigSchema.optional(),
   /** §5.3 replay: a live run's screen is saved as a keyframe this often; 0 turns it off. */

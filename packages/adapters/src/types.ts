@@ -93,6 +93,11 @@ export interface SandboxSpec {
   autoAllow?: boolean;
   /** Directories no Bash command may write, even the run's own cwd (RunPolicy.readOnlyCwd). */
   readOnlyDirs?: readonly string[];
+  /**
+   * The person's SSH agent socket: sandboxed git can fetch and push over ssh (Luke 12/17). Key
+   * files stay hidden by Claude's sandbox; the agent only signs, and the network stays limited.
+   */
+  sshAgentSocket?: string;
 }
 
 export interface SpawnSpec {

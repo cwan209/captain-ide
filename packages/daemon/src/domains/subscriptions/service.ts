@@ -29,7 +29,24 @@ export interface SubscriptionsDeps {
   coalesceMs?: number;
   minWakeIntervalMs?: number;
   stormThreshold?: number;
+  /** §14.4 auto-escalation: 30 min by default. */
+  escalateMs?: number;
+  /** The task worktree's HEAD, or null: a moved HEAD is work, merge commits included. */
+  headOf?: (taskId: string) => Promise<string | null>;
   now?: () => string;
+}
+
+/** An event a run was told to handle, waiting for a sign that it did. */
+interface Handling {
+  runId: string;
+  taskId: string;
+  line: string;
+  sourceId: string;
+  url: string;
+  /** The worktree's HEAD when it was handed over, once read. */
+  head?: string | null;
+  /** When it was handed over: a turn, a commit or a reply after this counts as handling it. */
+  since: string;
 }
 
 interface Observed {
@@ -50,6 +67,8 @@ export class SubscriptionsService {
   private readonly d: SubscriptionsDeps;
   private readonly coalescer: Coalescer;
   private off: (() => void) | null = null;
+  private readonly handling = new Map<string, Handling>();
+  private escalateTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(deps: SubscriptionsDeps) {
     this.d = deps;
@@ -97,6 +116,13 @@ export class SubscriptionsService {
         this.d.log.error('subscription dispatch failed', errorFields(err));
       }
     });
+    const every = Math.min(60_000, Math.max(200, (this.d.escalateMs ?? 30 * 60_000) / 4));
+    this.escalateTimer = setInterval(() => {
+      this.escalate().catch((err: unknown) => {
+        this.d.log.warn('escalation check failed', errorFields(err));
+      });
+    }, every);
+    this.escalateTimer.unref();
     this.off = () => {
       offPolled();
       offEvents();
@@ -106,6 +132,8 @@ export class SubscriptionsService {
   stop(): void {
     this.off?.();
     this.off = null;
+    if (this.escalateTimer !== null) clearInterval(this.escalateTimer);
+    this.escalateTimer = null;
     this.coalescer.stop();
   }
 
@@ -283,7 +311,12 @@ export class SubscriptionsService {
     const stormed = new Set<string>();
     for (const o of observed) {
       const storm = (perSource.get(o.sourceId) ?? 0) > threshold;
-      for (const sub of this.matching(o)) {
+      const subs = this.matching(o);
+      // A PR attached to a task is that task's to handle: the person's global "my PRs" asks are
+      // for PRs no task owns (§14.4).
+      const owned = subs.some((s) => s.taskId !== null);
+      for (const sub of subs) {
+        if (owned && sub.taskId === null) continue;
         const planned = this.plan(sub, o, storm);
         const done: string[] = [];
         for (const p of planned) {
@@ -406,7 +439,17 @@ export class SubscriptionsService {
     }
     if (sub.taskId === null) return null;
     const live = runs.list({ taskId: sub.taskId, live: true }).items;
-    return live.find((r) => r.role === 'worker') ?? live.find((r) => r.role !== 'leader') ?? null;
+    const handler =
+      live.find((r) => r.role === 'worker') ?? live.find((r) => r.role !== 'leader') ?? null;
+    if (handler !== null) return handler;
+    // Its worker ended: it still knows the code best, so it is resumed to handle it (#105).
+    const { task } = this.d.core().query.tasks.get({ id: sub.taskId });
+    if (task.intent === 'done' || task.intent === 'cancelled') return null;
+    return (
+      runs
+        .list({ taskId: sub.taskId, limit: 20 })
+        .items.find((r) => r.role === 'worker' && r.sessionRef !== null) ?? null
+    );
   }
 
   private line(o: Observed): string {
@@ -422,7 +465,27 @@ export class SubscriptionsService {
     const action = sub.actions.find((a) => a.do === 'wake_run');
     const run = this.handlerRun(sub, action);
     if (run !== null) {
-      this.coalescer.add(run.id, `${this.line(o)}. You are handling this; ${this.detailHint(o)}`);
+      this.coalescer.add(
+        run.id,
+        `${this.line(o)}. You are handling this; ${this.detailHint(o)}${todo(o.change.kind)}`,
+      );
+      if (sub.taskId !== null) {
+        const h: Handling = {
+          runId: run.id,
+          taskId: sub.taskId,
+          line: this.line(o),
+          sourceId: o.sourceId,
+          url: typeof o.change.data['url'] === 'string' ? o.change.data['url'] : '',
+          since: this.now(),
+        };
+        this.handling.set(`${sub.taskId}|${o.itemKey}|${o.change.observationKey}`, h);
+        void this.d.headOf?.(sub.taskId).then(
+          (sha) => {
+            h.head = sha;
+          },
+          () => undefined,
+        );
+      }
       return [`wake_run:${run.id}`];
     }
     // Nobody on the task: its leader handles it, or the user if there is none (§14.4).
@@ -436,6 +499,89 @@ export class SubscriptionsService {
     }
     this.askUser(sub.taskId, o);
     return ['ask_user'];
+  }
+
+  /**
+   * §14.4 auto-escalation: a handler that has shown no sign of work since it was told (no turn,
+   * no commit on its task) within escalateMs, or whose run ended and was not resumed, hands the
+   * event to the nearest leader, which now handles it. Without a leader the person is asked.
+   * Kept in memory: after a daemon restart, pending handovers are not escalated.
+   */
+  private async escalate(): Promise<void> {
+    const limit = this.d.escalateMs ?? 30 * 60_000;
+    const now = Date.parse(this.now());
+    for (const [key, h] of this.handling) {
+      if (now - Date.parse(h.since) < limit) continue;
+      const { task } = this.d.core().query.tasks.get({ id: h.taskId });
+      if (task.intent === 'done' || task.intent === 'cancelled') {
+        this.handling.delete(key);
+        continue;
+      }
+      const handlers = this.handlers(h);
+      // Still in a turn, or waiting on a permission: busy, not silent. Look again next tick.
+      if (handlers.some((r) => r.state === 'working' || r.state === 'waiting_permission')) continue;
+      this.handling.delete(key);
+      if (this.worked(h, handlers)) continue;
+      // A merge commit that resolved a conflict is not in task_commits (Mac mini 12/17): look at
+      // the branch itself.
+      if (h.head !== undefined && h.head !== null) {
+        const head = await this.d.headOf?.(h.taskId).catch(() => null);
+        if (head !== undefined && head !== null && head !== h.head) continue;
+      }
+      const leader = this.d.leaderFor(h.taskId);
+      // Name the task: a leader told only a PR and a run id said it was not its subtree (12/17).
+      const line = `${h.line}. Task ${shortId(task.id)} "${task.title}" in your subtree: its run ${shortId(h.runId)} was told to handle it ${Math.round(limit / 60_000)} min ago and shows no sign of it`;
+      if (leader !== null && leader.id !== h.runId) {
+        this.coalescer.add(leader.id, `${line}; you are handling it now.`, { urgent: true });
+        this.d.log.info('event escalated to the leader', { task: h.taskId, from: h.runId });
+        continue;
+      }
+      // Authored by the source and with the PR's URL on the second line, so the ask retires with
+      // the PR's other asks when it merges or closes (retireStale).
+      this.publish(
+        this.d.core().cmd.asks.create(
+          { actor: `source:${h.sourceId}` as Ctx['actor'], now: this.now() },
+          {
+            kind: 'event',
+            routeTo: 'user',
+            taskId: h.taskId,
+            body: `Task ${shortId(task.id)} "${task.title}": ${h.line}. Its run ${shortId(h.runId)} shows no sign of handling it, and no leader can take it over.\n${h.url}`,
+          },
+        ),
+      );
+    }
+  }
+
+  /** The run told to handle an event, and any run resumed from it. */
+  private handlers(h: Handling): Run[] {
+    return this.d
+      .runs()
+      .list({ taskId: h.taskId, limit: 20 })
+      .items.filter((r) => r.id === h.runId || r.resumedFrom === h.runId);
+  }
+
+  /**
+   * A sign the handler acted since it was told: a commit on the task, anything it wrote on the
+   * task (a note, evidence, a status change), or an ask it raised (Mac mini 12/17: a worker that
+   * asked for help was escalated 22 s later). A turn alone is not: every delivered message makes one.
+   */
+  private worked(h: Handling, handlers: readonly Run[]): boolean {
+    const ids = new Set(handlers.map((r) => r.id));
+    const actors = new Set(handlers.map((r) => `run:${r.id}`));
+    const core = this.d.core();
+    if (core.query.worktrees.commits(h.taskId).some((c) => c.createdAt > h.since)) return true;
+    const asks = core.query.asks.list({ taskId: h.taskId, limit: 200 }).items;
+    if (asks.some((a) => a.createdAt > h.since && a.runId !== null && ids.has(a.runId))) {
+      return true;
+    }
+    // history is oldest first, so page to the end: the entries that matter are the newest.
+    let cursor: string | undefined;
+    for (;;) {
+      const page = core.query.tasks.history({ id: h.taskId, limit: 500, cursor });
+      if (page.items.some((e) => e.ts > h.since && actors.has(e.actor))) return true;
+      if (page.nextCursor === null) return false;
+      cursor = page.nextCursor;
+    }
   }
 
   private wakeLeader(sub: Watch, o: Observed, alsoRun: boolean): string[] {
@@ -458,6 +604,11 @@ export class SubscriptionsService {
   }
 
   private deliver(target: string, lines: readonly string[]): void {
+    // The handler's clock starts when it hears, not when the source saw it: the coalescing window
+    // ate 60 of a 90 s escalation limit on the Mac mini (12/17).
+    const heard = this.now();
+    for (const h of this.handling.values())
+      if (h.runId === target && h.since < heard) h.since = heard;
     const text =
       lines.length === 1
         ? `[Captain] ${lines[0] ?? ''}`
@@ -469,15 +620,7 @@ export class SubscriptionsService {
       return;
     }
     if (!isLive(run.state)) {
-      // Ended while the message waited: the user hears about it instead (resume comes in M3).
-      this.publish(
-        this.d.core().cmd.asks.create(this.sys(), {
-          kind: 'event',
-          routeTo: 'user',
-          body: `Could not deliver to run ${shortId(run.id)} (it ended):\n${lines.join('\n')}`,
-          ...(run.taskId === null ? {} : { taskId: run.taskId }),
-        }),
-      );
+      void this.resumeWith(run, text, lines);
       return;
     }
     this.d
@@ -487,4 +630,82 @@ export class SubscriptionsService {
         this.d.log.warn('subscription delivery failed', { runId: run.id, ...errorFields(err) });
       });
   }
+
+  /**
+   * The run ended before its news arrived: continue its session with the news as the first
+   * message (§14.4, #105), unless its task is finished. When that fails, the person hears instead.
+   */
+  private async resumeWith(run: Run, text: string, lines: readonly string[]): Promise<void> {
+    const task =
+      run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
+    const open = task !== null && task.intent !== 'done' && task.intent !== 'cancelled';
+    // Already resumed (an earlier batch of news): that run gets this one too.
+    const again =
+      run.taskId === null
+        ? undefined
+        : this.d
+            .runs()
+            .list({ taskId: run.taskId, limit: 20 })
+            .items.find(
+              (r) => r.resumedFrom === run.id && (isLive(r.state) || r.state === 'queued'),
+            );
+    if (again !== undefined) {
+      await this.d
+        .runs()
+        .sendToRun(again.id, text, 'system')
+        .catch((err: unknown) => {
+          this.d.log.warn('subscription delivery failed', { runId: again.id, ...errorFields(err) });
+        });
+      return;
+    }
+    if (open && run.sessionRef !== null) {
+      try {
+        const resumed = await this.d.runs().startRun(
+          {
+            taskId: run.taskId,
+            role: run.role,
+            brief: '',
+            model: run.model,
+            ...(run.effort === null ? {} : { effort: run.effort }),
+            resume: { from: run.id, note: text },
+          },
+          'system',
+        );
+        this.d.log.info('resumed a run to deliver source news', {
+          from: run.id,
+          runId: resumed.id,
+        });
+        return;
+      } catch (err) {
+        this.d.log.warn('resume for source news failed', { runId: run.id, ...errorFields(err) });
+      }
+    }
+    {
+      this.publish(
+        this.d.core().cmd.asks.create(this.sys(), {
+          kind: 'event',
+          routeTo: 'user',
+          body: `Could not deliver to run ${shortId(run.id)} (it ended):\n${lines.join('\n')}`,
+          ...(run.taskId === null ? {} : { taskId: run.taskId }),
+        }),
+      );
+    }
+  }
+}
+
+/**
+ * What handling means, for the events that have one obvious next step. Luke 12/17: workers saw a
+ * conflict and stopped instead of fixing it.
+ */
+function todo(kind: string): string {
+  if (kind === 'pr.conflict') {
+    return ". Fix it now: fetch the PR's base branch, merge it into your branch, resolve every conflict keeping both sides' intent, run the checks, commit and push. Do not stop at the conflict or wait to be told; ask only if the two sides truly contradict each other.";
+  }
+  if (kind === 'pr.ci_failed') {
+    return '. Fix it now: read the failing check, reproduce it, fix the cause, commit and push.';
+  }
+  if (kind === 'pr.changes_requested' || kind === 'pr.commented') {
+    return '. Do what the reviewer asks if it is in scope, commit and push; ask if it is not.';
+  }
+  return '';
 }

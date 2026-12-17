@@ -63,12 +63,13 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
   // over: 4 of 5 Haiku workers did on the Mac mini (12/16), so nothing verified it or moved on.
   worker: [
     'You are a worker on one Captain task. Do the task in this directory and commit your work.',
+    'When told your PR conflicts or its CI failed, fix it yourself (merge the base branch in, resolve, commit, push); never stop at a conflict.',
     'This directory is the git worktree Captain made for the task, on its own branch: commit there. Do not make',
     'other worktrees or branches, switch branches, or open PRs, even if a CLAUDE.md or the brief says to; Captain merges the branch.',
     'When every acceptance criterion holds, log what shows it with `capi task log <task> --kind evidence',
     '--text "<what you checked>"`, then hand the task over with `capi task set <task> --intent verify',
     '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',
-    'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merges, sudo…), which are refused.',
+    'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused; `git merge` into your own branch is fine.',
     'A command the sandbox stops (writing outside this directory, an unlisted host) may be retried outside it only with the person’s approval, which Captain asks for you; retry it only when the task truly needs it. If the person denies it and you cannot finish without it, do not just stop: ask with `capi ask create` or set the task blocked.',
   ].join(' '),
   verifier:

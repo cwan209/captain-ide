@@ -1,0 +1,14 @@
+# A worker that, told about a PR problem, fixes it with a merge commit only (#105 escalation:
+# task_commits skips merges, but a moved branch head is still work, Mac mini 12/17).
+reply: 'Worker: {input}'
+steps:
+  - stop: 'Ready.'
+  - wait_input: { contains: 'You are handling this' }
+  - sh: |
+      set -e
+      export GIT_AUTHOR_NAME=fake GIT_AUTHOR_EMAIL=fake@example.com
+      export GIT_COMMITTER_NAME=fake GIT_COMMITTER_EMAIL=fake@example.com
+      SIDE=$(git commit-tree 'HEAD^{tree}' -p HEAD -m 'base side')
+      MERGE=$(git commit-tree 'HEAD^{tree}' -p HEAD -p "$SIDE" -m 'Merge base into task branch')
+      git reset -q --hard "$MERGE"
+  - stop: 'Merged the base in.'

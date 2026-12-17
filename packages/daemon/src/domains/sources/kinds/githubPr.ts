@@ -233,7 +233,8 @@ export const githubPr: SourceKind<GithubPrConfig, PrItem> = {
         kind,
         observationKey,
         summary: `PR ${at}: ${summary}`,
-        data: { ...ref, sha: next.headSha, trusted: true, ...extra },
+        // headRef lets a `captain/<task>` branch's PR attach to its task (#105).
+        data: { ...ref, sha: next.headSha, headRef: next.headRef, trusted: true, ...extra },
       });
     };
     if (prev === undefined && next.state === 'OPEN') add('pr.opened', 'opened', 'opened');

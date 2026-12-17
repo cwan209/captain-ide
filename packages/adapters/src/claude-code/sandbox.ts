@@ -123,7 +123,13 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
       autoAllowBashIfSandboxed: s.autoAllow !== false,
       allowUnsandboxedCommands: s.allowEscape !== false,
       filesystem: { denyRead: [...secrets, ...dirs], allowWrite, denyWrite },
-      network: { allowUnixSockets: [s.socketPath], allowedDomains: [...s.allowedDomains] },
+      network: {
+        allowUnixSockets: [
+          s.socketPath,
+          ...(s.sshAgentSocket === undefined ? [] : [s.sshAgentSocket]),
+        ],
+        allowedDomains: [...s.allowedDomains],
+      },
     },
     // Permission paths: `//` starts an absolute path. Only exact secrets: a broad Edit deny on
     // captainHome is merged into the sandbox and would also close the worktrees under it.
