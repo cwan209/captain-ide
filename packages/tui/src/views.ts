@@ -676,14 +676,14 @@ const HELP = [
 ];
 
 export function drawHelp(g: Grid): void {
-  const w = Math.min(56, g.cols - 4);
+  const w = Math.min(72, g.cols - 4);
   const h = Math.min(HELP.length + 4, g.rows - 2);
   const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
   g.fill(r, { ...S.text, bg: '#15181D' });
   const a = panel(g, r, '键位 · 任意键关闭', true);
   HELP.slice(0, a.h).forEach(([k, v], i) => {
-    g.text(a.x, a.y + i, fit(k ?? '', 14), { ...S.key, bg: '#15181D' }, a);
-    g.text(a.x + 14, a.y + i, v ?? '', { ...S.text, bg: '#15181D' }, a);
+    g.text(a.x, a.y + i, fit(k ?? '', 16), { ...S.key, bg: '#15181D' }, a);
+    g.text(a.x + 16, a.y + i, v ?? '', { ...S.text, bg: '#15181D' }, a);
   });
 }
 

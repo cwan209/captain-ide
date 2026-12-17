@@ -12,6 +12,7 @@ const CTRL_B = '\x02';
 interface Status {
   run: Run | null;
   mode: string;
+  pendingTurns: number;
 }
 
 async function until<T>(fn: () => Promise<T | undefined> | T | undefined, ms = 30_000): Promise<T> {
@@ -67,6 +68,13 @@ describe.skipIf(!realDaemonAvailable())('capi tui: Captain terminal', { timeout:
     });
     expect(back.sessionRef).toBe(before.sessionRef);
     await tui.waitFor((s) => !s.includes('captain · 终端') && s.includes('跟 captain'));
+    // The header follows Captain's run state (a run event), not only captain events.
+    await w.capJson`captain send ${'and again'}`;
+    await until(async () => {
+      const s = await w.capJson<Status>`captain status`;
+      return s.run?.state === 'idle' && s.pendingTurns === 0 ? true : undefined;
+    });
+    await tui.waitFor('captain 💤');
     tui.write(`${CTRL_B}d`);
     expect(await tui.exited).toBe(0);
   });

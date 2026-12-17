@@ -126,6 +126,8 @@ export class Store {
     // Badges and display state depend on runs and asks too.
     this.dirty.add(part);
     if (part !== 'captain') this.dirty.add('tree');
+    // Captain going idle or working is a run event; its header icon reads captain.status.
+    if (part === 'runs' && e.entityId === this.data.captain.runId) this.dirty.add('captain');
     if (e.type === 'task.logged' && this.linkTasks.has(e.entityId)) void this.loadLinks(e.entityId);
     this.timer ??= setTimeout(() => {
       this.timer = null;

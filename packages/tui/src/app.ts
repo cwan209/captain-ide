@@ -1272,10 +1272,11 @@ export class App {
           );
         return;
       case 'done':
-        intent('done', `「${node.title}」标为完成`);
+        // The daemon stops a done task's runs; say so, it was a surprise on the Mac mini.
+        intent('done', `「${node.title}」标为完成${live ? '，正在跑的 run 会被停掉' : ''}`);
         return;
       case 'cancel':
-        intent('cancelled', `「${node.title}」已取消`);
+        intent('cancelled', `「${node.title}」已取消${live ? '，正在跑的 run 会被停掉' : ''}`);
         return;
       case 'blocked':
         intent('blocked', `「${node.title}」标为卡住`);
