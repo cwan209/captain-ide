@@ -152,6 +152,9 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
     ...(opts.startGateMs === undefined ? {} : { startGateMs: opts.startGateMs }),
+    ...(opts.worktreesDir === undefined
+      ? {}
+      : { ownsDir: (dir: string) => isCaptainOwned(dir, opts.worktreesDir ?? '') }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
     ...(opts.isPlainTask === undefined ? {} : { isPlainTask: opts.isPlainTask }),
     ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),

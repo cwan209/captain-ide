@@ -1,0 +1,7 @@
+# A leader that ends its turn with a question for the person in its terminal only, no capi ask
+# (#173, Mac mini 12/17); later a plain status turn.
+reply: 'Leader: {input}'
+steps:
+  - stop: "根任务多了一条验收：CHANGELOG.md。\n\n要加一个子任务补 CHANGELOG，还是去掉这条要求？需要你确认。"
+  - wait_input: { contains: 'go on' }
+  - stop: 'Subtasks are running; nothing needs you.'

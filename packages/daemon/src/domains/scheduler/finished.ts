@@ -1,5 +1,12 @@
 import type { Core } from '@captain/core';
-import { isLive, TaskIdSchema, type Event, type RunId, type TaskId } from '@captain/protocol';
+import {
+  isLive,
+  TaskIdSchema,
+  type Ask,
+  type Event,
+  type RunId,
+  type TaskId,
+} from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 
@@ -42,26 +49,40 @@ export class FinishedTasks {
 
   /**
    * A finished task's leftover stuck, verify_fail and interrupted asks have nothing left to ask
-   * (Mac mini 12/16: they stayed open in Needs you). Questions are left: someone may still want the
-   * answer on record.
+   * (Mac mini 12/16: they stayed open in Needs you). So do questions agents asked about it: their
+   * asker has stopped and the work is over (#177: a leader's questions outlived its done tree).
+   * Questions from the person's side (Captain, the person) are left on record. When a top-level
+   * task finishes, the asks of its whole tree go too.
    */
   private closeAsks(taskId: TaskId): void {
     const core = this.d.core();
-    const { items } = core.query.asks.list({ taskId, state: 'open', limit: 200 });
-    for (const ask of items) {
-      if (ask.kind !== 'stuck' && ask.kind !== 'verify_fail' && ask.kind !== 'interrupted')
-        continue;
-      try {
-        const out = core.cmd.asks.dismiss(
-          { actor: 'system', now: new Date().toISOString() },
-          { id: ask.id, reason: 'its task is finished' },
-        );
-        this.d.bus.emit('core.events', out.events);
-      } catch (err) {
-        this.d.log.warn('could not close an ask of a finished task', {
-          ask: ask.id,
-          ...errorFields(err),
-        });
+    let ids: TaskId[] = [taskId];
+    try {
+      const { task } = core.query.tasks.get({ id: taskId });
+      if (task.parentId === null) {
+        ids = core.query.tasks
+          .tree({ rootId: taskId, includeArchived: true })
+          .nodes.map((n) => n.id);
+      }
+    } catch {
+      // Gone already: its own asks are all there is to close.
+    }
+    for (const id of ids) {
+      const { items } = core.query.asks.list({ taskId: id, state: 'open', limit: 200 });
+      for (const ask of items) {
+        if (!closesWithTask(ask, id === taskId)) continue;
+        try {
+          const out = core.cmd.asks.dismiss(
+            { actor: 'system', now: new Date().toISOString() },
+            { id: ask.id, reason: 'its task is finished' },
+          );
+          this.d.bus.emit('core.events', out.events);
+        } catch (err) {
+          this.d.log.warn('could not close an ask of a finished task', {
+            ask: ask.id,
+            ...errorFields(err),
+          });
+        }
       }
     }
   }
@@ -81,6 +102,23 @@ export class FinishedTasks {
       }
     }
   }
+}
+
+/**
+ * Which open asks a finished task takes with it. Below a finished root only agents' questions and
+ * verify_fail go: a subtask's stuck or permission ask may still be live work the person must see.
+ */
+function closesWithTask(ask: Ask, own: boolean): boolean {
+  const agentQuestion = ask.kind === 'question' && ask.author.startsWith('run:');
+  if (own) {
+    return (
+      agentQuestion ||
+      ask.kind === 'stuck' ||
+      ask.kind === 'verify_fail' ||
+      ask.kind === 'interrupted'
+    );
+  }
+  return agentQuestion || ask.kind === 'verify_fail';
 }
 
 function finishedTasks(events: readonly Event[]): TaskId[] {

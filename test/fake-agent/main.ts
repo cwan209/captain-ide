@@ -151,6 +151,22 @@ class FakeAgent {
     return accepted(process.cwd()) || accepted(realpathSync(process.cwd()));
   }
 
+  /** Drop this directory's trust entry, the first time only (a marker file remembers). */
+  private loseTrustOnce(): void {
+    const marker = join(process.cwd(), '.fake-agent-trust-lost');
+    if (existsSync(marker)) return;
+    writeFileSync(marker, '');
+    const config = JSON.parse(readFileSync(this.configPath(), 'utf8')) as {
+      projects?: Record<string, unknown>;
+    };
+    const gone = new Set([process.cwd(), realpathSync(process.cwd())]);
+    const projects = Object.fromEntries(
+      Object.entries(config.projects ?? {}).filter(([k]) => !gone.has(k)),
+    );
+    writeFileSync(this.configPath(), JSON.stringify({ ...config, projects }));
+    this.log({ t: 'trust_lost' });
+  }
+
   /** Starting up: someone else changed ~/.claude.json; write back our copy over it. */
   private async staleWrite(copy: string): Promise<void> {
     const end = Date.now() + this.script.stale_write_ms;
@@ -413,6 +429,7 @@ class FakeAgent {
     // Opt-in (FAKE_AGENT_TRUST=1, the HOME is the test's own): the trust check and dialog, as in
     // Claude. Before the prompt is queued: the prompt argument never answers the dialog.
     if (process.env['FAKE_AGENT_TRUST'] === '1' && existsSync(this.configPath())) {
+      if (this.script.trust_lost_first_start) this.loseTrustOnce();
       this.configAtStart = readFileSync(this.configPath(), 'utf8');
       if (!this.trusted(this.configAtStart)) await this.step({ trust_dialog: {} });
       await this.staleWrite(this.configAtStart);

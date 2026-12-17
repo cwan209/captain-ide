@@ -1,6 +1,6 @@
 // Draft trees in Needs you: a top-level draft gets a plan_review ask; answering it sends the plan back
 // to Captain with the note; a later change files a fresh review; approving or cancelling closes it.
-import type { Ask, CaptainMessage, Task } from '@captain/protocol';
+import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   asCaptain,
@@ -166,5 +166,27 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     await new Promise((r) => setTimeout(r, 1500));
     const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
     expect(items.some((m) => m.body.includes('[plan sent back]'))).toBe(false);
+  });
+
+  test("a leader's question asking to approve a draft is answered once the person approves it", async () => {
+    const w = await world({ agents: { leader: 'leader-asks-approval' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task: fix } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Fix ranking'} --parent ${root.id} --phase draft --brief ${'fix'} --acceptance ${'ranked'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    const asked = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id}`).items.filter(
+        (a) => a.kind === 'question',
+      );
+    expect((await asked()).map((a) => a.state)).toEqual(['open']);
+
+    await w.capJson`plan approve ${fix.id} --expect-version ${fix.version}`;
+    await until(
+      async () => ((await asked())[0]?.state === 'answered' ? true : undefined),
+      'the question to be answered',
+    );
+    expect((await asked())[0]?.answer).toMatch(/approved/i);
   });
 });
