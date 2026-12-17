@@ -61,6 +61,8 @@ export interface RunsDomainOptions {
   /** A task run's working directory: its worktree (issue #58), made by the git domain. */
   taskCwd?: (taskId: TaskId) => Promise<string>;
   graceMs?: number;
+  /** Replay keyframe interval per live run (§5.3). */
+  keyframeEveryMs?: number;
   probeDelayMs?: number;
   startGateMs?: number;
   approvalWaitMs?: number;
@@ -116,6 +118,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       return r.granted;
     },
     graceMs,
+    ...(opts.keyframeEveryMs === undefined ? {} : { keyframeEveryMs: opts.keyframeEveryMs }),
     hooks: {
       streamLine: (runId, data) => ref.service?.onStreamLine(runId, data),
       screenChanged: (runId) => ref.service?.onScreenChanged(runId),

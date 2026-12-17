@@ -1,6 +1,6 @@
 import { execFile, spawn as spawnChild, type ChildProcess } from 'node:child_process';
 import { createWriteStream, type WriteStream } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { LaunchPlan, ScreenProbe, SendAction } from '@captain/adapters';
@@ -17,7 +17,8 @@ import {
   type ProcRecord,
   type ProcRow,
 } from './procTree.ts';
-import { Screen, type Snapshot } from './screen.ts';
+import { DEFAULT_KEYFRAME_EVERY_MS, KeyframeRecorder, keyframeDirOf } from './keyframes.ts';
+import { DEFAULT_SCROLLBACK, Screen, type Snapshot } from './screen.ts';
 import { ensureSpawnHelper, nodePtyDir } from './spawnHelper.ts';
 import type { TrustState } from './trust.ts';
 
@@ -68,6 +69,8 @@ export interface SupervisorOptions {
   initialSize?: { cols: number; rows: number };
   /** How long a pty send waits for the input prompt to appear (default 1500 ms). */
   promptWaitMs?: number;
+  /** Replay keyframe interval per live run (§5.3, default 5 min); 0 turns keyframes off. */
+  keyframeEveryMs?: number;
 }
 
 export type StartResult =
@@ -84,6 +87,7 @@ interface Managed {
   child?: ChildProcess;
   screen: Screen;
   log: WriteStream;
+  keyframes: KeyframeRecorder;
   sinks: Set<TerminalSink>;
   /** The size each attached client asked for; the pty takes the smallest (tmux's default). */
   sizes: Map<TerminalSink, { cols: number; rows: number }>;
@@ -117,6 +121,7 @@ export class Supervisor {
       graceMs: 5000,
       procRefreshMs: 30_000,
       promptWaitMs: 1500,
+      keyframeEveryMs: DEFAULT_KEYFRAME_EVERY_MS,
       grantTrust: () => Promise.resolve(false),
       initialSize: { cols: 120, rows: 40 },
       ...opts,
@@ -179,8 +184,21 @@ export class Supervisor {
     if (plan.inboxPath !== undefined) await rm(plan.inboxPath, { force: true });
 
     const { cols, rows } = this.opts.initialSize;
-    const screen = new Screen(cols, rows);
-    const log = createWriteStream(join(dir, 'output.log'), { flags: 'a', mode: 0o600 });
+    const logPath = join(dir, 'output.log');
+    // The log is opened for append: keyframe offsets must count what an earlier process left there.
+    const base = await stat(logPath).then(
+      (st) => st.size,
+      () => 0,
+    );
+    const screen = new Screen(cols, rows, DEFAULT_SCROLLBACK, base);
+    const log = createWriteStream(logPath, { flags: 'a', mode: 0o600 });
+    const keyframes = new KeyframeRecorder({
+      dir: keyframeDirOf(logPath),
+      everyMs: this.opts.keyframeEveryMs,
+      take: () => screen.keyframe(),
+      log: this.opts.log.child({ runId }),
+      since: base,
+    });
     const sinks = new Set<TerminalSink>();
 
     let pty: IPty | undefined;
@@ -262,6 +280,7 @@ export class Supervisor {
       ...(child === undefined ? {} : { child }),
       screen,
       log,
+      keyframes,
       sinks,
       sizes: new Map(),
       stopping: false,
@@ -274,6 +293,7 @@ export class Supervisor {
       recordApplied: 0,
     };
     m.procTimer.unref();
+    keyframes.start();
     this.runs.set(runId, m);
     this.sessions.set(plan.sessionRef, runId);
     void this.refreshProcRecord(m);
@@ -290,6 +310,7 @@ export class Supervisor {
         );
       }
       await screen.flush();
+      await keyframes.stop(this.opts.keyframeEveryMs > 0);
       this.runs.delete(runId);
       this.sessions.delete(plan.sessionRef);
       for (const s of sinks) s.ended(final);

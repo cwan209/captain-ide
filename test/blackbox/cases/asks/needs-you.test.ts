@@ -63,6 +63,31 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  test('permission cards show what is being approved, and a sandbox escape is marked (#131)', async () => {
+    const w = await world({ agents: { worker: 'ask-permission-content' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Install the tool'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+
+    const bash = await openAsk(w, '--route-to user');
+    const [summary, ...rest] = bash.body.split('\n');
+    expect(summary).toMatch(/^⚠ OUTSIDE SANDBOX · Bash: curl/);
+    // The whole command, both lines, and what the agent says it is for.
+    expect(rest.join('\n')).toContain('| sh -s -- --prefix /usr/local');
+    expect(rest.join('\n')).toContain('(Install the tool)');
+    await w.capJson`ask decide ${bash.id} --decision deny`;
+
+    const write = await openAsk(w, '--route-to user');
+    expect(write.id).not.toBe(bash.id);
+    expect(write.body.split('\n')[0]).toBe('Write: config/prod.env');
+    expect(write.body).toContain('API_URL=https://api.example.com\nDEBUG=false');
+    expect(write.body).not.toContain('OUTSIDE SANDBOX');
+    await w.capJson`ask decide ${write.id} --decision deny`;
+
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('no decision in time: the agent asks in its terminal and the ask closes itself', async () => {
     const w = await world({
       agents: { worker: 'ask-permission' },

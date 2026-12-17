@@ -345,6 +345,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         leaderRunId: null,
         pickedRunId: null,
         repo: null,
+        isOption: false,
         version: 1,
         createdAt: ts(),
         updatedAt: ts(),
@@ -416,6 +417,16 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         size: bytes.length,
         eof: next >= bytes.length,
       };
+    },
+
+    // Mock logs are a few KiB: replay re-feeds them whole, as for a real run with no keyframes yet.
+    'run.keyframes': (p) => {
+      getRun(p.id);
+      return { keyframes: [] };
+    },
+    'run.keyframe': (p) => {
+      getRun(p.id);
+      return { keyframe: null };
     },
 
     'run.stop': (p) => {

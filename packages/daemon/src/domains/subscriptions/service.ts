@@ -463,7 +463,10 @@ export class SubscriptionsService {
     const action = sub.actions.find((a) => a.do === 'wake_run');
     const run = this.handlerRun(sub, action);
     if (run !== null) {
-      this.coalescer.add(run.id, `${this.line(o)}. You are handling this; ${this.detailHint(o)}`);
+      this.coalescer.add(
+        run.id,
+        `${this.line(o)}. You are handling this; ${this.detailHint(o)}${todo(o.change.kind)}`,
+      );
       if (sub.taskId !== null) {
         this.handling.set(`${sub.taskId}|${o.itemKey}|${o.change.observationKey}`, {
           runId: run.id,
@@ -668,4 +671,21 @@ export class SubscriptionsService {
       );
     }
   }
+}
+
+/**
+ * What handling means, for the events that have one obvious next step. Luke 12/17: workers saw a
+ * conflict and stopped instead of fixing it.
+ */
+function todo(kind: string): string {
+  if (kind === 'pr.conflict') {
+    return ". Fix it now: fetch the PR's base branch, merge it into your branch, resolve every conflict keeping both sides' intent, run the checks, commit and push. Do not stop at the conflict or wait to be told; ask only if the two sides truly contradict each other.";
+  }
+  if (kind === 'pr.ci_failed') {
+    return '. Fix it now: read the failing check, reproduce it, fix the cause, commit and push.';
+  }
+  if (kind === 'pr.changes_requested' || kind === 'pr.commented') {
+    return '. Do what the reviewer asks if it is in scope, commit and push; ask if it is not.';
+  }
+  return '';
 }

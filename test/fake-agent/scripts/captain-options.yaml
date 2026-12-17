@@ -1,0 +1,21 @@
+# Captain asked for complex work with more than one sensible split (#108): a draft root with three
+# first-level options of three subtasks each, every option's one-line trade-off in its brief. In B
+# each subtask waits on the one before.
+reply: 'Captain: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task new "Export rework" --phase draft --brief "rework export" --acceptance "all formats export" --json | $J data.task.id)
+      for O in "A by format|parallel, more merges" "B by layer|serial, low risk" "C spike first|slowest, least rework"; do
+        NAME=${O%%|*}
+        WHY=${O#*|}
+        OPT=$(capi task new "Option $NAME" --parent "$ROOT" --option --brief "$WHY" --json | $J data.task.id)
+        P=""
+        for I in 1 2 3; do
+          K=$(capi task new "${NAME%% *}$I" --parent "$OPT" --brief "do ${NAME%% *}$I" --acceptance "${NAME%% *}$I done" --json | $J data.task.id)
+          if [ -n "$P" ] && [ "${NAME%% *}" = B ]; then capi task block "$P" "$K" --json >/dev/null; fi
+          P=$K
+        done
+      done
+  - stop: 'Three ways to split this; pick one.'

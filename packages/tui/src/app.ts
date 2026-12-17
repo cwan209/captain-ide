@@ -1,4 +1,5 @@
 import type { Credential, TaskNode } from '@captain/protocol';
+import { z } from 'zod';
 import { hitAt, type HitTarget } from './hits.ts';
 import { type InputEvent, type Key, KeyParser, type Mouse } from './keys.ts';
 import {
@@ -18,22 +19,27 @@ import { layoutBoxes, listOrder } from './tree.ts';
 import {
   type Archived,
   asksFor,
+  cardAsk,
   currentTree,
   homeRoot,
   initialUi,
+  type Menu,
   type MenuAction,
   nextNeedsYou,
   stepTree,
   openTask,
+  type Prompt,
   type Ui,
 } from './ui.ts';
 import { cleanNotice, notices, notifySequence, type Seen, seenOf } from './notify.ts';
+import { rawLines } from './raw.ts';
 import {
   drawArchived,
   drawHelp,
   drawHome,
   drawMenu,
   drawOutput,
+  captainTerminal,
   focusId,
   drawTask,
   type Output,
@@ -197,8 +203,15 @@ export class App {
         if (l.group === 'PR' && l.url) this.deps.store.watchPr(l.url);
     }
     if (this.ui.screen.kind === 'home') {
-      drawHome(g, d, this.ui);
-      this.setPane(null, null);
+      const frame = drawHome(g, d, this.ui, this.pane);
+      this.setPane(captainTerminal(d) ? d.captain.runId : null, frame.termArea);
+      if (this.pane && frame.termArea) {
+        const again = new Grid(g.cols, g.rows);
+        drawHome(again, d, this.ui, this.pane);
+        this.overlays(again);
+        this.flush(again);
+        return;
+      }
     } else {
       const sel = tree?.sel ?? null;
       const run = sel ? runOf(d, sel) : null;
@@ -288,6 +301,37 @@ export class App {
       this.schedule();
     }, FLASH_MS);
     this.schedule();
+  }
+
+  /** ^b r: what Captain actually did (tool calls, results), newest at the bottom. */
+  private async openRaw(): Promise<void> {
+    try {
+      const r = await this.deps.store.call('captain.raw', { limit: 400 });
+      // Starts at the end: the latest events are what it is opened for (drawOutput clamps).
+      this.output = {
+        title: `captain 原始事件${r.truncated ? '（只显示最近的）' : ''}`,
+        text: rawLines(r.events),
+        top: Number.MAX_SAFE_INTEGER,
+      };
+    } catch (e) {
+      this.flash(e instanceof Error ? e.message : String(e), true);
+    }
+    this.schedule();
+  }
+
+  /**
+   * ^b t: Captain's chat ↔ its real Claude Code terminal, like Ctrl+` in the web app. The daemon
+   * stops the headless session and resumes the same one in a pty (and back), so nothing is lost.
+   */
+  private toggleCaptainTerminal(): void {
+    const on = this.data.captain.mode !== 'terminal';
+    this.ui.screen = { kind: 'home' };
+    this.ui.homeFocus = 'chat';
+    this.flash(on ? 'captain 切到终端…' : 'captain 回到聊天…');
+    void this.act(
+      () => this.deps.store.call('captain.terminal', { on }),
+      on ? 'captain 在终端里了（^b t 回聊天）' : 'captain 回到聊天',
+    );
   }
 
   /** Bell and desktop notification for background changes; 🔵 for finished tasks not looked at. */
@@ -385,7 +429,10 @@ export class App {
   }
 
   private termFocused(): boolean {
-    return this.ui.screen.kind === 'task' && this.ui.taskFocus === 'term' && this.pane !== null;
+    if (this.pane === null) return false;
+    if (this.ui.screen.kind === 'home')
+      return this.ui.homeFocus === 'chat' && this.pane.runId === this.data.captain.runId;
+    return this.ui.taskFocus === 'term';
   }
 
   private editing(): boolean {
@@ -393,7 +440,7 @@ export class App {
     return (
       ui.inline !== null ||
       ui.reply !== null ||
-      (ui.screen.kind === 'home' && ui.homeFocus === 'chat')
+      (ui.screen.kind === 'home' && ui.homeFocus === 'chat' && !captainTerminal(this.data))
     );
   }
 
@@ -427,6 +474,12 @@ export class App {
         ui.screen = { kind: 'home' };
         ui.homeFocus = 'chat';
         return;
+      case 't':
+        this.toggleCaptainTerminal();
+        return;
+      case 'r':
+        void this.openRaw();
+        return;
       case 'n':
       case 'p': {
         const cur = ui.screen.kind === 'task' ? ui.screen.rootId : homeRoot(d, ui)?.id;
@@ -444,6 +497,11 @@ export class App {
       case 'o':
       case 'left':
       case 'right':
+        // Home with Captain's terminal: keys go into it, so this is the way out of it.
+        if (ui.screen.kind === 'home' && captainTerminal(d)) {
+          ui.homeFocus = ui.homeFocus === 'chat' ? 'tasks' : 'chat';
+          return;
+        }
         if (ui.screen.kind === 'task') {
           ui.taskFocus = ui.taskFocus === 'term' ? 'tree' : this.pane ? 'term' : 'tree';
           if (ui.taskFocus === 'tree') ui.zoom = false;
@@ -558,6 +616,10 @@ export class App {
       nextNeedsYou(d, ui);
       return;
     }
+    if (k.name === 'm' && (ui.homeFocus === 'tasks' || ui.homeFocus === 'tree')) {
+      this.menuForSelection();
+      return;
+    }
     if (k.name === '}' || k.name === '{') {
       stepTree(d, ui, k.name === '}' ? 1 : -1);
       return;
@@ -648,6 +710,10 @@ export class App {
       ui.treeMode = ui.treeMode === 'boxes' ? 'list' : 'boxes';
       return;
     }
+    if (k.name === 'm' && ui.taskFocus === 'tree') {
+      this.menuForSelection();
+      return;
+    }
     if (k.name === 'escape' && ui.taskFocus === 'links') {
       ui.taskFocus = 'tree';
       return;
@@ -657,10 +723,12 @@ export class App {
       this.linksKey(k, tree?.nodes[0] ?? null);
       return;
     }
+    // A second p confirms only when nothing else was pressed in between.
+    if (k.name !== 'p') this.planArmed = null;
     if (this.moveTree(k)) return;
     const sel = tree?.sel;
     if (!sel) return;
-    const ask = asksFor(d, sel.id)[0];
+    const ask = cardAsk(d, sel.id);
     switch (k.name) {
       case 'enter':
         if (this.pane) ui.taskFocus = 'term';
@@ -673,7 +741,8 @@ export class App {
         this.verify(sel);
         return;
       case 'y':
-        if (ask?.kind === 'permission')
+        if (ask?.kind === 'plan_review') this.approvePlan(ask.taskId);
+        else if (ask?.kind === 'permission')
           void this.act(
             () => this.deps.store.call('ask.decide', { id: ask.id, decision: 'allow' }),
             '已允许',
@@ -681,6 +750,8 @@ export class App {
         return;
       case 'n':
         if (ask?.kind === 'permission') ui.reply = { askId: ask.id, kind: 'deny', text: '' };
+        else if (ask?.kind === 'plan_review')
+          ui.reply = { askId: ask.id, kind: 'sendback', text: '' };
         return;
       case 'r':
         if (ask) {
@@ -698,14 +769,35 @@ export class App {
         }
         return;
       case 'a':
-        if (ask && ask.kind !== 'permission')
+        if (ask && ask.kind !== 'permission' && ask.kind !== 'plan_review')
           ui.reply = { askId: ask.id, kind: 'answer', text: '' };
+        return;
+      case 'e':
+        // Kept per ask, so the next card starts folded again.
+        if (ask) ui.askExpanded = ui.askExpanded === ask.id ? null : ask.id;
         return;
       case 'x':
         if (ask && ask.kind !== 'permission')
           void this.act(() => this.deps.store.call('ask.dismiss', { id: ask.id }), '已不处理');
         return;
+      case 'p':
+        this.pickOption(sel);
+        return;
     }
+  }
+
+  /** `y` on a plan review: approve the draft tree as shown (CAS on the root's version). */
+  private approvePlan(rootId: string | null): void {
+    const root = rootId === null ? undefined : this.data.nodes.find((n) => n.id === rootId);
+    if (!root) return;
+    this.deps.store.call('plan.approve', { id: root.id, expectVersion: root.version }).then(
+      () => {
+        this.flash('已批准，开始按计划跑');
+      },
+      (e: unknown) => {
+        this.flash(approveRefusal(e), true);
+      },
+    );
   }
 
   /**
@@ -719,6 +811,26 @@ export class App {
       `已开始重验「${n.title}」`,
     );
   }
+
+  /** #108: keep the selected plan option; asks for the same key twice, like archiving. */
+  private pickOption(sel: TaskNode): void {
+    if (!sel.isOption) {
+      this.flash('选中一个 🔀 方案再按 p', true);
+      return;
+    }
+    if (this.planArmed !== `pick:${sel.id}`) {
+      this.planArmed = `pick:${sel.id}`;
+      this.flash(`再按一次 p，选「${sel.title}」（其他方案归档，^b h 里还能看）`);
+      return;
+    }
+    this.planArmed = null;
+    void this.act(
+      () => this.deps.store.call('plan.pick', { id: sel.id, expectVersion: sel.version }),
+      `已选「${sel.title}」，看一遍子任务再批准计划`,
+    );
+  }
+
+  private planArmed: string | null = null;
 
   /** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
   private leaderFor(n: TaskNode): string | null {
@@ -929,18 +1041,9 @@ export class App {
           void (async () => {
             try {
               const r = await this.deps.store.call('task.delete', { id }, { dryRun: true });
-              const warn = [
-                r.dirtyWorktrees.length > 0
-                  ? `${String(r.dirtyWorktrees.length)} 个工作区有未提交改动`
-                  : '',
-                r.unmergedBranches.length > 0
-                  ? `${String(r.unmergedBranches.length)} 个分支未合并`
-                  : '',
-                r.openPrs.length > 0 ? `${String(r.openPrs.length)} 个 PR 还开着` : '',
-              ].filter((x) => x !== '');
               a.armed = {
                 id,
-                summary: `会删掉 ${String(r.tasks)} 个任务、${String(r.runs)} 个 run 和它们的日志${warn.length > 0 ? `；注意：${warn.join('，')}` : ''}。再按一次 D 彻底删除，不能恢复`,
+                summary: `${deleteSummary(r)}。再按一次 D 彻底删除，不能恢复`,
               };
             } catch (e) {
               this.flash(e instanceof Error ? e.message : String(e), true);
@@ -970,7 +1073,7 @@ export class App {
       ui.menu = null;
       if (hit?.kind === 'menu' && m.button === 'left') {
         const item = menu.items[hit.index];
-        if (item) this.runMenu(item.action, menu.nodeId);
+        if (item) this.pickMenu(menu, item.action);
       }
       return;
     }
@@ -996,7 +1099,7 @@ export class App {
     const double = this.lastClick?.key === key && now - this.lastClick.at < DOUBLE_CLICK_MS;
     this.lastClick = double ? null : { key, at: now };
     if (m.button === 'right') {
-      if (hit.kind === 'node') this.openMenu(hit.id, m.x, m.y);
+      if (hit.kind === 'node' || hit.kind === 'top') this.openMenu(hit.id, m.x, m.y);
       return;
     }
     if (m.button === 'left') this.click(hit, double);
@@ -1069,7 +1172,10 @@ export class App {
   private wheel(hit: HitTarget, dir: -1 | 1): void {
     const ui = this.ui;
     const step = (name: string): Key => ({ name, raw: '', ctrl: false, alt: false, shift: false });
-    if (hit.kind === 'task-focus' && hit.focus === 'term') {
+    if (
+      (hit.kind === 'task-focus' && hit.focus === 'term') ||
+      (hit.kind === 'home-focus' && hit.focus === 'chat' && captainTerminal(this.data))
+    ) {
       this.pane?.scroll(dir * 3);
       return;
     }
@@ -1106,14 +1212,36 @@ export class App {
     const ask = asksFor(d, nodeId)[0];
     const items: { label: string; action: MenuAction }[] = [];
     if (this.ui.screen.kind === 'home') items.push({ label: '打开任务页', action: 'open' });
-    items.push({ label: '发消息（经 captain）', action: 'message' });
+    items.push({
+      label: run?.endedAt === null ? '发消息（直接给 agent）' : '发消息（经 captain）',
+      action: 'message',
+    });
     if (run?.endedAt === null) items.push({ label: '接管终端', action: 'takeover' });
     if (ask?.kind === 'permission') {
       items.push({ label: '允许', action: 'allow' });
       items.push({ label: '拒绝', action: 'deny' });
     }
+    items.push(...taskActions(node, run));
     items.push({ label: '在浏览器打开', action: 'browser' });
     this.ui.menu = { x, y, nodeId, items, index: 0 };
+  }
+
+  /** `m`: the menu for the selected node, drawn at its box (or row) like a right-click there. */
+  private menuForSelection(): void {
+    const d = this.data;
+    const ui = this.ui;
+    const node =
+      ui.screen.kind === 'home' && ui.homeFocus === 'tasks'
+        ? homeRoot(d, ui)
+        : (currentTree(d, ui)?.sel ?? null);
+    if (!node) {
+      this.flash('先选一个任务', true);
+      return;
+    }
+    const at = this.last?.hits.find(
+      (h) => (h.target.kind === 'node' || h.target.kind === 'top') && h.target.id === node.id,
+    );
+    this.openMenu(node.id, at ? at.x + 2 : 4, at ? at.y + 1 : 2);
   }
 
   private menuKey(k: Key): void {
@@ -1126,8 +1254,54 @@ export class App {
     else if (k.name === 'enter') {
       this.ui.menu = null;
       const item = menu.items[menu.index];
-      if (item) this.runMenu(item.action, menu.nodeId);
+      if (item) this.pickMenu(menu, item.action);
     }
+  }
+
+  /** Archive and delete ask twice: the first pick re-opens the menu with the item armed. */
+  private pickMenu(menu: Menu, action: MenuAction): void {
+    if ((action === 'archive' || action === 'delete') && menu.armed !== action) {
+      void this.armMenu(menu, action);
+      return;
+    }
+    this.runMenu(action, menu.nodeId);
+  }
+
+  private async armMenu(menu: Menu, action: 'archive' | 'delete'): Promise<void> {
+    const d = this.data;
+    const ids = new Set(subtree(d, menu.nodeId).map((n) => n.id));
+    const live = [...d.runs.values()].filter(
+      (r) => r.endedAt === null && r.taskId !== null && ids.has(r.taskId),
+    );
+    const stops = live.length > 0 ? `，先停掉 ${String(live.length)} 个 run` : '';
+    let summary =
+      action === 'archive'
+        ? `归档 ${String(ids.size)} 个任务${stops}（^b h 里能恢复）`
+        : `彻底删除 ${String(ids.size)} 个任务${stops}，不能恢复`;
+    if (action === 'delete' && live.length === 0) {
+      try {
+        const r = await this.deps.store.call('task.delete', { id: menu.nodeId }, { dryRun: true });
+        summary = `${deleteSummary(r)}，不能恢复`;
+      } catch (e) {
+        this.flash(e instanceof Error ? e.message : String(e), true);
+        return;
+      }
+    }
+    const items = menu.items.map((it) =>
+      it.action === action
+        ? {
+            ...it,
+            label: action === 'archive' ? '⚠ 再按 enter 确认归档' : '⚠ 再按 enter 确认彻底删除',
+          }
+        : it,
+    );
+    // Enter confirms: the armed item is selected even when the first pick was a click.
+    const index = Math.max(
+      0,
+      items.findIndex((it) => it.action === action),
+    );
+    this.ui.menu = { ...menu, items, index, armed: action };
+    this.flash(summary, action === 'delete');
   }
 
   private runMenu(action: MenuAction, nodeId: string): void {
@@ -1162,6 +1336,140 @@ export class App {
         return;
       case 'browser':
         void this.openInBrowser();
+        return;
+      case 'start':
+      case 'rerun':
+      case 'stop':
+      case 'done':
+      case 'cancel':
+      case 'blocked':
+      case 'reopen':
+      case 'verify':
+      case 'child':
+      case 'rename':
+      case 'brief':
+      case 'acceptance':
+      case 'model':
+      case 'archive':
+      case 'delete':
+        this.taskAction(action, nodeId);
+        return;
+    }
+  }
+
+  private taskAction(action: MenuAction, nodeId: string): void {
+    const d = this.data;
+    const ui = this.ui;
+    const store = this.deps.store;
+    const node = d.nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    const run = runOf(d, node);
+    const live = run?.endedAt === null ? run : null;
+    const intent = (to: 'done' | 'cancelled' | 'blocked' | 'todo', ok: string) =>
+      void this.act(
+        () =>
+          store.call('task.update', {
+            id: node.id,
+            expectVersion: node.version,
+            patch: { intent: to },
+          }),
+        ok,
+      );
+    const edit = (field: 'title' | 'brief' | 'acceptance' | 'model', label: string) => {
+      const value = field === 'model' ? (node.model ?? '') : node[field];
+      ui.prompt = {
+        kind: 'edit',
+        field,
+        label,
+        text: field === 'brief' || field === 'acceptance' ? toLine(value) : value,
+        taskId: node.id,
+        version: node.version,
+      };
+    };
+    switch (action) {
+      case 'start':
+        void this.act(
+          () => store.call('run.start', { taskId: node.id }),
+          `已启动「${node.title}」`,
+        );
+        return;
+      case 'rerun':
+        ui.prompt = {
+          kind: 'rerun',
+          label: live ? '停掉现在的 run，用这个模型重跑' : '用这个模型重跑',
+          text: run?.model ?? node.model ?? '',
+          taskId: node.id,
+        };
+        return;
+      case 'stop':
+        if (live)
+          void this.act(
+            () => store.call('run.stop', { id: live.id }, { confirmed: true }),
+            `已停止「${node.title}」的 run`,
+          );
+        return;
+      case 'done':
+        // The daemon stops a done task's runs; say so, it was a surprise on the Mac mini.
+        intent('done', `「${node.title}」标为完成${live ? '，正在跑的 run 会被停掉' : ''}`);
+        return;
+      case 'cancel':
+        intent('cancelled', `「${node.title}」已取消${live ? '，正在跑的 run 会被停掉' : ''}`);
+        return;
+      case 'blocked':
+        intent('blocked', `「${node.title}」标为卡住`);
+        return;
+      case 'reopen':
+        intent('todo', `「${node.title}」重新打开`);
+        return;
+      case 'verify':
+        void this.act(
+          () => store.call('task.verify', { id: node.id }),
+          `已开始验收「${node.title}」（verifier 跑完结果进树和等你）`,
+        );
+        return;
+      case 'child':
+        ui.prompt = {
+          kind: 'child',
+          label: `「${node.title}」下加子任务`,
+          text: '',
+          taskId: node.id,
+        };
+        return;
+      case 'rename':
+        edit('title', '改名');
+        return;
+      case 'brief':
+        edit('brief', '改 brief（⏎ 是换行，⌥enter 加一个）');
+        return;
+      case 'acceptance':
+        edit('acceptance', '改验收标准（⏎ 是换行，⌥enter 加一个）');
+        return;
+      case 'model':
+        edit('model', '改模型（haiku / sonnet / opus，空 = 默认）');
+        return;
+      case 'archive':
+        void this.act(async () => {
+          await store.call('task.archive', { id: node.id, stopRuns: true });
+          if (node.parentId === null) ui.screen = { kind: 'home' };
+        }, `已归档「${node.title}」（^b h 能恢复）`);
+        return;
+      case 'delete':
+        void this.act(async () => {
+          // The daemon refuses to delete a subtree with live runs; the person already confirmed.
+          const ids = new Set(subtree(d, node.id).map((n) => n.id));
+          for (const r of d.runs.values())
+            if (r.endedAt === null && r.taskId !== null && ids.has(r.taskId))
+              await store.call('run.stop', { id: r.id, force: true }, { confirmed: true });
+          await store.call('task.delete', { id: node.id }, { confirmed: true });
+          if (node.parentId === null) ui.screen = { kind: 'home' };
+        }, `已彻底删除「${node.title}」`);
+        return;
+      case 'open':
+      case 'message':
+      case 'takeover':
+      case 'allow':
+      case 'deny':
+      case 'browser':
         return;
     }
   }
@@ -1203,8 +1511,12 @@ export class App {
         p.text = Array.from(p.text).slice(0, -1).join('');
         return;
       case 'enter':
+        if (k.alt && p.kind === 'edit') {
+          p.text += ' ⏎ ';
+          return;
+        }
         this.ui.prompt = null;
-        this.submitPrompt(p.kind, p.text.trim(), p.taskId, p.version);
+        this.submitPrompt(p, p.text.trim());
         return;
       default:
         if (k.ctrl && k.name === 'u') p.text = '';
@@ -1213,14 +1525,43 @@ export class App {
     }
   }
 
-  private submitPrompt(
-    kind: 'new' | 'rename' | 'command',
-    text: string,
-    taskId?: string,
-    version?: number,
-  ): void {
-    if (text === '') return;
+  private submitPrompt(p: Prompt, text: string): void {
+    const { kind, taskId, version } = p;
     const store = this.deps.store;
+    if (kind === 'edit' && taskId !== undefined && version !== undefined && p.field) {
+      const field = p.field;
+      // Clearing the model means "use the default"; an empty title is not allowed.
+      if (text === '' && field !== 'model') return;
+      const value = field === 'brief' || field === 'acceptance' ? fromLine(text) : text;
+      void this.act(
+        () =>
+          store.call('task.update', {
+            id: taskId,
+            expectVersion: version,
+            patch: field === 'model' ? { model: value === '' ? null : value } : { [field]: value },
+          }),
+        '已保存',
+      );
+      return;
+    }
+    if (text === '') return;
+    if (kind === 'child' && taskId !== undefined) {
+      void this.act(async () => {
+        const { task } = await store.call('task.create', { title: text, parentId: taskId });
+        this.ui.treeSel.set(rootOf(this.data, taskId), task.id);
+      }, `已加子任务「${text}」`);
+      return;
+    }
+    if (kind === 'rerun' && taskId !== undefined) {
+      void this.act(async () => {
+        const node = this.data.nodes.find((n) => n.id === taskId);
+        const run = node ? runOf(this.data, node) : null;
+        if (run?.endedAt === null)
+          await store.call('run.stop', { id: run.id }, { confirmed: true });
+        await store.call('run.start', { taskId, model: text });
+      }, `已用 ${text} 重跑`);
+      return;
+    }
     if (kind === 'new') {
       void this.act(async () => {
         const { task } = await store.call('task.create', { title: text });
@@ -1349,8 +1690,19 @@ export class App {
       const node = d.nodes.find((n) => n.id === ui.inline?.nodeId);
       ui.inline = null;
       if (text === '' || !node) return;
-      // Captain routes it (canvas decision): it gets the task's id to find the agent, the person
-      // never sees ids.
+      // A node with a live agent gets the message straight from you, so the agent reads it as your
+      // own words (#132): relayed by Captain it reads as another Claude session's, and the agent
+      // rightly refuses what only you can allow.
+      const run = runOf(d, node);
+      if (run?.endedAt === null) {
+        void this.act(
+          () => this.deps.store.call('run.send', { id: run.id, text }),
+          '已直接发给 agent（以你的身份），回复在它的终端里',
+        );
+        return;
+      }
+      // No agent yet: Captain routes it (canvas decision), with the task's id to find the work; the
+      // person never sees ids.
       const msg = `[关于任务「${node.title}」(${node.id.slice(-8)})] ${text}`;
       void this.act(
         () => this.deps.store.call('captain.send', { text: msg }),
@@ -1374,8 +1726,9 @@ export class App {
       else if (r.text.trim() !== '')
         void this.act(
           () => this.deps.store.call('ask.answer', { id: r.askId, text: r.text.trim() }),
-          '已回答',
+          r.kind === 'sendback' ? '已打回，备注发给了 captain' : '已回答',
         );
+      else if (r.kind === 'sendback') this.flash('打回要写一句为什么', true);
       return;
     }
     const text = ui.chatInput.trim();
@@ -1393,6 +1746,30 @@ export class App {
       this.flash(e instanceof Error ? e.message : String(e), true);
     }
   }
+}
+
+// Loose on purpose: a newer daemon may add problem kinds; those show by name.
+const REFUSAL = z.object({
+  data: z.object({ problems: z.array(z.object({ problem: z.string(), message: z.string() })) }),
+});
+const PROBLEM_TEXT = {
+  no_brief: '缺 brief',
+  no_acceptance: '缺完成条件',
+  deadlock: '依赖成环，永远开始不了',
+  parent_is_draft: '上级计划还是草稿',
+  unpicked_options: '还有没选的拆分方案',
+} as const;
+
+/** plan.approve's refusal in the TUI's language: each leaf and what it lacks. */
+export function approveRefusal(e: unknown): string {
+  const r = REFUSAL.safeParse(e);
+  if (!r.success) return `批准失败：${e instanceof Error ? e.message : String(e)}`;
+  const parts = r.data.data.problems.map((p) => {
+    const title = /^"(.+?)"/.exec(p.message)?.[1];
+    const what = (PROBLEM_TEXT as Record<string, string | undefined>)[p.problem] ?? p.problem;
+    return title === undefined ? what : `「${title}」${what}`;
+  });
+  return `批准被拒：${parts.join('；')}`;
 }
 
 /** For callers that know a node id and want the page it lives on. */
@@ -1421,4 +1798,59 @@ export function splitArgs(line: string): string[] {
   }
   if (any || cur !== '') out.push(cur);
   return out;
+}
+
+/** The task part of a node's menu, by what makes sense in its state. */
+function taskActions(
+  node: TaskNode,
+  run: ReturnType<typeof runOf>,
+): { label: string; action: MenuAction }[] {
+  const live = run?.endedAt === null;
+  const closed = node.intent === 'done' || node.intent === 'cancelled';
+  const out: { label: string; action: MenuAction }[] = [];
+  if (live) out.push({ label: '停止 run', action: 'stop' });
+  else if (!closed) out.push({ label: '启动 run', action: 'start' });
+  out.push({ label: '换模型重跑…', action: 'rerun' });
+  if (closed) out.push({ label: '重新打开', action: 'reopen' });
+  else {
+    out.push({ label: '标为完成', action: 'done' });
+    out.push({ label: '取消任务', action: 'cancel' });
+    if (node.intent !== 'blocked') out.push({ label: '标为卡住', action: 'blocked' });
+  }
+  out.push({ label: '验收（跑 verifier）', action: 'verify' });
+  out.push({ label: '加子任务…', action: 'child' });
+  out.push({ label: '改名…', action: 'rename' });
+  out.push({ label: '改 brief…', action: 'brief' });
+  out.push({ label: '改验收标准…', action: 'acceptance' });
+  out.push({ label: '改模型…', action: 'model' });
+  out.push({ label: '归档…', action: 'archive' });
+  out.push({ label: '删除…', action: 'delete' });
+  return out;
+}
+
+/** Multi-line text in the one-line prompt: line breaks show as ⏎ and come back on save. */
+function toLine(text: string): string {
+  return text.replace(/\r?\n/g, ' ⏎ ');
+}
+
+function fromLine(text: string): string {
+  return text
+    .split(/ ?⏎ ?/)
+    .map((l) => l.trimEnd())
+    .join('\n');
+}
+
+function deleteSummary(r: {
+  tasks: number;
+  runs: number;
+  dirtyWorktrees: string[];
+  unmergedBranches: string[];
+  openPrs: string[];
+}): string {
+  const warn = [
+    r.dirtyWorktrees.length > 0 ? `${String(r.dirtyWorktrees.length)} 个工作区有未提交改动` : '',
+    r.unmergedBranches.length > 0 ? `${String(r.unmergedBranches.length)} 个分支未合并` : '',
+    r.openPrs.length > 0 ? `${String(r.openPrs.length)} 个 PR 还开着` : '',
+  ].filter((x) => x !== '');
+  return `会删掉 ${String(r.tasks)} 个任务、${String(r.runs)} 个 run 和它们的日志${warn.length > 0 ? `；注意：${warn.join('，')}` : ''}`;
 }

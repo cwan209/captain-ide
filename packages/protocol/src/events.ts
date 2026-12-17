@@ -18,6 +18,11 @@ export const EVENT_TYPES = [
   'task.deleted', // tombstone (§5.9)
   /** A verification of the task's work finished (entity task, payload { verdict }). */
   'task.verdict_recorded',
+  /**
+   * One plan option was picked (entity: the planned task; payload { picked, kept, dropped }). The
+   * moves and archives it caused have their own events; this one says why they happened.
+   */
+  'plan.picked',
   'run.created',
   'run.started',
   'run.state_changed',

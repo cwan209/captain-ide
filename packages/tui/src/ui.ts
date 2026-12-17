@@ -20,8 +20,13 @@ export interface Ui {
   archived: Archived | null;
   /** `i` on a tree node: the message being typed inside the node's box. */
   inline: { nodeId: string; text: string } | null;
-  /** `n` on a permission card, or `a` on a question: the text being typed under the card. */
-  reply: { askId: string; kind: 'deny' | 'answer'; text: string } | null;
+  /**
+   * `n` on a permission card, `a` on a question, `n` on a plan review (send back to Captain): the
+   * text being typed under the card.
+   */
+  reply: { askId: string; kind: 'deny' | 'answer' | 'sendback'; text: string } | null;
+  /** `e` on a node with an ask: that ask's card shows the whole request (the command, the diff). */
+  askExpanded: string | null;
   zoom: boolean;
   /** Right-click menu on a tree node; keys and clicks go to it while open. */
   menu: Menu | null;
@@ -46,7 +51,29 @@ export interface Archived {
   loading: boolean;
 }
 
-export type MenuAction = 'open' | 'message' | 'takeover' | 'allow' | 'deny' | 'browser';
+export type MenuAction =
+  | 'open'
+  | 'message'
+  | 'takeover'
+  | 'allow'
+  | 'deny'
+  | 'browser'
+  // Task actions (m or right-click): the things the CLI could do and the TUI could not.
+  | 'start'
+  | 'rerun'
+  | 'stop'
+  | 'done'
+  | 'cancel'
+  | 'blocked'
+  | 'reopen'
+  | 'verify'
+  | 'child'
+  | 'rename'
+  | 'brief'
+  | 'acceptance'
+  | 'model'
+  | 'archive'
+  | 'delete';
 
 export interface Menu {
   x: number;
@@ -54,10 +81,14 @@ export interface Menu {
   nodeId: string;
   items: { label: string; action: MenuAction }[];
   index: number;
+  /** Archive and delete take a second enter on the same item; this is the first one. */
+  armed?: MenuAction;
 }
 
 export interface Prompt {
-  kind: 'new' | 'rename' | 'command';
+  kind: 'new' | 'rename' | 'command' | 'edit' | 'child' | 'rerun';
+  /** edit: which field of taskId the text replaces. */
+  field?: 'title' | 'brief' | 'acceptance' | 'model';
   label: string;
   text: string;
   /** rename: the task and the version read when the prompt opened (task.update is CAS). */
@@ -81,6 +112,7 @@ export function initialUi(): Ui {
     archived: null,
     inline: null,
     reply: null,
+    askExpanded: null,
     zoom: false,
     menu: null,
     scrollMode: false,
@@ -113,6 +145,40 @@ export function currentTree(
 
 export function asksFor(d: Data, taskId: string): Ask[] {
   return d.asks.filter((a) => a.taskId === taskId);
+}
+
+/**
+ * The ask a node's card shows: its own, else its tree's plan review, so the plan can be approved
+ * or sent back from whichever node is being read.
+ */
+export function cardAsk(d: Data, nodeId: string): Ask | undefined {
+  return asksFor(d, nodeId)[0] ?? planReview(d, rootOf(d, nodeId));
+}
+
+export function planReview(d: Data, rootId: string): Ask | undefined {
+  return d.asks.find((a) => a.kind === 'plan_review' && a.taskId === rootId);
+}
+
+/** What a reviewer should know before pressing y: size of the draft and leaves approve would refuse. */
+export function planSummary(
+  d: Data,
+  rootId: string,
+): { drafts: number; missing: string[]; options: number } {
+  const all = subtree(d, rootId).filter((n) => n.intent !== 'cancelled' && n.archivedAt === null);
+  // Unpicked split options (#108) are alternatives, not parts of the plan: counted apart.
+  const options = all.filter((n) => n.isOption).length;
+  const inOption = new Set<string>();
+  for (const n of all) {
+    if (n.isOption || (n.parentId !== null && inOption.has(n.parentId))) inOption.add(n.id);
+  }
+  const live = all.filter((n) => !inOption.has(n.id));
+  const nodes = live.filter((n) => n.phase === 'draft');
+  const parents = new Set(live.map((n) => n.parentId));
+  const missing = nodes
+    .filter((n) => !parents.has(n.id))
+    .filter((n) => n.brief.trim() === '' || n.acceptance.trim() === '')
+    .map((n) => n.title);
+  return { drafts: nodes.length, missing, options };
 }
 
 /** Open a task page with `nodeId` selected (Needs you, enter on Home). */

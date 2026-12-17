@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { RoleSchema, type Role } from '@captain/protocol';
 import { z } from 'zod';
+import { ReplyStyleConfigSchema } from './domains/policies/index.ts';
 
 /**
  * What agents get from `~/.captain/config.json` (§15): MCP servers per role and whether the
@@ -47,6 +48,10 @@ export const AgentConfigSchema = z.looseObject({
       pullRequest: z.enum(['draft', 'ready', 'off']).optional(),
     })
     .optional(),
+  /** §12 reply style check: rules for the replies people read (domains/policies). */
+  replyStyle: ReplyStyleConfigSchema.optional(),
+  /** §5.3 replay: a live run's screen is saved as a keyframe this often; 0 turns it off. */
+  terminal: z.object({ keyframeEveryMin: z.number().min(0).max(1440).optional() }).optional(),
   mcp: z
     .object({
       servers: z.record(NameSchema, z.looseObject({})),
@@ -55,6 +60,9 @@ export const AgentConfigSchema = z.looseObject({
     .optional(),
 });
 export type AgentConfig = z.infer<typeof AgentConfigSchema>;
+
+type Section = keyof typeof AgentConfigSchema.shape;
+const SECTIONS = Object.keys(AgentConfigSchema.shape) as Section[];
 
 export interface AgentSetup {
   mcpServers?: Record<string, unknown>;
@@ -65,7 +73,11 @@ export interface AgentSetup {
 export type ReadText = (path: string) => string;
 const readText: ReadText = (p) => readFileSync(p, 'utf8');
 
-/** config.json, or an error to log; a missing file is an empty config. */
+/**
+ * config.json, with every problem to log. Each section is parsed on its own and a bad one is
+ * dropped alone: a typo in a new section (a reply-style regex) must not switch off the person's
+ * MCP servers or verify commands. A file that isn't a JSON object is an empty config.
+ */
 export function loadAgentConfig(
   home: string,
   read: ReadText = readText,
@@ -82,20 +94,34 @@ export function loadAgentConfig(
   } catch (err) {
     return { config: {}, error: `config.json is not JSON: ${String(err)}` };
   }
-  const parsed = AgentConfigSchema.safeParse(json);
-  if (!parsed.success) {
-    return { config: {}, error: `config.json: ${z.prettifyError(parsed.error)}` };
-  }
-  for (const [role, names] of Object.entries(parsed.data.mcp?.roles ?? {})) {
-    const unknown = names.filter((n) => parsed.data.mcp?.servers[n] === undefined);
-    if (unknown.length > 0) {
-      return {
-        config: {},
-        error: `config.json: mcp.roles.${role} names servers not in mcp.servers: ${unknown.join(', ')}`,
-      };
+  const whole = z.looseObject({}).safeParse(json);
+  if (!whole.success) return { config: {}, error: 'config.json: not a JSON object' };
+  const errors: string[] = [];
+  const bad = new Set<string>();
+  for (const key of SECTIONS) {
+    if (whole.data[key] === undefined) continue;
+    const one = AgentConfigSchema.shape[key].safeParse(whole.data[key]);
+    if (!one.success) {
+      bad.add(key);
+      errors.push(`config.json: ignoring "${key}": ${z.prettifyError(one.error)}`);
     }
   }
-  return { config: parsed.data };
+  const kept = Object.fromEntries(Object.entries(whole.data).filter(([k]) => !bad.has(k)));
+  const parsed = AgentConfigSchema.safeParse(kept);
+  // Every section left passed on its own; the whole can only fail if the schema grows a cross-field rule.
+  if (!parsed.success)
+    return { config: {}, error: `config.json: ${z.prettifyError(parsed.error)}` };
+  const config = parsed.data;
+  for (const [role, names] of Object.entries(config.mcp?.roles ?? {})) {
+    const unknown = names.filter((n) => config.mcp?.servers[n] === undefined);
+    if (unknown.length > 0) {
+      errors.push(
+        `config.json: ignoring "mcp": mcp.roles.${role} names servers not in mcp.servers: ${unknown.join(', ')}`,
+      );
+      return { config: { ...config, mcp: undefined }, error: errors.join('\n') };
+    }
+  }
+  return errors.length === 0 ? { config } : { config, error: errors.join('\n') };
 }
 
 const SECRET_REF = /\{\{secret:([A-Za-z0-9_-]+)\}\}/g;
