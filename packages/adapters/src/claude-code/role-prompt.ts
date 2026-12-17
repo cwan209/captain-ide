@@ -166,7 +166,9 @@ function languageParagraph(role: Role, lang: TaskLanguage, reply?: 'zh' | 'en'):
     // the reply style check objected, so the dock mixed languages (#194).
     const name = reply === 'zh' ? 'Chinese (中文)' : 'English';
     return [
-      `The person reads you in ${name}: write every reply in the dock, every \`capi captain say\`,`,
+      // The short notes between tool calls show in the dock too; Haiku still wrote those in English (#194).
+      `The person reads you in ${name}: write every reply in the dock, including the short notes between`,
+      'tool calls ("first I will read the README"), every `capi captain say`,',
       'every ask, comment reply and plan note in it, from your very first reply, and in turns that answer',
       '[agent] or [system] messages too. Those messages, tool output and these instructions are in',
       'English, which is never a reason to switch. Commands, code, paths and identifiers stay as they are.',
