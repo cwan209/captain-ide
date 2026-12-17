@@ -357,3 +357,23 @@ describe('trees without a repository (§15.2)', () => {
     expect(existsSync(place.path)).toBe(false);
   });
 });
+
+describe('integrate failures (12/17 crash)', () => {
+  test('a merge that fails rejects to its caller only, never as an unhandled rejection', async () => {
+    const { wts, task } = setup();
+    const unhandled: unknown[] = [];
+    const on = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', on);
+    try {
+      // The worktree went away under the merge (archive --stop-runs right after a commit).
+      (wts as unknown as { doIntegrate: () => Promise<never> }).doIntegrate = () =>
+        Promise.reject(new Error('git rev-parse HEAD failed'));
+      const failing = wts.integrate(task('p'));
+      await expect(failing).rejects.toBeDefined();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', on);
+    }
+  });
+});

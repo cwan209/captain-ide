@@ -223,9 +223,12 @@ export class Worktrees {
     const prev = this.merging.get(parentId) ?? Promise.resolve();
     const next = prev.catch(() => undefined).then(() => this.doIntegrate(parentId));
     this.merging.set(parentId, next);
-    void next.finally(() => {
+    // Cleanup only: callers handle the failure. A bare `.finally` would rethrow it into a promise
+    // nobody awaits, and an unhandled rejection ends captaind (archive during a merge, 12/17).
+    const done = () => {
       if (this.merging.get(parentId) === next) this.merging.delete(parentId);
-    });
+    };
+    next.then(done, done);
     return next;
   }
 
