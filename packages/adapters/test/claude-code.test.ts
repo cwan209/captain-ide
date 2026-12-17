@@ -567,26 +567,39 @@ describe('screen', () => {
 });
 
 describe('send', () => {
-  test('interactive: inbox frame with session id and msg id', () => {
-    expect(claude.send(ctx(), 'hello', 'm1')).toEqual({
-      via: 'socket',
-      path: `${spec().runDir}/inbox.sock`,
-      frame: {
-        type: 'user',
-        session_id: SESSION,
-        message: { role: 'user', content: 'hello' },
-        msg_id: 'm1',
-        priority: 'next',
+  const inbox = (content: string, id: string) => ({
+    via: 'socket',
+    path: `${spec().runDir}/inbox.sock`,
+    frame: {
+      type: 'user',
+      session_id: SESSION,
+      message: { role: 'user', content },
+      msg_id: id,
+      priority: 'next',
+    },
+  });
+
+  test('interactive, relayed (Captain, agents, daemon): inbox only, never typed (#132)', () => {
+    expect(claude.send(ctx(), 'hello', 'm1', 'relay')).toEqual([inbox('hello', 'm1')]);
+  });
+
+  test("interactive, the person's own words: typed as a paste, inbox as fallback (#132)", () => {
+    expect(claude.send(ctx(), 'line 1\nline 2\u001b[201~', 'm1', 'user')).toEqual([
+      {
+        via: 'pty',
+        bytes: '\u001b[200~line 1\nline 2[201~\u001b[201~\r',
+        requireInputPrompt: true,
       },
-    });
+      inbox('line 1\nline 2\u001b[201~', 'm1'),
+    ]);
   });
 
   test('headless: stdin line; interrupt is a control_request', () => {
     const c = ctx('working', claude.plan(spec({ role: 'verifier' })));
-    expect(claude.send(c, 'go', 'm2')).toEqual({
-      via: 'stdin',
-      line: { type: 'user', message: { role: 'user', content: 'go' } },
-    });
+    for (const from of ['user', 'relay'] as const)
+      expect(claude.send(c, 'go', 'm2', from)).toEqual([
+        { via: 'stdin', line: { type: 'user', message: { role: 'user', content: 'go' } } },
+      ]);
     expect(claude.interrupt(c)).toMatchObject({
       via: 'stdin',
       line: { type: 'control_request', request: { subtype: 'interrupt' } },

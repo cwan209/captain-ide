@@ -383,7 +383,7 @@ describe('capi tui app', () => {
     expect(w.panes.at(-1)?.sent.at(-1)).toBe('\x02');
   });
 
-  test('i sends a message to Captain naming the task; ^b 2 jumps; ^b d quits and hands back', async () => {
+  test('i on a node with a live agent sends it straight to the agent, as the person (#132); ^b 2 jumps; ^b d quits', async () => {
     const w = world();
     void w.store.start();
     const done = w.app.run();
@@ -393,9 +393,9 @@ describe('capi tui app', () => {
     expect(screen(w.app)).toContain('> 加 jitter');
     w.app.input('\r');
     await tick();
-    const sent = w.calls.find((c) => c.method === 'captain.send');
-    expect(JSON.stringify(sent?.params)).toContain('修登录重试');
-    expect(JSON.stringify(sent?.params)).toContain('加 jitter');
+    expect(w.calls.find((c) => c.method === 'captain.send')).toBeUndefined();
+    const sent = w.calls.find((c) => c.method === 'run.send');
+    expect(sent?.params).toMatchObject({ text: '加 jitter' });
 
     w.app.input('\x022');
     expect(screen(w.app)).toContain('Wiki import');
@@ -530,7 +530,7 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     let s = screen(w.app);
     for (const item of [
       '打开任务页',
-      '发消息（经 captain）',
+      '发消息（直接给 agent）',
       '接管终端',
       '允许',
       '拒绝',

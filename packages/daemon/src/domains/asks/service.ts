@@ -8,6 +8,7 @@ import {
   type Ask,
   type ParsedParamsOf,
   type RouteTo,
+  type Origin,
   type Run,
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
@@ -90,10 +91,19 @@ export class AsksService {
   answer(ctx: Ctx, p: ParsedParamsOf<'ask.answer'>): { ask: Ask } {
     const out = this.publish(this.d.core().cmd.asks.answer(ctx, p), ctx);
     if (ctx.dryRun !== true) {
-      this.tellRun(
-        out.ask.runId,
-        `[Captain] Answer to your question ${shortId(out.ask.id)} from ${ctx.actor}:\n${p.text}`,
-      );
+      // The person's answer reaches the agent as the person's own words (#132); a leader's or
+      // Captain's stays relayed, so it can't grant what only the person can.
+      if (ctx.actor === 'user')
+        this.tellRun(
+          out.ask.runId,
+          `Answer to your question ${shortId(out.ask.id)}:\n${p.text}`,
+          'user',
+        );
+      else
+        this.tellRun(
+          out.ask.runId,
+          `[Captain] Answer to your question ${shortId(out.ask.id)} from ${ctx.actor}:\n${p.text}`,
+        );
     }
     return out;
   }
@@ -148,7 +158,7 @@ export class AsksService {
     );
   }
 
-  private tellRun(runId: Run['id'] | null, text: string): void {
+  private tellRun(runId: Run['id'] | null, text: string, origin: Origin = 'system'): void {
     if (runId === null) return;
     const runs = this.d.runs();
     let run: Run;
@@ -158,7 +168,7 @@ export class AsksService {
       return;
     }
     if (!isLive(run.state) && run.state !== 'queued') return;
-    runs.sendToRun(run.id, text, 'system').catch((err: unknown) => {
+    runs.sendToRun(run.id, text, origin).catch((err: unknown) => {
       this.d.log.warn('could not tell a run about an ask', { runId, ...errorFields(err) });
     });
   }
