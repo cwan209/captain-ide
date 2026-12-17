@@ -527,6 +527,10 @@ describe('capi tui app', () => {
     expect(s).toContain('▸ 🔄 修登录重试');
     expect(s).toContain('🙋1');
     expect(s).toContain('1/3');
+    // A task with no subtasks has no count: no "0/0" and no empty bar reading as 0%.
+    const wiki = s.split('\n').find((l) => l.includes('⚪ Wiki import')) ?? '';
+    expect(wiki).not.toContain('0/0');
+    expect(wiki).not.toContain('░');
     expect(s).toContain('⇠ 复现 bug');
     expect(s.match(/app#12/g)).toHaveLength(1);
     expect(w.out().startsWith('\x1b[?1049h')).toBe(true);
