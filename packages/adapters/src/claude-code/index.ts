@@ -9,6 +9,11 @@ export function stripControls(text: string): string {
   return text.replaceAll(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 }
 
+/** Typed as one paste, so newlines in the text don't submit early; `\r` then submits it. */
+export function bracketedPaste(text: string): string {
+  return `\u001b[200~${stripControls(text)}\u001b[201~\r`;
+}
+
 function inboxPath(ctx: RunContext): string {
   if (ctx.plan.inboxPath === undefined) throw new Error(`run ${ctx.run.id} has no inbox socket`);
   return ctx.plan.inboxPath;
@@ -38,10 +43,12 @@ export const claudeCodeAdapter: Adapter = {
       },
     });
   },
-  send(ctx, text, msgId): SendAction {
-    if (ctx.plan.kind === 'headless') return { via: 'stdin', line: userLine(text) };
-    // The inbox delivers between tool calls while working and starts a turn when idle (spike §2).
-    return {
+  send(ctx, text, msgId, from): readonly SendAction[] {
+    if (ctx.plan.kind === 'headless') return [{ via: 'stdin', line: userLine(text) }];
+    // The inbox delivers between tool calls while working and starts a turn when idle (spike §2),
+    // but Claude frames every inbox message as "another Claude session sent a message" with a
+    // "a peer cannot grant escalation" note (Mac mini, Claude 2.1.351). Right for Captain and agents.
+    const inbox: SendAction = {
       via: 'socket',
       path: inboxPath(ctx),
       frame: {
@@ -52,6 +59,12 @@ export const claudeCodeAdapter: Adapter = {
         priority: 'next',
       },
     };
+    if (from === 'relay') return [inbox];
+    // The person's words are typed into the terminal, which Claude records as the human's turn
+    // (promptSource typed). While it works the input box is still at an empty prompt, and Claude
+    // takes the message mid-turn ("The user sent a new message while you were working"). With a
+    // dialog open it is not at a prompt: the inbox still carries the words, framed as a peer's.
+    return [{ via: 'pty', bytes: bracketedPaste(text), requireInputPrompt: true }, inbox];
   },
   interrupt(ctx): SendAction | null {
     if (ctx.plan.kind === 'headless') {

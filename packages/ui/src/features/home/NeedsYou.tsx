@@ -90,17 +90,42 @@ function CardHeader(props: { ask: Ask; tone: string }) {
   );
 }
 
+/** Enough for a command or a short diff; longer requests fold until asked for. */
+const PERMISSION_PREVIEW_LINES = 12;
+
 /** A tool call waiting for approval: the agent is blocked until this is decided (§8.2). */
 function PermissionCard(props: { ask: Ask }) {
   const { ask } = props;
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const decide = useMutation('ask.decide');
+  const lines = ask.body.split('\n');
+  const long = lines.length > PERMISSION_PREVIEW_LINES;
+  const shown =
+    long && !expanded ? `${lines.slice(0, PERMISSION_PREVIEW_LINES).join('\n')}\n…` : ask.body;
+  // The adapter marks the summary line of a call that would run without the sandbox (#131).
+  const outside = (lines[0] ?? '').startsWith('⚠');
   return (
-    <article className="ask-card warn" data-ask-id={ask.id} data-kind="permission">
+    <article
+      className="ask-card warn"
+      data-ask-id={ask.id}
+      data-kind="permission"
+      data-outside-sandbox={outside ? 'true' : undefined}
+    >
       <CardHeader ask={ask} tone="warn" />
       {/* Agent-written text: rendered as text, never as markup (§20.6). */}
-      <pre className="body mono ny-tool">{ask.body}</pre>
+      <pre className={`body mono ny-tool${outside ? ' ny-outside' : ''}`}>{shown}</pre>
+      {long ? (
+        <button
+          className="btn small"
+          onClick={() => {
+            setExpanded(!expanded);
+          }}
+        >
+          {expanded ? 'Show less' : `Show all ${lines.length} lines`}
+        </button>
+      ) : null}
       {denying ? (
         <form
           onSubmit={(e) => {

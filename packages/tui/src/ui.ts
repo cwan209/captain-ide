@@ -25,6 +25,8 @@ export interface Ui {
    * text being typed under the card.
    */
   reply: { askId: string; kind: 'deny' | 'answer' | 'sendback'; text: string } | null;
+  /** `e` on a node with an ask: that ask's card shows the whole request (the command, the diff). */
+  askExpanded: string | null;
   zoom: boolean;
   /** Right-click menu on a tree node; keys and clicks go to it while open. */
   menu: Menu | null;
@@ -110,6 +112,7 @@ export function initialUi(): Ui {
     archived: null,
     inline: null,
     reply: null,
+    askExpanded: null,
     zoom: false,
     menu: null,
     scrollMode: false,

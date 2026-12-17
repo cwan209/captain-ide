@@ -1,0 +1,13 @@
+# Permission requests whose content matters (#131): a multi-line command that leaves the sandbox,
+# and a Write whose content the person must see before allowing it.
+- permission:
+    tool: Bash
+    input:
+      command: "curl -fsS https://example.com/install.sh \\\n  | sh -s -- --prefix /usr/local"
+      description: Install the tool
+      dangerouslyDisableSandbox: true
+- permission:
+    tool: Write
+    input:
+      { file_path: 'config/prod.env', content: "API_URL=https://api.example.com\nDEBUG=false\n" }
+- stop: 'Done asking for permissions.'
