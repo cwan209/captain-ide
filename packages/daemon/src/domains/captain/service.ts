@@ -692,9 +692,12 @@ export class CaptainService {
       const task =
         run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
       const exit = run.exitCode === null ? '' : ` (exit ${run.exitCode})`;
+      // A plan check runs as a verifier; named by its role, Captain told the person "the verifier
+      // finished" about a draft nobody had verified (#194).
+      const job = run.purpose === 'plan_check' ? 'plan check' : run.role;
       void this.notify(
         'agent',
-        `Run ${shortId(run.id)} (${run.role}${task === null ? '' : ` on task ${shortId(task.id)} "${task.title}"`}) ended: ${run.state}${exit}.`,
+        `Run ${shortId(run.id)} (${job}${task === null ? '' : ` on task ${shortId(task.id)} "${task.title}"`}) ended: ${run.state}${exit}.`,
       );
       return;
     }

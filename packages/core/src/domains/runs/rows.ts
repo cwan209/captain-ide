@@ -27,6 +27,7 @@ export const RUN_COLUMNS: ReadonlySet<string> = new Set([
   'id',
   'task_id',
   'role',
+  'purpose',
   'adapter',
   'model',
   'effort',

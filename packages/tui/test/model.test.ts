@@ -1,6 +1,7 @@
 import type { CodeDiff, Run, TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
-import { batchOf, EMPTY, iconOf, linksOf, usd } from '../src/model.ts';
+import { batchOf, EMPTY, iconOf, linksOf, metaOf, usd } from '../src/model.ts';
+import { commentAuthor } from '../src/plancomments.ts';
 import { planSummary } from '../src/ui.ts';
 import { captainLabel, costLine } from '../src/views.ts';
 import { parsePr, prKey, prStatusText } from '../src/pr.ts';
@@ -217,6 +218,44 @@ describe('evidence while a check runs (#184)', () => {
     const fresh = { ...leaf, verdict: null } as unknown as TaskNode;
     const d = { ...EMPTY, runs: new Map([['r_v', verifier(null)]]) };
     expect(linksOf(d, [fresh], 't_a').map((l) => l.status)).toContain('🔍 检查中…');
+  });
+});
+
+describe('a plan check is not an acceptance check (#194)', () => {
+  const root = {
+    id: 't_r',
+    parentId: null,
+    title: 'Root',
+    verdict: null,
+    isOption: false,
+    badges: { total: 0, done: 0, costUsd: 0, costIsEstimate: false },
+    noRepo: true,
+    repo: null,
+    currentRunId: null,
+    leaderRunId: null,
+    pickedRunId: null,
+  } as unknown as TaskNode;
+  const checker = {
+    id: 'r_c',
+    taskId: 't_r',
+    role: 'verifier',
+    purpose: 'plan_check',
+    endedAt: null,
+  } as unknown as Run;
+  const d = { ...EMPTY, runs: new Map([[checker.id, checker]]) };
+
+  test('the node reads as being plan-checked, not verified, and keeps no stale-evidence row', () => {
+    expect(metaOf(d, root)).toContain('计划检查中…');
+    expect(metaOf(d, root)).not.toContain('验证中');
+    expect(linksOf(d, [root], 't_r').filter((l) => l.group === '证据')).toEqual([]);
+  });
+
+  test("the checker's findings are signed by the plan check, other runs by their role", () => {
+    expect(commentAuthor(d, 'run:r_c')).toBe('计划检查');
+    const worker = { id: 'r_w', role: 'worker' } as unknown as Run;
+    expect(commentAuthor({ ...d, runs: new Map([['r_w', worker]]) }, 'run:r_w')).toBe('worker');
+    expect(commentAuthor(d, 'run:r_gone')).toBe('agent');
+    expect(commentAuthor(d, 'user')).toBe('你');
   });
 });
 

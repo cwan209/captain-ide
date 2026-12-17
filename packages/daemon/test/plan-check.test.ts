@@ -133,6 +133,7 @@ describe('plan check', () => {
     expect(req).toMatchObject({
       taskId: root.id,
       role: 'verifier',
+      purpose: 'plan_check',
       model: 'haiku',
       cwd: '/wt',
       policy: CHECKER_POLICY,

@@ -11,10 +11,12 @@ import {
   linksOf,
   metaOf,
   progress,
+  runLabel,
   runOf,
   subtree,
   topLevel,
   treeItems,
+  isPlanChecking,
   isVerifying,
   verdictText,
   usd,
@@ -756,8 +758,8 @@ function drawDetail(
   if (waits.length > 0) line(`⇠ 等 ${waits.join('、')}`, S.dim);
   if (holds.length > 0) line(`⇢ ${holds.join('、')} 在等它`, S.dim);
   const verdict = verdictText(n);
-  if (isVerifying(d, n))
-    line('🔍 验证中：reviewer 在看这个节点（验收，或 K 的计划检查）', S.accent);
+  if (isVerifying(d, n)) line('🔍 验证中：reviewer 在验收这个节点', S.accent);
+  else if (isPlanChecking(d, n)) line('🔍 计划检查中：检查意见会作为评论出现在各节点上', S.accent);
   else if (verdict !== null) {
     const bad = n.verdict?.result !== 'pass';
     if (y < area.y + area.h) {
@@ -900,7 +902,7 @@ function drawTermPanel(
 ): Rect | null {
   const run = n ? runOf(d, n) : null;
   const focused = ui.taskFocus === 'term';
-  const title = run ? `${run.role} · ${run.model} · ${run.state}` : '终端';
+  const title = run ? `${runLabel(run)} · ${run.model} · ${run.state}` : '终端';
   // A finished run has no live terminal to attach to; its output stays in the run log.
   const over = run !== null && run.endedAt !== null && pane?.runId !== run.id;
   const hint = over ? '' : focused ? '接管中，自动消息已暂停 · ^b o 交还' : 'enter 接管终端';

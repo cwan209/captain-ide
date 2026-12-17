@@ -6,6 +6,7 @@ import {
   type Confidence,
   type EventType,
   type Role,
+  type RunPurpose,
   type RunId,
   type RunState,
   type TaskId,
@@ -19,6 +20,8 @@ export interface CreateRunParams {
   /** null only for the Captain run. */
   taskId: string | null;
   role: Role;
+  /** What the run is for, when its role does not say (a plan check is a verifier). */
+  purpose?: RunPurpose | null;
   adapter: string;
   model: string;
   effort?: string | null;
@@ -62,6 +65,7 @@ export const create = command('run.create', (tx, p: CreateRunParams): { run: Run
     id: RunSchema.shape.id.parse(p.id ?? tx.newId('run')),
     taskId,
     role: p.role,
+    purpose: p.purpose ?? null,
     adapter: p.adapter,
     model: p.model,
     effort: p.effort ?? null,

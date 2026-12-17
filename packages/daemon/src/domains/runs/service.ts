@@ -24,6 +24,7 @@ import {
   type ParsedParamsOf,
   type ResultOf,
   type Role,
+  type RunPurpose,
   type Run,
   type RunId,
   type RunState,
@@ -46,6 +47,8 @@ const MAX_TRUST_STARTS = 3;
 export interface StartRunRequest {
   taskId: TaskId | null;
   role: Role;
+  /** What the run is for, when its role does not say (a plan check runs as a verifier). */
+  purpose?: RunPurpose;
   brief: string;
   model: string;
   effort?: string;
@@ -339,6 +342,7 @@ export class RunsService {
         id: newRunId,
         taskId: req.taskId,
         role: req.role,
+        purpose: req.purpose ?? null,
         adapter: adapterId,
         model: req.model,
         effort: req.effort ?? null,
@@ -844,6 +848,7 @@ export class RunsService {
           {
             taskId: run.taskId,
             role: run.role,
+            ...purposeOf(run),
             brief,
             model: run.model,
             ...(run.effort === null ? {} : { effort: run.effort }),
@@ -895,6 +900,7 @@ export class RunsService {
         {
           taskId: run.taskId,
           role: run.role,
+          ...purposeOf(run),
           brief,
           model: run.model,
           ...(run.effort === null ? {} : { effort: run.effort }),
@@ -1076,4 +1082,9 @@ export class RunsService {
   static spoolFile(spoolDir: string, runId: string): string {
     return join(spoolDir, `${runId}.jsonl`);
   }
+}
+
+/** A run started again in its place does the same job (a resumed plan check is still one). */
+function purposeOf(run: Run): { purpose?: RunPurpose } {
+  return run.purpose === undefined || run.purpose === null ? {} : { purpose: run.purpose };
 }

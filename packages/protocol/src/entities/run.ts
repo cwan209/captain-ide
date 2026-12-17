@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
-import { ConfidenceSchema, RoleSchema, RunStateSchema } from '../enums.ts';
+import { ConfidenceSchema, RoleSchema, RunPurposeSchema, RunStateSchema } from '../enums.ts';
 import { RunIdSchema, TaskIdSchema } from '../ids.ts';
 
 /**
@@ -13,6 +13,8 @@ export const RunSchema = z.object({
   /** null for the Captain run. */
   taskId: TaskIdSchema.nullable(),
   role: RoleSchema,
+  /** Set when the role alone does not say what the run does (a plan check is a `verifier`); since 1.18. */
+  purpose: RunPurposeSchema.nullable().optional(),
   adapter: z.string(),
   model: z.string(),
   effort: z.string().nullable(),
