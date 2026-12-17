@@ -1,0 +1,18 @@
+# Captain plans "first the API, then the page" in prose but adds no dependency (Mac mini 12/17),
+# submits, then waits for the automatic plan check's result and records that it heard it.
+reply: 'Captain: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task new "Login" --brief "users can log in" --acceptance "login works end to end" --json | $J data.task.id)
+      capi task new "Login API" --parent "$ROOT" --brief "POST /login" --acceptance "200 on good creds" --json
+      capi task new "Login page" --parent "$ROOT" --brief "form calling /login" --acceptance "form logs in" --json
+      capi plan prose "$ROOT" --prose "First the API, then the login page on top of it." --expect-version 0 --json
+      capi plan submit "$ROOT" --note "two steps" --json
+  - wait_input: { contains: 'Plan check of', timeout: 60s }
+  - sh: |
+      set -e
+      ROOT=$(capi task tree --json | node "$FAKE_AGENT_DIR/jget.ts" data.nodes.0.id)
+      capi task log "$ROOT" --kind note --text "captain heard the plan check" --json
+  - stop: 'Plan submitted.'

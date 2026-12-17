@@ -69,6 +69,8 @@ export interface PlanCheckDeps {
   now(): string;
   /** Default model: the verifier's. */
   model: string;
+  /** Check every plan Captain submits (config planCheckOnSubmit); off in tests unless asked. */
+  onSubmit: boolean;
 }
 
 interface Check {
@@ -161,6 +163,7 @@ export class PlanCheckService {
       parent,
       place.plain,
       this.d.openFindings(task.id),
+      core.query.plans.get({ id: task.id }).plan?.prose ?? '',
     );
     const run = await this.d.startRun(
       {
@@ -186,6 +189,22 @@ export class PlanCheckService {
     });
     this.note(task.id, `plan check started (${used}, run ${shortId(run.id)})`);
     return { taskId: task.id, runId: run.id };
+  }
+
+  /**
+   * After Captain submits a plan for review: check it once, so the person sees the findings next to the
+   * plan, and Captain hears them and can fix the plan before the person gets to it (Mac mini 12/17:
+   * Haiku Captain wrote "first the backend, then the page" and added no dependency). A check already
+   * running on that tree is enough; a failure to start is logged, never the submit's problem.
+   */
+  async afterSubmit(rootId: TaskId, actor: Actor): Promise<void> {
+    if (!this.d.onSubmit || actor !== 'captain') return;
+    if ([...this.byRun.values()].some((c) => c.nodes.has(rootId))) return;
+    try {
+      await this.check(rootId, undefined, actor);
+    } catch (err) {
+      this.d.log.warn('could not check a submitted plan', { task: rootId, ...errorFields(err) });
+    }
   }
 
   /** plan.finding by the checker itself. */
@@ -386,6 +405,7 @@ export function checkerBrief(
   parent: { id: TaskId; title: string; brief: string } | null,
   plain: boolean,
   earlier: readonly EarlierFinding[] = [],
+  prose = '',
 ): string {
   const title = new Map(nodes.map((n) => [n.id, n.title]));
   const depth = new Map<TaskId, number>();
@@ -397,10 +417,13 @@ export function checkerBrief(
   const root = nodes.find((n) => n.id === rootId);
   return [
     `# Check the plan: ${root?.title ?? shortId(rootId)}`,
-    'A person split this task into subtasks by hand. Agents will run each leaf on its own, in dependency order, knowing only its own brief and acceptance (and a short summary of its parent). Review the split before it runs and leave findings where they apply. You do not change the plan; the person decides what to do with your findings.',
+    'This task was split into subtasks, by a person or by Captain. Agents will run each leaf on its own, in dependency order, knowing only its own brief and acceptance (and a short summary of its parent). Review the split before it runs and leave findings where they apply. You do not change the plan; the person decides what to do with your findings.',
     parent === null
       ? ''
       : `## Context: the task above it\n\n${shortId(parent.id)} ${parent.title}\n\n${parent.brief.trim()}`,
+    prose.trim() === ''
+      ? ''
+      : `## The plan's prose\n\nWhat the planner wrote about the approach. It is context for the split, and a promise the split must keep: any order it describes must be a dependency below.\n\n${prose.trim()}`,
     `## The split\n\nThe first section is the task being split; the ones below are its subtasks, nested by heading level.\n\n${blocks.join('\n\n')}`,
     [
       '## What to look for',
@@ -410,6 +433,7 @@ export function checkerBrief(
       '- unverifiable: acceptance that is empty, or that nobody could check ("works well", "clean code"): say what to run or look at instead.',
       '- parallel: subtasks chained by dependencies that could run at the same time.',
       '- unclear: a brief another agent could not act on without asking (which file, which API, what output).',
+      '- order: the prose or a brief says one part comes before another ("first the API, then the page", "after the schema is in"), but no "depends on" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.',
       plain
         ? 'This work has no repository; you start in its shared folder, which may be empty. Judge the plan from what it says.'
         : 'You start in the repository the work will happen in. Read code to check the plan against it (what exists, what would also have to change); you cannot change anything here.',
@@ -421,7 +445,7 @@ export function checkerBrief(
     [
       '## How to report',
       'For each problem, run once (the task id is the short id in the heading):',
-      '`capi plan finding <task id> --kind <missing_work|dependency|granularity|unverifiable|parallel|unclear> --body "<what is wrong, and what to change>"`',
+      '`capi plan finding <task id> --kind <missing_work|dependency|granularity|unverifiable|parallel|unclear|order> --body "<what is wrong, and what to change>"`',
       'To point at specific words, add `--field <title|brief|acceptance> --quote "<words copied exactly from that field>"`. Missing work belongs on the task that should hold it, or on the top task.',
       'When you are done, run exactly once, even if you found nothing:',
       '`capi plan checked --summary "<one or two sentences: is this split ready to run?>"`',

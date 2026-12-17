@@ -80,6 +80,11 @@ export interface DaemonConfig {
    */
   verify: { model: string; auto: boolean; commandTimeoutMs: number };
   /**
+   * Run plan.check on every plan Captain submits (#109 follow-up). CAPTAIN_PLAN_CHECK_ON_SUBMIT=0
+   * turns it off; off in test mode unless =1.
+   */
+  planCheckOnSubmit: boolean;
+  /**
    * A tree that passed verification is pushed and opened as a PR (#105). CAPTAIN_AUTO_PR=0 turns
    * it off; off in test mode unless =1. config.json `git.pullRequest` picks draft or ready.
    */
@@ -195,6 +200,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
           : env['CAPTAIN_AUTO_VERIFY'] !== '0',
       commandTimeoutMs: seconds(env['CAPTAIN_VERIFY_TIMEOUT_S'], 600) * 1000,
     },
+    planCheckOnSubmit:
+      env['CAPTAIN_TEST'] === '1'
+        ? env['CAPTAIN_PLAN_CHECK_ON_SUBMIT'] === '1'
+        : env['CAPTAIN_PLAN_CHECK_ON_SUBMIT'] !== '0',
     dbBackup: {
       enabled:
         env['CAPTAIN_TEST'] === '1'
