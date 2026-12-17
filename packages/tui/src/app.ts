@@ -1554,6 +1554,9 @@ export class App {
             text: '',
             title: text,
           };
+          // Set after an await: nothing else redraws, and keys typed meanwhile went to a prompt
+          // nobody could see (Mac mini 12/17).
+          this.schedule();
           return;
         }
         created((await store.call('task.create', { title: text })).task);

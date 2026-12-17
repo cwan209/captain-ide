@@ -184,5 +184,7 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     expect(asks).toHaveLength(2);
     expect(asks.map((a) => a.body).join('\n')).toContain('the leader of');
     expect(asks.every((a) => a.body.includes('Fix:'))).toBe(true);
+    // The fix is the command, not a generic sentence (Mac mini 12/17).
+    expect(asks.every((a) => a.body.includes(`capi task set ${root.id} --repo`))).toBe(true);
   });
 });

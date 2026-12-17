@@ -365,6 +365,8 @@ export class Worktrees {
         'it has no branch, diff or commits; its files are in its plain directory',
       );
     }
+    // The person reads this error in a stuck ask: it names the command that fixes it (Mac mini 12/17).
+    await this.requireRepo({ taskId });
     return this.resolveRepo(root.repo);
   }
 

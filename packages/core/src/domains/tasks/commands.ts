@@ -36,6 +36,12 @@ const resolveTask = (db: Db, ref: string): Task => loadTask(db, resolveId(db, 't
 
 const NO_REPO = { none: true } as const;
 
+function rootIdOf(db: Db, task: Task): string {
+  let at = task;
+  while (at.parentId !== null) at = loadTask(db, at.parentId);
+  return at.id;
+}
+
 /**
  * Where a task's tree works: its top-level task's repo (§15.1; null is the workspace), or no
  * repository at all (§15.2).
@@ -65,11 +71,18 @@ export const create = command(
     if (parent !== null && parent.archivedAt !== null) {
       throw new CaptainError('conflict', `parent ${parent.id} is archived`, 'unarchive it first');
     }
+    // A subtask works where its tree does. Repeating the tree's own choice is harmless (Captain
+    // passed --no-repo to subtasks of a no-repo tree on the Mac mini, 12/17); anything else is not.
     if (parent !== null && (p.repo !== undefined || p.noRepo !== undefined)) {
-      throw new CaptainError(
-        'validation',
-        'a subtask works in its tree’s repository; set repo on the top-level task',
-      );
+      const tree = treeRepo(db, parent);
+      const same = p.repo === undefined && (p.noRepo === true) === (tree === NO_REPO);
+      if (!same) {
+        throw new CaptainError(
+          'validation',
+          'a subtask works where its tree does; set repo or noRepo on the top-level task',
+          `the top-level task decides it for every task below it (capi task get ${rootIdOf(db, parent)})`,
+        );
+      }
     }
     const isOption = p.option === true;
     if (isOption) refuseBadOption(parent, p.phase);

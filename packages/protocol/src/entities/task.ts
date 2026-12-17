@@ -40,7 +40,8 @@ export const TaskSchema = z.object({
   /**
    * The tree works in no repository (§15.2, 1.11.0): research, docs, ops. Its tasks run in one
    * plain directory Captain makes for the tree, with no worktree, branch, commit or PR. Top-level
-   * only, like `repo`, and never both. Events written before 1.11.0 have none.
+   * only, like `repo`, and never both: always false on a subtask, which works where its top-level task
+   * says. Events written before 1.11.0 have none.
    */
   noRepo: z.boolean().default(false),
   /** CAS version: every write increments it; writers must pass the version they read. */

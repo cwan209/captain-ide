@@ -230,7 +230,11 @@ describe('tasks: no repository (§15.2)', () => {
     expect(root).toMatchObject({ noRepo: true, repo: null });
     const kid = newTask(c, 'read', root.id);
     expect(kid.noRepo).toBe(false);
-    expect(() => newTask(c, 'x', root.id, { noRepo: true })).toThrow(CaptainError);
+    // Repeating the tree's choice on a subtask is a no-op; contradicting it is refused.
+    expect(newTask(c, 'x', root.id, { noRepo: true }).noRepo).toBe(false);
+    expect(() => newTask(c, 'x2', root.id, { repo: 'alpha' })).toThrow(CaptainError);
+    const coded = newTask(c, 'code');
+    expect(() => newTask(c, 'x3', coded.id, { noRepo: true })).toThrow(/top-level task/);
     expect(() => newTask(c, 'y', undefined, { noRepo: true, repo: 'alpha' })).toThrow(
       /repo or noRepo/,
     );
