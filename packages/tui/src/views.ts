@@ -11,6 +11,7 @@ import {
   subtree,
   topLevel,
   treeItems,
+  isVerifying,
   verdictText,
 } from './model.ts';
 import { type Grid, inner, type Rect, type Style } from './screen.ts';
@@ -490,7 +491,8 @@ function drawDetail(
   const meta = metaOf(d, n);
   if (meta !== '') line(meta, S.dim);
   const verdict = verdictText(n);
-  if (verdict !== null) {
+  if (isVerifying(d, n)) line('🔍 验证中：verify 命令和 verifier 在看这个节点', S.accent);
+  else if (verdict !== null) {
     const bad = n.verdict?.result !== 'pass';
     if (y < area.y + area.h) {
       const end = g.text(area.x, y, `verdict ${verdict}`, bad ? S.red : S.green, area);
@@ -639,8 +641,10 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
     g.text(0, y, ` ${ui.flash.text}`, ui.flash.error ? S.red : S.green);
     return;
   }
-  const hint =
-    ui.screen.kind === 'home'
+  const onLinks = ui.screen.kind === 'home' ? ui.homeFocus === 'links' : ui.taskFocus === 'links';
+  const hint = onLinks
+    ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
+    : ui.screen.kind === 'home'
       ? ' tab 换区 · j/k 选 · enter 进任务 · i 发消息 · v 树形 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
       : ui.taskFocus === 'term'
         ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'

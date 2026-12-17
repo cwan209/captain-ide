@@ -95,8 +95,27 @@ describe.skipIf(!realDaemonAvailable())(
         return open.length === 1 && open[0]?.id !== before[0] ? open : undefined;
       });
       expect(after).toHaveLength(1);
+      const old = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${repro.id}`).items.find(
+        (a) => a.id === before[0],
+      );
+      expect(old).toMatchObject({
+        state: 'dismissed',
+        closedBy: 'system',
+        closeReason: 'verified again',
+      });
       const verdicts = await w.capJson<{ items: { result: string }[] }>`verdict list ${repro.id}`;
       expect(verdicts.items.map((v) => v.result)).toEqual(['fail', 'fail']);
+
+      // x on the next ask in the tree: closed by the person, with no reason.
+      tui.write(']');
+      await tui.waitFor('改重试逻辑');
+      tui.write('x');
+      await tui.waitFor('已不处理');
+      const dismissed = await until(async () => {
+        const items = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${retry.id}`).items;
+        return items.find((a) => a.state === 'dismissed');
+      });
+      expect(dismissed).toMatchObject({ closedBy: 'user', closeReason: null });
 
       tui.write(`${CTRL_B}d`);
       expect(await tui.exited).toBe(0);

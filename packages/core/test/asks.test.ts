@@ -154,3 +154,22 @@ describe('asks: review tree by tree (#103)', () => {
     });
   });
 });
+
+describe('asks: who closed it and why (#103 follow-up)', () => {
+  test('answer, decide and dismiss record closedBy; dismiss keeps its reason', () => {
+    const c = makeCore();
+    const a = c.cmd.asks.create(c.ctx(), { body: 'q1' }).result.ask;
+    expect(a).toMatchObject({ closedBy: null, closeReason: null });
+    expect(c.cmd.asks.answer(c.ctx(), { id: a.id, text: 'yes' }).result.ask).toMatchObject({
+      closedBy: 'user',
+      closeReason: null,
+    });
+    const b = c.cmd.asks.create(c.ctx(), { body: 'q2' }).result.ask;
+    c.cmd.asks.dismiss(c.ctx({ actor: 'system' }), { id: b.id, reason: 'verified again' });
+    expect(c.query.asks.get(b.id).ask).toMatchObject({
+      state: 'dismissed',
+      closedBy: 'system',
+      closeReason: 'verified again',
+    });
+  });
+});

@@ -16,9 +16,6 @@ jobs:
   checks:
     # Linux: format, lint, types, dependency rules, unit tests (docs/TECH_DESIGN.md §17.6).
     runs-on: ubuntu-latest
-    env:
-      # Types only here; the e2e job downloads the Electron binary.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -51,8 +48,7 @@ jobs:
       - run: pnpm test:unit
 
   e2e:
-    # Playwright: the ui against the mock Transport in Chromium (with the production CSP), and the
-    # real Electron shell against the mock daemon over the socket protocol (§17.6).
+    # Playwright: the ui against the mock Transport in Chromium, with the production CSP (§17.6).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +59,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: xvfb-run -a pnpm e2e
+      - run: pnpm e2e
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -76,7 +72,6 @@ jobs:
     # to macOS (or gains a macOS twin) once pty, launchd and keychain cases exist (§17.6).
     runs-on: ubuntu-latest
     env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       # Real captaind + fake agent (#18, #21); without it the run cases skip.
       CAPTAIN_BLACKBOX_REAL: '1'
     steps:
