@@ -1680,6 +1680,14 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   不能有死锁、父任务不能还是草稿，全部通过才在一个事务里改成 approved，否则 `validation` 带 `data.problems` 列出每一条。
   leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
   （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
+  多个拆法（#108，协议 1.10.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
+  （`capi task new … --parent <根> --option --brief "<一句话取舍>"`，`tasks.is_option`，永远是草稿，不能套在方案下面，也不能挂在已批准的任务下），
+  每个方案下 3–7 个第一层子任务；更深的拆分等选定、批准后由 leader 展开。有没选的方案时 `plan.approve` 报 `unpicked_options`。
+  `plan.pick {id, expectVersion}`（id 是方案）把它的子任务移到根下、原位置、原顺序，然后把所有方案节点（选中的已空）连同子树归档，
+  去掉留下的任务和归档任务之间的依赖，记一条 `plan.picked {picked, kept, dropped}`；没选的方案在归档里还能看、能 unarchive。
+  权限同 `plan.approve`：leader 不能替用户选自己那棵树的拆法。TUI：方案节点显示 🔀 和取舍，任务页 `p` 按两次选（批准走 Needs-you 的计划卡片）。
+  agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
+  现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
   实现（#102，协议 1.3.0）：`task.verify {id, model?}` 先在任务的 worktree 里依次跑 `verify.commands`（每条默认 600 秒超时），
   有命令配置就记一条 `stage=commands` 的 verdict；失败就不起 verifier。通过后起 verifier（默认 haiku，`CAPTAIN_VERIFIER_MODEL`），

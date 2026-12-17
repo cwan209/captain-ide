@@ -32,6 +32,7 @@ function node(
     leaderRunId: null,
     pickedRunId: null,
     repo: null,
+    isOption: false,
     version: 1,
     createdAt: AT,
     updatedAt: AT,
@@ -134,6 +135,8 @@ function world(
     desktopNotify?: (text: string) => void;
     /** Two verify_fail asks in the first tree, one in the second; verdicts on their nodes. */
     review?: boolean;
+    /** A third top-level task: a draft plan with two options (#108). */
+    plan?: boolean;
   } = {},
 ) {
   const nodes = [
@@ -155,6 +158,16 @@ function world(
     node(3, 1, '改重试逻辑', { displayState: 'todo' }),
     node(4, null, 'Wiki import', { displayState: 'todo' }),
   ];
+  if (opts.plan === true) {
+    const draft = { phase: 'draft', displayState: 'draft' } as const;
+    nodes.push(
+      node(6, null, '重做导出', { ...draft, version: 2 }),
+      node(7, 6, '方案 A：按格式拆', { ...draft, isOption: true, brief: '并行高，合并多' }),
+      node(8, 7, 'CSV', draft),
+      node(9, 6, '方案 B：按层拆', { ...draft, isOption: true, brief: '串行，风险低' }),
+      node(10, 9, '数据层', draft),
+    );
+  }
   const calls: { method: string; params: unknown }[] = [];
   const verifiers: Run[] = [];
   const failAsk = (n: number, task: number, body: string): Ask =>
@@ -292,6 +305,8 @@ function world(
             verifierRunId: rid(9),
             verifierRunIds: [rid(9)],
           });
+        case 'plan.pick':
+          return Promise.resolve({ parentId: tid(6), kept: [tid(8)], dropped: [tid(9)] });
         case 'web.login':
           return Promise.resolve({ url: 'http://127.0.0.1:4797/login?t=abc', expiresAt: AT });
         default:
@@ -498,7 +513,7 @@ describe('capi tui app', () => {
     await tick();
     const home = screen(w.app);
     expect(home).toMatch(/修登录重试.*1\/3.*~\$0\.42/);
-    expect(home).toContain('captain 💤 $9.70');
+    expect(home).toMatch(/captain 💤 · (.* · )?\$9\.70/);
     w.app.input('\x02' + '1');
     await tick();
     const page = screen(w.app);
@@ -567,6 +582,43 @@ describe('capi tui app', () => {
     w.app.input('\x02d');
     expect(await done).toBe(0);
     expect(w.out().endsWith('\x1b[?1049l')).toBe(true);
+  });
+
+  test('p picks a plan option after a second press (#108)', async () => {
+    const w = world({ plan: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    w.app.input('\x023');
+    let s = screen(w.app);
+    expect(s).toContain('🔀 方案 A：按格式拆');
+    expect(s).toContain('2 个拆法待选');
+    expect(s).toContain('p 两次选 🔀 方案');
+    w.app.input('p');
+    expect(screen(w.app)).toContain('选中一个 🔀 方案再按 p');
+    w.app.input('l');
+    s = screen(w.app);
+    expect(s).toContain('方案 · 并行高，合并多');
+    expect(s).toContain('子任务 (1) · p 两次选这个方案');
+    expect(s).toContain('· CSV');
+    w.app.input('p');
+    expect(screen(w.app)).toContain('再按一次 p');
+    expect(w.calls.some((c) => c.method === 'plan.pick')).toBe(false);
+    w.app.input('p');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'plan.pick',
+      params: { id: tid(7), expectVersion: 1 },
+    });
+    s = screen(w.app);
+    expect(s).toContain('看一遍子任务再批准计划');
+    // Any other key in between disarms the second press.
+    w.app.input('p');
+    w.app.input('j');
+    w.app.input('k');
+    w.app.input('p');
+    await tick();
+    expect(w.calls.filter((c) => c.method === 'plan.pick')).toHaveLength(1);
   });
 
   test('v switches the tree to a list; links open in the browser', async () => {

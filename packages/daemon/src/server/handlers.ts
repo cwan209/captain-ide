@@ -194,7 +194,6 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.create': async (p, h) => {
       // A repository that is not there fails now, not when the first worker starts.
       if (p.repo !== undefined && p.parentId === undefined) await d.worktrees().resolveRepo(p.repo);
-      if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
       // What Captain plans is a plan until the person approves it (Luke 12/16: a tree Captain made
       // started running at once). That holds under an approved task too: subtasks Captain added to
       // a task the person made in the TUI were dispatched 3 s later (12/17). Captain asks for
@@ -204,6 +203,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
         h.caller.kind === 'captain' && p.phase === undefined
           ? { ...p, phase: 'draft' as const }
           : p;
+      if (h.opts.dryRun !== true) {
+        const parentPhase =
+          p.parentId === undefined
+            ? undefined
+            : d.core().query.tasks.get({ id: p.parentId }).task.phase;
+        const draft = p.option === true || (planned.phase ?? parentPhase) === 'draft';
+        d.limits.createTask(h.caller, p.parentId, d.core(), draft);
+      }
       return run(d.core().cmd.tasks.create(ctx(h), planned), h);
     },
     'task.get': (p) => d.core().query.tasks.get(p),
@@ -263,6 +270,21 @@ export function createHandlers(d: HandlerDeps): Handlers {
         }
       }
       return run(d.core().cmd.plans.approve(ctx(h), p), h);
+    },
+    'plan.pick': (p, h) => {
+      // Like plan.approve: the split of a top-level task is the person's pick, not its leader's.
+      const own = h.caller.run?.taskId ?? null;
+      if (h.caller.kind === 'leader' && own !== null) {
+        const { task } = d.core().query.tasks.get({ id: p.id });
+        if (task.parentId === own) {
+          throw new CaptainError(
+            'forbidden',
+            'plan.pick: the options for your own task are the user’s to pick',
+            'ask the user (capi ask new) to pick one',
+          );
+        }
+      }
+      return run(d.core().cmd.plans.pick(ctx(h), p), h);
     },
     // §5.9: live runs block it (core checks); dirty worktrees block it unless --force.
     'task.archive': async (p, h) => {

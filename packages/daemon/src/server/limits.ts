@@ -46,7 +46,7 @@ export class AgentLimits {
   }
 
   /** task.create by an agent: the new task's depth and the agent's total of created tasks. */
-  createTask(caller: Caller, parentRef: string | undefined, core: Core): void {
+  createTask(caller: Caller, parentRef: string | undefined, core: Core, draft = false): void {
     if (caller.run === null) return;
     if (parentRef !== undefined) {
       const depth = core.query.tasks.depth(parentRef) + 1;
@@ -59,7 +59,18 @@ export class AgentLimits {
         );
       }
     }
-    const made = core.query.events.countBy('task.created', caller.actor);
+    // Captain is one actor across all its runs and plans for the person all day: a lifetime count
+    // locked it out after its eighth task ever, and one plan with options is 10-20 drafts. Drafts
+    // do nothing until a person approves them, so Captain counts only approved tasks, per hour.
+    // (Workers and leaders keep the lifetime count: each run is one task's worth of work.)
+    if (caller.kind === 'captain' && draft) return;
+    const made =
+      caller.kind === 'captain'
+        ? core.query.events.countApprovedCreatedSince(
+            caller.actor,
+            new Date(this.nowMs() - 3_600_000).toISOString(),
+          )
+        : core.query.events.countBy('task.created', caller.actor);
     if (made >= this.values.maxChildrenPerAgent) {
       throw new CaptainError(
         'forbidden',

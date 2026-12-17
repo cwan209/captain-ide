@@ -88,7 +88,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         unarchive: taskCmd.unarchive,
         delete: taskCmd.remove,
       }),
-      plans: bindAll(e, { approve: taskCmd.approve }),
+      plans: bindAll(e, { approve: taskCmd.approve, pick: taskCmd.pick }),
       verdicts: bindAll(e, { record: verdicts.record }),
       cleanup: bindAll(e, { report: cleanupCmd.report }),
       worktrees: bindAll(e, {
@@ -191,6 +191,17 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
             .prepare('SELECT count(*) FROM events WHERE type = ? AND actor = ?')
             .pluck()
             .get(type, actor);
+          return typeof v === 'number' ? v : 0;
+        },
+        /** Tasks an actor created since a time that started approved (Captain's limit, §10.4). */
+        countApprovedCreatedSince: (actor: string, since: string): number => {
+          const v: unknown = db
+            .prepare(
+              `SELECT count(*) FROM events WHERE type = 'task.created' AND actor = ? AND ts >= ?
+                 AND json_extract(payload, '$.task.phase') = 'approved'`,
+            )
+            .pluck()
+            .get(actor, since);
           return typeof v === 'number' ? v : 0;
         },
       },
