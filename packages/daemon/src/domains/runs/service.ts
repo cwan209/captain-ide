@@ -676,7 +676,12 @@ export class RunsService {
         this.d.repo.transition(runId, 'idle', 'certain', 'session_started:no_input');
         run = this.d.repo.get(runId);
       }
-      if (event.t === 'session_started') void this.flushQueued(runId);
+      // A run launched with a brief starts working on it at once; typed into its terminal then, a
+      // queued message found no prompt and was lost (Mac mini, full suite, #173). Wait for the
+      // first turn to end instead.
+      if (event.t === 'session_started' || (run.state === 'idle' && this.queued.has(runId))) {
+        void this.flushQueued(runId);
+      }
     }
     return events;
   }
@@ -1128,6 +1133,10 @@ export class RunsService {
   private async flushQueued(runId: RunId): Promise<void> {
     const q = this.queued.get(runId);
     if (q === undefined) return;
+    const now = this.d.repo.get(runId);
+    // Only the person's messages are typed, so only they need the empty prompt of an idle run.
+    const typed = this.plans.get(runId)?.kind !== 'headless' && q.some((m) => m.origin === 'user');
+    if (typed && now.state === 'starting') return;
     this.queued.delete(runId);
     for (const m of q) {
       const run = this.d.repo.get(runId);
