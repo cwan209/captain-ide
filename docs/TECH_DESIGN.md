@@ -1946,7 +1946,11 @@ capi watch list --task t_9c1d --json
 - 挂在任务上的 PR，全局的"我的 PR"订阅不再给人发同一件事（任务自己处理）。
 - `pr.merged` → 任务改成 verify；`pr.closed`（未合并）→ blocked + 给人一条 ask。由代码执行，没用 `set_task` 动作（不改协议）。
 - handler 的 worker 已经退出（任务没完成）：用 `--resume` 续它的会话，把消息作为第一条输入；同一个旧 run 只续一次，之后的消息发给续出来的那个。
-- 租约、`capi events claim`、30 分钟自动升级、daemon 推送集成分支并开 PR 在第二部分。
+- 自动升级：被 `wake_run` 叫去处理的 run，`CAPTAIN_ESCALATE_S`（默认 1800）内没有动静（任务上没有新 commit，它或它续出来的 run
+  也没在任务上写任何东西；单纯回一轮不算，每条投递都会产生一轮），就交给最近的 leader（"you are handling it now"）；没有 leader
+  就给人一条 ask。只记在内存里，daemon 重启后未到期的不再升级。没做租约和 `capi events claim`：现在每个任务只能有一个 worker，
+  不会两个 agent 抢同一件事。
+- daemon 推送集成分支并开 PR 在第二部分。
 
 ### 14.9 限制
 

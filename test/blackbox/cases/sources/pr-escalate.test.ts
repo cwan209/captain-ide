@@ -1,0 +1,82 @@
+// #105 / §14.4 auto-escalation: when the run told about a PR event shows no sign of work (no commit,
+// nothing it wrote on the task) within CAPTAIN_ESCALATE_S, the nearest leader takes it over;
+// without a leader the person is asked.
+import type { Ask, Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+const FAST = {
+  CAPTAIN_COALESCE_S: '0.2',
+  CAPTAIN_WAKE_MIN_INTERVAL_S: '0.2',
+  CAPTAIN_ESCALATE_S: '1',
+};
+
+async function until(what: string, fn: () => Promise<boolean>, ms = 20_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+const inputs = (w: World, runId: string) => {
+  const log = w.agentLog();
+  const pids = new Set(
+    log.filter((e) => e.t === 'start' && e['runId'] === runId).map((e) => e.pid),
+  );
+  return log.filter((e) => e.t === 'input' && pids.has(e.pid)).map((e) => String(e['text']));
+};
+
+async function failCi(w: World, taskId: string, n: number): Promise<void> {
+  const gh = w.github;
+  if (gh === null) throw new Error('no fake GitHub');
+  await w.capJson`source add gh-mine --kind github-pr`;
+  gh.set([]);
+  await w.capJson`source poll gh-mine`; // baseline: the PR below is new, so it attaches
+  const pr = { repo: 'acme/app', number: n, headRef: `captain/${taskId}`, checks: 'PENDING' };
+  gh.set([pr]);
+  await w.capJson`source poll gh-mine`;
+  gh.set([{ ...pr, checks: 'FAILURE' }]);
+  await w.capJson`source poll gh-mine`;
+}
+
+describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000 }, () => {
+  test('a silent worker hands the event to its leader', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      env: FAST,
+      agents: { leader: 'idle', worker: 'idle' },
+    });
+    const { task: parent } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Search API'} --parent ${parent.id}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${parent.id} --role leader`;
+    const { run: worker } = await w.capJson<{ run: Run }>`run start ${child.id}`;
+    await w.capJson`wait --any ${worker.id}:idle --timeout 30s`;
+
+    await failCi(w, child.id, 11);
+    await until('the worker to hear CI failed', async () =>
+      Promise.resolve(inputs(w, worker.id).some((t) => t.includes('CI failed'))),
+    );
+    await until('the leader to take it over', async () =>
+      Promise.resolve(inputs(w, leader.id).some((t) => t.includes('you are handling it now'))),
+    );
+  });
+
+  test('without a leader the person is asked', async () => {
+    const w = await world({ github: { viewer: 'luke' }, env: FAST, agents: { worker: 'idle' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+
+    await failCi(w, task.id, 12);
+    await until('the person to be asked', async () => {
+      const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+      return asks.some((a) => a.body.includes('no leader can take it over'));
+    });
+    expect(inputs(w, run.id).some((t) => t.includes('CI failed'))).toBe(true);
+  });
+});

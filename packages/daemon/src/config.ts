@@ -55,6 +55,8 @@ export interface DaemonConfig {
   /** Source events to one run are merged for this long, and a run is woken at most this often (§14.5). */
   coalesceMs: number;
   wakeMinIntervalMs: number;
+  /** A handler that shows no sign of work this long hands the event to its leader (§14.4). */
+  escalateMs: number;
   /** Add gh-mine and the global PR subscription on first start (off in tests and with CAPTAIN_GITHUB_WATCH=0). */
   githubWatch: boolean;
   /** Remind Captain to checkpoint this often, or once its context is this full (§11). */
@@ -150,6 +152,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     },
     coalesceMs: seconds(env['CAPTAIN_COALESCE_S'], 60) * 1000,
     wakeMinIntervalMs: seconds(env['CAPTAIN_WAKE_MIN_INTERVAL_S'], 300) * 1000,
+    escalateMs: seconds(env['CAPTAIN_ESCALATE_S'], 30 * 60) * 1000,
     githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
     checkpointEveryMs: seconds(env['CAPTAIN_CHECKPOINT_EVERY_MIN'], 120) * 60_000,
     checkpointAtCtxPct: Math.min(100, seconds(env['CAPTAIN_CHECKPOINT_AT_CTX_PCT'], 70)),

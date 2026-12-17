@@ -29,7 +29,18 @@ export interface SubscriptionsDeps {
   coalesceMs?: number;
   minWakeIntervalMs?: number;
   stormThreshold?: number;
+  /** §14.4 auto-escalation: 30 min by default. */
+  escalateMs?: number;
   now?: () => string;
+}
+
+/** An event a run was told to handle, waiting for a sign that it did. */
+interface Handling {
+  runId: string;
+  taskId: string;
+  line: string;
+  /** When it was handed over: a turn, a commit or a reply after this counts as handling it. */
+  since: string;
 }
 
 interface Observed {
@@ -50,6 +61,8 @@ export class SubscriptionsService {
   private readonly d: SubscriptionsDeps;
   private readonly coalescer: Coalescer;
   private off: (() => void) | null = null;
+  private readonly handling = new Map<string, Handling>();
+  private escalateTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(deps: SubscriptionsDeps) {
     this.d = deps;
@@ -97,6 +110,15 @@ export class SubscriptionsService {
         this.d.log.error('subscription dispatch failed', errorFields(err));
       }
     });
+    const every = Math.min(60_000, Math.max(200, (this.d.escalateMs ?? 30 * 60_000) / 4));
+    this.escalateTimer = setInterval(() => {
+      try {
+        this.escalate();
+      } catch (err) {
+        this.d.log.warn('escalation check failed', errorFields(err));
+      }
+    }, every);
+    this.escalateTimer.unref();
     this.off = () => {
       offPolled();
       offEvents();
@@ -106,6 +128,8 @@ export class SubscriptionsService {
   stop(): void {
     this.off?.();
     this.off = null;
+    if (this.escalateTimer !== null) clearInterval(this.escalateTimer);
+    this.escalateTimer = null;
     this.coalescer.stop();
   }
 
@@ -438,6 +462,14 @@ export class SubscriptionsService {
     const run = this.handlerRun(sub, action);
     if (run !== null) {
       this.coalescer.add(run.id, `${this.line(o)}. You are handling this; ${this.detailHint(o)}`);
+      if (sub.taskId !== null) {
+        this.handling.set(`${sub.taskId}|${o.itemKey}|${o.change.observationKey}`, {
+          runId: run.id,
+          taskId: sub.taskId,
+          line: this.line(o),
+          since: this.now(),
+        });
+      }
       return [`wake_run:${run.id}`];
     }
     // Nobody on the task: its leader handles it, or the user if there is none (§14.4).
@@ -451,6 +483,66 @@ export class SubscriptionsService {
     }
     this.askUser(sub.taskId, o);
     return ['ask_user'];
+  }
+
+  /**
+   * §14.4 auto-escalation: a handler that has shown no sign of work since it was told (no turn,
+   * no commit on its task) within escalateMs, or whose run ended and was not resumed, hands the
+   * event to the nearest leader, which now handles it. Without a leader the person is asked.
+   * Kept in memory: after a daemon restart, pending handovers are not escalated.
+   */
+  private escalate(): void {
+    const limit = this.d.escalateMs ?? 30 * 60_000;
+    const now = Date.parse(this.now());
+    for (const [key, h] of this.handling) {
+      if (now - Date.parse(h.since) < limit) continue;
+      this.handling.delete(key);
+      const { task } = this.d.core().query.tasks.get({ id: h.taskId });
+      if (task.intent === 'done' || task.intent === 'cancelled') continue;
+      if (this.worked(h)) continue;
+      const leader = this.d.leaderFor(h.taskId);
+      const line = `${h.line}. Run ${shortId(h.runId)} was told to handle it ${Math.round(limit / 60_000)} min ago and shows no sign of it`;
+      if (leader !== null && leader.id !== h.runId) {
+        this.coalescer.add(leader.id, `${line}; you are handling it now.`);
+        this.d.log.info('event escalated to the leader', { task: h.taskId, from: h.runId });
+        continue;
+      }
+      this.publish(
+        this.d.core().cmd.asks.create(this.sys(), {
+          kind: 'event',
+          routeTo: 'user',
+          taskId: h.taskId,
+          body: `${line}, and no leader can take it over.`,
+        }),
+      );
+    }
+  }
+
+  /**
+   * A sign the handler acted since it was told: a commit on the task, or anything it wrote on the
+   * task (a note, evidence, a status change). A turn alone is not: every delivered message makes one.
+   */
+  private worked(h: Handling): boolean {
+    const runs = this.d.runs().list({ taskId: h.taskId, limit: 20 }).items;
+    const actors = new Set(
+      runs.filter((r) => r.id === h.runId || r.resumedFrom === h.runId).map((r) => `run:${r.id}`),
+    );
+    if (
+      this.d
+        .core()
+        .query.worktrees.commits(h.taskId)
+        .some((c) => c.createdAt > h.since)
+    ) {
+      return true;
+    }
+    // history is oldest first, so page to the end: the entries that matter are the newest.
+    let cursor: string | undefined;
+    for (;;) {
+      const page = this.d.core().query.tasks.history({ id: h.taskId, limit: 500, cursor });
+      if (page.items.some((e) => e.ts > h.since && actors.has(e.actor))) return true;
+      if (page.nextCursor === null) return false;
+      cursor = page.nextCursor;
+    }
   }
 
   private wakeLeader(sub: Watch, o: Observed, alsoRun: boolean): string[] {

@@ -289,6 +289,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'subscriptions' }),
     coalesceMs: config.coalesceMs,
     minWakeIntervalMs: config.wakeMinIntervalMs,
+    escalateMs: config.escalateMs,
   });
   const prLinks = new PrLinks({ core: () => core, bus, log: log.child({ domain: 'prs' }) });
   const sources = createSourcesDomain({
