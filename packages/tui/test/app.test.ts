@@ -31,6 +31,7 @@ function node(
     size: null,
     leaderRunId: null,
     pickedRunId: null,
+    repo: null,
     isOption: false,
     version: 1,
     createdAt: AT,

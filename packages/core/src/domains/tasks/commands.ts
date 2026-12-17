@@ -34,6 +34,24 @@ import {
 const asTaskId = (id: string): TaskId => TaskSchema.shape.id.parse(id);
 const resolveTask = (db: Db, ref: string): Task => loadTask(db, resolveId(db, 'task', ref));
 
+/** The repository a task works in: its top-level task's (§15.1); null is the workspace. */
+function treeRepo(db: Db, task: Task): string | null {
+  let at = task;
+  while (at.parentId !== null) at = loadTask(db, at.parentId);
+  return at.repo;
+}
+
+/** A tree's repository is fixed once any of it has a worktree: branches live in that repository. */
+function refuseRepoChange(db: Db, task: Task, what: string): void {
+  if (worktreesOf(db, subtreeIds(db, task.id)).length > 0) {
+    throw new CaptainError(
+      'conflict',
+      `${what}: ${task.id}'s tree already has worktrees in its repository`,
+      'make a new task in the other repository instead',
+    );
+  }
+}
+
 export const create = command(
   'task.create',
   (tx, p: ParsedParamsOf<'task.create'>): { task: Task } => {
@@ -41,6 +59,12 @@ export const create = command(
     const parent = p.parentId === undefined ? null : resolveTask(db, p.parentId);
     if (parent !== null && parent.archivedAt !== null) {
       throw new CaptainError('conflict', `parent ${parent.id} is archived`, 'unarchive it first');
+    }
+    if (parent !== null && p.repo !== undefined) {
+      throw new CaptainError(
+        'validation',
+        'a subtask works in its tree’s repository; set repo on the top-level task',
+      );
     }
     const isOption = p.option === true;
     if (isOption) refuseBadOption(parent, p.phase);
@@ -59,6 +83,7 @@ export const create = command(
       size: p.size ?? null,
       leaderRunId: null,
       pickedRunId: null,
+      repo: parent === null ? (p.repo ?? null) : null,
       isOption,
       version: 0,
       createdAt: ctx.now,
@@ -79,6 +104,15 @@ export const update = command(
     const before = casLoad(tx, p.id, p.expectVersion);
     const merged: Task = { ...before, ...definedOnly(p.patch) };
     if (diff(before, merged) === null) return { task: before, changed: false };
+    if (merged.repo !== before.repo) {
+      if (before.parentId !== null) {
+        throw new CaptainError(
+          'validation',
+          'a subtask works in its tree’s repository; set repo on the top-level task',
+        );
+      }
+      refuseRepoChange(tx.db, before, 'repo cannot change');
+    }
     const after: Task = { ...merged, version: before.version + 1, updatedAt: tx.ctx.now };
     writeChange(tx, 'task.updated', before, after);
     return { task: after, changed: true };
@@ -112,9 +146,14 @@ export const move = command(
         }
       }
     }
+    // The moved subtree keeps working where it did, or must not have started anywhere yet.
+    const fromRepo = treeRepo(db, before);
+    const toRepo = parent === null ? fromRepo : treeRepo(db, parent);
+    if (toRepo !== fromRepo) refuseRepoChange(db, before, 'this move changes its repository');
     const after: Task = {
       ...before,
       parentId: parent?.id ?? null,
+      repo: parent === null ? fromRepo : null,
       ord: ordFor(db, parent?.id ?? null, p.before, before.id),
       version: before.version + 1,
       updatedAt: tx.ctx.now,

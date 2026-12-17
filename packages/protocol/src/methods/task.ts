@@ -29,6 +29,11 @@ export const taskMethods = defineMethods('task', {
       /** Insert before this sibling; default is last. */
       before: IdRefSchema.optional(),
       /**
+       * Top-level only: the repository its tree works in, a directory under the workspace or an
+       * absolute path (a bare repository works too). Default: the workspace itself.
+       */
+      repo: z.string().min(1).optional(),
+      /**
        * A plan option (#108): one alternative split of a draft parent, its subtasks as children.
        * Always a draft; the person keeps one with `plan.pick`.
        */

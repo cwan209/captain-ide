@@ -1624,7 +1624,7 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   不能有死锁、父任务不能还是草稿，全部通过才在一个事务里改成 approved，否则 `validation` 带 `data.problems` 列出每一条。
   leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
   （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
-  多个拆法（#108，协议 1.4.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
+  多个拆法（#108，协议 1.6.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
   （`capi task new … --parent <根> --option --brief "<一句话取舍>"`，`tasks.is_option`，永远是草稿，不能套在方案下面，也不能挂在已批准的任务下），
   每个方案下 3–7 个第一层子任务；更深的拆分等选定、批准后由 leader 展开。有没选的方案时 `plan.approve` 报 `unpicked_options`。
   `plan.pick {id, expectVersion}`（id 是方案）把它的子任务移到根下、原位置、原顺序，然后把所有方案节点（选中的已空）连同子树归档，
@@ -1914,6 +1914,19 @@ capi watch list --task t_9c1d --json
   "subscriptions": { "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 }
 }
 ```
+
+### 15.1 一个 workspace 多个仓库（12/16，Luke 同意）
+
+Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身不是仓库，worker 建不了 worktree。改为：
+
+- `workspace`（`CAPTAIN_WORKSPACE`）可以是一个仓库，也可以是装多个仓库的目录。
+- 顶层任务带 `repo`（协议 1.4.0，`capi task new … --repo <名字或绝对路径>`）：名字按 workspace 下的子目录解析。
+  不写时就用 workspace 本身（旧行为）。裸仓库也可以（worktree 从裸仓库建；Mac mini 的 `~/repos/captain-ide` 就是裸仓库）。
+- 子任务没有自己的 repo（`null`），用所在树顶层任务的。给子任务传 repo 会被拒。
+- 树里只要有一个 worktree，repo 就不能再改，也不能把子树移到另一个仓库的树下：分支都在原仓库里。
+  `worktrees.repo` 记下实际用的仓库，之后的合并、清理都按它来。删除时的分支清理项写成 `<repo>::<branch>`。
+- 建任务和改 repo 时，daemon 当场检查路径是不是 git 仓库；workspace 不是仓库、任务又没给 repo 时，报错里会提示加 `--repo`。
+- Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。`verify.commands` 仍是整个 workspace 共用一份（按仓库区分以后再说）。
 
 Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 

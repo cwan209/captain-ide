@@ -360,9 +360,6 @@
           "model": {
             "type": "string"
           },
-          "option": {
-            "type": "boolean"
-          },
           "parentId": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
             "type": "string"
@@ -372,6 +369,10 @@
               "draft",
               "approved"
             ],
+            "type": "string"
+          },
+          "repo": {
+            "minLength": 1,
             "type": "string"
           },
           "size": {
@@ -442,9 +443,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -487,6 +485,17 @@
                 "anyOf": [
                   {
                     "pattern": "^r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repo": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
                     "type": "string"
                   },
                   {
@@ -540,7 +549,7 @@
               "size",
               "leaderRunId",
               "pickedRunId",
-              "isOption",
+              "repo",
               "version",
               "createdAt",
               "updatedAt"
@@ -726,9 +735,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -783,6 +789,17 @@
               },
               "ready": {
                 "type": "boolean"
+              },
+              "repo": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "size": {
                 "anyOf": [
@@ -842,7 +859,7 @@
               "size",
               "leaderRunId",
               "pickedRunId",
-              "isOption",
+              "repo",
               "version",
               "createdAt",
               "updatedAt",
@@ -1050,9 +1067,6 @@
                   ],
                   "type": "string"
                 },
-                "isOption": {
-                  "type": "boolean"
-                },
                 "leaderRunId": {
                   "anyOf": [
                     {
@@ -1107,6 +1121,17 @@
                 },
                 "ready": {
                   "type": "boolean"
+                },
+                "repo": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "size": {
                   "anyOf": [
@@ -1166,7 +1191,7 @@
                 "size",
                 "leaderRunId",
                 "pickedRunId",
-                "isOption",
+                "repo",
                 "version",
                 "createdAt",
                 "updatedAt",
@@ -1252,6 +1277,17 @@
                   "null"
                 ]
               },
+              "repo": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "size": {
                 "anyOf": [
                   {
@@ -1332,9 +1368,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1377,6 +1410,17 @@
                 "anyOf": [
                   {
                     "pattern": "^r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repo": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
                     "type": "string"
                   },
                   {
@@ -1430,7 +1474,7 @@
               "size",
               "leaderRunId",
               "pickedRunId",
-              "isOption",
+              "repo",
               "version",
               "createdAt",
               "updatedAt"
@@ -1545,9 +1589,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1590,6 +1631,17 @@
                 "anyOf": [
                   {
                     "pattern": "^r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repo": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
                     "type": "string"
                   },
                   {
@@ -1643,7 +1695,7 @@
               "size",
               "leaderRunId",
               "pickedRunId",
-              "isOption",
+              "repo",
               "version",
               "createdAt",
               "updatedAt"
@@ -2238,7 +2290,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -2554,9 +2605,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -2599,6 +2647,17 @@
                 "anyOf": [
                   {
                     "pattern": "^r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repo": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
                     "type": "string"
                   },
                   {
@@ -2652,7 +2711,7 @@
               "size",
               "leaderRunId",
               "pickedRunId",
-              "isOption",
+              "repo",
               "version",
               "createdAt",
               "updatedAt"
@@ -2663,70 +2722,6 @@
         "required": [
           "approved",
           "task"
-        ],
-        "type": "object"
-      }
-    },
-    "plan.pick": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "id"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "expectVersion": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "id": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "expectVersion"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "dropped": {
-            "items": {
-              "pattern": "^t_[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "kept": {
-            "items": {
-              "pattern": "^t_[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "parentId": {
-            "pattern": "^t_[0-9a-f]{32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "parentId",
-          "kept",
-          "dropped"
         ],
         "type": "object"
       }
@@ -7145,7 +7140,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -9792,7 +9786,6 @@
       "task.unarchived",
       "task.deleted",
       "task.verdict_recorded",
-      "plan.picked",
       "run.created",
       "run.started",
       "run.state_changed",
@@ -9900,7 +9893,6 @@
             "task.unarchived",
             "task.deleted",
             "task.verdict_recorded",
-            "plan.picked",
             "run.created",
             "run.started",
             "run.state_changed",
@@ -10447,7 +10439,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",

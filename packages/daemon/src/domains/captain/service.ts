@@ -60,6 +60,8 @@ export interface CaptainServiceDeps {
   /** When to remind Captain to checkpoint (§11; config `captain.checkpointEveryMin/AtCtxPct`). */
   checkpointEveryMs?: number;
   checkpointAtCtxPct?: number;
+  /** Captain's questions to the person close unanswered after this (default 72 h). */
+  askTtlMs?: number;
   now?: () => string;
 }
 
@@ -219,7 +221,14 @@ export class CaptainService {
 
   prime(): ResultOf<'captain.prime'> {
     const latest = this.d.core().query.captain.latestCheckpoint();
-    return { text: primeText(latest), checkpointId: latest?.id ?? null };
+    const fromPerson = this.d
+      .core()
+      .query.captain.history({ limit: 500 })
+      .items.findLast((m) => m.origin === 'user' && m.kind === 'user_text');
+    return {
+      text: primeText(latest, fromPerson?.createdAt ?? null),
+      checkpointId: latest?.id ?? null,
+    };
   }
 
   /** End the session that checkpointed and start a fresh one from the checkpoint. */
@@ -247,6 +256,11 @@ export class CaptainService {
     if (this.nudgeTimer !== null) return;
     this.nudgeTimer = setInterval(() => {
       this.nudgeCheck();
+      try {
+        this.expireAsks();
+      } catch (err) {
+        this.d.log.warn('expiring Captain asks failed', errorFields(err));
+      }
     }, tickMs);
     this.nudgeTimer.unref();
   }
@@ -266,6 +280,10 @@ export class CaptainService {
     const atPct = this.d.checkpointAtCtxPct ?? 70;
     const full = live.ctxPct !== null && live.ctxPct >= atPct;
     if (age < every && !full) return;
+    // Idle since the last checkpoint (nothing from the person or an agent): a checkpoint would only
+    // restate the old one, and the fresh session would re-ask its open questions. Seen on the Mac
+    // mini: 11 rotations in 36 idle hours, ~$10, the same three questions asked again each time.
+    if (!full && !this.activeSince(last === null ? 0 : Date.parse(last.createdAt))) return;
     this.nudged = key;
     const why = full
       ? `your context is ${Math.round(live.ctxPct ?? 0)}% full`
@@ -273,6 +291,38 @@ export class CaptainService {
     void this.notify(
       'system',
       `Checkpoint time (${why}). Run \`capi captain checkpoint --note "<what the next session must know that the task tree and asks don't say>"\`. After this turn a fresh session continues from it.`,
+    );
+  }
+
+  /**
+   * Questions Captain asked the person that nobody answered within the TTL close as dismissed.
+   * A question nobody answers for days is not waiting on them any more; leaving it open kept it in
+   * every checkpoint and had each fresh session ask again.
+   */
+  private expireAsks(): void {
+    const ttl = this.d.askTtlMs ?? 72 * 3_600_000;
+    const now = Date.parse(this.now());
+    const core = this.d.core();
+    const open = core.query.asks.list({ state: 'open', routeTo: 'user', limit: 500 }).items;
+    for (const a of open) {
+      if (a.author !== 'captain' || a.kind !== 'question') continue;
+      if (now - Date.parse(a.createdAt) < ttl) continue;
+      const out = core.cmd.asks.dismiss(
+        { actor: 'system', now: this.now() },
+        { id: a.id, reason: `expired: no answer in ${hours(ttl)}` },
+      );
+      if (out.events.length > 0) this.d.bus.emit('core.events', out.events);
+    }
+  }
+
+  /** Something the person or an agent sent Captain after `since` (ms). The daemon's own notes don't count. */
+  private activeSince(since: number): boolean {
+    const page = this.d.core().query.captain.history({ limit: 200 }).items;
+    return page.some(
+      (m) =>
+        m.kind === 'user_text' &&
+        (m.origin === 'user' || m.origin === 'agent') &&
+        Date.parse(m.createdAt) > since,
     );
   }
 
@@ -349,7 +399,7 @@ export class CaptainService {
       kept !== null && kept.sessionRef !== this.badSession && kept.sessionRef !== rotatedRef
         ? kept
         : null;
-    const prime = resumable === null ? primeText(cp) : '';
+    const prime = resumable === null ? this.prime().text : '';
     const run = await this.d.runs.startRun(
       {
         taskId: null,
@@ -633,4 +683,10 @@ function resumeBrief(cut: readonly Pending[]): string {
   if (cut.length === 0) return '';
   const msgs = cut.map((p) => wireText(p.origin, p.text)).join('\n\n');
   return `[system] Your last turn was cut off when the person moved you into a terminal. Continue with what you were asked:\n\n${msgs}`;
+}
+
+function hours(ms: number): string {
+  return ms >= 3_600_000
+    ? `${String(Math.round(ms / 3_600_000))} h`
+    : `${String(Math.round(ms / 1000))} s`;
 }

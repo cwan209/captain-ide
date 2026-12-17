@@ -20,9 +20,15 @@ export const TaskSchema = z.object({
   leaderRunId: RunIdSchema.nullable(),
   pickedRunId: RunIdSchema.nullable(),
   /**
+   * The repository a top-level task's tree works in (§15.1): a directory name under the workspace
+   * or an absolute path. Null on subtasks (they use their tree's) and for the workspace itself.
+   * Events written before 1.4.0 have none.
+   */
+  repo: z.string().min(1).nullable().default(null),
+  /**
    * A plan option (#108): one of several alternative splits of its parent, offered for the person
    * to pick (`plan.pick`). Its children are that option's subtasks; it never runs itself. Rows and
-   * events written before 1.4.0 have no such field, hence the default.
+   * events written before 1.6.0 have no such field, hence the default.
    */
   isOption: z.boolean().default(false),
   /** CAS version: every write increments it; writers must pass the version they read. */
@@ -75,6 +81,8 @@ export const TaskPatchSchema = z
     model: z.string().nullable(),
     effort: z.string().nullable(),
     size: SizeSchema.nullable(),
+    /** Top-level tasks only, and only before any of its tree has a worktree. */
+    repo: z.string().min(1).nullable(),
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, 'patch is empty');

@@ -1,0 +1,20 @@
+# Captain that asks the person through Needs you (an ask), and checkpoints when told to.
+reply: 'Captain: {input}'
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: 'continuing from Captain checkpoint'
+                steps:
+                  - stop: 'Fresh session: picked up the checkpoint.'
+              - contains: 'Checkpoint time'
+                steps:
+                  - sh: capi captain checkpoint --note "nothing pending" --json
+                  - stop: 'Checkpoint written.'
+              - contains: 'need a decision'
+                steps:
+                  - sh: capi ask create "Self-host WireGuard or use Tailscale?" --route-to user --json
+                  - stop: 'Asked in Needs you.'
+            default:
+              - stop: 'Noted.'
