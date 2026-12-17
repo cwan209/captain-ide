@@ -1,4 +1,4 @@
-import type { Ask, TaskNode } from '@captain/protocol';
+import { PLAN_REVIEW_SEND_BACK, type Ask, type TaskNode } from '@captain/protocol';
 import { chatLines } from './dock.ts';
 import type { HitTarget } from './hits.ts';
 import {
@@ -743,7 +743,8 @@ function drawDetail(
     });
   };
   const item = treeItems(d, [n], false)[0];
-  line(`${item?.icon ?? ''} ${n.title}`, S.bold);
+  // The trees cut long titles to fit their boxes; the selected node's is shown whole here (#184).
+  para(`${item?.icon ?? ''} ${n.title}`, S.bold, 4);
   const meta = metaOf(d, n);
   if (meta !== '') line(meta, S.dim);
   const batch = batchOf(n);
@@ -791,7 +792,9 @@ function drawDetail(
       x: area.x,
       y,
       w: area.w,
-      h: Math.min(room, expanded ? want : Math.min(want, 9)),
+      // Collapsed, it still takes what the panel can spare beyond a few lines for the brief: a
+      // plan note or a short command then reads whole without `e` (#184).
+      h: Math.min(room, expanded ? want : Math.min(want, Math.max(9, room - 8))),
     };
     if (card.h >= 4) {
       const more = bodyLines.length > card.h - 3;
@@ -826,7 +829,9 @@ function drawDetail(
           ask.kind === 'permission'
             ? 'y 允许  n 拒绝并说明  r 转给 leader'
             : ask.kind === 'plan_review'
-              ? 'y 批准  n 打回给 captain  x 不处理'
+              ? ask.body.includes(PLAN_REVIEW_SEND_BACK)
+                ? 'y 批准  n 打回给 captain  x 不处理'
+                : 'y 批准  2 去 plan 页评论  x 不处理'
               : ask.kind === 'verify_fail'
                 ? 't 重验  a 回答  x 不处理'
                 : 'a 回答  x 不处理';

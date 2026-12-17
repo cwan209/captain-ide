@@ -1,4 +1,5 @@
 import { accessSync, constants, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { newId } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
@@ -48,6 +49,20 @@ describe('loadConfig', () => {
     const more = loadConfig({ CAPTAIN_HOME: '/tmp/c', CAPTAIN_SANDBOX_DOMAINS: ' a.dev, ,b.io' });
     expect(more.sandbox?.allowedDomains.slice(-2)).toEqual(['a.dev', 'b.io']);
     expect(loadConfig({ CAPTAIN_HOME: '/tmp/c', CAPTAIN_SANDBOX: '0' }).sandbox).toBeUndefined();
+  });
+});
+
+describe('githubWatch (#182)', () => {
+  test("only the default home watches the gh login's PRs unless asked", () => {
+    const real = join(homedir(), '.captain');
+    expect(loadConfig({}).githubWatch).toBe(true);
+    expect(loadConfig({ CAPTAIN_HOME: real }).githubWatch).toBe(true);
+    expect(loadConfig({ CAPTAIN_HOME: '/tmp/cpt-accept/home' }).githubWatch).toBe(false);
+    expect(
+      loadConfig({ CAPTAIN_HOME: '/tmp/cpt-accept/home', CAPTAIN_GITHUB_WATCH: '1' }).githubWatch,
+    ).toBe(true);
+    expect(loadConfig({ CAPTAIN_GITHUB_WATCH: '0' }).githubWatch).toBe(false);
+    expect(loadConfig({ CAPTAIN_TEST: '1', CAPTAIN_GITHUB_WATCH: '1' }).githubWatch).toBe(false);
   });
 });
 

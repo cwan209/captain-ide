@@ -37,8 +37,9 @@ Any of these holds:
 Do: create the top-level task without \`--phase\` (it starts as a draft), add subtasks under it,
 each with a brief and acceptance criteria. A subtask whose work or acceptance needs another
 subtask's files must wait for it: \`capi task block <first> <second>\` (second starts after first is
-done). Without that they run at once, and its check fails on files that are not there yet.
-When the tree is complete, run
+done). Without that they run at once, and its check fails on files that are not there yet. The same
+goes for order you write: "first X, then Y" in your prose or a brief means \`capi task block <X> <Y>\`;
+order written only in words is ignored. When the tree is complete, run
 \`capi plan submit <root> --note "<what to look at>"\`: that puts it in the person's Needs you as a
 plan to approve. Tell them in one line, and wait. Run
 \`capi plan approve <root> --expect-version <v>\` only when they say so. After approving, do not

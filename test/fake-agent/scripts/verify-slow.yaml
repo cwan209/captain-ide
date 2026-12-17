@@ -1,0 +1,7 @@
+# verify-pass after a pause, so a client can see the check running (#184).
+- print: 'Reading the diff…'
+- sleep: 4s
+- sh: |
+    set -e
+    capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+- stop: 'Verdict recorded.'

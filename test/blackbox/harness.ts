@@ -240,7 +240,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     async close() {
       worlds.delete(w);
       await daemon.stop();
-      killAgents(readAgentLogs(logs));
+      await killAgents(readAgentLogs(logs));
       rmSync(root, { recursive: true, force: true });
     },
   };
@@ -425,15 +425,61 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
 }
 
 /** Last resort so a failing test doesn't leak fake agents into the next one. */
-function killAgents(log: readonly AgentLogEntry[]): void {
+/**
+ * Kill every agent with its whole process group, and wait until the groups are gone. Killing the
+ * agent alone left its children running: a `capi hook` it had just started found the daemon gone
+ * and spooled the event into the world's home while the world was being deleted (ENOTEMPTY, #179).
+ * Agents lead their own group: pty children are session leaders, headless ones are detached.
+ */
+async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
+  const groups = new Set<number>();
   for (const e of log) {
     const pid = e.t === 'start' ? e.pid : e.t === 'spawned' ? e.pid : null;
-    if (typeof pid === 'number' && pid !== process.pid) {
+    if (typeof pid === 'number' && pid !== process.pid) groups.add(pid);
+  }
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch {
       try {
-        process.kill(pid, 'SIGKILL');
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  };
+  for (const pid of groups) {
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, 'SIGKILL');
       } catch {
         // already gone
       }
     }
+  }
+  const end = Date.now() + 5_000;
+  while ([...groups].some(alive) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/**
+ * Run a shell line as Captain itself (its run's identity, so tasks it creates are Captain's), through
+ * the `captain-exec` fake agent: the world needs `agents: { captain: 'captain-exec' }`. Resolves once
+ * Captain's turn has run it.
+ */
+export async function asCaptain(w: World, sh: string, ms = 30_000): Promise<void> {
+  const ran = async () => {
+    const { items } = await w.capJson<{ items: { body: string }[] }>`captain history`;
+    return items.filter((m) => m.body.includes('ran it')).length;
+  };
+  const before = await ran();
+  await w.capJson`captain send ${`RUN ${sh}`}`;
+  const end = Date.now() + ms;
+  while ((await ran()) <= before) {
+    if (Date.now() > end) throw new Error(`Captain did not run: ${sh}`);
+    await new Promise((r) => setTimeout(r, 200));
   }
 }

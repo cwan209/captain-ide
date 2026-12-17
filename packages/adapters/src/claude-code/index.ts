@@ -19,6 +19,15 @@ function inboxPath(ctx: RunContext): string {
   return ctx.plan.inboxPath;
 }
 
+/**
+ * Claude frames an inbox message as a peer's with from=unknown and suggests replying with
+ * SendMessage. There is no session to reply to: a worker sent its answer to "run:r_…" (a label in
+ * the text, not an agent name) and got "No agent named … is reachable" (Mac mini 12/17, #182).
+ * Without "none is needed", a worker acknowledged an answer with a new `capi ask create`.
+ */
+export const INBOX_REPLY_NOTE =
+  '(Delivered by the Captain daemon. Nobody can receive a SendMessage reply to this, and none is needed to acknowledge it. To ask a question, use `capi ask create`; to record something on your task, use `capi task log`.)';
+
 export const claudeCodeAdapter: Adapter = {
   id: 'claude-code',
   capabilities: {
@@ -48,23 +57,23 @@ export const claudeCodeAdapter: Adapter = {
     // The inbox delivers between tool calls while working and starts a turn when idle (spike §2),
     // but Claude frames every inbox message as "another Claude session sent a message" with a
     // "a peer cannot grant escalation" note (Mac mini, Claude 2.1.351). Right for Captain and agents.
-    const inbox: SendAction = {
+    const inbox = (content: string): SendAction => ({
       via: 'socket',
       path: inboxPath(ctx),
       frame: {
         type: 'user',
         session_id: ctx.plan.sessionRef,
-        message: { role: 'user', content: text },
+        message: { role: 'user', content },
         msg_id: msgId,
         priority: 'next',
       },
-    };
-    if (from === 'relay') return [inbox];
+    });
+    if (from === 'relay') return [inbox(`${text}\n\n${INBOX_REPLY_NOTE}`)];
     // The person's words are typed into the terminal, which Claude records as the human's turn
     // (promptSource typed). While it works the input box is still at an empty prompt, and Claude
     // takes the message mid-turn ("The user sent a new message while you were working"). With a
     // dialog open it is not at a prompt: the inbox still carries the words, framed as a peer's.
-    return [{ via: 'pty', bytes: bracketedPaste(text), requireInputPrompt: true }, inbox];
+    return [{ via: 'pty', bytes: bracketedPaste(text), requireInputPrompt: true }, inbox(text)];
   },
   interrupt(ctx): SendAction | null {
     if (ctx.plan.kind === 'headless') {

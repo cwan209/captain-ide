@@ -710,9 +710,18 @@ export class RunsService {
     const run = this.d.repo.get(runId);
     if (run.state !== 'starting') return;
     const timer = setTimeout(() => {
+      // Output from here on schedules its own probe.
       this.probeTimers.delete(runId);
-      const probe = this.d.supervisor.probe(runId);
-      if (probe !== null) this.ingest(runId, { source: 'screen', name: 'probe', data: probe });
+      // Parsed first: output that arrived just before this fired is not on the screen yet, and if
+      // it was a dialog nothing would come after it to probe again (#179).
+      void this.d.supervisor
+        .probeParsed(runId)
+        .then((probe) => {
+          if (probe !== null) this.ingest(runId, { source: 'screen', name: 'probe', data: probe });
+        })
+        .catch((err: unknown) => {
+          this.d.log.warn('screen probe failed', { runId, ...errorFields(err) });
+        });
     }, this.d.probeDelayMs ?? 300);
     timer.unref();
     this.probeTimers.set(runId, timer);

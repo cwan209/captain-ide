@@ -3,6 +3,7 @@ import { AgentEventSchema, newId, type Run, type RunId, type RunState } from '@c
 import { describe, expect, test } from 'vitest';
 import { claudeCodeAdapter as claude, stripControls } from '../src/index.ts';
 import { rolePrompt, taskLanguage } from '../src/claude-code/role-prompt.ts';
+import { INBOX_REPLY_NOTE } from '../src/claude-code/index.ts';
 import type { LaunchPlan, RunContext, ScreenProbe, SpawnSpec } from '../src/types.ts';
 
 const fixtures = JSON.parse(
@@ -582,11 +583,91 @@ describe('translate stream (headless)', () => {
       { t: 'usage', source: 'stream', estimate: false, costUsd: 0.0053 },
     ]);
   });
+
+  test('headless context use: latest call tokens, window from the result (#182)', () => {
+    const p = claude.plan(spec({ role: 'captain' }));
+    const c = ctx('working', p);
+    const line = (data: unknown) => claude.translate({ source: 'stream', name: 'line', data }, c);
+    const call = (tokens: [number, number, number], parent: string | null = null) => ({
+      type: 'assistant',
+      parent_tool_use_id: parent,
+      message: {
+        model: 'claude-haiku-4-5',
+        content: [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }],
+        usage: {
+          input_tokens: tokens[0],
+          cache_creation_input_tokens: tokens[1],
+          cache_read_input_tokens: tokens[2],
+          output_tokens: 99,
+        },
+      },
+    });
+    // No window yet: tokens only.
+    expect(line(call([10, 2000, 18000]))).toEqual([
+      { t: 'usage', source: 'stream', estimate: false, ctxTokens: 20010 },
+    ]);
+    // A subagent's call is its own context.
+    expect(line(call([5, 0, 190000], 'toolu_1'))).toEqual([]);
+    expect(
+      line({
+        type: 'result',
+        total_cost_usd: 0.01,
+        modelUsage: {
+          'claude-haiku-4-5': { contextWindow: 200000 },
+          'claude-opus-4-1': { contextWindow: 1000000 },
+        },
+      }),
+    ).toEqual([
+      { t: 'usage', source: 'stream', estimate: false, costUsd: 0.01 },
+      {
+        t: 'usage',
+        source: 'stream',
+        estimate: false,
+        ctxTokens: 20010,
+        ctxWindow: 200000,
+        ctxPct: 10,
+      },
+    ]);
+    // Next turn: the window is known from the first.
+    expect(line(call([10, 500, 39490]))).toEqual([
+      {
+        t: 'usage',
+        source: 'stream',
+        estimate: false,
+        ctxTokens: 40000,
+        ctxWindow: 200000,
+        ctxPct: 20,
+      },
+    ]);
+  });
 });
 
 function screen(lines: string[], row: number, col: number): ScreenProbe {
   return { lines, cursor: { row, col }, cols: 80, rows: lines.length };
 }
+
+describe('translate stream: context window without a model name', () => {
+  test('the largest window listed stands in', () => {
+    const p = claude.plan(spec({ role: 'captain' }));
+    // A run of its own: context state is kept per run.
+    const c: RunContext = {
+      ...ctx('working', p),
+      run: { ...run('working'), id: newId('run') as RunId },
+    };
+    const line = (data: unknown) => claude.translate({ source: 'stream', name: 'line', data }, c);
+    line({ type: 'assistant', message: { content: [], usage: { input_tokens: 50000 } } });
+    expect(line({ type: 'result', modelUsage: { a: { contextWindow: 200000 }, b: {} } })).toEqual([
+      {
+        t: 'usage',
+        source: 'stream',
+        estimate: false,
+        ctxTokens: 50000,
+        ctxWindow: 200000,
+        ctxPct: 25,
+      },
+    ]);
+  });
+});
 
 describe('screen', () => {
   test('empty prompt, with or without box, placeholder after cursor allowed', () => {
@@ -624,20 +705,25 @@ describe('screen', () => {
 });
 
 describe('send', () => {
-  const inbox = (content: string, id: string) => ({
+  const inbox = (content: string, id: string, relay = false) => ({
     via: 'socket',
     path: `${spec().runDir}/inbox.sock`,
     frame: {
       type: 'user',
       session_id: SESSION,
-      message: { role: 'user', content },
+      message: { role: 'user', content: relay ? `${content}\n\n${INBOX_REPLY_NOTE}` : content },
       msg_id: id,
       priority: 'next',
     },
   });
 
+  test('an inbox message says how to answer: there is no session to SendMessage back to (#182)', () => {
+    expect(INBOX_REPLY_NOTE).toMatch(/SendMessage/);
+    expect(INBOX_REPLY_NOTE).toMatch(/capi ask create/);
+  });
+
   test('interactive, relayed (Captain, agents, daemon): inbox only, never typed (#132)', () => {
-    expect(claude.send(ctx(), 'hello', 'm1', 'relay')).toEqual([inbox('hello', 'm1')]);
+    expect(claude.send(ctx(), 'hello', 'm1', 'relay')).toEqual([inbox('hello', 'm1', true)]);
   });
 
   test("interactive, the person's own words: typed as a paste, inbox as fallback (#132)", () => {

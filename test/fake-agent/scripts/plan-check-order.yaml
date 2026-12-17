@@ -1,0 +1,8 @@
+# A plan checker that finds the prose's order missing from the dependencies (#109 follow-up).
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    PAGE=$(capi task tree "$CAPTAIN_TASK_ID" --json | $J data.nodes.2.id)
+    capi plan finding "$PAGE" --kind order --body "the prose says the API comes first: block this on Login API" --json
+    capi plan checked --summary "One order the prose states is not a dependency." --json
+- stop: 'Check recorded.'
