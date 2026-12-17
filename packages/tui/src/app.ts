@@ -631,6 +631,8 @@ export class App {
       this.linksKey(k, tree?.nodes[0] ?? null);
       return;
     }
+    // A second p / A confirms only when nothing else was pressed in between.
+    if (k.name !== 'p' && k.name !== 'A') this.planArmed = null;
     if (this.moveTree(k)) return;
     const sel = tree?.sel;
     if (!sel) return;
@@ -676,8 +678,52 @@ export class App {
         if (ask && ask.kind !== 'permission')
           void this.act(() => this.deps.store.call('ask.dismiss', { id: ask.id }), '已不处理');
         return;
+      case 'p':
+        this.pickOption(sel);
+        return;
+      case 'A':
+        this.approvePlan(tree.nodes[0] ?? null);
+        return;
     }
   }
+
+  /** #108: keep the selected plan option; asks for the same key twice, like archiving. */
+  private pickOption(sel: TaskNode): void {
+    if (!sel.isOption) {
+      this.flash('选中一个 🔀 方案再按 p', true);
+      return;
+    }
+    if (this.planArmed !== `pick:${sel.id}`) {
+      this.planArmed = `pick:${sel.id}`;
+      this.flash(`再按一次 p，选「${sel.title}」（其他方案归档，^b h 里还能看）`);
+      return;
+    }
+    this.planArmed = null;
+    void this.act(
+      () => this.deps.store.call('plan.pick', { id: sel.id, expectVersion: sel.version }),
+      `已选「${sel.title}」，看一遍子任务，按 A 批准计划`,
+    );
+  }
+
+  /** Approve the page's draft plan; twice, since it starts work. */
+  private approvePlan(root: TaskNode | null): void {
+    if (root?.phase !== 'draft') {
+      this.flash('这棵树不是待批准的计划', true);
+      return;
+    }
+    if (this.planArmed !== `approve:${root.id}`) {
+      this.planArmed = `approve:${root.id}`;
+      this.flash(`再按一次 A，批准「${root.title}」的计划并开始执行`);
+      return;
+    }
+    this.planArmed = null;
+    void this.act(
+      () => this.deps.store.call('plan.approve', { id: root.id, expectVersion: root.version }),
+      `已批准「${root.title}」`,
+    );
+  }
+
+  private planArmed: string | null = null;
 
   /** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
   private leaderFor(n: TaskNode): string | null {

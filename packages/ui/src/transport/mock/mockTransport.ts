@@ -340,6 +340,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         size: p.size ?? null,
         leaderRunId: null,
         pickedRunId: null,
+        isOption: false,
         version: 1,
         createdAt: ts(),
         updatedAt: ts(),

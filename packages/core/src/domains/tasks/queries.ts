@@ -221,6 +221,10 @@ function describe(e: Event): string {
   }
   if (e.type === 'task.archived') return 'archived';
   if (e.type === 'task.unarchived') return 'unarchived';
+  if (e.type === 'plan.picked') {
+    const dropped = Array.isArray(p['dropped']) ? p['dropped'].length : 0;
+    return `picked option "${String(p['title'])}" (${dropped} other option(s) archived)`;
+  }
   return e.type;
 }
 

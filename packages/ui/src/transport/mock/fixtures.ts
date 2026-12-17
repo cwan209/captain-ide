@@ -48,6 +48,7 @@ function task(n: number, parent: number | null, title: string, over: Partial<Tas
     size: null,
     leaderRunId: null,
     pickedRunId: null,
+    isOption: false,
     version: 1,
     createdAt: at(n),
     updatedAt: at(n + 30),

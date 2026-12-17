@@ -484,7 +484,22 @@ function drawDetail(
       y += card.h + 1;
     }
   }
-  if (n.brief.trim() !== '') {
+  // #108: a plan with options to choose from says how to choose; an option lists what it would do.
+  const kids = d.nodes.filter((x) => x.parentId === n.id && x.archivedAt === null);
+  const options = kids.filter((x) => x.isOption);
+  if (n.phase === 'draft' && options.length > 0) {
+    line(`${String(options.length)} 个拆法待选`, S.title);
+    para('选中一个 🔀 方案，按 p 两次用它；然后 A 两次批准计划。', S.key, 2);
+    y++;
+  } else if (n.phase === 'draft' && n.parentId === null) {
+    line('计划待批准：A 两次批准并开始', S.key);
+    y++;
+  }
+  if (n.isOption) {
+    line(`子任务 (${String(kids.length)}) · p 两次选这个方案`, S.title);
+    for (const k of kids) line(`· ${k.title}`, S.text);
+    y++;
+  } else if (n.brief.trim() !== '') {
     line('brief', S.title);
     para(n.brief, S.text, 4);
     y++;
@@ -606,6 +621,8 @@ const HELP = [
   ['v', '方框树 ↔ 列表'],
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
   ['a  x', '回答 / 不处理'],
+  ['p', '选中的 🔀 方案就用它（按两次）'],
+  ['A', '批准这棵树的计划并开始（按两次）'],
   ['o', '浏览器打开链接'],
   ['tab', '换区'],
   ['鼠标', '点击选中 · 双击进入 · 右键菜单 · 滚轮'],

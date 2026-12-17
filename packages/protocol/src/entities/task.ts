@@ -19,6 +19,12 @@ export const TaskSchema = z.object({
   size: SizeSchema.nullable(),
   leaderRunId: RunIdSchema.nullable(),
   pickedRunId: RunIdSchema.nullable(),
+  /**
+   * A plan option (#108): one of several alternative splits of its parent, offered for the person
+   * to pick (`plan.pick`). Its children are that option's subtasks; it never runs itself. Rows and
+   * events written before 1.4.0 have no such field, hence the default.
+   */
+  isOption: z.boolean().default(false),
   /** CAS version: every write increments it; writers must pass the version they read. */
   version: z.int().nonnegative(),
   createdAt: TimestampSchema,

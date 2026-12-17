@@ -57,6 +57,7 @@ function build({ specs, deps }: { specs: Spec[]; deps: [number, number][] }): De
       size: null,
       leaderRunId: null,
       pickedRunId: null,
+      isOption: false,
       version: 0,
       createdAt: T0,
       updatedAt: T0,
