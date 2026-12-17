@@ -102,6 +102,11 @@ export const ScriptSchema = z.strictObject({
    * the copy read at start, as a starting Claude did (#149). Needs FAKE_AGENT_TRUST=1.
    */
   stale_write_ms: z.number().nonnegative().default(0),
+  /**
+   * The first start in a directory finds its trust entry gone, as when another running Claude
+   * wrote back a stale ~/.claude.json (#173). Needs FAKE_AGENT_TRUST=1.
+   */
+  trust_lost_first_start: z.boolean().default(false),
   steps: z.array(StepSchema).default([]),
 });
 export type Script = z.infer<typeof ScriptSchema>;

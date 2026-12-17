@@ -155,6 +155,11 @@ export class Supervisor {
    * Whether Claude's trust dialog would block a run in `dir` (the start precondition, checked
    * ahead): untrusted, and not a directory Captain may trust itself.
    */
+  /** Claude's recorded trust for `dir`, without writing anything. */
+  trustState(dir: string): Promise<TrustState> {
+    return this.opts.trust(dir);
+  }
+
   async trustBlocked(dir: string): Promise<boolean> {
     if ((await this.opts.trust(dir)) !== 'untrusted') return false;
     return !(await this.opts.grantTrust(dir)) || (await this.opts.trust(dir)) === 'untrusted';
