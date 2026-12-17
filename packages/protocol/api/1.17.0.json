@@ -3654,7 +3654,8 @@
               "granularity",
               "unverifiable",
               "parallel",
-              "unclear"
+              "unclear",
+              "order"
             ],
             "type": "string"
           },
