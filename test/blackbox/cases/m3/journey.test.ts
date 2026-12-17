@@ -3,7 +3,7 @@
 // verified, and Captain pushes the integration branch and opens one draft PR holding every subtask's
 // work. Each step has its own case elsewhere; this one checks they hand over to each other.
 import { execFileSync } from 'node:child_process';
-import type { Ask, Run, Task } from '@captain/protocol';
+import type { Ask, CodeDiff, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -87,6 +87,17 @@ describe.skipIf(!realDaemonAvailable())('M3 journey', { timeout: 240_000 }, () =
       const leaf = done.find((n) => n.title === title);
       expect(files).toContain(`${leaf?.id ?? title}.txt`);
     }
+
+    // A middle node merged into the root still shows its own files (#184): its merge commit.
+    const partA = done.find((n) => n.title === 'Part A');
+    if (!partA) throw new Error('no Part A');
+    const mid = await w.capJson<CodeDiff>`code diff ${partA.id}`;
+    const midFiles = mid.files.map((f) => f.path);
+    for (const title of ['A1', 'A2']) {
+      const leaf = done.find((n) => n.title === title);
+      expect(midFiles).toContain(`${leaf?.id ?? title}.txt`);
+    }
+    expect(midFiles).not.toContain(`${done.find((n) => n.title === 'Part B')?.id ?? ''}.txt`);
 
     expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);

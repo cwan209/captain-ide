@@ -478,6 +478,8 @@ describe('capi tui review tree by tree (#103)', () => {
     s = screen(w.app);
     expect(s).toContain('🔍 复现 bug');
     expect(s).toContain('🔍 验证中');
+    // Links too: the old PARTIAL would read as this check's result (#184).
+    expect(s).toMatch(/证据[^]*复现 bug +🔍 检查中…/);
     // Its verify_fail ask is closed by the daemon; the tree has one left.
     expect(s).not.toContain('Verification of "复现 bug"');
     w.app.input(']');
@@ -495,6 +497,22 @@ describe('capi tui review tree by tree (#103)', () => {
 });
 
 describe('capi tui app', () => {
+  test("a tree on screen reads every node's diff ahead, the selected node's first (#184)", async () => {
+    const w = world();
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    w.app.input('\x021');
+    await tick(300);
+    const asked = w.calls.filter((c) => c.method === 'code.diff').map((c) => c.params);
+    const tree = w.nodes.filter((n) => n.id === tid(1) || n.parentId === tid(1));
+    expect(tree.length).toBeGreaterThan(1);
+    expect(asked[0]).toEqual({ taskId: tid(1) });
+    expect(asked).toEqual(expect.arrayContaining(tree.map((n) => ({ taskId: n.id }))));
+    // This fake daemon has no code.*: a failed read is not retried on every frame.
+    expect(asked).toHaveLength(new Set(asked.map((p) => JSON.stringify(p))).size);
+  });
+
   test('Home: needs you, tasks with progress, the tree with deps, links', async () => {
     const w = world();
     void w.app.run();

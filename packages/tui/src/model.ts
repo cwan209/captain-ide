@@ -318,11 +318,14 @@ export function planItems(d: Data, nodes: readonly TaskNode[]): TreeItem[] {
   }));
 }
 
-/** One 证据 row per verified node: its newest verdict, re-run with `t`. */
-function verdictLinks(nodes: readonly TaskNode[]): Link[] {
+/**
+ * One 证据 row per verified node: its newest verdict, re-run with `t`. While a check runs the old
+ * verdict is stale, so the row says so instead (#184): a PASS shown during a re-check misleads.
+ */
+function verdictLinks(d: Data, nodes: readonly TaskNode[]): Link[] {
   const out: Link[] = [];
   for (const n of nodes) {
-    const text = verdictText(n);
+    const text = isVerifying(d, n) ? '🔍 检查中…' : verdictText(n);
     if (text === null) continue;
     out.push({ group: '证据', label: n.title, status: text, url: null, verifyTaskId: n.id });
   }
@@ -396,7 +399,12 @@ export function linksOf(
       seen.add(key);
       out.push(l.group === 'PR' && l.url ? { ...l, status: prStatusText(d.prs.get(l.url)) } : l);
     }
-  out.push(...verdictLinks(nodes.filter((n) => inFocus.has(n.id))));
+  out.push(
+    ...verdictLinks(
+      d,
+      nodes.filter((n) => inFocus.has(n.id)),
+    ),
+  );
   out.push(...planLinks(nodes));
   return GROUP_ORDER.flatMap((g) => out.filter((l) => l.group === g));
 }
