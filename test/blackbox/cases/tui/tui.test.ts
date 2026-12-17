@@ -109,6 +109,9 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
       return r.takenOver ? undefined : r;
     }, 30_000);
     expect(back.takenOver).toBe(false);
+    // And the TUI leaves the terminal with it: keys go to the tree again, not to nobody (#205).
+    const after = await tui.waitFor('终端已交还');
+    expect(after).not.toContain('键都给 agent');
     tui.write(`${CTRL_B}d`);
     await tui.exited;
   });

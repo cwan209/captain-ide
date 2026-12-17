@@ -126,6 +126,8 @@ export class App {
    * daemon pauses automatic messages to it. A client going away does not hand it back, so we do.
    */
   private takenOver: string | null = null;
+  /** The daemon has shown our takeover as on: from then, off on its side means it handed back. */
+  private takeoverSeen = false;
   /** After ^b d nothing may draw again: a late event would re-attach a terminal and keep us alive. */
   private stopped = false;
   private lastClick: { key: string; at: number } | null = null;
@@ -235,6 +237,17 @@ export class App {
       // The plan review card counts open comments too, so a draft tree loads them on tab 1 as well.
       if (tree && (this.ui.taskTab === 'plan' || tree.nodes[0]?.phase === 'draft'))
         this.deps.store.watchPlan(tree.rootId);
+      // The daemon hands a run back once a dialog only the terminal could answer is answered
+      // (#205). Keys would then reach nobody, so leave the terminal too, without a second hand-back.
+      if (this.takenOver !== null && run?.id === this.takenOver) {
+        if (run.takenOver) this.takeoverSeen = true;
+        else if (this.takeoverSeen) {
+          this.takenOver = null;
+          this.takeoverSeen = false;
+          if (this.ui.taskFocus === 'term') this.ui.taskFocus = 'tree';
+          this.flash('对话框已答，终端已交还');
+        }
+      }
       const frame = drawTask(g, d, this.ui, this.pane);
       // The plan tab has no terminal: let go of the run's pty while it shows.
       const live = this.ui.taskTab === 'task' && run?.endedAt === null ? run.id : null;
@@ -267,6 +280,7 @@ export class App {
     if (want === this.takenOver) return;
     const prev = this.takenOver;
     this.takenOver = want;
+    this.takeoverSeen = false;
     const store = this.deps.store;
     if (prev !== null)
       void store.call('run.takeover', { id: prev, on: false }).catch(() => undefined);
