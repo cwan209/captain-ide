@@ -147,6 +147,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
           ...(p.sandboxEscape === false ? { allowEscape: false } : {}),
           ...(p.sandboxAutoAllow === false ? { autoAllow: false } : {}),
           ...(p.readOnlyCwd === true ? { readOnlyDirs: [spec.cwd] } : {}),
+          ...(p.localBinding === true ? { allowLocalBinding: true } : {}),
         };
 
   return {

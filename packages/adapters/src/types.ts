@@ -42,6 +42,12 @@ export interface RunPolicy {
    * either. For a leader: with Bash broadly allowed, this is what keeps it from writing code.
    */
   readOnlyCwd?: boolean;
+  /**
+   * Sandboxed commands may listen on localhost ports (Claude's sandbox.network.allowLocalBinding,
+   * macOS). For workers and verifiers: a test suite that starts its server got EPERM and every Node
+   * service task waited on a person (M4 acceptance, 12/17). Outside hosts stay limited.
+   */
+  localBinding?: boolean;
   /** More system prompt after the role's own, e.g. where Captain's skill files are. */
   appendPrompt?: string;
   /**
@@ -105,6 +111,8 @@ export interface SandboxSpec {
   autoAllow?: boolean;
   /** Directories no Bash command may write, even the run's own cwd (RunPolicy.readOnlyCwd). */
   readOnlyDirs?: readonly string[];
+  /** Commands may bind and reach localhost ports (RunPolicy.localBinding). Default false. */
+  allowLocalBinding?: boolean;
   /**
    * The person's SSH agent socket: sandboxed git can fetch and push over ssh (Luke 12/17). Key
    * files stay hidden by Claude's sandbox; the agent only signs, and the network stays limited.

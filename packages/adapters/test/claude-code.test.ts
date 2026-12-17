@@ -187,6 +187,26 @@ describe('plan', () => {
     expect(Object.keys(s.hooks)).toHaveLength(11);
   });
 
+  test('localBinding opens localhost ports to sandboxed commands, off by default', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: ['github.com'],
+    };
+    const net = (policy: SpawnSpec['policy']) =>
+      (
+        JSON.parse(claude.plan(spec({ sandbox, policy })).setupFiles[0]?.content ?? '{}') as {
+          sandbox: { network: { allowLocalBinding?: boolean; allowedDomains: string[] } };
+        }
+      ).sandbox.network;
+    expect(net({}).allowLocalBinding).toBeUndefined();
+    expect(net({ localBinding: true })).toMatchObject({
+      allowLocalBinding: true,
+      allowedDomains: ['github.com'],
+    });
+  });
+
   test('an SSH agent socket (workers, Luke 12/17) is reachable in the sandbox and set in env', () => {
     const sandbox = {
       captainHome: '/Users/me/.captain',
