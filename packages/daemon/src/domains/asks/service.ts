@@ -35,9 +35,37 @@ export interface AsksServiceDeps {
  */
 export class AsksService {
   private readonly d: AsksServiceDeps;
+  private off: (() => void) | null = null;
 
   constructor(deps: AsksServiceDeps) {
     this.d = deps;
+  }
+
+  /**
+   * Tell the agent an ask is routed to, whoever made or moved the ask. The daemon's own domains
+   * write asks straight to core (verify_fail, merge problems), so hooking only ask.create and
+   * ask.route here left them unseen: a root's verify_fail routed to its leader never reached it
+   * and the person was asked instead (Mac mini 12/17).
+   */
+  start(): void {
+    if (this.off !== null) return;
+    this.off = this.d.bus.on('core.events', (events) => {
+      for (const e of events) {
+        if (e.entity !== 'ask' || (e.type !== 'ask.created' && e.type !== 'ask.routed')) continue;
+        let ask: Ask;
+        try {
+          ask = this.d.core().query.asks.get(e.entityId).ask;
+        } catch {
+          continue;
+        }
+        if (ask.state === 'open') this.notifyRoute(ask);
+      }
+    });
+  }
+
+  stop(): void {
+    this.off?.();
+    this.off = null;
   }
 
   private publish<R>(out: CommandOutput<R>, ctx: Ctx): R {
@@ -84,7 +112,6 @@ export class AsksService {
       }),
       ctx,
     );
-    if (ctx.dryRun !== true) this.notifyRoute(out.ask);
     return out;
   }
 
@@ -131,9 +158,7 @@ export class AsksService {
   }
 
   route(ctx: Ctx, p: ParsedParamsOf<'ask.route'>): { ask: Ask } {
-    const out = this.publish(this.d.core().cmd.asks.route(ctx, p), ctx);
-    if (ctx.dryRun !== true) this.notifyRoute(out.ask);
-    return out;
+    return this.publish(this.d.core().cmd.asks.route(ctx, p), ctx);
   }
 
   /** An agent an ask is routed to learns about it now, instead of polling the inbox. */

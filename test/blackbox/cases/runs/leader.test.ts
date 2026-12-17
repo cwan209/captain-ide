@@ -1,6 +1,6 @@
 // #101 acceptance: approving a plan starts its leader; workers' questions reach it, it hears about
 // progress in its tree, and it cannot touch another tree (§11, §5.4, §10.4).
-import type { Ask, Task } from '@captain/protocol';
+import { shortId, type Ask, type Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -73,6 +73,50 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     }>`wait --any ${got.leaderRunId}:exited,killed --timeout 30s`;
     expect(stopped.outcome).toBe('met');
     expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test("a root's failed verification reaches its leader, not only the asks list (12/17)", async () => {
+    const w = await world({
+      agents: { leader: 'idle', worker: 'idle', verifier: 'verify-partial' },
+      env: { CAPTAIN_SCHEDULER: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Report'} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+    await w.capJson`task new ${'Part'} --parent ${root.id} --brief ${'b'} --acceptance ${'a'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+    let leader = '';
+    await until('the leader to start', async () => {
+      const t = (
+        await w.capJson<{ task: Task & { leaderRunId: string | null } }>`task get ${root.id}`
+      ).task;
+      leader = t.leaderRunId ?? '';
+      return leader !== '';
+    });
+    await w.capJson`wait --any ${leader}:idle --timeout 30s`;
+    await w.capJson`task verify ${root.id}`;
+    let ask: Ask | undefined;
+    await until('the verify_fail ask', async () => {
+      ask = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id}`).items.find(
+        (a) => a.kind === 'verify_fail',
+      );
+      return ask !== undefined;
+    });
+    expect(ask?.routeTo).toBe(`leader:${leader}`);
+    // The daemon wrote the ask itself; the leader still has to be told, or nobody acts on it.
+    await until('the leader to be told', () =>
+      Promise.resolve(
+        w
+          .agentLog()
+          .some(
+            (e) =>
+              e.t === 'input' &&
+              typeof e['text'] === 'string' &&
+              e['text'].includes(`Question ${shortId(ask?.id ?? '')}`) &&
+              e['text'].includes('Verification of "Report"'),
+          ),
+      ),
+    );
   });
 
   test('after kill -9 the resumed leader is the leader: finishing the tree stops it', async () => {
