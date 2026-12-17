@@ -10050,8 +10050,7 @@
               "captain",
               "daemon",
               "source",
-              "subscription",
-              "comment"
+              "subscription"
             ],
             "type": "string"
           },
@@ -10118,8 +10117,7 @@
                     "captain",
                     "daemon",
                     "source",
-                    "subscription",
-                    "comment"
+                    "subscription"
                   ],
                   "type": "string"
                 },
@@ -13663,8 +13661,7 @@
       "captain",
       "daemon",
       "source",
-      "subscription",
-      "comment"
+      "subscription"
     ],
     "schema": {
       "additionalProperties": false,
@@ -13708,8 +13705,7 @@
             "captain",
             "daemon",
             "source",
-            "subscription",
-            "comment"
+            "subscription"
           ],
           "type": "string"
         },
@@ -14261,8 +14257,7 @@
                     "captain",
                     "daemon",
                     "source",
-                    "subscription",
-                    "comment"
+                    "subscription"
                   ],
                   "type": "string"
                 },

@@ -798,7 +798,7 @@ CREATE TABLE comments (
 - `comment_threads` **不设指向 tasks 的外键**，多存一列 `root_id`：任务删了线程还在、显示为 orphaned。`field` 多一个 `node`
   （整个节点的评论，无引用）；多一列 `label`（plan.check 的意见类别）。DB 只存 `open | resolved`，`orphaned` 是读的时候算的：
   引用文字在字段里找不到（先精确匹配、按 prefix/suffix 挑重复项，再忽略空白差异），或任务已删除/归档。文字改回来就又是 open。
-- 事件的 entity 是 `comment`（不是 task），这样删任务时不会把评论历史一起清掉，replay 结果一致。
+- 评论事件的 entity 是所在任务（订阅 `task` 就能收到，payload 带 threadId）；删任务时清事件会跳过 `comment.*`，所以评论历史留着，replay 结果一致。
 - 不存 `route_to`，送给谁按当时的状态算：人的新评论/回复（只有 actor = user 的）草稿阶段送 Captain，已批准的送该任务活着的
   worker，否则最近的 leader，否则 Captain；8 秒内的几条合成一条消息，以人的身份送达（#148）。agent 和 plan.check 的评论不送。
   打回计划时附上未解决的评论；已批准任务的 `task.brief` 带「Open comments」一节，agent 开工就能看到。

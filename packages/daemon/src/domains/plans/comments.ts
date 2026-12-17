@@ -85,12 +85,13 @@ export class CommentRouting {
         typeof comment === 'object' && comment !== null && 'body' in comment
           ? String(comment.body)
           : '';
-      const taskId = typeof e.payload['taskId'] === 'string' ? e.payload['taskId'] : null;
-      if (taskId === null) continue;
+      const taskId = e.entityId;
+      const threadId = typeof e.payload['threadId'] === 'string' ? e.payload['threadId'] : null;
+      if (threadId === null) continue;
       try {
         const target = this.targetFor(taskId);
         const key = target.kind === 'captain' ? 'captain' : target.id;
-        const item: Item = { threadId: e.entityId, body, isReply: e.type === 'comment.replied' };
+        const item: Item = { threadId, body, isReply: e.type === 'comment.replied' };
         const cur = this.pending.get(key);
         if (cur !== undefined) clearTimeout(cur.timer);
         const timer = setTimeout(() => {
@@ -102,7 +103,7 @@ export class CommentRouting {
         timer.unref();
         this.pending.set(key, { target, items: [...(cur?.items ?? []), item], timer });
       } catch (err) {
-        this.d.log.warn('could not route a comment', { thread: e.entityId, ...errorFields(err) });
+        this.d.log.warn('could not route a comment', { thread: threadId, ...errorFields(err) });
       }
     }
   }

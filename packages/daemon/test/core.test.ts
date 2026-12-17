@@ -87,6 +87,41 @@ describe('daemon on core', () => {
     });
   }, 30_000);
 
+  test("comment events stream to 'task' subscribers (TUI plan page, #164)", async () => {
+    const workspace = tmpRepo();
+    cleanups.push(() => {
+      rmSync(workspace, { recursive: true, force: true });
+    });
+    const t = await startTest(undefined, { workspace });
+    cleanups.push(() => t.cleanup());
+    const c = await controlClient(t.config, userCredential(t.config));
+    cleanups.push(() => {
+      c.close();
+    });
+    const evts: { type: string; entity: string }[] = [];
+    c.onFrame((f) => {
+      if (f['t'] === 'evt') evts.push(f['event'] as { type: string; entity: string });
+    });
+    c.send({ t: 'sub', id: 7, topics: ['task'], sinceSeq: 0 });
+    const created = await c.call('task.create', { title: 'Plan', brief: 'retry with jitter' });
+    const taskId = (created['result'] as { task: { id: string } }).task.id;
+    const added = await c.call('comment.add', {
+      taskId,
+      field: 'brief',
+      quote: 'jitter',
+      body: 'full jitter?',
+    });
+    const threadId = (added['result'] as { thread: { id: string } }).thread.id;
+    await c.call('comment.resolve', { threadId });
+    await until(() => evts.some((e) => e.type === 'comment.resolved'), 3000, 'comment events');
+    expect(
+      evts.filter((e) => e.type.startsWith('comment.')).map((e) => [e.type, e.entity]),
+    ).toEqual([
+      ['comment.added', 'task'],
+      ['comment.resolved', 'task'],
+    ]);
+  });
+
   test('restart: a run the old daemon left live is killed, interrupted, and asked about', async () => {
     const home = tmpHome();
     const a = await startTest(home);
