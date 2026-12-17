@@ -366,7 +366,7 @@ export class Worktrees {
     const [headBefore = '', ...was] = before.split('\n');
     const [headNow = '', ...is] = now.split('\n');
     if (headBefore !== headNow) return false;
-    const pathOf = (line: string) => line.slice(3);
+    const pathOf = (line: string) => line.slice(3).split('\t')[0] ?? '';
     const dirtyBefore = new Set(was.filter((l) => l !== '').map(pathOf));
     const tracked: string[] = [];
     const untracked: string[] = [];
@@ -394,11 +394,40 @@ export class Worktrees {
     return (await this.state(place.path)) === before;
   }
 
-  /** HEAD and `git status --porcelain` (ignored files left out): what a verifier must not change. */
+  /**
+   * HEAD and `git status --porcelain` (ignored files left out): what a verifier must not change.
+   * Each dirty file also carries its content hash: a file already modified stays ` M` whatever is
+   * appended to it, so status alone missed a verifier's edit to it (#177).
+   */
   async state(path: string): Promise<string> {
     const head = await this.raw(path, ['rev-parse', 'HEAD']);
     const status = await this.raw(path, ['status', '--porcelain', '--untracked-files=all']);
-    return `${head.stdout.trim()}\n${status.stdout}`;
+    const lines = status.stdout.split('\n').filter((l) => l !== '');
+    const hashable: string[] = [];
+    for (const l of lines) {
+      const p = statusPath(l);
+      if (p !== null && !isDeletion(l) && hashable.length < HASHED_PATHS_LIMIT) hashable.push(p);
+    }
+    const hashes = new Map<string, string>();
+    for (let i = 0; i < hashable.length; i += HASH_BATCH) {
+      const batch = hashable.slice(i, i + HASH_BATCH);
+      const r = await this.raw(path, ['hash-object', '--no-filters', '--', ...batch]);
+      // A file gone between status and hashing leaves no hash; the line still compares by status.
+      if (r.code !== 0) continue;
+      r.stdout
+        .split('\n')
+        .filter((h) => h !== '')
+        .forEach((h, j) => {
+          const p = batch[j];
+          if (p !== undefined) hashes.set(p, h);
+        });
+    }
+    const out = lines.map((l) => {
+      const p = statusPath(l);
+      const h = p === null ? undefined : hashes.get(p);
+      return h === undefined ? l : `${l}\t${h}`;
+    });
+    return `${head.stdout.trim()}\n${out.map((l) => `${l}\n`).join('')}`;
   }
 
   /**
@@ -784,6 +813,20 @@ async function plainFiles(dir: string, limit: number): Promise<string[]> {
 }
 
 /** Every file's path, size and mtime under a plain directory: changes when any file does. */
+/** The path of a porcelain v1 line, or null for a rename or a quoted (unusual) path. */
+function statusPath(line: string): string | null {
+  const p = line.slice(3);
+  return p.includes(' -> ') || p.startsWith('"') ? null : p;
+}
+
+function isDeletion(line: string): boolean {
+  return line.startsWith('D') || line[1] === 'D';
+}
+
+const HASH_BATCH = 200;
+/** A worktree with more dirty files than this compares the rest by status only. */
+const HASHED_PATHS_LIMIT = 5_000;
+
 async function plainState(dir: string): Promise<string> {
   const lines: string[] = [];
   await walk(dir, '', (rel, st) => {

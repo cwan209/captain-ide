@@ -55,6 +55,8 @@ export class LeaderQuestions {
       .items.some((a) => a.author === author && a.routeTo === 'user');
     if (open) return;
     const { task } = core.query.tasks.get({ id: run.taskId });
+    // A tree already finished has nothing to wait on; its last words are not a question (#177).
+    if (task.intent === 'done' || task.intent === 'cancelled') return;
     const out = core.cmd.asks.create(
       { actor: author, now: this.d.now() },
       {

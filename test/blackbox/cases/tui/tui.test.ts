@@ -93,6 +93,12 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
     // And round again to the first.
     tui.write(']');
     await tui.waitFor('needs you · 这棵树 1/2');
+    // Answering keeps the question in view; the hint is a placeholder in the input line (#177).
+    tui.write('a');
+    const answering = card(await tui.waitFor('enter 发送 · esc 取消'));
+    expect(answering).toMatch(/第[一二]个问题：用 [AB] 吗？/);
+    expect(answering).toContain('> enter 发送');
+    tui.write('\x1b');
     tui.write(`${CTRL_B}d`);
     expect(await tui.exited).toBe(0);
   });
