@@ -65,6 +65,24 @@ test('threadLines: quote lines, a node thread on its title line', () => {
 
 describe('withComments', () => {
   const rows = renderSource(doc.markdown, 60);
+  test('a folded resolved thread fits the width and keeps its count at the end', () => {
+    const body = '建议补充：(1) node --test 跑通（端口 3000）';
+    const resolved = thread({
+      state: 'resolved',
+      comments: [
+        { author: 'user', body },
+        { author: 'captain', body: 'ok' },
+      ] as never,
+    });
+    for (const width of [30, 40, 60]) {
+      const row = withComments(d, doc, renderSource(doc.markdown, width), [resolved], width).find(
+        (r) => r.kind === 'comment',
+      );
+      expect(textWidth(row?.text ?? '')).toBeLessThanOrEqual(width);
+      expect(row?.text.endsWith('（2 条）')).toBe(true);
+    }
+  });
+
   // Mac mini 12/17: a labelled first row ran past the width and its end was cut off.
   test('comment rows fit the width and lose no text, a long label included', () => {
     const body =
