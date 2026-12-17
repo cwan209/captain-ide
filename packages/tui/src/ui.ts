@@ -157,15 +157,25 @@ export function planReview(d: Data, rootId: string): Ask | undefined {
 }
 
 /** What a reviewer should know before pressing y: size of the draft and leaves approve would refuse. */
-export function planSummary(d: Data, rootId: string): { drafts: number; missing: string[] } {
-  const live = subtree(d, rootId).filter((n) => n.intent !== 'cancelled');
+export function planSummary(
+  d: Data,
+  rootId: string,
+): { drafts: number; missing: string[]; options: number } {
+  const all = subtree(d, rootId).filter((n) => n.intent !== 'cancelled' && n.archivedAt === null);
+  // Unpicked split options (#108) are alternatives, not parts of the plan: counted apart.
+  const options = all.filter((n) => n.isOption).length;
+  const inOption = new Set<string>();
+  for (const n of all) {
+    if (n.isOption || (n.parentId !== null && inOption.has(n.parentId))) inOption.add(n.id);
+  }
+  const live = all.filter((n) => !inOption.has(n.id));
   const nodes = live.filter((n) => n.phase === 'draft');
   const parents = new Set(live.map((n) => n.parentId));
   const missing = nodes
     .filter((n) => !parents.has(n.id))
     .filter((n) => n.brief.trim() === '' || n.acceptance.trim() === '')
     .map((n) => n.title);
-  return { drafts: nodes.length, missing };
+  return { drafts: nodes.length, missing, options };
 }
 
 /** Open a task page with `nodeId` selected (Needs you, enter on Home). */

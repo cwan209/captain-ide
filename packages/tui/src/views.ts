@@ -676,9 +676,10 @@ function drawDetail(
 
 /** A plan review's card: what is being approved, and what approve would refuse. */
 function planLines(d: Data, rootId: string): string[] {
-  const { drafts, missing } = planSummary(d, rootId);
+  const { drafts, missing, options } = planSummary(d, rootId);
   const out = [`📝 计划草稿 · ${String(drafts)} 个任务`];
-  if (missing.length > 0)
+  if (options > 0) out.push(`🔀 有 ${String(options)} 个拆分方案没选：在方案上按 p 两次选一个`);
+  else if (missing.length > 0)
     out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);
   else out.push('树在上面，j/k 看每个节点的 brief');
   return out;
