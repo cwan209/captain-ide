@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
@@ -15,7 +15,8 @@ import {
   type Tty,
 } from '@captain/cli';
 import { App } from './app.ts';
-import { needsOsascript, osascriptArgs } from './notify.ts';
+import { macNotifier } from './macnotify.ts';
+import { needsOsascript } from './notify.ts';
 import { Store } from './store.ts';
 
 export { App } from './app.ts';
@@ -40,6 +41,37 @@ export function tuiConfig(
   }
 }
 export { Store } from './store.ts';
+
+/** Terminal.app's desktop notices: Captain's own applet (macnotify.ts). */
+function terminalAppNotifier(env: Env): (text: string) => void {
+  const notify = macNotifier({
+    home: captainHome(env),
+    run: (cmd, args) =>
+      new Promise((resolve, reject) => {
+        execFile(cmd, [...args], { timeout: 30_000 }, (err) => {
+          if (err) reject(new Error(err.message));
+          else resolve();
+        });
+      }),
+    exists: existsSync,
+    readText: (p) => {
+      try {
+        return readFileSync(p, 'utf8');
+      } catch {
+        return null;
+      }
+    },
+    writeText: (p, text) => {
+      writeFileSync(p, text, { mode: 0o600 });
+    },
+    mkdir: (p) => {
+      mkdirSync(p, { recursive: true, mode: 0o700 });
+    },
+  });
+  return (text) => {
+    void notify(text);
+  };
+}
 
 /**
  * `capi tui`, loaded by the capi CLI only when asked for (it carries @xterm/headless, which the
@@ -75,13 +107,7 @@ export async function runTui(env: Env, tty: Tty = processTty()): Promise<number>
     openTerminal,
     terminalBase: base,
     notify: tuiConfig(env, (p) => readFileSync(p, 'utf8')).notify,
-    ...(needsOsascript(process.platform, env)
-      ? {
-          desktopNotify: (text: string) => {
-            execFile('osascript', osascriptArgs(text), () => undefined);
-          },
-        }
-      : {}),
+    ...(needsOsascript(process.platform, env) ? { desktopNotify: terminalAppNotifier(env) } : {}),
     runCli: async (argv) => {
       let out = '';
       const code = await cliMain({
