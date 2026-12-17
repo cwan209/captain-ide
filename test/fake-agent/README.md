@@ -62,3 +62,8 @@ verifiers run, spike §3): no terminal output; stdout is one JSON event per line
   fires `Interrupt` and ends the turn with `result.subtype = error_during_execution`; the rest of
   the script is dropped and idle answers follow.
 - When stdin closes it exits with code 1, like `claude -p`.
+
+With `FAKE_AGENT_TRUST=1` and a `$HOME/.claude.json`, the agent checks workspace trust as Claude does
+for a git worktree (its own entry; a trusted parent does not count) and shows the trust dialog before
+starting if not. `stale_write_ms` (top level) then models a starting Claude writing back the copy
+it read at start once someone else changes the file (#149).

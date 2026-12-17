@@ -61,6 +61,7 @@ export interface RunsDomainOptions {
   taskCwd?: (taskId: TaskId) => Promise<string>;
   graceMs?: number;
   probeDelayMs?: number;
+  startGateMs?: number;
   approvalWaitMs?: number;
   now?: () => string;
   clock?: Clock;
@@ -144,6 +145,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     },
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
+    ...(opts.startGateMs === undefined ? {} : { startGateMs: opts.startGateMs }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
     ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),

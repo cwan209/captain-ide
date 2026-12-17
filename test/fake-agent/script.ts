@@ -97,6 +97,11 @@ export const ScriptSchema = z.strictObject({
   reply: z.string().default('ok'),
   /** Headless: cost added per turn to the cumulative `total_cost_usd` of each result. */
   turn_cost_usd: z.number().nonnegative().default(0.002),
+  /**
+   * While starting (before SessionStart), for this long: once ~/.claude.json changes, write back
+   * the copy read at start, as a starting Claude did (#149). Needs FAKE_AGENT_TRUST=1.
+   */
+  stale_write_ms: z.number().nonnegative().default(0),
   steps: z.array(StepSchema).default([]),
 });
 export type Script = z.infer<typeof ScriptSchema>;
