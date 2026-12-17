@@ -145,5 +145,8 @@ export function withRoleRules(role: Role, policy: RunPolicy | undefined): RunPol
     allowRules: [...OPEN_BASH.allowRules, ...(base.allowRules ?? [])],
     denyRules: [...OPEN_BASH.denyRules, ...STAY_ON_TASK_BRANCH, ...(base.denyRules ?? [])],
     sandboxEscape: role === 'worker',
+    // Tests that start a local server (node --test, a dev server) run inside the sandbox; a
+    // verifier could otherwise only read code (M4 acceptance, 12/17).
+    localBinding: true,
   };
 }

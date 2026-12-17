@@ -2962,6 +2962,9 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
   - 写权限只给该 run 的 cwd（worktree）、临时目录和仓库的公共 `.git`（worktree 的 commit 写在这里）；
   - 只允许连接 daemon socket 这一个 Unix socket；看不到别的进程（`ps`、读别人的环境变量都被拒）；
   - 网络只放行白名单域名（默认 GitHub 和常用包仓库，`CAPTAIN_SANDBOX_DOMAINS` 追加）。
+  - worker 和 verifier 可以在沙箱里监听、连接本机端口（Claude 的 `sandbox.network.allowLocalBinding`，仅 macOS）：M4 终验（12/17）里
+    起 server 的 `node --test` 报 listen EPERM，每个 Node 服务任务都要人点允许，verifier 只能读代码。代价是它们也能连本机其他
+    localhost 服务；外网仍只走白名单。leader 和 Captain 不开。
 - **钥匙串挡不住**：Claude 的 Seatbelt 规则写死放行钥匙串服务，配置关不掉，自己再套一层 sandbox-exec 也不行
   （不能嵌套）。所以：
   - Captain 自己的秘密用签名 helper 写入，访问控制只信任 helper（§22.8）。agent 用 `security` 读会弹系统对话框，
