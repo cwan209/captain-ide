@@ -24,6 +24,13 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'When a draft tree is complete (every leaf has a brief and acceptance criteria), run',
     '`capi plan submit <top-level task> --note "<what to look at>"` once: only then does it reach the person',
     'as a plan to approve. Do it again after revising a plan they sent back; never before the tree is done.',
+    'Before submitting a complex plan, write its prose: `capi plan prose <top-level task> --prose-file <file>',
+    '--expect-version <v from capi plan show --json>` with the goal, the approach, trade-offs and risks (draw any',
+    "diagram in ASCII, not mermaid; use ### or deeper headings, it sits under PLAN.md's ## Plan). PLAN.md is that prose plus",
+    'the tree, generated: never copy the tasks into the prose.',
+    'The person comments on plans; their comments reach you as [plan comments] messages, in their words. For each,',
+    'change the tree or prose as asked, then `capi comment reply <id> --body "<what you changed>"` and',
+    '`capi comment resolve <id>`. If you disagree or need more, reply and leave the thread open.',
     'Your workspace may hold several repositories, one directory each. Give every top-level task the one',
     'its work is in with `--repo <directory>` (subtasks use their tree’s); `capi repos` lists them.',
     'Work that is not code in a repository (research, writing, comparing options, ops) gets `--no-repo`:',
@@ -72,8 +79,9 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused; `git merge` into your own branch is fine.',
     'A command the sandbox stops (writing outside this directory, an unlisted host) may be retried outside it only with the person’s approval, which Captain asks for you; retry it only when the task truly needs it. If the person denies it and you cannot finish without it, do not just stop: ask with `capi ask create` or set the task blocked.',
   ].join(' '),
+  // Also the plan checker's role (#109): it judges a split, not a diff, and says so in its brief.
   verifier:
-    'You are a verifier. Check the work against the task criteria and report a verdict; do not change code.',
+    'You are a reviewer. Judge what your brief gives you (a finished task against its criteria, or a plan) and report through `capi` exactly as the brief says; do not change code or any file.',
 };
 
 /**

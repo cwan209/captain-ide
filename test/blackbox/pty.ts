@@ -1,5 +1,5 @@
 import headless from '@xterm/headless';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CAP_BUNDLE, REPO_ROOT, type World } from './harness.ts';
 
@@ -51,6 +51,8 @@ export interface PtyCapi {
   raw(): string;
   exited: Promise<number>;
   kill(): void;
+  /** Pause / resume the program (not its pty relay): input typed meanwhile waits in the pty. */
+  pause(stop: boolean): void;
 }
 
 export function ptyCapi(
@@ -153,6 +155,9 @@ export function ptyProcess(
     exited,
     kill: () => {
       p.kill();
+    },
+    pause: (stop) => {
+      execFileSync('pkill', [stop ? '-STOP' : '-CONT', '-P', String(p.pid)]);
     },
   };
 }

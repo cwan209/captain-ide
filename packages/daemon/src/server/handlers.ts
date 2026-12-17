@@ -21,6 +21,7 @@ const UNFINISHED = RunStateSchema.options.filter((s) => !isTerminal(s));
 import { parseDuration, type Clock } from '../clock.ts';
 import { branchTarget, Worktrees } from '../domains/git/index.ts';
 import type { PlanReviews } from '../domains/plans/reviews.ts';
+import type { PlanCheckService } from '../domains/plans/check.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import { CodeService } from '../domains/code/index.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
@@ -67,6 +68,8 @@ export interface HandlerDeps {
   verify(): VerifyService;
   /** Needs-you reviews of draft plans (plan.submit). */
   planReviews(): PlanReviews;
+  /** plan.check: a read-only reviewer of a split (#109). */
+  planCheck(): PlanCheckService;
   /** The daily DB backup (§5.7). */
   backups(): DbBackups;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
@@ -309,10 +312,32 @@ export function createHandlers(d: HandlerDeps): Handlers {
       await d.worktrees().requireRepo({ taskId: p.id });
       return run(d.core().cmd.plans.approve(ctx(h), p), h);
     },
+    'plan.get': (p) => d.core().query.plans.get(p),
+    'plan.setProse': (p, h) => run(d.core().cmd.plans.setProse(ctx(h), p), h),
+    'comment.add': (p, h) => run(d.core().cmd.comments.add(ctx(h), p), h),
+    'comment.reply': (p, h) => run(d.core().cmd.comments.reply(ctx(h), p), h),
+    'comment.resolve': (p, h) => run(d.core().cmd.comments.resolve(ctx(h), p), h),
+    'comment.reopen': (p, h) => run(d.core().cmd.comments.reopen(ctx(h), p), h),
+    'comment.list': (p) => ({ threads: d.core().query.comments.list(p) }),
     'plan.submit': (p, h) => {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'plan.submit has no dry run');
       return d.planReviews().submit(p.id, p.note, ctx(h).actor);
+    },
+    'plan.check': (p, h) => {
+      if (h.opts.dryRun === true)
+        throw new CaptainError('validation', 'plan.check has no dry run: it starts a reviewer');
+      return d.planCheck().check(p.id, p.model, ctx(h).actor);
+    },
+    'plan.finding': (p, h) => {
+      if (h.caller.run === null)
+        throw new CaptainError('forbidden', 'plan.finding is for plan checkers');
+      return d.planCheck().finding(h.caller.run.id, p);
+    },
+    'plan.checked': (p, h) => {
+      if (h.caller.run === null)
+        throw new CaptainError('forbidden', 'plan.checked is for plan checkers');
+      return d.planCheck().checked(h.caller.run.id, p.summary);
     },
     'plan.pick': (p, h) => {
       // Like plan.approve: the split of a top-level task is the person's pick, not its leader's.

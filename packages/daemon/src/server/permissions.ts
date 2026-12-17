@@ -11,6 +11,8 @@ export interface ScopeLookup {
   routeOfAsk(ref: string): string;
   /** The task a subscription belongs to (null = a global one); throws not_found for an unknown ref. */
   taskOfWatch(ref: string): string | null;
+  /** The task a comment thread is on; null when that task was deleted. */
+  taskOfThread(ref: string): string | null;
 }
 
 /** Params that name a task, per method family. Run methods name a run by `id`. */
@@ -111,6 +113,12 @@ function targetsOf(method: string, p: Record<string, unknown>, lookup: ScopeLook
     const task = lookup.taskOfWatch(ref);
     if (task === null)
       throw new CaptainError('forbidden', `${method}: ${ref} is a global subscription`);
+    return [task];
+  }
+  if (method.startsWith('comment.') && typeof p['threadId'] === 'string') {
+    const task = lookup.taskOfThread(p['threadId']);
+    if (task === null)
+      throw new CaptainError('forbidden', `${method}: the thread's task was deleted`);
     return [task];
   }
   const out: string[] = [];

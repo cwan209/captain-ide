@@ -66,6 +66,8 @@ export interface DaemonConfig {
   captainAskTtlMs: number;
   /** How often Captain's timers look (checkpoint nudge, ask expiry); tests shrink it. */
   captainTickMs: number;
+  /** The person's plan comments wait this long for more before going out as one message (tests shrink it). */
+  commentBatchMs?: number;
   /**
    * Auto-dispatch of ready subtasks (§13). CAPTAIN_SCHEDULER=0 is manual mode; off by default in
    * test mode (CAPTAIN_SCHEDULER=1 turns it on there). CAPTAIN_MAX_WORKERS caps live worker runs.
@@ -180,6 +182,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
       env['CAPTAIN_TEST'] === '1' && env['CAPTAIN_TEST_CAPTAIN_TICK_MS'] !== undefined
         ? Number(env['CAPTAIN_TEST_CAPTAIN_TICK_MS'])
         : 60_000,
+    ...(env['CAPTAIN_TEST'] === '1' && env['CAPTAIN_TEST_COMMENT_BATCH_MS'] !== undefined
+      ? { commentBatchMs: Number(env['CAPTAIN_TEST_COMMENT_BATCH_MS']) }
+      : {}),
     autoPr:
       env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_AUTO_PR'] === '1' : env['CAPTAIN_AUTO_PR'] !== '0',
     verify: {

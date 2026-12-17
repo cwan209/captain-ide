@@ -149,9 +149,19 @@ describe('evidence scope', () => {
   };
 
   test('a leaf shows its own evidence; the root shows all; PRs stay tree-wide', () => {
-    expect(linksOf(d, nodes, 't_a').map((l) => l.label)).toEqual(['app#1', 'a works']);
-    expect(linksOf(d, nodes, 't_r').map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
-    expect(linksOf(d, nodes).map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
+    expect(linksOf(d, nodes, 't_a').map((l) => l.label)).toEqual(['app#1', 'a works', 'PLAN.md']);
+    expect(linksOf(d, nodes, 't_r').map((l) => l.label)).toEqual([
+      'app#1',
+      'a works',
+      'b works',
+      'PLAN.md',
+    ]);
+    expect(linksOf(d, nodes).map((l) => l.label)).toEqual([
+      'app#1',
+      'a works',
+      'b works',
+      'PLAN.md',
+    ]);
   });
 });
 

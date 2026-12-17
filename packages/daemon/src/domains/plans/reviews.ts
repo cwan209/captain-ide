@@ -17,6 +17,10 @@ export interface PlanReviewsDeps {
   log: Logger;
   /** The user's note on a plan they sent back reaches Captain, who drafted it. */
   tellCaptain(text: string): Promise<void>;
+  /** A daemon note for Captain (not the person's words): its plan was approved. */
+  noteCaptain?(text: string): Promise<void>;
+  /** The plan went back with its open comments listed: comments still waiting to be sent are dropped. */
+  onSentBack?(rootId: TaskId): void;
   now(): string;
 }
 
@@ -79,14 +83,24 @@ export class PlanReviews {
       );
     }
     const open = this.reviewsOf(tree.root.id).find((a) => a.state === 'open');
-    if (open !== undefined) return { ask: open };
+    const body = reviewBody(tree.root, note);
+    if (open !== undefined) {
+      if (open.body === body || note === undefined) return { ask: open };
+      // A resubmission with a new note replaces the open review, so the card shows what changed
+      // (Mac mini 12/17: the old note stayed up after Captain revised and submitted again).
+      const out = core.cmd.asks.dismiss(
+        { actor, now: this.d.now() },
+        { id: open.id, reason: 'replaced by a newer submission' },
+      );
+      this.d.bus.emit('core.events', out.events);
+    }
     const out = core.cmd.asks.create(
       { actor, now: this.d.now() },
       {
         kind: 'plan_review',
         routeTo: 'user',
         taskId: tree.root.id,
-        body: reviewBody(tree.root, note),
+        body,
       },
     );
     this.d.bus.emit('core.events', out.events);
@@ -166,11 +180,22 @@ export class PlanReviews {
         if (ask.taskId !== null && drafts.has(ask.taskId)) continue;
         const task = ask.taskId === null ? null : core.query.tasks.nodes().get(ask.taskId);
         const ctx: Ctx = { actor: 'system', now: this.d.now() };
-        const out =
-          task?.phase === 'approved' && task.intent !== 'cancelled' && task.archivedAt === null
-            ? core.cmd.asks.answer(ctx, { id: ask.id, text: APPROVED })
-            : core.cmd.asks.dismiss(ctx, { id: ask.id, reason: 'the plan is no longer a draft' });
+        const approved =
+          task?.phase === 'approved' && task.intent !== 'cancelled' && task.archivedAt === null;
+        const out = approved
+          ? core.cmd.asks.answer(ctx, { id: ask.id, text: APPROVED })
+          : core.cmd.asks.dismiss(ctx, { id: ask.id, reason: 'the plan is no longer a draft' });
         this.d.bus.emit('core.events', out.events);
+        // Without this Captain learns of the approval only by asking (Mac mini 12/17).
+        if (approved) {
+          this.d
+            .noteCaptain?.(
+              `The plan "${task.title}" (${shortId(task.id)}) was approved. The scheduler and its leader start the work; do not start runs in it yourself.`,
+            )
+            .catch((err: unknown) => {
+              this.d.log.warn('could not tell Captain a plan was approved', errorFields(err));
+            });
+        }
       }
     } catch (err) {
       this.d.log.warn('could not close plan reviews', errorFields(err));
@@ -227,6 +252,26 @@ export class PlanReviews {
     }
   }
 
+  /** The tree's open comment threads, so a sent-back plan carries everything the user left on it. */
+  private openComments(rootId: TaskId): string[] {
+    const open = this.d.core().query.comments.list({ rootId, state: 'open' });
+    if (open.length === 0) return [];
+    const shown = open.slice(0, 10).map((t) => {
+      const first = t.comments[0]?.body.replace(/\n/g, ' ') ?? '';
+      const on = t.field === 'node' ? '' : ` on ${t.field} "${t.quote.slice(0, 60)}"`;
+      return `- ${shortId(t.id)}${on}: ${first.slice(0, 200)}`;
+    });
+    const more =
+      open.length > shown.length ? [`- … ${String(open.length - shown.length)} more`] : [];
+    return [
+      '',
+      `Open comments on the plan (${String(open.length)}; capi comment list --root-id ${shortId(rootId)} --state open):`,
+      ...shown,
+      ...more,
+      'Answer and resolve each as you revise (capi comment reply / resolve).',
+    ];
+  }
+
   /** An answered review whose tree is still a draft was sent back: Captain gets the note. */
   private forwardSentBack(events: readonly Event[]): void {
     for (const e of events) {
@@ -240,9 +285,11 @@ export class PlanReviews {
       if (ask.kind !== 'plan_review' || ask.taskId === null || ask.answer === null) continue;
       const root = this.d.core().query.tasks.nodes().get(ask.taskId);
       if (root === undefined || !this.draftRoots().has(root.id)) continue;
+      this.d.onSentBack?.(root.id);
       const text = [
         `[plan sent back] The user did not approve the plan "${root.title}" (${shortId(root.id)}). Their note:`,
         ask.answer,
+        ...this.openComments(root.id),
         '',
         `Revise the draft tree (capi task set / task new / task move / task block); it stays a draft. ` +
           `When it is ready, run \`capi plan submit ${shortId(root.id)} --note "<what you changed>"\` ` +
@@ -281,7 +328,7 @@ function reviewBody(root: TaskNode, note: string | undefined): string {
   const n = note?.trim() ?? '';
   const body = [
     `Plan draft "${root.title}" waits for your review.`,
-    `Approve: capi plan approve ${id} --expect-version <version> (TUI: y). ` +
+    `Approve: capi plan approve ${id} --expect-version <the top-level task's version, from capi task get ${id}> (TUI: y). ` +
       `Send it back to Captain with a note: capi ask answer <this ask> --text "..." (TUI: n).`,
   ].join('\n');
   return n === '' ? body : `${body}${NOTE_MARK}${n}`;

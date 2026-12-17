@@ -15,6 +15,7 @@ import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { useHotkeys } from '../../shared/ui/useHotkeys.ts';
 import { CodePanels } from '../code/CodePanels.tsx';
+import { PlanPanel } from './PlanPanel.tsx';
 import { RunsTable } from './RunsTable.tsx';
 import { TerminalPane } from './TerminalPane.tsx';
 
@@ -52,13 +53,19 @@ export function TaskDetail(props: { taskId: string }) {
           </Section>
           <Deps blockers={got.data?.blockers ?? []} blocks={got.data?.blocks ?? []} />
           <Subtasks task={task} />
+          <PlanPanel key={`plan-${task.id}`} task={task} />
           <CodePanels key={task.id} task={task} />
           <History taskId={task.id} />
         </div>
         <div className="detail-right">
           <h2 className="section-title">Runs of this task</h2>
           <ErrorLine error={runs.error} />
-          <RunsTable runs={runList} selectedId={selected?.id ?? null} onSelect={setPicked} />
+          <RunsTable
+            runs={runList}
+            selectedId={selected?.id ?? null}
+            onSelect={setPicked}
+            draft={task.phase === 'draft'}
+          />
           {selected === undefined ? null : <TerminalPane run={selected} />}
         </div>
       </div>
@@ -87,7 +94,7 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
 
   useHotkeys({
     r: () => {
-      if (liveRun === undefined && !start.pending) runIt();
+      if (liveRun === undefined && !start.pending && task.phase !== 'draft') runIt();
     },
   });
 
@@ -117,7 +124,8 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
       <div className="title-row">
         <h1>{task.title}</h1>
         <div className="actions">
-          {liveRun === undefined ? (
+          {/* A draft is approved first (Plan below), never run by hand: both showed side by side on the Mac mini. */}
+          {task.phase === 'draft' && liveRun === undefined ? null : liveRun === undefined ? (
             <button className="btn primary" disabled={start.pending} onClick={runIt}>
               Run <Kbd>r</Kbd>
             </button>

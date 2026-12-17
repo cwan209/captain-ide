@@ -1,6 +1,7 @@
 import {
   AskSchema,
   CaptainError,
+  CommentThreadSchema,
   RunSchema,
   TaskDepSchema,
   TaskSchema,
@@ -20,6 +21,7 @@ describe('fixtures', () => {
     for (const r of fx.runs) RunSchema.parse(r);
     for (const a of fx.asks) AskSchema.parse(a);
     for (const d of fx.deps) TaskDepSchema.parse(d);
+    for (const c of fx.comments ?? []) CommentThreadSchema.parse(c);
   });
 
   test('ids are unique and their display tails differ', () => {

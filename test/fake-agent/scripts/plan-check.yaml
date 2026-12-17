@@ -1,0 +1,15 @@
+# A plan checker (#109): one finding on the whole first subtask, one anchored to the second's
+# acceptance, a quote that is not there (must be refused), then the closing summary.
+- print: 'Reading the split…'
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TREE=$(capi task tree "$CAPTAIN_TASK_ID" --json)
+    A=$(echo "$TREE" | $J data.nodes.1.id)
+    B=$(echo "$TREE" | $J data.nodes.2.id)
+    capi plan finding "$A" --kind dependency --body "needs the schema from the UI task: add a dependency" --json
+    capi plan finding "$B" --kind unverifiable --field acceptance --quote "works well" --body "say what to run and what it must show" --json
+    if capi plan finding "$B" --kind unclear --field brief --quote "not in the brief" --body "x" --json; then R=allowed; else R=refused; fi
+    capi task log "$CAPTAIN_TASK_ID" --kind note --text "missing quote: $R" --json
+    capi plan checked --summary "Mostly sound; one dependency missing, one acceptance unverifiable." --json
+- stop: 'Check recorded.'

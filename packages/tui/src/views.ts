@@ -4,6 +4,8 @@ import type { HitTarget } from './hits.ts';
 import {
   type Data,
   type Link,
+  type PlanDoc,
+  planItems,
   batchOf,
   GROUP_ORDER,
   linksOf,
@@ -17,6 +19,8 @@ import {
   verdictText,
   usd,
 } from './model.ts';
+import { type MdRow, type MdStyle, renderMarkdown, renderSource } from './markdown.ts';
+import { type PlanRow, withComments } from './plancomments.ts';
 import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
@@ -371,9 +375,12 @@ function drawTreePanel(
   const tree = currentTree(d, ui);
   if (!tree) return null;
   const sel = tree.sel?.id ?? null;
-  const items = treeItems(d, tree.nodes, !compact).map((it) =>
-    ui.inline?.nodeId === it.id ? { ...it, input: ui.inline.text.replace(/\n/g, ' ⏎ ') } : it,
-  );
+  const items = treeItems(d, tree.nodes, !compact).map((it) => {
+    const marked = ui.mark?.id === it.id ? { ...it, icon: '📌', lit: true } : it;
+    return ui.inline?.nodeId === it.id
+      ? { ...marked, input: ui.inline.text.replace(/\n/g, ' ⏎ ') }
+      : marked;
+  });
   if (ui.treeMode === 'list') {
     const idx = listOrder(items).findIndex((x) => x.item.id === sel);
     drawList(
@@ -486,9 +493,14 @@ export function drawTask(g: Grid, d: Data, ui: Ui, pane: TermPane | null): Frame
   const H = g.rows - 1;
   const tree = currentTree(d, ui);
   const root = tree?.nodes[0] ?? null;
-  drawTopBar(g, d, root);
+  drawTopBar(g, d, root, ui.taskTab);
   const top = 1;
   const sel = tree?.sel ?? null;
+  if (ui.taskTab === 'plan') {
+    drawPlanTab(g, d, ui, { x: 0, y: top, w: W, h: H - top }, root);
+    drawStatus(g, d, ui);
+    return { termArea: null };
+  }
 
   if (ui.zoom) {
     const termR = { x: 0, y: top, w: W, h: H - top };
@@ -533,7 +545,7 @@ export function drawTask(g: Grid, d: Data, ui: Ui, pane: TermPane | null): Frame
   return { termArea };
 }
 
-function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
+function drawTopBar(g: Grid, d: Data, root: TaskNode | null, tab: Ui['taskTab']): void {
   g.fill({ x: 0, y: 0, w: g.cols, h: 1 }, S.dim);
   g.hit({ x: 0, y: 0, w: 5, h: 1 }, { kind: 'home' });
   let x = g.text(0, 0, 'home › ', S.dim);
@@ -552,8 +564,13 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
       x = g.text(x, 0, ` · ${usd(root.badges.costUsd, root.badges.costIsEstimate)}`, S.dim);
   }
   x = g.text(x, 0, '  ', S.dim);
-  x = g.text(x, 0, ' 1 任务 ', { ...S.accentBold, inverse: true });
-  x = g.text(x, 0, ' 2 plan ', S.faint);
+  const on = { ...S.accentBold, inverse: true };
+  const start1 = x;
+  x = g.text(x, 0, ' 1 任务 ', tab === 'task' ? on : S.dim);
+  g.hit({ x: start1, y: 0, w: x - start1, h: 1 }, { kind: 'tab', tab: 'task' });
+  const start2 = x;
+  x = g.text(x, 0, ' 2 plan ', tab === 'plan' ? on : S.dim);
+  g.hit({ x: start2, y: 0, w: x - start2, h: 1 }, { kind: 'tab', tab: 'plan' });
   const right = `🙋 ${d.asks.length} 等你 ^b a · ${captainLabel(d)} ^b C`;
   g.text(
     Math.max(x + 2, g.cols - textWidth(right) - 1),
@@ -561,6 +578,139 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
     right,
     d.asks.length > 0 ? S.accent : S.dim,
   );
+}
+
+const MD_STYLE: Record<MdStyle, Style> = {
+  h1: S.accentBold,
+  h2: S.title,
+  h3: S.bold,
+  text: S.text,
+  bold: S.bold,
+  italic: { ...S.dim, italic: true },
+  code: S.accent,
+  fence: S.faint,
+  link: { ...S.text, underline: true },
+  quote: S.dim,
+  bullet: S.accent,
+  rule: S.faint,
+  gutter: S.faint,
+};
+
+const COMMENT_STYLE: Record<'head' | 'body' | 'done' | 'orphan', Style> = {
+  head: S.accent,
+  body: S.text,
+  done: S.faint,
+  orphan: S.red,
+};
+
+/** PLAN.md rows for the plan tab, rendered or as written (`s`). */
+export function planRows(doc: PlanDoc, width: number, source: boolean): MdRow[] {
+  return source ? renderSource(doc.markdown, width) : renderMarkdown(doc.markdown, width);
+}
+
+/** The document as drawn: PLAN.md with the tree's comment threads under their lines (#164). */
+export function planDocRows(
+  d: Data,
+  ui: Ui,
+  doc: PlanDoc,
+  rootId: string,
+  width: number,
+): PlanRow[] {
+  return withComments(
+    d,
+    doc,
+    planRows(doc, width, ui.planSource),
+    d.comments.get(rootId) ?? [],
+    width,
+  );
+}
+
+/** The document's width on a screen this wide: the plan tab's left panel, inside its border. */
+export function planDocWidth(cols: number): number {
+  const treeW = Math.max(36, Math.min(70, Math.floor(cols * 0.42)));
+  return Math.max(0, cols - treeW - 4);
+}
+
+/**
+ * Task page tab 2 (TUI.md §3, #162): PLAN.md on the left, the plan tree on the right with plan-time
+ * facts only. The tree takes the plan editing keys (#163); the document scrolls.
+ */
+function drawPlanTab(g: Grid, d: Data, ui: Ui, r: Rect, root: TaskNode | null): void {
+  const treeW = r.w - 4 - planDocWidth(r.w);
+  const mdR = { x: r.x, y: r.y, w: r.w - treeW, h: r.h };
+  const doc = root ? d.plans.get(root.id) : undefined;
+  const area = panel(
+    g,
+    mdR,
+    'PLAN.md',
+    ui.planFocus === 'md',
+    ui.planSource ? 's 渲染' : 's 源码',
+    { kind: 'plan-focus', focus: 'md' },
+  );
+  if (!doc || !root) g.text(area.x, area.y, '读取中…', S.dim, area);
+  else {
+    const rows = planDocRows(d, ui, doc, root.id, area.w);
+    ui.planCursor = Math.max(0, Math.min(ui.planCursor, rows.length - 1));
+    ui.planScroll = Math.max(0, Math.min(ui.planScroll, rows.length - area.h));
+    if (ui.planCursor < ui.planScroll) ui.planScroll = ui.planCursor;
+    if (ui.planCursor >= ui.planScroll + area.h) ui.planScroll = ui.planCursor - area.h + 1;
+    const focused = ui.planFocus === 'md';
+    const lo = Math.min(ui.planSel ?? ui.planCursor, ui.planCursor);
+    const hi = Math.max(ui.planSel ?? ui.planCursor, ui.planCursor);
+    rows.slice(ui.planScroll, ui.planScroll + area.h).forEach((row, i) => {
+      const at = ui.planScroll + i;
+      const y = area.y + i;
+      g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'plan-row', index: at });
+      const picked = focused && ui.planSel !== null && at >= lo && at <= hi;
+      const cursor = focused && at === ui.planCursor;
+      if (picked || cursor)
+        g.fill(
+          { x: area.x, y, w: area.w, h: 1 },
+          picked ? S.selected : { ...S.text, bg: '#1C2027' },
+        );
+      const bg = picked ? S.selected.bg : cursor ? '#1C2027' : null;
+      if (row.kind === 'comment') {
+        g.text(area.x, y, row.text, { ...COMMENT_STYLE[row.tone], bg }, area);
+        return;
+      }
+      // An open thread's lines carry a mark in the panel's padding column, like a margin note.
+      if (row.commented) g.text(area.x - 1, y, '▌', S.accent);
+      let x = area.x;
+      for (const seg of row.segs) x = g.text(x, y, seg.text, { ...MD_STYLE[seg.style], bg }, area);
+    });
+    if (rows.length > area.h) {
+      const end = Math.min(rows.length, ui.planScroll + area.h);
+      const pos = ` ${String(end)}/${String(rows.length)} `;
+      g.text(mdR.x + mdR.w - textWidth(pos) - 2, mdR.y + mdR.h - 1, pos, S.dim);
+    }
+  }
+
+  const treeR = { x: r.x + r.w - treeW, y: r.y, w: treeW, h: r.h };
+  const tArea = panel(
+    g,
+    treeR,
+    '计划树',
+    ui.planFocus === 'tree',
+    ui.treeMode === 'boxes' ? 'v 列表' : 'v 方框',
+    {
+      kind: 'plan-focus',
+      focus: 'tree',
+    },
+  );
+  const tree = currentTree(d, ui);
+  if (!tree) return;
+  const sel = tree.sel?.id ?? null;
+  const items = planItems(d, tree.nodes).map((it) =>
+    ui.mark?.id === it.id ? { ...it, icon: '📌', lit: true } : it,
+  );
+  if (ui.treeMode === 'list') {
+    const idx = listOrder(items).findIndex((x) => x.item.id === sel);
+    drawList(g, tArea, items, TREE_STYLES, sel, Math.max(0, idx - tArea.h + 1));
+    return;
+  }
+  const layout = layoutBoxes(items, { compact: false, maxBoxWidth: 36 });
+  ui.treeScroll = scrollTo(layout, sel, tArea, ui.treeScroll);
+  drawBoxes(g, tArea, layout, TREE_STYLES, ui.planFocus === 'tree' ? sel : null, ui.treeScroll);
 }
 
 /** Where a node's money went: the subtree total, and its own runs when children spent too. */
@@ -598,8 +748,15 @@ function drawDetail(
   if (meta !== '') line(meta, S.dim);
   const batch = batchOf(n);
   if (batch !== '') line(batch, n.onCriticalPath ? S.red : S.dim);
+  // The compact tree has no room for dependencies; the node says both ways (#163 `b`).
+  const titleOf = (id: string): string => d.nodes.find((x) => x.id === id)?.title ?? '?';
+  const waits = d.deps.filter((x) => x.blockedId === n.id).map((x) => titleOf(x.blockerId));
+  const holds = d.deps.filter((x) => x.blockerId === n.id).map((x) => titleOf(x.blockedId));
+  if (waits.length > 0) line(`⇠ 等 ${waits.join('、')}`, S.dim);
+  if (holds.length > 0) line(`⇢ ${holds.join('、')} 在等它`, S.dim);
   const verdict = verdictText(n);
-  if (isVerifying(d, n)) line('🔍 验证中：verify 命令和 verifier 在看这个节点', S.accent);
+  if (isVerifying(d, n))
+    line('🔍 验证中：reviewer 在看这个节点（验收，或 K 的计划检查）', S.accent);
   else if (verdict !== null) {
     const bad = n.verdict?.result !== 'pass';
     if (y < area.y + area.h) {
@@ -719,6 +876,8 @@ function planLines(d: Data, rootId: string, body: string, author: string): strin
   else if (missing.length > 0)
     out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);
   else out.push('树在上面，j/k 看每个节点的 brief');
+  const open = (d.comments.get(rootId) ?? []).filter((t) => t.state !== 'resolved').length;
+  if (open > 0) out.push(`💬 ${String(open)} 条评论没解决（2 进 plan 页看）`);
   // Whoever ran plan.submit wrote the note: a person submitting by hand is not Captain (Mac mini 12/17).
   if (note !== '') out.push(`${noteAuthor(author)}：${note}`);
   return out;
@@ -801,17 +960,33 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
     return;
   }
   const onLinks = ui.screen.kind === 'home' ? ui.homeFocus === 'links' : ui.taskFocus === 'links';
-  const hint = onLinks
-    ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
-    : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
-      ? ' 键都给 captain · ^b t 回聊天 · ^b o 离开终端 · ^b ? 键位'
-      : ui.screen.kind === 'home'
-        ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
-        : ui.taskFocus === 'term'
-          ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
-          : (currentTree(d, ui)?.nodes ?? []).some((x) => x.isOption && x.archivedAt === null)
-            ? ' j/k/h/l 选节点 · p 两次选 🔀 方案 · m 操作 · i 发消息 · ] 下一件 · ^b 0 Home'
-            : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
+  const tree = currentTree(d, ui);
+  const draft = ui.screen.kind === 'task' && tree?.nodes[0]?.phase === 'draft';
+  const options = (tree?.nodes ?? []).some((x) => x.isOption && x.archivedAt === null);
+  const planTab = ui.screen.kind === 'task' && ui.taskTab === 'plan';
+  const hint = ui.mark
+    ? ui.mark.kind === 'move'
+      ? ' 📌 移动：选新的上级再按 M · 同一个节点再按 M 或 esc 取消'
+      : ' 📌 依赖：选要等它的任务再按 b（已有就去掉）· esc 取消'
+    : planTab
+      ? ui.planFocus === 'md'
+        ? ui.planSel !== null
+          ? ' 选中中：j/k 扩大 · c 评论选中的行 · esc 取消'
+          : ' j/k 移动 · v 选行 · c 评论 · r 回复 · x 解决/重开 · s 源码↔渲染 · tab 计划树 · y×2 批准 · 1 任务页'
+        : ' j/k/h/l 选 · c 评论节点 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · tab 文档'
+      : onLinks
+        ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
+        : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
+          ? ' 键都给 captain · ^b t 回聊天 · ^b o 离开终端 · ^b ? 键位'
+          : ui.screen.kind === 'home'
+            ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
+            : ui.taskFocus === 'term'
+              ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
+              : draft && !options
+                ? ' 草稿 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · m 更多 · ^b ? 键位'
+                : options
+                  ? ' j/k/h/l 选节点 · p 两次选 🔀 方案 · m 操作 · i 发消息 · ] 下一件 · ^b 0 Home'
+                  : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
   g.text(0, y, hint, S.faint);
 }
 
@@ -844,11 +1019,21 @@ const HELP = [
   ['m / 右键', '任务操作：起停 run、换模型重跑、完成/取消/卡住'],
   ['', '验收、加子任务、改名/brief/验收标准/模型'],
   ['', '归档、删除（都要按两次）'],
+  ['1 / 2', '任务页的两个 tab：1 任务、2 plan（Links 里的 计划 行按 p 也进）'],
+  ['plan 页', 'tab 文档↔计划树 · j/k 空格 滚动 · s 源码↔渲染 · y 两次批准草稿 · esc 回任务'],
+  ['v  c', '评论：v 选几行（不按 v 就是光标这一行）再按 c；树节点上按 c 评论整个节点'],
+  ['r  x', '光标在评论上：r 回复、x 解决 / 重开；▌ = 这行有没解决的评论，节点 💬N'],
+  ['o  E  s', '改计划：模型 / effort / 大小，每按一次换下一个（最后回到默认）'],
+  ['+', '加子任务'],
+  ['d d', '删掉子树：草稿直接删，已批准或跑过的归档（^b h 能恢复）'],
+  ['M … M', '移动：M 标记，选新的上级再按 M'],
+  ['b … b', '依赖：b 标记先做的，选要等它的再按 b（再来一次去掉）；esc 取消标记'],
   ['v', '方框树 ↔ 列表'],
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
   ['e', '展开 / 收起等你卡片（看完整命令或改动）'],
   ['a  x', '回答 / 不处理'],
   ['p', '选中的 🔀 方案就用它（按两次）'],
+  ['K', '请 reviewer 检查选中节点下的拆分（只给意见，不改树）'],
   ['o', '浏览器打开链接'],
   ['Links 改动', '选中节点改了哪些文件；enter 看 diff，⚠ = 多个子任务改过，⏳ = 未合并'],
   ['红框', '关键路径上的子任务；“批次 N” = 依赖批次'],

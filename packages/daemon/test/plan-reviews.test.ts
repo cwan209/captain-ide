@@ -72,6 +72,9 @@ describe('plan reviews', () => {
     expect(first.body).toContain(`${NOTE_MARK}look at the API split`);
     // Submitting twice files one review.
     expect(reviews.submit(root.id, undefined, 'captain').ask.id).toBe(first.id);
+    // A new note replaces the open review: the card shows the latest one.
+    const renoted = reviews.submit(root.id, 'look at the API split', 'captain').ask;
+    expect(renoted.id).toBe(first.id);
     expect(() => reviews.submit(card.id, undefined, 'captain')).toThrow(/no draft plan/);
 
     c.tick();
@@ -160,5 +163,16 @@ describe('plan reviews', () => {
     publish(core.cmd.plans.approve(ctx(), { id: top.id, expectVersion: v }));
     expect(reviewsOf(core, top.id)[0]).toMatchObject({ state: 'answered', answer: APPROVED });
     reviews.stop();
+  });
+
+  test('resubmitting with a new note replaces the open review', () => {
+    const { core, reviews, ctx } = setup();
+    const root = core.cmd.tasks.create(ctx(), { title: 'Ship', phase: 'draft' }).result.task;
+    const first = reviews.submit(root.id, 'first take', 'captain').ask;
+    const second = reviews.submit(root.id, 'split the API as asked', 'captain').ask;
+    expect(second.id).not.toBe(first.id);
+    expect(second.body).toContain('split the API as asked');
+    expect(core.query.asks.get(first.id).ask.state).toBe('dismissed');
+    expect(reviewsOf(core, root.id).filter((a) => a.state === 'open')).toHaveLength(1);
   });
 });
