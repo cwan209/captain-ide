@@ -390,7 +390,14 @@ export class CaptainService {
   ): Promise<{ turnId: string; runId: RunId; outcome: SendOutcome }> {
     const live = this.live();
     const skill = p.origin === 'user' ? await this.skillUpdate(live?.sessionRef ?? null) : null;
-    const { turnId, wire, row } = this.chat.input(p.origin, p.text, skill?.note);
+    const extra = [skill?.note, p.origin === 'user' ? languageNudge(p.text) : undefined]
+      .filter((x): x is string => x !== undefined)
+      .join('\n\n');
+    const { turnId, wire, row } = this.chat.input(
+      p.origin,
+      p.text,
+      extra === '' ? undefined : extra,
+    );
     if (live !== null) {
       this.record(live.id, row);
       const outcome = await this.d.runs.sendToRun(live.id, wire, p.origin);
@@ -793,4 +800,15 @@ export function captainDrafts(dir: string): Pick<RunPolicy, 'allowedTools' | 'al
 
 function draftsPointer(dir: string): string {
   return `For long text (plan prose, a long comment reply), write a file in ${dir} with the Write tool (the only place you may write) and pass it with --prose-file / --body-file; never put code fences or $ in a Bash command line.`;
+}
+
+/**
+ * Haiku Captain wrote 5 of 7 notes between commands in English to a person writing Chinese, with
+ * the rule in its system prompt (Mac mini 12/17, #201). The person's own message carries it again,
+ * after their words (the dock shows their text alone).
+ */
+export function languageNudge(text: string): string | undefined {
+  return (text.match(/\p{Script=Han}/gu)?.length ?? 0) >= 2
+    ? '(Captain: write every line of this turn in Chinese, the short notes between commands too. 这一轮所有文字都用中文。)'
+    : undefined;
 }

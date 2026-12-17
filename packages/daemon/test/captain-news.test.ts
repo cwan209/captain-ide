@@ -1,6 +1,7 @@
 import { createCore, openDb, type Ctx } from '@captain/core';
 import { describe, expect, test } from 'vitest';
 import { quietTree, routineEnd } from '../src/domains/captain/news.ts';
+import { languageNudge } from '../src/domains/captain/service.ts';
 
 const ctx = (): Ctx => ({ actor: 'user', now: new Date().toISOString() });
 
@@ -67,5 +68,12 @@ describe('what Captain hears about a tree', () => {
     expect(routineEnd({ state: 'interrupted', lastSignal: null, role: 'worker' }, 'done')).toBe(
       false,
     );
+  });
+});
+
+describe('language of a turn', () => {
+  test('a person writing Chinese gets the reminder after their words; others none', () => {
+    expect(languageNudge('给 tinyshop 加一个 count 接口')).toContain('中文');
+    expect(languageNudge('add a count endpoint')).toBeUndefined();
   });
 });
