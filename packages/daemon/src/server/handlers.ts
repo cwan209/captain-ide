@@ -183,11 +183,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
 
     'task.create': (p, h) => {
       if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
-      // A new tree from Captain is a plan until the person approves it (Luke 12/16: a tree Captain
-      // made started running at once). Captain asks for `approved` itself when it judges the work
-      // simple enough for one task. A task under an existing tree joins that tree's phase.
+      // What Captain plans is a plan until the person approves it (Luke 12/16: a tree Captain made
+      // started running at once). That holds under an approved task too: subtasks Captain added to
+      // a task the person made in the TUI were dispatched 3 s later (12/17). Captain asks for
+      // `approved` itself when it judges the work simple enough for one task. Leaders' and the
+      // person's tasks join their parent's phase.
       const planned =
-        h.caller.kind === 'captain' && p.phase === undefined && p.parentId === undefined
+        h.caller.kind === 'captain' && p.phase === undefined
           ? { ...p, phase: 'draft' as const }
           : p;
       return run(d.core().cmd.tasks.create(ctx(h), planned), h);

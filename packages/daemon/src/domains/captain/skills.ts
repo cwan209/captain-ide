@@ -38,6 +38,8 @@ Do: create the top-level task without \`--phase\` (it starts as a draft), add su
 each with a brief and acceptance criteria, show the person the tree, and wait. Run
 \`capi plan approve <root> --expect-version <v>\` only when they say so. After approving, do not
 \`capi run start\` anything in the tree: the scheduler and the tree's leader start the work.
+To plan a task that already exists (say the person made it), add the subtasks under it the same
+way: they are drafts until the person approves, so say nothing has started yet.
 
 ## Always
 

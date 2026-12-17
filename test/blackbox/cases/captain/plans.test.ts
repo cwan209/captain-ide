@@ -56,6 +56,28 @@ describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, ()
     expect(report.violations).toEqual([]);
   });
 
+  test('subtasks Captain adds under an approved task wait for approval too', async () => {
+    const w = await world({
+      agents: { captain: 'captain-split', worker: 'idle', leader: 'idle' },
+      env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_SCHEDULER_SETTLE_MS: '200' },
+    });
+    const { task: mine } = await w.capJson<{ task: Task }>`task new ${'Mine'}`;
+    expect(mine.phase).toBe('approved');
+    await w.capJson`captain send ${'plan this one'}`;
+    await until('the subtasks to exist', async () => (await nodes(w)).length === 3);
+    const kids = (await nodes(w)).filter((n) => n.id !== mine.id);
+    expect(kids.map((n) => n.phase)).toEqual(['draft', 'draft']);
+    await new Promise((r) => setTimeout(r, 2_000));
+    expect(await workers(w)).toEqual([]);
+
+    const { task } = await w.capJson<{ task: Task }>`task get ${mine.id}`;
+    const out = await w.capJson<{
+      approved: string[];
+    }>`plan approve ${task.id} --expect-version ${task.version}`;
+    expect(out.approved.sort()).toEqual(kids.map((n) => n.id).sort());
+    await until('work to start after approval', async () => (await workers(w)).length > 0);
+  });
+
   test('simple work: one approved task that Captain starts itself', async () => {
     const w = await world({ agents: { captain: 'captain-simple', worker: 'idle' } });
     await w.capJson`captain send ${'raise a test PR'}`;
