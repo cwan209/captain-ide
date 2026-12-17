@@ -16,6 +16,7 @@ import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
+import { CommentRouting } from '../domains/plans/comments.ts';
 import { PlanReviews } from '../domains/plans/reviews.ts';
 import { VerifyService } from '../domains/verify/index.ts';
 import {
@@ -166,6 +167,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       taskOfRun: (ref) => need().core.query.runs.get({ id: ref }).run.taskId,
       routeOfAsk: (ref) => need().core.query.asks.get(ref).ask.routeTo,
       taskOfWatch: (ref) => need().core.query.sources.watch(ref).taskId,
+      taskOfThread: (ref) => need().core.query.comments.taskOfThread(ref),
     },
   );
   const connectionDeps: ConnectionDeps = {
@@ -400,8 +402,30 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'finished' }),
   });
+  const commentRouting = new CommentRouting({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'plan-comments' }),
+    // The person's comments, so they reach Captain as theirs (like a sent-back note).
+    tellCaptain: async (text) => {
+      try {
+        await captain.service.send(text);
+      } catch {
+        await captain.service.notify('system', text);
+      }
+    },
+    sendToRun: async (id, text) => {
+      await runs.service.sendToRun(id, text, 'user');
+    },
+    leaderFor: (taskId) => routing.leaderFor(taskId),
+    ...(config.commentBatchMs === undefined ? {} : { batchMs: config.commentBatchMs }),
+  });
   const planReviews = new PlanReviews({
     core: () => core,
+    noteCaptain: (text) => captain.service.notify('system', text),
+    onSentBack: (rootId) => {
+      commentRouting.discardFor(rootId);
+    },
     bus,
     log: log.child({ domain: 'plan-reviews' }),
     now: () => clock.now(),
@@ -520,6 +544,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       scheduler.stop();
       finished.stop();
       planReviews.stop();
+      commentRouting.stop();
       integration.stop();
       ship.stop();
       verify.stop();
@@ -579,6 +604,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     scheduler.start();
     finished.start();
     planReviews.start();
+    commentRouting.start();
     integration.start();
     ship.start();
     verify.start();

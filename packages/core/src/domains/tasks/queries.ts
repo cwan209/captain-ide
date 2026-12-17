@@ -17,6 +17,7 @@ import { asRecord, resolveId } from '../../sql.ts';
 import { deriveNodes, type DeriveInput, type RunBrief } from './derive.ts';
 import { allDeps, allTasks } from './rows.ts';
 import { SESSION_COSTS } from '../runs/queries.ts';
+import { list as listComments } from '../comments/queries.ts';
 
 export function deriveInput(db: Db): DeriveInput {
   const currentRun = new Map<TaskId, RunBrief>();
@@ -206,6 +207,19 @@ export function brief(db: Db, p: ParsedParamsOf<'task.brief'>): ResultOf<'task.b
   }
   const children = [...all.values()].filter((n) => n.parentId === task.id && live(n)).sort(byOrd);
   if (children.length > 0) out.push(`## Subtasks\n\n${children.map(line).join('\n')}`);
+
+  // Open review comments travel with the task: approving a plan leaves them for its agent (§5.5).
+  const open = listComments(db, { taskId: task.id, state: 'open' });
+  if (open.length > 0) {
+    const thread = (t: (typeof open)[number]) => {
+      const on = t.field === 'node' ? 'the task' : `${t.field}: "${t.quote}"`;
+      const said = t.comments.map((c) => `  - ${c.author}: ${c.body.replace(/\n/g, ' ')}`);
+      return [`- ${t.id} on ${on}`, ...said].join('\n');
+    };
+    out.push(
+      `## Open comments\n\nAddress each, then \`capi comment reply <id> --body "..."\` and \`capi comment resolve <id>\`.\n\n${open.map(thread).join('\n')}`,
+    );
+  }
 
   return { brief: out.join('\n\n') };
 }

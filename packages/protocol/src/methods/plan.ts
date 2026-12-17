@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { AskSchema } from '../entities/ask.ts';
+import { CommentFieldSchema } from '../entities/comment.ts';
+import { PlanSchema } from '../entities/plan.ts';
 import { TaskSchema } from '../entities/task.ts';
 import { IdRefSchema, TaskIdSchema } from '../ids.ts';
+import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
 /** One reason a plan cannot be approved, attached to `validation` errors as `data.problems`. */
@@ -12,7 +15,58 @@ export const PlanProblemSchema = z.object({
 });
 export type PlanProblem = z.infer<typeof PlanProblemSchema>;
 
+/**
+ * Where a task field's text sits in a generated PLAN.md: it starts at (line, col), both 0-based,
+ * and is copied verbatim from there, so a selection in the document maps back to (task, field,
+ * offset) for comments.
+ */
+export const PlanSectionSchema = z.object({
+  taskId: TaskIdSchema,
+  field: CommentFieldSchema.exclude(['node']),
+  line: z.int().nonnegative(),
+  col: z.int().nonnegative(),
+});
+export type PlanSection = z.infer<typeof PlanSectionSchema>;
+
 export const planMethods = defineMethods('plan', {
+  get: method({
+    summary:
+      "A task's plan: its prose and PLAN.md generated from the prose and the tree below it (never hand-edited).",
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({
+      /** Null until someone writes prose for this task. */
+      plan: PlanSchema.nullable(),
+      /** Prose, then the task tree: titles, briefs, acceptance, size, model, effort, batch, deps. */
+      markdown: z.string(),
+      sections: z.array(PlanSectionSchema),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      path: ['plan', 'show'],
+      positional: ['id'],
+      examples: ['capi plan show t_7f3a', 'capi plan show t_7f3a --json'],
+    },
+  }),
+  setProse: method({
+    summary:
+      'Write the prose half of a plan (goal, approach, trade-offs, risks). The task half is the tree: change tasks, not this.',
+    params: z.object({
+      id: IdRefSchema,
+      prose: z.string().max(100_000),
+      /** The plan's version (CAS); 0 when the task has no prose yet. */
+      expectVersion: z.int().nonnegative(),
+    }),
+    result: z.object({ plan: PlanSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree' },
+    cli: {
+      path: ['plan', 'prose'],
+      positional: ['id'],
+      fileArgs: ['prose'],
+      examples: ['capi plan prose t_7f3a --prose-file plan.md --expect-version 0'],
+    },
+  }),
   approve: method({
     summary:
       'Approve a plan: check the draft subtree (briefs, acceptance, no deadlock) and turn it into runnable tasks in one step.',

@@ -1,0 +1,29 @@
+# Captain acting on the person's plan comments (#161): for each open thread in the first tree it
+# rewrites the commented task's brief, answers in the thread and resolves it. Other messages: ok.
+reply: 'Captain: {input}'
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: '[plan comments]'
+                steps:
+                  - sh: |
+                      set -e
+                      J="node $FAKE_AGENT_DIR/jget.ts"
+                      ROOT=$(capi task tree --json | $J data.nodes.0.id)
+                      N=$(capi comment list --root-id "$ROOT" --state open --json | $J data.threads.length)
+                      i=0
+                      while [ "$i" -lt "$N" ]; do
+                        L=$(capi comment list --root-id "$ROOT" --state open --json)
+                        CT=$(echo "$L" | $J data.threads.0.id)
+                        T=$(echo "$L" | $J data.threads.0.taskId)
+                        V=$(capi task get "$T" --json | $J data.task.version)
+                        capi task set "$T" --brief "revised after review" --expect-version "$V" --json
+                        capi comment reply "$CT" --body "changed the brief" --json
+                        capi comment resolve "$CT" --json
+                        i=$((i + 1))
+                      done
+                  - stop: 'Comments handled.'
+            default:
+              - stop: 'ok'

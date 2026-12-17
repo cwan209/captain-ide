@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunPolicy } from '@captain/adapters';
 import type { Core } from '@captain/core';
@@ -430,11 +430,16 @@ export class CaptainService {
     };
   }
 
-  /** Captain's policy, pointing it at the task-sizing skill in its home. */
+  /** Captain's policy, pointing it at the task-sizing skill in its home and its drafts directory. */
   private async policy(): Promise<RunPolicy> {
     if (this.d.home === undefined) return CAPTAIN_POLICY;
     const path = await ensureTaskSizingSkill(this.d.home);
-    return { ...CAPTAIN_POLICY, appendPrompt: taskSizingPointer(path) };
+    const drafts = await ensureDrafts(this.d.home);
+    return {
+      ...CAPTAIN_POLICY,
+      ...captainDrafts(drafts),
+      appendPrompt: `${taskSizingPointer(path)}\n\n${draftsPointer(drafts)}`,
+    };
   }
 
   /** Start Captain, resuming the newest Captain session when there is one. */
@@ -740,4 +745,31 @@ function hours(ms: number): string {
   return ms >= 3_600_000
     ? `${String(Math.round(ms / 3_600_000))} h`
     : `${String(Math.round(ms / 1000))} s`;
+}
+
+/** Where Captain may write: drafts of long text (plan prose, comments) that capi reads from a file. */
+export function draftsDir(home: string): string {
+  return join(home, 'captain', 'drafts');
+}
+
+async function ensureDrafts(home: string): Promise<string> {
+  const dir = draftsDir(home);
+  await mkdir(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * Plan prose holds code fences and `$`, which dontAsk refuses in any Bash command line, heredocs
+ * included (Mac mini 12/17: Captain could not write its prose). So Captain may use the Write tool,
+ * in its drafts directory only; everything else it would write stays refused.
+ */
+export function captainDrafts(dir: string): Pick<RunPolicy, 'allowedTools' | 'allowRules'> {
+  return {
+    allowedTools: [...(CAPTAIN_POLICY.allowedTools ?? []), 'Write'],
+    allowRules: [...(CAPTAIN_POLICY.allowRules ?? []), `Write(/${dir}/**)`, `Edit(/${dir}/**)`],
+  };
+}
+
+function draftsPointer(dir: string): string {
+  return `For long text (plan prose, a long comment reply), write a file in ${dir} with the Write tool (the only place you may write) and pass it with --prose-file / --body-file; never put code fences or $ in a Bash command line.`;
 }

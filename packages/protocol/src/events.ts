@@ -23,6 +23,17 @@ export const EVENT_TYPES = [
    * moves and archives it caused have their own events; this one says why they happened.
    */
   'plan.picked',
+  /** A task's plan prose was written (entity task, payload { plan }). */
+  'plan.prose_set',
+  /**
+   * Comment threads (§5.5), entity: the thread's task, so `task` subscribers see them. Payload
+   * { threadId, thread, comment } for added, { threadId, comment } for replied, { threadId, state,
+   * updatedAt } for resolved and reopened. Deleting the task keeps them (its threads stay, orphaned).
+   */
+  'comment.added',
+  'comment.replied',
+  'comment.resolved',
+  'comment.reopened',
   'run.created',
   'run.started',
   'run.state_changed',

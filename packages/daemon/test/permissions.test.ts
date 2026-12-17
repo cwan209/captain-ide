@@ -24,6 +24,11 @@ const watches: Record<string, string | null> = {
   sb_other: 't_other',
   sb_global: null,
 };
+const threads: Record<string, string | null> = {
+  ct_mine: 't_grand',
+  ct_other: 't_other',
+  ct_gone: null,
+};
 const runs: Record<string, string> = { r_mine: 't_root', r_childs: 't_child', r_others: 't_other' };
 const lookup: ScopeLookup = {
   task: (ref) => {
@@ -42,6 +47,7 @@ const lookup: ScopeLookup = {
     if (task === undefined) throw new CaptainError('not_found', ref);
     return task;
   },
+  taskOfThread: (ref) => threads[ref] ?? null,
 };
 
 const agent = (kind: Caller['kind'], taskId: string): Caller =>
@@ -186,5 +192,33 @@ describe('authorize scopes', () => {
     expect(rm(w, 'sb_global')).toBe('forbidden');
     expect(rm(w, 'sb_nope')).toBe('not_found');
     expect(rm(agent('leader', 't_root'), 'sb_mine')).toBeNull();
+  });
+
+  test('comments: agents comment on their part of the tree; threads count as their task', () => {
+    const run = (c: Caller, m: 'comment.add' | 'comment.reply', p: Record<string, unknown>) =>
+      code(() => {
+        authorize(c, METHODS[m], p, lookup);
+      });
+    const leader = agent('leader', 't_child');
+    expect(run(leader, 'comment.add', { taskId: 't_grand', field: 'node', body: 'x' })).toBeNull();
+    expect(run(leader, 'comment.add', { taskId: 't_side', field: 'node', body: 'x' })).toBe(
+      'forbidden',
+    );
+    expect(run(leader, 'comment.reply', { threadId: 'ct_mine', body: 'x' })).toBeNull();
+    expect(run(leader, 'comment.reply', { threadId: 'ct_other', body: 'x' })).toBe('forbidden');
+    expect(run(leader, 'comment.reply', { threadId: 'ct_gone', body: 'x' })).toBe('forbidden');
+    expect(
+      run(agent('worker', 't_grand'), 'comment.reply', { threadId: 'ct_mine', body: 'x' }),
+    ).toBeNull();
+    expect(
+      code(() => {
+        authorize(
+          agent('verifier', 't_grand'),
+          METHODS['comment.reply'],
+          { threadId: 'ct_mine', body: 'x' },
+          lookup,
+        );
+      }),
+    ).toBe('forbidden');
   });
 });
