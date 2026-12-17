@@ -29,7 +29,7 @@ import {
   type Transport,
   type TransportStatus,
 } from '@captain/protocol';
-import { FakePty, bootScript } from './fakePty.ts';
+import { FakePty, bootScript, headlessScript } from './fakePty.ts';
 import { defaultFixtures, type Fixtures } from './fixtures.ts';
 
 export interface MockOptions {
@@ -114,6 +114,8 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       }
     }
   }
+  for (const n of fx.notes ?? [])
+    emit('task.logged', n.taskId, { kind: 'note', text: n.text }, 'system');
 
   // --- lookups ---------------------------------------------------------------------------------
 
@@ -472,7 +474,8 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       const run = getRun(p.id);
       const pty = ptyFor(run);
       // Ended fixture runs never streamed here: give them the output they would have logged.
-      const text = pty.logText() === '' ? bootScript(run).join('') : pty.logText();
+      const script = run.role === 'verifier' ? headlessScript(run) : bootScript(run);
+      const text = pty.logText() === '' ? script.join('') : pty.logText();
       const bytes = new TextEncoder().encode(text);
       const offset = Math.min(p.offset ?? 0, bytes.length);
       const slice = bytes.subarray(offset, offset + (p.limit ?? 256 * 1024));
@@ -790,7 +793,12 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     if (e.type === 'task.updated') {
       return `changed ${Object.keys(asRecord(e.payload['patch'])).join(', ')}`;
     }
-    if (e.type === 'task.logged') return typeof text === 'string' ? text : 'note';
+    if (e.type === 'task.logged') {
+      // As the daemon words it (core tasks/queries.ts): the kind, then the text.
+      const kind = e.payload['kind'];
+      const body = typeof text === 'string' ? text : 'note';
+      return typeof kind === 'string' ? `${kind}: ${body}` : body;
+    }
     if (e.type === 'run.created') return `run ${run} created`;
     if (e.type === 'run.ended') return `run ${run} ended`;
     if (e.type === 'run.state_changed') {

@@ -11,6 +11,7 @@ import {
   isLive,
   shortId,
 } from '../../shared/format.ts';
+import { planCheckRuns } from '../../shared/streamJson.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { useHotkeys } from '../../shared/ui/useHotkeys.ts';
@@ -23,6 +24,8 @@ export function TaskDetail(props: { taskId: string }) {
   const { taskId } = props;
   const got = useQuery('task.get', { id: taskId }, ['task', 'run', 'ask']);
   const runs = useQuery('run.list', { taskId, limit: 50 }, ['run']);
+  // The event log is the only place that says which verifier runs were plan checks.
+  const hist = useQuery('task.history', { id: taskId, limit: 50 }, ['task', 'run']);
   const [picked, setPicked] = useState<string | null>(null);
 
   if (got.error !== undefined) {
@@ -37,6 +40,7 @@ export function TaskDetail(props: { taskId: string }) {
   if (task === undefined) return <div className="page-pad muted">Loading…</div>;
 
   const runList = runs.data?.items ?? [];
+  const planChecks = planCheckRuns(hist.data?.items ?? [], runList);
   const live = runList.find(isLive);
   // Default to the live run, else the newest.
   const selected = runList.find((r) => r.id === picked) ?? live ?? runList[0];
@@ -65,6 +69,7 @@ export function TaskDetail(props: { taskId: string }) {
             selectedId={selected?.id ?? null}
             onSelect={setPicked}
             draft={task.phase === 'draft'}
+            planChecks={planChecks}
           />
           {selected === undefined ? null : <TerminalPane run={selected} />}
         </div>
