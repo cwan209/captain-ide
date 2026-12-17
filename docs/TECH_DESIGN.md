@@ -710,7 +710,7 @@ CREATE TABLE runs (
 - pty 原始字节**不进 DB**，写到 `~/.captain/runs/<run_id>.log`（带时间戳分块）。
   已结束 run 的"只读回放"就是把这个文件喂给一个只读 xterm。为了让回放进度条能快速拖动，
   运行期间每 5 分钟把 headless 终端序列化一次存为关键帧（`<run_id>.kf/`），拖动时从最近的关键帧开始重放。
-  实现（协议 1.4.0）：日志实际在 `runs/<id>/output.log`，关键帧在旁边的 `runs/<id>/output.kf/`：每帧一个
+  实现（协议 1.6.0）：日志实际在 `runs/<id>/output.log`，关键帧在旁边的 `runs/<id>/output.kf/`：每帧一个
   `<offset>.ans`（序列化的屏幕），外加 `index.jsonl`（`offset cols rows takenAt`，文件写好后才追加一行）。
   `offset` 是**日志字节偏移**：Screen 的 seq 按 UTF-16 计，日志是 UTF-8，所以 Screen 每次 write 记下这块的
   UTF-8 字节数，xterm 解析完一整块才前进，两边始终对齐在块边界上；日志是追加打开的，起点是启动时的文件大小。
@@ -823,7 +823,7 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 不导出 events 表（太大、太吵）；它在 DB 里，由 Time Machine 之类的备份兜底。另外 daemon 每天
 用 better-sqlite3 的在线 `db.backup()`（分步进行，不阻塞事件循环）留一份 DB 备份。快照放在仓库外的 `~/.captain/snapshots/<workspace>/`，不进工作仓库（§22.9）。
 
-实现（协议 1.4.0）：备份放在 `~/.captain/backups/`，和 `claude.json.<时间>`（§8.2）同目录，所以只认、只删自己命名的文件：
+实现（协议 1.6.0）：备份放在 `~/.captain/backups/`，和 `claude.json.<时间>`（§8.2）同目录，所以只认、只删自己命名的文件：
 
 - 每日备份 `captain-<UTC YYYYMMDDTHHMMSSZ>.db`：在线 `db.backup()`，每步 256 页后让出事件循环；先写
   `.captain-….db.tmp`，改成 DELETE 日志模式（单个文件，旁边没有 -wal/-shm）、`PRAGMA integrity_check` 通过后才原子 rename
