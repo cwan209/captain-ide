@@ -52,6 +52,11 @@ function treeRepo(db: Db, task: Task): string | null | { none: true } {
   return at.noRepo ? NO_REPO : at.repo;
 }
 
+function sameRepo(a: string, b: string): boolean {
+  const norm = (r: string) => r.replace(/^\.\//, '').replace(/\/+$/, '');
+  return norm(a) === norm(b);
+}
+
 /** A tree's repository is fixed once any of it has a worktree: branches live in that repository. */
 function refuseRepoChange(db: Db, task: Task, what: string): void {
   if (worktreesOf(db, subtreeIds(db, task.id)).length > 0) {
@@ -73,14 +78,24 @@ export const create = command(
     }
     // A subtask works where its tree does. Repeating the tree's own choice is harmless (Captain
     // passed --no-repo to subtasks of a no-repo tree on the Mac mini, 12/17); anything else is not.
+    // Captain also kept passing the tree's own --repo to subtasks (Mac mini 12/17): accepted too.
     if (parent !== null && (p.repo !== undefined || p.noRepo !== undefined)) {
       const tree = treeRepo(db, parent);
-      const same = p.repo === undefined && (p.noRepo === true) === (tree === NO_REPO);
+      const same =
+        p.repo === undefined
+          ? (p.noRepo === true) === (tree === NO_REPO)
+          : p.noRepo !== true && typeof tree === 'string' && sameRepo(p.repo, tree);
       if (!same) {
+        const where =
+          tree === NO_REPO
+            ? 'in no repository'
+            : typeof tree === 'string'
+              ? `in ${tree}`
+              : 'in the workspace';
         throw new CaptainError(
           'validation',
-          'a subtask works where its tree does; set repo or noRepo on the top-level task',
-          `the top-level task decides it for every task below it (capi task get ${rootIdOf(db, parent)})`,
+          `a subtask works where its tree does (${where}); leave --repo and --no-repo off subtasks: the top-level task sets them`,
+          `run the same command without them (the tree's top-level task: capi task get ${rootIdOf(db, parent)})`,
         );
       }
     }

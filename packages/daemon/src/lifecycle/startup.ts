@@ -288,6 +288,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     // A plain directory has no git of its own; one that encloses it must not become writable.
     gitCommonDir: async (cwd) =>
       git.worktrees.isPlainPath(cwd) ? undefined : git.worktrees.commonDir(cwd),
+    localOriginDir: async (cwd) =>
+      git.worktrees.isPlainPath(cwd) ? undefined : git.worktrees.localOriginDir(cwd),
     sandbox: config.sandbox,
     approvalWaitMs: config.approvalWaitMs,
     keyframeEveryMs: keyframeEveryMsFrom(

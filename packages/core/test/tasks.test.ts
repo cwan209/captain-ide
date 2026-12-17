@@ -235,6 +235,10 @@ describe('tasks: no repository (§15.2)', () => {
     expect(() => newTask(c, 'x2', root.id, { repo: 'alpha' })).toThrow(CaptainError);
     const coded = newTask(c, 'code');
     expect(() => newTask(c, 'x3', coded.id, { noRepo: true })).toThrow(/top-level task/);
+    // The tree's own repository repeated on a subtask is accepted; another one names the tree's.
+    const inAlpha = newTask(c, 'in alpha', undefined, { repo: 'alpha' });
+    expect(newTask(c, 'a1', inAlpha.id, { repo: 'alpha/' }).repo).toBeNull();
+    expect(() => newTask(c, 'a2', inAlpha.id, { repo: 'beta' })).toThrow(/in alpha.*leave --repo/);
     expect(() => newTask(c, 'y', undefined, { noRepo: true, repo: 'alpha' })).toThrow(
       /repo or noRepo/,
     );

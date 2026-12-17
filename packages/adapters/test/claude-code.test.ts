@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { AgentEventSchema, newId, type Run, type RunId, type RunState } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { claudeCodeAdapter as claude, stripControls } from '../src/index.ts';
-import { rolePrompt } from '../src/claude-code/role-prompt.ts';
+import { rolePrompt, taskLanguage } from '../src/claude-code/role-prompt.ts';
 import { INBOX_REPLY_NOTE } from '../src/claude-code/index.ts';
 import type { LaunchPlan, RunContext, ScreenProbe, SpawnSpec } from '../src/types.ts';
 
@@ -243,10 +243,15 @@ describe('plan', () => {
     expect(claude.plan(spec()).idleAtStart).toBeUndefined();
   });
 
-  test('noUserMcp: --strict-mcp-config, and only then', () => {
+  test('--strict-mcp-config for every role unless noUserMcp is false', () => {
     const p = claude.plan(spec({ role: 'captain', policy: { noUserMcp: true } }));
     expect(p.args).toContain('--strict-mcp-config');
-    expect(claude.plan(spec()).args).not.toContain('--strict-mcp-config');
+    for (const role of ['worker', 'leader', 'verifier'] as const) {
+      expect(claude.plan(spec({ role })).args).toContain('--strict-mcp-config');
+    }
+    expect(claude.plan(spec({ policy: { noUserMcp: false } })).args).not.toContain(
+      '--strict-mcp-config',
+    );
   });
 
   test("permission mode is always explicit: acceptEdits unless the role sets one (Claude's default is auto)", () => {
@@ -759,6 +764,25 @@ describe('role prompt', () => {
     expect(p).toContain('--kind evidence');
     expect(p).toContain('--intent verify');
   });
+
+  test('a Chinese brief puts the task language in the system prompt', () => {
+    const promptOf = (over: Partial<SpawnSpec>) => {
+      const args = claude.plan(spec(over)).args;
+      return args[args.indexOf('--append-system-prompt') + 1] ?? '';
+    };
+    const zh = promptOf({
+      role: 'leader',
+      brief: `给登录页加验证码\n\n${'English guide. '.repeat(200)}`,
+    });
+    expect(zh).toContain('Your task is written in Chinese');
+    expect(zh).toContain('中文');
+    const en = promptOf({ role: 'leader', brief: 'Add a captcha to the login page' });
+    expect(en).not.toContain('Your task is written in Chinese');
+    expect(en).toContain("language of your task's title and brief");
+    expect(taskLanguage('修复 PR 冲突')).toBe('other');
+    expect(taskLanguage('修复登录页的 PR 冲突')).toBe('zh');
+    expect(rolePrompt('captain')).toContain('language they write to you in');
+  });
 });
 
 describe('sandbox escape', () => {
@@ -778,6 +802,30 @@ describe('sandbox escape', () => {
       settings({ role: 'verifier', policy: { allowedTools: ['Bash'], sandboxEscape: false } })
         .sandbox.allowUnsandboxedCommands,
     ).toBe(false);
+  });
+
+  test('a local-path origin is writable for push, its hooks and config are not', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      gitCommonDir: '/Users/me/repos/demo/.git',
+      pushDirs: ['/Users/me/origin.git'],
+      allowedDomains: [],
+    };
+    const fsOf = (over: Partial<SpawnSpec>) =>
+      (
+        JSON.parse(claude.plan(spec({ sandbox, ...over })).setupFiles[0]?.content ?? '{}') as {
+          sandbox: { filesystem: { allowWrite: string[]; denyWrite: string[] } };
+        }
+      ).sandbox.filesystem;
+    const w = fsOf({});
+    expect(w.allowWrite).toEqual(['/Users/me/repos/demo/.git', '/Users/me/origin.git']);
+    expect(w.denyWrite).toEqual(
+      expect.arrayContaining(['/Users/me/origin.git/hooks', '/Users/me/origin.git/config']),
+    );
+    const ro = fsOf({ role: 'leader', policy: { readOnlyCwd: true } });
+    expect(ro.allowWrite).toEqual([]);
   });
 
   test('a policy without auto-allow approves sandboxed commands only by its allow rules', () => {

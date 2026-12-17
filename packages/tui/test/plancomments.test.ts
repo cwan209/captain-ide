@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { renderSource } from '../src/markdown.ts';
 import { EMPTY, type Data, type PlanDoc } from '../src/model.ts';
 import { fieldAt, quoteFor, threadLines, withComments } from '../src/plancomments.ts';
+import { textWidth } from '../src/width.ts';
 
 const task = (id: string, title: string, brief: string): TaskNode =>
   ({ id, parentId: null, title, brief, acceptance: '' }) as unknown as TaskNode;
@@ -64,6 +65,27 @@ test('threadLines: quote lines, a node thread on its title line', () => {
 
 describe('withComments', () => {
   const rows = renderSource(doc.markdown, 60);
+  // Mac mini 12/17: a labelled first row ran past the width and its end was cut off.
+  test('comment rows fit the width and lose no text, a long label included', () => {
+    const body =
+      '建议补充：(1) node --test 跑通（端口 3000）\n(2) 写清 README 的用法，再加一个 curl 例子';
+    for (const width of [24, 30, 40, 56]) {
+      const out = withComments(
+        d,
+        doc,
+        renderSource(doc.markdown, width),
+        [thread({ label: 'missing_acceptance', comments: [{ author: 'user', body }] as never })],
+        width,
+      ).filter((r) => r.kind === 'comment');
+      for (const r of out) expect(textWidth(r.text)).toBeLessThanOrEqual(width);
+      const joined = out
+        .map((r) => r.text)
+        .join('')
+        .replace(/\s/g, '');
+      for (const bit of ['node--test', '端口3000', 'curl例子', '建议补充'])
+        expect(joined).toContain(bit);
+    }
+  });
   test('a thread goes under its line, which is marked; orphans gather at the end', () => {
     const out = withComments(
       d,

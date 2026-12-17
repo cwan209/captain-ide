@@ -1,3 +1,4 @@
+import { depRefusal } from '../src/app.ts';
 import type { TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { EFFORTS, isUnder, MODELS, nextIn, planFields, removalOf, SIZES } from '../src/planedit.ts';
@@ -45,4 +46,15 @@ describe('isUnder', () => {
 test('planFields shows only what is set', () => {
   expect(planFields({ model: 'sonnet', effort: null, size: 'M' })).toEqual(['sonnet', '大小 M']);
   expect(planFields({ model: null, effort: null, size: null })).toEqual([]);
+});
+
+test('refusals read in Chinese, without the daemon’s ids (Mac mini 12/17)', () => {
+  const deadlock = new Error('task.move would deadlock with the task tree: t_1 could never start');
+  expect(depRefusal(deadlock, '移不了')).toBe(
+    '移不了：会卡死，上级要等子任务都做完，子任务就不能再等上级',
+  );
+  expect(depRefusal(new Error('this dependency would create a cycle'))).toMatch(/^加不了：/);
+  expect(depRefusal(new Error('a task cannot move under itself or its descendant'), '移不了')).toBe(
+    '移不了：不能移到它自己或它的子任务下面',
+  );
 });
