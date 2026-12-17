@@ -19,30 +19,51 @@ export interface LeaderQuestionsDeps {
  */
 export class LeaderQuestions {
   private readonly d: LeaderQuestionsDeps;
-  private off: (() => void) | null = null;
+  private offs: (() => void)[] = [];
+  /**
+   * Asks each leader handed to the person (`capi ask route … --route-to user`). Such an ask already
+   * puts the matter in Needs you; filing the turn's closing question too showed the same thing
+   * twice, and the copy stayed open after the person answered the first (Mac mini 12/17).
+   */
+  private readonly routed = new Map<string, Set<string>>();
 
   constructor(deps: LeaderQuestionsDeps) {
     this.d = deps;
   }
 
   start(): void {
-    if (this.off !== null) return;
-    this.off = this.d.bus.on('run.agent_event', (env) => {
-      if (env.event.t !== 'turn_ended' || env.event.lastMessage === undefined) return;
-      try {
-        this.onTurnEnded(env.runId, env.event.lastMessage);
-      } catch (err) {
-        this.d.log.warn('could not check a leader turn for a question', {
-          runId: env.runId,
-          ...errorFields(err),
-        });
-      }
-    });
+    if (this.offs.length > 0) return;
+    this.offs.push(
+      this.d.bus.on('core.events', (events) => {
+        for (const e of events) {
+          if (e.type !== 'ask.routed' || !e.actor.startsWith('run:')) continue;
+          const after = e.payload['after'];
+          const to =
+            typeof after === 'object' && after !== null
+              ? (after as { routeTo?: unknown }).routeTo
+              : undefined;
+          if (to !== 'user') continue;
+          const runId = e.actor.slice('run:'.length);
+          this.routed.set(runId, (this.routed.get(runId) ?? new Set()).add(e.entityId));
+        }
+      }),
+      this.d.bus.on('run.agent_event', (env) => {
+        if (env.event.t !== 'turn_ended' || env.event.lastMessage === undefined) return;
+        try {
+          this.onTurnEnded(env.runId, env.event.lastMessage);
+        } catch (err) {
+          this.d.log.warn('could not check a leader turn for a question', {
+            runId: env.runId,
+            ...errorFields(err),
+          });
+        }
+      }),
+    );
   }
 
   stop(): void {
-    this.off?.();
-    this.off = null;
+    for (const off of this.offs) off();
+    this.offs = [];
   }
 
   private onTurnEnded(runId: string, text: string): void {
@@ -50,9 +71,10 @@ export class LeaderQuestions {
     const { run } = core.query.runs.get({ id: runId });
     if (run.role !== 'leader' || run.taskId === null || !asksThePerson(text)) return;
     const author: Actor = `run:${run.id}`;
+    const handed = this.routed.get(run.id) ?? new Set<string>();
     const open = core.query.asks
       .list({ state: 'open', limit: 500 })
-      .items.some((a) => a.author === author && a.routeTo === 'user');
+      .items.some((a) => a.routeTo === 'user' && (a.author === author || handed.has(a.id)));
     if (open) return;
     const { task } = core.query.tasks.get({ id: run.taskId });
     // A tree already finished has nothing to wait on; its last words are not a question (#177).
