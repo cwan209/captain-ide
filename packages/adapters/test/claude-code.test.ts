@@ -769,6 +769,11 @@ describe('role prompt', () => {
     const p = rolePrompt('leader');
     expect(p).toContain('Pushing is never the person’s job');
     expect(p).toContain('git push origin captain/<its task id>');
+    expect(p).toContain('never ask the person about a push');
+    const w = rolePrompt('worker');
+    expect(w).toContain('git push origin captain/<your task id>');
+    expect(w).toContain('needs nobody’s approval');
+    expect(w).toContain('Never ask the person to run git for you');
   });
 
   test('a Chinese brief puts the task language in the system prompt', () => {
