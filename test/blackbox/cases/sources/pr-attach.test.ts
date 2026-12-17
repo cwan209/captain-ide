@@ -75,6 +75,33 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
     expect(report.violations).toEqual([]);
   });
 
+  test('a PR first seen already in trouble attaches before its news is matched', async () => {
+    const w = await world({ github: { viewer: 'luke' }, env: FAST, agents: { worker: 'idle' } });
+    const gh = w.github;
+    if (gh === null) throw new Error('no fake GitHub');
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.cap`watch add --source gh-mine --match ${{ kind: { in: ['pr.conflict', 'pr.ci_failed'] } }} --actions ${[{ do: 'ask_user' }]}`;
+    gh.set([]);
+    await w.capJson`source poll gh-mine`;
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+    gh.set([
+      {
+        repo: 'acme/app',
+        number: 8,
+        headRef: `captain/${task.id}`,
+        checks: 'FAILURE',
+        mergeable: 'CONFLICTING',
+      },
+    ]);
+    await w.capJson`source poll gh-mine`;
+    await until('the worker to hear about it', async () =>
+      Promise.resolve(inputs(w, run.id).some((t) => /CI failed|conflict/i.test(t))),
+    );
+    expect(await openAsks(w)).toEqual([]);
+  });
+
   test('named by the agent; news for an ended run resumes its session', async () => {
     const w = await world({
       github: { viewer: 'luke' },

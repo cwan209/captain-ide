@@ -64,6 +64,30 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
     await until('the leader to take it over', async () =>
       Promise.resolve(inputs(w, leader.id).some((t) => t.includes('you are handling it now'))),
     );
+    // The handover names the task, so the leader can tell it is in its subtree.
+    expect(inputs(w, leader.id).find((t) => t.includes('you are handling it now'))).toContain(
+      'Search API',
+    );
+  });
+
+  test('a worker that asked for help is handling it: no escalation', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      env: FAST,
+      agents: { worker: 'asks-on-news' },
+    });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+    await failCi(w, task.id, 13);
+    await until('the worker to ask', async () => {
+      const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+      return asks.some((a) => a.body.includes('may I fetch main'));
+    });
+    // Well past CAPTAIN_ESCALATE_S.
+    await new Promise((r) => setTimeout(r, 3_000));
+    const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+    expect(asks.filter((a) => a.body.includes('no leader can take it over'))).toEqual([]);
   });
 
   test('without a leader the person is asked', async () => {
@@ -78,5 +102,21 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
       return asks.some((a) => a.body.includes('no leader can take it over'));
     });
     expect(inputs(w, run.id).some((t) => t.includes('CI failed'))).toBe(true);
+
+    // Merged: the escalation retires with the PR's other asks.
+    w.github?.set([
+      {
+        repo: 'acme/app',
+        number: 12,
+        headRef: `captain/${task.id}`,
+        checks: 'SUCCESS',
+        state: 'MERGED',
+      },
+    ]);
+    await w.capJson`source poll gh-mine`;
+    await until('the escalation to retire', async () => {
+      const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+      return !asks.some((a) => a.body.includes('no leader can take it over'));
+    });
   });
 });

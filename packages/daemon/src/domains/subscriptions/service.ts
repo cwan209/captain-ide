@@ -39,6 +39,8 @@ interface Handling {
   runId: string;
   taskId: string;
   line: string;
+  sourceId: string;
+  url: string;
   /** When it was handed over: a turn, a commit or a reply after this counts as handling it. */
   since: string;
 }
@@ -467,6 +469,8 @@ export class SubscriptionsService {
           runId: run.id,
           taskId: sub.taskId,
           line: this.line(o),
+          sourceId: o.sourceId,
+          url: typeof o.change.data['url'] === 'string' ? o.change.data['url'] : '',
           since: this.now(),
         });
       }
@@ -496,49 +500,66 @@ export class SubscriptionsService {
     const now = Date.parse(this.now());
     for (const [key, h] of this.handling) {
       if (now - Date.parse(h.since) < limit) continue;
-      this.handling.delete(key);
       const { task } = this.d.core().query.tasks.get({ id: h.taskId });
-      if (task.intent === 'done' || task.intent === 'cancelled') continue;
-      if (this.worked(h)) continue;
+      if (task.intent === 'done' || task.intent === 'cancelled') {
+        this.handling.delete(key);
+        continue;
+      }
+      const handlers = this.handlers(h);
+      // Still in a turn, or waiting on a permission: busy, not silent. Look again next tick.
+      if (handlers.some((r) => r.state === 'working' || r.state === 'waiting_permission')) continue;
+      this.handling.delete(key);
+      if (this.worked(h, handlers)) continue;
       const leader = this.d.leaderFor(h.taskId);
-      const line = `${h.line}. Run ${shortId(h.runId)} was told to handle it ${Math.round(limit / 60_000)} min ago and shows no sign of it`;
+      // Name the task: a leader told only a PR and a run id said it was not its subtree (12/17).
+      const line = `${h.line}. Task ${shortId(task.id)} "${task.title}" in your subtree: its run ${shortId(h.runId)} was told to handle it ${Math.round(limit / 60_000)} min ago and shows no sign of it`;
       if (leader !== null && leader.id !== h.runId) {
-        this.coalescer.add(leader.id, `${line}; you are handling it now.`);
+        this.coalescer.add(leader.id, `${line}; you are handling it now.`, { urgent: true });
         this.d.log.info('event escalated to the leader', { task: h.taskId, from: h.runId });
         continue;
       }
+      // Authored by the source and with the PR's URL on the second line, so the ask retires with
+      // the PR's other asks when it merges or closes (retireStale).
       this.publish(
-        this.d.core().cmd.asks.create(this.sys(), {
-          kind: 'event',
-          routeTo: 'user',
-          taskId: h.taskId,
-          body: `${line}, and no leader can take it over.`,
-        }),
+        this.d.core().cmd.asks.create(
+          { actor: `source:${h.sourceId}` as Ctx['actor'], now: this.now() },
+          {
+            kind: 'event',
+            routeTo: 'user',
+            taskId: h.taskId,
+            body: `Task ${shortId(task.id)} "${task.title}": ${h.line}. Its run ${shortId(h.runId)} shows no sign of handling it, and no leader can take it over.\n${h.url}`,
+          },
+        ),
       );
     }
   }
 
+  /** The run told to handle an event, and any run resumed from it. */
+  private handlers(h: Handling): Run[] {
+    return this.d
+      .runs()
+      .list({ taskId: h.taskId, limit: 20 })
+      .items.filter((r) => r.id === h.runId || r.resumedFrom === h.runId);
+  }
+
   /**
-   * A sign the handler acted since it was told: a commit on the task, or anything it wrote on the
-   * task (a note, evidence, a status change). A turn alone is not: every delivered message makes one.
+   * A sign the handler acted since it was told: a commit on the task, anything it wrote on the
+   * task (a note, evidence, a status change), or an ask it raised (Mac mini 12/17: a worker that
+   * asked for help was escalated 22 s later). A turn alone is not: every delivered message makes one.
    */
-  private worked(h: Handling): boolean {
-    const runs = this.d.runs().list({ taskId: h.taskId, limit: 20 }).items;
-    const actors = new Set(
-      runs.filter((r) => r.id === h.runId || r.resumedFrom === h.runId).map((r) => `run:${r.id}`),
-    );
-    if (
-      this.d
-        .core()
-        .query.worktrees.commits(h.taskId)
-        .some((c) => c.createdAt > h.since)
-    ) {
+  private worked(h: Handling, handlers: readonly Run[]): boolean {
+    const ids = new Set(handlers.map((r) => r.id));
+    const actors = new Set(handlers.map((r) => `run:${r.id}`));
+    const core = this.d.core();
+    if (core.query.worktrees.commits(h.taskId).some((c) => c.createdAt > h.since)) return true;
+    const asks = core.query.asks.list({ taskId: h.taskId, limit: 200 }).items;
+    if (asks.some((a) => a.createdAt > h.since && a.runId !== null && ids.has(a.runId))) {
       return true;
     }
     // history is oldest first, so page to the end: the entries that matter are the newest.
     let cursor: string | undefined;
     for (;;) {
-      const page = this.d.core().query.tasks.history({ id: h.taskId, limit: 500, cursor });
+      const page = core.query.tasks.history({ id: h.taskId, limit: 500, cursor });
       if (page.items.some((e) => e.ts > h.since && actors.has(e.actor))) return true;
       if (page.nextCursor === null) return false;
       cursor = page.nextCursor;

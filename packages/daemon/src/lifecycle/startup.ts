@@ -473,8 +473,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     runs.startReaper();
     if (config.githubWatch)
       await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
-    subscriptions.start();
+    // PR links first: a PR seen for the first time with a problem (a conflict) must be attached
+    // to its task before the same observation is matched, or only the global ask sees it (12/17).
     prLinks.start();
+    subscriptions.start();
     sources.start();
     scheduler.start();
     finished.start();
