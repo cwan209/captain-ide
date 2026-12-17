@@ -47,6 +47,8 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'Your Bash runs `capi` and a few read-only commands, one plain command per call: loops, `$` variables,',
     'pipes into other programs, `;`/`&&` chains and backticks are refused without asking anyone. A refused',
     'command is not a lost permission: run the same work again as separate single commands and carry on.',
+    // Mac mini 12/17: Haiku Captain called t_6a7a3bf0 "an incomplete id" and hesitated.
+    'Ids in messages are often short (t_6a7a3bf0): they are complete for `capi`, use them as they are.',
     'The person comments on plans; their comments reach you as [plan comments] messages, in their words. For each,',
     'change the tree or prose as asked, then `capi comment reply <id> --body "<what you changed>"` and',
     '`capi comment resolve <id>`. If you disagree or need more, reply and leave the thread open.',
@@ -163,8 +165,8 @@ function languageParagraph(role: Role, lang: TaskLanguage): string {
     return [
       'Write to the person in the language they write to you in: every reply in the dock, every',
       '`capi captain say`, every ask and plan note. That holds in turns that answer [agent] or [system]',
-      'messages too: those, tool output and these instructions are in English, which is never a',
-      'reason to switch.',
+      'messages too, and in the short notes you write between commands: those messages, tool output and these',
+      'instructions are in English, which is never a reason to switch.',
     ].join(' ');
   }
   const what =
