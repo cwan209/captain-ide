@@ -82,6 +82,12 @@ export interface DaemonConfig {
    * 1440, a day). The first check runs startDelayMs after the daemon is ready.
    */
   dbBackup: { enabled: boolean; keep: number; intervalMs: number; startDelayMs: number };
+  /**
+   * Terminal replay (§5.3, config.json `terminal.keyframeEveryMin`): a live run's screen is saved as
+   * a keyframe this often. CAPTAIN_KEYFRAME_EVERY_MIN sets it (fractions allowed, so tests use
+   * 0.01 for 600 ms); `off` turns keyframes off.
+   */
+  terminal: { keyframeEveryMs: number };
 }
 
 /**
@@ -182,6 +188,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
       intervalMs: seconds(env['CAPTAIN_DB_BACKUP_EVERY_MIN'], 1440) * 60_000,
       // Out of the way of startup work (reconcile, resumes); tests want it at once.
       startDelayMs: env['CAPTAIN_TEST'] === '1' ? 0 : 60_000,
+    },
+    terminal: {
+      keyframeEveryMs:
+        env['CAPTAIN_KEYFRAME_EVERY_MIN'] === 'off'
+          ? 0
+          : Math.round(seconds(env['CAPTAIN_KEYFRAME_EVERY_MIN'], 5) * 60_000),
     },
     scheduler: {
       enabled:

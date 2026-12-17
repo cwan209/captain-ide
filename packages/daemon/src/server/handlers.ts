@@ -19,6 +19,7 @@ import { branchTarget, Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
 import type { ConnectorsService } from '../domains/connectors/service.ts';
+import { keyframeDirOf, listKeyframes, readKeyframe } from '../domains/runs/keyframes.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
@@ -338,6 +339,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.list': (p) => d.runs().list(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
     'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
+    'run.keyframes': async (p) => ({
+      keyframes: (await listKeyframes(keyframeDirOf(d.runs().logPathOf(p.id)))).map(
+        ({ offset, cols, rows, takenAt }) => ({ offset, cols, rows, takenAt }),
+      ),
+    }),
+    'run.keyframe': async (p) => ({
+      keyframe: await readKeyframe(keyframeDirOf(d.runs().logPathOf(p.id)), p.at),
+    }),
 
     'captain.status': () => d.captain().status(),
     'captain.send': (p) => d.captain().send(p.text),

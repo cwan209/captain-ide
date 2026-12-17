@@ -710,6 +710,15 @@ CREATE TABLE runs (
 - pty 原始字节**不进 DB**，写到 `~/.captain/runs/<run_id>.log`（带时间戳分块）。
   已结束 run 的"只读回放"就是把这个文件喂给一个只读 xterm。为了让回放进度条能快速拖动，
   运行期间每 5 分钟把 headless 终端序列化一次存为关键帧（`<run_id>.kf/`），拖动时从最近的关键帧开始重放。
+  实现（协议 1.4.0）：日志实际在 `runs/<id>/output.log`，关键帧在旁边的 `runs/<id>/output.kf/`：每帧一个
+  `<offset>.ans`（序列化的屏幕），外加 `index.jsonl`（`offset cols rows takenAt`，文件写好后才追加一行）。
+  `offset` 是**日志字节偏移**：Screen 的 seq 按 UTF-16 计，日志是 UTF-8，所以 Screen 每次 write 记下这块的
+  UTF-8 字节数，xterm 解析完一整块才前进，两边始终对齐在块边界上；日志是追加打开的，起点是启动时的文件大小。
+  解析器停在转义序列中间时不取帧（序列化带不走半个序列）。间隔 `CAPTAIN_KEYFRAME_EVERY_MIN`（默认 5，可写小数，
+  `off` 关；对应 config 的 `terminal.keyframeEveryMin`），上一帧之后没有新输出就不取，run 结束时再取最后一帧；
+  写失败只记日志。`run.keyframes {id}` 列出各帧，`run.keyframe {id, at}` 给 `at` 之前最近的一帧（含 data），
+  没有就是 null。回放（ReplayView）有关键帧时：终端改成帧的 cols/rows，写帧，再用 `run.log` 补帧之后到目标位置的字节，
+  不再受 16 MiB 限制；没有关键帧的 run 照旧。删除任务时关键帧和日志一起删（cleanup 的 `removalTarget`）。
 - 重跑 = 同一 `task_id` 新建一行 run，模型/effort 可以不同。成组的对比实验见 §21。
 - `daemon_epoch`：daemon 每次启动在 `meta` 表里自增。对账时用它区分"本次启动的进程"和"上次留下的"。
 

@@ -1,18 +1,27 @@
 import { lstat, readdir, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { CleanupJob } from '@captain/core';
+import { keyframeDirOf } from './keyframes.ts';
 
 /**
- * What deleting a run's log removes: the whole run directory (log, settings, proc.json) when the log
- * sits directly in runs/<id>/, otherwise only the file. Anything outside runsDir is never a
- * directory delete: a corrupt or foreign path must not take a tree with it.
+ * What deleting a run's log removes: the whole run directory (log, keyframes, settings, proc.json)
+ * when the log sits directly in runs/<id>/, otherwise only the file, plus its `.kf` keyframe
+ * directory when that is under runsDir (§5.3: keyframes go wherever their log goes). Anything
+ * outside runsDir is never a directory delete: a corrupt or foreign path must not take a tree with it.
  */
-export function removalTarget(logPath: string, runsDir: string): { path: string; dir: boolean } {
+export function removalTarget(
+  logPath: string,
+  runsDir: string,
+): { path: string; dir: boolean; keyframes?: string } {
   if (!isAbsolute(logPath)) return { path: logPath, dir: false };
   const runDir = dirname(logPath);
   const rel = relative(runsDir, runDir);
   const ownDir = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && !rel.includes(sep);
-  return ownDir ? { path: runDir, dir: true } : { path: logPath, dir: false };
+  if (ownDir) return { path: runDir, dir: true };
+  const inside = !rel.startsWith('..') && !isAbsolute(rel);
+  return inside
+    ? { path: logPath, dir: false, keyframes: keyframeDirOf(logPath) }
+    : { path: logPath, dir: false };
 }
 
 /** Bytes a delete would free, for `task.delete`'s preview. Missing paths count 0. */
@@ -21,6 +30,7 @@ export async function bytesOf(logPaths: readonly string[], runsDir: string): Pro
   for (const p of logPaths) {
     const t = removalTarget(p, runsDir);
     if (isAbsolute(t.path)) total += await sizeOf(t.path);
+    if (t.keyframes !== undefined) total += await sizeOf(t.keyframes);
   }
   return total;
 }
@@ -52,6 +62,7 @@ export async function purge(
     }
     try {
       await rm(t.path, { recursive: t.dir, force: true });
+      if (t.keyframes !== undefined) await rm(t.keyframes, { recursive: true, force: true });
       results.push({ target: item.target });
     } catch (err) {
       results.push({

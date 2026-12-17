@@ -101,10 +101,12 @@ describe('removalTarget', () => {
     expect(removalTarget('/h/runs/output.log', '/h/runs')).toEqual({
       path: '/h/runs/output.log',
       dir: false,
+      keyframes: '/h/runs/output.kf',
     });
     expect(removalTarget('/h/runs/a/b/output.log', '/h/runs')).toEqual({
       path: '/h/runs/a/b/output.log',
       dir: false,
+      keyframes: '/h/runs/a/b/output.kf',
     });
     expect(removalTarget('/etc/output.log', '/h/runs')).toEqual({
       path: '/etc/output.log',

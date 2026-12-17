@@ -6,6 +6,14 @@ import { IdRefSchema } from '../ids.ts';
 import { READ_ANY, USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
+const KeyframeMetaSchema = z.object({
+  /** Log byte offset the screen stands for: replay continues with the log from here. */
+  offset: z.int().min(0),
+  cols: z.int().positive(),
+  rows: z.int().positive(),
+  takenAt: TimestampSchema,
+});
+
 export const runMethods = defineMethods('run', {
   start: method({
     summary: 'Start a run on a task. Model and effort default to the task, then config.',
@@ -129,6 +137,31 @@ export const runMethods = defineMethods('run', {
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['id'], examples: ['capi run log r_42ab --offset 0 --limit 65536 --json'] },
+  }),
+
+  keyframes: method({
+    summary:
+      "A run's replay keyframes (§5.3): saved screens at log byte offsets, oldest first. Since 1.4.0.",
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({ keyframes: z.array(KeyframeMetaSchema) }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi run keyframes r_42ab --json'] },
+  }),
+
+  keyframe: method({
+    summary:
+      'The replay keyframe at or before a log byte offset: its screen, then `run.log` from its offset. Since 1.4.0.',
+    params: z.object({ id: IdRefSchema, at: z.int().min(0) }),
+    result: z.object({
+      keyframe: KeyframeMetaSchema.extend({
+        /** Serialized screen (ANSI) for a fresh cols × rows terminal. Untrusted agent output (§10.5). */
+        data: z.string(),
+      }).nullable(),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi run keyframe r_42ab --at 1048576 --json'] },
   }),
 
   heartbeat: method({

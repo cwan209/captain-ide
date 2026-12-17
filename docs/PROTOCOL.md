@@ -3,6 +3,7 @@
 `packages/protocol` 定义 daemon 和客户端（`capi`、桌面版、浏览器版、hook）之间的线上协议。
 2026-12-15 起冻结为 **1.0.0**（issue #10，tag `protocol-v1`）。之后只加不改。
 1.1.0（12/16）：加 `source.pr`。
+1.4.0（12/17）：加 `run.keyframes`、`run.keyframe`（回放关键帧，TECH_DESIGN §5.3）。
 
 ## 冻结的范围
 

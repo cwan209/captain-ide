@@ -264,6 +264,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     gitCommonDir: (cwd) => git.worktrees.commonDir(cwd),
     sandbox: config.sandbox,
     approvalWaitMs: config.approvalWaitMs,
+    keyframeEveryMs: config.terminal.keyframeEveryMs,
     ...(config.fakeAgent === undefined
       ? {}
       : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),
