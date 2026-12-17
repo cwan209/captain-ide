@@ -1,7 +1,13 @@
 // #25 acceptance: an agent's permission request lands in Needs you, the user decides it there, and
 // the agent carries on; a worker's question goes to its leader and the answer comes back.
 // Runs with CAPTAIN_BLACKBOX_REAL=1 (set in CI).
-import type { Ask, Run, Task } from '@captain/protocol';
+import {
+  ANSWER_IN_TERMINAL,
+  decidableInCaptain,
+  type Ask,
+  type Run,
+  type Task,
+} from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -88,7 +94,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  test('no decision in time: the agent asks in its terminal and the ask closes itself', async () => {
+  test('no decision in time: the card turns into "answer it in the terminal", then closes itself', async () => {
     const w = await world({
       agents: { worker: 'ask-permission' },
       env: { CAPTAIN_APPROVAL_WAIT_S: '1' },
@@ -96,30 +102,42 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     const first = await openAsk(w, '--route-to user');
-    // Once the 1 s wait is over the hook has returned with no decision, and deciding can't reach
-    // the agent. Poll for that instead of sleeping a fixed time: under load the wait ends late.
+    expect(decidableInCaptain(first)).toBe(true);
+    // Once the 1 s wait is over no hook can carry a decision, while the agent's dialog still waits
+    // (Mac mini 12/17: y then failed with "no longer waiting"). The ask is filed again saying where
+    // to answer, so no client offers allow/deny on it. Poll: under load the wait ends late.
     const until = Date.now() + 20_000;
-    const decideLate = () =>
-      w.capArgv(['ask', 'decide', first.id, '--decision', 'allow', '--dry-run', '--json']);
-    let late = await decideLate();
-    while (late.code === 0 && Date.now() < until) {
-      await new Promise((res) => setTimeout(res, 500));
-      late = await decideLate();
+    let stale = await openAsk(w, '--route-to user');
+    while (stale.id === first.id && Date.now() < until) {
+      await new Promise((res) => setTimeout(res, 200));
+      stale = await openAsk(w, '--route-to user');
     }
+    expect(stale.id).not.toBe(first.id);
+    expect(stale).toMatchObject({ kind: 'permission', runId: run.id, taskId: task.id });
+    expect(stale.body.startsWith(first.body)).toBe(true);
+    expect(stale.body.endsWith(ANSWER_IN_TERMINAL)).toBe(true);
+    expect(decidableInCaptain(stale)).toBe(false);
+    const before = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+    expect(before.items.filter((a) => a.state === 'open').map((a) => a.id)).toEqual([stale.id]);
+    expect(before.items.find((a) => a.id === first.id)).toMatchObject({ state: 'dismissed' });
+    // Anything that still calls decide on it is told why, as before.
+    const late = await w.capArgv(['ask', 'decide', stale.id, '--decision', 'allow', '--json']);
     expect(late.code).toBe(4);
     expect(late.stdout).toContain('no longer waiting');
 
-    // The person answers the dialog in the terminal instead (Enter = Yes).
+    // The person answers the dialog in the terminal (Enter = Yes): the stale card closes and the
+    // next request is decidable in Captain again.
     await w.capArgv(['run', 'send', run.id, '--text', '1', '--json']);
     const deadline = Date.now() + 30_000;
     let second = await openAsk(w, '--route-to user');
-    while (second.id === first.id && Date.now() < deadline) {
+    while (second.id === stale.id && Date.now() < deadline) {
       await new Promise((res) => setTimeout(res, 200));
       second = await openAsk(w, '--route-to user');
     }
-    expect(second.id).not.toBe(first.id);
+    expect(second.id).not.toBe(stale.id);
+    expect(second.body).toContain('Write');
     const all = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
-    expect(all.items.find((a) => a.id === first.id)).toMatchObject({ state: 'dismissed' });
+    expect(all.items.find((a) => a.id === stale.id)).toMatchObject({ state: 'dismissed' });
     expect(w.agentLog().find((e) => e.t === 'permission' && e['tool'] === 'Bash')).toMatchObject({
       answer: '1',
       approved: true,

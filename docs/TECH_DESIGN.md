@@ -1321,9 +1321,14 @@ hooks（M0 只做一个简单确认）。不改用户的 `~/.claude/settings.jso
   ask 可以真的批准或拒绝，而不只是提醒你去终端里按键（`capabilities.approvals='decide'`）。
   做法（#25）：`capi hook PermissionRequest` 发 `run.signal` 后**不立即返回**，daemon 建 ask（记下请求 id = 工具 + 输入指纹，
   录制的载荷没有 `tool_use_id`），等用户在 Needs you 里 `ask.decide`，再把 adapter 生成的决定 JSON 作为 `run.signal` 的
-  `reply` 返回，hook 原样打印。等待上限 `CAPTAIN_APPROVAL_WAIT_S`（默认 300 秒；hook 自身超时设 600 秒，保证先由 daemon 放弃）。
-  超时、用户正在接管终端、或 daemon 不可达（这一种不写 spool）时 hook 不输出；ask 保持打开，`ask.decide` 返回 conflict
-  （“agent 已不在等”），run 之后出现任何 tool_call / turn_ended / 结束时自动关闭（“在终端里答了”）。
+  `reply` 返回，hook 原样打印。等待上限 `CAPTAIN_APPROVAL_WAIT_S`（默认 24 小时减 1 分钟；hook 自身超时设 24 小时，保证先由
+  daemon 放弃）。Claude 的对话框从一开始就在终端里，等得久没有代价；原来的 300 秒让人几分钟后在 Needs you 按 y 只得到
+  “agent 已不在等”，对话框却还在（Mac mini 12/17）。
+  超时、用户正在接管终端、或 daemon 不可达（这一种不写 spool）时 hook 不输出。超时时原 ask 关掉、同一请求重新建一条，正文以
+  `ANSWER_IN_TERMINAL`（protocol）结尾；用户接管时建的 ask、`approvals='notify'` 的 adapter 和网络请求的 ask 也这样结尾。
+  客户端对这种 ask 不给允许/拒绝，只给“接管终端”（TUI 的 y、web 的 Take over terminal），`ask.decide` 仍返回 conflict
+  （“agent 已不在等”）。不往对话框里发按键：按键答的是屏幕上当前那个对话框，不一定是这条请求。这些 ask 在 run 之后出现任何
+  tool_call / turn_ended / 结束时自动关闭（“在终端里答了”）。
   **实测（Mac mini，Claude Code 2.1.347，12/15）**：hook 运行期间 Claude **同时**在 pty 里显示自己的 “Do you want to proceed?”
   对话框，不等 hook，谁先答算谁的：
   - Needs you 先答：hook 返回 allow → 对话框自动关闭、命令执行；返回 deny + message → 对话框关闭、命令不执行，Claude 原文收到

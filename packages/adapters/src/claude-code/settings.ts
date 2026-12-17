@@ -28,11 +28,14 @@ const TOOL_EVENTS: ReadonlySet<HookEvent> = new Set([
 /** `capi hook` gives up after 1 s and spools; the agent-side timeout is only a backstop. */
 const HOOK_TIMEOUT_S = 5;
 /**
- * PermissionRequest holds the hook open while the person decides in Captain (§8.2). The daemon
- * stops waiting well before this, so Claude falls back to its own dialog rather than to a hook
- * timeout.
+ * PermissionRequest holds the hook open while the person decides in Captain (§8.2). Claude shows
+ * its own dialog alongside from the start (Mac mini 12/15), so a long wait costs nothing, and only
+ * while the hook is open can Needs you answer: with a 5 min wait, y on a card a few minutes later
+ * failed with "no longer waiting" while the dialog still sat in the terminal (Mac mini 12/17). The
+ * daemon gives up a minute before this, so the ask turns into "answer it in the terminal" rather
+ * than being cut off.
  */
-export const PERMISSION_HOOK_TIMEOUT_S = 600;
+export const PERMISSION_HOOK_TIMEOUT_S = 24 * 60 * 60;
 
 /** POSIX single-quote: hook commands run through a shell, and the capi CLI may live under a path with spaces. */
 export function shellQuote(s: string): string {

@@ -45,3 +45,16 @@ export type AskTree = z.infer<typeof AskTreeSchema>;
  * and clients offer "send back" only when the body says so.
  */
 export const PLAN_REVIEW_SEND_BACK = 'Send it back to Captain';
+
+/**
+ * Ends a `permission` ask's body when nothing in Captain can carry a decision to the agent: the
+ * adapter only notifies, the person has the terminal, or the hook that held the request open has
+ * gone. Only the agent's own dialog can answer it then, so clients offer the run's terminal
+ * instead of allow/deny, which would only fail with "no longer waiting".
+ */
+export const ANSWER_IN_TERMINAL = "Answer it in the run's terminal.";
+
+/** Whether allow/deny in Captain can still reach the agent (`ask.decide` would not refuse it). */
+export function decidableInCaptain(ask: Pick<Ask, 'kind' | 'body'>): boolean {
+  return ask.kind === 'permission' && !ask.body.endsWith(ANSWER_IN_TERMINAL);
+}

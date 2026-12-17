@@ -1,6 +1,7 @@
 import { accessSync, constants, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { buildSettings } from '@captain/adapters';
 import { newId } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { capPathFrom, keyframeEveryMsFrom, loadConfig } from '../src/config.ts';
@@ -22,6 +23,15 @@ describe('keyframe interval', () => {
 });
 
 describe('loadConfig', () => {
+  test('a permission waits hours in Captain, and Captain gives up before the hook does', () => {
+    // Claude's dialog is up the whole time, so a short wait only made y fail ("no longer waiting").
+    const hookS = buildSettings('/x').hooks['PermissionRequest']?.[0]?.hooks[0]?.timeout ?? 0;
+    const waitMs = loadConfig({}).approvalWaitMs;
+    expect(waitMs).toBeGreaterThanOrEqual(8 * 3_600_000);
+    expect(waitMs).toBeLessThan(hookS * 1000);
+    expect(loadConfig({ CAPTAIN_APPROVAL_WAIT_S: '1' }).approvalWaitMs).toBe(1000);
+  });
+
   test('a LaunchAgent from before the cap → capi rename still finds the CLI', () => {
     const has =
       (...paths: string[]) =>
