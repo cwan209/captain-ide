@@ -416,12 +416,12 @@ const count = (n: number) => (n === 1 ? '1 finding' : `${n} findings`);
  * agrees with is Captain's job, not a question; what it rejects stays open with its reason.
  */
 function ownDraftSteps(check: Check, who: string): string {
-  const root = shortId(check.taskId);
+  const root = check.taskId;
   if (check.findings === 0) return `${who}No findings: nothing to change, and no need to reply.`;
   return [
     `${who}This is your own draft and the person has not reviewed it yet: act on the findings now, without asking them first.`,
     `1. Read them: \`capi comment list --root-id ${root} --state open\` (author = the checker run, label = kind; reply to the thread id).`,
-    '2. Each finding you agree with: fix the tree now (`capi task set <id> --acceptance/--brief …`, `capi task block <first> <then>` for order, `capi task new … --parent <id>` to split), then `capi comment reply <thread> --body "<what you changed>"` and `capi comment resolve <thread>`.',
+    '2. Each finding you agree with: fix the tree now (`capi task set <id> --expect-version <v> --acceptance/--brief …`, <v> from `capi task get <id> --json`; `capi task block <first> <then>` for order, `capi task new … --parent <id>` to split), then `capi comment reply <thread> --body "<what you changed>"` and `capi comment resolve <thread>`.',
     '3. Each one you disagree with, or that only the person can decide: `capi comment reply <thread> --body "<your reason, or the question for them>"` and leave it open.',
     '4. Then tell the person in two or three lines what you fixed and what is left for them. The plan stays in their Needs you: do not submit it again for these fixes.',
   ].join('\n');
