@@ -171,6 +171,29 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  test('after three failed checks the next one goes to the person, not the leader', async () => {
+    const w = await world({ agents: { leader: 'idle', verifier: 'verify-partial' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    const routes: string[] = [];
+    for (let round = 1; round <= 3; round++) {
+      await w.capJson`task verify ${task.id}`;
+      await until(`failed check ${String(round)}`, async () =>
+        (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail' && a.state === 'open'),
+      );
+      const open = (await asksOf(w, task.id)).find(
+        (a) => a.kind === 'verify_fail' && a.state === 'open',
+      );
+      routes.push(open?.routeTo ?? '');
+      await w.capJson`ask dismiss ${open?.id ?? ''}`;
+    }
+    expect(routes).toEqual([`leader:${leader.id}`, `leader:${leader.id}`, 'user']);
+  });
+
   test('cross-verify (#40): verifiers that disagree reach Needs you, the task stays in verify', async () => {
     const w = await world({ agents: { verifier: 'verify-split' } });
     const { task } = await w.capJson<{

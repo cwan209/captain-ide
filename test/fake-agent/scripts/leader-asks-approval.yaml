@@ -1,0 +1,10 @@
+# A leader that drafted work below its task and asks the person to approve it (it can't approve its
+# own plan's drafts from here): the question should close once the person approves.
+reply: 'Leader: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      TASK=$(capi whoami --json | $J data.taskId)
+      capi ask create --task-id "$TASK" --body "I drafted a fix subtask under this task. Please approve it (capi plan approve)." --json
+  - stop: 'Asked for approval.'

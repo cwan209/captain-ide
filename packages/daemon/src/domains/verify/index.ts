@@ -99,6 +99,9 @@ export interface VerifyDeps {
   runCommand?: RunCommand;
 }
 
+/** Failed verifier checks on one task before its next failure goes to the person, not the leader. */
+export const MAX_FAILED_CHECKS = 3;
+
 /**
  * task.verify (§12, §13): the workspace's verify commands first, in the task's worktree; only if
  * they pass does a headless verifier agent judge the acceptance criteria and record a verdict.
@@ -451,14 +454,22 @@ export class VerifyService {
         ? ''
         : ` (${verdict.passed}/${verdict.total})`;
     const head = `Verification of "${task.title}" ${verdict.result}${score}`;
+    // A tree whose fixes don't converge (each check finds something new, the leader adds a draft,
+    // round after round: Mac mini 12/17) goes to the person after a few rounds.
+    const rounds = core.query.verdicts
+      .list(task.id)
+      .filter((v) => v.stage === 'verifier' && v.result !== 'pass').length;
+    const tooMany = rounds >= MAX_FAILED_CHECKS;
     const out = core.cmd.asks.create(
       { actor: 'system', now: this.d.now() },
       {
         kind: 'verify_fail',
         taskId: task.id,
         ...(worker === null ? {} : { runId: worker.id }),
-        routeTo: this.d.routeFor(task.id),
-        body: `${head}:\n${verdict.summary}`,
+        routeTo: tooMany ? 'user' : this.d.routeFor(task.id),
+        body: tooMany
+          ? `${head} (failed check ${String(rounds)}; fixes are not converging, so this comes to you):\n${verdict.summary}`
+          : `${head}:\n${verdict.summary}`,
       },
     );
     this.d.bus.emit('core.events', out.events);
@@ -534,6 +545,9 @@ export class VerifyService {
         'Count the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:',
         '`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary "<one line per criterion that does not hold, with why; or: all N criteria hold>"`',
         'pass = every criterion holds; partial = some do; fail = none do, or the work is missing.',
+        // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a draft
+        // to fix it, and the root never passed.
+        'Judge only what the criteria say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it at the end of the summary as a note if it matters.',
         'You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. Always record a verdict before you stop, even an uncertain one.',
       ].join('\n\n'),
     ].join('\n\n');
