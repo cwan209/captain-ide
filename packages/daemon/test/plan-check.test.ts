@@ -38,6 +38,8 @@ function setup() {
   const captain: string[] = [];
   const findings: { runId: RunId; f: StoredFinding }[] = [];
   const earlier: EarlierFinding[] = [];
+  /** Tasks in a draft tree Captain made. */
+  const captainDrafts = new Set<TaskId>();
   let n = 0;
   const setRun = (id: string, to: RunState) => {
     publish(
@@ -82,6 +84,7 @@ function setup() {
       return Promise.resolve();
     },
     findingsHint: () => 'See the notes.',
+    captainDraft: (id) => captainDrafts.has(id),
     openFindings: () => earlier,
     placeOf: () => Promise.resolve({ path: '/wt', plain: false }),
     addFinding: (runId, f) => findings.push({ runId, f }),
@@ -103,6 +106,7 @@ function setup() {
     core,
     svc,
     earlier,
+    captainDrafts,
     started,
     startedRuns,
     stopped,
@@ -266,6 +270,47 @@ describe('plan check', () => {
     expect(s.notes(root.id).at(-1)).toMatch(
       /^plan check stopped without a summary .*: 1 finding left/,
     );
+  });
+
+  test("on Captain's own draft Captain hears the findings with what to do, whoever ran the check", async () => {
+    const s = setup();
+    const { root, api } = splitTree(s);
+    s.captainDrafts.add(root.id);
+    const { runId } = await s.svc.check(root.id, undefined, 'captain');
+    s.svc.finding(runId, { taskId: api.id, kind: 'order', field: 'node', body: 'add the dep' });
+    s.svc.checked(runId, 'One order gap.');
+    await tick();
+    expect(s.captain).toHaveLength(1);
+    const own = s.captain[0] ?? '';
+    expect(own).toMatch(/^Plan check of "Ship login" \(t_\w+\): plan check done: 1 finding\./);
+    expect(own).toMatch(/your own draft[\s\S]*without asking them first/);
+    expect(own).toMatch(/capi comment list --root-id t_\w+ --state open/);
+    expect(own).toMatch(/capi task block <first> <then>/);
+    expect(own).toMatch(/capi comment resolve <thread>/);
+    expect(own).toMatch(/disagree[\s\S]*leave it open/);
+    expect(own).toMatch(/do not submit it again/);
+    expect(own).not.toMatch(/Nothing in the tree was changed/);
+    expect(own).not.toMatch(/The person ran/);
+
+    // The person pressed K on Captain's draft: Captain still hears it, and that they ran it.
+    s.setRun(runId, 'idle');
+    await tick();
+    const { runId: byPerson } = await s.svc.check(root.id, undefined, 'user');
+    s.svc.checked(byPerson, 'Sound.');
+    await tick();
+    expect(s.captain[1]).toMatch(
+      /The person ran this check on your draft\. No findings: nothing to change/,
+    );
+
+    // The person's own split, checked by them: nothing goes to Captain.
+    s.captainDrafts.clear();
+    s.setRun(byPerson, 'idle');
+    await tick();
+    const { runId: theirs } = await s.svc.check(root.id, undefined, 'user');
+    s.svc.checked(theirs, 'Sound.');
+    await tick();
+    expect(s.captain).toHaveLength(2);
+    expect(s.sent).toEqual([]);
   });
 
   test('the brief nests subtasks and names dependencies', () => {

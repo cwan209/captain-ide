@@ -21,10 +21,17 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
-import { DANGEROUS_BASH, GIT_WRITES, type RunsService, type SendOutcome } from '../runs/index.ts';
+import {
+  DANGEROUS_BASH,
+  endedForRestart,
+  GIT_WRITES,
+  type RunsService,
+  type SendOutcome,
+} from '../runs/index.ts';
 import { ensureTaskSizingSkill, taskSizingPointer } from './skills.ts';
 import { Chat, type ChatRow, wireText } from './chat.ts';
 import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
+import { quietTree, routineEnd } from './news.ts';
 
 /**
  * "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and Bash
@@ -80,6 +87,8 @@ export interface CaptainServiceDeps {
   askTtlMs?: number;
   /** The reply language the reply style check holds Captain to (null: none); read at each start. */
   replyLanguage?: () => 'zh' | 'en' | null;
+  /** The scheduler starts approved trees' leaders and workers (config `scheduler.enabled`). */
+  schedulerOn?: boolean;
   now?: () => string;
 }
 
@@ -693,6 +702,13 @@ export class CaptainService {
     return `${shortId(task.id)} "${task.title}"${by === null ? '' : ` (created by ${creatorLabel(by)})`}`;
   }
 
+  private quietTree(taskId: TaskId): boolean {
+    const core = this.d.core();
+    return quietTree(core.query.tasks.nodes(), taskId, this.d.schedulerOn === true, (id) =>
+      core.query.events.approvedFromDraft(id),
+    );
+  }
+
   private onCoreEvent(e: Event): void {
     if (e.type === 'run.ended' && e.entityId === this.runId) {
       if (this.switching) return;
@@ -704,9 +720,11 @@ export class CaptainService {
     if (e.actor === 'captain' || e.actor === ownActor) return;
     if (e.type === 'run.ended') {
       const run = this.d.runs.get(e.entityId);
-      if (run.role === 'captain') return;
+      // Stopped at the trust dialog and started again by the daemon: nothing for Captain to do.
+      if (run.role === 'captain' || endedForRestart(run)) return;
       const task =
         run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
+      if (task !== null && routineEnd(run, task.intent) && this.quietTree(task.id)) return;
       const exit = run.exitCode === null ? '' : ` (exit ${run.exitCode})`;
       // A plan check runs as a verifier; named by its role, Captain told the person "the verifier
       // finished" about a draft nobody had verified (#194).
@@ -725,6 +743,8 @@ export class CaptainService {
           : undefined;
       if (intent !== 'verify' && intent !== 'blocked' && intent !== 'done') return;
       const task = this.d.core().query.tasks.get({ id: e.entityId }).task;
+      // In a driven tree only the outcome of the whole is news: done or blocked at the top.
+      if ((task.parentId !== null || intent === 'verify') && this.quietTree(task.id)) return;
       void this.notify(
         'agent',
         `Task ${this.taskRef(task)} is now ${intent} (by ${actorLabel(e.actor)}).`,

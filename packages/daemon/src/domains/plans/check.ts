@@ -59,6 +59,11 @@ export interface PlanCheckDeps {
   tellCaptain(text: string): Promise<unknown>;
   /** One sentence telling the agent that asked how to read the findings. */
   findingsHint(taskId: TaskId): string;
+  /**
+   * The task sits in a draft tree Captain made (not the person's own, not a leader's): Captain hears
+   * the result and acts on it, whoever ran the check.
+   */
+  captainDraft(taskId: TaskId): boolean;
   /** Where the checker reads from: its tree's worktree or plain directory (made if missing). */
   placeOf(taskId: TaskId): Promise<{ path: string; plain: boolean }>;
   /** Findings from earlier checks still open under the task: the next checker must not repeat them. */
@@ -96,7 +101,8 @@ interface Check {
 /**
  * plan.check (#109): when Luke splits a task by hand, a headless reviewer reads the split and leaves
  * its findings as comments on the nodes they concern. It never changes the tree: what to do about a
- * finding is the person's call (or Captain's, when it asked).
+ * finding is the person's call on their own split, Captain's on a draft Captain made (it fixes what it
+ * agrees with before the person reviews; whoever ran the check, Captain hears the result).
  *
  * The checker calls `capi plan finding` once per problem and `capi plan checked` at the end. A turn
  * that ends without `checked` is run once more, fresh, as a verifier's is; findings it already left
@@ -344,22 +350,40 @@ export class PlanCheckService {
     this.note(check.taskId, text);
     // The dock drops ids from system lines (dock.ts): the title is what a person reads there.
     const title = this.d.core().query.tasks.get({ id: check.taskId }).task.title;
-    const message = `Plan check of "${title}" (${shortId(check.taskId)}): ${text}\n${this.d.findingsHint(check.taskId)} Nothing in the tree was changed.`;
-    if (check.requester === 'captain') {
+    const head = `Plan check of "${title}" (${check.taskId}): ${text}`;
+    const fromRun = check.requester.startsWith('run:');
+    const own = !fromRun && this.captainDraft(check.taskId);
+    if (check.requester === 'captain' || own) {
+      const message = own
+        ? `${head}\n${ownDraftSteps(check, check.requester === 'captain' ? '' : 'The person ran this check on your draft. ')}`
+        : `${head}\n${this.d.findingsHint(check.taskId)} Nothing in the tree was changed.`;
       void this.d.tellCaptain(message).catch((err: unknown) => {
         this.d.log.warn('could not tell Captain a plan check ended', errorFields(err));
       });
       return;
     }
     const asker = RunIdSchema.safeParse(check.requester.slice('run:'.length));
-    if (!check.requester.startsWith('run:') || !asker.success) return;
+    if (!fromRun || !asker.success) return;
     const to = asker.data;
+    const message = `${head}\n${this.d.findingsHint(check.taskId)} Nothing in the tree was changed.`;
     void this.d.sendToRun(to, `[captain] ${message}`).catch((err: unknown) => {
       this.d.log.warn('could not tell the run that asked for a plan check', {
         run: to,
         ...errorFields(err),
       });
     });
+  }
+
+  private captainDraft(taskId: TaskId): boolean {
+    try {
+      return this.d.captainDraft(taskId);
+    } catch (err) {
+      this.d.log.warn('could not tell who drafted a checked plan', {
+        task: taskId,
+        ...errorFields(err),
+      });
+      return false;
+    }
   }
 
   private note(taskId: TaskId, text: string): void {
@@ -384,6 +408,24 @@ export class PlanCheckService {
 }
 
 const count = (n: number) => (n === 1 ? '1 finding' : `${n} findings`);
+
+/**
+ * What Captain does with findings on its own draft. Told only to read them, Haiku Captain listed six
+ * to the person, asked "shall I?" and changed nothing; the plan was approved with five open and an
+ * empty top-level acceptance (M4 acceptance, 12/17). The person reviews after this, so fixing what it
+ * agrees with is Captain's job, not a question; what it rejects stays open with its reason.
+ */
+function ownDraftSteps(check: Check, who: string): string {
+  const root = shortId(check.taskId);
+  if (check.findings === 0) return `${who}No findings: nothing to change, and no need to reply.`;
+  return [
+    `${who}This is your own draft and the person has not reviewed it yet: act on the findings now, without asking them first.`,
+    `1. Read them: \`capi comment list --root-id ${root} --state open\` (author = the checker run, label = kind; reply to the thread id).`,
+    '2. Each finding you agree with: fix the tree now (`capi task set <id> --acceptance/--brief …`, `capi task block <first> <then>` for order, `capi task new … --parent <id>` to split), then `capi comment reply <thread> --body "<what you changed>"` and `capi comment resolve <thread>`.',
+    '3. Each one you disagree with, or that only the person can decide: `capi comment reply <thread> --body "<your reason, or the question for them>"` and leave it open.',
+    '4. Then tell the person in two or three lines what you fixed and what is left for them. The plan stays in their Needs you: do not submit it again for these fixes.',
+  ].join('\n');
+}
 
 const RETRY_NOTE = (n: number, taskId: TaskId) =>
   `## Again\n\nAn earlier checker ended without running \`capi plan checked\`. ${n === 0 ? 'It left no findings.' : `It already left ${count(n)} (\`capi comment list --root-id ${shortId(taskId)}\` shows them): do not repeat those.`} Finish the review and end with \`capi plan checked\`.`;

@@ -44,6 +44,20 @@ import type { ExitInfo, Supervisor } from './supervisor.ts';
 /** Starts of one request at a trust dialog before the person is asked instead (#173). */
 const MAX_TRUST_STARTS = 3;
 
+/**
+ * The last signal of a run the daemon stopped at Claude's trust dialog and started again as a new
+ * run (`resumedFrom` → this one). Its end is not news: the request carries on in the new run.
+ */
+export const RESTARTED_AT_TRUST = 'restarted:workspace_trust';
+
+/** Did this run end only because the daemon started its work again in a new run? */
+export function endedForRestart(run: Pick<Run, 'state' | 'lastSignal'>): boolean {
+  return isTerminal(run.state) && run.lastSignal === RESTARTED_AT_TRUST;
+}
+
+/** Default pause after an agent's SessionStart before the next one spawns (see startGate). */
+const DEFAULT_START_SETTLE_MS = 1000;
+
 export interface StartRunRequest {
   taskId: TaskId | null;
   role: Role;
@@ -88,6 +102,14 @@ export interface RunsServiceDeps {
   probeDelayMs?: number;
   /** Longest wait for the previous agent to finish starting before the next spawns (#149). */
   startGateMs?: number;
+  /** Pause after the previous agent's SessionStart before the next spawns (see startGate). */
+  startSettleMs?: number;
+  /**
+   * Every directory the task's tree runs agents in, and the trust writer for them (runs index):
+   * the whole tree is trusted before an agent of it starts (§8.2).
+   */
+  treeDirs?: (taskId: TaskId) => readonly string[];
+  grantTrust?: (dirs: readonly string[]) => Promise<boolean>;
   /** git.worktrees.ensure, injected: runs may not import another domain (§4.4). */
   taskCwd?: (taskId: TaskId) => Promise<string>;
   /** The task's tree works in no repository (§15.2): its agents get the plain-directory prompt. */
@@ -185,8 +207,10 @@ export class RunsService {
    * Agents start one at a time (#149). A claude that is starting writes back the ~/.claude.json
    * it read at its start; a trust entry written for the next run's worktree in that window was
    * wiped, and that run sat at the trust dialog (Mac mini, two runs 0.4 s apart). The next spawn
-   * (and its trust write) waits until the previous agent's session has started, it has exited, or
-   * startGateMs has passed.
+   * (and its trust write) waits until the previous agent's session has started and startSettleMs
+   * more have passed, it has exited, or startGateMs has passed. The settle is there because the
+   * write-back can come after SessionStart: on 12/17 the leader's SessionStart hook arrived at
+   * 48.064, the worker's trust was written at 48.087, and the leader's stale copy replaced it.
    */
   private startGate: Promise<void> = Promise.resolve();
   /**
@@ -309,7 +333,17 @@ export class RunsService {
     };
   }
 
-  async startRun(req: StartRunRequest, actor: Actor = 'system', tries = 1): Promise<Run> {
+  /**
+   * `restart`: this start repeats one that stopped at the trust dialog (#173): which start of the
+   * request it is, and the run it replaces, recorded as the new run's resumedFrom so the leader,
+   * subscription and UI chains that follow resumedFrom follow it too (its session is a new one).
+   */
+  async startRun(
+    req: StartRunRequest,
+    actor: Actor = 'system',
+    restart: { tries: number; of: RunId } | null = null,
+  ): Promise<Run> {
+    const tries = restart?.tries ?? 1;
     const adapterId = req.adapter ?? 'claude-code';
     const adapter = this.d.adapters.get(adapterId);
     if (adapter === undefined) throw new CaptainError('validation', `unknown adapter ${adapterId}`);
@@ -348,7 +382,7 @@ export class RunsService {
         effort: req.effort ?? null,
         cwd,
         sessionRef,
-        resumedFrom: req.resume?.from ?? null,
+        resumedFrom: req.resume?.from ?? restart?.of ?? null,
         runToken: token,
         // In the run's own directory, so deleting the task can remove the directory (§5.9).
         logPath: join(this.d.supervisor.runDir(newRunId), 'output.log'),
@@ -410,6 +444,7 @@ export class RunsService {
       release();
     });
     await before;
+    if (req.taskId !== null) await this.trustTree(req.taskId, plan);
     try {
       result = await this.d.supervisor.start(id, plan);
     } catch (err) {
@@ -593,7 +628,7 @@ export class RunsService {
           ...(event.ctxPct === undefined ? {} : { ctxPct: event.ctxPct }),
         });
       }
-      if (event.t === 'session_started') this.started(runId);
+      if (event.t === 'session_started') this.started(runId, true);
       if (event.t === 'session_started' && event.sessionRef !== run.sessionRef) {
         this.d.repo.update({ id: runId, sessionRef: event.sessionRef });
       }
@@ -669,23 +704,81 @@ export class RunsService {
     });
   }
 
-  private async restartAfterTrust(run: Run, start: { req: StartRunRequest; tries: number }) {
+  /**
+   * The new start of a run stopped at the trust dialog. It carries on what the stopped run was
+   * given: messages queued for its session, and (a leader) the asks routed to it.
+   */
+  private async restartAfterTrust(
+    run: Run,
+    start: { req: StartRunRequest; tries: number },
+    queued: readonly { text: string; origin: Origin }[],
+  ): Promise<void> {
+    let fresh: Run;
     try {
-      const fresh = await this.startRun(start.req, 'system', start.tries + 1);
-      this.d.log.info('run started again after the trust dialog', { from: run.id, to: fresh.id });
+      fresh = await this.startRun(start.req, 'system', { tries: start.tries + 1, of: run.id });
     } catch (err) {
+      if (run.role === 'leader') this.d.repo.rerouteFromLeader(run.id);
+      const lost =
+        queued.length === 0 ? '' : ` ${queued.length} message(s) sent to it were not delivered.`;
       this.d.repo.ask({
-        body: `Run ${run.id} stopped at Claude's trust dialog, and starting it again failed: ${err instanceof Error ? err.message : String(err)}. Start it again.`,
+        body: `Run ${run.id} stopped at Claude's trust dialog, and starting it again failed: ${err instanceof Error ? err.message : String(err)}. Start it again.${lost}`,
         kind: 'stuck',
         runId: run.id,
         taskId: run.taskId,
       });
+      return;
+    }
+    this.d.log.info('run started again after the trust dialog', { from: run.id, to: fresh.id });
+    if (run.role === 'leader') this.d.repo.rerouteLeader(run.id, fresh.id);
+    for (const m of queued) {
+      await this.sendToRun(fresh.id, m.text, m.origin).catch((err: unknown) => {
+        this.d.log.warn('message not carried over to the restarted run', {
+          from: run.id,
+          to: fresh.id,
+          ...errorFields(err),
+        });
+      });
     }
   }
 
-  /** The run's agent is done starting (or never will): the next spawn may go. */
-  private started(runId: RunId): void {
-    this.starting.get(runId)?.();
+  /**
+   * The run's agent is done starting (or never will): the next spawn may go. After a SessionStart
+   * (`settle`) only once startSettleMs have passed, since claude may still write its config then.
+   */
+  private started(runId: RunId, settle = false): void {
+    const release = this.starting.get(runId);
+    if (release === undefined) return;
+    const ms = settle ? (this.d.startSettleMs ?? DEFAULT_START_SETTLE_MS) : 0;
+    if (ms <= 0) {
+      release();
+      return;
+    }
+    setTimeout(release, ms).unref();
+  }
+
+  /**
+   * Trust every directory of the task's tree in one write, inside the start gate and right before
+   * the spawn (§8.2). The tree's first agent (its leader) thus starts with all its workers' entries
+   * already in ~/.claude.json, so the copy it reads and writes back holds them: no later per-worker
+   * write has to win a race with a claude that is starting or running. Paths are deterministic
+   * (`<worktreesDir>/<task id>`), so worktrees not made yet are trusted too. Later starts find
+   * nothing missing and write nothing, unless a claude has since dropped an entry.
+   */
+  private async trustTree(taskId: TaskId, plan: LaunchPlan): Promise<void> {
+    const { treeDirs, grantTrust } = this.d;
+    if (treeDirs === undefined || grantTrust === undefined) return;
+    // Only a claude in a terminal shows the dialog, and only its plan has the (trust) precondition.
+    if (plan.preconditions.length === 0) return;
+    try {
+      const dirs = treeDirs(taskId);
+      const states = await Promise.all(dirs.map((d) => this.d.supervisor.trustState(d)));
+      // As the precondition: only a definite "untrusted" is written; "unknown" is left alone.
+      const missing = dirs.filter((_, i) => states[i] === 'untrusted');
+      if (missing.length > 0) await grantTrust(missing);
+    } catch (err) {
+      // The start's own precondition still writes the run's own entry.
+      this.d.log.warn('tree trust not written', { taskId, ...errorFields(err) });
+    }
   }
 
   /** `capi run heartbeat`: liveness for the reaper, no state change. */
@@ -938,6 +1031,7 @@ export class RunsService {
     const t = this.probeTimers.get(runId);
     if (t !== undefined) clearTimeout(t);
     this.probeTimers.delete(runId);
+    const queued = this.queued.get(runId) ?? [];
     this.queued.delete(runId);
     this.plans.delete(runId);
     this.requests.delete(runId);
@@ -955,20 +1049,24 @@ export class RunsService {
         this.d.repo.dismissAsk(ask.id, 'the run ended');
       }
     }
-    this.d.repo.rerouteFromLeader(runId);
+    // A leader started again keeps its asks: restartAfterTrust moves them to the new run.
+    if (retry === undefined) this.d.repo.rerouteFromLeader(runId);
     // A long-lived headless run exits 1 after its stdin closes; that is a normal end (spike §3).
     const finished = this.finishing.delete(runId);
     this.d.repo.transition(
       runId,
       info.stoppedByUs && !finished ? 'killed' : 'exited',
       'certain',
-      'process:exit',
+      // The reason stays on the run row and in run.ended (12/17: "killed (exit 143)" with no why).
+      retry === undefined ? 'process:exit' : RESTARTED_AT_TRUST,
       info.exitCode,
     );
     if (resuming !== undefined && !info.stoppedByUs && this.nowMs() < resuming.deadline) {
       void this.resumeFailed(this.d.repo.get(runId), resuming.brief);
     }
-    if (retry !== undefined) void this.restartAfterTrust(this.d.repo.get(runId), retry);
+    if (retry !== undefined) {
+      void this.restartAfterTrust(this.d.repo.get(runId), retry, queued);
+    }
   }
 
   async sendToRun(ref: IdRef, text: string, origin: Origin): Promise<SendOutcome> {

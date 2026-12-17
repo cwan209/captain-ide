@@ -7,6 +7,8 @@ export function RunsTable(props: {
   onSelect: (id: string) => void;
   /** A draft has no Run button: it runs once its plan is approved. */
   draft?: boolean;
+  /** Verifier-role runs that checked this task's plan rather than its work. */
+  planChecks?: ReadonlySet<string>;
 }) {
   if (props.runs.length === 0)
     return (
@@ -42,7 +44,15 @@ export function RunsTable(props: {
             }}
           >
             <td className="mono">{shortId(r.id)}</td>
-            <td className="muted">{r.purpose === 'plan_check' ? 'plan check' : r.role}</td>
+            <td className="muted">
+              {props.planChecks?.has(r.id) === true || r.purpose === 'plan_check' ? (
+                <span title="A reviewer that read this task's split and left findings as comments">
+                  plan check
+                </span>
+              ) : (
+                r.role
+              )}
+            </td>
             <td className="mono">
               {r.model}
               {r.effort === null ? '' : ` · ${r.effort}`}

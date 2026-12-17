@@ -9,7 +9,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
-import { CaptainError, shortId, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
+import { CaptainError, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
@@ -285,6 +285,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     clock,
     taskCwd: async (taskId) => (await git.worktrees.place(taskId)).path,
     isPlainTask: (taskId) => git.worktrees.isPlain(taskId),
+    treeDirs: (taskId) => git.worktrees.treeDirs(taskId),
     // A plain directory has no git of its own; one that encloses it must not become writable.
     gitCommonDir: async (cwd) =>
       git.worktrees.isPlainPath(cwd) ? undefined : git.worktrees.commonDir(cwd),
@@ -313,6 +314,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     checkpointEveryMs: config.checkpointEveryMs,
     checkpointAtCtxPct: config.checkpointAtCtxPct,
     askTtlMs: config.captainAskTtlMs,
+    schedulerOn: config.scheduler.enabled,
     tickMs: config.captainTickMs,
     // The language the reply style check holds Captain to goes in its system prompt from the start.
     replyLanguage: () => {
@@ -499,7 +501,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
     tellCaptain: (text) => captain.service.notify('system', text),
     findingsHint: (taskId) =>
-      `Read them: \`capi comment list --root-id ${shortId(taskId)} --state open\` (author = the checker run, label = kind).`,
+      `Read them: \`capi comment list --root-id ${taskId} --state open\` (author = the checker run, label = kind).`,
+    captainDraft: (taskId) => planReviews.captainDraft(taskId),
     placeOf: async (taskId) => {
       const place = await git.worktrees.place(taskId);
       return { path: place.path, plain: place.kind === 'plain' };

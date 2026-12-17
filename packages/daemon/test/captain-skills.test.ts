@@ -16,6 +16,11 @@ describe('task-sizing skill (Luke 12/16: a prompt he can edit, not code)', () =>
     expect(readFileSync(path, 'utf8')).toBe(TASK_SIZING_SKILL);
     // #108: complex work may come as a few splits for the person to pick.
     expect(TASK_SIZING_SKILL).toContain('--option');
+    // M4 acceptance 12/17: a root with no acceptance, findings listed to the person and left open.
+    expect(TASK_SIZING_SKILL).toMatch(
+      /top-level task[^.]*with acceptance criteria\nfor the whole result/,
+    );
+    expect(TASK_SIZING_SKILL).toMatch(/without asking them first: fix each one you\nagree with/);
     writeFileSync(path, 'mine');
     expect(await ensureTaskSizingSkill(home)).toBe(path);
     expect(readFileSync(path, 'utf8')).toBe('mine');

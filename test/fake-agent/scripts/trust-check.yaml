@@ -1,0 +1,3 @@
+# A worker that only checks its trust like Claude and finishes its first turn.
+steps:
+  - stop: 'Done.'

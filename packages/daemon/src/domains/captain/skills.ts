@@ -34,14 +34,20 @@ Any of these holds:
 - open design questions the person should weigh in on;
 - more than one area of the code, or more than a day of work.
 
-Do: create the top-level task without \`--phase\` (it starts as a draft), add subtasks under it,
-each with a brief and acceptance criteria. A subtask whose work or acceptance needs another
+Do: create the top-level task without \`--phase\` (it starts as a draft), with acceptance criteria
+for the whole result (its verifier checks them once every subtask is done; never leave them empty),
+and add subtasks under it, each with a brief and acceptance criteria. A subtask whose work or acceptance needs another
 subtask's files must wait for it: \`capi task block <first> <second>\` (second starts after first is
 done). Without that they run at once, and its check fails on files that are not there yet. The same
 goes for order you write: "first X, then Y" in your prose or a brief means \`capi task block <X> <Y>\`;
 order written only in words is ignored. When the tree is complete, run
 \`capi plan submit <root> --note "<what to look at>"\`: that puts it in the person's Needs you as a
-plan to approve. Tell them in one line, and wait. Run
+plan to approve, and starts a plan check of it. When the check's findings reach you ("Plan check
+of …"), act on them before the person gets to the plan, without asking them first: fix each one you
+agree with in the tree (acceptance, briefs, \`capi task block\`, splits), then
+\`capi comment reply <thread> --body "<what you changed>"\` and \`capi comment resolve <thread>\`;
+where you disagree, or only the person can decide, reply with your reason and leave it open. Tell
+them in a few lines what you fixed and what is left for them, and wait. Run
 \`capi plan approve <root> --expect-version <v>\` only when they say so. After approving, do not
 \`capi run start\` anything in the tree: the scheduler and the tree's leader start the work.
 To plan a task that already exists (say the person made it), add the subtasks under it the same

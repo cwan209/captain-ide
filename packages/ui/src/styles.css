@@ -719,6 +719,42 @@ table.grid {
   flex: 1;
 }
 
+/* --- transcript of a headless run (stream-json) ----------------------------------------------- */
+.transcript {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.transcript-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.transcript-items li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.transcript .t-tool,
+.transcript .t-result,
+.transcript .t-other {
+  font-size: 12px;
+}
+.transcript .t-tool-name {
+  color: var(--link);
+}
+.transcript .t-result {
+  padding-left: 14px;
+}
+.transcript .t-note {
+  font-size: 12px;
+  text-align: center;
+}
+
 /* --- Captain dock (§11) --------------------------------------------------------------------- */
 /* The list scrolls; the dock stays at the bottom of the centre column. */
 .home-center:has(> .dock) {

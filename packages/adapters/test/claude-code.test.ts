@@ -820,6 +820,14 @@ describe('role prompt', () => {
     expect(p).toContain('created by the person, by hand');
     expect(p).toContain('never ask where it came from');
   });
+
+  test("Captain acts on its own plan's check findings, fills root acceptance, lets status notices be", () => {
+    const p = rolePrompt('captain');
+    expect(p).toContain('the top-level task of a tree too');
+    expect(p).toMatch(/do not ask the person whether to apply them/);
+    expect(p).toMatch(/capi comment resolve <thread>/);
+    expect(p).toMatch(/Status notices .* need no reply/);
+  });
 });
 
 describe('sandbox escape', () => {

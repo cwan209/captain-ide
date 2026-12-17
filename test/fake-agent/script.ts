@@ -103,6 +103,11 @@ export const ScriptSchema = z.strictObject({
    */
   stale_write_ms: z.number().nonnegative().default(0),
   /**
+   * The same, for this long after SessionStart: Claude 2.1.351's write-back came 23 ms after its
+   * SessionStart hook and undid the next run's trust entry (Mac mini 12/17).
+   */
+  stale_write_after_start_ms: z.number().nonnegative().default(0),
+  /**
    * The first start in a directory finds its trust entry gone, as when another running Claude
    * wrote back a stale ~/.claude.json (#173). Needs FAKE_AGENT_TRUST=1.
    */
