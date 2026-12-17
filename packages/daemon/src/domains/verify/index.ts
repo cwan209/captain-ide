@@ -144,6 +144,7 @@ export class VerifyService {
     }
     this.inFlight.set(task.id, 'commands');
     try {
+      this.supersedeFailAsks(task.id);
       const worker = this.workerOf(task.id);
       const wt = await this.d.worktreeOf(task.id);
       const commands = this.d.commands();
@@ -182,6 +183,23 @@ export class VerifyService {
     } catch (err) {
       this.inFlight.delete(task.id);
       throw err;
+    }
+  }
+
+  /**
+   * A new verification answers the last one's verify_fail ask: it would otherwise stay in Needs you
+   * next to the new result (`t` in the TUI re-verifies straight from that ask).
+   */
+  private supersedeFailAsks(taskId: TaskId): void {
+    const core = this.d.core();
+    const { items } = core.query.asks.list({ taskId, state: 'open', limit: 200 });
+    for (const ask of items) {
+      if (ask.kind !== 'verify_fail') continue;
+      const out = core.cmd.asks.dismiss(
+        { actor: 'system', now: this.d.now() },
+        { id: ask.id, reason: 'verified again' },
+      );
+      this.d.bus.emit('core.events', out.events);
     }
   }
 

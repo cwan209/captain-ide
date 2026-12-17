@@ -278,6 +278,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
 
     'ask.create': (p, h) => asks.create(h.caller, ctx(h), p),
     'ask.list': (p) => d.core().query.asks.list(p),
+    'ask.trees': (p) => d.core().query.asks.trees(p),
     'ask.answer': (p, h) => asks.answer(ctx(h), p),
     'ask.decide': (p, h) => asks.decide(ctx(h), p),
     'ask.route': (p, h) => asks.route(ctx(h), p),

@@ -34,6 +34,7 @@ export const S = {
 export const TREE_STYLES = {
   box: style({ fg: C.line }),
   selectedBox: style({ fg: C.accent, bg: C.accentBg, bold: true }),
+  litBox: style({ fg: C.red, bold: true }),
   title: style({ fg: C.text }),
   meta: style({ fg: C.dim }),
   line: style({ fg: C.line }),
