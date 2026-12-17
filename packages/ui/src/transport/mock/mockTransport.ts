@@ -191,6 +191,9 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         costIsEstimate: [...runs.values()].some(
           (r) => r.taskId !== null && ids.has(r.taskId) && r.costIsEstimate,
         ),
+        ownCostUsd: [...runs.values()]
+          .filter((r) => r.taskId === t.id)
+          .reduce((n, r) => n + (r.costUsd ?? 0), 0),
       },
     };
   }

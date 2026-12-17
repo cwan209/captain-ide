@@ -359,6 +359,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.takeover': (p, { caller }) => ({ run: d.runs().takeover(p.id, p.on, caller.actor) }),
     'run.get': (p) => ({ run: d.runs().get(p.id) }),
     'run.list': (p) => d.runs().list(p),
+    'run.cost': (p) => d.core().query.runs.cost(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
     'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
 

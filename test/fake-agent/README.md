@@ -35,6 +35,7 @@ Steps (see `script.ts` for the schema):
 | `trust_dialog: {}`                              | workspace trust dialog; the default (Enter) exits, as in Claude (spike §8) |
 | `spawn_detached: cmd`                           | background process outside the process group (cleanup tests)               |
 | `git: {commit, push}`                           | `git add -A && git commit [&& git push]`                                   |
+| `spend: usd`                                    | add to the session's running cost; interactive: run the statusLine command |
 | `exit: code`                                    | SessionEnd, then exit                                                      |
 | `crash: {signal \| code}`                       | die without SessionEnd                                                     |
 
@@ -43,6 +44,7 @@ without one they start right away.
 
 Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: exit|ignore`,
 `reply` (the idle answer after the steps, `{input}` = the message; default `ok`), `turn_cost_usd`
+(the running cost survives `--resume`, as in Claude Code)
 (headless). A bare list is just the steps.
 
 **Headless** (`-p --input-format stream-json --output-format stream-json`, how Captain and
