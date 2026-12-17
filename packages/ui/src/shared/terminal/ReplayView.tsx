@@ -27,6 +27,11 @@ export function ReplayView(props: { runId: RunId }) {
   const kfRef = useRef<KeyframeReplay | null>(null);
   /** Only the newest seek draws; slower earlier ones finish into nothing. */
   const seekGen = useRef(0);
+  /**
+   * The draw in progress. reset() does not drop writes xterm has queued but not parsed, so a draw
+   * must wait for the previous one to finish parsing, or the two screens interleave.
+   */
+  const drawing = useRef<Promise<void>>(Promise.resolve());
   const [phase, setPhase] = useState<Phase>('loading');
   const [total, setTotal] = useState(0);
   const [skipped, setSkipped] = useState(0);
@@ -55,7 +60,8 @@ export function ReplayView(props: { runId: RunId }) {
         if (keyframes.length > 0) {
           const replay = new KeyframeReplay(transport, props.runId, keyframes);
           kfRef.current = replay;
-          await draw(term, replay, head.size, gone);
+          drawing.current = draw(term, replay, head.size, gone);
+          await drawing.current;
           if (gone()) return;
           setTotal(head.size);
           setPos(head.size);
@@ -121,8 +127,13 @@ export function ReplayView(props: { runId: RunId }) {
     const replay = kfRef.current;
     if (replay !== null) {
       const gen = ++seekGen.current;
-      void draw(term, replay, to, () => gen !== seekGen.current).catch((err: unknown) => {
-        if (gen !== seekGen.current) return;
+      const stale = () => gen !== seekGen.current;
+      const next = drawing.current.then(() =>
+        stale() ? undefined : draw(term, replay, to, stale),
+      );
+      drawing.current = next.catch(() => undefined);
+      next.catch((err: unknown) => {
+        if (stale()) return;
         setErrorText(err instanceof Error ? err.message : String(err));
         setPhase('error');
       });
@@ -180,5 +191,8 @@ async function draw(
   term.reset();
   term.resize(f.cols, f.rows);
   term.write(f.screen);
-  term.write(f.tail);
+  // Resolves once xterm has parsed it all, so the next draw starts on a settled terminal.
+  await new Promise<void>((done) => {
+    term.write(f.tail, done);
+  });
 }
