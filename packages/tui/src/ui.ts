@@ -46,7 +46,29 @@ export interface Archived {
   loading: boolean;
 }
 
-export type MenuAction = 'open' | 'message' | 'takeover' | 'allow' | 'deny' | 'browser';
+export type MenuAction =
+  | 'open'
+  | 'message'
+  | 'takeover'
+  | 'allow'
+  | 'deny'
+  | 'browser'
+  // Task actions (m or right-click): the things the CLI could do and the TUI could not.
+  | 'start'
+  | 'rerun'
+  | 'stop'
+  | 'done'
+  | 'cancel'
+  | 'blocked'
+  | 'reopen'
+  | 'verify'
+  | 'child'
+  | 'rename'
+  | 'brief'
+  | 'acceptance'
+  | 'model'
+  | 'archive'
+  | 'delete';
 
 export interface Menu {
   x: number;
@@ -54,11 +76,15 @@ export interface Menu {
   nodeId: string;
   items: { label: string; action: MenuAction }[];
   index: number;
+  /** Archive and delete take a second enter on the same item; this is the first one. */
+  armed?: MenuAction;
 }
 
 export interface Prompt {
   /** repo: the second step of a new task when the workspace is not itself a repository (§15.2). */
-  kind: 'new' | 'rename' | 'command' | 'repo';
+  kind: 'new' | 'rename' | 'command' | 'edit' | 'child' | 'rerun' | 'repo';
+  /** edit: which field of taskId the text replaces. */
+  field?: 'title' | 'brief' | 'acceptance' | 'model';
   label: string;
   text: string;
   /** repo: the title typed in the first step. */
