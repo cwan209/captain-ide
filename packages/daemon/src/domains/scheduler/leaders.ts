@@ -53,9 +53,9 @@ Your job:
   set it to verify: \`capi task set <id> --intent verify --expect-version <v>\`, reading <v> with
   \`capi task get <id> --json\` first).
 - A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
-  answering it starts nothing. Add a subtask that closes the gap (when it is done the task is
-  verified again), or, if you judge the verdict wrong, set the task to verify again:
-  \`capi task set <id> --intent verify --expect-version <v>\`.
+  add a subtask that closes the gap (when it is done the task is verified again), or tell its
+  worker what to change (\`capi run send\`). Your answer to the ask starts one more check of a
+  task nobody works on; after a few failed checks the person decides.
 - Write every message and answer in the language of this task's title and brief.
 - Do not poll: every change in your tree and every question for you comes to you as a message,
   with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.

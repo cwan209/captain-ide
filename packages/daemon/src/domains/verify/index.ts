@@ -299,6 +299,10 @@ export class VerifyService {
       this.settle(verdict.taskId, flight, runId);
       return;
     }
+    if (e.type === 'ask.answered' && e.actor.startsWith('run:')) {
+      this.afterLeaderAnswer(e.entityId);
+      return;
+    }
     // An agent handing its task over starts a verification; a person setting verify does not
     // (they may be about to judge it themselves, or will run `capi task verify`).
     if (!this.d.auto || e.type !== 'task.updated' || !e.actor.startsWith('run:')) return;
@@ -313,6 +317,38 @@ export class VerifyService {
     void this.verify(id.data).catch((err: unknown) => {
       this.d.log.error('automatic verification failed to start', {
         task: id.data,
+        ...errorFields(err),
+      });
+    });
+  }
+
+  /**
+   * A leader that answers a failed check ("this is out of scope", "I'll re-verify once the sibling
+   * merges") and then waits left the tree still for minutes on the Mac mini (12/17): nothing else
+   * verifies a task nobody is working on. So its answer re-verifies it; MAX_FAILED_CHECKS bounds
+   * the rounds before the person decides.
+   */
+  private afterLeaderAnswer(askId: string): void {
+    if (!this.d.auto) return;
+    const core = this.d.core();
+    const ask = core.query.asks.get(askId).ask;
+    if (ask.kind !== 'verify_fail' || ask.taskId === null || ask.routeTo === 'user') return;
+    const { task } = core.query.tasks.get({ id: ask.taskId });
+    if (task.intent !== 'todo' || this.inFlight.has(task.id)) return;
+    const worker = this.workerOf(task.id);
+    // A live worker hears the answer and hands the task over again itself.
+    if (worker !== null && isLive(worker.state)) return;
+    const openKids = [...core.query.tasks.nodes().values()].some(
+      (n) =>
+        n.parentId === task.id &&
+        n.archivedAt === null &&
+        n.intent !== 'done' &&
+        n.intent !== 'cancelled',
+    );
+    if (openKids) return;
+    void this.verify(task.id).catch((err: unknown) => {
+      this.d.log.error('re-verification after a leader answer failed to start', {
+        task: task.id,
         ...errorFields(err),
       });
     });

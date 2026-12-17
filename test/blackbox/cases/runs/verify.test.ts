@@ -194,6 +194,29 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect(routes).toEqual([`leader:${leader.id}`, `leader:${leader.id}`, 'user']);
   });
 
+  test("a leader's answer to a failed check of an idle task checks it again", async () => {
+    const w = await world({
+      agents: { leader: 'leader-answers', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    await w.capJson`run start ${root.id} --role leader`;
+    await w.capJson`task verify ${task.id}`;
+    // The leader answers the first failure; nobody works on the task, so it is checked again.
+    await until('a second failed check', async () => {
+      const fails = (await asksOf(w, task.id)).filter((a) => a.kind === 'verify_fail');
+      return fails.length === 2 && fails.some((a) => a.state === 'answered');
+    });
+    const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+      (r) => r.role === 'verifier' && r.taskId === task.id,
+    );
+    expect(verifiers).toHaveLength(2);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('cross-verify (#40): verifiers that disagree reach Needs you, the task stays in verify', async () => {
     const w = await world({ agents: { verifier: 'verify-split' } });
     const { task } = await w.capJson<{
