@@ -195,7 +195,8 @@ describe('a run stopped at the trust dialog of its worktree (#173)', () => {
 
     const fresh = await until(
       () => svc.list({ taskId: task.id }).items.find((r: Run) => r.id !== first.id),
-      10_000,
+      // Under the full parallel suite on a Mac mini the restart alone took close to 10 s.
+      25_000,
       'restarted run',
     );
     const ended = svc.get(first.id);
@@ -207,7 +208,7 @@ describe('a run stopped at the trust dialog of its worktree (#173)', () => {
     const log = join(t.config.runsDir, fresh.id, 'output.log');
     await until(
       () => existsSync(log) && readFileSync(log, 'utf8').includes('working on: after the restart'),
-      10_000,
+      25_000,
       'queued message delivered to the new run',
     );
     // Nobody is asked: the daemon handled it.
@@ -217,7 +218,7 @@ describe('a run stopped at the trust dialog of its worktree (#173)', () => {
     expect(open).toEqual([]);
     expect(events.filter((e) => e.runId === fresh.id && e.event.t === 'blocked')).toEqual([]);
     await svc.stopRun(fresh.id, { force: true });
-  }, 30_000);
+  }, 60_000);
 
   test('a run ended for any other reason is news', () => {
     expect(endedForRestart({ state: 'killed', lastSignal: 'process:exit' })).toBe(false);
