@@ -16,6 +16,8 @@ export const ASK_COLUMNS: ReadonlySet<string> = new Set([
   'created_at',
   'answered_at',
   'request_id',
+  'closed_by',
+  'close_reason',
 ]);
 
 export const ASK_SELECT = `SELECT ${[...ASK_COLUMNS].join(', ')} FROM asks`;

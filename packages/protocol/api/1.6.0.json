@@ -654,10 +654,6 @@
                     "minimum": 0,
                     "type": "integer"
                   },
-                  "ownCostUsd": {
-                    "minimum": 0,
-                    "type": "number"
-                  },
                   "running": {
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -676,8 +672,7 @@
                   "failed",
                   "asksForUser",
                   "costUsd",
-                  "costIsEstimate",
-                  "ownCostUsd"
+                  "costIsEstimate"
                 ],
                 "type": "object"
               },
@@ -1056,10 +1051,6 @@
                       "minimum": 0,
                       "type": "integer"
                     },
-                    "ownCostUsd": {
-                      "minimum": 0,
-                      "type": "number"
-                    },
                     "running": {
                       "maximum": 9007199254740991,
                       "minimum": 0,
@@ -1078,8 +1069,7 @@
                     "failed",
                     "asksForUser",
                     "costUsd",
-                    "costIsEstimate",
-                    "ownCostUsd"
+                    "costIsEstimate"
                   ],
                   "type": "object"
                 },
@@ -4663,203 +4653,6 @@
         "type": "object"
       }
     },
-    "run.cost": {
-      "mutates": false,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "any",
-        "worker": "any",
-        "verifier": "any",
-        "external": "any"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "taskId"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "taskId": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "byRole": {
-            "additionalProperties": false,
-            "properties": {
-              "captain": {
-                "additionalProperties": false,
-                "properties": {
-                  "isEstimate": {
-                    "type": "boolean"
-                  },
-                  "sessions": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "usd": {
-                    "minimum": 0,
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "usd",
-                  "isEstimate",
-                  "sessions"
-                ],
-                "type": "object"
-              },
-              "leader": {
-                "additionalProperties": false,
-                "properties": {
-                  "isEstimate": {
-                    "type": "boolean"
-                  },
-                  "sessions": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "usd": {
-                    "minimum": 0,
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "usd",
-                  "isEstimate",
-                  "sessions"
-                ],
-                "type": "object"
-              },
-              "verifier": {
-                "additionalProperties": false,
-                "properties": {
-                  "isEstimate": {
-                    "type": "boolean"
-                  },
-                  "sessions": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "usd": {
-                    "minimum": 0,
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "usd",
-                  "isEstimate",
-                  "sessions"
-                ],
-                "type": "object"
-              },
-              "worker": {
-                "additionalProperties": false,
-                "properties": {
-                  "isEstimate": {
-                    "type": "boolean"
-                  },
-                  "sessions": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "usd": {
-                    "minimum": 0,
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "usd",
-                  "isEstimate",
-                  "sessions"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "captain",
-              "leader",
-              "worker",
-              "verifier"
-            ],
-            "type": "object"
-          },
-          "captain": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "isEstimate": {
-                    "type": "boolean"
-                  },
-                  "sessions": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "usd": {
-                    "minimum": 0,
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "usd",
-                  "isEstimate",
-                  "sessions"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tasks": {
-            "additionalProperties": false,
-            "properties": {
-              "isEstimate": {
-                "type": "boolean"
-              },
-              "sessions": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "usd": {
-                "minimum": 0,
-                "type": "number"
-              }
-            },
-            "required": [
-              "usd",
-              "isEstimate",
-              "sessions"
-            ],
-            "type": "object"
-          }
-        },
-        "required": [
-          "tasks",
-          "captain",
-          "byRole"
-        ],
-        "type": "object"
-      }
-    },
     "run.screen": {
       "mutates": false,
       "destructive": false,
@@ -5184,6 +4977,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5274,7 +5105,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -5395,6 +5228,44 @@
                 "body": {
                   "type": "string"
                 },
+                "closeReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "closedBy": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "createdAt": {
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5485,7 +5356,9 @@
                 "decisionWikiId",
                 "state",
                 "createdAt",
-                "answeredAt"
+                "answeredAt",
+                "closedBy",
+                "closeReason"
               ],
               "type": "object"
             },
@@ -5595,6 +5468,44 @@
                 "body": {
                   "type": "string"
                 },
+                "closeReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "closedBy": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "createdAt": {
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5685,7 +5596,9 @@
                 "decisionWikiId",
                 "state",
                 "createdAt",
-                "answeredAt"
+                "answeredAt",
+                "closedBy",
+                "closeReason"
               ],
               "type": "object"
             },
@@ -5744,6 +5657,44 @@
                       },
                       "body": {
                         "type": "string"
+                      },
+                      "closeReason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "closedBy": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "user",
+                                  "captain",
+                                  "system",
+                                  "external"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "pattern": "^run:r_[0-9a-f]{32}$",
+                                "type": "string"
+                              },
+                              {
+                                "pattern": "^token:tk_[0-9a-f]{32}$",
+                                "type": "string"
+                              },
+                              {
+                                "pattern": "^source:s_[0-9a-f]{32}$",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "createdAt": {
                         "format": "date-time",
@@ -5835,7 +5786,9 @@
                       "decisionWikiId",
                       "state",
                       "createdAt",
-                      "answeredAt"
+                      "answeredAt",
+                      "closedBy",
+                      "closeReason"
                     ],
                     "type": "object"
                   },
@@ -5953,6 +5906,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -6043,7 +6034,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -6144,6 +6137,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -6234,7 +6265,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -6341,6 +6374,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -6431,7 +6502,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -6525,6 +6598,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -6615,7 +6726,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }

@@ -100,6 +100,8 @@ const ASK: Ask = {
   state: 'open',
   createdAt: AT,
   answeredAt: null,
+  closedBy: null,
+  closeReason: null,
 } as Ask;
 
 /** What the daemon's ask.trees answers: asks per top-level tree, in tree order. */
@@ -154,6 +156,7 @@ function world(
     node(4, null, 'Wiki import', { displayState: 'todo' }),
   ];
   const calls: { method: string; params: unknown }[] = [];
+  const verifiers: Run[] = [];
   const failAsk = (n: number, task: number, body: string): Ask =>
     ({ ...ASK, id: `a_${hex(n)}`, taskId: tid(task), kind: 'verify_fail', body }) as Ask;
   if (opts.review === true) {
@@ -197,6 +200,7 @@ function world(
               opts.workerEnded === true
                 ? { ...run(2, 2, 'worker'), state: 'killed', endedAt: AT, exitCode: 143 }
                 : run(2, 2, 'worker'),
+              ...verifiers,
             ],
             nextCursor: null,
           });
@@ -280,6 +284,9 @@ function world(
           return Promise.resolve({ archived: 3, worktreesRemoved: 0 });
         case 'task.verify':
           asks = asks.filter((a) => a.taskId !== (params as { id: string }).id);
+          verifiers.push(
+            run(9, Number.parseInt((params as { id: string }).id.slice(2), 16), 'verifier'),
+          );
           return Promise.resolve({
             verdict: null,
             verifierRunId: rid(9),
@@ -419,6 +426,9 @@ describe('capi tui review tree by tree (#103)', () => {
     expect(screen(w.app)).toContain('needs you · 这棵树 1/2 · 树 1/2');
     w.app.input('}');
     expect(screen(w.app)).toContain('Wiki import');
+    // The Links panel says what its keys do, t on evidence included.
+    w.app.input('\t');
+    expect(screen(w.app)).toContain('证据: t 重验');
   });
 
   test('t re-verifies the selected node; verdicts show on the nodes and in Links', async () => {
@@ -438,6 +448,12 @@ describe('capi tui review tree by tree (#103)', () => {
     await tick();
     s = screen(w.app);
     expect(s).toContain('已开始重验「复现 bug」');
+    // While its verifier runs the node says so, instead of the old verdict.
+    w.fire('run');
+    await tick();
+    s = screen(w.app);
+    expect(s).toContain('🔍 复现 bug');
+    expect(s).toContain('🔍 验证中');
     // Its verify_fail ask is closed by the daemon; the tree has one left.
     expect(s).not.toContain('Verification of "复现 bug"');
     w.app.input(']');

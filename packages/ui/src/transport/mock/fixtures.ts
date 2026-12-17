@@ -196,6 +196,8 @@ export function defaultFixtures(): Fixtures {
       state: 'open',
       createdAt: at(60),
       answeredAt: null,
+      closedBy: null,
+      closeReason: null,
     },
     {
       id: fixtureId('a', 1) as Ask['id'],
@@ -210,6 +212,8 @@ export function defaultFixtures(): Fixtures {
       state: 'open',
       createdAt: at(300),
       answeredAt: null,
+      closedBy: null,
+      closeReason: null,
     },
     {
       id: fixtureId('a', 2) as Ask['id'],
@@ -224,6 +228,8 @@ export function defaultFixtures(): Fixtures {
       state: 'open',
       createdAt: at(320),
       answeredAt: null,
+      closedBy: null,
+      closeReason: null,
     },
     {
       id: fixtureId('a', 3) as Ask['id'],
@@ -238,6 +244,8 @@ export function defaultFixtures(): Fixtures {
       state: 'open',
       createdAt: at(330),
       answeredAt: null,
+      closedBy: null,
+      closeReason: null,
     },
     {
       id: fixtureId('a', 4) as Ask['id'],
@@ -252,6 +260,8 @@ export function defaultFixtures(): Fixtures {
       state: 'answered',
       createdAt: at(120),
       answeredAt: at(125),
+      closedBy: 'user',
+      closeReason: null,
     },
   ];
 

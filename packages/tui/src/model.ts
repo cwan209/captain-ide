@@ -141,6 +141,13 @@ export function verdictText(n: TaskNode): string | null {
   return `${v.result.toUpperCase()}${score}${stage}`;
 }
 
+/** A verifier is checking the node right now (after `t`, or an agent handing it over). */
+export function isVerifying(d: Data, n: TaskNode): boolean {
+  for (const r of d.runs.values())
+    if (r.taskId === n.id && r.role === 'verifier' && r.endedAt === null) return true;
+  return false;
+}
+
 /** A node the review lights up: something waits on the person, or its last check failed. */
 export function isLit(d: Data, n: TaskNode): boolean {
   if (d.asks.some((a) => a.taskId === n.id)) return true;
@@ -156,7 +163,8 @@ export function metaOf(d: Data, n: TaskNode): string {
   const run = runOf(d, n);
   const parts: string[] = [];
   const verdict = verdictText(n);
-  if (verdict !== null) parts.push(verdict);
+  if (isVerifying(d, n)) parts.push('验证中…');
+  else if (verdict !== null) parts.push(verdict);
   if (run) parts.push(run.role, run.model);
   else if (n.model !== null) parts.push(n.model);
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
@@ -179,7 +187,10 @@ export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boo
   return nodes.map((n) => ({
     id: n.id,
     parentId: n.parentId,
-    icon: iconOf(n, d.asks, runOf(d, n)),
+    icon:
+      isVerifying(d, n) && !d.asks.some((a) => a.taskId === n.id)
+        ? '🔍'
+        : iconOf(n, d.asks, runOf(d, n)),
     title: n.title,
     meta: metaOf(d, n),
     waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),
