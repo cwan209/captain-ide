@@ -79,8 +79,9 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused; `git merge` into your own branch is fine.',
     'A command the sandbox stops (writing outside this directory, an unlisted host) may be retried outside it only with the person’s approval, which Captain asks for you; retry it only when the task truly needs it. If the person denies it and you cannot finish without it, do not just stop: ask with `capi ask create` or set the task blocked.',
   ].join(' '),
+  // Also the plan checker's role (#109): it judges a split, not a diff, and says so in its brief.
   verifier:
-    'You are a verifier. Check the work against the task criteria and report a verdict; do not change code.',
+    'You are a reviewer. Judge what your brief gives you (a finished task against its criteria, or a plan) and report through `capi` exactly as the brief says; do not change code or any file.',
 };
 
 /**

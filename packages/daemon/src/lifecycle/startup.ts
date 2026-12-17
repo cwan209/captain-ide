@@ -9,7 +9,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
-import { CaptainError, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
+import { CaptainError, shortId, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
@@ -18,6 +18,7 @@ import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
 import { CommentRouting } from '../domains/plans/comments.ts';
 import { PlanReviews } from '../domains/plans/reviews.ts';
+import { PlanCheckService } from '../domains/plans/check.ts';
 import { VerifyService } from '../domains/verify/index.ts';
 import {
   createGitDomain,
@@ -93,6 +94,7 @@ interface Live {
   verify: VerifyService;
   backups: DbBackups;
   planReviews: PlanReviews;
+  planCheck: PlanCheckService;
 }
 
 /**
@@ -135,6 +137,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       subscriptions: () => need().subscriptions,
       verify: () => need().verify,
       planReviews: () => need().planReviews,
+      planCheck: () => need().planCheck,
       backups: () => need().backups,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
@@ -475,6 +478,42 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     commandTimeoutMs: config.verify.commandTimeoutMs,
   });
   verifyRef = verify;
+  const planCheck = new PlanCheckService({
+    core: () => core,
+    startRun: (req, actor) => runs.service.startRun(req, actor),
+    stopRun: (id) => runs.service.stopRun(id, { finished: true }),
+    sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
+    tellCaptain: (text) => captain.service.notify('system', text),
+    findingsHint: (taskId) =>
+      `Read them: \`capi comment list --root-id ${shortId(taskId)} --state open\` (author = the checker run, label = kind).`,
+    placeOf: async (taskId) => {
+      const place = await git.worktrees.place(taskId);
+      return { path: place.path, plain: place.kind === 'plain' };
+    },
+    openFindings: (taskId) =>
+      core.query.comments
+        .list({ rootId: taskId, state: 'open' })
+        .filter((t) => t.label !== null && t.comments[0]?.author.startsWith('run:') === true)
+        .map((t) => ({ taskId: t.taskId, kind: t.label ?? '', body: t.comments[0]?.body ?? '' })),
+    // A #161 comment thread authored by the checker run: not routed to agents (only the user's are).
+    addFinding: (runId, f) => {
+      const out = core.cmd.comments.add(
+        { actor: `run:${runId}`, now: clock.now() },
+        {
+          taskId: f.taskId,
+          field: f.field,
+          ...(f.quote === undefined ? {} : { quote: f.quote }),
+          body: f.body,
+          label: f.kind,
+        },
+      );
+      bus.emit('core.events', out.events);
+    },
+    bus,
+    log: log.child({ domain: 'plan-check' }),
+    now: () => clock.now(),
+    model: config.verify.model,
+  });
   const replyStyle = new ReplyStylePolicy({
     bus,
     log: log.child({ domain: 'policies' }),
@@ -516,7 +555,18 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     clock,
     log: log.child({ domain: 'backup' }),
   });
-  live = { core, runs, git, captain, sources, subscriptions, verify, backups, planReviews };
+  live = {
+    core,
+    runs,
+    git,
+    captain,
+    sources,
+    subscriptions,
+    verify,
+    backups,
+    planReviews,
+    planCheck,
+  };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -544,6 +594,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       scheduler.stop();
       finished.stop();
       planReviews.stop();
+      planCheck.stop();
       commentRouting.stop();
       integration.stop();
       ship.stop();
@@ -604,6 +655,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     scheduler.start();
     finished.start();
     planReviews.start();
+    planCheck.start();
     commentRouting.start();
     integration.start();
     ship.start();

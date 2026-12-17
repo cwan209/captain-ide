@@ -814,6 +814,9 @@ export class App {
       case 'p':
         this.pickOption(sel);
         return;
+      case 'K':
+        this.checkPlan(sel);
+        return;
     }
   }
 
@@ -1213,6 +1216,25 @@ export class App {
       },
       (e: unknown) => {
         this.flash(depRefusal(e), true);
+      },
+    );
+  }
+
+  /**
+   * `K` (#109): have a reviewer check the split under the selected node, or under its parent when it
+   * has no subtasks. Findings arrive as comments on the nodes; nothing in the tree changes.
+   */
+  private checkPlan(sel: TaskNode): void {
+    const target =
+      sel.childCount > 0 || sel.parentId === null
+        ? sel
+        : (this.data.nodes.find((n) => n.id === sel.parentId) ?? sel);
+    this.deps.store.call('plan.check', { id: target.id }).then(
+      () => {
+        this.flash(`已请 reviewer 检查「${target.title}」的拆分，意见会挂到各节点上`);
+      },
+      (e: unknown) => {
+        this.flash(planCheckRefusal(e), true);
       },
     );
   }
@@ -2289,6 +2311,16 @@ const PROBLEM_TEXT = {
   parent_is_draft: '上级计划还是草稿',
   unpicked_options: '还有没选的拆分方案',
 } as const;
+
+const CODED = z.object({ code: z.string() });
+
+/** `K` refused: the daemon's English message, said the way the rest of the TUI speaks. */
+export function planCheckRefusal(e: unknown): string {
+  const code = CODED.safeParse(e).data?.code;
+  if (code === 'conflict') return '这棵树已经在检查了，等它的意见出来再按 K';
+  if (code === 'validation') return '这里没有可检查的拆分：先加子任务';
+  return `检查没开始：${e instanceof Error ? e.message : String(e)}`;
+}
 
 /** plan.approve's refusal in the TUI's language: each leaf and what it lacks. */
 export function approveRefusal(e: unknown): string {
