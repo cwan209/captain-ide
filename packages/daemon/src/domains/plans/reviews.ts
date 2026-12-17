@@ -82,14 +82,24 @@ export class PlanReviews {
       );
     }
     const open = this.reviewsOf(tree.root.id).find((a) => a.state === 'open');
-    if (open !== undefined) return { ask: open };
+    const body = reviewBody(tree.root, note);
+    if (open !== undefined) {
+      if (open.body === body || note === undefined) return { ask: open };
+      // A resubmission with a new note replaces the open review, so the card shows what changed
+      // (Mac mini 12/17: the old note stayed up after Captain revised and submitted again).
+      const out = core.cmd.asks.dismiss(
+        { actor, now: this.d.now() },
+        { id: open.id, reason: 'replaced by a newer submission' },
+      );
+      this.d.bus.emit('core.events', out.events);
+    }
     const out = core.cmd.asks.create(
       { actor, now: this.d.now() },
       {
         kind: 'plan_review',
         routeTo: 'user',
         taskId: tree.root.id,
-        body: reviewBody(tree.root, note),
+        body,
       },
     );
     this.d.bus.emit('core.events', out.events);
