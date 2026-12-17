@@ -516,17 +516,18 @@ function drawDetail(
     const bodyLines = wrap(ask.body, Math.max(1, area.w - 4));
     const room = area.y + area.h - y;
     const want = bodyLines.length + 3;
+    const expanded = ui.askExpanded === ask.id;
     const card = {
       x: area.x,
       y,
       w: area.w,
-      h: Math.min(room, ui.askExpanded ? want : Math.min(want, 9)),
+      h: Math.min(room, expanded ? want : Math.min(want, 9)),
     };
     if (card.h >= 4) {
       const more = bodyLines.length > card.h - 3;
       g.box(card, S.borderFocus, {
         // `]` / `}` are in the status bar: the card is too narrow for them next to the position.
-        text: `needs you · ${where}${more ? ' · e 展开' : ui.askExpanded ? ' · e 收起' : ''}`,
+        text: `needs you · ${where}${more ? ' · e 展开' : expanded ? ' · e 收起' : ''}`,
         style: S.accentBold,
       });
       const ci = inner(card, 1);

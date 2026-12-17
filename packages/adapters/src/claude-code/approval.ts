@@ -82,7 +82,8 @@ export function approvalContent(tool: string, input: unknown): string {
  * unless the summary already shows all of it, as for a short one-line command.
  */
 export function approvalBody(tool: string, input: unknown, summary: string): string {
-  const content = cap(approvalContent(tool, input));
+  // A trailing newline would only show as an empty last line (and a misleading `…` when folded).
+  const content = cap(approvalContent(tool, input).replace(/\n+$/, ''));
   const lines = [isOutsideSandbox(tool, input) ? `${OUTSIDE_SANDBOX_MARK}${summary}` : summary];
   if (content !== '' && !summary.endsWith(`: ${content}`)) lines.push('', content);
   return lines.join('\n');

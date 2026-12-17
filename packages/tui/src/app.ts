@@ -686,7 +686,8 @@ export class App {
           ui.reply = { askId: ask.id, kind: 'answer', text: '' };
         return;
       case 'e':
-        ui.askExpanded = !ui.askExpanded;
+        // Kept per ask, so the next card starts folded again.
+        if (ask) ui.askExpanded = ui.askExpanded === ask.id ? null : ask.id;
         return;
       case 'x':
         if (ask && ask.kind !== 'permission')

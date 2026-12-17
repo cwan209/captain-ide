@@ -33,7 +33,7 @@ describe('permission card body (#131)', () => {
       { file_path: '/repo/a.ts', content: 'export const a = 1;\n' },
       'Write: /repo/a.ts',
     );
-    expect(body).toBe('Write: /repo/a.ts\n\nexport const a = 1;\n');
+    expect(body).toBe('Write: /repo/a.ts\n\nexport const a = 1;');
   });
 
   test('Edit and MultiEdit show a diff', () => {

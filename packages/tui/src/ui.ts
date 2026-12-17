@@ -22,8 +22,8 @@ export interface Ui {
   inline: { nodeId: string; text: string } | null;
   /** `n` on a permission card, or `a` on a question: the text being typed under the card. */
   reply: { askId: string; kind: 'deny' | 'answer'; text: string } | null;
-  /** `e` on a node with an ask: the card shows the whole request (the command, the diff). */
-  askExpanded: boolean;
+  /** `e` on a node with an ask: that ask's card shows the whole request (the command, the diff). */
+  askExpanded: string | null;
   zoom: boolean;
   /** Right-click menu on a tree node; keys and clicks go to it while open. */
   menu: Menu | null;
@@ -83,7 +83,7 @@ export function initialUi(): Ui {
     archived: null,
     inline: null,
     reply: null,
-    askExpanded: false,
+    askExpanded: null,
     zoom: false,
     menu: null,
     scrollMode: false,
