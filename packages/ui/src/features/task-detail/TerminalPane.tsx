@@ -1,8 +1,10 @@
 import type { Run } from '@captain/protocol';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
 import { isLive, runLabel, shortId } from '../../shared/format.ts';
+import { maybeHeadless } from '../../shared/streamJson.ts';
 import { ReplayView } from '../../shared/terminal/ReplayView.tsx';
+import { TranscriptView } from '../../shared/terminal/TranscriptView.tsx';
 import { XtermView } from '../../shared/terminal/XtermView.tsx';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 
@@ -25,6 +27,12 @@ export function TerminalPane(props: { run: Run }) {
   const [outcome, setOutcome] = useState<string | null>(null);
   const send = useMutation('run.send');
   const takeover = useMutation('run.takeover');
+  // A headless run reads as a transcript; one whose log is a terminal after all goes back to xterm.
+  const [terminalFor, setTerminalFor] = useState<string | null>(null);
+  const transcript = maybeHeadless(run) && terminalFor !== run.id;
+  const notStreamJson = useCallback(() => {
+    setTerminalFor(run.id);
+  }, [run.id]);
 
   const submit = async () => {
     const t = text.trim();
@@ -41,6 +49,7 @@ export function TerminalPane(props: { run: Run }) {
       <header className="pane-head">
         <span className="mono">{shortId(run.id)}</span>
         {live ? <span className="badge live">LIVE</span> : <span className="badge">ended</span>}
+        {transcript ? <span className="badge">transcript</span> : null}
         <span className="muted">
           {run.model}
           {run.effort === null ? '' : ` ${run.effort}`} · {runLabel(run)}
@@ -48,13 +57,16 @@ export function TerminalPane(props: { run: Run }) {
         </span>
       </header>
 
-      {live ? (
+      {transcript ? (
+        <TranscriptView key={run.id} runId={run.id} live={live} onNotStreamJson={notStreamJson} />
+      ) : live ? (
         <XtermView key={run.id} runId={run.id} inputEnabled={run.takenOver} />
       ) : (
         <ReplayView key={run.id} runId={run.id} />
       )}
 
-      {live ? (
+      {/* No pty behind a headless run: nothing to take over, and it takes no chat. */}
+      {live && !transcript ? (
         <footer className="pane-foot">
           <div className="modes" role="tablist" aria-label="Terminal mode">
             <button

@@ -295,8 +295,8 @@ function world(
             repos: opts.repos ?? [],
           });
         case 'task.create': {
-          const title = (params as { title: string }).title;
-          const t = node(5, null, title, { displayState: 'todo' });
+          const { title, phase } = params as { title: string; phase?: TaskNode['phase'] };
+          const t = node(5, null, title, { displayState: 'todo', phase: phase ?? 'approved' });
           nodes.push(t);
           return Promise.resolve({ task: t });
         }
@@ -314,6 +314,8 @@ function world(
             verifierRunId: rid(9),
             verifierRunIds: [rid(9)],
           });
+        case 'plan.approve':
+          return Promise.resolve({ approved: [], task: nodes[0] });
         case 'plan.pick':
           return Promise.resolve({ parentId: tid(6), kept: [tid(8)], dropped: [tid(9)] });
         case 'web.login':
@@ -647,6 +649,40 @@ describe('capi tui app', () => {
     expect(w.calls.filter((c) => c.method === 'plan.pick')).toHaveLength(1);
   });
 
+  test('a draft cannot run, close or verify until approved; y approves it from the task tab', async () => {
+    const w = world({ plan: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    w.app.input('\x023');
+    w.app.input('m');
+    const s = screen(w.app);
+    expect(s).toContain('加子任务…');
+    for (const hidden of ['启动 run', '换模型重跑…', '标为完成', '验收（跑 verifier）'])
+      expect(s).not.toContain(hidden);
+    w.app.input('q');
+    w.app.input('t');
+    expect(screen(w.app)).toContain('草稿还没批准，先按 y 批准');
+    expect(w.calls.some((c) => c.method === 'task.verify')).toBe(false);
+
+    // No review card on this tree: y arms, a second y approves the whole draft.
+    w.app.input('y');
+    expect(screen(w.app)).toContain('再按一次 y 批准「重做导出」的计划');
+    expect(w.calls.some((c) => c.method === 'plan.approve')).toBe(false);
+    w.app.input('y');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'plan.approve',
+      params: { id: tid(6), expectVersion: 2 },
+    });
+    // Another key in between disarms it.
+    w.app.input('y');
+    w.app.input('j');
+    w.app.input('y');
+    await tick();
+    expect(w.calls.filter((c) => c.method === 'plan.approve')).toHaveLength(1);
+  });
+
   test('v switches the tree to a list; links open in the browser', async () => {
     const w = world();
     void w.store.start();
@@ -874,7 +910,7 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     await tick();
     expect(w.calls).toContainEqual({
       method: 'task.create',
-      params: { title: 'Research', noRepo: true },
+      params: { title: 'Research', noRepo: true, phase: 'draft' },
     });
     w.app.input('\x02c');
     w.app.input('Fix');
@@ -885,7 +921,7 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     await tick();
     expect(w.calls).toContainEqual({
       method: 'task.create',
-      params: { title: 'Fix', repo: 'beta' },
+      params: { title: 'Fix', repo: 'beta', phase: 'draft' },
     });
   });
 
@@ -896,7 +932,11 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     w.app.input('Docs');
     w.app.input('\r');
     await tick();
-    expect(w.calls).toContainEqual({ method: 'task.create', params: { title: 'Docs' } });
+    expect(w.calls).toContainEqual({
+      method: 'task.create',
+      params: { title: 'Docs', phase: 'draft' },
+    });
+    expect(screen(w.app)).toContain('已建草稿「Docs」');
     w.fire('task');
     await tick();
     expect(screen(w.app)).toContain('▸ ⚪ Docs');

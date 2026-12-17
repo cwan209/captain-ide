@@ -757,8 +757,9 @@ export class App {
       this.linksKey(k, tree?.nodes[0] ?? null);
       return;
     }
-    // A second p confirms only when nothing else was pressed in between.
+    // A second p (or y) confirms only when nothing else was pressed in between.
     if (k.name !== 'p') this.planArmed = null;
+    if (k.name !== 'y') this.approveArmed = null;
     if (this.moveTree(k)) return;
     const sel = tree?.sel;
     if (!sel) return;
@@ -782,6 +783,9 @@ export class App {
             () => this.deps.store.call('ask.decide', { id: ask.id, decision: 'allow' }),
             '已允许',
           );
+        // A draft the person made has no review card until Captain submits it, and ^b c makes
+        // drafts: y here approves like y y on the plan tab, so the card is not the only way in.
+        else if (ask === undefined) this.approveFromPlan();
         return;
       case 'n':
         if (ask?.kind === 'permission') ui.reply = { askId: ask.id, kind: 'deny', text: '' };
@@ -1267,10 +1271,21 @@ export class App {
    * verdict on the node, and as a new ask if it fails again.
    */
   private verify(n: TaskNode): void {
+    if (this.refuseDraft(n)) return;
     void this.act(
       () => this.deps.store.call('task.verify', { id: n.id }),
       `已开始重验「${n.title}」`,
     );
+  }
+
+  /**
+   * Running, verifying or closing a draft would skip plan review: the daemon lets a run start on
+   * one, so the TUI says no here. True when it refused.
+   */
+  private refuseDraft(n: TaskNode): boolean {
+    if (n.phase !== 'draft') return false;
+    this.flash('草稿还没批准，先按 y 批准', true);
+    return true;
   }
 
   /** #108: keep the selected plan option; asks for the same key twice, like archiving. */
@@ -1907,6 +1922,7 @@ export class App {
     if (!node) return;
     const run = runOf(d, node);
     const live = run?.endedAt === null ? run : null;
+    if (DRAFT_HIDDEN.has(action) && this.refuseDraft(node)) return;
     const intent = (to: 'done' | 'cancelled' | 'blocked' | 'todo', ok: string) =>
       void this.act(
         () =>
@@ -2142,8 +2158,8 @@ export class App {
           this.schedule();
           return;
         }
-        created((await store.call('task.create', { title: text })).task);
-        this.flash(`已建「${text}」`);
+        created((await store.call('task.create', { title: text, phase: 'draft' })).task);
+        this.flash(`已建草稿「${text}」${DRAFT_NEXT}`);
       }, '');
       return;
     }
@@ -2152,9 +2168,9 @@ export class App {
       const where = text === '-' ? { noRepo: true } : { repo: text };
       void this.act(
         async () => {
-          created((await store.call('task.create', { title, ...where })).task);
+          created((await store.call('task.create', { title, ...where, phase: 'draft' })).task);
         },
-        text === '-' ? `已建「${title}」（无仓库）` : `已建「${title}」（仓库 ${text}）`,
+        `${text === '-' ? `已建草稿「${title}」（无仓库）` : `已建草稿「${title}」（仓库 ${text}）`}${DRAFT_NEXT}`,
       );
       return;
     }
@@ -2407,6 +2423,15 @@ export function splitArgs(line: string): string[] {
   return out;
 }
 
+/**
+ * ^b c makes a draft (it goes through plan review like Captain's). Where to go from there, said
+ * once when it is made.
+ */
+const DRAFT_NEXT = '：+ 加子任务或 ^b C 让 captain 拆，好了按 y 批准';
+
+/** What a draft cannot do before its plan is approved: hidden from its menu, refused by key. */
+const DRAFT_HIDDEN: ReadonlySet<MenuAction> = new Set(['start', 'rerun', 'done', 'verify']);
+
 /** The task part of a node's menu, by what makes sense in its state. */
 function taskActions(
   node: TaskNode,
@@ -2434,7 +2459,7 @@ function taskActions(
   out.push({ label: '设依赖：它先做（b）', action: 'dep' });
   out.push({ label: '归档…', action: 'archive' });
   out.push({ label: '删除…', action: 'delete' });
-  return out;
+  return node.phase === 'draft' ? out.filter((it) => !DRAFT_HIDDEN.has(it.action)) : out;
 }
 
 /** Multi-line text in the one-line prompt: line breaks show as ⏎ and come back on save. */

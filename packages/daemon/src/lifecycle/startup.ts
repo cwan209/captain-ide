@@ -284,6 +284,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     clock,
     taskCwd: async (taskId) => (await git.worktrees.place(taskId)).path,
     isPlainTask: (taskId) => git.worktrees.isPlain(taskId),
+    treeDirs: (taskId) => git.worktrees.treeDirs(taskId),
     // A plain directory has no git of its own; one that encloses it must not become writable.
     gitCommonDir: async (cwd) =>
       git.worktrees.isPlainPath(cwd) ? undefined : git.worktrees.commonDir(cwd),

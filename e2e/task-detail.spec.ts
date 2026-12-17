@@ -105,3 +105,20 @@ test('a parent shows its run-time tree; a node shows its changed files and a pat
   await expect(app.getByTestId('patch')).toHaveCount(0);
   await expect(app.getByTestId('artifacts')).toContainText('No verdicts or commits yet.');
 });
+
+test('a plan check run reads as a transcript, not raw stream-json', async ({ app }) => {
+  await app.getByRole('link', { name: 'Side panel UI' }).click();
+  await app.getByRole('link', { name: 'Panel layout plan' }).click();
+  const row = app.locator('tr[data-run-id]');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('plan check');
+  const transcript = app.getByTestId('transcript');
+  await expect(transcript).toHaveAttribute('data-phase', 'ready');
+  await expect(transcript).toContainText('One finding: the tree needs the shell first.');
+  await expect(transcript).toContainText('capi plan show --json');
+  await expect(transcript).toContainText('Bash failed: unknown flag');
+  await expect(transcript).toContainText('Turn done');
+  await expect(transcript).not.toContainText('"type"');
+  await expect(transcript).not.toContainText('hook_started');
+  await expect(app.getByTestId('replay')).toHaveCount(0);
+});

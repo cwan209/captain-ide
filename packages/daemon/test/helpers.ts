@@ -69,7 +69,8 @@ export async function startTest(
   const config = testConfig(home, { CAPTAIN_WORKSPACE: opts.workspace ?? '/tmp' });
   const outcome = await startDaemon(config, {
     log: quietLog,
-    hostEnv: { ...process.env, ...opts.hostEnv },
+    // The test's own HOME: trust writes for a tree's worktrees must never reach the real ~/.claude.json.
+    hostEnv: { ...process.env, HOME: home, ...opts.hostEnv },
     runs: { trust: () => Promise.resolve('trusted'), graceMs: 300, probeDelayMs: 50, ...opts.runs },
     ownerCheckMs: 100,
     ...(opts.clock === undefined ? {} : { clock: opts.clock }),

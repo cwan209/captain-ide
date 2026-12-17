@@ -14,7 +14,6 @@ test('a draft plan reads as PLAN.md and Approve approves it', async ({ app }) =>
 
   // An open comment is shown, and approving says it goes over it.
   await expect(plan.getByText('1 open comment')).toBeVisible();
-  await expect(app.getByText('No runs yet. A draft runs once its plan is approved.')).toBeVisible();
   await plan.getByRole('button', { name: 'Approve with 1 open' }).click();
   await expect(plan.getByText('approved', { exact: true })).toBeVisible();
   await expect(plan.getByRole('button', { name: /^Approve/ })).toHaveCount(0);

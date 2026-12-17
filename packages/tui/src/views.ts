@@ -990,7 +990,7 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
             : ui.taskFocus === 'term'
               ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
               : draft && !options
-                ? ' 草稿 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · m 更多 · ^b ? 键位'
+                ? ' 草稿 · y×2 批准 · + 子任务 · o 模型 · E effort · s 大小 · d×2 删 · M 移动 · b 依赖 · m 更多 · ^b ? 键位'
                 : options
                   ? ' j/k/h/l 选节点 · p 两次选 🔀 方案 · m 操作 · i 发消息 · ] 下一件 · ^b 0 Home'
                   : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
@@ -1009,7 +1009,7 @@ const HELP = [
   ['^b r', 'captain 原始事件（工具调用、结果）'],
   ['^b o', '树 ↔ 终端'],
   ['^b z', '放大 / 还原终端'],
-  ['^b c', '新建主任务'],
+  ['^b c', '新建主任务（草稿，y 两次批准后才跑）'],
   ['^b ,', '主任务改名'],
   ['^b &', '归档主任务（按两次）'],
   ['^b [', '终端回看（q 退出）'],

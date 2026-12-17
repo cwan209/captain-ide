@@ -8,6 +8,76 @@ const green = (s: string) => `${ESC}32m${s}${ESC}39m`;
 const yellow = (s: string) => `${ESC}33m${s}${ESC}39m`;
 const blue = (s: string) => `${ESC}34m${s}${ESC}39m`;
 
+/**
+ * What a headless run (`claude -p --output-format stream-json`) leaves in its log: one event per
+ * line, hook chatter included, as the daemon writes stdout (\n becomes \r\n).
+ */
+export function headlessScript(run: Pick<Run, 'model' | 'cwd'>): string[] {
+  const events: unknown[] = [
+    { type: 'system', subtype: 'hook_started', hook_name: 'SessionStart' },
+    { type: 'system', subtype: 'init', model: run.model, cwd: run.cwd, tools: ['Bash', 'Read'] },
+    {
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: 'Reading the split and the code it touches.' }] },
+    },
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'tu_1',
+            name: 'Bash',
+            input: { command: 'capi plan show --json' },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      message: {
+        content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: '{"ok":true,"data":{}}' }],
+      },
+    },
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'tu_2',
+            name: 'Bash',
+            input: { command: 'capi plan finding --kind missing_dep "Tree in the panel"' },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 'tu_2', content: 'unknown flag', is_error: true },
+        ],
+      },
+    },
+    {
+      type: 'assistant',
+      message: {
+        content: [{ type: 'text', text: 'One finding: the tree needs the shell first.' }],
+      },
+    },
+    {
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      duration_ms: 41_200,
+      num_turns: 5,
+      total_cost_usd: 0.034,
+    },
+  ];
+  return events.map((e) => `${JSON.stringify(e)}\r\n`);
+}
+
 /** What a Claude Code session looks like in its terminal, roughly. Enough to exercise xterm. */
 export function bootScript(run: Pick<Run, 'model' | 'effort' | 'cwd'>): string[] {
   return [
