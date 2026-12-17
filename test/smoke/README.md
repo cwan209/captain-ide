@@ -34,10 +34,10 @@ Options: `--captain-model` (default `haiku`), `--worker-model` (`haiku`), `--ver
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Install from scratch                  | build + sign tarball, `install.sh` into an empty HOME, launchd starts the daemon, `capi status`, `capi doctor`                               |
 | Open Captain                          | `capi tui` home screen (empty); at the end `^b d` leaves it and the daemon keeps running                                                     |
-| Create a main task                    | `^b c`, type the title, Enter                                                                                                                |
+| Create a main task                    | `^b c`, type the title, Enter: a draft plan (📝)                                                                                             |
 | Captain plans the task into a tree    | `^b C`, message in the chat box → Captain runs `capi task new --parent …` three times and replies; `capi task tree` shows the three children |
-| Interact with the task tree           | `^b 1` task page: tree with three subtasks, 0/3; mark one done → 1/3                                                                         |
-| Run a task node and talk to its agent | click "Say hello", start its run → real Claude Code answers in the terminal pane; type into the pane → it answers again; stop the run        |
+| Interact with the task tree           | `^b 1` task page: tree with three subtasks, 0/3; mark one done → 1/3; `y` (twice without a review card) approves the plan                    |
+| Run a task node and talk to its agent | click "Say hello", its run starts → real Claude Code answers in the terminal pane; type into the pane → it answers again; stop the run       |
 | Web version (light check)             | one-time link → the task is listed; answer a Needs-you question in the browser                                                               |
 | Captain reports PR state (`--cli`)    | ask Captain about a merged PR nobody follows → `capi source pr`, no data; add a github-pr source, poll → it says merged                      |
 | Uninstall                             | `capi uninstall --purge --yes`, launchd agent gone, Claude trust entries for the smoke worktrees removed                                     |

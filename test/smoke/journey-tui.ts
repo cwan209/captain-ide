@@ -36,7 +36,9 @@ const CaptainStatusSchema = envelope(
 const TreeNodesSchema = envelope(
   z.object({ nodes: z.array(z.object({ id: z.string(), title: z.string() }).loose()) }),
 );
-const TaskSchema = envelope(z.object({ task: z.object({ version: z.int() }).loose() }));
+const TaskSchema = envelope(
+  z.object({ task: z.object({ version: z.int(), phase: z.string() }).loose() }),
+);
 const RunsSchema = envelope(
   z.object({
     items: z.array(
@@ -138,6 +140,7 @@ export async function runTuiJourney(
   let parentId = '';
   let helloId = '';
   let otherId = '';
+  let lastId = '';
   let runId = '';
   const screen = () => tui?.screen() ?? '';
   const need = (): PtyProcess => {
@@ -167,7 +170,7 @@ export async function runTuiJourney(
         id: 'create-task',
         journey: 'Create a main task',
         title: `\`^b c\`, type "${parentTitle}", Enter`,
-        expect: `The home screen's task list shows a row "${parentTitle}" (it may be cut short with …).`,
+        expect: `The home screen's task list shows a row "${parentTitle}" (it may be cut short with …), marked 📝 as a draft plan.`,
       },
       ['open-tui'],
       async (ctx) => {
@@ -183,6 +186,10 @@ export async function runTuiJourney(
         parentId = tree.data.nodes.find((n) => n.title === parentTitle)?.id ?? '';
         ctx.note(`task id from \`capi task tree\`: ${parentId}`);
         if (parentId === '') throw new Error('the new task is not in `capi task tree`');
+        const phase = TaskSchema.parse(
+          JSON.parse(await app.capi(['task', 'get', parentId, '--json'])),
+        ).data.task.phase;
+        if (phase !== 'draft') throw new Error(`^b c made a ${phase} task, not a draft`);
       },
     );
 
@@ -231,10 +238,13 @@ export async function runTuiJourney(
       ['captain-plan'],
       async (ctx) => {
         ctx.note(await app.capi(['task', 'tree', parentId]));
-        ({ helloId, otherId } = pickChildren(
+        ({ helloId, otherId, lastId } = pickChildren(
           await app.capi(['task', 'tree', parentId, '--json']),
           parentId,
         ));
+        // Approving lets the scheduler start every ready subtask: the third waits on "Say hello",
+        // which is stopped rather than finished, so only "Say hello" runs.
+        ctx.note(await app.capi(['task', 'block', helloId, lastId]));
       },
     );
 
@@ -276,21 +286,52 @@ export async function runTuiJourney(
 
     await rec.step(
       {
+        id: 'approve-plan',
+        journey: 'Interact with the task tree',
+        title: 'Press `y` (twice if the TUI asks again): approve the draft plan',
+        expect:
+          'The task page: the status line says the plan was approved (已批准), and the tree no longer shows the draft (📝) markers on the parent and the subtasks.',
+      },
+      ['node-done'],
+      async (ctx) => {
+        const t = need();
+        const phase = async () =>
+          TaskSchema.parse(JSON.parse(await app.capi(['task', 'get', helloId, '--json']))).data.task
+            .phase;
+        // With Captain's review card y approves at once; without it, a second y confirms.
+        for (let i = 0; i < 3 && (await phase()) === 'draft'; i++) {
+          t.write('y');
+          await sleep(1500);
+          ctx.note(`after y #${String(i + 1)}:\n${screen()}`);
+        }
+        await until('the plan to be approved', 15_000, async () =>
+          (await phase()) === 'approved' ? { done: true } : { seen: screen() },
+        );
+      },
+    );
+
+    await rec.step(
+      {
         id: 'run-node',
         journey: 'Run a task node and talk to its agent',
         title:
-          'Click "Say hello" in the tree, start its run: a real Claude Code fills the terminal pane',
+          'Click "Say hello" in the tree; its run starts (the scheduler starts it after the approval, else `^b :`): a real Claude Code fills the terminal pane',
         expect: `The task page with "Say hello" selected and its terminal pane (middle column) running Claude Code; the agent has answered ${hello.want}.`,
       },
-      ['tree-cli', 'tree-tui'],
+      ['approve-plan'],
       async (ctx) => {
         const t = need();
         await click(t, 'Say hello');
-        await tuiCommand(t, ctx, `run start ${helloId}`);
-        const runs = RunsSchema.parse(
-          JSON.parse(await app.capi(['run', 'list', '--task-id', helloId, '--json'])),
-        );
-        runId = runs.data.items[0]?.id ?? '';
+        const runsOf = async () =>
+          RunsSchema.parse(
+            JSON.parse(await app.capi(['run', 'list', '--task-id', helloId, '--json'])),
+          ).data.items;
+        // The scheduler starts an approved, ready subtask by itself; start it only if it did not.
+        const auto = Date.now() + 30_000;
+        while (Date.now() < auto && (await runsOf()).length === 0) await sleep(1500);
+        if ((await runsOf()).length === 0) await tuiCommand(t, ctx, `run start ${helloId}`);
+        else ctx.note('the scheduler started "Say hello" after the approval');
+        runId = (await runsOf())[0]?.id ?? '';
         if (runId === '') throw new Error('no run started for "Say hello"');
         await click(t, 'Say hello');
         await t.waitFor((s) => answerPattern(hello).test(s), AGENT_REPLY_MS);

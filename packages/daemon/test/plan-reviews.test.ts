@@ -200,4 +200,28 @@ describe('plan reviews', () => {
     await settle();
     expect(told).toEqual([]);
   });
+
+  test("captainDraft: a live draft tree Captain made, not the person's, not once approved", () => {
+    const { core, reviews, ctx } = setup();
+    const me = (): Ctx => ({ actor: 'user', now: new Date().toISOString() });
+    const mine = core.cmd.tasks.create(me(), { title: 'Mine', phase: 'draft' }).result.task;
+    const myStep = core.cmd.tasks.create(me(), { title: 'Step', parentId: mine.id }).result.task;
+    expect(reviews.captainDraft(myStep.id)).toBe(false);
+    const root = core.cmd.tasks.create(ctx(), { title: 'Ship', phase: 'draft' }).result.task;
+    const kid = core.cmd.tasks.create(ctx(), {
+      title: 'API',
+      parentId: root.id,
+      brief: 'b',
+      acceptance: 'a',
+    }).result.task;
+    expect(reviews.captainDraft(root.id)).toBe(true);
+    expect(reviews.captainDraft(kid.id)).toBe(true);
+    core.cmd.tasks.update(ctx(), {
+      id: root.id,
+      expectVersion: root.version,
+      patch: { acceptance: 'a' },
+    });
+    core.cmd.plans.approve(me(), { id: root.id, expectVersion: root.version + 1 });
+    expect(reviews.captainDraft(kid.id)).toBe(false);
+  });
 });

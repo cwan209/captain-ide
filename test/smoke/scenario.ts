@@ -47,7 +47,7 @@ export function newScenario(): Scenario {
 export function planMessage(s: Scenario, parentId: string, workerModel: string): string {
   return [
     `Smoke test ${s.nonce}. Plan task ${parentId} ("${s.parentTitle}") into exactly three subtasks with`,
-    `\`capi task new --parent ${parentId} --model ${workerModel} --brief "…" "<title>"\`.`,
+    `\`capi task new --parent ${parentId} --model ${workerModel} --brief "…" --acceptance "…" "<title>"\`.`,
     `The first subtask: title "Say hello", brief "${s.hello.ask} Do not use any tools. Then wait for my next message."`,
     'Make up the other two from the parent title. Do not start any runs.',
     `When the three exist, reply to me with PLAN-DONE-${s.nonce}.`,
@@ -81,13 +81,20 @@ export const TreeSchema = envelope(
   }),
 );
 
-/** The three children Captain made: the "Say hello" one to run, another to mark done. */
-export function pickChildren(json: string, parentId: string): { helloId: string; otherId: string } {
+/**
+ * The three children Captain made: the "Say hello" one to run, another to mark done, and the last
+ * one, which the TUI journey keeps from running once the plan is approved.
+ */
+export function pickChildren(
+  json: string,
+  parentId: string,
+): { helloId: string; otherId: string; lastId: string } {
   const kids = TreeSchema.parse(JSON.parse(json)).data.nodes.filter((n) => n.parentId === parentId);
   if (kids.length !== 3) throw new Error(`expected 3 subtasks, got ${kids.length}`);
   const hello = kids.find((k) => /hello/i.test(k.title));
   if (hello === undefined) throw new Error('no subtask titled "Say hello"');
-  return { helloId: hello.id, otherId: kids.find((k) => k.id !== hello.id)?.id ?? '' };
+  const rest = kids.filter((k) => k.id !== hello.id);
+  return { helloId: hello.id, otherId: rest[0]?.id ?? '', lastId: rest[1]?.id ?? '' };
 }
 
 export const MINUTE = 60_000;

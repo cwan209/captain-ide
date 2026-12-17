@@ -158,6 +158,19 @@ export class Worktrees {
     return task;
   }
 
+  /**
+   * Every directory the task's tree runs agents in, made or not: its plain directory, or the
+   * worktree of each of its tasks still to be finished (finished ones have run already).
+   */
+  treeDirs(taskId: string): string[] {
+    const root = this.rootOf(taskId);
+    if (root.noRepo) return [this.pathFor(root.id)];
+    const { nodes } = this.d.core.query.tasks.tree({ rootId: root.id });
+    return nodes
+      .filter((n) => n.id === taskId || (n.intent !== 'done' && n.intent !== 'cancelled'))
+      .map((n) => this.pathFor(n.id));
+  }
+
   /** The task's tree works in no repository (§15.2). */
   isPlain(taskId: string): boolean {
     return this.rootOf(taskId).noRepo;

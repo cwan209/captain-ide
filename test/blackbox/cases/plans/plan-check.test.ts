@@ -145,6 +145,11 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     const r = await root();
     const found = await threads(w, r?.id ?? '');
     expect(found.map((t) => t.label)).toEqual(['order']);
+    // Captain fixed it in the tree and closed the thread with what it changed.
+    expect(found[0]).toMatchObject({ state: 'resolved' });
+    expect(found[0]?.comments.map((c) => c.body)).toContain('added: Login API blocks Login page');
+    const tree = await w.capJson<{ deps: unknown[] }>`task tree ${r?.id ?? ''}`;
+    expect(tree.deps).toHaveLength(1);
     // The checker read the prose.
     const input = w
       .agentLog()
@@ -152,6 +157,12 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
       .map((e) => String(e['text']))
       .find((t) => t.startsWith('# Check the plan: Login'));
     expect(input).toMatch(/First the API, then the login page/);
+    // The checker's own run ending is not news for Captain: its result came as one message.
+    const captainInputs = w
+      .agentLog()
+      .filter((e) => e.t === 'input')
+      .map((e) => String(e['text']));
+    expect(captainInputs.filter((t) => t.startsWith('[agent] Run '))).toEqual([]);
     // Submitting still filed the review for the person.
     const asks = await w.capJson<{ items: { kind: string }[] }>`ask list --task-id ${r?.id ?? ''}`;
     expect(asks.items.map((a) => a.kind)).toContain('plan_review');

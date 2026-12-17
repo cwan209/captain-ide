@@ -794,6 +794,14 @@ describe('role prompt', () => {
     expect(taskLanguage('修复登录页的 PR 冲突')).toBe('zh');
     expect(rolePrompt('captain')).toContain('language they write to you in');
   });
+
+  test("Captain acts on its own plan's check findings, fills root acceptance, lets status notices be", () => {
+    const p = rolePrompt('captain');
+    expect(p).toContain('the top-level task of a tree too');
+    expect(p).toMatch(/do not ask the person whether to apply them/);
+    expect(p).toMatch(/capi comment resolve <thread>/);
+    expect(p).toMatch(/Status notices .* need no reply/);
+  });
 });
 
 describe('sandbox escape', () => {

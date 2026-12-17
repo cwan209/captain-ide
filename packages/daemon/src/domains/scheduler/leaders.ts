@@ -13,7 +13,7 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
-import type { StartRunRequest } from '../runs/index.ts';
+import { endedForRestart, type StartRunRequest } from '../runs/index.ts';
 import { clearStartFailure, raiseStartFailure, startBlocked } from './stuck.ts';
 
 export interface LeaderDeps {
@@ -121,7 +121,8 @@ export class Leaders {
         this.note(root.id, `Subtask ${shortId(task.id)} "${task.title}" is now ${intent}.`);
       } else if (e.type === 'run.ended') {
         const run = this.d.core().query.runs.get({ id: e.entityId }).run;
-        if (run.role !== 'worker' || run.taskId === null) continue;
+        // A run the daemon started again at once (trust dialog) did not stop the worker's work.
+        if (run.role !== 'worker' || run.taskId === null || endedForRestart(run)) continue;
         const task = nodes.get(run.taskId);
         const root = rootOf(run.taskId);
         if (task === undefined || root === undefined || task.id === root.id) continue;

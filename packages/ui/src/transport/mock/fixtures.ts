@@ -1,4 +1,12 @@
-import type { Ask, CaptainMessage, CommentThread, Run, Task, TaskDep } from '@captain/protocol';
+import {
+  shortId,
+  type Ask,
+  type CaptainMessage,
+  type CommentThread,
+  type Run,
+  type Task,
+  type TaskDep,
+} from '@captain/protocol';
 
 /**
  * Fake data for developing the UI without a daemon. Shaped like Captain's own backlog so the
@@ -14,6 +22,8 @@ export interface Fixtures {
   captain: { run: Run; messages: CaptainMessage[] } | null;
   /** Plan comment threads (§5.5); read-only in the web, so a list is all the mock needs. */
   comments?: CommentThread[];
+  /** Notes on tasks' event logs, as the daemon writes them (`task.logged`, kind note). */
+  notes?: { taskId: string; text: string }[];
 }
 
 /**
@@ -203,7 +213,22 @@ export function defaultFixtures(): Fixtures {
       exitCode: null,
       lastSignal: 'PreToolUse',
     }),
+    // A plan check of the draft (#109): a headless verifier, its log stream-json.
+    run(8, 15, {
+      role: 'verifier',
+      model: 'haiku',
+      effort: null,
+      costUsd: 0.034,
+      costIsEstimate: false,
+      ctxTokens: null,
+      ctxWindow: null,
+      ctxPct: null,
+      diffStat: null,
+      lastSignal: null,
+      lastSignalAt: null,
+    }),
   ];
+  const notes = [{ taskId: tid(15), text: `plan check started (haiku, run ${shortId(rid(8))})` }];
 
   const asks: Ask[] = [
     {
@@ -315,7 +340,7 @@ export function defaultFixtures(): Fixtures {
     },
   ];
 
-  return { tasks, deps, runs, asks, captain: captainFixture(), comments };
+  return { tasks, deps, runs, asks, captain: captainFixture(), comments, notes };
 }
 
 /** A morning in the dock: the person's turns, an agent turn folded, one `captain say`. */

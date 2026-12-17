@@ -97,6 +97,21 @@ describe('scheduler (§13)', () => {
     expect(started.map((r) => r.taskId)).toHaveLength(1);
   });
 
+  test('a one-step plan (a top-level draft without subtasks) runs once approved', async () => {
+    const { core, scheduler, started } = setup();
+    task(core, 'card');
+    const solo = task(core, 'solo', undefined, { phase: 'draft' });
+    await scheduler.pass();
+    expect(started).toEqual([]);
+
+    core.cmd.plans.approve(ctx(), { id: solo.id, expectVersion: 0 });
+    await scheduler.pass();
+    expect(started.map((r) => r.taskId)).toEqual([solo.id]);
+    expect(started[0]?.role).toBe('worker');
+    await scheduler.pass();
+    expect(started).toHaveLength(1);
+  });
+
   test('caps live workers, counting ones started by hand', async () => {
     const { core, scheduler, started } = setup(2);
     const root = task(core, 'root');

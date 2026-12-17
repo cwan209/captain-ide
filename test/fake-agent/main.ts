@@ -173,9 +173,9 @@ class FakeAgent {
     this.log({ t: 'trust_lost' });
   }
 
-  /** Starting up: someone else changed ~/.claude.json; write back our copy over it. */
-  private async staleWrite(copy: string): Promise<void> {
-    const end = Date.now() + this.script.stale_write_ms;
+  /** Someone else changed ~/.claude.json within `ms`: write back our copy over it. */
+  private async staleWrite(copy: string, ms = this.script.stale_write_ms): Promise<void> {
+    const end = Date.now() + ms;
     while (Date.now() < end) {
       if (readFileSync(this.configPath(), 'utf8') !== copy) {
         writeFileSync(this.configPath(), copy);
@@ -460,6 +460,10 @@ class FakeAgent {
         source: this.args.resume ? 'resume' : 'startup',
         model: this.args.model ?? 'fake',
       });
+    }
+    if (this.configAtStart !== null && this.script.stale_write_after_start_ms > 0) {
+      // Not awaited: the session goes on while the write-back waits for a change to undo.
+      void this.staleWrite(this.configAtStart, this.script.stale_write_after_start_ms);
     }
     this.emit({
       type: 'system',

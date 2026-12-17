@@ -1,7 +1,8 @@
 // #149: a claude that is starting writes back the ~/.claude.json it read at its start. That wiped
 // the trust entry written for the next run's worktree a moment later and left that run at the trust
-// dialog. Agents now start one at a time (the next waits for the previous session to start), and a
-// stopped run takes its stuck ask with it.
+// dialog. Agents now start one at a time (the next waits for the previous session to start), a
+// tree's worktrees are all trusted before its first agent starts, and a stopped run takes its stuck
+// ask with it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
@@ -57,9 +58,43 @@ describe.skipIf(!realDaemonAvailable())('workspace trust under parallel starts',
     if (fresh === undefined) throw new Error('no fresh run');
     const got = await w.capJson<{ outcome: string }>`wait --any ${fresh.id}:idle --timeout 30s`;
     expect(got.outcome).toBe('met');
+    // The stop says why, and the new run says which run it carries on (12/17: neither did).
+    const ended = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
+    expect(ended).toMatchObject({ state: 'killed', lastSignal: 'restarted:workspace_trust' });
+    expect(fresh.resumedFrom).toBe(run.id);
     // The first start lost its entry and sat at the dialog (unanswered: it was stopped).
     expect(w.agentLog().filter((e) => e.t === 'trust_lost')).toHaveLength(1);
     expect(w.agentLog().filter((e) => e.t === 'trust_dialog')).toEqual([]);
+    expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test("a tree's workers are trusted before its leader starts (12/17)", async () => {
+    // The leader writes back its start copy of ~/.claude.json after SessionStart, as Claude did on
+    // the Mac mini 23 ms after its hook: a worker entry written after that copy is lost.
+    const w = await world({
+      agents: { leader: 'stale-after-start', worker: 'trust-check' },
+      env: TRUST,
+    });
+    const config = join(w.env['HOME'] ?? '', '.claude.json');
+    writeFileSync(config, JSON.stringify({ numStartups: 3, projects: {} }), { mode: 0o600 });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Shop'}`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Add a test'} --parent ${root.id}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    // The leader's copy, read at its start, already holds the worker's entry.
+    const projects = () =>
+      Object.keys((JSON.parse(readFileSync(config, 'utf8')) as { projects: object }).projects);
+    expect(projects()).toHaveLength(2);
+    await w.capJson`wait --any ${leader.id}:idle,working --timeout 30s`;
+    const { run: worker } = await w.capJson<{ run: Run }>`run start ${child.id}`;
+    const got = await w.capJson<{ outcome: string }>`wait --any ${worker.id}:idle --timeout 30s`;
+    expect(got.outcome).toBe('met');
+    expect(w.agentLog().filter((e) => e.t === 'trust_dialog')).toEqual([]);
+    const runs = (await w.capJson<{ items: Run[] }>`run list --task-id ${child.id}`).items;
+    expect(runs.map((r) => r.id)).toEqual([worker.id]);
+    expect(projects()).toHaveLength(2);
     expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });

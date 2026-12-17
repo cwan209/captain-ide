@@ -1,5 +1,5 @@
 # Captain plans "first the API, then the page" in prose but adds no dependency (Mac mini 12/17),
-# submits, then waits for the automatic plan check's result and records that it heard it.
+# submits, then waits for the automatic plan check's result and fixes the finding on its own draft.
 reply: 'Captain: {input}'
 steps:
   - sh: |
@@ -10,9 +10,17 @@ steps:
       capi task new "Login page" --parent "$ROOT" --brief "form calling /login" --acceptance "form logs in" --json
       capi plan prose "$ROOT" --prose "First the API, then the login page on top of it." --expect-version 0 --json
       capi plan submit "$ROOT" --note "two steps" --json
-  - wait_input: { contains: 'Plan check of', timeout: 60s }
+  # On its own draft Captain fixes what it agrees with, replies and resolves (M4 acceptance 12/17).
+  - wait_input: { contains: 'This is your own draft', timeout: 60s }
   - sh: |
       set -e
-      ROOT=$(capi task tree --json | node "$FAKE_AGENT_DIR/jget.ts" data.nodes.0.id)
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task tree --json | $J data.nodes.0.id)
+      API=$(capi task tree "$ROOT" --json | $J data.nodes.1.id)
+      PAGE=$(capi task tree "$ROOT" --json | $J data.nodes.2.id)
+      capi task block "$API" "$PAGE" --json
+      THREAD=$(capi comment list --root-id "$ROOT" --state open --json | $J data.threads.0.id)
+      capi comment reply "$THREAD" --body "added: Login API blocks Login page" --json
+      capi comment resolve "$THREAD" --json
       capi task log "$ROOT" --kind note --text "captain heard the plan check" --json
-  - stop: 'Plan submitted.'
+  - stop: 'Fixed the order the check found.'

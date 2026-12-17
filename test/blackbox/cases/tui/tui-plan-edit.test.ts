@@ -68,7 +68,7 @@ describe.skipIf(!realDaemonAvailable())(
       const tui = ptyCapi(w, ['tui'], { cols: 160, rows: 44 });
       await tui.waitFor('计划根');
       tui.write('\r');
-      await tui.waitFor('草稿 · o 模型');
+      await tui.waitFor('草稿 · y×2 批准');
 
       // Size, twice in a row: the second press uses the version the first one wrote.
       await select(tui, '甲任务');

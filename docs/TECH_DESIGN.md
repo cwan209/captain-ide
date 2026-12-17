@@ -761,7 +761,7 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 （协议 1.12.0，`plan.submit`，备注显示在卡片上）；不再按“树停 3 秒”自动开（Mac mini 12/17 发现会开出半成品，Luke 定：Captain 说好了才开）。
 兜底：每次 Captain 回合结束，给“没有开着的 review，且最近一次关闭早于子树最后一次改动”的等批树开一条（作者 system）。
 草稿都批完 → answered `approved`；取消或归档 → dismissed。**回答它就是打回**：备注以用户消息发给 Captain（Captain 没在跑就由这条消息启动），
-树保持草稿，Captain 改完再 submit。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；
+树保持草稿，Captain 改完再 submit。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；没有卡片的草稿树（人自己 `^b c` 建的）`y` 按两次批准；
 卡片列出批准会被拒的叶子（缺 brief / 完成条件）、没选的拆分方案、Captain 的备注。
 
 ### 5.5 评论（计划评审）
@@ -1357,11 +1357,27 @@ captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headl
   写的信任记录（Mac mini 上两个 run 相隔 0.4 秒启动时出现，后一个停在信任对话框）。所以下一次 spawn（连同它的信任写入）
   要等上一个 agent 的 session 已经开始、进程已退出，或者最多 15 秒。试过"只信任 worktrees 根目录"：Claude 2.1.351 对
   git worktree 不认上级目录的信任（对话框说的是信任整个仓库），走不通。
+  上一个 agent 的 SessionStart 之后还要再等 1 秒（`startSettleMs`）：Mac mini 12/17，leader 的 SessionStart 在 48.064，
+  daemon 48.087 给第一个 worker 写了信任，leader 随后把旧文件写回，worker 停在对话框。
+- **整棵树一次写（12/17）**：树里任一个终端 agent 启动前（在启动闸门内、spawn 之前），把这棵树所有还没完成的任务的
+  worktree 路径（`<worktrees>/<task id>`，路径由任务 id 决定，还没建出来的也算；plain 树只有根目录）缺的信任一次写进去。
+  这样树的第一个 agent（leader）读到的 `~/.claude.json` 已经含有所有 worker 的条目，它写回旧副本也不会丢；之后的 spawn
+  发现不缺就不写，没有写入可以被竞争。选它而不是"在对话框里按 Yes"：新版 Claude 对 worktree 的对话框写的是"信任整个仓库"
+  （用户自己的仓库根目录），比 daemon 只信任自己建的 worktree 宽，违反上面"只为 Captain 自己的 worktree 写"。
+  Claude 启动时会给仓库根目录建一条 `hasTrustDialogAccepted: false` 的项目记录，那是它自己的默认值，不影响 worktree 自己
+  那条 `true`（12/17 重启后的 worker 就是在这种状态下正常启动的），daemon 不碰它。
+  已知代价：从没建出来的 worktree（任务被取消）的信任条目不会被 §5.9 的删除流程去掉，只是一条指向不存在路径的记录。
+- **兜底重启要留痕（#173 / 12/17）**：任何正在运行的 claude（Captain、退出中的 verifier）仍可能写回旧副本删掉条目。
+  这时 run 停在对话框，daemon 结束它再重新启动同一请求（最多 3 次）：旧 run 的 `lastSignal` 记为
+  `restarted:workspace_trust`（在 run 行和 `run.ended` 里都能看到），新 run 的 `resumedFrom` 指向旧 run（新会话，不是续接；
+  leader 链、订阅转发都沿 `resumedFrom` 走），旧 run 排队中的消息转给新 run，leader 的 ask 改路由到新 run。
+  这种结束不通知 Captain，也不给 leader 发"worker 停了"；重启失败才生成 ask。
 - run 结束时，它自己的 `stuck` ask（信任对话框、无响应）一并关掉，不再留在 Needs you 里（#149）。
 - 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
 - 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`capi doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
   Claude Code 升级后先跑。
-- 兜底：写了之后如果屏幕上仍出现信任对话框，adapter 发 `blocked{kind:'workspace_trust'}`，daemon 生成 ask，**绝不按键**。
+- 兜底：写了之后如果屏幕上仍出现信任对话框，adapter 发 `blocked{kind:'workspace_trust'}`；Captain 自己的 worktree 按上面的
+  重启处理，其他目录生成 ask，**绝不按键**。
 - 风险（诚实版）：Claude Code 自己也会频繁写 `~/.claude.json`，两边同时写可能丢掉对方的改动。缓解：写入放在 spawn 之前、
   紧挨着读，窗口很短；写后校验其他字段没变。这个风险不能完全消除。
 
@@ -1675,6 +1691,12 @@ CREATE TABLE captain_messages (
 没有存 `raw_from/raw_to`，原始视图（`capi captain raw`）直接读 run 日志里的 stream-json 行。
 Captain 在第一条消息时启动（之后常驻），daemon 重启后不带首条消息 `--resume`（不花一轮）；
 agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变成 verify/blocked/done、`route_to=captain` 的 ask。
+M4 终验（12/17）后收窄：有人推进的树里的日常进度不再发给 Captain（一棵 5 个任务的树里 Captain 回了 13 次“我没起 run，没事可做”，每次都是一轮花费）。
+“有人推进”= 草稿树（里面只会跑 plan checker，结果另有消息），或已批准、有子任务、且有 leader 或 Scheduler 开着的树（`domains/captain/news.ts`）。
+这种树里不发：正常结束的 run（被停掉的，包括信任对话框重启；verifier / checker 退出；worker / leader 退出时任务已 verify/done/cancelled）、
+非顶层任务的 intent 变化、顶层任务变成 verify。照常发：顶层任务 done/blocked、没跑起来的 run（spawn 失败、从没启动）、
+任务还没交就退出的 worker / leader、interrupted、`route_to=captain` 的 ask，以及计划批准、plan check 结果这类专门的消息。
+批准过计划的单步顶层任务（`^b c` 再 y y，Scheduler 直接派）也算有人推进，只发它的 done/blocked。其余单个任务（没有子任务）、手动模式下没人推进的树照旧全发：那是 Captain 自己在等的。角色提示里写明：状态通知不用回复，不需要行动就回一个“ok”结束这一轮。
 - Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `capi captain checkpoint`：写 digest（树摘要 +
   未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `capi captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。
@@ -1764,6 +1786,11 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   跟进（协议 1.16.0，Mac mini 12/17：Haiku Captain 正文写“先后端再登录页”却没加依赖，批准后全部同时开工）：checker 的 brief 带上计划正文，
   新类别 `order` = 正文或 brief 写了先后、却没有依赖保证；Captain 每次 `plan submit` 后自动跑一次检查（`CAPTAIN_PLAN_CHECK_ON_SUBMIT=0` 关，
   测试模式默认关），结果回给 Captain，意见同时挂在节点上给人看。Captain 的角色提示和 task-sizing skill 写明“顺序只认依赖：写了先后就 `capi task block`”。
+  M4 终验（12/17）：Captain 收到 6 条意见后只是列给人看、问“要我这样做吗？”，一条没改，根任务验收是空的，计划带着 5 条未处理的意见被批准。
+  改为：检查的是 Captain 自己的草稿（树里的草稿不全是人建的、没有 leader）时，不管谁发起的（自动、Captain、人在 TUI 按 `K`），结果都发给 Captain，
+  消息里写明这是它自己的草稿、人还没审：同意的意见直接改树（验收、brief、`capi task block`、拆分），回复写改了什么并 resolve；
+  不同意或只能由人定的，回复理由、留着不关；最后几行告诉人改了什么、还剩什么。不再 `plan submit`（评审卡还在 Needs you 里，再提交会再触发检查）。
+  人自己拆的树仍按原样：人发起的检查不发给 Captain，Captain 被请去检查时只总结给人、不改树。角色提示和 task-sizing skill 同步写明这些，并要求顶层任务也写验收（它的 verifier 只查这些）。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
@@ -1803,7 +1830,7 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
-  实现（#100）：只派**子任务**（顶层任务是 Luke 手动点 Run 的卡片）；每个任务最多自动派一次（之前有过 worker run 的，不管失败还是结束了没标 done，都等人或 leader 处理），
+  实现（#100）：只派**子任务**（建成 approved 的顶层任务是 Luke 手动点 Run 的卡片），外加批准过计划、没有子任务的顶层任务（`^b c` 建的一步草稿，y y 批准就是“去跑”，Mac mini 12/17 批准后没人跑）；每个任务最多自动派一次（之前有过 worker run 的，不管失败还是结束了没标 done，都等人或 leader 处理），
   所以失败不会循环重试，daemon 重启也不会重复派。ready 现在也看祖先的 blocker 和祖先是否 cancelled，和批次一致。
   并发上限只算忙的 worker（queued/starting/working/waiting_permission），idle 的不占位：做完的 worker 会一直 idle，算进去队列就永远卡住。
   事件后等 3 秒（`CAPTAIN_SCHEDULER_SETTLE_MS`）没有新的任务事件才派，免得 Captain 一条条建树时第一个叶子先跑。启动失败的任务生成一条 `stuck` ask，
@@ -2120,6 +2147,10 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
   - 把批准态的树改回 workspace（`repo: null` 或 `noRepo: false`）也要检查。
   - 新方法 `system.repos`（`capi repos`）列出 workspace 下的仓库，以及 workspace 本身是不是仓库。
   - TUI 新建任务（`^b c`）：workspace 不是仓库时，第二步问“在哪个仓库”，列出仓库名，`-` 表示不用仓库。
+  - `^b c` 建的是**草稿**（`phase: 'draft'`，12/17 M4 终验：以前建出来就是已批准的卡片，走不了计划审阅，只能退回
+    `capi task new --phase draft`）。之后 `+` 加子任务或 `^b C` 让 Captain 拆，看过再批准；没有评审卡片时任务页 `y` 按两次批准，
+    同 plan 页的 `y y`。一步就能做完的任务也要先写 brief 和验收标准（`m` 菜单里改），`plan.approve` 对没有子任务的草稿也这样要求。
+    草稿节点的菜单不给“启动 run / 换模型重跑 / 标为完成 / 验收”，`t` 也拒绝并提示先按 y 批准。
   - Captain 的提示：不是仓库里的代码的活用 `--no-repo`；拿不准用哪个仓库、或要不要仓库，就问。
 - 调度器顺带修（同一段代码，12/17 Luke 的安装暴露）：启动失败的 stuck ask 每个任务只留一条（以前每次 daemon 重启
   就多一条，3 次重启攒了 9 条），之后成功启动就关掉它；leader 启动失败也建 ask（以前只写日志）；ask 正文带上错误的 hint。
@@ -2368,7 +2399,8 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
   换了 HOME 就失效（Mac mini 实测）。
 - **关键用户路径（12/17 起以 TUI 为主，§9.5）**：在真 pty 里起 `capi tui`（160×45，按键和 SGR 鼠标照终端的字节发）→ `^b c` 建主任务 →
   `^b C` 在聊天框让 Captain 拆成三个子任务（`capi task new --parent`）并回复 → `capi task tree` 看到三个 → `^b 1` 任务页的树里看到三个、
-  进度 0/3 → 一个子任务标 done（1/3）→ 点"Say hello"、启动 run，真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
+  进度 0/3 → 一个子任务标 done（1/3）→ `y` 批准计划（`^b c` 建的是草稿；第三个子任务先用依赖挡在 Say hello 后面）→ 点"Say hello"，
+  调度器启动它的 run（没启动就从 `^b :` 起），真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
   停 run → `^b d` 退出、daemon 照常 → **网页版轻量检查**：一次性链接打开、看到这个任务、在 Needs you 里回答一个问题 → `capi uninstall --purge`。
   TUI 还没有键的操作（启动/停止 run、标 done，#124）先走 TUI 里的 `^b :` 命令行，键做好后换成键。
   截图是把 headless xterm 读到的屏幕（含颜色）画成页面再截，pty 和屏幕内容是真的；不截 Terminal.app 窗口，因为无人值守的每晚运行
