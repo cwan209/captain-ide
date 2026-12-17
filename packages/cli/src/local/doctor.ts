@@ -455,38 +455,6 @@ export async function runChecks(d: DoctorDeps): Promise<Check[]> {
   // 7b. ~/.claude.json, where the daemon records workspace trust for its worktrees (§8.2)
   add(claudeTrustFile(join(home, '.claude.json')));
 
-  // 8. Electron (checkout only; an install uses the browser version)
-  if (src?.kind === 'checkout') {
-    let dir: string | null;
-    try {
-      dir = dirname(
-        createRequire(join(src.root, 'packages', 'desktop', 'package.json')).resolve(
-          'electron/package.json',
-        ),
-      );
-    } catch {
-      dir = null;
-    }
-    const ok = dir !== null && existsSync(join(dir, 'path.txt')) && existsSync(join(dir, 'dist'));
-    add(
-      ok
-        ? { id: 'electron', status: 'ok', summary: `binary in ${join(dir ?? '', 'dist')}` }
-        : {
-            id: 'electron',
-            status: 'warn',
-            summary:
-              'Electron binary not downloaded (blocked github.com, or ELECTRON_SKIP_BINARY_DOWNLOAD)',
-            fix: `ELECTRON_MIRROR=<your mirror>/electron/ node ${join(dir ?? 'node_modules/electron', 'install.js')}; or use the browser version: ${CLI_NAME} open`,
-          },
-    );
-  } else if (src !== null) {
-    add({
-      id: 'electron',
-      status: 'skip',
-      summary: `installed builds use the browser version (${CLI_NAME} open)`,
-    });
-  }
-
   // 9. Workspace
   const ws = plistEnvValue(plist, 'CAPTAIN_WORKSPACE') ?? d.env['CAPTAIN_WORKSPACE'];
   if (ws === undefined || ws === '') {

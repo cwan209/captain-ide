@@ -1376,6 +1376,35 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
   - 浏览器扩展能读到页面内容。公司电脑上的管控扩展（DLP 等）会看到任务、代码和终端输出。
 - **不做**：监听非回环地址、远程访问、多人。这些属于 §24，到时要换成真正的登录和 TLS。
 
+### 9.5 三个界面的分工（Luke 12/16 定方向，12/17 确认分工表、停掉 Electron、冒烟以 TUI 为主）
+
+12/16 起 `capi tui`（docs/proposals/TUI.md）是日常主界面，M3 里 Luke 定"网页版的树做简单版"。不写清楚分工，
+每个新功能都会在三个界面里各做一半。规则：
+
+- **TUI 是完整的操作面。** 用户能对任务做的每一件事（下表）TUI 都要有入口，新功能先做 TUI。`capi` 照旧是 AI 的完整控制面（§10），
+  TUI 不新增方法，只调方法表。
+- **网页版只做终端做不好的事，外加一个只读为主的镜像。** 已有的首页、任务详情（终端、消息、接管）、Needs you、Captain 坞、
+  连接器设置保持能用，由黑盒和冒烟测试兜住；新的任务操作**不往网页版搬**，除非只是加一个按钮调现成方法。
+- **Electron 停掉（Luke 12/17）。** 不再打包、不再维护，`packages/desktop`、它的 e2e、CI 步骤和 `capi doctor` 检查一起删掉（git 历史里还在）。
+  公司电脑上它本来就过不了终端管控（§7.8），浏览器版和 TUI 已经覆盖它的用途。本文其他地方提到 Electron 的，以本节为准。
+
+| 能力 | TUI | 网页版 | 理由 |
+|---|---|---|---|
+| 任务操作：建、改名、改 brief/验收/模型/effort、加子任务、依赖、启动/停止 run、标 done/取消、归档/恢复/删除、换模型重跑 | 全部 | 只保留已有的（Run、Stop、Mark done） | 日常驾驶在终端里 |
+| Needs you、回答/转/驳回 ask、权限决定 | 有 | 有（已有） | 两边都可能是 Luke 当时开着的那个 |
+| Captain 聊天、聊天 ⇄ 真终端 | 有 | 有（已有） | 同上 |
+| 运行态任务树 | 方框树 / 竖排列表 | 简单版（缩进列表 + 状态），不做 React Flow + ELK | Luke 12/16 |
+| 计划评审：PLAN.md、计划树、评论、批准 | 完整（TUI 任务页 tab 2） | 只读渲染 PLAN.md + 批准按钮 | 画布已经把计划页放进 TUI |
+| 计划等批准的提醒 | Needs you（`plan_review` ask） | Needs you | 同一个 ask |
+| diff、代码阅读（§19） | 文件列表 + 单文件 diff（等宽） | 完整（并排 diff、语法高亮、跳转） | 终端里读大 diff 得不偿失 |
+| 图片、mermaid 原图 | iTerm2 等内联，否则 `o` 交给网页版 | 有 | |
+| Dashboard（§18）、内嵌浏览器（§20） | 不做，`^b B` 打开网页版 | 只在网页版 | 需要图形 |
+| Wiki（§5.6） | 列表、查看、`e` 用 `$EDITOR` 编辑 | 查看 + 搜索 | |
+| 连接器设置 | 不做（`capi connector`） | 有（已有） | 一次性配置 |
+
+测试按方法测，不按界面测（TUI.md §8）。冒烟测试（§17.9）改成以 TUI 为主（Luke 12/17）：完整档在真终端里驱动 `capi tui` + 真 Claude（Haiku），
+网页版只留轻量检查（打开、看到任务、回答一个 ask）。
+
 
 
 ## 10. CLI：给 AI 用的完整控制面
@@ -1918,7 +1947,14 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
 - 树里只要有一个 worktree，repo 就不能再改，也不能把子树移到另一个仓库的树下：分支都在原仓库里。
   `worktrees.repo` 记下实际用的仓库，之后的合并、清理都按它来。删除时的分支清理项写成 `<repo>::<branch>`。
 - 建任务和改 repo 时，daemon 当场检查路径是不是 git 仓库；workspace 不是仓库、任务又没给 repo 时，报错里会提示加 `--repo`。
-- Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。`verify.commands` 仍是整个 workspace 共用一份（按仓库区分以后再说）。
+- Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。
+- `verify` 可以按仓库分（12/16 Luke：缺口要补）：`config.json` 里 `verify.repos` 以仓库名（workspace 下的目录）或绝对路径为键，
+  值是这个仓库自己的命令列表；没有条目的仓库用共用的 `verify.commands`。按 worktree 实际来自的仓库匹配（软链接先解开）。
+  命令仍只来自 `~/.captain/config.json`，不读仓库里的文件：agent 能改自己的 worktree，不能让它决定 daemon 跑什么（§22.5）。
+
+  ```json
+  { "verify": { "commands": ["make check"], "repos": { "captain-ide": ["pnpm verify"], "api": ["go test ./..."] } } }
+  ```
 
 Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 
@@ -1985,7 +2021,7 @@ agent 沙箱和用户凭据（§22.2、§22.3）；浏览器版（WebSocket 传�
 → 到这里应该能替代旧 Captain 的日常用法。
 
 **M3 · 任务树视图（约 1 周）**
-React Flow + ELK；父任务双击打开树（运行态）；wave/关键路径在 core 里派生；leader；Scheduler 自动派叶子；
+运行态树：TUI 方框树为主，网页版简单版（Luke 12/16，§9.5；原计划的 React Flow + ELK 不做）；wave/关键路径在 core 里派生；leader；Scheduler 自动派叶子；
 headless verifier + verdicts（含交叉验收，§21.1）；Needs you 的"逐棵树 review"模式；最小产物面板 + PR 自动挂接；任务级事件订阅（§14.4）；代码阅读第一步：run 改动 diff、PR diff、文件查看、搜索（§19.6）。
 
 **T1–T3 · `capi tui`（Luke 12/16 插入，docs/proposals/TUI.md §9）**
