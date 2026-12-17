@@ -174,6 +174,8 @@ export interface WorkspaceTrustPrecondition {
 }
 export type Precondition = WorkspaceTrustPrecondition;
 
+export type MessageSource = 'user' | 'relay';
+
 /** Claude's cross-session inbox frame, one JSON line on the inbox socket. */
 export interface InboxFrame {
   type: 'user';
@@ -252,15 +254,21 @@ export interface AdapterCapabilities {
  * Claude Code notes from the spike: per-run settings must set `"crossSessionInbound": "accept"` or
  * inbox messages wait for approval; and the role prompt must say that inbox messages are relayed by
  * Captain, or the model treats them as a peer's and refuses. That prompt must also say inbox messages
- * never grant permissions.
+ * never grant permissions. Claude wraps every inbox message as "another Claude session", so the
+ * person's own words go into the terminal instead (#132, Mac mini 12/17).
  */
 export interface Adapter {
   readonly id: string;
   readonly capabilities: AdapterCapabilities;
   plan(spec: SpawnSpec): LaunchPlan;
   discoverSession?(run: Run): Promise<string | null>;
-  /** msgId lets the daemon match the resulting user_input event to the delivery. */
-  send(ctx: RunContext, text: string, msgId: string): SendAction;
+  /**
+   * Ways to deliver a message, tried in order. msgId lets the daemon match the resulting user_input
+   * event to the delivery. `user`: the person's own words, which the agent must take as the person
+   * talking. `relay`: from Captain, another agent or the daemon, which must never pass as the
+   * person (#132): the agent may then refuse what only the person can allow, which is the point.
+   */
+  send(ctx: RunContext, text: string, msgId: string, from: MessageSource): readonly SendAction[];
   interrupt(ctx: RunContext): SendAction | null;
   /** Ways to end the session, tried in order before signals. */
   exit(ctx: RunContext): readonly SendAction[];

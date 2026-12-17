@@ -3,14 +3,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  stripControls,
   type Adapter,
   type LaunchPlan,
   type RawSignal,
   type RunContext,
   type RunPolicy,
   type SandboxSpec,
-  type SendAction,
 } from '@captain/adapters';
 import {
   CaptainError,
@@ -149,8 +147,6 @@ const MOVED_ON: ReadonlySet<AgentEvent['t']> = new Set([
 
 const DEFAULT_APPROVAL_WAIT_MS = 5 * 60_000;
 
-const BRACKETED_PASTE = (text: string) => `\u001b[200~${stripControls(text)}\u001b[201~\r`;
-
 /**
  * Run use cases (§4.6): every entry point (socket, scheduler, subscriptions, recovery) calls these.
  * Process work goes to the Supervisor, translation to the adapter, state to the RunStore.
@@ -159,7 +155,7 @@ export class RunsService {
   private readonly plans = new Map<RunId, LaunchPlan>();
   /** Runs the daemon stops because their work is finished: they end `exited`, not `killed`. */
   private readonly finishing = new Set<RunId>();
-  private readonly queued = new Map<RunId, { text: string; msgId: string }[]>();
+  private readonly queued = new Map<RunId, { text: string; msgId: string; origin: Origin }[]>();
   private readonly probeTimers = new Map<RunId, NodeJS.Timeout>();
   /** Permission asks whose hook is still open, waiting for the person's decision. */
   private readonly awaiting = new Set<string>();
@@ -887,29 +883,33 @@ export class RunsService {
     if ((run.state === 'queued' || run.state === 'starting') && !headlessStarting) {
       // No session yet, so no inbox; delivered once SessionStart arrives.
       const q = this.queued.get(run.id) ?? [];
-      q.push({ text, msgId });
+      q.push({ text, msgId, origin });
       this.queued.set(run.id, q);
       return 'queued';
     }
-    return this.deliver(run, text, msgId);
+    return this.deliver(run, text, msgId, origin);
   }
 
-  private async deliver(run: Run, text: string, msgId: string): Promise<SendOutcome> {
+  /**
+   * Only the person's own messages may reach the agent as the person (#132): the adapter types them
+   * into the terminal. Everything else goes where the agent sees it as relayed, and never falls
+   * back to typing, which would let Captain or another agent speak as the person.
+   */
+  private async deliver(
+    run: Run,
+    text: string,
+    msgId: string,
+    origin: Origin,
+  ): Promise<SendOutcome> {
     const adapter = this.adapterFor(run);
     const ctx = this.ctx(run);
     const atPrompt = (s: Parameters<Adapter['isAtInputPrompt']>[0]) => adapter.isAtInputPrompt(s);
-    const primary = adapter.send(ctx, text, msgId);
-    const first = await this.d.supervisor.deliver(run.id, primary, atPrompt);
-    if (first === 'delivered') return 'delivered';
-    if (ctx.plan.kind === 'pty' && primary.via !== 'pty') {
-      // Last resort: a bracketed paste, and only at an empty prompt (§6.2).
-      const fallback: SendAction = {
-        via: 'pty',
-        bytes: BRACKETED_PASTE(text),
-        requireInputPrompt: true,
-      };
-      if ((await this.d.supervisor.deliver(run.id, fallback, atPrompt)) === 'delivered')
+    const from = origin === 'user' ? 'user' : 'relay';
+    for (const action of adapter.send(ctx, text, msgId, from)) {
+      if ((await this.d.supervisor.deliver(run.id, action, atPrompt)) === 'delivered') {
+        this.d.log.info('delivered', { runId: run.id, msgId, via: action.via });
         return 'delivered';
+      }
     }
     this.needsUser(
       run,
@@ -926,7 +926,7 @@ export class RunsService {
     for (const m of q) {
       const run = this.d.repo.get(runId);
       if (!isLive(run.state)) return;
-      await this.deliver(run, m.text, m.msgId);
+      await this.deliver(run, m.text, m.msgId, m.origin);
     }
   }
 

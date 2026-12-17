@@ -21,7 +21,15 @@ import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
 import { drawBoxes, drawList, layoutBoxes, listOrder, scrollTo } from './tree.ts';
-import { type Archived, asksFor, currentTree, homeRoot, reviewPos, type Ui } from './ui.ts';
+import {
+  type Archived,
+  cardAsk,
+  currentTree,
+  homeRoot,
+  planSummary,
+  reviewPos,
+  type Ui,
+} from './ui.ts';
 import { fit, textWidth, truncate, wrap } from './width.ts';
 
 export interface Frame {
@@ -79,6 +87,14 @@ export function ago(at: number, now: number): string {
   if (s < 3600) return `${String(Math.floor(s / 60))} 分钟前`;
   if (s < 86_400) return `${String(Math.floor(s / 3600))} 小时前`;
   return `${String(Math.floor(s / 86_400))} 天前`;
+}
+
+/** Permission cards carry a diff and may be marked as leaving the sandbox (#131). */
+function cardLineStyle(ask: Ask, line: string): Style {
+  if (ask.kind !== 'permission') return S.text;
+  if (line.startsWith('⚠') || line.startsWith('- ')) return S.red;
+  if (line.startsWith('+ ')) return S.green;
+  return S.text;
 }
 
 /** Needs you rows: a header per tree (`▾ title · N`) with its asks, then asks about no task. */
@@ -597,36 +613,61 @@ function drawDetail(
   y++;
 
   let cursor: { x: number; y: number } | null = null;
-  const asks = asksFor(d, n.id);
-  const ask = asks[0];
+  const ask = cardAsk(d, n.id);
   if (ask) {
     const pos = reviewPos(d, ask);
     const where =
       pos === null
         ? `${String(d.asks.indexOf(ask) + 1)}/${String(d.asks.length)}`
         : `这棵树 ${String(pos.inTree)}/${String(pos.ofTree)}${pos.trees > 1 ? ` · 树 ${String(pos.tree)}/${String(pos.trees)}` : ''}`;
-    const card = { x: area.x, y, w: area.w, h: Math.min(area.y + area.h - y, 7) };
+    // Collapsed, the card keeps room for the brief; `e` gives it the panel so the whole command
+    // or diff being approved can be read before deciding (#131).
+    const body = ask.kind === 'plan_review' ? planLines(d, ask.taskId ?? n.id) : [ask.body];
+    const bodyLines = body.flatMap((b) => wrap(b, Math.max(1, area.w - 4)));
+    const room = area.y + area.h - y;
+    const want = bodyLines.length + 3;
+    const expanded = ui.askExpanded === ask.id;
+    const card = {
+      x: area.x,
+      y,
+      w: area.w,
+      h: Math.min(room, expanded ? want : Math.min(want, 9)),
+    };
     if (card.h >= 4) {
+      const more = bodyLines.length > card.h - 3;
       g.box(card, S.borderFocus, {
         // `]` / `}` are in the status bar: the card is too narrow for them next to the position.
-        text: `needs you · ${where}`,
+        text: `needs you · ${where}${more ? ' · e 展开' : expanded ? ' · e 收起' : ''}`,
         style: S.accentBold,
       });
       const ci = inner(card, 1);
       let cy = ci.y;
-      for (const l of wrap(ask.body, ci.w).slice(0, Math.max(1, ci.h - 1)))
-        g.text(ci.x, cy++, l, S.text, ci);
+      const shown = body.flatMap((b) => wrap(b, ci.w));
+      const fits = Math.max(1, ci.h - 1);
+      shown.slice(0, fits).forEach((l, i) => {
+        const cut = i === fits - 1 && shown.length > fits;
+        g.text(ci.x, cy++, cut ? truncate(`${l}…`, ci.w) : l, cardLineStyle(ask, l), ci);
+      });
       const last = ci.y + ci.h - 1;
       if (ui.reply?.askId === ask.id) {
+        if (ui.reply.text === '' && last > ci.y) {
+          const hint =
+            ui.reply.kind === 'sendback'
+              ? '写打回的理由（发给 captain）· enter 发送 · esc 取消'
+              : 'enter 发送 · esc 取消';
+          g.text(ci.x, last - 1, hint, S.dim, ci);
+        }
         const end = g.text(ci.x, last, `> ${ui.reply.text.replace(/\n/g, ' ⏎ ')}`, S.text, ci);
         cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
       } else {
         const keys =
           ask.kind === 'permission'
             ? 'y 允许  n 拒绝并说明  r 转给 leader'
-            : ask.kind === 'verify_fail'
-              ? 't 重验  a 回答  x 不处理'
-              : 'a 回答  x 不处理';
+            : ask.kind === 'plan_review'
+              ? 'y 批准  n 打回给 captain  x 不处理'
+              : ask.kind === 'verify_fail'
+                ? 't 重验  a 回答  x 不处理'
+                : 'a 回答  x 不处理';
         g.text(ci.x, last, keys, S.key, ci);
       }
       y += card.h + 1;
@@ -655,6 +696,17 @@ function drawDetail(
     para(n.acceptance, S.text, 4);
   }
   return cursor;
+}
+
+/** A plan review's card: what is being approved, and what approve would refuse. */
+function planLines(d: Data, rootId: string): string[] {
+  const { drafts, missing, options } = planSummary(d, rootId);
+  const out = [`📝 计划草稿 · ${String(drafts)} 个任务`];
+  if (options > 0) out.push(`🔀 有 ${String(options)} 个拆分方案没选：在方案上按 p 两次选一个`);
+  else if (missing.length > 0)
+    out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);
+  else out.push('树在上面，j/k 看每个节点的 brief');
+  return out;
 }
 
 function drawTermPanel(
@@ -773,12 +825,13 @@ const HELP = [
   ['j k / ↑↓', '选'],
   ['h l / ←→', '父节点 / 子节点'],
   ['enter', '进任务 / 进终端 / 打开'],
-  ['i', '给选中的节点发消息（经 captain）'],
+  ['i', '给选中的节点发消息（有 agent 在跑就直接发给它，否则经 captain）'],
   ['m / 右键', '任务操作：起停 run、换模型重跑、完成/取消/卡住'],
   ['', '验收、加子任务、改名/brief/验收标准/模型'],
   ['', '归档、删除（都要按两次）'],
   ['v', '方框树 ↔ 列表'],
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
+  ['e', '展开 / 收起等你卡片（看完整命令或改动）'],
   ['a  x', '回答 / 不处理'],
   ['p', '选中的 🔀 方案就用它（按两次）'],
   ['o', '浏览器打开链接'],

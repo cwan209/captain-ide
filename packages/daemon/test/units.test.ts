@@ -2,11 +2,23 @@ import { accessSync, constants, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { newId } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
-import { capPathFrom, loadConfig } from '../src/config.ts';
+import { capPathFrom, keyframeEveryMsFrom, loadConfig } from '../src/config.ts';
 import { removalTarget } from '../src/domains/runs/cleanup.ts';
 import { stateAfter } from '../src/domains/runs/reduce.ts';
 import { replaySpool } from '../src/domains/runs/spool.ts';
 import { quietLog } from './helpers.ts';
+
+describe('keyframe interval', () => {
+  test('environment wins, then config.json, then 5 minutes', () => {
+    expect(loadConfig({}).terminal.keyframeEveryMs).toBeNull();
+    expect(loadConfig({ CAPTAIN_KEYFRAME_EVERY_MIN: 'off' }).terminal.keyframeEveryMs).toBe(0);
+    expect(loadConfig({ CAPTAIN_KEYFRAME_EVERY_MIN: '0.5' }).terminal.keyframeEveryMs).toBe(30_000);
+    expect(keyframeEveryMsFrom(30_000, 2)).toBe(30_000);
+    expect(keyframeEveryMsFrom(null, 2)).toBe(120_000);
+    expect(keyframeEveryMsFrom(null, 0)).toBe(0);
+    expect(keyframeEveryMsFrom(null, undefined)).toBe(300_000);
+  });
+});
 
 describe('loadConfig', () => {
   test('a LaunchAgent from before the cap → capi rename still finds the CLI', () => {
@@ -101,10 +113,12 @@ describe('removalTarget', () => {
     expect(removalTarget('/h/runs/output.log', '/h/runs')).toEqual({
       path: '/h/runs/output.log',
       dir: false,
+      keyframes: '/h/runs/output.kf',
     });
     expect(removalTarget('/h/runs/a/b/output.log', '/h/runs')).toEqual({
       path: '/h/runs/a/b/output.log',
       dir: false,
+      keyframes: '/h/runs/a/b/output.kf',
     });
     expect(removalTarget('/etc/output.log', '/h/runs')).toEqual({
       path: '/etc/output.log',

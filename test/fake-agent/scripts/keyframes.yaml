@@ -1,0 +1,7 @@
+# A worker whose output comes in phases with pauses longer than the test's keyframe interval, so the
+# daemon saves replay keyframes between them (§5.3). Multi-byte text checks byte offsets.
+- print: '第一阶段：编译中 ✓ phase-one'
+- sleep: 1500ms
+- print: "\e[31m第二阶段\e[0m：测试 phase-two"
+- sleep: 1500ms
+- stop: '完成 phase-three'

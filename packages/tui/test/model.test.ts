@@ -1,6 +1,7 @@
 import type { CodeDiff, Run, TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { batchOf, EMPTY, iconOf, linksOf, usd } from '../src/model.ts';
+import { planSummary } from '../src/ui.ts';
 import { costLine } from '../src/views.ts';
 import { parsePr, prKey, prStatusText } from '../src/pr.ts';
 
@@ -151,5 +152,37 @@ describe('evidence scope', () => {
     expect(linksOf(d, nodes, 't_a').map((l) => l.label)).toEqual(['app#1', 'a works']);
     expect(linksOf(d, nodes, 't_r').map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
     expect(linksOf(d, nodes).map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
+  });
+});
+
+describe('planSummary', () => {
+  const t = (id: string, parentId: string | null, over: Partial<TaskNode> = {}): TaskNode =>
+    ({
+      id,
+      parentId,
+      title: id,
+      phase: 'draft',
+      intent: 'todo',
+      archivedAt: null,
+      isOption: false,
+      brief: 'b',
+      acceptance: 'a',
+      ...over,
+    }) as TaskNode;
+
+  test('leaves missing brief or acceptance are named; parents and option subtrees are not', () => {
+    const nodes = [
+      t('root', null, { brief: '', acceptance: '' }),
+      t('ok', 'root'),
+      t('bare', 'root', { acceptance: '' }),
+      t('opt', 'root', { isOption: true }),
+      t('inOpt', 'opt', { brief: '' }),
+      t('gone', 'root', { intent: 'cancelled', brief: '' }),
+    ];
+    expect(planSummary({ ...EMPTY, nodes }, 'root')).toEqual({
+      drafts: 3,
+      missing: ['bare'],
+      options: 1,
+    });
   });
 });

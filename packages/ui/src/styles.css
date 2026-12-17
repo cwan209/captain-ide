@@ -331,6 +331,10 @@ p {
   white-space: pre-wrap;
   font-size: 12px;
 }
+.ny-outside::first-line {
+  color: var(--bad);
+  font-weight: 600;
+}
 .ny-actions {
   display: flex;
   gap: 6px;
@@ -698,8 +702,12 @@ table.grid {
 }
 .replay .xterm-wrap {
   flex: 1;
+  /* A keyframe keeps the run's own size, which can be bigger than the pane: scroll, never cover the bar. */
+  min-height: 0;
+  overflow: auto;
 }
 .replay-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;

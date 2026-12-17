@@ -63,6 +63,8 @@ export interface RunsDomainOptions {
   /** The task's tree works in no repository (§15.2): its agents get the plain-directory prompt. */
   isPlainTask?: (taskId: TaskId) => boolean;
   graceMs?: number;
+  /** Replay keyframe interval per live run (§5.3). */
+  keyframeEveryMs?: number;
   probeDelayMs?: number;
   startGateMs?: number;
   approvalWaitMs?: number;
@@ -118,6 +120,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       return r.granted;
     },
     graceMs,
+    ...(opts.keyframeEveryMs === undefined ? {} : { keyframeEveryMs: opts.keyframeEveryMs }),
     hooks: {
       streamLine: (runId, data) => ref.service?.onStreamLine(runId, data),
       screenChanged: (runId) => ref.service?.onScreenChanged(runId),

@@ -216,53 +216,6 @@
         "type": "object"
       }
     },
-    "system.repos": {
-      "mutates": false,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "any",
-        "worker": "any",
-        "verifier": "any",
-        "external": "any"
-      },
-      "cli": {
-        "path": [
-          "repos"
-        ],
-        "positional": [],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {},
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "repos": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "workspace": {
-            "type": "string"
-          },
-          "workspaceIsRepo": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "workspace",
-          "workspaceIsRepo",
-          "repos"
-        ],
-        "type": "object"
-      }
-    },
     "system.orphans": {
       "mutates": false,
       "destructive": false,
@@ -407,9 +360,6 @@
           "model": {
             "type": "string"
           },
-          "noRepo": {
-            "type": "boolean"
-          },
           "option": {
             "type": "boolean"
           },
@@ -516,9 +466,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -610,7 +557,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -821,9 +767,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "onCriticalPath": {
                 "type": "boolean"
               },
@@ -997,7 +940,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt",
@@ -1231,9 +1173,6 @@
                     "null"
                   ]
                 },
-                "noRepo": {
-                  "type": "boolean"
-                },
                 "onCriticalPath": {
                   "type": "boolean"
                 },
@@ -1407,7 +1346,6 @@
                 "pickedRunId",
                 "repo",
                 "isOption",
-                "noRepo",
                 "version",
                 "createdAt",
                 "updatedAt",
@@ -1493,9 +1431,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "repo": {
                 "anyOf": [
@@ -1608,9 +1543,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -1702,7 +1634,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -1837,9 +1768,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -1931,7 +1859,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -2862,9 +2789,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -2956,7 +2880,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -5166,6 +5089,172 @@
           "nextOffset",
           "size",
           "eof"
+        ],
+        "type": "object"
+      }
+    },
+    "run.keyframes": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "keyframes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cols": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "offset": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rows": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "takenAt": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "offset",
+                "cols",
+                "rows",
+                "takenAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keyframes"
+        ],
+        "type": "object"
+      }
+    },
+    "run.keyframe": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "at": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "keyframe": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cols": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "data": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rows": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "takenAt": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "offset",
+                  "cols",
+                  "rows",
+                  "takenAt",
+                  "data"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "keyframe"
         ],
         "type": "object"
       }
@@ -10962,6 +11051,187 @@
         "type": "object"
       }
     },
+    "db.backup": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {},
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "bytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "daily",
+                  "premigrate"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "schemaVersion": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "kind",
+              "at",
+              "bytes",
+              "schemaVersion"
+            ],
+            "type": "object"
+          },
+          "pruned": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "backup",
+          "pruned"
+        ],
+        "type": "object"
+      }
+    },
+    "db.backups": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {},
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "auto": {
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "intervalMinutes": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "keep": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enabled",
+              "keep",
+              "intervalMinutes"
+            ],
+            "type": "object"
+          },
+          "dir": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "bytes": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "daily",
+                    "premigrate"
+                  ],
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "kind",
+                "at",
+                "bytes",
+                "schemaVersion"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "dir",
+          "items",
+          "auto"
+        ],
+        "type": "object"
+      }
+    },
     "code.diff": {
       "mutates": false,
       "destructive": false,
@@ -11526,8 +11796,7 @@
         "properties": {
           "engine": {
             "enum": [
-              "git-grep",
-              "scan"
+              "git-grep"
             ],
             "type": "string"
           },

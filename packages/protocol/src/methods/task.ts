@@ -39,7 +39,7 @@ export const taskMethods = defineMethods('task', {
        */
       option: z.boolean().optional(),
       /**
-       * Top-level only (§15.2, 1.11.0): the work is not code in a repository (research, docs, ops).
+       * Top-level only (§15.2, 1.12.0): the work is not code in a repository (research, docs, ops).
        * Its tree runs in a plain directory, without worktrees, branches, commits or PRs.
        */
       noRepo: z.boolean().optional(),
