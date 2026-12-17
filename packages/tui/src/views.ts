@@ -393,7 +393,11 @@ function drawTreePanel(
     );
     return null;
   }
-  const layout = layoutBoxes(items, { compact, maxBoxWidth: compact ? 26 : 30 });
+  const layout = layoutBoxes(items, {
+    compact,
+    maxBoxWidth: compact ? 26 : 30,
+    fitWidth: area.w,
+  });
   ui.treeScroll = scrollTo(layout, sel, area, ui.treeScroll);
   return drawBoxes(g, area, layout, TREE_STYLES, sel, ui.treeScroll);
 }
@@ -708,7 +712,7 @@ function drawPlanTab(g: Grid, d: Data, ui: Ui, r: Rect, root: TaskNode | null): 
     drawList(g, tArea, items, TREE_STYLES, sel, Math.max(0, idx - tArea.h + 1));
     return;
   }
-  const layout = layoutBoxes(items, { compact: false, maxBoxWidth: 36 });
+  const layout = layoutBoxes(items, { compact: false, maxBoxWidth: 36, fitWidth: tArea.w });
   ui.treeScroll = scrollTo(layout, sel, tArea, ui.treeScroll);
   drawBoxes(g, tArea, layout, TREE_STYLES, ui.planFocus === 'tree' ? sel : null, ui.treeScroll);
 }
