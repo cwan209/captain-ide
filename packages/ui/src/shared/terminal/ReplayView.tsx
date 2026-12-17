@@ -132,6 +132,7 @@ export function ReplayView(props: { runId: RunId }) {
     term.write(bytesRef.current.subarray(0, to));
   };
 
+  const step = Math.max(1, Math.floor(total / 400));
   return (
     <div className="replay" data-testid="replay" data-phase={phase}>
       <div className="xterm-wrap">
@@ -148,11 +149,13 @@ export function ReplayView(props: { runId: RunId }) {
           aria-label="Replay position"
           min={0}
           max={total}
-          step={Math.max(1, Math.floor(total / 400))}
+          step={step}
           value={pos}
           disabled={phase !== 'ready' || total === 0}
           onChange={(e) => {
-            seek(Number(e.target.value));
+            // The last step rarely lands on `total`; the end of the run must stay reachable.
+            const to = Number(e.target.value);
+            seek(total - to < step ? total : to);
           }}
         />
         <span className="mono muted">
