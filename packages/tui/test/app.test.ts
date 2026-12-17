@@ -513,7 +513,7 @@ describe('capi tui app', () => {
     await tick();
     const home = screen(w.app);
     expect(home).toMatch(/修登录重试.*1\/3.*~\$0\.42/);
-    expect(home).toContain('captain 💤 $9.70');
+    expect(home).toMatch(/captain 💤 · (.* · )?\$9\.70/);
     w.app.input('\x02' + '1');
     await tick();
     const page = screen(w.app);

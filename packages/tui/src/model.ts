@@ -27,6 +27,10 @@ export interface Data {
   runs: Map<string, Run>;
   captain: {
     mode: 'off' | 'headless' | 'terminal';
+    /** Captain's current run: the pane attaches to it in terminal mode. */
+    runId: string | null;
+    model: string | null;
+    lastCheckpointAt: string | null;
     state: string | null;
     ctxPct: number | null;
     pendingTurns: number;
@@ -66,7 +70,15 @@ export const EMPTY: Data = {
   asks: [],
   askTrees: [],
   runs: new Map(),
-  captain: { mode: 'off', state: null, ctxPct: null, pendingTurns: 0 },
+  captain: {
+    mode: 'off',
+    runId: null,
+    model: null,
+    lastCheckpointAt: null,
+    state: null,
+    ctxPct: null,
+    pendingTurns: 0,
+  },
   chat: [],
   captainCost: null,
   links: new Map(),
