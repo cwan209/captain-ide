@@ -413,7 +413,7 @@ function captainFixture(): { run: Run; messages: CaptainMessage[] } {
     m(4, 'user', 'user_text', 'Hold the side panel until adapters is done.'),
     m(4, 'user', 'tool_call', 'Bash: capi task set t_side --intent blocked', false),
     m(4, 'user', 'tool_call', 'Bash: capi task set t_side --intent blocked --expect-version 3'),
-    m(4, 'user', 'assistant_text', 'Done: side panel is blocked until adapters lands.'),
+    m(4, 'user', 'assistant_text', 'Done: side panel is **blocked** until `adapters` lands.'),
   ];
   return { run, messages };
 }
