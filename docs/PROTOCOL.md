@@ -5,6 +5,8 @@
 1.1.0（12/16）：加 `source.pr`。
 1.11.0（12/17）：加 `run.keyframes`、`run.keyframe`（回放关键帧，TECH_DESIGN §5.3），`db.backup`、`db.backups`（DB 备份，§5.7）。
 1.15.0（12/17）：加 `plan.check`、`plan.finding`、`plan.checked`（人拆的计划由只读 reviewer 检查，#109，TECH_DESIGN §12）。
+1.16.0（12/17）：`plan.finding` 的 kind 加 `order`（计划正文或 brief 写了先后顺序，但没有依赖保证，#109 跟进）。
+1.17.0（12/17）：`task.delete` 结果加可选 `repo`、`dir`（dry-run 显示树在哪个仓库或目录，#183）。
 
 ## 冻结的范围
 

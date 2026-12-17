@@ -39,6 +39,31 @@ describe.skipIf(!realDaemonAvailable())('workspace trust under parallel starts',
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  test('a run whose trust entry was lost is started again, not left at the dialog', async () => {
+    const w = await world({ agents: { worker: 'trust-lost' }, env: TRUST });
+    const config = join(w.env['HOME'] ?? '', '.claude.json');
+    writeFileSync(config, JSON.stringify({ numStartups: 3, projects: {} }), { mode: 0o600 });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Lost trust'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    // Stopped at the dialog: if the dialog was never seen, this is where it shows (#179).
+    const killed = await w.capJson<{ outcome: string }>`wait --any ${run.id}:killed --timeout 30s`;
+    expect(killed.outcome).toBe('met');
+    let fresh: Run | undefined;
+    for (let i = 0; i < 100 && fresh === undefined; i++) {
+      const runs = (await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`).items;
+      fresh = runs.find((r) => r.id !== run.id);
+      if (fresh === undefined) await new Promise((r) => setTimeout(r, 200));
+    }
+    if (fresh === undefined) throw new Error('no fresh run');
+    const got = await w.capJson<{ outcome: string }>`wait --any ${fresh.id}:idle --timeout 30s`;
+    expect(got.outcome).toBe('met');
+    // The first start lost its entry and sat at the dialog (unanswered: it was stopped).
+    expect(w.agentLog().filter((e) => e.t === 'trust_lost')).toHaveLength(1);
+    expect(w.agentLog().filter((e) => e.t === 'trust_dialog')).toEqual([]);
+    expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('a run stopped at the trust dialog takes its stuck ask with it', async () => {
     const w = await world({ agents: { worker: 'idle' }, env: TRUST });
     const config = join(w.env['HOME'] ?? '', '.claude.json');

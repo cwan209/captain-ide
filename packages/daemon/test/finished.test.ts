@@ -81,4 +81,55 @@ describe('finished tasks free their workers', () => {
     await tick();
     expect(stopped).toHaveLength(2);
   });
+
+  test('a finished tree closes its agents’ questions and failed checks, not the person’s (#177)', async () => {
+    const core = createCore(openDb(':memory:'));
+    const bus = new Bus();
+    const finished = new FinishedTasks({
+      core: () => core,
+      stopRun: () => Promise.resolve(),
+      bus,
+      log: quietLog,
+    });
+    finished.start();
+    const root = core.cmd.tasks.create(ctx(), { title: 'root' }).result.task;
+    const kid = core.cmd.tasks.create(ctx(), { title: 'kid', parentId: root.id }).result.task;
+    const { run: leader } = core.cmd.runs.create(ctx(), {
+      taskId: root.id,
+      role: 'leader',
+      adapter: 'claude-code',
+      model: 'haiku',
+      cwd: '/tmp',
+      runToken: 'tok-leader-root-0123456789abcdef',
+      logPath: '/tmp/x.log',
+    }).result;
+    const ask = (
+      actor: Ctx['actor'],
+      taskId: string,
+      kind: 'question' | 'verify_fail' | 'stuck',
+    ): string =>
+      core.cmd.asks.create(
+        { actor, now: new Date().toISOString() },
+        { kind, taskId, routeTo: 'user', body: `${kind} by ${actor}` },
+      ).result.ask.id;
+    const leaderOnRoot = ask(`run:${leader.id}`, root.id, 'question');
+    const leaderOnKid = ask(`run:${leader.id}`, kid.id, 'question');
+    const failOnKid = ask('system', kid.id, 'verify_fail');
+    const stuckOnKid = ask('system', kid.id, 'stuck');
+    const captains = ask('captain', root.id, 'question');
+    const v = core.query.tasks.get({ id: root.id }).task.version;
+    bus.emit(
+      'core.events',
+      core.cmd.tasks.update(ctx(), { id: root.id, expectVersion: v, patch: { intent: 'done' } })
+        .events,
+    );
+    await tick();
+    const state = (id: string) => core.query.asks.get(id).ask.state;
+    expect(state(leaderOnRoot)).toBe('dismissed');
+    expect(state(leaderOnKid)).toBe('dismissed');
+    expect(state(failOnKid)).toBe('dismissed');
+    expect(state(stuckOnKid)).toBe('open');
+    expect(state(captains)).toBe('open');
+    finished.stop();
+  });
 });

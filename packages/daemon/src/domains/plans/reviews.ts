@@ -1,6 +1,7 @@
 import type { Core, Ctx } from '@captain/core';
 import {
   CaptainError,
+  PLAN_REVIEW_SEND_BACK,
   isLive,
   shortId,
   type Ask,
@@ -53,6 +54,7 @@ export class PlanReviews {
       this.d.bus.on('core.events', (events) => {
         this.forwardSentBack(events);
         if (events.some((e) => e.entity === 'task')) this.closeStale();
+        this.closeApprovalQuestions(events);
       }),
       this.d.bus.on('run.changed', (run) => {
         if (run.role === 'captain' && run.state === 'idle') this.fileMissing();
@@ -82,7 +84,7 @@ export class PlanReviews {
       );
     }
     const open = this.reviewsOf(tree.root.id).find((a) => a.state === 'open');
-    const body = reviewBody(tree.root, note);
+    const body = reviewBody(tree.root, note, this.draftedByPerson(tree.root.id));
     if (open !== undefined) {
       if (open.body === body || note === undefined) return { ask: open };
       // A resubmission with a new note replaces the open review, so the card shows what changed
@@ -141,9 +143,29 @@ export class PlanReviews {
       .items.filter((a) => a.kind === 'plan_review');
   }
 
+  /**
+   * Every live draft node in the tree was created by the person (TUI or `capi` as the user), so
+   * Captain has no part in it: nothing to send back to it (Mac mini 12/17).
+   */
+  private draftedByPerson(rootId: TaskId): boolean {
+    const core = this.d.core();
+    const { nodes } = core.query.tasks.tree({ rootId });
+    const drafts = nodes.filter((n) => n.phase === 'draft' && isLiveNode(n));
+    return (
+      drafts.length > 0 &&
+      drafts.every((n) =>
+        core.query.tasks
+          .history({ id: n.id, limit: 500 })
+          .items.some((i) => i.type === 'task.created' && i.actor === 'user'),
+      )
+    );
+  }
+
   private fileMissing(): void {
     try {
       for (const { root, changedAt } of this.draftRoots().values()) {
+        // The net is for Captain's plans; a person's own draft is reviewed when they submit it.
+        if (this.draftedByPerson(root.id)) continue;
         const reviews = this.reviewsOf(root.id);
         if (reviews.some((a) => a.state === 'open')) continue;
         const lastClosed = reviews
@@ -156,7 +178,7 @@ export class PlanReviews {
             kind: 'plan_review',
             routeTo: 'user',
             taskId: root.id,
-            body: reviewBody(root, undefined),
+            body: reviewBody(root, undefined, false),
           },
         );
         this.d.bus.emit('core.events', out.events);
@@ -201,6 +223,56 @@ export class PlanReviews {
     }
   }
 
+  /**
+   * A leader asks the person to approve drafts below its task with a plain question (it cannot
+   * approve them itself): once the person approves them, that question is answered, or it sat in
+   * Needs you after the fact (Mac mini 12/17). Matched by wording, on the approved draft or a task
+   * above it, so its other questions stay open.
+   */
+  private closeApprovalQuestions(events: readonly Event[]): void {
+    const approved = events
+      .filter(
+        (e) =>
+          e.type === 'task.updated' &&
+          (e.payload['before'] as { phase?: unknown } | undefined)?.phase === 'draft' &&
+          (e.payload['after'] as { phase?: unknown } | undefined)?.phase === 'approved',
+      )
+      .map((e) => e.entityId);
+    if (approved.length === 0) return;
+    const core = this.d.core();
+    try {
+      const nodes = core.query.tasks.nodes();
+      // The question sits on an approved draft or on any task above one.
+      const near = new Set<string>();
+      for (const id of approved) {
+        let n = nodes.get(id as TaskId);
+        while (n !== undefined) {
+          near.add(n.id);
+          n = n.parentId === null ? undefined : nodes.get(n.parentId);
+        }
+      }
+      const open = core.query.asks
+        .list({ state: 'open', limit: 500 })
+        .items.filter(
+          (a) =>
+            a.kind === 'question' &&
+            a.author.startsWith('run:') &&
+            a.taskId !== null &&
+            near.has(a.taskId) &&
+            /approv|批准/i.test(a.body),
+        );
+      for (const ask of open) {
+        const out = core.cmd.asks.answer(
+          { actor: 'system', now: this.d.now() },
+          { id: ask.id, text: 'Approved: the person approved this plan.' },
+        );
+        this.d.bus.emit('core.events', out.events);
+      }
+    } catch (err) {
+      this.d.log.warn('could not close approval questions', errorFields(err));
+    }
+  }
+
   /** The tree's open comment threads, so a sent-back plan carries everything the user left on it. */
   private openComments(rootId: TaskId): string[] {
     const open = this.d.core().query.comments.list({ rootId, state: 'open' });
@@ -234,6 +306,7 @@ export class PlanReviews {
       if (ask.kind !== 'plan_review' || ask.taskId === null || ask.answer === null) continue;
       const root = this.d.core().query.tasks.nodes().get(ask.taskId);
       if (root === undefined || !this.draftRoots().has(root.id)) continue;
+      if (this.draftedByPerson(root.id)) continue;
       this.d.onSentBack?.(root.id);
       const text = [
         `[plan sent back] The user did not approve the plan "${root.title}" (${shortId(root.id)}). Their note:`,
@@ -272,13 +345,15 @@ function topOf(nodes: ReadonlyMap<TaskId, TaskNode>, n: TaskNode): TaskId | null
 /** Separates the fixed text from the submitter's note, which the TUI shows on the card. */
 export const NOTE_MARK = '\n---\n';
 
-function reviewBody(root: TaskNode, note: string | undefined): string {
+function reviewBody(root: TaskNode, note: string | undefined, byPerson: boolean): string {
   const id = shortId(root.id);
   const n = note?.trim() ?? '';
+  const approve = `Approve: capi plan approve ${id} --expect-version <the top-level task's version, from capi task get ${id}> (TUI: y).`;
   const body = [
     `Plan draft "${root.title}" waits for your review.`,
-    `Approve: capi plan approve ${id} --expect-version <the top-level task's version, from capi task get ${id}> (TUI: y). ` +
-      `Send it back to Captain with a note: capi ask answer <this ask> --text "..." (TUI: n).`,
+    byPerson
+      ? `${approve} Comment on it in the plan page (TUI: 2, then c).`
+      : `${approve} ${PLAN_REVIEW_SEND_BACK} with a note: capi ask answer <this ask> --text "..." (TUI: n).`,
   ].join('\n');
   return n === '' ? body : `${body}${NOTE_MARK}${n}`;
 }

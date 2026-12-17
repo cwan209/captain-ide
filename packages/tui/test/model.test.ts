@@ -2,7 +2,7 @@ import type { CodeDiff, Run, TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { batchOf, EMPTY, iconOf, linksOf, usd } from '../src/model.ts';
 import { planSummary } from '../src/ui.ts';
-import { costLine } from '../src/views.ts';
+import { captainLabel, costLine } from '../src/views.ts';
 import { parsePr, prKey, prStatusText } from '../src/pr.ts';
 
 const node = (over: Partial<TaskNode>): TaskNode =>
@@ -194,5 +194,43 @@ describe('planSummary', () => {
       missing: ['bare'],
       options: 1,
     });
+  });
+});
+
+describe('evidence while a check runs (#184)', () => {
+  const verdict = { result: 'pass', passed: null, total: null, stage: 'review' };
+  const leaf = { id: 't_a', parentId: null, title: 'A', verdict } as unknown as TaskNode;
+  const verifier = (endedAt: string | null) =>
+    ({ id: 'r_v', taskId: 't_a', role: 'verifier', endedAt }) as unknown as Run;
+  const status = (runs: Run[]) =>
+    linksOf({ ...EMPTY, runs: new Map(runs.map((r) => [r.id, r])) }, [leaf], 't_a').find(
+      (l) => l.group === '证据',
+    )?.status;
+
+  test('the old verdict gives way to "checking" until the verifier ends', () => {
+    expect(status([])).toBe('PASS');
+    expect(status([verifier(null)])).toBe('🔍 检查中…');
+    expect(status([verifier('2026-12-17T00:00:00Z')])).toBe('PASS');
+  });
+
+  test('a node checked for the first time gets a row too', () => {
+    const fresh = { ...leaf, verdict: null } as unknown as TaskNode;
+    const d = { ...EMPTY, runs: new Map([['r_v', verifier(null)]]) };
+    expect(linksOf(d, [fresh], 't_a').map((l) => l.status)).toContain('🔍 检查中…');
+  });
+});
+
+describe('captain header', () => {
+  test('context % shows once the daemon reports it', () => {
+    const base = {
+      ...EMPTY.captain,
+      mode: 'headless' as const,
+      model: 'opus',
+      state: 'idle' as const,
+    };
+    expect(captainLabel({ ...EMPTY, captain: base })).not.toContain('ctx');
+    expect(captainLabel({ ...EMPTY, captain: { ...base, ctxPct: 41.6 } })).toContain(
+      'opus · ctx 42%',
+    );
   });
 });

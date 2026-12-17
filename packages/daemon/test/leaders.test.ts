@@ -6,7 +6,10 @@ import { Leaders } from '../src/domains/scheduler/leaders.ts';
 import type { StartRunRequest } from '../src/domains/runs/index.ts';
 import { quietLog } from './helpers.ts';
 
-const ctx = (actor: 'user' | 'captain' = 'user'): Ctx => ({ actor, now: new Date().toISOString() });
+const ctx = (actor: 'user' | 'captain' | 'system' = 'user'): Ctx => ({
+  actor,
+  now: new Date().toISOString(),
+});
 const ready = { brief: 'b', acceptance: 'a' };
 
 function setup(opts: { verifyTree?: (id: string) => Promise<void> } = {}) {
@@ -240,5 +243,26 @@ describe('leaders (§11)', () => {
     expect(sent.at(-1)?.text).toContain('"Part A" is done');
     await leaders.pass();
     expect(verified).toEqual([mid.id]);
+  });
+  test("the daemon's own state changes reach the leader; its other edits do not", async () => {
+    const { core, leaders, sent, track } = setup();
+    const root = task(core, 'Ship it');
+    const a = task(core, 'a', root.id);
+    task(core, 'b', root.id);
+    await leaders.pass();
+    track(
+      core.cmd.tasks.update(ctx('system'), {
+        id: a.id,
+        expectVersion: 0,
+        patch: { intent: 'verify' },
+      }),
+    );
+    track(
+      core.cmd.tasks.update(ctx('system'), { id: a.id, expectVersion: 1, patch: { title: 'a2' } }),
+    );
+    await leaders.pass();
+    const text = sent.at(-1)?.text ?? '';
+    expect(text).toContain('"a" is now verify');
+    expect(text.match(/is now/g)).toHaveLength(1);
   });
 });

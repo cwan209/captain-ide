@@ -57,6 +57,29 @@ describe('task worktrees (issue #58)', () => {
     expect(await wts.ensure(t)).toMatchObject({ path: first.path, created: false });
   });
 
+  test('verifier guard (#175, #177): an append to an already-dirty file changes the state; restore undoes only clean files', async () => {
+    const { wts, task } = setup();
+    const t = task('a');
+    const { path } = await wts.ensure(t);
+    const place = await wts.place(t);
+    writeFileSync(join(path, 'work.txt'), 'worker draft\n');
+    const before = await wts.stateOf(place);
+    expect(await wts.stateOf(place)).toBe(before);
+    // Same porcelain line (`??`) before and after: only the content hash tells.
+    writeFileSync(join(path, 'work.txt'), 'worker draft\nverifier was here\n');
+    const after = await wts.stateOf(place);
+    expect(after).not.toBe(before);
+    // Already dirty before the check: not the daemon's to undo, so the verdict is void.
+    expect(await wts.restore(place, before)).toBe(false);
+    expect(readFileSync(join(path, 'work.txt'), 'utf8')).toContain('verifier was here');
+
+    writeFileSync(join(path, 'work.txt'), 'worker draft\n');
+    writeFileSync(join(path, 'stray.txt'), 'x');
+    expect(await wts.restore(place, before)).toBe(true);
+    expect(existsSync(join(path, 'stray.txt'))).toBe(false);
+    expect(readFileSync(join(path, 'work.txt'), 'utf8')).toBe('worker draft\n');
+  });
+
   test('commonDir: a worktree points at the main repository .git; outside a repo, undefined', async () => {
     const { repo, home, wts, task } = setup();
     const wt = await wts.ensure(task('a'));

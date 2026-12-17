@@ -5,6 +5,7 @@ import {
   type MethodName,
   type ParamsOf,
   type ResultOf,
+  TaskSchema,
   type Topic,
 } from '@captain/protocol';
 import type { ClientOptions, Connection } from '@captain/cli';
@@ -15,6 +16,8 @@ const TOPICS: readonly Topic[] = ['task', 'run', 'ask', 'captain', 'source'];
 /** Events come in bursts (a run's hooks, a tree materializing); one refetch per burst. */
 const DEBOUNCE_MS = 60;
 const RECONNECT_MS = 1000;
+const PREFETCH_MAX = 40;
+const PREFETCH_PARALLEL = 2;
 
 type Part = 'tree' | 'runs' | 'asks' | 'captain';
 const PART_OF = new Map<string, Part>([
@@ -40,6 +43,16 @@ export class Store {
   /** Tasks whose diff a panel shows, newest last; a few, since each is a git call. */
   private codeTasks: string[] = [];
   private codeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Diffs read before the last change: shown at once when picked, read again behind them. */
+  private codeStale = new Set<string>();
+  private codeLoading = new Set<string>();
+  /** Asked again while a read was in flight: that read may predate the change. */
+  private codeAgain = new Set<string>();
+  /** Reads that failed: not read ahead again until something changes (no retry loop per frame). */
+  private codeFailed = new Set<string>();
+  /** Nodes of the open tree whose diff is read ahead, a couple at a time (#184). */
+  private codeQueue: string[] = [];
+  private codeAhead = 0;
   /** Trees whose plan tab is open: PLAN.md is regenerated from the tree, so any task event counts. */
   private planRoots = new Set<string>();
   private planTimer: ReturnType<typeof setTimeout> | null = null;
@@ -84,6 +97,8 @@ export class Store {
         await this.refresh(['tree', 'runs', 'asks', 'captain']);
         this.set({ connected: true, loaded: true, error: null });
         for (const url of this.prUrls) void this.loadPr(url);
+        for (const t of this.data.diffs.keys()) this.codeStale.add(t);
+        this.codeFailed.clear();
         for (const t of this.codeTasks) void this.loadCode(t);
         for (const r of this.planRoots) void this.loadPlan(r);
         await closed;
@@ -112,7 +127,29 @@ export class Store {
   ): Promise<ResultOf<M>> {
     const conn = this.conn;
     if (!conn) throw new Error('not connected to captaind');
-    return METHODS[method].result.parse(await conn.call(method, params, opts)) as ResultOf<M>;
+    const result = METHODS[method].result.parse(
+      await conn.call(method, params, opts),
+    ) as ResultOf<M>;
+    if (opts.dryRun !== true) this.applyTask(result);
+    return result;
+  }
+
+  /**
+   * A call that returns the task it changed: take its fields now rather than when the event's
+   * re-read lands. Otherwise a second edit right after the first carries the old version and is
+   * refused as a conflict with the person's own edit (seen as a CI flake, #179).
+   */
+  private applyTask(result: unknown): void {
+    if (typeof result !== 'object' || result === null || !('task' in result)) return;
+    const parsed = TaskSchema.safeParse(result.task);
+    if (!parsed.success) return;
+    const t = parsed.data;
+    const i = this.data.nodes.findIndex((n) => n.id === t.id);
+    const cur = this.data.nodes[i];
+    if (cur === undefined || cur.version >= t.version) return;
+    const nodes = [...this.data.nodes];
+    nodes[i] = { ...cur, ...t };
+    this.set({ nodes });
   }
 
   /** Read the tree again now: after a CAS conflict, so the next edit starts from what is stored. */
@@ -130,20 +167,59 @@ export class Store {
   /** The task in focus (task page selection, Home's top-level task): keep its diff fresh. */
   watchCode(taskId: string): void {
     if (this.codeTasks.at(-1) === taskId) return;
-    const known = this.codeTasks.includes(taskId);
     this.codeTasks = [...this.codeTasks.filter((t) => t !== taskId), taskId].slice(-4);
-    if (!known || !this.data.diffs.has(taskId)) void this.loadCode(taskId);
+    if (!this.data.diffs.has(taskId) || this.codeStale.has(taskId)) void this.loadCode(taskId);
+  }
+
+  /**
+   * Read the diffs of the tree on screen ahead of the selection: each is a few git calls, and read
+   * only when a node was picked, its 改动 rows came about a second late (#184).
+   */
+  prefetchCode(taskIds: readonly string[]): void {
+    for (const t of taskIds.slice(0, PREFETCH_MAX))
+      if (
+        !this.data.diffs.has(t) &&
+        !this.codeLoading.has(t) &&
+        !this.codeFailed.has(t) &&
+        !this.codeQueue.includes(t)
+      )
+        this.codeQueue.push(t);
+    this.pumpCode();
+  }
+
+  private pumpCode(): void {
+    while (this.codeAhead < PREFETCH_PARALLEL && this.conn !== null) {
+      const t = this.codeQueue.shift();
+      if (t === undefined) return;
+      if (this.data.diffs.has(t) || this.codeLoading.has(t)) continue;
+      this.codeAhead++;
+      void this.loadCode(t).finally(() => {
+        this.codeAhead--;
+        this.pumpCode();
+      });
+    }
   }
 
   private async loadCode(taskId: string): Promise<void> {
+    if (this.codeLoading.has(taskId)) {
+      this.codeAgain.add(taskId);
+      return;
+    }
+    this.codeLoading.add(taskId);
     try {
       const diff = await this.call('code.diff', { taskId });
+      this.codeStale.delete(taskId);
+      this.codeFailed.delete(taskId);
       const diffs = new Map(this.data.diffs);
       diffs.set(taskId, diff);
       this.set({ diffs });
     } catch {
       // An older daemon without code.* or a dropped connection: no 改动 rows, the rest still works.
+      this.codeFailed.add(taskId);
+    } finally {
+      this.codeLoading.delete(taskId);
     }
+    if (this.codeAgain.delete(taskId)) await this.loadCode(taskId);
   }
 
   /** One file's patch in a task's diff (enter on a 改动 row). */
@@ -202,10 +278,13 @@ export class Store {
         for (const r of this.planRoots) void this.loadPlan(r);
       }, 200);
     }
-    if ((e.entity === 'task' || e.entity === 'run') && this.codeTasks.length > 0) {
-      // Commits and merges show up as task or run events; re-read after the burst.
+    if (e.entity === 'task' || e.entity === 'run') this.codeFailed.clear();
+    if ((e.entity === 'task' || e.entity === 'run') && this.data.diffs.size > 0) {
+      // Commits and merges show up as task or run events; re-read after the burst. Only the nodes
+      // looked at lately are read now; the rest are re-read when picked, showing the old rows meanwhile.
       this.codeTimer ??= setTimeout(() => {
         this.codeTimer = null;
+        for (const t of this.data.diffs.keys()) this.codeStale.add(t);
         for (const t of this.codeTasks) void this.loadCode(t);
       }, 500);
     }

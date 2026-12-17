@@ -1,5 +1,6 @@
 import {
   CaptainError,
+  PLAN_REVIEW_SEND_BACK,
   type Credential,
   type Task,
   type TaskNode,
@@ -154,6 +155,7 @@ export class App {
     );
     this.deps.store.onChange(() => {
       this.noticeChanges();
+      this.refreshMenu();
       this.schedule();
     });
     this.render();
@@ -210,6 +212,8 @@ export class App {
         if (this.lastFocus !== tree.sel.id) this.ui.linkIdx = 0;
         this.lastFocus = tree.sel.id;
       }
+      // The selected node's diff first, then the rest of the tree's, so moving is instant.
+      this.deps.store.prefetchCode(tree.nodes.map((n) => n.id));
       for (const n of tree.nodes) this.deps.store.watchLinks(n.id);
       for (const l of linksOf(d, tree.nodes))
         if (l.group === 'PR' && l.url) this.deps.store.watchPr(l.url);
@@ -759,7 +763,7 @@ export class App {
     const sel = tree?.sel;
     if (!sel) return;
     if (this.planKey(k, sel)) return;
-    const ask = cardAsk(d, sel.id);
+    const ask = cardAsk(d, sel.id, ui);
     switch (k.name) {
       case 'enter':
         if (this.pane) ui.taskFocus = 'term';
@@ -781,8 +785,12 @@ export class App {
         return;
       case 'n':
         if (ask?.kind === 'permission') ui.reply = { askId: ask.id, kind: 'deny', text: '' };
-        else if (ask?.kind === 'plan_review')
-          ui.reply = { askId: ask.id, kind: 'sendback', text: '' };
+        else if (ask?.kind === 'plan_review') {
+          // A plan the person drafted has no Captain to send it back to.
+          if (ask.body.includes(PLAN_REVIEW_SEND_BACK))
+            ui.reply = { askId: ask.id, kind: 'sendback', text: '' };
+          else this.flash('这是你自己拆的计划：y 批准，或按 2 去 plan 页评论');
+        }
         return;
       case 'r':
         if (ask) {
@@ -1693,9 +1701,46 @@ export class App {
 
   private openMenu(nodeId: string, x: number, y: number): void {
     const d = this.data;
-    const node = d.nodes.find((n) => n.id === nodeId);
-    if (!node) return;
+    const items = this.menuItems(nodeId);
+    if (!items) return;
     this.ui.treeSel.set(rootOf(d, nodeId), nodeId);
+    this.ui.menu = { x, y, nodeId, items, index: 0 };
+  }
+
+  /**
+   * A menu stays open while the tree changes under it: its items follow the node's state, so a
+   * menu opened a moment before the TUI heard of a change (done → reopened) does not offer the
+   * old state's actions (CI flake, #179). The cursor stays on the same action; an armed confirm
+   * is left as it is.
+   */
+  private refreshMenu(): void {
+    const menu = this.ui.menu;
+    if (!menu || menu.armed !== undefined) return;
+    const items = this.menuItems(menu.nodeId);
+    if (!items) {
+      this.ui.menu = null;
+      return;
+    }
+    const same =
+      items.length === menu.items.length &&
+      items.every((it, i) => {
+        const was = menu.items[i];
+        if (was === undefined) return false;
+        return it.action === was.action && it.label === was.label;
+      });
+    if (same) return;
+    const was = menu.items[menu.index]?.action;
+    const index = Math.max(
+      0,
+      items.findIndex((it) => it.action === was),
+    );
+    this.ui.menu = { ...menu, items, index };
+  }
+
+  private menuItems(nodeId: string): { label: string; action: MenuAction }[] | null {
+    const d = this.data;
+    const node = d.nodes.find((n) => n.id === nodeId);
+    if (!node) return null;
     const run = runOf(d, node);
     const ask = asksFor(d, nodeId)[0];
     const items: { label: string; action: MenuAction }[] = [];
@@ -1711,7 +1756,7 @@ export class App {
     }
     items.push(...taskActions(node, run));
     items.push({ label: '在浏览器打开', action: 'browser' });
-    this.ui.menu = { x, y, nodeId, items, index: 0 };
+    return items;
   }
 
   /** `m`: the menu for the selected node, drawn at its box (or row) like a right-click there. */
@@ -2415,11 +2460,19 @@ function deleteSummary(r: {
   dirtyWorktrees: string[];
   unmergedBranches: string[];
   openPrs: string[];
+  repo?: string | null | undefined;
+  dir?: string | null | undefined;
 }): string {
   const warn = [
     r.dirtyWorktrees.length > 0 ? `${String(r.dirtyWorktrees.length)} 个工作区有未提交改动` : '',
     r.unmergedBranches.length > 0 ? `${String(r.unmergedBranches.length)} 个分支未合并` : '',
     r.openPrs.length > 0 ? `${String(r.openPrs.length)} 个 PR 还开着` : '',
   ].filter((x) => x !== '');
-  return `会删掉 ${String(r.tasks)} 个任务、${String(r.runs)} 个 run 和它们的日志${warn.length > 0 ? `；注意：${warn.join('，')}` : ''}`;
+  const where =
+    typeof r.repo === 'string'
+      ? `（仓库 ${r.repo}）`
+      : typeof r.dir === 'string'
+        ? `（无仓库，目录 ${r.dir}）`
+        : '';
+  return `会删掉 ${String(r.tasks)} 个任务${where}、${String(r.runs)} 个 run 和它们的日志${warn.length > 0 ? `；注意：${warn.join('，')}` : ''}`;
 }

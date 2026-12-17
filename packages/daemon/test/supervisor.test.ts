@@ -1,9 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { newId, type RunId } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { collectTree, parsePs, type ProcRow } from '../src/domains/runs/procTree.ts';
 import { Screen } from '../src/domains/runs/screen.ts';
 import { Supervisor, listProcesses, type ExitInfo } from '../src/domains/runs/supervisor.ts';
+import { createLogger, type Logger } from '../src/log.ts';
 import { quietLog, until } from './helpers.ts';
 import type { LaunchPlan } from '@captain/adapters';
 
@@ -12,16 +14,19 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function supervisor(exits: Map<RunId, ExitInfo>) {
+function supervisor(
+  exits: Map<RunId, ExitInfo>,
+  over: { procRefreshMs?: number; log?: Logger } = {},
+) {
   const runsDir = mkdtempSync('/tmp/cpt-runs-');
   dirs.push(runsDir);
   return new Supervisor({
     runsDir,
-    log: quietLog,
+    log: over.log ?? quietLog,
     trust: () => Promise.resolve('trusted'),
     graceMs: 300,
     // Far beyond the test's length: the tree test must not depend on the timer's record.
-    procRefreshMs: 60_000,
+    procRefreshMs: over.procRefreshMs ?? 60_000,
     hooks: {
       streamLine: () => undefined,
       screenChanged: () => undefined,
@@ -76,6 +81,22 @@ describe('Supervisor', () => {
       await until(async () => !(await isAlive(k.pid)), 3000, `pid ${k.pid} gone`);
     expect(sup.active()).toEqual([]);
   }, 15_000);
+
+  test('proc.json: overlapping refreshes never collide, and none writes it back after exit (#182)', async () => {
+    const warnings: string[] = [];
+    const log = createLogger({ level: 'warn', write: (l) => warnings.push(l) });
+    const exits = new Map<RunId, ExitInfo>();
+    // A 1 ms timer keeps refreshes overlapping (ps takes longer than that), as the timer and a stop did.
+    const sup = supervisor(exits, { procRefreshMs: 1, log });
+    const id = newId('run') as RunId;
+    const started = await sup.start(id, shPlan('sleep 0.6'));
+    expect(started.ok).toBe(true);
+    await until(() => (exits.has(id) ? true : undefined), 5000, 'exit');
+    // Let any refresh still in flight finish: it must not bring the file back.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(warnings.filter((w) => w.includes('proc record'))).toEqual([]);
+    expect(existsSync(join(sup.runDir(id), 'proc.json'))).toBe(false);
+  });
 
   test('one live process per session', async () => {
     const sup = supervisor(new Map());
@@ -201,6 +222,16 @@ describe('Supervisor', () => {
 });
 
 describe('Screen', () => {
+  test('a probe taken as output arrives misses it; after flush it is there (#179)', async () => {
+    const s = new Screen(60, 6);
+    s.write('Do you trust the files in this folder?\r\n❯ 1. No, exit\r\n');
+    // What the starting probe used to read when a timer fired right after the dialog arrived.
+    expect(s.probe().lines.join('\n')).not.toContain('Do you trust');
+    await s.flush();
+    expect(s.probe().lines.join('\n')).toContain('Do you trust');
+    s.dispose();
+  });
+
   test('snapshot + pending reproduce the screen while parsing is in flight', async () => {
     const s = new Screen(40, 6);
     s.write('line one\r\n\u001b[1mbold\u001b[0m\r\n');

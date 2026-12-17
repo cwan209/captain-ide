@@ -114,7 +114,13 @@ class FakeAgent {
     this.out(`${text}\n`);
     this.emit({
       type: 'assistant',
-      message: { role: 'assistant', content: [{ type: 'text', text }] },
+      message: {
+        role: 'assistant',
+        model: this.args.model ?? 'fake',
+        content: [{ type: 'text', text }],
+        // What the context holds after this call: input plus cache, as Claude's usage reports it.
+        usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
+      },
     });
   }
 
@@ -149,6 +155,22 @@ class FakeAgent {
       (projects as Record<string, { hasTrustDialogAccepted?: unknown } | undefined>)[p]
         ?.hasTrustDialogAccepted === true;
     return accepted(process.cwd()) || accepted(realpathSync(process.cwd()));
+  }
+
+  /** Drop this directory's trust entry, the first time only (a marker file remembers). */
+  private loseTrustOnce(): void {
+    const marker = join(process.cwd(), '.fake-agent-trust-lost');
+    if (existsSync(marker)) return;
+    writeFileSync(marker, '');
+    const config = JSON.parse(readFileSync(this.configPath(), 'utf8')) as {
+      projects?: Record<string, unknown>;
+    };
+    const gone = new Set([process.cwd(), realpathSync(process.cwd())]);
+    const projects = Object.fromEntries(
+      Object.entries(config.projects ?? {}).filter(([k]) => !gone.has(k)),
+    );
+    writeFileSync(this.configPath(), JSON.stringify({ ...config, projects }));
+    this.log({ t: 'trust_lost' });
   }
 
   /** Starting up: someone else changed ~/.claude.json; write back our copy over it. */
@@ -363,6 +385,8 @@ class FakeAgent {
           `${JSON.stringify({ type: 'user', text: next.text })}\n`,
         );
         if (this.headless) this.openInput = next;
+        // `sh` steps can act on what they were sent (captain-exec.yaml runs it).
+        process.env['FAKE_AGENT_INPUT'] = next.text;
         return next;
       }
       // Claude -p exits 1 once its stdin closes, though nothing failed (spike §3).
@@ -411,6 +435,7 @@ class FakeAgent {
     // Opt-in (FAKE_AGENT_TRUST=1, the HOME is the test's own): the trust check and dialog, as in
     // Claude. Before the prompt is queued: the prompt argument never answers the dialog.
     if (process.env['FAKE_AGENT_TRUST'] === '1' && existsSync(this.configPath())) {
+      if (this.script.trust_lost_first_start) this.loseTrustOnce();
       this.configAtStart = readFileSync(this.configPath(), 'utf8');
       if (!this.trusted(this.configAtStart)) await this.step({ trust_dialog: {} });
       await this.staleWrite(this.configAtStart);
@@ -516,6 +541,7 @@ class FakeAgent {
         num_turns: 1,
         total_cost_usd: this.costUsd,
         usage: { input_tokens: 1000, output_tokens: 50 },
+        modelUsage: { [this.args.model ?? 'fake']: { contextWindow: 200000 } },
       });
     }
     this.inTurn = false;

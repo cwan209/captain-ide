@@ -3,7 +3,13 @@
 // (#108) is picked with `p` twice on the option.
 import type { Ask, CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import {
+  asCaptain,
+  closeAllWorlds,
+  realDaemonAvailable,
+  world,
+  type World,
+} from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
 
 afterEach(closeAllWorlds);
@@ -29,15 +35,19 @@ const CTRL_B = '\x02';
 
 describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_000 }, () => {
   test('Needs you → draft tree → n sends it back with a note → y approves the revised plan', async () => {
-    const w = await world({ agents: { captain: 'idle' } });
-    const { task: root } = await w.capJson<{ task: Task }>`task new ${'登录改版'} --phase draft`;
-    const { task: api } = await w.capJson<{
-      task: Task;
-    }>`task new ${'后端接口'} --parent ${root.id} --brief ${'加 /login'} --acceptance ${'测试通过'}`;
-    const { task: page } = await w.capJson<{
-      task: Task;
-    }>`task new ${'登录页面'} --parent ${root.id} --brief ${'做表单'}`;
-    await w.capJson`plan submit ${root.id}`;
+    const w = await world({ agents: { captain: 'captain-exec' } });
+    // Captain drafts and submits it (only Captain's plans can be sent back).
+    await asCaptain(
+      w,
+      'J="node $FAKE_AGENT_DIR/jget.ts"; R=$(capi task new "登录改版" --json | $J data.task.id) && capi task new "后端接口" --parent "$R" --brief "加 /login" --acceptance "测试通过" --json && capi task new "登录页面" --parent "$R" --brief "做表单" --json && capi plan submit "$R" --json',
+    );
+    const built = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
+    const [root, api, page] = ['登录改版', '后端接口', '登录页面'].map((t) => {
+      const n = built.find((x) => x.title === t);
+      if (n === undefined) throw new Error(`Captain built no ${t}`);
+      return n;
+    });
+    if (root === undefined || api === undefined || page === undefined) throw new Error('no tree');
     const first = await openReview(w, root.id);
 
     const tui = ptyCapi(w, ['tui']);
@@ -74,7 +84,8 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     const second = await openReview(w, root.id);
     expect(second.id).not.toBe(first.id);
     await tui.waitFor('树在上面');
-    await tui.waitFor('captain：页面按设计稿做了');
+    // Submitted by hand here, so the card says it was the person, not Captain.
+    await tui.waitFor('你：页面按设计稿做了');
     tui.write('y');
     await tui.waitFor('已批准');
     const approved = await until(async () => {
@@ -87,6 +98,26 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     tui.write(`${CTRL_B}d`);
     expect(await tui.exited).toBe(0);
   });
+  test("the person's own draft: the card approves or comments, n does not send it to Captain", async () => {
+    const w = await world({ agents: { captain: 'idle' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'自己拆的'} --phase draft`;
+    await w.capJson`task new ${'第一步'} --parent ${root.id} --brief ${'做'} --acceptance ${'好了'}`;
+    await w.capJson`plan submit ${root.id}`;
+    await openReview(w, root.id);
+
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('🙋 等你 (1)');
+    tui.write(']');
+    const card = await tui.waitFor('y 批准  2 去 plan 页评论');
+    expect(card).not.toContain('打回给 captain');
+    tui.write('n');
+    await tui.waitFor('这是你自己拆的计划');
+    const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
+    expect(items.some((m) => m.body.includes('[plan sent back]'))).toBe(false);
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
   test('a plan with split options: p twice on one keeps it, the others are archived', async () => {
     const w = await world({ agents: { captain: 'idle' } });
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'导出改版'} --phase draft`;

@@ -211,7 +211,20 @@ export class CodeService {
     const direct = this.d.worktrees.mode() === 'direct';
     const own = core.query.worktrees.forTask(taskId);
     let whole: Computed | null = null;
-    if (own !== null && (await this.d.worktrees.branchExists(repo, own.branch))) {
+    if (own !== null && own.mergedSha !== null && !direct) {
+      // Merged into its own parent: the branch now sits on the parent's, so a fork-point diff is
+      // empty. Its merge commit holds the whole subtree's work, as for a merged leaf.
+      const head = own.mergedSha;
+      const base = `${head}^1`;
+      whole = {
+        view: 'tree',
+        cwd: repo,
+        base,
+        head,
+        files: await this.listFiles(repo, [base, head]),
+        note: null,
+      };
+    } else if (own !== null && (await this.d.worktrees.branchExists(repo, own.branch))) {
       const head = await this.g(repo, ['rev-parse', `refs/heads/${own.branch}`]);
       const base = await this.forkPoint(repo, await this.against(repo, taskId), head, own.baseSha);
       whole = {

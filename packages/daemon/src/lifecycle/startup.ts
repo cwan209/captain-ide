@@ -16,6 +16,7 @@ import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
+import { LeaderQuestions } from '../domains/scheduler/leaderQuestions.ts';
 import { CommentRouting } from '../domains/plans/comments.ts';
 import { PlanReviews } from '../domains/plans/reviews.ts';
 import { PlanCheckService } from '../domains/plans/check.ts';
@@ -346,6 +347,12 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   });
   // Set once the verify service exists; leaders only call it later, from a scheduler pass.
   let verifyRef: VerifyService | null = null;
+  const leaderQuestions = new LeaderQuestions({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'leader-questions' }),
+    now: () => clock.now(),
+  });
   const scheduler = new Scheduler({
     leaders: new Leaders({
       core: () => core,
@@ -455,6 +462,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
         : { path: place.path, baseSha: null, repo: null };
     },
     worktreeState: async (taskId) => git.worktrees.stateOf(await git.worktrees.place(taskId)),
+    restoreWorktree: async (taskId, before) =>
+      git.worktrees.restore(await git.worktrees.place(taskId), before),
     routeFor: (taskId) => {
       const leader = routing.leaderFor(taskId);
       return leader === null ? 'user' : (`leader:${leader.id}` as const);
@@ -513,6 +522,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'plan-check' }),
     now: () => clock.now(),
     model: config.verify.model,
+    onSubmit: config.planCheckOnSubmit,
   });
   const replyStyle = new ReplyStylePolicy({
     bus,
@@ -592,6 +602,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       subscriptions.stop();
       prLinks.stop();
       scheduler.stop();
+      leaderQuestions.stop();
       finished.stop();
       planReviews.stop();
       planCheck.stop();
@@ -653,6 +664,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     subscriptions.start();
     sources.start();
     scheduler.start();
+    leaderQuestions.start();
     finished.start();
     planReviews.start();
     planCheck.start();

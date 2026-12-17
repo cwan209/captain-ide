@@ -11,7 +11,7 @@ import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { StartRunRequest } from '../runs/index.ts';
 import type { Leaders } from './leaders.ts';
-import { clearStartFailure, raiseStartFailure } from './stuck.ts';
+import { clearStartFailure, raiseStartFailure, startBlocked } from './stuck.ts';
 
 export interface SchedulerConfig {
   /** Off = manual mode (§13): nothing starts unless someone starts it. */
@@ -120,7 +120,8 @@ export class Scheduler {
           n.ready &&
           n.parentId !== null &&
           n.currentRunId === null &&
-          this.failed.get(n.id) !== n.version,
+          this.failed.get(n.id) !== n.version &&
+          !startBlocked(core, n),
       )
       .sort(priority)
       .slice(0, free);

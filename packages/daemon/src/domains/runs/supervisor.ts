@@ -101,6 +101,12 @@ interface Managed {
   /** Refreshes can overlap (timer and stop); a slow older one must not overwrite a newer record. */
   recordSeq: number;
   recordApplied: number;
+  /**
+   * proc.json writes, one at a time: two overlapping refreshes renamed the same tmp file and the
+   * second hit ENOENT, and a refresh still in flight at exit wrote the file back after it was
+   * removed (#182).
+   */
+  recordWrite: Promise<void>;
 }
 
 /**
@@ -155,6 +161,11 @@ export class Supervisor {
    * Whether Claude's trust dialog would block a run in `dir` (the start precondition, checked
    * ahead): untrusted, and not a directory Captain may trust itself.
    */
+  /** Claude's recorded trust for `dir`, without writing anything. */
+  trustState(dir: string): Promise<TrustState> {
+    return this.opts.trust(dir);
+  }
+
   async trustBlocked(dir: string): Promise<boolean> {
     if ((await this.opts.trust(dir)) !== 'untrusted') return false;
     return !(await this.opts.grantTrust(dir)) || (await this.opts.trust(dir)) === 'untrusted';
@@ -291,6 +302,7 @@ export class Supervisor {
       takenOver: false,
       recordSeq: 0,
       recordApplied: 0,
+      recordWrite: Promise.resolve(),
     };
     m.procTimer.unref();
     keyframes.start();
@@ -316,6 +328,7 @@ export class Supervisor {
       for (const s of sinks) s.ended(final);
       sinks.clear();
       log.end();
+      await m.recordWrite;
       await rm(join(dir, 'proc.json'), { force: true });
       this.opts.hooks.exited(runId, final);
       return final;
@@ -342,7 +355,14 @@ export class Supervisor {
         tree: tree.map((p) => ({ pid: p.pid, start: p.start })),
         updatedAt: new Date().toISOString(),
       };
-      await writeProcRecord(join(this.runDir(m.runId), 'proc.json'), m.lastRecord);
+      const rec = m.lastRecord;
+      const write = m.recordWrite.then(async () => {
+        // The run ended while this waited: its proc.json is being removed, not refreshed.
+        if (!this.runs.has(m.runId)) return;
+        await writeProcRecord(join(this.runDir(m.runId), 'proc.json'), rec);
+      });
+      m.recordWrite = write.catch(() => undefined);
+      await write;
     } catch (err) {
       this.opts.log.warn('proc record refresh failed', { runId: m.runId, ...errorFields(err) });
     }
@@ -358,6 +378,18 @@ export class Supervisor {
 
   probe(runId: RunId): ScreenProbe | null {
     return this.runs.get(runId)?.screen.probe() ?? null;
+  }
+
+  /**
+   * The screen once everything received so far is parsed. The terminal parses output a moment
+   * after it arrives, so a probe right then can miss what just came: a trust dialog printed just
+   * before a pending probe fired was never seen, and nothing printed after it (CI, #179).
+   */
+  async probeParsed(runId: RunId): Promise<ScreenProbe | null> {
+    const m = this.runs.get(runId);
+    if (m === undefined) return null;
+    await m.screen.flush();
+    return this.runs.get(runId) === m ? m.screen.probe() : null;
   }
 
   text(runId: RunId, lines: number): { text: string; cols: number; rows: number } | null {

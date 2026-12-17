@@ -3,7 +3,12 @@ import { expect, test } from './fixtures.ts';
 test('a live run shows its terminal; messages go to the agent', async ({ app }) => {
   await app.getByRole('link', { name: 'Model-agnostic agent adapters' }).click();
   await app.getByRole('link', { name: 'Codex adapter' }).click();
-  await expect(app.getByRole('heading', { name: 'Codex adapter' })).toBeVisible();
+  // The page title, exactly: the parent's PLAN.md also has a "Codex adapter" heading (#169), and
+  // its leader's terminal is live too, so a looser check passed before the page changed and the
+  // message went into the parent's box, which then unmounted (CI hang, #179).
+  await expect(
+    app.getByRole('heading', { level: 1, name: 'Codex adapter', exact: true }),
+  ).toBeVisible();
 
   const terminal = app.getByTestId('terminal');
   await expect(terminal).toHaveAttribute('data-phase', 'live');
@@ -35,6 +40,9 @@ test('Run starts a run whose terminal streams, then Stop ends it', async ({ app 
 test('take over sends keystrokes to the terminal until handed back', async ({ app }) => {
   await app.getByRole('link', { name: 'Wiki ↔ task backlinks + superseded' }).click();
   await app.getByRole('link', { name: 'FTS over wiki pages' }).click();
+  await expect(
+    app.getByRole('heading', { level: 1, name: 'FTS over wiki pages', exact: true }),
+  ).toBeVisible();
   const terminal = app.getByTestId('terminal');
   await expect(terminal).toHaveAttribute('data-phase', 'live');
 

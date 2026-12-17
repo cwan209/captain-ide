@@ -101,6 +101,11 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`;
     expect(runs.items.map((r) => r.role)).toEqual(['worker']);
     await w.cap`run stop ${run.id} --yes`;
+
+    // Fixed by hand; the person verifies again (TUI t) and a pass finishes the task from todo.
+    verifyCommands(w, ['true']);
+    await w.capJson`task verify ${task.id}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
@@ -163,6 +168,122 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     const [ask] = (await asksOf(w, task.id)).filter((a) => a.kind === 'stuck');
     expect(ask?.body).toMatch(/verdict is void/);
     expect((await getTask(w, task.id)).intent).toBe('verify');
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('after three failed checks the next one goes to the person, not the leader', async () => {
+    const w = await world({ agents: { leader: 'idle', verifier: 'verify-partial' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    const routes: string[] = [];
+    for (let round = 1; round <= 3; round++) {
+      await w.capJson`task verify ${task.id}`;
+      await until(`failed check ${String(round)}`, async () =>
+        (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail' && a.state === 'open'),
+      );
+      const open = (await asksOf(w, task.id)).find(
+        (a) => a.kind === 'verify_fail' && a.state === 'open',
+      );
+      routes.push(open?.routeTo ?? '');
+      await w.capJson`ask dismiss ${open?.id ?? ''}`;
+    }
+    expect(routes).toEqual([`leader:${leader.id}`, `leader:${leader.id}`, 'user']);
+  });
+
+  test("a leader's answer to a failed check of an idle task checks it again", async () => {
+    const w = await world({
+      agents: { leader: 'leader-answers', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    await w.capJson`run start ${root.id} --role leader`;
+    await w.capJson`task verify ${task.id}`;
+    // The leader answers the first failure; nobody works on the task, so it is checked again.
+    await until('a second failed check', async () => {
+      const fails = (await asksOf(w, task.id)).filter((a) => a.kind === 'verify_fail');
+      return fails.length === 2 && fails.some((a) => a.state === 'answered');
+    });
+    const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+      (r) => r.role === 'verifier' && r.taskId === task.id,
+    );
+    expect(verifiers).toHaveLength(2);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test("the person's answer to a failed check reaches the leader, then the task is checked again", async () => {
+    const w = await world({
+      agents: { leader: 'idle', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    await w.capJson`task verify ${task.id}`;
+    await until('a failed check', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail' && a.state === 'open'),
+    );
+    const first = (await asksOf(w, task.id)).find((a) => a.kind === 'verify_fail');
+    await w.capJson`ask route ${first?.id ?? ''} --route-to user`;
+    await w.capJson`ask answer ${first?.id ?? ''} --text ${'README 不用改，再验一次'}`;
+
+    await until('a second check', async () => {
+      const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+        (r) => r.role === 'verifier' && r.taskId === task.id,
+      );
+      return verifiers.length === 2;
+    });
+    const log = w.agentLog();
+    const pids = new Set(
+      log.filter((e) => e.t === 'start' && e['runId'] === leader.id).map((e) => e.pid),
+    );
+    const heard = log
+      .filter((e) => e.t === 'input' && pids.has(e.pid))
+      .map((e) => String(e['text']));
+    expect(heard.some((t) => t.includes('README 不用改') && t.includes('Rank results'))).toBe(true);
+  });
+
+  test('a change a verifier leaves behind is undone and the task checked again', async () => {
+    const w = await world({ agents: { verifier: 'verify-edits-once' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Fix typo'} --brief ${'fix'} --acceptance ${'no typo'}`;
+    await w.capJson`task set ${task.id} --intent verify --expect-version ${task.version}`;
+    await w.capJson`task verify ${task.id}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
+    expect((await asksOf(w, task.id)).filter((a) => a.kind === 'stuck')).toEqual([]);
+    const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+      (r) => r.role === 'verifier' && r.taskId === task.id,
+    );
+    expect(verifiers).toHaveLength(2);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a done task checked again by a person that comes back partial reopens (#183)', async () => {
+    const w = await world({ agents: { verifier: 'verify-split' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Parse dates'} --brief ${'parse'} --acceptance ${'parses\nhas tests'}`;
+    await w.capJson`task verify ${task.id} --model ${'haiku'}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
+
+    // TUI `t` on the finished task: this time the check finds a gap.
+    await w.capJson`task verify ${task.id} --model ${'sonnet'}`;
+    await until('the task to reopen', async () => (await getTask(w, task.id)).intent === 'todo');
+    const asks = await asksOf(w, task.id);
+    expect(asks).toEqual([
+      expect.objectContaining({ kind: 'verify_fail', state: 'open', routeTo: 'user' }),
+    ]);
+    expect(asks[0]?.body).toMatch(/partial \(1\/2\):\s+no test for empty input/);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
