@@ -88,7 +88,7 @@ export interface ClaudeSandboxSettings {
     autoAllowBashIfSandboxed: boolean;
     allowUnsandboxedCommands: boolean;
     filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite: string[] };
-    network: { allowUnixSockets: string[]; allowedDomains: string[] };
+    network: { allowUnixSockets: string[]; allowedDomains: string[]; allowLocalBinding?: true };
   };
   permissions: { deny: string[] };
 }
@@ -138,6 +138,7 @@ export function buildSandbox(s: SandboxSpec): ClaudeSandboxSettings {
           ...(s.sshAgentSocket === undefined ? [] : [s.sshAgentSocket]),
         ],
         allowedDomains: [...s.allowedDomains],
+        ...(s.allowLocalBinding === true ? { allowLocalBinding: true as const } : {}),
       },
     },
     // Permission paths: `//` starts an absolute path. Only exact secrets: a broad Edit deny on

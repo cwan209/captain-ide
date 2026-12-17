@@ -47,6 +47,10 @@ describe('agent Bash: open inside the sandbox, dangerous commands denied (Luke 1
 
   test('Captain keeps its own policy', () => {
     expect(withRoleRules('captain', { allowRules: ['Read'] })).toEqual({ allowRules: ['Read'] });
+    // Their tests may start a local server; a leader never runs code (M4 acceptance, 12/17).
+    expect(withRoleRules('worker', undefined).localBinding).toBe(true);
+    expect(withRoleRules('verifier', undefined).localBinding).toBe(true);
+    expect(withRoleRules('leader', undefined).localBinding).toBeUndefined();
   });
 
   test('a leader is locked: no edit tools, read-only worktree, nothing it may be asked into', () => {
