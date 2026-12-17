@@ -761,7 +761,7 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 （协议 1.12.0，`plan.submit`，备注显示在卡片上）；不再按“树停 3 秒”自动开（Mac mini 12/17 发现会开出半成品，Luke 定：Captain 说好了才开）。
 兜底：每次 Captain 回合结束，给“没有开着的 review，且最近一次关闭早于子树最后一次改动”的等批树开一条（作者 system）。
 草稿都批完 → answered `approved`；取消或归档 → dismissed。**回答它就是打回**：备注以用户消息发给 Captain（Captain 没在跑就由这条消息启动），
-树保持草稿，Captain 改完再 submit。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；
+树保持草稿，Captain 改完再 submit。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；没有卡片的草稿树（人自己 `^b c` 建的）`y` 按两次批准；
 卡片列出批准会被拒的叶子（缺 brief / 完成条件）、没选的拆分方案、Captain 的备注。
 
 ### 5.5 评论（计划评审）
@@ -2120,6 +2120,10 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
   - 把批准态的树改回 workspace（`repo: null` 或 `noRepo: false`）也要检查。
   - 新方法 `system.repos`（`capi repos`）列出 workspace 下的仓库，以及 workspace 本身是不是仓库。
   - TUI 新建任务（`^b c`）：workspace 不是仓库时，第二步问“在哪个仓库”，列出仓库名，`-` 表示不用仓库。
+  - `^b c` 建的是**草稿**（`phase: 'draft'`，12/17 M4 终验：以前建出来就是已批准的卡片，走不了计划审阅，只能退回
+    `capi task new --phase draft`）。之后 `+` 加子任务或 `^b C` 让 Captain 拆，看过再批准；没有评审卡片时任务页 `y` 按两次批准，
+    同 plan 页的 `y y`。一步就能做完的任务也要先写 brief 和验收标准（`m` 菜单里改），`plan.approve` 对没有子任务的草稿也这样要求。
+    草稿节点的菜单不给“启动 run / 换模型重跑 / 标为完成 / 验收”，`t` 也拒绝并提示先按 y 批准。
   - Captain 的提示：不是仓库里的代码的活用 `--no-repo`；拿不准用哪个仓库、或要不要仓库，就问。
 - 调度器顺带修（同一段代码，12/17 Luke 的安装暴露）：启动失败的 stuck ask 每个任务只留一条（以前每次 daemon 重启
   就多一条，3 次重启攒了 9 条），之后成功启动就关掉它；leader 启动失败也建 ask（以前只写日志）；ask 正文带上错误的 hint。
@@ -2368,7 +2372,8 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
   换了 HOME 就失效（Mac mini 实测）。
 - **关键用户路径（12/17 起以 TUI 为主，§9.5）**：在真 pty 里起 `capi tui`（160×45，按键和 SGR 鼠标照终端的字节发）→ `^b c` 建主任务 →
   `^b C` 在聊天框让 Captain 拆成三个子任务（`capi task new --parent`）并回复 → `capi task tree` 看到三个 → `^b 1` 任务页的树里看到三个、
-  进度 0/3 → 一个子任务标 done（1/3）→ 点"Say hello"、启动 run，真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
+  进度 0/3 → 一个子任务标 done（1/3）→ `y` 批准计划（`^b c` 建的是草稿；第三个子任务先用依赖挡在 Say hello 后面）→ 点"Say hello"，
+  调度器启动它的 run（没启动就从 `^b :` 起），真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
   停 run → `^b d` 退出、daemon 照常 → **网页版轻量检查**：一次性链接打开、看到这个任务、在 Needs you 里回答一个问题 → `capi uninstall --purge`。
   TUI 还没有键的操作（启动/停止 run、标 done，#124）先走 TUI 里的 `^b :` 命令行，键做好后换成键。
   截图是把 headless xterm 读到的屏幕（含颜色）画成页面再截，pty 和屏幕内容是真的；不截 Terminal.app 窗口，因为无人值守的每晚运行

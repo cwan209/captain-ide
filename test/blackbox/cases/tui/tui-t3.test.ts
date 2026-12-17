@@ -204,6 +204,47 @@ describe.skipIf(!realDaemonAvailable())('capi tui T3', { timeout: 120_000 }, () 
     expect(await tui.exited).toBe(0);
   });
 
+  test('^b c makes a one-step draft: no run until y y approves it', async () => {
+    const w = await world();
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('还没有任务');
+    tui.write(`${CTRL_B}c`);
+    await tui.waitFor('新主任务');
+    tui.write('Solo 任务\r');
+    await tui.waitFor('▸ 📝 Solo 任务');
+    const solo = (await w.capJson<{ nodes: Task[] }>`task tree`).nodes.find(
+      (t) => t.title === 'Solo 任务',
+    );
+    if (!solo) throw new Error('Solo 任务 was not created');
+    expect(solo.phase).toBe('draft');
+
+    tui.write('\r');
+    await tui.waitFor('home ›');
+    tui.write('t');
+    await tui.waitFor('草稿还没批准，先按 y 批准');
+    tui.write('m');
+    const menu = await tui.waitFor('加子任务…');
+    expect(menu).not.toContain('启动 run');
+    expect(menu).not.toContain('验收（跑 verifier）');
+    tui.write('q');
+
+    // A leaf needs a brief and acceptance before approval, as Captain's leaves do.
+    tui.write('y');
+    await tui.waitFor('再按一次 y');
+    tui.write('y');
+    await tui.waitFor('批准被拒');
+    await w.capJson`task set ${solo.id} --brief ${'Say hi'} --acceptance ${'It said hi'} --expect-version ${(await getTask(w, solo.id)).version}`;
+    // y approves at the version the TUI has: wait for the edit to reach it.
+    await tui.waitFor('Say hi');
+    tui.write('y');
+    await tui.waitFor('再按一次 y');
+    tui.write('y');
+    await tui.waitFor('已批准');
+    await until(async () => ((await getTask(w, solo.id)).phase === 'approved' ? true : undefined));
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
   test('^b c creates, ^b , renames, ^b & twice archives, ^b : runs capi', async () => {
     const w = await world();
     await w.capJson`task new ${'Seed 任务'}`;
@@ -213,16 +254,18 @@ describe.skipIf(!realDaemonAvailable())('capi tui T3', { timeout: 120_000 }, () 
     tui.write(`${CTRL_B}c`);
     await tui.waitFor('新主任务');
     tui.write('Gamma 任务\r');
-    await tui.waitFor('▸ ⚪ Gamma 任务');
+    await tui.waitFor('▸ 📝 Gamma 任务');
     const tree = await w.capJson<{ nodes: Task[] }>`task tree`;
     const gamma = tree.nodes.find((t) => t.title === 'Gamma 任务');
     expect(gamma).toBeDefined();
     if (!gamma) return;
+    // A new task is a draft: it goes through plan review before anything runs.
+    expect(gamma.phase).toBe('draft');
 
     tui.write(`${CTRL_B},`);
     await tui.waitFor('改名');
     tui.write('\x15Delta 任务\r');
-    await tui.waitFor('▸ ⚪ Delta 任务');
+    await tui.waitFor('▸ 📝 Delta 任务');
     expect((await getTask(w, gamma.id)).title).toBe('Delta 任务');
 
     tui.write(`${CTRL_B}&`);
