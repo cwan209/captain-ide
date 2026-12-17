@@ -73,17 +73,22 @@ function issuesOf(data: unknown): string[] {
   });
 }
 
-/** Keep only `fields` on every object inside top-level arrays (items, nodes, events…). */
+/**
+ * Keep only `fields` on every object inside top-level arrays (items, nodes, events…). An array whose
+ * objects have none of the fields is left whole: `task tree --fields title` must not turn `deps`
+ * (edges, no title) into rows of empty objects (#194).
+ */
 function project(data: unknown, fields: readonly string[]): unknown {
-  const pick = (o: unknown): unknown => {
-    if (typeof o !== 'object' || o === null || Array.isArray(o)) return o;
-    const src = o as Record<string, unknown>;
-    return Object.fromEntries(fields.filter((f) => f in src).map((f) => [f, src[f]]));
-  };
-  if (Array.isArray(data)) return data.map(pick);
-  if (typeof data !== 'object' || data === null) return data;
+  const isObj = (o: unknown): o is Record<string, unknown> =>
+    typeof o === 'object' && o !== null && !Array.isArray(o);
+  const pick = (o: unknown): unknown =>
+    isObj(o) ? Object.fromEntries(fields.filter((f) => f in o).map((f) => [f, o[f]])) : o;
+  const pickAll = (a: readonly unknown[]): unknown[] =>
+    a.some((o) => isObj(o) && fields.some((f) => f in o)) ? a.map(pick) : [...a];
+  if (Array.isArray(data)) return pickAll(data);
+  if (!isObj(data)) return data;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(data)) out[k] = Array.isArray(v) ? v.map(pick) : v;
+  for (const [k, v] of Object.entries(data)) out[k] = Array.isArray(v) ? pickAll(v) : v;
   return out;
 }
 
