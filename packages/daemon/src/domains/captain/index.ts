@@ -18,6 +18,8 @@ export interface CaptainDomainOptions {
   model: string;
   checkpointEveryMs?: number;
   checkpointAtCtxPct?: number;
+  askTtlMs?: number;
+  tickMs?: number;
 }
 
 export interface CaptainDomain {
@@ -42,12 +44,13 @@ export function createCaptainDomain(opts: CaptainDomainOptions): CaptainDomain {
     ...(opts.checkpointAtCtxPct === undefined
       ? {}
       : { checkpointAtCtxPct: opts.checkpointAtCtxPct }),
+    ...(opts.askTtlMs === undefined ? {} : { askTtlMs: opts.askTtlMs }),
   });
   return {
     service,
     recover: async () => {
       await service.recover();
-      service.startCheckpointNudges();
+      service.startCheckpointNudges(opts.tickMs);
     },
     stop: async () => {
       await service.beforeShutdown();

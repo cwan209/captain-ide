@@ -73,12 +73,19 @@ export function buildDigest(core: Core, note: string, nowIso: string): string {
 }
 
 /** What a fresh Captain session is told first (`capi captain prime`). Empty with no checkpoint. */
-export function primeText(checkpoint: Checkpoint | null): string {
+export function primeText(
+  checkpoint: Checkpoint | null,
+  lastFromPerson: string | null = null,
+): string {
   if (checkpoint === null) return '';
   return [
     `[system] You are continuing from Captain checkpoint ${shortId(checkpoint.id)} (${checkpoint.createdAt}).`,
     'An earlier Captain session wrote it before ending; the task tree and asks below were true then.',
     'Check `capi task tree --json` and `capi ask list --state open --json` for what changed since.',
+    // Without a date the note reads as current however old it is: a question from days ago came
+    // back in every fresh session.
+    `The person last wrote to you ${lastFromPerson === null ? 'never' : `at ${lastFromPerson}`}.`,
+    'Do not ask again what an open ask already asks. Drop note items the person has not engaged with.',
     '',
     checkpoint.digest,
   ].join('\n');
