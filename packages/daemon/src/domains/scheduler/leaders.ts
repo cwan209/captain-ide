@@ -4,6 +4,7 @@ import {
   shortId,
   TaskIdSchema,
   type Actor,
+  type AskId,
   type Event,
   type Run,
   type RunId,
@@ -13,7 +14,7 @@ import {
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { StartRunRequest } from '../runs/index.ts';
-import { clearStartFailure, raiseStartFailure } from './stuck.ts';
+import { clearStartFailure, raiseStartFailure, startBlocked } from './stuck.ts';
 
 export interface LeaderDeps {
   core(): Core;
@@ -32,6 +33,9 @@ export interface LeaderDeps {
 }
 
 const FINISHED = new Set(['done', 'cancelled']);
+
+/** A run that holds or is about to hold a process. */
+const alive = (r: Run): boolean => r.state === 'queued' || isLive(r.state);
 
 /**
  * What a leader is for (§11). The brief says it because the role prompt is shared by every
@@ -146,22 +150,46 @@ export class Leaders {
       const below = subtree(root.id);
       if (below.length === 0) continue;
       const leader = this.currentLeader(root);
-      const alive = leader !== null && (leader.state === 'queued' || isLive(leader.state));
+      const isAlive = leader !== null && alive(leader);
 
       if (FINISHED.has(root.intent)) {
-        if (alive) await this.stop(leader.id, root);
+        // Every live leader of the tree, not only the recorded one.
+        const others = this.d
+          .core()
+          .query.runs.list({ taskId: root.id, limit: 200 })
+          .items.filter((r) => r.role === 'leader' && alive(r) && r.id !== leader?.id);
+        if (isAlive) await this.stop(leader.id, root);
+        for (const r of others) await this.stop(r.id, root);
         continue;
       }
       const open = below.filter((n) => !FINISHED.has(n.intent));
+      // A finished tree whose check fails again (a person's `t` after tightening acceptance) is
+      // back in todo with every subtask done: no leaf to start, and its leader was stopped. Left
+      // so it sat for good on the Mac mini (12/17) and the person's answer reached nobody. A new
+      // leader takes the failure; one per failed check, so a leader that quits isn't restarted.
+      const failedCheck =
+        open.length === 0 && root.intent === 'todo' && root.phase === 'approved'
+          ? unansweredFailure(core, root.id, below)
+          : null;
+      if (failedCheck !== null && !isAlive) {
+        if (leader !== null && leader.createdAt >= failedCheck.createdAt) continue;
+        if (this.failed.get(root.id) === root.version || startBlocked(core, root)) continue;
+        // In its brief, not as news: news waits for the next pass, which may not come.
+        await this.start(
+          root,
+          `## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n${failedCheck.body}\n\nAdd subtasks for what is missing (\`capi task new <title> --parent ${root.id} …\`); Captain checks the task again once they are done. If nothing needs to change, answer the ask ${failedCheck.id} and say why. The person may answer it too; you will hear that.`,
+        );
+        continue;
+      }
       if (leader === null) {
         // Start only for a plan that is under way: approved and with work left.
         if (root.phase !== 'approved' || open.length === 0) continue;
         if (!open.some((n) => n.phase === 'approved')) continue;
-        if (this.failed.get(root.id) === root.version) continue;
+        if (this.failed.get(root.id) === root.version || startBlocked(core, root)) continue;
         await this.start(root);
         continue;
       }
-      if (!alive) continue;
+      if (!isAlive) continue;
       // A task between the root and the leaves is never a ready leaf, so no worker takes it: once
       // its own subtasks are done it is verified like the root (blackbox m3/journey, 12/17).
       for (const mid of below) {
@@ -182,7 +210,9 @@ export class Leaders {
           await this.handOver(mid, root.id);
         }
       }
-      if (open.length === 0 && !this.toldDone.has(root.id)) {
+      // Not while its last check's failure is open: checking again before anyone acted on it
+      // would only fail again.
+      if (open.length === 0 && failedCheck === null && !this.toldDone.has(root.id)) {
         this.toldDone.add(root.id);
         if (this.d.verifyTree === undefined || root.intent !== 'todo') {
           this.note(
@@ -206,13 +236,26 @@ export class Leaders {
    * hear nothing and never be stopped.
    */
   private currentLeader(root: TaskNode): Run | null {
-    if (root.leaderRunId === null) return null;
     const core = this.d.core();
-    let leader = core.query.runs.get({ id: root.leaderRunId }).run;
-    if (leader.state === 'queued' || isLive(leader.state)) return leader;
     const leaders = core.query.runs
       .list({ taskId: root.id, limit: 200 })
       .items.filter((r) => r.role === 'leader');
+    // A leader someone started by hand (`capi run start --role leader`) is the tree's leader too:
+    // unrecorded, the scheduler started a second one beside it, and finishing the tree stopped
+    // only that one (#182 thread, 12/17).
+    const adopt = (run: Run): Run => {
+      const out = core.cmd.tasks.setLeader(
+        { actor: 'system', now: this.d.now() },
+        { id: root.id, runId: run.id },
+      );
+      this.d.bus.emit('core.events', out.events);
+      this.d.log.info('leader adopted', { task: root.id, run: run.id });
+      return run;
+    };
+    const live = leaders.find(alive);
+    if (root.leaderRunId === null) return live === undefined ? null : adopt(live);
+    let leader = core.query.runs.get({ id: root.leaderRunId }).run;
+    if (alive(leader)) return leader;
     const seen = new Set<RunId>([leader.id]);
     for (;;) {
       const from: RunId = leader.id;
@@ -221,6 +264,7 @@ export class Leaders {
       seen.add(next.id);
       leader = next;
     }
+    if (!alive(leader) && live !== undefined) return adopt(live);
     if (leader.id === root.leaderRunId) return leader;
     const out = core.cmd.tasks.setLeader(
       { actor: 'system', now: this.d.now() },
@@ -307,10 +351,11 @@ export class Leaders {
     ].join('\n');
   }
 
-  private async start(root: TaskNode): Promise<void> {
+  /** Whether the leader started; a failure is logged and filed as an ask. */
+  private async start(root: TaskNode, extra?: string): Promise<boolean> {
     const core = this.d.core();
     try {
-      const brief = `${core.query.tasks.brief({ id: root.id }).brief}\n\n${LEADER_GUIDE.replaceAll('<id>', root.id)}`;
+      const brief = `${core.query.tasks.brief({ id: root.id }).brief}\n\n${LEADER_GUIDE.replaceAll('<id>', root.id)}${extra === undefined ? '' : `\n\n${extra}`}`;
       const run = await this.d.startRun(
         {
           taskId: root.id,
@@ -329,6 +374,7 @@ export class Leaders {
       this.notes.delete(root.id);
       this.d.log.info('leader started', { task: root.id, run: run.id });
       clearStartFailure({ core, bus: this.d.bus, now: this.d.now() }, root.id);
+      return true;
     } catch (err) {
       this.failed.set(root.id, root.version);
       this.d.log.error('could not start a leader', { task: root.id, ...errorFields(err) });
@@ -338,6 +384,7 @@ export class Leaders {
       } catch (askErr) {
         this.d.log.error('could not raise an ask', errorFields(askErr));
       }
+      return false;
     }
   }
 
@@ -349,4 +396,20 @@ export class Leaders {
       this.d.log.warn('could not stop a leader', { run: runId, ...errorFields(err) });
     }
   }
+}
+
+/**
+ * The open verify_fail ask on a tree's root that nothing has answered yet: no subtask changed since
+ * it was filed. Once one has (the leader added work and it got done), the tree is checked again.
+ */
+function unansweredFailure(
+  core: Core,
+  rootId: TaskId,
+  below: readonly TaskNode[],
+): { id: AskId; body: string; createdAt: string } | null {
+  const ask = core.query.asks
+    .list({ taskId: rootId, state: 'open', limit: 200 })
+    .items.find((a) => a.kind === 'verify_fail');
+  if (ask === undefined) return null;
+  return below.some((n) => n.updatedAt > ask.createdAt) ? null : ask;
 }

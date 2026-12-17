@@ -109,6 +109,12 @@ export class ShipTrees {
     );
     const url = created.code === 0 ? PR_URL.exec(created.stdout)?.[0] : undefined;
     if (url === undefined) {
+      // An origin on this disk (a test setup, a bare repo) has no PRs: the push was the whole job,
+      // and an ask about it was noise for the person (Mac mini 12/17).
+      if ((await this.d.worktrees.localOriginDir(repo)) !== undefined) {
+        this.note(task.id, `Pushed ${branch} to origin, a local repository: no PR to open.`);
+        return null;
+      }
       this.ask(task, `Pushed ${branch}, but gh could not open a PR: ${created.stderr.trim()}`);
       return null;
     }

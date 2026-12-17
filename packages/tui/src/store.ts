@@ -5,6 +5,7 @@ import {
   type MethodName,
   type ParamsOf,
   type ResultOf,
+  TaskSchema,
   type Topic,
 } from '@captain/protocol';
 import type { ClientOptions, Connection } from '@captain/cli';
@@ -126,7 +127,29 @@ export class Store {
   ): Promise<ResultOf<M>> {
     const conn = this.conn;
     if (!conn) throw new Error('not connected to captaind');
-    return METHODS[method].result.parse(await conn.call(method, params, opts)) as ResultOf<M>;
+    const result = METHODS[method].result.parse(
+      await conn.call(method, params, opts),
+    ) as ResultOf<M>;
+    if (opts.dryRun !== true) this.applyTask(result);
+    return result;
+  }
+
+  /**
+   * A call that returns the task it changed: take its fields now rather than when the event's
+   * re-read lands. Otherwise a second edit right after the first carries the old version and is
+   * refused as a conflict with the person's own edit (seen as a CI flake, #179).
+   */
+  private applyTask(result: unknown): void {
+    if (typeof result !== 'object' || result === null || !('task' in result)) return;
+    const parsed = TaskSchema.safeParse(result.task);
+    if (!parsed.success) return;
+    const t = parsed.data;
+    const i = this.data.nodes.findIndex((n) => n.id === t.id);
+    const cur = this.data.nodes[i];
+    if (cur === undefined || cur.version >= t.version) return;
+    const nodes = [...this.data.nodes];
+    nodes[i] = { ...cur, ...t };
+    this.set({ nodes });
   }
 
   /** Read the tree again now: after a CAS conflict, so the next edit starts from what is stored. */

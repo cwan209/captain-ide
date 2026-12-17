@@ -1,5 +1,5 @@
 import type { Core } from '@captain/core';
-import { CaptainError, type TaskId } from '@captain/protocol';
+import { CaptainError, type AskId, type TaskId } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 
 /** Every ask this module raises starts so: how it finds its own asks again. */
@@ -18,14 +18,21 @@ export interface StuckDeps {
  */
 export function raiseStartFailure(
   d: StuckDeps,
-  task: { id: TaskId; title: string },
+  task: { id: TaskId; title: string; updatedAt: string },
   what: string,
   err: unknown,
 ): void {
-  const open = d.core.query.asks
-    .list({ taskId: task.id, state: 'open', limit: 200 })
-    .items.some((a) => a.kind === 'stuck' && a.body.startsWith(LEAD));
-  if (open) return;
+  const open = startFailures(d.core, task.id);
+  if (open.some((a) => a.createdAt >= task.updatedAt)) return;
+  // An ask from before the task last changed describes an earlier attempt; replace it, so that
+  // its date says the failure is current (startBlocked).
+  for (const a of open) {
+    const out = d.core.cmd.asks.dismiss(
+      { actor: 'system', now: d.now },
+      { id: a.id, reason: 'failed again' },
+    );
+    d.bus.emit('core.events', out.events);
+  }
   const message = err instanceof Error ? err.message : String(err);
   // The hint is how to fix it (`capi task set … --repo …`); the ask is where the person reads it.
   const hint = err instanceof CaptainError && err.hint !== undefined ? ` Fix: ${err.hint}.` : '';
@@ -39,6 +46,22 @@ export function raiseStartFailure(
     },
   );
   d.bus.emit('core.events', out.events);
+}
+
+function startFailures(core: Core, taskId: TaskId): { id: AskId; createdAt: string }[] {
+  return core.query.asks
+    .list({ taskId, state: 'open', limit: 200 })
+    .items.filter((a) => a.kind === 'stuck' && a.body.startsWith(LEAD));
+}
+
+/**
+ * The task failed to start and nobody changed it since: its open start-failure ask is newer than
+ * its last change. The scheduler's own memory of failures is lost on restart, so without this a
+ * task that can never start (no repository on Luke's install, 12/17) was tried again on every
+ * daemon restart, for good.
+ */
+export function startBlocked(core: Core, task: { id: TaskId; updatedAt: string }): boolean {
+  return startFailures(core, task.id).some((a) => a.createdAt >= task.updatedAt);
 }
 
 /** It started after all (fixed, or a restart retried it): its old start-failure ask is moot. */

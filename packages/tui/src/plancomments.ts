@@ -1,7 +1,7 @@
 import type { CommentField, CommentThread, PlanSection } from '@captain/protocol';
 import type { MdRow, MdSeg } from './markdown.ts';
 import type { Data, PlanDoc } from './model.ts';
-import { wrap } from './width.ts';
+import { textWidth, truncate, wrap } from './width.ts';
 
 /** Same as core's anchor context (comments/anchor.ts): enough to tell repeats apart. */
 const CONTEXT_CHARS = 32;
@@ -155,16 +155,26 @@ function threadRows(t: CommentThread, width: number, orphan = false): PlanRow[] 
   const out: PlanRow[] = [];
   const label = t.label === null ? '' : `[${t.label}] `;
   const where = t.field === 'node' ? '（整个节点）' : orphan ? `「${firstLine(t.quote)}」` : '';
+  const push = (text: string, tone: 'head' | 'body') => {
+    out.push({ kind: 'comment', thread: t, text, tone });
+  };
+  const body = (text: string, first: number) => {
+    // The lead takes room on the first row only (a label can be long); later rows hang at 7.
+    const head = wrap(text, first)[0] ?? '';
+    // wrap's rows are prefixes of the text (a break drops only the space it broke at).
+    const tail = text.slice(head.length).replace(/^ +/, '').replace(/^\n/, '');
+    return tail === '' ? [head] : [head, ...wrap(tail, Math.max(8, width - 7))];
+  };
   t.comments.forEach((c, i) => {
-    const lead = i === 0 ? `  💬 ${label}${where}` : '     ↳ ';
-    const lines = wrap(`${who(c.author)}：${c.body}`, Math.max(8, width - 7));
-    lines.forEach((l, j) => {
-      out.push({
-        kind: 'comment',
-        thread: t,
-        text: `${j === 0 ? lead : ' '.repeat(7)}${l}`,
-        tone: i === 0 && j === 0 ? 'head' : 'body',
-      });
+    let lead = i === 0 ? `  💬 ${label}${where}` : '     ↳ ';
+    const text = `${who(c.author)}：${c.body}`;
+    if (width - textWidth(lead) < 8) {
+      // Too narrow to share a row: the lead gets its own and the words all hang below it.
+      push(truncate(lead, width), i === 0 ? 'head' : 'body');
+      lead = ' '.repeat(7);
+    }
+    body(text, Math.max(8, width - textWidth(lead))).forEach((l, j) => {
+      push(`${j === 0 ? lead : ' '.repeat(7)}${l}`, i === 0 && j === 0 ? 'head' : 'body');
     });
   });
   return out;

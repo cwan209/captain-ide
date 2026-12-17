@@ -12,6 +12,31 @@ export interface CommandTable {
   match(words: readonly string[]): { command: Command; rest: string[] } | null;
   /** Commands whose path starts with these words, for `capi task` → list of task verbs. */
   under(words: readonly string[]): Command[];
+  /**
+   * A command spelled the way an agent guesses it: by the method's own name (`capi task addDep`,
+   * `capi task update`, `add-dep`) or a common synonym (`task edit`). Only after `match` fails.
+   */
+  guess(words: readonly string[]): { command: Command; rest: string[] } | null;
+}
+
+/** Verbs agents reach for, by the method verb they mean (Captain on the Mac mini, 12/17). */
+const SYNONYMS: Readonly<Record<string, string>> = {
+  edit: 'update',
+  modify: 'update',
+  change: 'update',
+  patch: 'update',
+  add: 'create',
+  depend: 'adddep',
+  dep: 'adddep',
+  adddependency: 'adddep',
+  dependon: 'adddep',
+  blockedby: 'adddep',
+  removedependency: 'removedep',
+  rmdep: 'removedep',
+};
+
+function verbKey(word: string): string {
+  return word.toLowerCase().replace(/[-_]/g, '');
 }
 
 export function commandPath(m: MethodDef): readonly string[] {
@@ -55,6 +80,18 @@ export function buildCommands(methods: Readonly<Record<string, MethodDef>>): Com
     },
     under(words) {
       return commands.filter((c) => words.every((w, i) => c.path[i] === w));
+    },
+    guess(words) {
+      const [noun, verb] = words;
+      if (noun === undefined || verb === undefined || verb.startsWith('-')) return null;
+      const key = SYNONYMS[verbKey(verb)] ?? verbKey(verb);
+      const hit = commands.find((c) => {
+        const [mNoun, mVerb] = c.method.name.split('.');
+        return (
+          c.path[0] === noun && mNoun === noun && mVerb !== undefined && verbKey(mVerb) === key
+        );
+      });
+      return hit === undefined ? null : { command: hit, rest: words.slice(2) };
     },
   };
 }

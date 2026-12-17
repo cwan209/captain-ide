@@ -145,6 +145,11 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     for (const r of (await w.capJson<{ items: Run[] }>`run list --task-id ${second.id}`).items) {
       await w.cap`run stop ${r.id} --yes`;
     }
+    const dry = await w.capJson<{
+      repo: string | null;
+      dir: string | null;
+    }>`task delete ${root.id} --dry-run`;
+    expect(dry).toMatchObject({ repo: null, dir });
     const keep = await w.cap`task delete ${root.id} --yes --json`;
     expect(keep.code).not.toBe(0);
     expect(existsSync(dir)).toBe(true);
@@ -152,6 +157,20 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     expect(gone.code).toBe(0);
     expect(existsSync(dir)).toBe(false);
     expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('delete --dry-run names the repository a tree works in (#183)', async () => {
+    const ws = workspace();
+    const w = await world({ env: { CAPTAIN_WORKSPACE: ws } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'In alpha'} --repo alpha`;
+    const dry = await w.capJson<{
+      repo: string | null;
+      dir: string | null;
+    }>`task delete ${task.id} --dry-run`;
+    expect(dry).toMatchObject({ repo: join(ws, 'alpha'), dir: null });
+    // Its repository gone: nothing to name, and the dry run still answers.
+    rmSync(join(ws, 'alpha'), { recursive: true, force: true });
+    expect(await w.capJson`task delete ${task.id} --dry-run`).toMatchObject({ repo: null });
   });
 
   test('a tree that cannot start says so once, also after restarts, and for its leader', async () => {
@@ -174,7 +193,14 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
       (await w.capJson<{ items: Ask[] }>`ask list --state open --limit 100`).items.filter(
         (a) => a.kind === 'stuck' && a.body.startsWith('Captain could not start'),
       );
+    const attempts = (): number =>
+      w.daemon
+        .output()
+        .split('\n')
+        .filter((l) => /could not start a leader|scheduler could not start a task/.test(l)).length;
     await waitFor('both start-failure asks', async () => (await stuck()).length >= 2);
+    await new Promise((r) => setTimeout(r, 1000));
+    const before = attempts();
     for (let i = 0; i < 2; i++) {
       await w.daemon.stop();
       await w.daemon.start();
@@ -186,5 +212,16 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     expect(asks.every((a) => a.body.includes('Fix:'))).toBe(true);
     // The fix is the command, not a generic sentence (Mac mini 12/17).
     expect(asks.every((a) => a.body.includes(`capi task set ${root.id} --repo`))).toBe(true);
+    // Nor are they tried again on every restart while nobody changed them (Luke's install, #183).
+    expect(attempts()).toBe(before);
+
+    // A change is a new attempt, and a new failure replaces the old ask rather than adding one.
+    const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+    await w.capJson`task set ${root.id} --title ${'In beta again'} --expect-version ${now.version}`;
+    await waitFor('the leader to be tried again', () => Promise.resolve(attempts() > before));
+    await new Promise((r) => setTimeout(r, 1000));
+    const after = await stuck();
+    expect(after).toHaveLength(2);
+    expect(after.map((a) => a.id)).not.toEqual(asks.map((a) => a.id));
   });
 });

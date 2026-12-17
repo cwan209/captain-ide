@@ -48,6 +48,8 @@ export interface RunsDomainOptions {
   sandbox?: { userHome: string; allowedDomains: readonly string[] } | undefined;
   /** git's common directory for a run's cwd (git domain, injected). */
   gitCommonDir?: (cwd: string) => Promise<string | undefined>;
+  /** The git directory of a local-path origin for a run's cwd (git domain, injected). */
+  localOriginDir?: (cwd: string) => Promise<string | undefined>;
   hostEnv: Readonly<Record<string, string | undefined>>;
   /** MCP servers and user-settings choice per role, from config.json (agentConfig.ts). */
   agentSetup?: ((role: Role, runToken: string) => AgentSetup) | undefined;
@@ -158,6 +160,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
     ...(opts.isPlainTask === undefined ? {} : { isPlainTask: opts.isPlainTask }),
     ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),
+    ...(opts.localOriginDir === undefined ? {} : { localOriginDir: opts.localOriginDir }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),
     ...(opts.clock === undefined ? {} : { nowMs: opts.clock.nowMs }),
     ...(opts.reaper === undefined ? {} : { reaper: opts.reaper }),

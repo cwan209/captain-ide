@@ -1,5 +1,5 @@
 import type { LaunchPlan, Precondition, SpawnSpec } from '../types.ts';
-import { rolePrompt } from './role-prompt.ts';
+import { rolePrompt, taskLanguage } from './role-prompt.ts';
 import { buildSettings } from './settings.ts';
 
 /**
@@ -79,7 +79,7 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   // On resume Claude reuses the system prompt recorded at the first request (§8.2).
   if (spec.resume === undefined) {
     const extra = spec.policy.appendPrompt;
-    const prompt = rolePrompt(spec.role, spec.place);
+    const prompt = rolePrompt(spec.role, spec.place, taskLanguage(spec.brief));
     args.push('--append-system-prompt', extra === undefined ? prompt : `${prompt}\n\n${extra}`);
   }
 
@@ -105,7 +105,10 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   args.push('--permission-mode', p.permissionMode ?? 'acceptEdits');
   if (mcpNames.length > 0) args.push(`--mcp-config=${mcpPath}`);
   // Strict: only the servers in --mcp-config (none when there are none), never the person's own.
-  if (p.noUserMcp === true) args.push('--strict-mcp-config');
+  // On by default for every role: --setting-sources alone still let Luke's plugin MCP servers into
+  // agents (~6 KB a request, Mac mini 12/17), and strict also skips servers that plugins bring
+  // (checked on Claude Code 2.1.351: plugins load, their MCP servers don't).
+  if (p.noUserMcp !== false) args.push('--strict-mcp-config');
   if (p.loadUserSettings !== true) args.push('--setting-sources', 'project,local');
   if (kind === 'headless') {
     if (p.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(p.maxBudgetUsd));
