@@ -40,7 +40,13 @@ export const AgentConfigSchema = z.looseObject({
     })
     .optional(),
   /** §19.3: `tree` (default) cuts subtasks from their parent's branch and merges them back. */
-  git: z.object({ integration: z.enum(['tree', 'direct']).optional() }).optional(),
+  git: z
+    .object({
+      integration: z.enum(['tree', 'direct']).optional(),
+      /** A tree that passed verification goes out as a PR (#105): draft (default), ready or off. */
+      pullRequest: z.enum(['draft', 'ready', 'off']).optional(),
+    })
+    .optional(),
   mcp: z
     .object({
       servers: z.record(NameSchema, z.looseObject({})),

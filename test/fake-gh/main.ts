@@ -1,6 +1,7 @@
 // A stand-in for `gh` (§17.2 fake GitHub): answers `gh api graphql --input -` from a JSON state file
-// the test writes, in the shape GitHub's GraphQL API returns. Anything else fails like gh would.
-import { appendFileSync, readFileSync } from 'node:fs';
+// the test writes, in the shape GitHub's GraphQL API returns, plus `gh pr list --head` and
+// `gh pr create` (a finished tree's PR, #105) for the repository FAKE_GH_REPO. Anything else fails.
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { StateSchema, type CommentSchema, type FakePrSchema } from './state.ts';
 
@@ -17,9 +18,9 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
   return {
     number: pr.number,
     url,
-    title: `PR ${pr.number}`,
+    title: pr.title ?? `PR ${pr.number}`,
     state: pr.state,
-    isDraft: false,
+    isDraft: pr.draft,
     headRefName: pr.headRef,
     headRefOid: pr.headSha,
     mergeable: pr.mergeable,
@@ -39,14 +40,15 @@ function main(): number {
   const stateFile = process.env['FAKE_GH_STATE'] ?? '';
   const callsFile = process.env['FAKE_GH_CALLS'];
   if (callsFile !== undefined) appendFileSync(callsFile, `${JSON.stringify(args)}\n`);
-  if (args[0] !== 'api' || args[1] !== 'graphql') {
-    process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
-    return 1;
-  }
   const state = StateSchema.parse(JSON.parse(readFileSync(stateFile, 'utf8')));
   if (state.viewer === '') {
     process.stderr.write('To get started with GitHub CLI, please run:  gh auth login\n');
     return 4;
+  }
+  if (args[0] === 'pr') return pr(args, stateFile, state);
+  if (args[0] !== 'api' || args[1] !== 'graphql') {
+    process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
+    return 1;
   }
   const body = z.object({ query: z.string() }).parse(JSON.parse(readFileSync(0, 'utf8')));
   const data: Record<string, unknown> = {
@@ -71,6 +73,42 @@ function main(): number {
   }
   process.stdout.write(JSON.stringify({ data }));
   return 0;
+}
+
+const flag = (args: readonly string[], name: string) => {
+  const i = args.indexOf(name);
+  return i === -1 ? undefined : args[i + 1];
+};
+
+function pr(
+  args: readonly string[],
+  stateFile: string,
+  state: z.infer<typeof StateSchema>,
+): number {
+  const repo = process.env['FAKE_GH_REPO'] ?? 'acme/app';
+  const head = flag(args, '--head');
+  const url = (n: number) => `https://github.com/${repo}/pull/${n}`;
+  if (args[1] === 'list') {
+    const found = state.prs.filter((p) => p.repo === repo && p.headRef === head);
+    process.stdout.write(JSON.stringify(found.map((p) => ({ url: url(p.number) }))));
+    return 0;
+  }
+  if (args[1] === 'create' && head !== undefined) {
+    const number = Math.max(0, ...state.prs.map((p) => p.number)) + 1;
+    const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: unknown[] };
+    raw.prs.push({
+      repo,
+      number,
+      headRef: head,
+      draft: args.includes('--draft'),
+      title: flag(args, '--title'),
+    });
+    writeFileSync(stateFile, JSON.stringify(raw));
+    process.stdout.write(`${url(number)}\n`);
+    return 0;
+  }
+  process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
+  return 1;
 }
 
 process.exitCode = main();

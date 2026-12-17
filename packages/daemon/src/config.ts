@@ -77,6 +77,11 @@ export interface DaemonConfig {
    * time each verify command may take (CAPTAIN_VERIFY_TIMEOUT_S, default 600).
    */
   verify: { model: string; auto: boolean; commandTimeoutMs: number };
+  /**
+   * A tree that passed verification is pushed and opened as a PR (#105). CAPTAIN_AUTO_PR=0 turns
+   * it off; off in test mode unless =1. config.json `git.pullRequest` picks draft or ready.
+   */
+  autoPr: boolean;
 }
 
 /**
@@ -161,6 +166,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
       env['CAPTAIN_TEST'] === '1' && env['CAPTAIN_TEST_CAPTAIN_TICK_MS'] !== undefined
         ? Number(env['CAPTAIN_TEST_CAPTAIN_TICK_MS'])
         : 60_000,
+    autoPr:
+      env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_AUTO_PR'] === '1' : env['CAPTAIN_AUTO_PR'] !== '0',
     verify: {
       model: env['CAPTAIN_VERIFIER_MODEL'] ?? 'haiku',
       auto:

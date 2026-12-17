@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 
 /**
  * The daemon's only way to run `gh` (§4.4). It uses the person's own `gh` login (§14.2), never a
- * token Captain stores. Read-only by convention: the github-pr source only sends GraphQL queries.
+ * token Captain stores. Besides the github-pr source's GraphQL queries, the only write is a
+ * finished tree's draft PR (ship.ts, Luke 12/17).
  */
 export interface GhResult {
   code: number;
@@ -15,6 +16,8 @@ export interface GhOptions {
   input?: string;
   env?: Readonly<Record<string, string | undefined>>;
   timeoutMs?: number;
+  /** The repository `gh pr` commands act on is the one this directory is in. */
+  cwd?: string;
 }
 
 export function runGh(args: readonly string[], opts: GhOptions = {}): Promise<GhResult> {
@@ -36,7 +39,11 @@ export function runGh(args: readonly string[], opts: GhOptions = {}): Promise<Gh
       clearTimeout(timer);
       resolve(r);
     };
-    const child = spawn('gh', [...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('gh', [...args], {
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+    });
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       done({ code: 124, stdout, stderr: `${stderr}\ngh timed out` });

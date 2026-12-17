@@ -17,7 +17,14 @@ import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
 import { VerifyService } from '../domains/verify/index.ts';
-import { createGitDomain, Integration, type GitDomain } from '../domains/git/index.ts';
+import {
+  createGitDomain,
+  git as runGit,
+  Integration,
+  runGh,
+  ShipTrees,
+  type GitDomain,
+} from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
@@ -335,6 +342,17 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'scheduler' }),
     config: config.scheduler,
   });
+  const ship = new ShipTrees({
+    core: () => core,
+    worktrees: git.worktrees,
+    bus,
+    log: log.child({ domain: 'ship' }),
+    now: () => clock.now(),
+    mode: () =>
+      config.autoPr ? (loadAgentConfig(config.home).config.git?.pullRequest ?? 'draft') : 'off',
+    gh: (args, o) => runGh(args, { ...o, env: opts.hostEnv }),
+    git: (cwd, args) => runGit(cwd, args, { env: opts.hostEnv }),
+  });
   const integration = new Integration({
     core: () => core,
     worktrees: git.worktrees,
@@ -407,6 +425,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       scheduler.stop();
       finished.stop();
       integration.stop();
+      ship.stop();
       verify.stop();
       await runs.stop('shutdown');
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
@@ -460,6 +479,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     scheduler.start();
     finished.start();
     integration.start();
+    ship.start();
     verify.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).
