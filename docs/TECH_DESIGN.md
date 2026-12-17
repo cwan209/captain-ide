@@ -1761,6 +1761,9 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   逐条 `capi plan finding <节点> --kind … [--field brief|acceptance|title --quote "<原文>"] --body …`（只能指向被检查的子树；引用必须在该字段里，
   否则拒绝，免得一出生就是孤儿评论），最后 `capi plan checked --summary …`。意见存成 #161 的评论（作者 = checker 的 run，label = 类别），
   结果记在被检查节点的历史里；一轮没 `checked` 就停的 checker 重跑一次。谁发起的谁收到结果（Captain / leader）；从不改树。
+  跟进（协议 1.16.0，Mac mini 12/17：Haiku Captain 正文写“先后端再登录页”却没加依赖，批准后全部同时开工）：checker 的 brief 带上计划正文，
+  新类别 `order` = 正文或 brief 写了先后、却没有依赖保证；Captain 每次 `plan submit` 后自动跑一次检查（`CAPTAIN_PLAN_CHECK_ON_SUBMIT=0` 关，
+  测试模式默认关），结果回给 Captain，意见同时挂在节点上给人看。Captain 的角色提示和 task-sizing skill 写明“顺序只认依赖：写了先后就 `capi task block`”。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。

@@ -86,6 +86,7 @@ function setup() {
     log: quietLog,
     now,
     model: 'haiku',
+    onSubmit: true,
   });
   svc.start();
   const task = (title: string, extra: Record<string, unknown> = {}) =>
@@ -271,5 +272,36 @@ describe('plan check', () => {
     expect(brief).toMatch(/### t_\w+ Ship login/);
     expect(brief).toMatch(/#### t_\w+ UI\n\nsize: not set · depends on: t_\w+ API/);
     expect(brief).toMatch(/no repository/);
+  });
+
+  test('after Captain submits: checked once; not for a person, not while a check runs', async () => {
+    const s = setup();
+    const { root } = splitTree(s);
+    await s.svc.afterSubmit(root.id, 'user');
+    expect(s.started).toHaveLength(0);
+    await s.svc.afterSubmit(root.id, 'captain');
+    await s.svc.afterSubmit(root.id, 'captain');
+    expect(s.started).toHaveLength(1);
+    // A tree with nothing to check: logged, never thrown at the submit.
+    const lone = s.task('Alone');
+    await expect(s.svc.afterSubmit(lone.id, 'captain')).resolves.toBeUndefined();
+  });
+
+  test('the brief carries the plan prose and asks for order findings', () => {
+    const s = setup();
+    const { root } = splitTree(s);
+    const { nodes, deps } = s.core.query.tasks.tree({ rootId: root.id });
+    const brief = checkerBrief(
+      root.id,
+      nodes,
+      deps,
+      null,
+      false,
+      [],
+      'First the API, then the UI.',
+    );
+    expect(brief).toMatch(/## The plan's prose[\s\S]*First the API, then the UI\./);
+    expect(brief).toMatch(/- order: /);
+    expect(checkerBrief(root.id, nodes, deps, null, false)).not.toMatch(/plan's prose/);
   });
 });

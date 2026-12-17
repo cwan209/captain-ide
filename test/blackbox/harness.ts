@@ -464,3 +464,22 @@ async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
     await new Promise((r) => setTimeout(r, 20));
   }
 }
+
+/**
+ * Run a shell line as Captain itself (its run's identity, so tasks it creates are Captain's), through
+ * the `captain-exec` fake agent: the world needs `agents: { captain: 'captain-exec' }`. Resolves once
+ * Captain's turn has run it.
+ */
+export async function asCaptain(w: World, sh: string, ms = 30_000): Promise<void> {
+  const ran = async () => {
+    const { items } = await w.capJson<{ items: { body: string }[] }>`captain history`;
+    return items.filter((m) => m.body.includes('ran it')).length;
+  };
+  const before = await ran();
+  await w.capJson`captain send ${`RUN ${sh}`}`;
+  const end = Date.now() + ms;
+  while ((await ran()) <= before) {
+    if (Date.now() > end) throw new Error(`Captain did not run: ${sh}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}

@@ -45,6 +45,11 @@ export const PlanFindingKindSchema = z.enum([
   'parallel',
   /** A brief another agent could not act on without asking. */
   'unclear',
+  /**
+   * The plan's prose or a brief puts parts in an order ("first the API, then the page") that no
+   * dependency enforces, so they would all start at once (1.16.0).
+   */
+  'order',
 ]);
 export type PlanFindingKind = z.infer<typeof PlanFindingKindSchema>;
 

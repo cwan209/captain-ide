@@ -385,6 +385,8 @@ class FakeAgent {
           `${JSON.stringify({ type: 'user', text: next.text })}\n`,
         );
         if (this.headless) this.openInput = next;
+        // `sh` steps can act on what they were sent (captain-exec.yaml runs it).
+        process.env['FAKE_AGENT_INPUT'] = next.text;
         return next;
       }
       // Claude -p exits 1 once its stdin closes, though nothing failed (spike §3).

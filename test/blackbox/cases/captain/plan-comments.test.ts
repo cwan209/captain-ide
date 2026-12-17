@@ -3,7 +3,13 @@
 // threads after an edit or a delete; open comments in a sent-back plan and in an agent's brief.
 import type { Ask, CaptainMessage, CommentThread, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import {
+  asCaptain,
+  closeAllWorlds,
+  realDaemonAvailable,
+  world,
+  type World,
+} from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -19,6 +25,21 @@ async function until<T>(fn: () => Promise<T | undefined>, what: string, ms = 20_
 
 const threads = async (w: World, rootId: string) =>
   (await w.capJson<{ threads: CommentThread[] }>`comment list --root-id ${rootId}`).threads;
+
+/** The same tree drafted by Captain (whose plans can be sent back to it), not by the person. */
+async function captainTree(w: World) {
+  await asCaptain(
+    w,
+    'J="node $FAKE_AGENT_DIR/jget.ts"; R=$(capi task new "Fix login retries" --json | $J data.task.id) && A=$(capi task new "Add backoff" --parent "$R" --brief "Retry 3 times with jitter." --acceptance "unit tests" --size S --model sonnet --json | $J data.task.id) && B=$(capi task new "Load test" --parent "$R" --brief "Run k6." --acceptance "report" --json | $J data.task.id) && capi task block "$A" "$B" --json && capi plan submit "$R" --json',
+  );
+  const nodes = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
+  const pick = (title: string) => {
+    const t = nodes.find((n) => n.title === title);
+    if (t === undefined) throw new Error(`Captain built no ${title}`);
+    return t;
+  };
+  return { root: pick('Fix login retries'), a: pick('Add backoff'), b: pick('Load test') };
+}
 
 async function draftTree(w: World) {
   const { task: root } = await w.capJson<{
@@ -66,7 +87,7 @@ describe.skipIf(!realDaemonAvailable())(
         agents: { captain: 'captain-comments' },
         env: { CAPTAIN_TEST_COMMENT_BATCH_MS: '300' },
       });
-      const { root, a, b } = await draftTree(w);
+      const { root, a, b } = await captainTree(w);
       const { thread } = await w.capJson<{
         thread: CommentThread;
       }>`comment add ${a.id} --field brief --quote ${'3 times'} --body ${'why 3? use 5'}`;

@@ -322,7 +322,9 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'plan.submit': (p, h) => {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'plan.submit has no dry run');
-      return d.planReviews().submit(p.id, p.note, ctx(h).actor);
+      const out = d.planReviews().submit(p.id, p.note, ctx(h).actor);
+      if (out.ask.taskId !== null) void d.planCheck().afterSubmit(out.ask.taskId, ctx(h).actor);
+      return out;
     },
     'plan.check': (p, h) => {
       if (h.opts.dryRun === true)
