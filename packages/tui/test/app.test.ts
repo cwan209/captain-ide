@@ -846,6 +846,18 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     expect(tail.startsWith('\x1b]9;🙋 修登录重试 等你：Edit: src/a.ts ]52;c;evil \x07')).toBe(true);
   });
 
+  test('a finished task whose tree Home shows gets no 🔵, whatever has the focus', async () => {
+    const w = await ready();
+    const root = w.nodes[0];
+    if (root?.parentId !== null) throw new Error('fixture');
+    w.app.input('c');
+    root.displayState = 'done';
+    w.fire('task');
+    await tick();
+    expect(w.out()).toContain('\x07');
+    expect(screen(w.app)).not.toContain('🔵');
+  });
+
   test('notify bell rings without OSC 9; off stays quiet; desktop notice only with all', async () => {
     for (const mode of ['all', 'bell', 'off'] as const) {
       const desk: string[] = [];
