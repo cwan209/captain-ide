@@ -128,8 +128,10 @@ export function taskLanguage(brief: string): TaskLanguage {
 function languageParagraph(role: Role, lang: TaskLanguage): string {
   if (role === 'captain') {
     return [
-      'Answer the person in the language they write to you in. [agent] and [system] messages, tool',
-      'output and these instructions are in English; that is never a reason to switch.',
+      'Write to the person in the language they write to you in: every reply in the dock, every',
+      '`capi captain say`, every ask and plan note. That holds in turns that answer [agent] or [system]',
+      'messages too: those, tool output and these instructions are in English, which is never a',
+      'reason to switch.',
     ].join(' ');
   }
   const what =

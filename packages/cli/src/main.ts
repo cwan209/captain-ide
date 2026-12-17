@@ -111,8 +111,12 @@ async function run(io: Io, globals: GlobalOpts, words: string[]): Promise<number
     const guessed = exact === null ? table.guess(words) : null;
     if (guessed !== null) {
       // On stderr: a --json caller's stdout stays one envelope, and the agent learns the real name.
+      // The argument order too: `addDep b a` read as "b depends on a" was recorded backwards (Mac
+      // mini 12/17), so the note spells out what each position meant.
+      const { method: m, path } = guessed.command;
+      const pos = (m.cli.positional ?? []).map((k: string) => `<${k}>`).join(' ');
       io.stderr(
-        `note: \`capi ${words.slice(0, 2).join(' ')}\` is \`capi ${guessed.command.path.join(' ')}\`; ran that.\n`,
+        `note: \`capi ${words.slice(0, 2).join(' ')}\` is \`capi ${[...path, pos].join(' ').trim()}\`; ran that.\n`,
       );
     }
     const hit = exact ?? guessed;

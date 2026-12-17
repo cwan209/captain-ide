@@ -68,7 +68,7 @@ describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_00
 
     const dep = await w.cap`task addDep ${a.id} ${b.id} --json`;
     expect(dep.code).toBe(0);
-    expect(dep.stderr).toContain('`capi task block`');
+    expect(dep.stderr).toContain('`capi task block <blockerId> <blockedId>`');
     expect((await w.capJson<{ blockers: string[] }>`task get ${b.id}`).blockers).toEqual([a.id]);
 
     const up =

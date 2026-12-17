@@ -53,6 +53,20 @@ describe.skipIf(!realDaemonAvailable())('finished tree → draft PR', { timeout:
     expect(creates[0]).toContain('Add greeting');
   });
 
+  test('an origin on this disk that gh cannot open a PR for: pushed and noted, nobody asked', async () => {
+    // No fake gh: whichever gh is on PATH (or none) cannot open a PR for a bare repo on disk.
+    const w = await world({
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const task = await finish(w);
+    await until('the push to be noted', async () =>
+      (await notes(w, task.id)).some((t) => t.includes('a local repository: no PR to open')),
+    );
+    const asks = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items;
+    expect(asks.filter((a) => a.body.includes('could not open a PR'))).toEqual([]);
+  });
+
   test('a failed push asks the person instead', async () => {
     const w = await world({
       github: { viewer: 'luke' },

@@ -74,7 +74,7 @@ describe('capi main', () => {
       params: { blockerId: 't_1111', blockedId: 't_2222' },
     });
     expect(envelope(dep.stdout())).toMatchObject({ ok: true });
-    expect(dep.stderr()).toContain('`capi task block`');
+    expect(dep.stderr()).toContain('`capi task block <blockerId> <blockedId>`');
     for (const verb of ['update', 'edit']) {
       const up = capture(
         ['task', verb, 't_9c1d', '--intent', 'verify', '--expect-version', '3'],
