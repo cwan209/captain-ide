@@ -1,5 +1,6 @@
 import {
   CaptainError,
+  PLAN_REVIEW_SEND_BACK,
   type Credential,
   type Task,
   type TaskNode,
@@ -781,8 +782,12 @@ export class App {
         return;
       case 'n':
         if (ask?.kind === 'permission') ui.reply = { askId: ask.id, kind: 'deny', text: '' };
-        else if (ask?.kind === 'plan_review')
-          ui.reply = { askId: ask.id, kind: 'sendback', text: '' };
+        else if (ask?.kind === 'plan_review') {
+          // A plan the person drafted has no Captain to send it back to.
+          if (ask.body.includes(PLAN_REVIEW_SEND_BACK))
+            ui.reply = { askId: ask.id, kind: 'sendback', text: '' };
+          else this.flash('这是你自己拆的计划：y 批准，或按 2 去 plan 页评论');
+        }
         return;
       case 'r':
         if (ask) {

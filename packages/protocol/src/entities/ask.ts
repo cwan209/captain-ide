@@ -38,3 +38,10 @@ export const AskTreeSchema = z.object({
   asks: z.array(AskSchema),
 });
 export type AskTree = z.infer<typeof AskTreeSchema>;
+
+/**
+ * In a `plan_review` ask's body when answering it sends the plan back to Captain, who drafted it. A
+ * plan the person drafted has no one to send it back to: its review only approves (or takes comments),
+ * and clients offer "send back" only when the body says so.
+ */
+export const PLAN_REVIEW_SEND_BACK = 'Send it back to Captain';

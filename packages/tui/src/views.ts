@@ -1,4 +1,4 @@
-import type { Ask, TaskNode } from '@captain/protocol';
+import { PLAN_REVIEW_SEND_BACK, type Ask, type TaskNode } from '@captain/protocol';
 import { chatLines } from './dock.ts';
 import type { HitTarget } from './hits.ts';
 import {
@@ -822,7 +822,9 @@ function drawDetail(
           ask.kind === 'permission'
             ? 'y 允许  n 拒绝并说明  r 转给 leader'
             : ask.kind === 'plan_review'
-              ? 'y 批准  n 打回给 captain  x 不处理'
+              ? ask.body.includes(PLAN_REVIEW_SEND_BACK)
+                ? 'y 批准  n 打回给 captain  x 不处理'
+                : 'y 批准  2 去 plan 页评论  x 不处理'
               : ask.kind === 'verify_fail'
                 ? 't 重验  a 回答  x 不处理'
                 : 'a 回答  x 不处理';

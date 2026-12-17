@@ -2,7 +2,13 @@
 // to Captain with the note; a later change files a fresh review; approving or cancelling closes it.
 import type { Ask, CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import {
+  asCaptain,
+  closeAllWorlds,
+  realDaemonAvailable,
+  world,
+  type World,
+} from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -26,18 +32,20 @@ const openReview = (w: World, taskId: string) =>
 
 describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }, () => {
   test('draft tree → review in Needs you → send back reaches Captain → change re-files → approve closes', async () => {
-    const w = await world({ agents: { captain: 'idle' } });
-    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship login'} --phase draft`;
-    const { task: kid } = await w.capJson<{
-      task: Task;
-    }>`task new API --parent ${root.id} --brief ${'Add /login'} --acceptance ${'200 on good creds'}`;
+    const w = await world({ agents: { captain: 'captain-exec' } });
+    // Captain drafts it: a plan the person drafted has no Captain to send it back to.
+    await asCaptain(
+      w,
+      'R=$(capi task new "Ship login" --json | node "$FAKE_AGENT_DIR/jget.ts" data.task.id) && capi task new API --parent "$R" --brief "Add /login" --acceptance "200 on good creds" --json && capi plan submit "$R" --note "look at the API" --json',
+    );
+    const top = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
+    const root = top.find((t) => t.title === 'Ship login');
+    const kid = top.find((t) => t.title === 'API');
+    if (root === undefined || kid === undefined) throw new Error('Captain built no tree');
 
-    // Building the tree files nothing; Captain (here the user) says when it is ready.
-    await new Promise((r) => setTimeout(r, 1000));
-    expect(await reviews(w, root.id)).toEqual([]);
-    await w.capJson`plan submit ${kid.id} --note ${'look at the API'}`;
+    // Captain said when it was ready (building a tree files nothing: plan-reviews unit test).
     const first = await openReview(w, root.id);
-    expect(first).toMatchObject({ routeTo: 'user', author: 'user', taskId: root.id });
+    expect(first).toMatchObject({ routeTo: 'user', author: 'captain', taskId: root.id });
     expect(first.body).toContain('look at the API');
     expect(first.body).toContain('Ship login');
     // One review per tree, however many tasks it has.
@@ -132,12 +140,31 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
   });
 
   test('a Captain turn that ends without submitting files the review as a net', async () => {
-    const w = await world({ agents: { captain: 'idle' } });
-    const { task } = await w.capJson<{ task: Task }>`task new ${'Forgot to submit'} --phase draft`;
-    await new Promise((r) => setTimeout(r, 1000));
-    expect(await reviews(w, task.id)).toEqual([]);
-    await w.capJson`captain send ${'plan it'}`;
+    const w = await world({ agents: { captain: 'captain-exec' } });
+    // Captain's turn builds a draft and ends without `plan submit`.
+    await asCaptain(w, 'capi task new "Forgot to submit" --json');
+    const task = (await w.capJson<{ nodes: Task[] }>`task tree`).nodes.find(
+      (t) => t.title === 'Forgot to submit',
+    );
+    if (task === undefined) throw new Error('Captain built no tree');
     const review = await openReview(w, task.id);
     expect(review.author).toBe('system');
+  });
+
+  test("the person's own draft: reviewed when they submit it, approve only, never sent to Captain", async () => {
+    const w = await world({ agents: { captain: 'idle' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Mine'} --phase draft`;
+    await w.capJson`task new ${'Step'} --parent ${task.id} --brief ${'b'} --acceptance ${'a'}`;
+    // Captain's turn ending is no reason to file it.
+    await w.capJson`captain send ${'hello'}`;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await reviews(w, task.id)).toEqual([]);
+    await w.capJson`plan submit ${task.id}`;
+    const review = await openReview(w, task.id);
+    expect(review.body).not.toContain('Send it back to Captain');
+    await w.capJson`ask answer ${review.id} --text ${'meh'}`;
+    await new Promise((r) => setTimeout(r, 1500));
+    const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
+    expect(items.some((m) => m.body.includes('[plan sent back]'))).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import type { Core, Ctx } from '@captain/core';
 import {
   CaptainError,
+  PLAN_REVIEW_SEND_BACK,
   isLive,
   shortId,
   type Ask,
@@ -82,7 +83,7 @@ export class PlanReviews {
       );
     }
     const open = this.reviewsOf(tree.root.id).find((a) => a.state === 'open');
-    const body = reviewBody(tree.root, note);
+    const body = reviewBody(tree.root, note, this.draftedByPerson(tree.root.id));
     if (open !== undefined) {
       if (open.body === body || note === undefined) return { ask: open };
       // A resubmission with a new note replaces the open review, so the card shows what changed
@@ -141,9 +142,29 @@ export class PlanReviews {
       .items.filter((a) => a.kind === 'plan_review');
   }
 
+  /**
+   * Every live draft node in the tree was created by the person (TUI or `capi` as the user), so
+   * Captain has no part in it: nothing to send back to it (Mac mini 12/17).
+   */
+  private draftedByPerson(rootId: TaskId): boolean {
+    const core = this.d.core();
+    const { nodes } = core.query.tasks.tree({ rootId });
+    const drafts = nodes.filter((n) => n.phase === 'draft' && isLiveNode(n));
+    return (
+      drafts.length > 0 &&
+      drafts.every((n) =>
+        core.query.tasks
+          .history({ id: n.id, limit: 500 })
+          .items.some((i) => i.type === 'task.created' && i.actor === 'user'),
+      )
+    );
+  }
+
   private fileMissing(): void {
     try {
       for (const { root, changedAt } of this.draftRoots().values()) {
+        // The net is for Captain's plans; a person's own draft is reviewed when they submit it.
+        if (this.draftedByPerson(root.id)) continue;
         const reviews = this.reviewsOf(root.id);
         if (reviews.some((a) => a.state === 'open')) continue;
         const lastClosed = reviews
@@ -156,7 +177,7 @@ export class PlanReviews {
             kind: 'plan_review',
             routeTo: 'user',
             taskId: root.id,
-            body: reviewBody(root, undefined),
+            body: reviewBody(root, undefined, false),
           },
         );
         this.d.bus.emit('core.events', out.events);
@@ -234,6 +255,7 @@ export class PlanReviews {
       if (ask.kind !== 'plan_review' || ask.taskId === null || ask.answer === null) continue;
       const root = this.d.core().query.tasks.nodes().get(ask.taskId);
       if (root === undefined || !this.draftRoots().has(root.id)) continue;
+      if (this.draftedByPerson(root.id)) continue;
       this.d.onSentBack?.(root.id);
       const text = [
         `[plan sent back] The user did not approve the plan "${root.title}" (${shortId(root.id)}). Their note:`,
@@ -272,13 +294,15 @@ function topOf(nodes: ReadonlyMap<TaskId, TaskNode>, n: TaskNode): TaskId | null
 /** Separates the fixed text from the submitter's note, which the TUI shows on the card. */
 export const NOTE_MARK = '\n---\n';
 
-function reviewBody(root: TaskNode, note: string | undefined): string {
+function reviewBody(root: TaskNode, note: string | undefined, byPerson: boolean): string {
   const id = shortId(root.id);
   const n = note?.trim() ?? '';
+  const approve = `Approve: capi plan approve ${id} --expect-version <the top-level task's version, from capi task get ${id}> (TUI: y).`;
   const body = [
     `Plan draft "${root.title}" waits for your review.`,
-    `Approve: capi plan approve ${id} --expect-version <the top-level task's version, from capi task get ${id}> (TUI: y). ` +
-      `Send it back to Captain with a note: capi ask answer <this ask> --text "..." (TUI: n).`,
+    byPerson
+      ? `${approve} Comment on it in the plan page (TUI: 2, then c).`
+      : `${approve} ${PLAN_REVIEW_SEND_BACK} with a note: capi ask answer <this ask> --text "..." (TUI: n).`,
   ].join('\n');
   return n === '' ? body : `${body}${NOTE_MARK}${n}`;
 }

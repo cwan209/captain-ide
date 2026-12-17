@@ -1,5 +1,5 @@
 import { createCore, openDb, type CommandOutput, type Core, type Ctx } from '@captain/core';
-import type { Ask, Run } from '@captain/protocol';
+import { PLAN_REVIEW_SEND_BACK, type Ask, type Run } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { Bus } from '../src/bus.ts';
 import { APPROVED, NOTE_MARK, PlanReviews } from '../src/domains/plans/reviews.ts';
@@ -31,7 +31,7 @@ function setup() {
       return Promise.resolve();
     },
   });
-  const ctx = (): Ctx => ({ actor: 'user', now: c.now() });
+  const ctx = (): Ctx => ({ actor: 'captain', now: c.now() });
   const publish = <R>(out: CommandOutput<R>): R => {
     bus.emit('core.events', out.events);
     return out.result;
@@ -174,5 +174,30 @@ describe('plan reviews', () => {
     expect(second.body).toContain('split the API as asked');
     expect(core.query.asks.get(first.id).ask.state).toBe('dismissed');
     expect(reviewsOf(core, root.id).filter((a) => a.state === 'open')).toHaveLength(1);
+  });
+
+  test('a plan the person drafted: no send back, not filed by the Captain net, a CLI answer stays put', async () => {
+    const { core, told, reviews, publish, captainIdle } = setup();
+    const me = (): Ctx => ({ actor: 'user', now: new Date().toISOString() });
+    const root = publish(core.cmd.tasks.create(me(), { title: 'Mine', phase: 'draft' })).task;
+    publish(
+      core.cmd.tasks.create(me(), {
+        title: 'Step',
+        parentId: root.id,
+        brief: 'b',
+        acceptance: 'a',
+      }),
+    );
+    reviews.start();
+    captainIdle();
+    await settle();
+    expect(reviewsOf(core, root.id)).toEqual([]);
+
+    const { ask } = reviews.submit(root.id, undefined, 'user');
+    expect(ask.body).not.toContain(PLAN_REVIEW_SEND_BACK);
+    expect(ask.body).toContain('Comment on it in the plan page');
+    publish(core.cmd.asks.answer(me(), { id: ask.id, text: 'hm' }));
+    await settle();
+    expect(told).toEqual([]);
   });
 });
