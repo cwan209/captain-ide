@@ -74,7 +74,8 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     const second = await openReview(w, root.id);
     expect(second.id).not.toBe(first.id);
     await tui.waitFor('树在上面');
-    await tui.waitFor('captain：页面按设计稿做了');
+    // Submitted by hand here, so the card says it was the person, not Captain.
+    await tui.waitFor('你：页面按设计稿做了');
     tui.write('y');
     await tui.waitFor('已批准');
     const approved = await until(async () => {

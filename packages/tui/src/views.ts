@@ -780,7 +780,9 @@ function drawDetail(
     // Collapsed, the card keeps room for the brief; `e` gives it the panel so the whole command
     // or diff being approved can be read before deciding (#131).
     const body =
-      ask.kind === 'plan_review' ? planLines(d, ask.taskId ?? n.id, ask.body) : [ask.body];
+      ask.kind === 'plan_review'
+        ? planLines(d, ask.taskId ?? n.id, ask.body, ask.author)
+        : [ask.body];
     const bodyLines = body.flatMap((b) => wrap(b, Math.max(1, area.w - 4)));
     const room = area.y + area.h - y;
     const want = bodyLines.length + 3;
@@ -856,8 +858,14 @@ function drawDetail(
   return cursor;
 }
 
+function noteAuthor(author: string): string {
+  if (author === 'captain') return 'captain';
+  if (author === 'user') return '你';
+  return author.startsWith('run:') ? 'agent' : '备注';
+}
+
 /** A plan review's card: what is being approved, and what approve would refuse. */
-function planLines(d: Data, rootId: string, body: string): string[] {
+function planLines(d: Data, rootId: string, body: string, author: string): string[] {
   // plan.submit's note follows a "---" line in the ask body (daemon plans/reviews.ts).
   const note = body.split('\n---\n')[1]?.trim() ?? '';
   const { drafts, missing, options } = planSummary(d, rootId);
@@ -870,7 +878,8 @@ function planLines(d: Data, rootId: string, body: string): string[] {
   else out.push('树在上面，j/k 看每个节点的 brief');
   const open = (d.comments.get(rootId) ?? []).filter((t) => t.state !== 'resolved').length;
   if (open > 0) out.push(`💬 ${String(open)} 条评论没解决（2 进 plan 页看）`);
-  if (note !== '') out.push(`captain：${note}`);
+  // Whoever ran plan.submit wrote the note: a person submitting by hand is not Captain (Mac mini 12/17).
+  if (note !== '') out.push(`${noteAuthor(author)}：${note}`);
   return out;
 }
 

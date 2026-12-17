@@ -53,6 +53,7 @@ export class PlanReviews {
       this.d.bus.on('core.events', (events) => {
         this.forwardSentBack(events);
         if (events.some((e) => e.entity === 'task')) this.closeStale();
+        this.closeApprovalQuestions(events);
       }),
       this.d.bus.on('run.changed', (run) => {
         if (run.role === 'captain' && run.state === 'idle') this.fileMissing();
@@ -198,6 +199,56 @@ export class PlanReviews {
       }
     } catch (err) {
       this.d.log.warn('could not close plan reviews', errorFields(err));
+    }
+  }
+
+  /**
+   * A leader asks the person to approve drafts below its task with a plain question (it cannot
+   * approve them itself): once the person approves them, that question is answered, or it sat in
+   * Needs you after the fact (Mac mini 12/17). Matched by wording, on the approved draft or a task
+   * above it, so its other questions stay open.
+   */
+  private closeApprovalQuestions(events: readonly Event[]): void {
+    const approved = events
+      .filter(
+        (e) =>
+          e.type === 'task.updated' &&
+          (e.payload['before'] as { phase?: unknown } | undefined)?.phase === 'draft' &&
+          (e.payload['after'] as { phase?: unknown } | undefined)?.phase === 'approved',
+      )
+      .map((e) => e.entityId);
+    if (approved.length === 0) return;
+    const core = this.d.core();
+    try {
+      const nodes = core.query.tasks.nodes();
+      // The question sits on an approved draft or on any task above one.
+      const near = new Set<string>();
+      for (const id of approved) {
+        let n = nodes.get(id as TaskId);
+        while (n !== undefined) {
+          near.add(n.id);
+          n = n.parentId === null ? undefined : nodes.get(n.parentId);
+        }
+      }
+      const open = core.query.asks
+        .list({ state: 'open', limit: 500 })
+        .items.filter(
+          (a) =>
+            a.kind === 'question' &&
+            a.author.startsWith('run:') &&
+            a.taskId !== null &&
+            near.has(a.taskId) &&
+            /approv|批准/i.test(a.body),
+        );
+      for (const ask of open) {
+        const out = core.cmd.asks.answer(
+          { actor: 'system', now: this.d.now() },
+          { id: ask.id, text: 'Approved: the person approved this plan.' },
+        );
+        this.d.bus.emit('core.events', out.events);
+      }
+    } catch (err) {
+      this.d.log.warn('could not close approval questions', errorFields(err));
     }
   }
 

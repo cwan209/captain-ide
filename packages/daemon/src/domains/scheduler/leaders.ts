@@ -52,6 +52,11 @@ Your job:
 - When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
   set it to verify: \`capi task set <id> --intent verify --expect-version <v>\`, reading <v> with
   \`capi task get <id> --json\` first).
+- A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
+  add a subtask that closes the gap (when it is done the task is verified again), or tell its
+  worker what to change (\`capi run send\`). Your answer to the ask starts one more check of a
+  task nobody works on; after a few failed checks the person decides.
+- Write every message and answer in the language of this task's title and brief.
 - Do not poll: every change in your tree and every question for you comes to you as a message,
   with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
   Look things up only when a message leaves you unsure.
@@ -89,14 +94,16 @@ export class Leaders {
       }
       return n;
     };
+    const intentOf = (v: unknown): unknown =>
+      typeof v === 'object' && v !== null ? (v as { intent?: unknown }).intent : undefined;
     for (const e of events) {
-      if (e.actor === 'system' && e.type !== 'run.ended') continue;
+      // The daemon's own state changes count too (a task it sets to verify or done after a PASS):
+      // on the Mac mini (12/17) a leader never heard that a middle task went to verify.
+      const moved =
+        e.type === 'task.updated' && intentOf(e.payload['before']) !== intentOf(e.payload['after']);
+      if (e.actor === 'system' && e.type !== 'run.ended' && !moved) continue;
       if (e.type === 'task.updated') {
-        const after = e.payload['after'];
-        const intent =
-          typeof after === 'object' && after !== null
-            ? (after as { intent?: unknown }).intent
-            : undefined;
+        const intent = intentOf(e.payload['after']);
         if (typeof intent !== 'string') continue;
         const id = TaskIdSchema.safeParse(e.entityId);
         const task = id.success ? nodes.get(id.data) : undefined;

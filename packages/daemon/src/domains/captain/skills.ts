@@ -35,7 +35,10 @@ Any of these holds:
 - more than one area of the code, or more than a day of work.
 
 Do: create the top-level task without \`--phase\` (it starts as a draft), add subtasks under it,
-each with a brief and acceptance criteria. When the tree is complete, run
+each with a brief and acceptance criteria. A subtask whose work or acceptance needs another
+subtask's files must wait for it: \`capi task block <first> <second>\` (second starts after first is
+done). Without that they run at once, and its check fails on files that are not there yet.
+When the tree is complete, run
 \`capi plan submit <root> --note "<what to look at>"\`: that puts it in the person's Needs you as a
 plan to approve. Tell them in one line, and wait. Run
 \`capi plan approve <root> --expect-version <v>\` only when they say so. After approving, do not
