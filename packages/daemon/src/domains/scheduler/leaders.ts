@@ -152,6 +152,26 @@ export class Leaders {
         continue;
       }
       if (!alive) continue;
+      // A task between the root and the leaves is never a ready leaf, so no worker takes it: once
+      // its own subtasks are done it is verified like the root (blackbox m3/journey, 12/17).
+      for (const mid of below) {
+        const own = kids.get(mid.id) ?? [];
+        if (own.length === 0 || mid.intent !== 'todo' || mid.phase !== 'approved') continue;
+        if (!own.every((c) => FINISHED.has(c.intent))) {
+          this.toldDone.delete(mid.id);
+          continue;
+        }
+        if (this.toldDone.has(mid.id)) continue;
+        this.toldDone.add(mid.id);
+        if (this.d.verifyTree === undefined) {
+          this.note(
+            root.id,
+            `Every subtask of ${shortId(mid.id)} "${mid.title}" is done. Check it against its acceptance, then set it to verify.`,
+          );
+        } else {
+          await this.handOver(mid, root.id);
+        }
+      }
       if (open.length === 0 && !this.toldDone.has(root.id)) {
         this.toldDone.add(root.id);
         if (this.d.verifyTree === undefined || root.intent !== 'todo') {
@@ -201,27 +221,29 @@ export class Leaders {
     return leader;
   }
 
-  private async handOver(root: TaskNode): Promise<void> {
+  /** Every subtask of `task` is done: set it to verify and start its verifier (§13). */
+  private async handOver(task: TaskNode, rootId: TaskId = task.id): Promise<void> {
     const core = this.d.core();
+    const which = task.id === rootId ? 'this task' : `${shortId(task.id)} "${task.title}"`;
     try {
       const out = core.cmd.tasks.update(
         { actor: 'system', now: this.d.now() },
-        { id: root.id, expectVersion: root.version, patch: { intent: 'verify' } },
+        { id: task.id, expectVersion: task.version, patch: { intent: 'verify' } },
       );
       this.d.bus.emit('core.events', out.events);
-      await this.d.verifyTree?.(root.id);
+      await this.d.verifyTree?.(task.id);
       this.note(
-        root.id,
-        "Every subtask is done. Captain set this task to verify and started its verifier against this task's acceptance; you will hear the result. If it fails, decide what to change.",
+        rootId,
+        `Every subtask of ${which} is done. Captain set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change.`,
       );
     } catch (err) {
       this.d.log.warn('could not hand a finished tree to verification', {
-        task: root.id,
+        task: task.id,
         ...errorFields(err),
       });
       this.note(
-        root.id,
-        "Every subtask is done. Check the result against this task's acceptance, then set it to verify.",
+        rootId,
+        `Every subtask of ${which} is done. Check the result against its acceptance, then set it to verify.`,
       );
     }
   }
