@@ -1,6 +1,6 @@
 // #101 acceptance: approving a plan starts its leader; workers' questions reach it, it hears about
 // progress in its tree, and it cannot touch another tree (§11, §5.4, §10.4).
-import { shortId, type Ask, type Task } from '@captain/protocol';
+import { shortId, type Ask, type Run, type Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -263,6 +263,37 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
       ),
     );
     expect((await rootNow()).leaderRunId).toBe(second);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a leader started by hand is the leader: no second one, and it stops with the tree (#183)', async () => {
+    const w = await world({
+      agents: { leader: 'idle', worker: 'complete-task', verifier: 'verify-pass' },
+      env: {
+        CAPTAIN_SCHEDULER: '1',
+        CAPTAIN_AUTO_VERIFY: '1',
+        CAPTAIN_SCHEDULER_SETTLE_MS: '2000',
+      },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Cache layer'} --phase draft --brief ${'ship'} --acceptance ${'shipped'}`;
+    await w.capJson`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+    const { run: mine } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+
+    await until(
+      'the root to be done',
+      async () => (await w.capJson<{ task: Task }>`task get ${root.id}`).task.intent === 'done',
+    );
+    const leaders = (await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`).items.filter(
+      (r) => r.role === 'leader',
+    );
+    expect(leaders.map((r) => r.id)).toEqual([mine.id]);
+    const stopped = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${mine.id}:exited,killed --timeout 30s`;
+    expect(stopped.outcome).toBe('met');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });
