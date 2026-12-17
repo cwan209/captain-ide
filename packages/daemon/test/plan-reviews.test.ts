@@ -122,4 +122,28 @@ describe('plan reviews', () => {
     expect(reviewsOf(core, b.id).filter((x) => x.state === 'open')).toEqual([]);
     reviews.stop();
   });
+
+  test("Captain's draft split of an approved task is reviewed too; approving the drafts closes it", async () => {
+    const { core, c, reviews, ctx, publish } = setup();
+    const top = core.cmd.tasks.create(ctx(), { title: 'Card' }).result.task;
+    reviews.start();
+    expect(reviewsOf(core, top.id)).toEqual([]);
+    c.tick();
+    publish(
+      core.cmd.tasks.create(ctx(), {
+        title: 'Step',
+        parentId: top.id,
+        phase: 'draft',
+        brief: 'b',
+        acceptance: 'a',
+      }),
+    );
+    await settle();
+    expect(reviewsOf(core, top.id).map((a) => a.state)).toEqual(['open']);
+    c.tick();
+    const v = core.query.tasks.get({ id: top.id }).task.version;
+    publish(core.cmd.plans.approve(ctx(), { id: top.id, expectVersion: v }));
+    expect(reviewsOf(core, top.id)[0]).toMatchObject({ state: 'answered', answer: APPROVED });
+    reviews.stop();
+  });
 });

@@ -71,6 +71,21 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     expect(closed).toMatchObject({ state: 'answered', answer: 'approved' });
   });
 
+  test('a draft split under an approved task is reviewed on its top-level task', async () => {
+    const w = await world();
+    const { task: top } = await w.capJson<{ task: Task }>`task new ${'Fix login'}`;
+    await new Promise((r) => setTimeout(r, 800));
+    expect(await reviews(w, top.id)).toEqual([]);
+    await w.capJson`task new ${'Reproduce'} --parent ${top.id} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+    const open = await openReview(w, top.id);
+    await w.capJson`plan approve ${top.id} --expect-version ${top.version}`;
+    const closed = await until(
+      async () => (await reviews(w, top.id)).find((a) => a.id === open.id && a.state !== 'open'),
+      'the review closed',
+    );
+    expect(closed).toMatchObject({ state: 'answered', answer: 'approved' });
+  });
+
   test('an approved top-level task gets no review; cancelling a draft dismisses its review', async () => {
     const w = await world();
     const { task: card } = await w.capJson<{ task: Task }>`task new ${'Fix typo'}`;

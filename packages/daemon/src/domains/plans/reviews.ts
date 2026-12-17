@@ -1,5 +1,12 @@
 import type { Core, Ctx } from '@captain/core';
-import { shortId, type Ask, type Event, type TaskId, type TaskNode } from '@captain/protocol';
+import {
+  isLive,
+  shortId,
+  type Ask,
+  type Event,
+  type TaskId,
+  type TaskNode,
+} from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 
@@ -18,12 +25,13 @@ export interface PlanReviewsDeps {
 export const APPROVED = 'approved';
 
 /**
- * Needs-you `plan_review` items (§5.4) for draft trees: a top-level draft (Captain's complex work,
- * #120) waits for the user's plan.approve, so it must show up where the user looks, not only in chat.
+ * Needs-you `plan_review` items (§5.4) for draft trees: Captain's drafts (a complex top-level task,
+ * or its split of an approved one, #120) wait for the user's plan.approve on the root, so they must
+ * show up where the user looks, not only in chat.
  *
- * The rule is stateless, so a restart or a missed event changes nothing: a live draft top-level task
- * has one open review, unless its last review was closed (sent back, or dismissed) after the last
- * change anywhere in its subtree. Approving, cancelling or archiving the root closes its review.
+ * The rule is stateless, so a restart or a missed event changes nothing: a tree waiting for approval
+ * (see draftRoots) has one open review, unless its last review was closed (sent back, or dismissed) after the last
+ * change anywhere in its subtree. Approving its drafts, cancelling or archiving the root closes its review.
  * Answering a review instead of approving it is "send back": the note goes to Captain, the tree stays a
  * draft, and Captain's next change to it files a fresh review.
  */
@@ -64,18 +72,31 @@ export class PlanReviews {
     }, this.d.settleMs);
   }
 
-  /** Live top-level drafts, with the latest change anywhere below them. */
+  /**
+   * Trees waiting for the user's plan approval, with the latest change anywhere in them: live
+   * top-level trees holding a live draft node (a draft root, or Captain's draft split of an approved
+   * task), unless a live leader runs the tree: drafts under it are the leader's to approve.
+   */
   private draftRoots(): Map<TaskId, { root: TaskNode; changedAt: string }> {
-    const nodes = this.d.core().query.tasks.nodes();
+    const core = this.d.core();
+    const nodes = core.query.tasks.nodes();
+    const led = new Set(
+      core.query.runs
+        .active()
+        .filter((r) => r.role === 'leader' && isLive(r.state))
+        .map((r) => r.taskId),
+    );
     const out = new Map<TaskId, { root: TaskNode; changedAt: string }>();
-    for (const n of nodes.values()) {
-      if (n.parentId === null && isDraftRoot(n)) out.set(n.id, { root: n, changedAt: n.updatedAt });
-    }
+    const changed = new Map<TaskId, string>();
     for (const n of nodes.values()) {
       const top = topOf(nodes, n);
-      const entry = top === null ? undefined : out.get(top);
-      if (entry !== undefined && n.updatedAt > entry.changedAt) entry.changedAt = n.updatedAt;
+      if (top === null) continue;
+      if (n.updatedAt > (changed.get(top) ?? '')) changed.set(top, n.updatedAt);
+      const root = nodes.get(top);
+      if (root === undefined || !isLiveNode(root) || led.has(root.id) || out.has(top)) continue;
+      if (n.phase === 'draft' && isLiveNode(n)) out.set(top, { root, changedAt: '' });
     }
+    for (const [id, entry] of out) entry.changedAt = changed.get(id) ?? entry.root.updatedAt;
     return out;
   }
 
@@ -144,7 +165,7 @@ export class PlanReviews {
       }
       if (ask.kind !== 'plan_review' || ask.taskId === null || ask.answer === null) continue;
       const root = this.d.core().query.tasks.nodes().get(ask.taskId);
-      if (root === undefined || !isDraftRoot(root)) continue;
+      if (root === undefined || !this.draftRoots().has(root.id)) continue;
       const text = [
         `[plan sent back] The user did not approve the plan "${root.title}" (${shortId(root.id)}). Their note:`,
         ask.answer,
@@ -162,8 +183,8 @@ export class PlanReviews {
   }
 }
 
-function isDraftRoot(n: TaskNode): boolean {
-  return n.phase === 'draft' && n.archivedAt === null && n.intent !== 'cancelled';
+function isLiveNode(n: TaskNode): boolean {
+  return n.archivedAt === null && n.intent !== 'cancelled';
 }
 
 function topOf(nodes: ReadonlyMap<TaskId, TaskNode>, n: TaskNode): TaskId | null {
