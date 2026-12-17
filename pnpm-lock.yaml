@@ -29,9 +29,6 @@ importers:
       dependency-cruiser:
         specifier: ^18.9.1
         version: 18.9.1
-      electron:
-        specifier: ^45.7.0
-        version: 45.7.0
       esbuild:
         specifier: ^0.27.7
         version: 0.27.7
@@ -141,31 +138,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
-
-  packages/desktop:
-    dependencies:
-      '@captain/protocol':
-        specifier: workspace:*
-        version: link:../protocol
-      '@captain/ui':
-        specifier: workspace:*
-        version: link:../ui
-    devDependencies:
-      '@types/node':
-        specifier: ^22.19.0
-        version: 22.20.8
-      '@vitejs/plugin-react':
-        specifier: ^6.3.1
-        version: 6.3.1(vite@8.4.3(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-      electron:
-        specifier: ^45.7.0
-        version: 45.7.0
-      esbuild:
-        specifier: ^0.28.2
-        version: 0.28.2
-      vite:
-        specifier: ^8.4.3
-        version: 8.4.3(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   packages/protocol:
     dependencies:
