@@ -268,6 +268,25 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  test('a done task checked again by a person that comes back partial reopens (#183)', async () => {
+    const w = await world({ agents: { verifier: 'verify-split' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Parse dates'} --brief ${'parse'} --acceptance ${'parses\nhas tests'}`;
+    await w.capJson`task verify ${task.id} --model ${'haiku'}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
+
+    // TUI `t` on the finished task: this time the check finds a gap.
+    await w.capJson`task verify ${task.id} --model ${'sonnet'}`;
+    await until('the task to reopen', async () => (await getTask(w, task.id)).intent === 'todo');
+    const asks = await asksOf(w, task.id);
+    expect(asks).toEqual([
+      expect.objectContaining({ kind: 'verify_fail', state: 'open', routeTo: 'user' }),
+    ]);
+    expect(asks[0]?.body).toMatch(/partial \(1\/2\):\s+no test for empty input/);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('cross-verify (#40): verifiers that disagree reach Needs you, the task stays in verify', async () => {
     const w = await world({ agents: { verifier: 'verify-split' } });
     const { task } = await w.capJson<{

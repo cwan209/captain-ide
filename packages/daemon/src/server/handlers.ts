@@ -376,6 +376,10 @@ export function createHandlers(d: HandlerDeps): Handlers {
     // §5.9: core deletes rows and purges events in one transaction; directories and branches go after.
     'task.delete': async (p, h) => {
       const state = await d.worktrees().inspect(p.id);
+      // Which repository it is matters when the workspace holds many (Luke's ~/repos). Read before
+      // the delete: afterwards the task is gone.
+      const repo = state.repo ?? (await d.worktrees().repoOfTree(p.id));
+      const dir = d.worktrees().plainPathOf(p.id);
       // A tree without a repository keeps its work only in its directory (§15.2): files there
       // count like uncommitted work.
       const withPlain =
@@ -401,6 +405,8 @@ export function createHandlers(d: HandlerDeps): Handlers {
         dirtyWorktrees: withPlain.dirty.map((w) => w.path),
         unmergedBranches: p.deleteBranches === true ? [] : state.unmerged,
         openPrs: [],
+        repo,
+        dir,
       };
     },
 

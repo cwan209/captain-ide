@@ -661,6 +661,21 @@ export class Worktrees {
     this.d.log.info('plain directory removed', { path });
   }
 
+  /**
+   * The repository a task's tree works in, for showing it (task.delete --dry-run): null for a tree
+   * without one, or when its repository doesn't resolve (gone, or never set in a workspace that
+   * isn't a repository).
+   */
+  async repoOfTree(taskId: string): Promise<string | null> {
+    const root = this.rootOf(taskId);
+    if (root.noRepo) return null;
+    try {
+      return await this.resolveRepo(root.repo);
+    } catch {
+      return null;
+    }
+  }
+
   /** A task's tree's plain directory, when the tree works in no repository (§15.2); not made here. */
   plainPathOf(taskId: string): string | null {
     const root = this.rootOf(taskId);

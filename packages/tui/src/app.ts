@@ -2422,11 +2422,19 @@ function deleteSummary(r: {
   dirtyWorktrees: string[];
   unmergedBranches: string[];
   openPrs: string[];
+  repo?: string | null | undefined;
+  dir?: string | null | undefined;
 }): string {
   const warn = [
     r.dirtyWorktrees.length > 0 ? `${String(r.dirtyWorktrees.length)} 个工作区有未提交改动` : '',
     r.unmergedBranches.length > 0 ? `${String(r.unmergedBranches.length)} 个分支未合并` : '',
     r.openPrs.length > 0 ? `${String(r.openPrs.length)} 个 PR 还开着` : '',
   ].filter((x) => x !== '');
-  return `会删掉 ${String(r.tasks)} 个任务、${String(r.runs)} 个 run 和它们的日志${warn.length > 0 ? `；注意：${warn.join('，')}` : ''}`;
+  const where =
+    typeof r.repo === 'string'
+      ? `（仓库 ${r.repo}）`
+      : typeof r.dir === 'string'
+        ? `（无仓库，目录 ${r.dir}）`
+        : '';
+  return `会删掉 ${String(r.tasks)} 个任务${where}、${String(r.runs)} 个 run 和它们的日志${warn.length > 0 ? `；注意：${warn.join('，')}` : ''}`;
 }
