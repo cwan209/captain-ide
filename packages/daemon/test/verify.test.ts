@@ -80,7 +80,7 @@ function setup(opts: { commands?: string[]; failing?: string; auto?: boolean } =
     worktreeState: () => Promise.resolve(state.value),
     routeFor: () => 'user',
     commands: (repo) => {
-      repos.push(repo);
+      repos.push(repo ?? '(none)');
       return opts.commands ?? [];
     },
     bus,

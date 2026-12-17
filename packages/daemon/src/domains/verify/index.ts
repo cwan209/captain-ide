@@ -79,13 +79,16 @@ export interface VerifyDeps {
   sendToRun(runId: RunId, text: string): Promise<unknown>;
   stopRun(runId: RunId): Promise<unknown>;
   /** The task's worktree, created if needed (the git domain's ensure). */
-  worktreeOf(taskId: TaskId): Promise<{ path: string; baseSha: string; repo: string }>;
+  /** baseSha and repo are null for a tree without a repository (§15.2). */
+  worktreeOf(
+    taskId: TaskId,
+  ): Promise<{ path: string; baseSha: string | null; repo: string | null }>;
   /** HEAD plus `git status --porcelain` of the task's worktree: what a verifier may not change. */
   worktreeState(taskId: TaskId): Promise<string>;
   /** `leader:<run>` when the task has a live leader above it, else `user` (asks routing, §5.4). */
   routeFor(taskId: TaskId): RouteTo;
   /** `verify.commands` for a repository (§4.10, §15.1), read when a verification starts. */
-  commands(repo: string): readonly string[];
+  commands(repo: string | null): readonly string[];
   bus: Bus;
   log: Logger;
   now(): string;
@@ -489,7 +492,7 @@ export class VerifyService {
     return items.find((r) => r.role === 'worker') ?? null;
   }
 
-  private brief(task: Task, baseSha: string, commands: readonly string[]): string {
+  private brief(task: Task, baseSha: string | null, commands: readonly string[]): string {
     const core = this.d.core();
     const evidence = core.query.tasks
       .history({ id: task.id, limit: 200 })
@@ -497,14 +500,20 @@ export class VerifyService {
       .map((i) => `- ${i.text.slice('evidence:'.length).trim()}`);
     return [
       `# Verify: ${task.title}`,
-      'Another agent did this task in this directory (its git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.',
+      baseSha === null
+        ? 'Another agent did this task in this directory: a plain folder (no git) that the task tree shares, so earlier tasks’ files may be here too. Judge whether the work meets every acceptance criterion. Do not change any file.'
+        : 'Another agent did this task in this directory (its git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.',
       `## The task as the worker got it\n\n${core.query.tasks.brief({ id: task.id }).brief}`,
       [
         '## How to check',
-        `- What changed: \`git status\`, \`git log --oneline ${baseSha}..HEAD\`, \`git diff ${baseSha}\` (includes uncommitted work).`,
-        commands.length === 0
-          ? '- No verify commands are configured for this repository.'
-          : `- These already passed here: ${commands.map((c) => `\`${c}\``).join(', ')}.`,
+        baseSha === null
+          ? '- What it produced: the files the evidence names; `ls -la` and read them.'
+          : `- What changed: \`git status\`, \`git log --oneline ${baseSha}..HEAD\`, \`git diff ${baseSha}\` (includes uncommitted work).`,
+        baseSha === null
+          ? '- There is no repository, so no build or test commands.'
+          : commands.length === 0
+            ? '- No verify commands are configured for this repository.'
+            : `- These already passed here: ${commands.map((c) => `\`${c}\``).join(', ')}.`,
         evidence.length === 0
           ? '- The worker logged no evidence.'
           : `- The worker's evidence:\n${evidence.join('\n')}`,

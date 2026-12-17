@@ -33,6 +33,7 @@ function node(
     pickedRunId: null,
     repo: null,
     isOption: false,
+    noRepo: false,
     version: 1,
     createdAt: AT,
     updatedAt: AT,
@@ -137,6 +138,8 @@ function world(
     review?: boolean;
     /** A third top-level task: a draft plan with two options (#108). */
     plan?: boolean;
+    /** system.repos: a directory of repositories instead of one (§15.2). */
+    repos?: string[];
   } = {},
 ) {
   const nodes = [
@@ -285,6 +288,12 @@ function world(
           return Promise.resolve({ items: 1, changes: [], baseline: false });
         case 'run.takeover':
           return Promise.resolve({ run: run(2, 2, 'worker') });
+        case 'system.repos':
+          return Promise.resolve({
+            workspace: '/ws',
+            workspaceIsRepo: opts.repos === undefined,
+            repos: opts.repos ?? [],
+          });
         case 'task.create': {
           const title = (params as { title: string }).title;
           const t = node(5, null, title, { displayState: 'todo' });
@@ -817,6 +826,34 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
       expect(w.out().includes('\x1b]9;')).toBe(mode === 'all');
       expect(desk).toEqual(mode === 'all' ? ['❌ 复现 bug 失败'] : []);
     }
+  });
+
+  test('^b c in a workspace of repositories asks which one, or none (§15.2)', async () => {
+    const w = await ready({ repos: ['alpha', 'beta'] });
+    w.app.input('\x02c');
+    w.app.input('Research');
+    w.app.input('\r');
+    await tick();
+    expect(screen(w.app)).toContain('「Research」在哪个仓库（alpha / beta；- = 不用仓库）');
+    expect(w.calls.some((c) => c.method === 'task.create')).toBe(false);
+    w.app.input('-');
+    w.app.input('\r');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'task.create',
+      params: { title: 'Research', noRepo: true },
+    });
+    w.app.input('\x02c');
+    w.app.input('Fix');
+    w.app.input('\r');
+    await tick();
+    w.app.input('beta');
+    w.app.input('\r');
+    await tick();
+    expect(w.calls).toContainEqual({
+      method: 'task.create',
+      params: { title: 'Fix', repo: 'beta' },
+    });
   });
 
   test('^b c creates a top-level task; ^b , renames; ^b & archives on the second press', async () => {

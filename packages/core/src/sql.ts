@@ -11,6 +11,7 @@ const BOOL_COLUMNS = new Set([
   'paused',
   'rotate',
   'is_option',
+  'no_repo',
 ]);
 
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);

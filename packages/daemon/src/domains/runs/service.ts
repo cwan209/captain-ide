@@ -84,6 +84,8 @@ export interface RunsServiceDeps {
   startGateMs?: number;
   /** git.worktrees.ensure, injected: runs may not import another domain (§4.4). */
   taskCwd?: (taskId: TaskId) => Promise<string>;
+  /** The task's tree works in no repository (§15.2): its agents get the plain-directory prompt. */
+  isPlainTask?: (taskId: TaskId) => boolean;
   /** git's common directory for a cwd, injected like taskCwd; the sandbox lets the agent write it. */
   gitCommonDir?: (cwd: string) => Promise<string | undefined>;
   /**
@@ -331,6 +333,9 @@ export class RunsService {
       model: req.model,
       ...(req.effort === undefined ? {} : { effort: req.effort }),
       cwd,
+      ...(req.taskId !== null && this.d.isPlainTask?.(req.taskId) === true
+        ? { place: 'plain' as const }
+        : {}),
       ...(req.resume === undefined
         ? {}
         : { resume: req.resume.note === undefined ? {} : { note: req.resume.note } }),

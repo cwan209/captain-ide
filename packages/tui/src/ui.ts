@@ -86,11 +86,14 @@ export interface Menu {
 }
 
 export interface Prompt {
-  kind: 'new' | 'rename' | 'command' | 'edit' | 'child' | 'rerun';
+  /** repo: the second step of a new task when the workspace is not itself a repository (§15.2). */
+  kind: 'new' | 'rename' | 'command' | 'edit' | 'child' | 'rerun' | 'repo';
   /** edit: which field of taskId the text replaces. */
   field?: 'title' | 'brief' | 'acceptance' | 'model';
   label: string;
   text: string;
+  /** repo: the title typed in the first step. */
+  title?: string;
   /** rename: the task and the version read when the prompt opened (task.update is CAS). */
   taskId?: string;
   version?: number;

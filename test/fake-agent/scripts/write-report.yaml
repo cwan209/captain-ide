@@ -1,0 +1,13 @@
+# A worker on a tree without a repository (§15.2): writes a report file into its directory, notes
+# what it found there and whether git is around, logs evidence and hands over.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    if git rev-parse --git-dir >/dev/null 2>&1; then G=yes; else G=no; fi
+    capi task log "$TASK" --kind note --text "found: $(ls *.md 2>/dev/null | tr '\n' ' ') git: $G" --json
+    echo "# report from $TASK" > "$TASK.md"
+    capi task log "$TASK" --kind evidence --text "wrote $TASK.md" --json
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Report written and handed over.'

@@ -34,11 +34,22 @@ import {
 const asTaskId = (id: string): TaskId => TaskSchema.shape.id.parse(id);
 const resolveTask = (db: Db, ref: string): Task => loadTask(db, resolveId(db, 'task', ref));
 
-/** The repository a task works in: its top-level task's (§15.1); null is the workspace. */
-function treeRepo(db: Db, task: Task): string | null {
+const NO_REPO = { none: true } as const;
+
+function rootIdOf(db: Db, task: Task): string {
   let at = task;
   while (at.parentId !== null) at = loadTask(db, at.parentId);
-  return at.repo;
+  return at.id;
+}
+
+/**
+ * Where a task's tree works: its top-level task's repo (§15.1; null is the workspace), or no
+ * repository at all (§15.2).
+ */
+function treeRepo(db: Db, task: Task): string | null | { none: true } {
+  let at = task;
+  while (at.parentId !== null) at = loadTask(db, at.parentId);
+  return at.noRepo ? NO_REPO : at.repo;
 }
 
 /** A tree's repository is fixed once any of it has a worktree: branches live in that repository. */
@@ -60,14 +71,24 @@ export const create = command(
     if (parent !== null && parent.archivedAt !== null) {
       throw new CaptainError('conflict', `parent ${parent.id} is archived`, 'unarchive it first');
     }
-    if (parent !== null && p.repo !== undefined) {
-      throw new CaptainError(
-        'validation',
-        'a subtask works in its tree’s repository; set repo on the top-level task',
-      );
+    // A subtask works where its tree does. Repeating the tree's own choice is harmless (Captain
+    // passed --no-repo to subtasks of a no-repo tree on the Mac mini, 12/17); anything else is not.
+    if (parent !== null && (p.repo !== undefined || p.noRepo !== undefined)) {
+      const tree = treeRepo(db, parent);
+      const same = p.repo === undefined && (p.noRepo === true) === (tree === NO_REPO);
+      if (!same) {
+        throw new CaptainError(
+          'validation',
+          'a subtask works where its tree does; set repo or noRepo on the top-level task',
+          `the top-level task decides it for every task below it (capi task get ${rootIdOf(db, parent)})`,
+        );
+      }
     }
     const isOption = p.option === true;
     if (isOption) refuseBadOption(parent, p.phase);
+    if (p.repo !== undefined && p.noRepo === true) {
+      throw new CaptainError('validation', 'a task has a repo or noRepo, not both');
+    }
     const task: Task = {
       id: asTaskId(tx.newId('task')),
       parentId: parent?.id ?? null,
@@ -85,6 +106,7 @@ export const create = command(
       pickedRunId: null,
       repo: parent === null ? (p.repo ?? null) : null,
       isOption,
+      noRepo: parent === null && p.noRepo === true,
       version: 0,
       createdAt: ctx.now,
       updatedAt: ctx.now,
@@ -102,9 +124,15 @@ export const update = command(
     p: { id: string; expectVersion: number; patch: TaskPatch },
   ): { task: Task; changed: boolean } => {
     const before = casLoad(tx, p.id, p.expectVersion);
+    if (typeof p.patch.repo === 'string' && p.patch.noRepo === true) {
+      throw new CaptainError('validation', 'a task has a repo or noRepo, not both');
+    }
     const merged: Task = { ...before, ...definedOnly(p.patch) };
+    // The two exclude each other (§15.2): naming one clears the other.
+    if (typeof p.patch.repo === 'string') merged.noRepo = false;
+    if (p.patch.noRepo === true) merged.repo = null;
     if (diff(before, merged) === null) return { task: before, changed: false };
-    if (merged.repo !== before.repo) {
+    if (merged.repo !== before.repo || merged.noRepo !== before.noRepo) {
       if (before.parentId !== null) {
         throw new CaptainError(
           'validation',
@@ -153,7 +181,8 @@ export const move = command(
     const after: Task = {
       ...before,
       parentId: parent?.id ?? null,
-      repo: parent === null ? fromRepo : null,
+      repo: parent === null && typeof fromRepo === 'string' ? fromRepo : null,
+      noRepo: parent === null && fromRepo === NO_REPO,
       ord: ordFor(db, parent?.id ?? null, p.before, before.id),
       version: before.version + 1,
       updatedAt: tx.ctx.now,

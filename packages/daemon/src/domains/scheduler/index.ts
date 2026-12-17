@@ -11,6 +11,7 @@ import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { StartRunRequest } from '../runs/index.ts';
 import type { Leaders } from './leaders.ts';
+import { clearStartFailure, raiseStartFailure } from './stuck.ts';
 
 export interface SchedulerConfig {
   /** Off = manual mode (§13): nothing starts unless someone starts it. */
@@ -146,6 +147,7 @@ export class Scheduler {
           'system',
         );
         this.d.log.info('scheduler started a run', { task: task.id, run: run.id });
+        clearStartFailure({ core, bus: this.d.bus, now: this.d.now() }, task.id);
       } catch (err) {
         // A task that can't start (bad model, git failure) must not block the rest of the queue,
         // nor be retried on every event: it waits for a person, until someone changes it.
@@ -153,16 +155,7 @@ export class Scheduler {
         const fields = errorFields(err);
         this.d.log.error('scheduler could not start a task', { task: task.id, ...fields });
         try {
-          const out = core.cmd.asks.create(
-            { actor: 'system', now: this.d.now() },
-            {
-              kind: 'stuck',
-              routeTo: 'user',
-              taskId: task.id,
-              body: `Captain could not start "${task.title}": ${err instanceof Error ? err.message : String(err)}. Fix it and change the task (or start it by hand); it will not be retried until then.`,
-            },
-          );
-          this.d.bus.emit('core.events', out.events);
+          raiseStartFailure({ core, bus: this.d.bus, now: this.d.now() }, task, '', err);
         } catch (askErr) {
           this.d.log.error('scheduler could not raise an ask', errorFields(askErr));
         }
