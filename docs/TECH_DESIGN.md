@@ -1357,11 +1357,27 @@ captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headl
   写的信任记录（Mac mini 上两个 run 相隔 0.4 秒启动时出现，后一个停在信任对话框）。所以下一次 spawn（连同它的信任写入）
   要等上一个 agent 的 session 已经开始、进程已退出，或者最多 15 秒。试过"只信任 worktrees 根目录"：Claude 2.1.351 对
   git worktree 不认上级目录的信任（对话框说的是信任整个仓库），走不通。
+  上一个 agent 的 SessionStart 之后还要再等 1 秒（`startSettleMs`）：Mac mini 12/17，leader 的 SessionStart 在 48.064，
+  daemon 48.087 给第一个 worker 写了信任，leader 随后把旧文件写回，worker 停在对话框。
+- **整棵树一次写（12/17）**：树里任一个终端 agent 启动前（在启动闸门内、spawn 之前），把这棵树所有还没完成的任务的
+  worktree 路径（`<worktrees>/<task id>`，路径由任务 id 决定，还没建出来的也算；plain 树只有根目录）缺的信任一次写进去。
+  这样树的第一个 agent（leader）读到的 `~/.claude.json` 已经含有所有 worker 的条目，它写回旧副本也不会丢；之后的 spawn
+  发现不缺就不写，没有写入可以被竞争。选它而不是"在对话框里按 Yes"：新版 Claude 对 worktree 的对话框写的是"信任整个仓库"
+  （用户自己的仓库根目录），比 daemon 只信任自己建的 worktree 宽，违反上面"只为 Captain 自己的 worktree 写"。
+  Claude 启动时会给仓库根目录建一条 `hasTrustDialogAccepted: false` 的项目记录，那是它自己的默认值，不影响 worktree 自己
+  那条 `true`（12/17 重启后的 worker 就是在这种状态下正常启动的），daemon 不碰它。
+  已知代价：从没建出来的 worktree（任务被取消）的信任条目不会被 §5.9 的删除流程去掉，只是一条指向不存在路径的记录。
+- **兜底重启要留痕（#173 / 12/17）**：任何正在运行的 claude（Captain、退出中的 verifier）仍可能写回旧副本删掉条目。
+  这时 run 停在对话框，daemon 结束它再重新启动同一请求（最多 3 次）：旧 run 的 `lastSignal` 记为
+  `restarted:workspace_trust`（在 run 行和 `run.ended` 里都能看到），新 run 的 `resumedFrom` 指向旧 run（新会话，不是续接；
+  leader 链、订阅转发都沿 `resumedFrom` 走），旧 run 排队中的消息转给新 run，leader 的 ask 改路由到新 run。
+  这种结束不通知 Captain，也不给 leader 发"worker 停了"；重启失败才生成 ask。
 - run 结束时，它自己的 `stuck` ask（信任对话框、无响应）一并关掉，不再留在 Needs you 里（#149）。
 - 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
 - 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`capi doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
   Claude Code 升级后先跑。
-- 兜底：写了之后如果屏幕上仍出现信任对话框，adapter 发 `blocked{kind:'workspace_trust'}`，daemon 生成 ask，**绝不按键**。
+- 兜底：写了之后如果屏幕上仍出现信任对话框，adapter 发 `blocked{kind:'workspace_trust'}`；Captain 自己的 worktree 按上面的
+  重启处理，其他目录生成 ask，**绝不按键**。
 - 风险（诚实版）：Claude Code 自己也会频繁写 `~/.claude.json`，两边同时写可能丢掉对方的改动。缓解：写入放在 spawn 之前、
   紧挨着读，窗口很短；写后校验其他字段没变。这个风险不能完全消除。
 

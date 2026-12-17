@@ -22,6 +22,8 @@ import {
 } from './trust.ts';
 
 export {
+  endedForRestart,
+  RESTARTED_AT_TRUST,
   RunsService,
   taskBrief,
   type RecoveryReport,
@@ -64,6 +66,8 @@ export interface RunsDomainOptions {
   taskCwd?: (taskId: TaskId) => Promise<string>;
   /** The task's tree works in no repository (§15.2): its agents get the plain-directory prompt. */
   isPlainTask?: (taskId: TaskId) => boolean;
+  /** Every directory the task's tree runs agents in (git domain): trusted before they start. */
+  treeDirs?: (taskId: TaskId) => readonly string[];
   graceMs?: number;
   /** Replay keyframe interval per live run (§5.3). */
   keyframeEveryMs?: number;
@@ -106,21 +110,25 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
   // Supervisor hooks call into the service, which needs the supervisor: break the cycle late.
   const ref: { service?: RunsService } = {};
   const hostHome = opts.hostEnv['HOME'] ?? '';
+  /** Trust for Captain's own worktrees only; false when any dir is not one or the write failed. */
+  const grantTrust = async (dirs: readonly string[]): Promise<boolean> => {
+    if (hostHome === '' || opts.worktreesDir === undefined) return false;
+    const root = opts.worktreesDir;
+    const owned = dirs.filter((dir) => isCaptainOwned(dir, root));
+    if (owned.length === 0) return false;
+    const r = await grantClaudeTrust(owned, {
+      home: hostHome,
+      backupDir: opts.backupsDir ?? join(opts.home, 'backups'),
+      log,
+    });
+    if (!r.granted) log.warn('workspace trust not written', { dirs: owned, reason: r.reason });
+    return r.granted && owned.length === dirs.length;
+  };
   const supervisor = new Supervisor({
     runsDir: opts.runsDir,
     log,
     trust: opts.trust ?? ((dir) => claudeTrust(dir, hostHome)),
-    grantTrust: async (dir) => {
-      if (hostHome === '' || opts.worktreesDir === undefined) return false;
-      if (!isCaptainOwned(dir, opts.worktreesDir)) return false;
-      const r = await grantClaudeTrust(dir, {
-        home: hostHome,
-        backupDir: opts.backupsDir ?? join(opts.home, 'backups'),
-        log,
-      });
-      if (!r.granted) log.warn('workspace trust not written', { dir, reason: r.reason });
-      return r.granted;
-    },
+    grantTrust: (dir) => grantTrust([dir]),
     graceMs,
     ...(opts.keyframeEveryMs === undefined ? {} : { keyframeEveryMs: opts.keyframeEveryMs }),
     hooks: {
@@ -158,6 +166,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
       ? {}
       : { ownsDir: (dir: string) => isCaptainOwned(dir, opts.worktreesDir ?? '') }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
+    ...(opts.treeDirs === undefined ? {} : { treeDirs: opts.treeDirs, grantTrust }),
     ...(opts.isPlainTask === undefined ? {} : { isPlainTask: opts.isPlainTask }),
     ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),
     ...(opts.localOriginDir === undefined ? {} : { localOriginDir: opts.localOriginDir }),

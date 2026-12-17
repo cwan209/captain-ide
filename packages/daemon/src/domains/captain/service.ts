@@ -20,7 +20,13 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
-import { DANGEROUS_BASH, GIT_WRITES, type RunsService, type SendOutcome } from '../runs/index.ts';
+import {
+  DANGEROUS_BASH,
+  endedForRestart,
+  GIT_WRITES,
+  type RunsService,
+  type SendOutcome,
+} from '../runs/index.ts';
 import { ensureTaskSizingSkill, taskSizingPointer } from './skills.ts';
 import { Chat, type ChatRow, wireText } from './chat.ts';
 import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
@@ -673,7 +679,8 @@ export class CaptainService {
     if (e.actor === 'captain' || e.actor === ownActor) return;
     if (e.type === 'run.ended') {
       const run = this.d.runs.get(e.entityId);
-      if (run.role === 'captain') return;
+      // Stopped at the trust dialog and started again by the daemon: nothing for Captain to do.
+      if (run.role === 'captain' || endedForRestart(run)) return;
       const task =
         run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
       const exit = run.exitCode === null ? '' : ` (exit ${run.exitCode})`;

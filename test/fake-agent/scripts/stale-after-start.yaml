@@ -1,0 +1,6 @@
+# A leader whose Claude writes back the ~/.claude.json it read at its start just after its
+# SessionStart, once someone else changes it (Mac mini 12/17: that wiped the trust entry written
+# for the first worker, which then sat at the trust dialog).
+stale_write_after_start_ms: 3000
+steps:
+  - stop: 'Done.'

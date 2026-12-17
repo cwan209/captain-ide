@@ -47,25 +47,37 @@ const FILE = '.claude.json';
 const BACKUP_PREFIX = 'claude.json.';
 
 /**
- * Record Claude's workspace trust for a directory Captain created (Luke, 12/14: allowed for
- * Captain's own worktrees only). The caller decides whether `dir` is Captain's own; this function
- * only writes.
+ * Record Claude's workspace trust for directories Captain created (Luke, 12/14: allowed for
+ * Captain's own worktrees only). The caller decides whether each dir is Captain's own; this
+ * function only writes. Several dirs go in one write: every write races Claude's own (§8.2), so a
+ * tree's worktrees are trusted together, before its agents start, rather than one per spawn.
  */
-export async function grantClaudeTrust(dir: string, opts: GrantOptions): Promise<GrantResult> {
-  const keys = await candidates(dir);
+export async function grantClaudeTrust(
+  dirs: string | readonly string[],
+  opts: GrantOptions,
+): Promise<GrantResult> {
+  const wanted = await Promise.all((typeof dirs === 'string' ? [dirs] : dirs).map(trustKeys));
+  const written: string[] = [];
   const r = await editClaudeConfig(opts, (projects) => {
-    if (keys.some((k) => isAccepted(projects[k]))) return null;
-    // Claude keys projects by the resolved working directory.
-    const key = keys[keys.length - 1] ?? dir;
-    const entry = projects[key];
-    const merged = {
-      ...(typeof entry === 'object' && entry !== null ? entry : {}),
-      hasTrustDialogAccepted: true,
-    };
-    return { ...projects, [key]: merged };
+    written.length = 0;
+    let next: Record<string, unknown> | null = null;
+    for (const keys of wanted) {
+      if (keys.some((k) => isAccepted(projects[k]))) continue;
+      // Claude keys projects by the resolved working directory.
+      const key = keys[keys.length - 1];
+      if (key === undefined) continue;
+      next ??= { ...projects };
+      const entry = projects[key];
+      next[key] = {
+        ...(typeof entry === 'object' && entry !== null ? entry : {}),
+        hasTrustDialogAccepted: true,
+      };
+      written.push(key);
+    }
+    return next;
   });
   if (r.granted && r.backup !== null) {
-    opts.log.info('workspace trust written to ~/.claude.json', { dir, backup: r.backup });
+    opts.log.info('workspace trust written to ~/.claude.json', { dirs: written, backup: r.backup });
   }
   return r;
 }
@@ -185,6 +197,28 @@ async function candidates(dir: string): Promise<string[]> {
     if (real !== dir) out.push(real);
   } catch {
     /* the worktree may not exist yet in tests */
+  }
+  return out;
+}
+
+/**
+ * candidates(), for a directory that may not exist yet (a worktree trusted before it is made): its
+ * realpath is then the parent's realpath plus its name, which is what Claude will record.
+ */
+async function trustKeys(dir: string): Promise<string[]> {
+  const out = await candidates(dir);
+  if (out.length > 1) return out;
+  try {
+    await lstat(dir);
+    return out;
+  } catch {
+    /* not made yet */
+  }
+  try {
+    const real = join(await realpath(dirname(dir)), basename(dir));
+    if (real !== dir) out.push(real);
+  } catch {
+    /* parent missing too: the path as given */
   }
   return out;
 }
