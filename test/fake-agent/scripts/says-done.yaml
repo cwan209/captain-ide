@@ -1,0 +1,5 @@
+# A worker that says it is done and stops, never handing the task over (Mac mini 12/17); every
+# later message gets a plain reply turn.
+reply: 'Done already.'
+steps:
+  - stop: '已完成。g1.txt 已提交。'

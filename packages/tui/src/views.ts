@@ -208,7 +208,11 @@ export function drawHome(g: Grid, d: Data, ui: Ui, pane: TermPane | null = null)
       list,
     );
     const bx = list.x + list.w - rightW + 1;
-    const [done, todo] = bar(t.badges.total > 0 ? t.badges.done / t.badges.total : 0, right.barW);
+    // A task without subtasks has nothing to count: no bar (an empty one read as 0%), its icon says.
+    const [done, todo] =
+      t.badges.total > 0
+        ? bar(t.badges.done / t.badges.total, right.barW)
+        : ['', ' '.repeat(right.barW)];
     let x = g.text(bx, y, done, { ...S.accent, bg: st.bg }, list);
     // faint ░ disappeared on the dark background in Terminal.app; dim stays readable.
     x = g.text(x, y, todo, { ...S.dim, bg: st.bg }, list);
@@ -287,7 +291,7 @@ function drawProgress(t: TaskNode): { text: string; barW: number } {
   const failed = t.badges.failed > 0 ? `  ❌${t.badges.failed}` : '';
   const spent = t.badges.costUsd > 0 ? `  ${usd(t.badges.costUsd, t.badges.costIsEstimate)}` : '';
   return {
-    text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}${spent}`,
+    text: `${' '.repeat(barW)}${t.badges.total > 0 ? ` ${t.badges.done}/${t.badges.total}` : ''}${asks}${failed}${spent}`,
     barW,
   };
 }

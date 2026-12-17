@@ -198,12 +198,10 @@ export class App {
       // The task was deleted or archived under us.
       this.ui.screen = { kind: 'home' };
     }
-    // Looking at a finished task clears its 🔵.
-    if (this.ui.screen.kind === 'task') this.ui.unseen.delete(this.ui.screen.rootId);
-    else if (this.ui.homeFocus === 'tasks') {
-      const sel = homeRoot(d, this.ui);
-      if (sel) this.ui.unseen.delete(sel.id);
-    }
+    // Looking at a finished task clears its 🔵. Home draws the selected task's tree whatever has
+    // the focus, so typing to Captain beside a tree that just finished counts as looking at it.
+    const looking = this.lookingAt();
+    if (looking !== null) this.ui.unseen.delete(looking);
     const tree = currentTree(d, this.ui);
     if (tree) {
       if (tree.sel) {
@@ -356,6 +354,12 @@ export class App {
   }
 
   /** Bell and desktop notification for background changes; 🔵 for finished tasks not looked at. */
+  /** The top-level task whose tree is on screen: the task page's, or Home's selected one. */
+  private lookingAt(): string | null {
+    if (this.ui.screen.kind === 'task') return this.ui.screen.rootId;
+    return homeRoot(this.data, this.ui)?.id ?? null;
+  }
+
   private noticeChanges(): void {
     const d = this.data;
     if (!d.loaded) return;
@@ -363,7 +367,7 @@ export class App {
     this.seen = seenOf(d);
     if (prev === null || this.stopped) return;
     const list = notices(prev, d);
-    const looking = this.ui.screen.kind === 'task' ? this.ui.screen.rootId : null;
+    const looking = this.lookingAt();
     for (const n of list)
       if (n.finishedRoot !== undefined && n.finishedRoot !== looking)
         this.ui.unseen.add(n.finishedRoot);

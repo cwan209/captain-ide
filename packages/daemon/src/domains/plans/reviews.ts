@@ -242,14 +242,18 @@ export class PlanReviews {
    * above it, so its other questions stay open.
    */
   private closeApprovalQuestions(events: readonly Event[]): void {
-    const approved = events
-      .filter(
-        (e) =>
-          e.type === 'task.updated' &&
-          (e.payload['before'] as { phase?: unknown } | undefined)?.phase === 'draft' &&
-          (e.payload['after'] as { phase?: unknown } | undefined)?.phase === 'approved',
-      )
-      .map((e) => e.entityId);
+    const approvals = events.filter(
+      (e) =>
+        e.type === 'task.updated' &&
+        (e.payload['before'] as { phase?: unknown } | undefined)?.phase === 'draft' &&
+        (e.payload['after'] as { phase?: unknown } | undefined)?.phase === 'approved',
+    );
+    const approved = approvals.map((e) => e.entityId);
+    // Say who approved: a leader approving its own new subtask is not the person (Mac mini 12/17).
+    const byPerson = approvals.some((e) => e.actor === 'user');
+    const by = byPerson
+      ? 'the person approved this plan'
+      : `approved by ${approvals[0]?.actor.startsWith('run:') === true ? `run ${shortId(approvals[0].actor.slice(4))}` : (approvals[0]?.actor ?? 'someone')}, not by the person`;
     if (approved.length === 0) return;
     const core = this.d.core();
     try {
@@ -276,7 +280,7 @@ export class PlanReviews {
       for (const ask of open) {
         const out = core.cmd.asks.answer(
           { actor: 'system', now: this.d.now() },
-          { id: ask.id, text: 'Approved: the person approved this plan.' },
+          { id: ask.id, text: `Approved: ${by}.` },
         );
         this.d.bus.emit('core.events', out.events);
       }

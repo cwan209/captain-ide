@@ -529,6 +529,10 @@ describe('capi tui app', () => {
     expect(s).toContain('▸ 🔄 修登录重试');
     expect(s).toContain('🙋1');
     expect(s).toContain('1/3');
+    // A task with no subtasks has no count: no "0/0" and no empty bar reading as 0%.
+    const wiki = s.split('\n').find((l) => l.includes('⚪ Wiki import')) ?? '';
+    expect(wiki).not.toContain('0/0');
+    expect(wiki).not.toContain('░');
     expect(s).toContain('⇠ 复现 bug');
     expect(s.match(/app#12/g)).toHaveLength(1);
     expect(w.out().startsWith('\x1b[?1049h')).toBe(true);
@@ -905,6 +909,18 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     await tick();
     const tail = w.out().slice(w.out().lastIndexOf('\x1b]9;'));
     expect(tail.startsWith('\x1b]9;🙋 修登录重试 等你：Edit: src/a.ts ]52;c;evil \x07')).toBe(true);
+  });
+
+  test('a finished task whose tree Home shows gets no 🔵, whatever has the focus', async () => {
+    const w = await ready();
+    const root = w.nodes[0];
+    if (root?.parentId !== null) throw new Error('fixture');
+    w.app.input('c');
+    root.displayState = 'done';
+    w.fire('task');
+    await tick();
+    expect(w.out()).toContain('\x07');
+    expect(screen(w.app)).not.toContain('🔵');
   });
 
   test('notify bell rings without OSC 9; off stays quiet; desktop notice only with all', async () => {

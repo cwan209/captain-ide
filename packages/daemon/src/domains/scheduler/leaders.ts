@@ -48,7 +48,8 @@ Your job:
 - Questions from workers come to you first. Answer with \`capi ask answer <id> --text "…"\`; if you
   can't, hand it to the person with \`capi ask route <id> --route-to user\`.
 - Keep the subtree right: add work with \`capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …\`,
-  then \`capi plan approve <id> --expect-version <v>\`; change order with \`capi task block\` / \`unblock\`.
+  then approve that new subtask (its own id and version, from the create's result, never this
+  task's): \`capi plan approve <subtask id> --expect-version <its version>\`; change order with \`capi task block\` / \`unblock\`.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
@@ -178,7 +179,7 @@ export class Leaders {
         // In its brief, not as news: news waits for the next pass, which may not come.
         await this.start(
           root,
-          `## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n${failedCheck.body}\n\nAdd subtasks for what is missing (\`capi task new <title> --parent ${root.id} …\`); Captain checks the task again once they are done. If nothing needs to change, answer the ask ${failedCheck.id} and say why. The person may answer it too; you will hear that.`,
+          `## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n${failedCheck.body}\n\nAdd subtasks for what is missing (\`capi task new <title> --parent ${root.id} --phase draft …\`, then \`capi plan approve\` each new subtask: this task is approved already); Captain checks the task again once they are done. ${failedCheck.routeTo === 'user' ? `The failed check (ask ${failedCheck.id}) is with the person; you can't answer it. If you think nothing needs to change, tell them why with \`capi ask create --task-id ${root.id} --body "…"\`. Their answer comes to you.` : `If nothing needs to change, answer the ask ${failedCheck.id} and say why. The person may answer it too; you will hear that.`}`,
         );
         continue;
       }
@@ -407,7 +408,7 @@ function unansweredFailure(
   core: Core,
   rootId: TaskId,
   below: readonly TaskNode[],
-): { id: AskId; body: string; createdAt: string } | null {
+): { id: AskId; body: string; createdAt: string; routeTo: string } | null {
   const ask = core.query.asks
     .list({ taskId: rootId, state: 'open', limit: 200 })
     .items.find((a) => a.kind === 'verify_fail');
