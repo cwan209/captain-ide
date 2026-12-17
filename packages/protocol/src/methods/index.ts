@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import { askMethods } from './ask.ts';
 import { captainMethods } from './captain.ts';
 import { codeMethods } from './code.ts';
+import { commentMethods } from './comment.ts';
 import { connectorMethods } from './connector.ts';
 import { dbMethods } from './db.ts';
 import { eventsMethods } from './events.ts';
@@ -27,7 +28,12 @@ export { WebSessionSchema, type WebSession } from './web.ts';
 export { ConnectorNameSchema, ConnectorSchema, type Connector } from './connector.ts';
 export { VerifyStartedSchema } from './verdict.ts';
 export { DbBackupSchema, type DbBackup } from './db.ts';
-export { PlanProblemSchema, type PlanProblem } from './plan.ts';
+export {
+  PlanProblemSchema,
+  PlanSectionSchema,
+  type PlanProblem,
+  type PlanSection,
+} from './plan.ts';
 export {
   CODE_DEFAULT_MAX_BYTES,
   CodeDiffSchema,
@@ -47,6 +53,7 @@ export const METHODS = {
   ...systemMethods,
   ...taskMethods,
   ...planMethods,
+  ...commentMethods,
   ...verdictMethods,
   ...runMethods,
   ...askMethods,
