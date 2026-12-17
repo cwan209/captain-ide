@@ -329,7 +329,9 @@ export class PlanCheckService {
   /** Record the outcome on the checked task, stop the checker, tell an agent that asked. */
   private finish(check: Check, text: string): void {
     this.note(check.taskId, text);
-    const message = `Plan check of ${shortId(check.taskId)}: ${text}\n${this.d.findingsHint(check.taskId)} Nothing in the tree was changed.`;
+    // The dock drops ids from system lines (dock.ts): the title is what a person reads there.
+    const title = this.d.core().query.tasks.get({ id: check.taskId }).task.title;
+    const message = `Plan check of "${title}" (${shortId(check.taskId)}): ${text}\n${this.d.findingsHint(check.taskId)} Nothing in the tree was changed.`;
     if (check.requester === 'captain') {
       void this.d.tellCaptain(message).catch((err: unknown) => {
         this.d.log.warn('could not tell Captain a plan check ended', errorFields(err));
