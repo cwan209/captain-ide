@@ -93,6 +93,7 @@ export const create = command('run.create', (tx, p: CreateRunParams): { run: Run
     runToken: p.runToken,
     logPath: p.logPath,
     lastOutputAt: null,
+    costBaseUsd: null,
   };
   insertRun(db, run);
   tx.emit({
@@ -176,11 +177,45 @@ export interface UsageParams {
   ctxPct?: number | null;
 }
 
+/**
+ * `costUsd` is the agent's running total for its session. A resumed Claude session carries on from
+ * the process before it (§8.3), so the run keeps only its own part: the session's earlier spend is
+ * fixed as the run's base at its first report and taken off every report after.
+ */
 export const usage = command('run.usage', (tx, p: UsageParams): { run: RunRecord } => {
-  const { id, ...fields } = p;
+  const { id, costUsd, ...fields } = p;
   const before = loadRun(tx.db, id);
-  return { run: write(tx, 'run.usage', before, { ...before, ...definedOnly(fields) }) };
+  const cost: Partial<RunRecord> = {};
+  if (costUsd === null) {
+    cost.costUsd = null;
+  } else if (costUsd !== undefined) {
+    const base = before.costBaseUsd ?? baseFor(tx, before, costUsd);
+    cost.costBaseUsd = base;
+    cost.costUsd = Math.max(0, costUsd - base);
+  }
+  return { run: write(tx, 'run.usage', before, { ...before, ...definedOnly(fields), ...cost }) };
 });
+
+/**
+ * What the run's session spent in the runs before it. A first report below that means Claude did
+ * not restore the session's total (another session in the directory overwrote its record) and
+ * counts from 0, so nothing is taken off.
+ */
+function baseFor(tx: Tx, run: RunRecord, firstTotal: number): number {
+  if (run.sessionRef === null) return 0;
+  const row: unknown = tx.db
+    .prepare(
+      `SELECT coalesce(sum(cost_usd), 0) AS usd FROM runs
+       WHERE session_ref = ? AND id != ? AND (created_at < ? OR (created_at = ? AND id < ?))`,
+    )
+    .get(run.sessionRef, run.id, run.createdAt, run.createdAt, run.id);
+  const earlier =
+    typeof row === 'object' && row !== null && 'usd' in row && typeof row.usd === 'number'
+      ? row.usd
+      : 0;
+  // Totals are floats summed in another order: allow for rounding when comparing.
+  return firstTotal + 1e-9 >= earlier ? earlier : 0;
+}
 
 export interface UpdateRunParams {
   id: RunId;

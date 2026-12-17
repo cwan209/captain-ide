@@ -1,11 +1,16 @@
 # Captain acting on the person's plan comments (#161): for each open thread in the first tree it
-# rewrites the commented task's brief, answers in the thread and resolves it. Other messages: ok.
+# rewrites the commented task's brief, answers in the thread and resolves it. "RUN <sh>" runs <sh>
+# as Captain (see asCaptain). Other messages: ok.
 reply: 'Captain: {input}'
 steps:
   - repeat:
       steps:
         - branch:
             cases:
+              - contains: 'RUN '
+                steps:
+                  - sh: 'eval "${FAKE_AGENT_INPUT#*RUN }"'
+                  - stop: 'ran it'
               - contains: '[plan comments]'
                 steps:
                   - sh: |

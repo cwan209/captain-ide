@@ -45,7 +45,9 @@ describe.skipIf(!realDaemonAvailable())('workspace trust under parallel starts',
     writeFileSync(config, JSON.stringify({ numStartups: 3, projects: {} }), { mode: 0o600 });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Lost trust'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    await w.capJson`wait --any ${run.id}:killed --timeout 30s`;
+    // Stopped at the dialog: if the dialog was never seen, this is where it shows (#179).
+    const killed = await w.capJson<{ outcome: string }>`wait --any ${run.id}:killed --timeout 30s`;
+    expect(killed.outcome).toBe('met');
     let fresh: Run | undefined;
     for (let i = 0; i < 100 && fresh === undefined; i++) {
       const runs = (await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`).items;

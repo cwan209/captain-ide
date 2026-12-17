@@ -1,0 +1,13 @@
+# A Captain that runs the shell command it is sent after "RUN " (with its own run's identity), for
+# tests that need a plan Captain drafted. Anything else gets the idle answer.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: 'RUN '
+                steps:
+                  - sh: 'eval "${FAKE_AGENT_INPUT#*RUN }"'
+                  - stop: 'ran it'
+            default:
+              - stop: 'noted'

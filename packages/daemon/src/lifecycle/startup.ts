@@ -522,6 +522,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'plan-check' }),
     now: () => clock.now(),
     model: config.verify.model,
+    onSubmit: config.planCheckOnSubmit,
   });
   const replyStyle = new ReplyStylePolicy({
     bus,

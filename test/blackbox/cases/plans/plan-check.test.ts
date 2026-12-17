@@ -123,3 +123,50 @@ describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () =
     expect(byUser.envelope).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   });
 });
+
+describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_000 }, () => {
+  test('a plan Captain submits is checked once; the order in its prose missing from deps is found, Captain hears it', async () => {
+    const w = await world({
+      agents: { captain: 'captain-plan-order', verifier: 'plan-check-order' },
+      env: { CAPTAIN_PLAN_CHECK_ON_SUBMIT: '1' },
+    });
+    await w.capJson`captain send ${'plan login'}`;
+    const root = async () =>
+      (await w.capJson<{ nodes: { id: string; title: string }[] }>`task tree`).nodes.find(
+        (n) => n.title === 'Login',
+      );
+    await until('Captain to hear the check', async () => {
+      const r = await root();
+      return (
+        r !== undefined &&
+        (await notes(w, r.id)).some((n) => n.text === 'captain heard the plan check')
+      );
+    });
+    const r = await root();
+    const found = await threads(w, r?.id ?? '');
+    expect(found.map((t) => t.label)).toEqual(['order']);
+    // The checker read the prose.
+    const input = w
+      .agentLog()
+      .filter((e) => e.t === 'input')
+      .map((e) => String(e['text']))
+      .find((t) => t.startsWith('# Check the plan: Login'));
+    expect(input).toMatch(/First the API, then the login page/);
+    // Submitting still filed the review for the person.
+    const asks = await w.capJson<{ items: { kind: string }[] }>`ask list --task-id ${r?.id ?? ''}`;
+    expect(asks.items.map((a) => a.kind)).toContain('plan_review');
+  });
+
+  test('a plan the person submits is not checked on its own', async () => {
+    const w = await world({
+      agents: { verifier: 'plan-check-order' },
+      env: { CAPTAIN_PLAN_CHECK_ON_SUBMIT: '1' },
+    });
+    const { root } = await split(w);
+    await w.capJson`task new ${'Draft step'} --parent ${root.id} --phase draft --brief ${'x'} --acceptance ${'y'}`;
+    await w.capJson`plan submit ${root.id}`;
+    await new Promise((r) => setTimeout(r, 1_500));
+    const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`;
+    expect(runs.items).toEqual([]);
+  });
+});
