@@ -289,6 +289,16 @@ export function diffLinks(d: Data, focusId: string | null): Link[] {
  * Links of a set of nodes as the panel lists them: grouped, and each URL once (several nodes often
  * cite one PR). `focusId` adds that task's changed files.
  */
+/** The ids under `focusId` (itself included), or every node when nothing is focused. */
+function focusedIds(nodes: readonly TaskNode[], focusId: string | null): Set<string> {
+  if (focusId === null || !nodes.some((n) => n.id === focusId))
+    return new Set(nodes.map((n) => n.id));
+  const ids = new Set<string>([focusId]);
+  // nodes come depth-first, so a child always follows its parent.
+  for (const n of nodes) if (n.parentId !== null && ids.has(n.parentId)) ids.add(n.id);
+  return ids;
+}
+
 export function linksOf(
   d: Data,
   nodes: readonly TaskNode[],
@@ -296,13 +306,17 @@ export function linksOf(
 ): Link[] {
   const seen = new Set<string>();
   const out: Link[] = [...diffLinks(d, focusId)];
+  // Evidence and verdicts belong to a node: show the focused node's subtree only (a leaf shows its
+  // own). PRs, wiki and plan stay tree-wide: one PR usually carries the whole tree.
+  const inFocus = focusedIds(nodes, focusId);
   for (const n of nodes)
     for (const l of d.links.get(n.id) ?? []) {
+      if (l.group === '证据' && !inFocus.has(n.id)) continue;
       const key = l.url ?? `${l.group}:${l.label}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(l.group === 'PR' && l.url ? { ...l, status: prStatusText(d.prs.get(l.url)) } : l);
     }
-  out.push(...verdictLinks(nodes));
+  out.push(...verdictLinks(nodes.filter((n) => inFocus.has(n.id))));
   return GROUP_ORDER.flatMap((g) => out.filter((l) => l.group === g));
 }

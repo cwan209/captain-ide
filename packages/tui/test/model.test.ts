@@ -126,3 +126,30 @@ describe('cost text', () => {
     expect(costLine(withCost(0.5, 0.2))).toBe('花费 ~$0.50（本节点 ~$0.20，其余是子任务）');
   });
 });
+
+describe('evidence scope', () => {
+  const n = (id: string, parentId: string | null): TaskNode =>
+    ({ id, parentId, title: id, verdict: null }) as unknown as TaskNode;
+  const nodes = [n('t_r', null), n('t_a', 't_r'), n('t_b', 't_r')];
+  const ev = (label: string) => ({ group: '证据' as const, label, status: '', url: null });
+  const pr = {
+    group: 'PR' as const,
+    label: 'app#1',
+    status: '',
+    url: 'https://github.com/o/app/pull/1',
+  };
+  const d = {
+    ...EMPTY,
+    links: new Map([
+      ['t_r', [pr]],
+      ['t_a', [ev('a works')]],
+      ['t_b', [ev('b works')]],
+    ]),
+  };
+
+  test('a leaf shows its own evidence; the root shows all; PRs stay tree-wide', () => {
+    expect(linksOf(d, nodes, 't_a').map((l) => l.label)).toEqual(['app#1', 'a works']);
+    expect(linksOf(d, nodes, 't_r').map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
+    expect(linksOf(d, nodes).map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
+  });
+});
