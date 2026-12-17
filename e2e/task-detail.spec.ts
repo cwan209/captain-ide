@@ -80,3 +80,17 @@ test('unknown task id shows an error, not a blank page', async ({ app }) => {
   await expect(app.getByRole('alert')).toContainText('no task');
   await expect(app.getByRole('link', { name: 'Back to tasks' })).toBeVisible();
 });
+
+test('a parent shows its run-time tree; a node shows its changed files and a patch (#107)', async ({
+  app,
+}) => {
+  await app.getByRole('link', { name: 'Model-agnostic agent adapters' }).click();
+  const tree = app.getByTestId('run-tree');
+  await expect(tree).toContainText('Codex adapter');
+  await tree.getByRole('button', { name: 'Codex adapter' }).click();
+  const changes = app.getByTestId('changes');
+  await expect(changes).toContainText('Codex adapter · live worktree');
+  await changes.locator('.diff-files button').first().click();
+  await expect(app.getByTestId('patch')).toContainText('+new line');
+  await expect(app.getByTestId('artifacts')).toContainText('No verdicts or commits yet.');
+});

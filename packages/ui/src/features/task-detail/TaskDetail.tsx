@@ -6,6 +6,7 @@ import { DISPLAY_LABEL, age, clock, displayTone, isLive, shortId } from '../../s
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { useHotkeys } from '../../shared/ui/useHotkeys.ts';
+import { CodePanels } from '../code/CodePanels.tsx';
 import { RunsTable } from './RunsTable.tsx';
 import { TerminalPane } from './TerminalPane.tsx';
 
@@ -42,6 +43,7 @@ export function TaskDetail(props: { taskId: string }) {
           </Section>
           <Deps blockers={got.data?.blockers ?? []} blocks={got.data?.blocks ?? []} />
           <Subtasks task={task} />
+          <CodePanels key={task.id} task={task} />
           <History taskId={task.id} />
         </div>
         <div className="detail-right">
