@@ -31,6 +31,8 @@ export interface SubscriptionsDeps {
   stormThreshold?: number;
   /** §14.4 auto-escalation: 30 min by default. */
   escalateMs?: number;
+  /** The task worktree's HEAD, or null: a moved HEAD is work, merge commits included. */
+  headOf?: (taskId: string) => Promise<string | null>;
   now?: () => string;
 }
 
@@ -41,6 +43,8 @@ interface Handling {
   line: string;
   sourceId: string;
   url: string;
+  /** The worktree's HEAD when it was handed over, once read. */
+  head?: string | null;
   /** When it was handed over: a turn, a commit or a reply after this counts as handling it. */
   since: string;
 }
@@ -114,11 +118,9 @@ export class SubscriptionsService {
     });
     const every = Math.min(60_000, Math.max(200, (this.d.escalateMs ?? 30 * 60_000) / 4));
     this.escalateTimer = setInterval(() => {
-      try {
-        this.escalate();
-      } catch (err) {
+      this.escalate().catch((err: unknown) => {
         this.d.log.warn('escalation check failed', errorFields(err));
-      }
+      });
     }, every);
     this.escalateTimer.unref();
     this.off = () => {
@@ -468,14 +470,21 @@ export class SubscriptionsService {
         `${this.line(o)}. You are handling this; ${this.detailHint(o)}${todo(o.change.kind)}`,
       );
       if (sub.taskId !== null) {
-        this.handling.set(`${sub.taskId}|${o.itemKey}|${o.change.observationKey}`, {
+        const h: Handling = {
           runId: run.id,
           taskId: sub.taskId,
           line: this.line(o),
           sourceId: o.sourceId,
           url: typeof o.change.data['url'] === 'string' ? o.change.data['url'] : '',
           since: this.now(),
-        });
+        };
+        this.handling.set(`${sub.taskId}|${o.itemKey}|${o.change.observationKey}`, h);
+        void this.d.headOf?.(sub.taskId).then(
+          (sha) => {
+            h.head = sha;
+          },
+          () => undefined,
+        );
       }
       return [`wake_run:${run.id}`];
     }
@@ -498,7 +507,7 @@ export class SubscriptionsService {
    * event to the nearest leader, which now handles it. Without a leader the person is asked.
    * Kept in memory: after a daemon restart, pending handovers are not escalated.
    */
-  private escalate(): void {
+  private async escalate(): Promise<void> {
     const limit = this.d.escalateMs ?? 30 * 60_000;
     const now = Date.parse(this.now());
     for (const [key, h] of this.handling) {
@@ -513,6 +522,12 @@ export class SubscriptionsService {
       if (handlers.some((r) => r.state === 'working' || r.state === 'waiting_permission')) continue;
       this.handling.delete(key);
       if (this.worked(h, handlers)) continue;
+      // A merge commit that resolved a conflict is not in task_commits (Mac mini 12/17): look at
+      // the branch itself.
+      if (h.head !== undefined && h.head !== null) {
+        const head = await this.d.headOf?.(h.taskId).catch(() => null);
+        if (head !== undefined && head !== null && head !== h.head) continue;
+      }
       const leader = this.d.leaderFor(h.taskId);
       // Name the task: a leader told only a PR and a run id said it was not its subtree (12/17).
       const line = `${h.line}. Task ${shortId(task.id)} "${task.title}" in your subtree: its run ${shortId(h.runId)} was told to handle it ${Math.round(limit / 60_000)} min ago and shows no sign of it`;

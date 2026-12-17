@@ -90,6 +90,28 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
     expect(asks.filter((a) => a.body.includes('no leader can take it over'))).toEqual([]);
   });
 
+  test('a worker whose only fix is a merge commit is handling it: no escalation', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      env: FAST,
+      agents: { leader: 'idle', worker: 'merges-on-news' },
+    });
+    const { task: parent } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task: child } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Search API'} --parent ${parent.id}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${parent.id} --role leader`;
+    const { run: worker } = await w.capJson<{ run: Run }>`run start ${child.id}`;
+    await w.capJson`wait --any ${worker.id}:idle --timeout 30s`;
+    await failCi(w, child.id, 14);
+    await until('the worker to hear CI failed', async () =>
+      Promise.resolve(inputs(w, worker.id).some((t) => t.includes('CI failed'))),
+    );
+    // Well past CAPTAIN_ESCALATE_S.
+    await new Promise((r) => setTimeout(r, 3_000));
+    expect(inputs(w, leader.id).some((t) => t.includes('you are handling it now'))).toBe(false);
+  });
+
   test('without a leader the person is asked', async () => {
     const w = await world({ github: { viewer: 'luke' }, env: FAST, agents: { worker: 'idle' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;

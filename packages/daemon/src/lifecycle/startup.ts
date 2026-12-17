@@ -316,6 +316,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     coalesceMs: config.coalesceMs,
     minWakeIntervalMs: config.wakeMinIntervalMs,
     escalateMs: config.escalateMs,
+    headOf: (taskId) => git.worktrees.head(taskId as TaskId),
   });
   const prLinks = new PrLinks({
     core: () => core,

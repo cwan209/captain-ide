@@ -99,7 +99,7 @@ export class ShipTrees {
     );
     const known = existing.code === 0 ? PR_URL.exec(existing.stdout)?.[0] : undefined;
     if (known !== undefined) {
-      this.note(task.id, `Pushed ${branch}; its PR is already open: ${known}`);
+      this.note(task.id, `Pushed ${branch}; it already has a PR: ${known}`);
       return known;
     }
     const args = ['pr', 'create', '--head', branch, '--base', base, '--title', task.title];
