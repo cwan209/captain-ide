@@ -50,6 +50,10 @@ take it over and `^b o` to hand it back. Right: links (PRs with CI state, eviden
 `m` opens the node menu: start, stop, rerun with another model, mark done/cancelled/blocked, verify,
 add a subtask, edit, archive, delete.
 
+`v` switches the tree between boxes and an indented list:
+
+![The same task page with the tree as an indented list](docs/images/03-tree-list.png)
+
 ### Plan review
 
 ![The plan tab: the generated PLAN.md with an inline comment, and the plan tree](docs/images/04-plan-review.png)
@@ -58,6 +62,8 @@ A draft tree waits in Needs you. In the plan tab you read the generated `PLAN.md
 source), comment on quoted text or on a node (`c`), edit the tree in place (add, move, delete,
 dependencies, model, effort), and ask a read-only reviewer agent to check the split (`K`: missing
 work, wrong dependencies, uneven sizes, untestable acceptance). Its findings land as comments.
+![plan.check findings shown inline under a subtask](docs/images/05-plan-check.png)
+
 Approve to turn the drafts into runnable tasks, or send the plan back to Captain with a note.
 
 ### Needs you
@@ -70,7 +76,7 @@ next one; `y`/`n`/`r` answer a permission ask in place.
 
 ### CLI
 
-![capi task tree and capi doctor in a terminal](docs/images/07-cli.png)
+![capi status and capi task tree in a terminal](docs/images/07-cli.png)
 
 `capi help` lists every command; `capi help <noun>` one area. Every UI action is a command, which is
 how Captain and the leaders work too.

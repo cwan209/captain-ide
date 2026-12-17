@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DaemonStatus } from '@captain/protocol';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { GlobalOpts } from '../src/args.ts';
 import { buildPlist, plistEnvValue, plistProgram } from '../src/local/daemon.ts';
 import {
@@ -52,6 +52,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'cpt-upkeep-'));
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -202,6 +203,9 @@ describe('capi self-update', () => {
   }
 
   test('a newer signed build runs its own install.sh; same build or --dry-run do nothing', async () => {
+    // self-update looks for the LaunchAgent plist under os.homedir(); without this, a Mac with a
+    // real Captain installed (~/Library/LaunchAgents/dev.captain.daemon.plist) drops --no-launchd (#156).
+    vi.stubEnv('HOME', dir);
     const cap = fakeInstall(dir, 'cur');
     const env = (pub: string) => ({
       HOME: dir,
