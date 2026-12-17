@@ -54,6 +54,11 @@ interface Panel {
   /** The worktree's HEAD and status when they started: a verifier must leave it as it was. */
   before: string;
   retried: boolean;
+  /**
+   * Still starting the rest of the panel. Starts wait on each other (the start gate), so a fast
+   * verifier can answer before its peer exists; judging then would count one verdict as the panel's.
+   */
+  starting: boolean;
 }
 
 type Flight = 'commands' | Panel;
@@ -226,6 +231,7 @@ export class VerifyService {
       brief,
       before: await this.d.worktreeState(taskId),
       retried,
+      starting: true,
     };
     for (const m of models) {
       try {
@@ -240,6 +246,12 @@ export class VerifyService {
         if (flight.runs.length === 0) throw err;
         this.d.log.warn('a cross-verifier failed to start', { task: taskId, model: m });
       }
+    }
+    flight.starting = false;
+    // Verifiers that answered while the rest were starting are judged now.
+    if (flight.verdicts.size + flight.silent.size >= flight.runs.length) {
+      const last = flight.runs[flight.runs.length - 1];
+      if (last !== undefined) this.settle(taskId, flight, last);
     }
     return flight;
   }
@@ -421,6 +433,7 @@ export class VerifyService {
   private settle(taskId: TaskId, flight: Panel, runId: RunId): void {
     void (async () => {
       await this.stopQuietly(runId);
+      if (flight.starting) return;
       if (flight.verdicts.size + flight.silent.size < flight.runs.length) return;
       if (this.inFlight.get(taskId) !== flight) return;
       this.inFlight.delete(taskId);
