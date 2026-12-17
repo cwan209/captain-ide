@@ -1,4 +1,5 @@
 import type { Credential, TaskNode } from '@captain/protocol';
+import { z } from 'zod';
 import { hitAt, type HitTarget } from './hits.ts';
 import { type InputEvent, type Key, KeyParser, type Mouse } from './keys.ts';
 import {
@@ -18,6 +19,7 @@ import { layoutBoxes, listOrder } from './tree.ts';
 import {
   type Archived,
   asksFor,
+  cardAsk,
   currentTree,
   homeRoot,
   initialUi,
@@ -726,7 +728,7 @@ export class App {
     if (this.moveTree(k)) return;
     const sel = tree?.sel;
     if (!sel) return;
-    const ask = asksFor(d, sel.id)[0];
+    const ask = cardAsk(d, sel.id);
     switch (k.name) {
       case 'enter':
         if (this.pane) ui.taskFocus = 'term';
@@ -739,7 +741,8 @@ export class App {
         this.verify(sel);
         return;
       case 'y':
-        if (ask?.kind === 'permission')
+        if (ask?.kind === 'plan_review') this.approvePlan(ask.taskId);
+        else if (ask?.kind === 'permission')
           void this.act(
             () => this.deps.store.call('ask.decide', { id: ask.id, decision: 'allow' }),
             '已允许',
@@ -747,6 +750,8 @@ export class App {
         return;
       case 'n':
         if (ask?.kind === 'permission') ui.reply = { askId: ask.id, kind: 'deny', text: '' };
+        else if (ask?.kind === 'plan_review')
+          ui.reply = { askId: ask.id, kind: 'sendback', text: '' };
         return;
       case 'r':
         if (ask) {
@@ -764,7 +769,7 @@ export class App {
         }
         return;
       case 'a':
-        if (ask && ask.kind !== 'permission')
+        if (ask && ask.kind !== 'permission' && ask.kind !== 'plan_review')
           ui.reply = { askId: ask.id, kind: 'answer', text: '' };
         return;
       case 'x':
@@ -775,6 +780,20 @@ export class App {
         this.pickOption(sel);
         return;
     }
+  }
+
+  /** `y` on a plan review: approve the draft tree as shown (CAS on the root's version). */
+  private approvePlan(rootId: string | null): void {
+    const root = rootId === null ? undefined : this.data.nodes.find((n) => n.id === rootId);
+    if (!root) return;
+    this.deps.store.call('plan.approve', { id: root.id, expectVersion: root.version }).then(
+      () => {
+        this.flash('已批准，开始按计划跑');
+      },
+      (e: unknown) => {
+        this.flash(approveRefusal(e), true);
+      },
+    );
   }
 
   /**
@@ -1689,8 +1708,9 @@ export class App {
       else if (r.text.trim() !== '')
         void this.act(
           () => this.deps.store.call('ask.answer', { id: r.askId, text: r.text.trim() }),
-          '已回答',
+          r.kind === 'sendback' ? '已打回，备注发给了 captain' : '已回答',
         );
+      else if (r.kind === 'sendback') this.flash('打回要写一句为什么', true);
       return;
     }
     const text = ui.chatInput.trim();
@@ -1708,6 +1728,30 @@ export class App {
       this.flash(e instanceof Error ? e.message : String(e), true);
     }
   }
+}
+
+// Loose on purpose: a newer daemon may add problem kinds; those show by name.
+const REFUSAL = z.object({
+  data: z.object({ problems: z.array(z.object({ problem: z.string(), message: z.string() })) }),
+});
+const PROBLEM_TEXT = {
+  no_brief: '缺 brief',
+  no_acceptance: '缺完成条件',
+  deadlock: '依赖成环，永远开始不了',
+  parent_is_draft: '上级计划还是草稿',
+  unpicked_options: '还有没选的拆分方案',
+} as const;
+
+/** plan.approve's refusal in the TUI's language: each leaf and what it lacks. */
+export function approveRefusal(e: unknown): string {
+  const r = REFUSAL.safeParse(e);
+  if (!r.success) return `批准失败：${e instanceof Error ? e.message : String(e)}`;
+  const parts = r.data.data.problems.map((p) => {
+    const title = /^"(.+?)"/.exec(p.message)?.[1];
+    const what = (PROBLEM_TEXT as Record<string, string | undefined>)[p.problem] ?? p.problem;
+    return title === undefined ? what : `「${title}」${what}`;
+  });
+  return `批准被拒：${parts.join('；')}`;
 }
 
 /** For callers that know a node id and want the page it lives on. */
