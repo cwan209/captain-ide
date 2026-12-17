@@ -360,9 +360,6 @@
           "model": {
             "type": "string"
           },
-          "option": {
-            "type": "boolean"
-          },
           "parentId": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
             "type": "string"
@@ -445,9 +442,6 @@
                   "cancelled"
                 ],
                 "type": "string"
-              },
-              "isOption": {
-                "type": "boolean"
               },
               "leaderRunId": {
                 "anyOf": [
@@ -556,7 +550,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -742,9 +735,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -836,6 +826,70 @@
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                 "type": "string"
               },
+              "verdict": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "createdAt": {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      "passed": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "result": {
+                        "enum": [
+                          "pass",
+                          "partial",
+                          "fail"
+                        ],
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "commands",
+                          "verifier"
+                        ],
+                        "type": "string"
+                      },
+                      "total": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "stage",
+                      "result",
+                      "passed",
+                      "total",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "version": {
                 "maximum": 9007199254740991,
                 "minimum": 0,
@@ -870,7 +924,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt",
@@ -880,7 +933,8 @@
               "onCriticalPath",
               "currentRunId",
               "childCount",
-              "badges"
+              "badges",
+              "verdict"
             ],
             "type": "object"
           }
@@ -1078,9 +1132,6 @@
                   ],
                   "type": "string"
                 },
-                "isOption": {
-                  "type": "boolean"
-                },
                 "leaderRunId": {
                   "anyOf": [
                     {
@@ -1172,6 +1223,70 @@
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                   "type": "string"
                 },
+                "verdict": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "createdAt": {
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "type": "string"
+                        },
+                        "passed": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "result": {
+                          "enum": [
+                            "pass",
+                            "partial",
+                            "fail"
+                          ],
+                          "type": "string"
+                        },
+                        "stage": {
+                          "enum": [
+                            "commands",
+                            "verifier"
+                          ],
+                          "type": "string"
+                        },
+                        "total": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "stage",
+                        "result",
+                        "passed",
+                        "total",
+                        "createdAt"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "version": {
                   "maximum": 9007199254740991,
                   "minimum": 0,
@@ -1206,7 +1321,6 @@
                 "leaderRunId",
                 "pickedRunId",
                 "repo",
-                "isOption",
                 "version",
                 "createdAt",
                 "updatedAt",
@@ -1216,7 +1330,8 @@
                 "onCriticalPath",
                 "currentRunId",
                 "childCount",
-                "badges"
+                "badges",
+                "verdict"
               ],
               "type": "object"
             },
@@ -1383,9 +1498,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1493,7 +1605,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -1608,9 +1719,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1718,7 +1826,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -2313,7 +2420,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -2629,9 +2735,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -2739,7 +2842,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -2750,70 +2852,6 @@
         "required": [
           "approved",
           "task"
-        ],
-        "type": "object"
-      }
-    },
-    "plan.pick": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "id"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "expectVersion": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "id": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "expectVersion"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "dropped": {
-            "items": {
-              "pattern": "^t_[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "kept": {
-            "items": {
-              "pattern": "^t_[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "parentId": {
-            "pattern": "^t_[0-9a-f]{32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "parentId",
-          "kept",
-          "dropped"
         ],
         "type": "object"
       }
@@ -4939,6 +4977,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5029,7 +5105,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -5150,6 +5228,44 @@
                 "body": {
                   "type": "string"
                 },
+                "closeReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "closedBy": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "createdAt": {
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5240,7 +5356,9 @@
                 "decisionWikiId",
                 "state",
                 "createdAt",
-                "answeredAt"
+                "answeredAt",
+                "closedBy",
+                "closeReason"
               ],
               "type": "object"
             },
@@ -5256,6 +5374,447 @@
         "required": [
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      }
+    },
+    "ask.trees": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "routeTo": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "captain"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^leader:r_[0-9a-f]{32}$",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "loose": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "answer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "answeredAt": {
+                  "anyOf": [
+                    {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "author": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "user",
+                        "captain",
+                        "system",
+                        "external"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^run:r_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^token:tk_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^source:s_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "type": "string"
+                },
+                "closeReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "closedBy": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "decisionWikiId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^w_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "pattern": "^a_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "question",
+                    "verify_fail",
+                    "stuck",
+                    "plan_review",
+                    "permission",
+                    "interrupted",
+                    "event"
+                  ],
+                  "type": "string"
+                },
+                "routeTo": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "user",
+                        "captain"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^leader:r_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "runId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^r_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "open",
+                    "answered",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                "taskId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "taskId",
+                "runId",
+                "kind",
+                "routeTo",
+                "author",
+                "body",
+                "answer",
+                "decisionWikiId",
+                "state",
+                "createdAt",
+                "answeredAt",
+                "closedBy",
+                "closeReason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "trees": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "asks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "answer": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "answeredAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "author": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "user",
+                              "captain",
+                              "system",
+                              "external"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^run:r_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^token:tk_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^source:s_[0-9a-f]{32}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "body": {
+                        "type": "string"
+                      },
+                      "closeReason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "closedBy": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "user",
+                                  "captain",
+                                  "system",
+                                  "external"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "pattern": "^run:r_[0-9a-f]{32}$",
+                                "type": "string"
+                              },
+                              {
+                                "pattern": "^token:tk_[0-9a-f]{32}$",
+                                "type": "string"
+                              },
+                              {
+                                "pattern": "^source:s_[0-9a-f]{32}$",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "createdAt": {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      "decisionWikiId": {
+                        "anyOf": [
+                          {
+                            "pattern": "^w_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "pattern": "^a_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "question",
+                          "verify_fail",
+                          "stuck",
+                          "plan_review",
+                          "permission",
+                          "interrupted",
+                          "event"
+                        ],
+                        "type": "string"
+                      },
+                      "routeTo": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "user",
+                              "captain"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^leader:r_[0-9a-f]{32}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "runId": {
+                        "anyOf": [
+                          {
+                            "pattern": "^r_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "open",
+                          "answered",
+                          "dismissed"
+                        ],
+                        "type": "string"
+                      },
+                      "taskId": {
+                        "anyOf": [
+                          {
+                            "pattern": "^t_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "taskId",
+                      "runId",
+                      "kind",
+                      "routeTo",
+                      "author",
+                      "body",
+                      "answer",
+                      "decisionWikiId",
+                      "state",
+                      "createdAt",
+                      "answeredAt",
+                      "closedBy",
+                      "closeReason"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "rootId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rootId",
+                "title",
+                "asks"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "trees",
+          "loose"
         ],
         "type": "object"
       }
@@ -5347,6 +5906,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5437,7 +6034,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -5538,6 +6137,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5628,7 +6265,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -5735,6 +6374,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5825,7 +6502,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -5919,6 +6598,44 @@
               "body": {
                 "type": "string"
               },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -6009,7 +6726,9 @@
               "decisionWikiId",
               "state",
               "createdAt",
-              "answeredAt"
+              "answeredAt",
+              "closedBy",
+              "closeReason"
             ],
             "type": "object"
           }
@@ -7232,7 +7951,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -9879,7 +10597,6 @@
       "task.unarchived",
       "task.deleted",
       "task.verdict_recorded",
-      "plan.picked",
       "run.created",
       "run.started",
       "run.state_changed",
@@ -9987,7 +10704,6 @@
             "task.unarchived",
             "task.deleted",
             "task.verdict_recorded",
-            "plan.picked",
             "run.created",
             "run.started",
             "run.state_changed",
@@ -10534,7 +11250,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",

@@ -1,4 +1,12 @@
-import type { Ask, CaptainMessage, DisplayState, Run, TaskDep, TaskNode } from '@captain/protocol';
+import type {
+  Ask,
+  AskTree,
+  CaptainMessage,
+  DisplayState,
+  Run,
+  TaskDep,
+  TaskNode,
+} from '@captain/protocol';
 import type { TreeItem } from './tree.ts';
 import { type PrStatus, prStatusText } from './pr.ts';
 
@@ -6,8 +14,13 @@ import { type PrStatus, prStatusText } from './pr.ts';
 export interface Data {
   nodes: TaskNode[];
   deps: TaskDep[];
-  /** Open asks routed to the person, oldest first (the order to work through them). */
+  /**
+   * Open asks routed to the person in the order to work through them: tree by tree (`askTrees`,
+   * design §2), then the ones about no task.
+   */
   asks: Ask[];
+  /** The same asks per top-level tree, for the grouped Needs you list and `}`/`{`. */
+  askTrees: AskTree[];
   /** Runs by id, live and recent, for role/model labels and the terminal pane. */
   runs: Map<string, Run>;
   captain: {
@@ -33,12 +46,15 @@ export interface Link {
   status: string;
   /** Opened with `o` (browser) when set. */
   url: string | null;
+  /** A verdict row: the task `t` verifies again. */
+  verifyTaskId?: string;
 }
 
 export const EMPTY: Data = {
   nodes: [],
   deps: [],
   asks: [],
+  askTrees: [],
   runs: new Map(),
   captain: { mode: 'off', state: null, ctxPct: null, pendingTurns: 0 },
   chat: [],
@@ -114,11 +130,41 @@ export function progress(n: TaskNode): number | null {
   return n.badges.total > 0 ? n.badges.done / n.badges.total : null;
 }
 
+/** `PASS`, `PARTIAL 10/12`, `FAIL`; a failed verify command reads `FAIL 检查`. Null = never verified. */
+export function verdictText(n: TaskNode): string | null {
+  const v = n.verdict;
+  if (v === null) return null;
+  const score = v.passed !== null && v.total !== null ? ` ${v.passed}/${v.total}` : '';
+  const stage = v.stage === 'commands' && v.result !== 'pass' ? ' 检查' : '';
+  return `${v.result.toUpperCase()}${score}${stage}`;
+}
+
+/** A verifier is checking the node right now (after `t`, or an agent handing it over). */
+export function isVerifying(d: Data, n: TaskNode): boolean {
+  for (const r of d.runs.values())
+    if (r.taskId === n.id && r.role === 'verifier' && r.endedAt === null) return true;
+  return false;
+}
+
+/** A node the review lights up: something waits on the person, or its last check failed. */
+export function isLit(d: Data, n: TaskNode): boolean {
+  if (d.asks.some((a) => a.taskId === n.id)) return true;
+  return (
+    n.verdict !== null &&
+    n.verdict.result !== 'pass' &&
+    n.intent !== 'done' &&
+    n.intent !== 'cancelled'
+  );
+}
+
 export function metaOf(d: Data, n: TaskNode): string {
   // An option's brief is its one-line trade-off: the thing to read when picking.
   if (n.isOption) return `方案 · ${n.brief.split('\n')[0] ?? ''}`;
   const run = runOf(d, n);
   const parts: string[] = [];
+  const verdict = verdictText(n);
+  if (isVerifying(d, n)) parts.push('验证中…');
+  else if (verdict !== null) parts.push(verdict);
   if (run) parts.push(run.role, run.model);
   else if (n.model !== null) parts.push(n.model);
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
@@ -130,11 +176,15 @@ export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boo
   return nodes.map((n) => ({
     id: n.id,
     parentId: n.parentId,
-    icon: iconOf(n, d.asks, runOf(d, n)),
+    icon:
+      isVerifying(d, n) && !d.asks.some((a) => a.taskId === n.id)
+        ? '🔍'
+        : iconOf(n, d.asks, runOf(d, n)),
     title: n.title,
     meta: metaOf(d, n),
     waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),
     progress: withProgress && n.parentId === null ? progress(n) : null,
+    lit: isLit(d, n),
   }));
 }
 
@@ -163,6 +213,17 @@ export function linksFrom(history: readonly { type: string; text: string }[]): L
   return out;
 }
 
+/** One 证据 row per verified node: its newest verdict, re-run with `t`. */
+function verdictLinks(nodes: readonly TaskNode[]): Link[] {
+  const out: Link[] = [];
+  for (const n of nodes) {
+    const text = verdictText(n);
+    if (text === null) continue;
+    out.push({ group: '证据', label: n.title, status: text, url: null, verifyTaskId: n.id });
+  }
+  return out;
+}
+
 const GROUP_ORDER: readonly Link['group'][] = ['PR', '证据', 'Wiki', '计划'];
 
 /** Links of a set of nodes as the panel lists them: grouped, and each URL once (several nodes often cite one PR). */
@@ -176,5 +237,6 @@ export function linksOf(d: Data, nodes: readonly TaskNode[]): Link[] {
       seen.add(key);
       out.push(l.group === 'PR' && l.url ? { ...l, status: prStatusText(d.prs.get(l.url)) } : l);
     }
+  out.push(...verdictLinks(nodes));
   return GROUP_ORDER.flatMap((g) => out.filter((l) => l.group === g));
 }

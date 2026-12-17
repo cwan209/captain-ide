@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { agentSetupFor, loadAgentConfig, type ReadText } from '../src/agentConfig.ts';
+import {
+  agentSetupFor,
+  loadAgentConfig,
+  verifyCommandsFor,
+  type ReadText,
+} from '../src/agentConfig.ts';
 
 const files =
   (map: Record<string, string>): ReadText =>
@@ -62,5 +67,24 @@ describe('agent config', () => {
     expect(r.config).toEqual({});
     const badName = JSON.stringify({ mcp: { servers: { 'a b': atlassian } } });
     expect(loadAgentConfig('/h', files({ '/h/config.json': badName })).error).toBeDefined();
+  });
+
+  test('verify commands: a repository’s own list, else the shared one (§15.1)', () => {
+    const cfg = JSON.stringify({
+      verify: {
+        commands: ['make check'],
+        repos: { alpha: ['pnpm test'], '/elsewhere/gamma.git': ['cargo test'] },
+      },
+    });
+    const { config: c, error } = loadAgentConfig('/h', files({ '/h/config.json': cfg }));
+    expect(error).toBeUndefined();
+    expect(verifyCommandsFor(c, '/ws', '/ws/alpha')).toEqual(['pnpm test']);
+    expect(verifyCommandsFor(c, '/ws', '/ws/alpha/')).toEqual(['pnpm test']);
+    expect(verifyCommandsFor(c, '/ws', '/elsewhere/gamma.git')).toEqual(['cargo test']);
+    expect(verifyCommandsFor(c, '/ws', '/ws/beta')).toEqual(['make check']);
+    // A symlinked workspace still finds the entry.
+    const real = (p: string) => p.replace(/^\/link/, '/ws');
+    expect(verifyCommandsFor(c, '/link', '/ws/alpha', real)).toEqual(['pnpm test']);
+    expect(verifyCommandsFor({}, '/ws', '/ws/alpha')).toEqual([]);
   });
 });

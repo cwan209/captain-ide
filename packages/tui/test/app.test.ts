@@ -42,6 +42,7 @@ function node(
     onCriticalPath: false,
     currentRunId: null,
     childCount: 0,
+    verdict: null,
     badges: {
       total: 0,
       done: 0,
@@ -99,7 +100,31 @@ const ASK: Ask = {
   state: 'open',
   createdAt: AT,
   answeredAt: null,
+  closedBy: null,
+  closeReason: null,
 } as Ask;
+
+/** What the daemon's ask.trees answers: asks per top-level tree, in tree order. */
+function askTrees(nodes: readonly TaskNode[], asks: readonly Ask[]) {
+  const byId = new Map(nodes.map((n) => [n.id as string, n]));
+  const rootOf = (id: string): TaskNode | undefined => {
+    let cur = byId.get(id);
+    while (cur?.parentId) cur = byId.get(cur.parentId) ?? cur;
+    return cur;
+  };
+  const pos = (a: Ask) => nodes.findIndex((n) => n.id === a.taskId);
+  const trees = nodes
+    .filter((n) => n.parentId === null)
+    .map((r) => ({
+      rootId: r.id,
+      title: r.title,
+      asks: asks
+        .filter((a) => a.taskId !== null && rootOf(a.taskId)?.id === r.id)
+        .sort((x, y) => pos(x) - pos(y)),
+    }))
+    .filter((t) => t.asks.length > 0);
+  return { trees, loose: asks.filter((a) => a.taskId === null) };
+}
 
 function world(
   opts: {
@@ -107,6 +132,8 @@ function world(
     notify?: 'all' | 'bell' | 'off';
     runCli?: (argv: string[]) => Promise<{ code: number; out: string }>;
     desktopNotify?: (text: string) => void;
+    /** Two verify_fail asks in the first tree, one in the second; verdicts on their nodes. */
+    review?: boolean;
     /** A third top-level task: a draft plan with two options (#108). */
     plan?: boolean;
   } = {},
@@ -140,6 +167,18 @@ function world(
     );
   }
   const calls: { method: string; params: unknown }[] = [];
+  const verifiers: Run[] = [];
+  const failAsk = (n: number, task: number, body: string): Ask =>
+    ({ ...ASK, id: `a_${hex(n)}`, taskId: tid(task), kind: 'verify_fail', body }) as Ask;
+  if (opts.review === true) {
+    const at = (i: number, v: TaskNode['verdict']) => {
+      const n = nodes[i];
+      if (n) nodes[i] = { ...n, verdict: v };
+    };
+    at(1, { stage: 'verifier', result: 'partial', passed: 10, total: 12, createdAt: AT });
+    at(2, { stage: 'commands', result: 'fail', passed: null, total: null, createdAt: AT });
+    at(3, { stage: 'verifier', result: 'fail', passed: 0, total: 2, createdAt: AT });
+  }
   const pr = {
     state: 'OPEN',
     draft: true,
@@ -147,7 +186,15 @@ function world(
     reviewDecision: null,
     mergeable: 'MERGEABLE',
   };
-  let asks: Ask[] = [ASK];
+  // Newest first in creation, so the review order has to come from the tree, not from age.
+  let asks: Ask[] =
+    opts.review === true
+      ? [
+          failAsk(0x31, 4, 'Verification of "Wiki import" fail (0/2)'),
+          failAsk(0x32, 3, '`pnpm lint` failed'),
+          failAsk(0x33, 2, 'Verification of "复现 bug" partial (10/12)'),
+        ]
+      : [ASK];
   let onEvent: ((e: Event) => void) | null = null;
   const chat: CaptainMessage[] = [];
   const conn: Connection = {
@@ -164,11 +211,12 @@ function world(
               opts.workerEnded === true
                 ? { ...run(2, 2, 'worker'), state: 'killed', endedAt: AT, exitCode: 143 }
                 : run(2, 2, 'worker'),
+              ...verifiers,
             ],
             nextCursor: null,
           });
-        case 'ask.list':
-          return Promise.resolve({ items: asks, nextCursor: null });
+        case 'ask.trees':
+          return Promise.resolve(askTrees(nodes, asks));
         case 'captain.status':
           return Promise.resolve({
             run: null,
@@ -236,6 +284,16 @@ function world(
           return Promise.resolve({ task: nodes[0] });
         case 'task.archive':
           return Promise.resolve({ archived: 3, worktreesRemoved: 0 });
+        case 'task.verify':
+          asks = asks.filter((a) => a.taskId !== (params as { id: string }).id);
+          verifiers.push(
+            run(9, Number.parseInt((params as { id: string }).id.slice(2), 16), 'verifier'),
+          );
+          return Promise.resolve({
+            verdict: null,
+            verifierRunId: rid(9),
+            verifierRunIds: [rid(9)],
+          });
         case 'plan.pick':
           return Promise.resolve({ parentId: tid(6), kept: [tid(8)], dropped: [tid(9)] });
         case 'web.login':
@@ -340,6 +398,83 @@ const screen = (app: App) => {
   );
 };
 
+describe('capi tui review tree by tree (#103)', () => {
+  test('Home groups Needs you by tree; ] walks one tree before the next; } jumps trees', async () => {
+    const w = world({ review: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    let s = screen(w.app);
+    expect(s).toContain('▾ 修登录重试 · 2');
+    expect(s).toContain('▾ Wiki import · 1');
+    // Tree order inside a tree, whatever order the asks were raised in.
+    expect(s.indexOf('复现 bug · Verification')).toBeLessThan(
+      s.indexOf('改重试逻辑 · `pnpm lint`'),
+    );
+    expect(s.indexOf('改重试逻辑 · `pnpm lint`')).toBeLessThan(s.indexOf('Wiki import · Verif'));
+
+    w.app.input(']');
+    s = screen(w.app);
+    expect(s).toContain('needs you · 这棵树 1/2 · 树 1/2');
+    expect(s).toContain('verdict PARTIAL 10/12');
+    expect(s).toContain('t 重验  a 回答  x 不处理');
+    w.app.input(']');
+    s = screen(w.app);
+    expect(s).toContain('needs you · 这棵树 2/2');
+    expect(s).toContain('verdict FAIL 检查');
+    w.app.input(']');
+    s = screen(w.app);
+    expect(s).toContain('home › 🙋 Wiki import');
+    expect(s).toContain('needs you · 这棵树 1/1 · 树 2/2');
+    w.app.input('{');
+    expect(screen(w.app)).toContain('needs you · 这棵树 1/2 · 树 1/2');
+    w.app.input('}');
+    expect(screen(w.app)).toContain('Wiki import');
+    // The Links panel says what its keys do, t on evidence included.
+    w.app.input('\t');
+    expect(screen(w.app)).toContain('证据: t 重验');
+  });
+
+  test('t re-verifies the selected node; verdicts show on the nodes and in Links', async () => {
+    const w = world({ review: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    w.app.input(']');
+    let s = screen(w.app);
+    // The node's meta line carries its verdict; the Links panel lists every verdict of the tree.
+    expect(s).toContain('PARTIAL 10/12 · worker');
+    expect(s).toMatch(/证据[^]*复现 bug +PARTIAL 10\/12/);
+    w.app.input('t');
+    await tick();
+    expect(w.calls).toContainEqual({ method: 'task.verify', params: { id: tid(2) } });
+    w.fire('ask');
+    await tick();
+    s = screen(w.app);
+    expect(s).toContain('已开始重验「复现 bug」');
+    // While its verifier runs the node says so, instead of the old verdict.
+    w.fire('run');
+    await tick();
+    s = screen(w.app);
+    expect(s).toContain('🔍 复现 bug');
+    expect(s).toContain('🔍 验证中');
+    // Its verify_fail ask is closed by the daemon; the tree has one left.
+    expect(s).not.toContain('Verification of "复现 bug"');
+    w.app.input(']');
+    expect(screen(w.app)).toContain('needs you · 这棵树 1/1');
+
+    // From the Links panel: t on a verdict row verifies that row's node.
+    w.app.input('\t');
+    w.app.input('j');
+    w.app.input('j');
+    w.app.input('t');
+    await tick();
+    expect(w.calls.filter((c) => c.method === 'task.verify').map((c) => c.params)).toContainEqual({
+      id: tid(3),
+    });
+  });
+});
+
 describe('capi tui app', () => {
   test('Home: needs you, tasks with progress, the tree with deps, links', async () => {
     const w = world();
@@ -368,7 +503,7 @@ describe('capi tui app', () => {
     w.app.input(']');
     let s = screen(w.app);
     expect(s).toContain('home › ');
-    expect(s).toContain('needs you 1/1');
+    expect(s).toContain('needs you · 这棵树 1/1');
     expect(s).toContain('y 允许');
     // The selected node's run is attached in the middle pane.
     expect(w.panes.at(-1)?.opts.runId).toBe(rid(2));
@@ -383,7 +518,7 @@ describe('capi tui app', () => {
     await tick();
     s = screen(w.app);
     expect(s).toContain('已允许');
-    expect(s).not.toContain('needs you 1/1');
+    expect(s).not.toContain('needs you · 这棵树');
 
     w.app.input('\r');
     w.app.input('ls\r');

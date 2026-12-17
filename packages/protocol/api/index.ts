@@ -4,7 +4,9 @@ import v1_1_0 from './1.1.0.json' with { type: 'json' };
 import v1_2_0 from './1.2.0.json' with { type: 'json' };
 import v1_3_0 from './1.3.0.json' with { type: 'json' };
 import v1_4_0 from './1.4.0.json' with { type: 'json' };
+import v1_5_0 from './1.5.0.json' with { type: 'json' };
 import v1_6_0 from './1.6.0.json' with { type: 'json' };
+import v1_7_0 from './1.7.0.json' with { type: 'json' };
 
 export const SNAPSHOTS: readonly unknown[] = [
   v1_0_0,
@@ -12,5 +14,7 @@ export const SNAPSHOTS: readonly unknown[] = [
   v1_2_0,
   v1_3_0,
   v1_4_0,
+  v1_5_0,
   v1_6_0,
+  v1_7_0,
 ];

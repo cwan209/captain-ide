@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { RoleSchema, type Role } from '@captain/protocol';
 import { z } from 'zod';
 
@@ -28,8 +28,17 @@ const NameSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, 'letters, digits, _ and 
 
 export const AgentConfigSchema = z.looseObject({
   agents: z.object({ loadUserSettings: z.boolean().optional() }).optional(),
-  /** Checks `task.verify` runs in the task's worktree before a verifier looks (§4.10). */
-  verify: z.object({ commands: z.array(z.string().min(1)).optional() }).optional(),
+  /**
+   * Checks `task.verify` runs in the task's worktree before a verifier looks (§4.10). `repos` holds
+   * a repository's own list (§15.1: a workspace of repositories), keyed by its directory under the
+   * workspace or an absolute path; a repository without an entry uses `commands`.
+   */
+  verify: z
+    .object({
+      commands: z.array(z.string().min(1)).optional(),
+      repos: z.record(z.string().min(1), z.array(z.string().min(1))).optional(),
+    })
+    .optional(),
   /** §19.3: `tree` (default) cuts subtasks from their parent's branch and merges them back. */
   git: z.object({ integration: z.enum(['tree', 'direct']).optional() }).optional(),
   mcp: z
@@ -130,4 +139,33 @@ export function agentSetupFor(
     loadUserSettings: config.agents?.loadUserSettings === true,
     skipped,
   };
+}
+
+/**
+ * The verify commands for a task's repository (§15.1): its `verify.repos` entry, else the shared
+ * `verify.commands`. `repo` is the repository the worktree came from (its top level, or the git
+ * directory of a bare one); `realpath` lets a symlinked workspace still match.
+ */
+export function verifyCommandsFor(
+  config: AgentConfig,
+  workspace: string,
+  repo: string,
+  realpath: (p: string) => string = (p) => p,
+): readonly string[] {
+  const own = config.verify?.repos ?? {};
+  const want = canonical(repo, realpath);
+  for (const [key, commands] of Object.entries(own)) {
+    const dir = isAbsolute(key) ? key : join(workspace, key);
+    if (canonical(dir, realpath) === want) return commands;
+  }
+  return config.verify?.commands ?? [];
+}
+
+function canonical(p: string, realpath: (p: string) => string): string {
+  const r = resolve(p);
+  try {
+    return realpath(r);
+  } catch {
+    return r;
+  }
 }
