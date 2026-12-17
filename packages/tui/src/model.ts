@@ -9,6 +9,7 @@ import type {
   TaskDep,
   TaskNode,
 } from '@captain/protocol';
+import { planFields } from './planedit.ts';
 import type { TreeItem } from './tree.ts';
 import { type PrStatus, prStatusText } from './pr.ts';
 
@@ -189,8 +190,9 @@ export function metaOf(d: Data, n: TaskNode): string {
   const verdict = verdictText(n);
   if (isVerifying(d, n)) parts.push('验证中…');
   else if (verdict !== null) parts.push(verdict);
-  if (run) parts.push(run.role, run.model);
-  else if (n.model !== null) parts.push(n.model);
+  // Plan-time fields (#163); with a run, its own model stands in for the planned one.
+  if (run) parts.push(run.role, run.model, ...planFields({ ...n, model: null }));
+  else parts.push(...planFields(n));
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
   if (n.badges.costUsd > 0) parts.push(usd(n.badges.costUsd, n.badges.costIsEstimate));
   // Where a tree works (§15.1/§15.2), on its top-level task only: subtasks share it.

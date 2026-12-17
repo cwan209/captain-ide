@@ -30,6 +30,11 @@ export interface Ui {
   zoom: boolean;
   /** Right-click menu on a tree node; keys and clicks go to it while open. */
   menu: Menu | null;
+  /**
+   * `M` / `b` on a node (#163): the first press marks it (📌), the same key on another node moves the
+   * marked one under it or toggles "marked blocks that one". Esc drops it.
+   */
+  mark: { kind: 'move' | 'dep'; id: string } | null;
   /** `^b [`: keys scroll the terminal pane's scrollback until q or Esc. */
   scrollMode: boolean;
   /** `^b c` / `^b ,`: a one-line prompt in the status bar. */
@@ -72,6 +77,8 @@ export type MenuAction =
   | 'brief'
   | 'acceptance'
   | 'model'
+  | 'move'
+  | 'dep'
   | 'archive'
   | 'delete';
 
@@ -118,6 +125,7 @@ export function initialUi(): Ui {
     askExpanded: null,
     zoom: false,
     menu: null,
+    mark: null,
     scrollMode: false,
     prompt: null,
     unseen: new Set(),
