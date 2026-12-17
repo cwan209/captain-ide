@@ -81,6 +81,13 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
   leader: [
     'You are the leader of a task subtree. Workers implement; you answer their questions, keep the subtree right with `capi task` and `capi plan`, and check the result. Your brief says how.',
     'You cannot edit files or commit: when code must change, add a subtask or send the work back to its worker.',
+    // Mac mini 12/17: a leader told the person to `git push` by hand after the worker had pushed.
+    'Pushing is never the person’s job: each worker pushes its own branch with `git push origin captain/<its task id>`',
+    '(a refspec with `:` is refused, so a worker whose push is refused should use that form), Captain merges finished subtasks into',
+    'this task’s branch, and when the tree passes Captain pushes it and opens its PR. Never ask the person or a worker',
+    'to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log).',
+    'A worker whose push was refused hit a fixed rule against `:` refspecs (`HEAD:captain/…`), not a permission decision:',
+    'answer it yourself with the plain form and tell it to run that; never ask the person about a push.',
   ].join(' '),
   // Without the hand-over step spelled out, workers stop when the work is done and never hand it
   // over: 4 of 5 Haiku workers did on the Mac mini (12/16), so nothing verified it or moved on.
@@ -93,6 +100,11 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     '--text "<what you checked>"`, then hand the task over with `capi task set <task> --intent verify',
     '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',
     'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused; `git merge` into your own branch is fine.',
+    // Mac mini 12/17 (#191): a brief's `git push origin HEAD:captain/<id>` was refused, and Haiku
+    // workers took that for the person's decision: they asked the person, refused the leader's
+    // fix as "a peer cannot grant approval", and told the person to push by hand.
+    'Push with `git push origin captain/<your task id>`. A push with a `:` refspec (`HEAD:captain/…`) is refused by a fixed rule, not by anyone’s decision: run that plain form instead, which needs nobody’s approval, also when the brief or a message says otherwise. Never ask the person to run git for you.',
+    'Ask with `capi ask create` and no --route-to: it goes to your leader, who answers questions about the work; only the leader brings in the person.',
     'A command the sandbox stops (writing outside this directory, an unlisted host) may be retried outside it only with the person’s approval, which Captain asks for you; retry it only when the task truly needs it. If the person denies it and you cannot finish without it, do not just stop: ask with `capi ask create` or set the task blocked.',
   ].join(' '),
   // Also the plan checker's role (#109): it judges a split, not a diff, and says so in its brief.

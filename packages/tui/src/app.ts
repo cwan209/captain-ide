@@ -1008,7 +1008,14 @@ export class App {
     }
     if (this.approveArmed !== root.id) {
       this.approveArmed = root.id;
-      this.flash(`再按一次 y 批准「${root.title}」的计划，开始按计划跑`);
+      // Mac mini 12/17: five open comments were approved over without a word.
+      const open = (this.data.comments.get(root.id) ?? []).filter((t) => t.state !== 'resolved');
+      this.flash(
+        open.length > 0
+          ? `还有 ${String(open.length)} 条评论没解决。再按一次 y 照样批准「${root.title}」的计划`
+          : `再按一次 y 批准「${root.title}」的计划，开始按计划跑`,
+        open.length > 0,
+      );
       return;
     }
     this.approveArmed = null;
@@ -1095,7 +1102,7 @@ export class App {
   }
 
   /** Every CAS write here: remember what was written; on a conflict, reload and say so. */
-  private async edit(fn: () => Promise<unknown>, ok: string): Promise<void> {
+  private async edit(fn: () => Promise<unknown>, ok: string, verb = '改不了'): Promise<void> {
     try {
       const r = await fn();
       const task = TASK_RESULT.safeParse(r);
@@ -1108,7 +1115,8 @@ export class App {
         this.flash('这个节点刚被别处改过，已刷新成最新的，再按一次', true);
         return;
       }
-      this.flash(e instanceof Error ? e.message : String(e), true);
+      // Mac mini 12/17: a refused move showed the daemon's English text with raw ids.
+      this.flash(depRefusal(e, verb), true);
     }
   }
 
@@ -1185,6 +1193,7 @@ export class App {
           newParentId: node.id,
         }),
       `已把「${moving.title}」移到「${node.title}」下面`,
+      '移不了',
     );
     this.ui.treeSel.set(rootOf(this.data, node.id), moving.id);
   }
@@ -2354,10 +2363,12 @@ export class App {
 const TASK_RESULT = z.object({ task: TaskSchema });
 
 /** task.addDep's refusals (cycle, deadlock with the tree) in the TUI's words. */
-export function depRefusal(e: unknown): string {
+export function depRefusal(e: unknown, verb = '加不了'): string {
   const msg = e instanceof Error ? e.message : String(e);
-  if (msg.includes('deadlock')) return '加不了：会卡死，上级要等子任务都做完，子任务就不能再等上级';
-  if (msg.includes('cycle')) return '加不了：依赖会绕成一圈，谁都开始不了';
+  if (msg.includes('deadlock'))
+    return `${verb}：会卡死，上级要等子任务都做完，子任务就不能再等上级`;
+  if (msg.includes('cycle')) return `${verb}：依赖会绕成一圈，谁都开始不了`;
+  if (msg.includes('under itself')) return `${verb}：不能移到它自己或它的子任务下面`;
   return msg;
 }
 

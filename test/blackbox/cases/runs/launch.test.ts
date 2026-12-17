@@ -49,6 +49,9 @@ describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_00
       const args = startArgs(w, run.id);
       expect(args, run.role).toContain('--strict-mcp-config');
       expect(promptOf(args), run.role).toContain('Your task is written in Chinese');
+      if (run.role === 'leader') {
+        expect(promptOf(args)).toContain('Pushing is never the person’s job');
+      }
     }
 
     const { task: en } = await w.capJson<{ task: Task }>`task new ${'Add a captcha'}`;
