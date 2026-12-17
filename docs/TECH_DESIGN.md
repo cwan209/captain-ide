@@ -1782,6 +1782,8 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   （`permission_prompt`，"A sandboxed command needs network access"），在自己的终端里等人按 ctrl+x o/y。适配器把它翻成
   `blocked{kind:'network'}`（协议 1.9.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
   写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
+  worker 的沙箱放开 Luke 的 SSH agent socket（`SSH_AUTH_SOCK`，Luke 12/17 选的）：ssh remote 上的 fetch/push 不用每次出沙箱批准，
+  解冲突时也一样。钥匙文件仍被 Claude 沙箱藏着，agent 只负责签名，网络也仍只限 allowedDomains。leader、verifier、Captain 不给。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
@@ -2017,6 +2019,19 @@ capi watch list --task t_9c1d --json
   `CAPTAIN_COALESCE_S`（60）、`CAPTAIN_WAKE_MIN_INTERVAL_S`（300）。投递时 run 已结束 → 转成 ask（M3 再做 resume）。
 - 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `capi source poll` 的失败直接报错，不计数。
 - agent 只能订阅自己的任务（worker 本任务、leader 子树），不能建全局订阅。
+
+**实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
+- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
+  消息里出现的 PR 链接，挂到这个 run 的任务。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
+  → `wake_run` + `wake_leader`）+ 在任务历史记一条 note（TUI 的 Links 从这里读到）。不加新表：挂没挂看任务有没有这条订阅。
+- 挂在任务上的 PR，全局的"我的 PR"订阅不再给人发同一件事（任务自己处理）。
+- `pr.merged` → 任务改成 verify；`pr.closed`（未合并）→ blocked + 给人一条 ask。由代码执行，没用 `set_task` 动作（不改协议）。
+- handler 的 worker 已经退出（任务没完成）：用 `--resume` 续它的会话，把消息作为第一条输入；同一个旧 run 只续一次，之后的消息发给续出来的那个。
+- 自动升级：被 `wake_run` 叫去处理的 run，`CAPTAIN_ESCALATE_S`（默认 1800）内没有动静（任务上没有新 commit，它或它续出来的 run
+  也没在任务上写任何东西；单纯回一轮不算，每条投递都会产生一轮），就交给最近的 leader（"you are handling it now"）；没有 leader
+  就给人一条 ask。只记在内存里，daemon 重启后未到期的不再升级。没做租约和 `capi events claim`：现在每个任务只能有一个 worker，
+  不会两个 agent 抢同一件事。
+- daemon 推送集成分支并开 PR 在第二部分。
 
 ### 14.9 限制
 

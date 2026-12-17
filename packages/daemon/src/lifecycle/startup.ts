@@ -19,7 +19,14 @@ import { FinishedTasks } from '../domains/scheduler/finished.ts';
 import { CommentRouting } from '../domains/plans/comments.ts';
 import { PlanReviews } from '../domains/plans/reviews.ts';
 import { VerifyService } from '../domains/verify/index.ts';
-import { createGitDomain, Integration, type GitDomain } from '../domains/git/index.ts';
+import {
+  createGitDomain,
+  git as runGit,
+  Integration,
+  runGh,
+  ShipTrees,
+  type GitDomain,
+} from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
 import {
   createRunsDomain,
@@ -34,7 +41,7 @@ import {
   seedGithubWatch,
   type SourcesDomain,
 } from '../domains/sources/index.ts';
-import { SubscriptionsService } from '../domains/subscriptions/index.ts';
+import { PrLinks, SubscriptionsService } from '../domains/subscriptions/index.ts';
 import { ReplyStylePolicy, resolveReplyStyle } from '../domains/policies/index.ts';
 import { errorFields, type Logger } from '../log.ts';
 import { createDispatcher } from '../server/dispatch.ts';
@@ -311,6 +318,15 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'subscriptions' }),
     coalesceMs: config.coalesceMs,
     minWakeIntervalMs: config.wakeMinIntervalMs,
+    escalateMs: config.escalateMs,
+    headOf: (taskId) => git.worktrees.head(taskId as TaskId),
+  });
+  const prLinks = new PrLinks({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'prs' }),
+    // `verify` is made below; it exists by the time a PR can merge. Same switch as an agent's hand-over.
+    ...(config.verify.auto ? { verify: (taskId: TaskId) => verify.verify(taskId) } : {}),
   });
   const sources = createSourcesDomain({
     core: () => core,
@@ -354,6 +370,17 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'scheduler' }),
     config: config.scheduler,
+  });
+  const ship = new ShipTrees({
+    core: () => core,
+    worktrees: git.worktrees,
+    bus,
+    log: log.child({ domain: 'ship' }),
+    now: () => clock.now(),
+    mode: () =>
+      config.autoPr ? (loadAgentConfig(config.home).config.git?.pullRequest ?? 'draft') : 'off',
+    gh: (args, o) => runGh(args, { ...o, env: opts.hostEnv }),
+    git: (cwd, args) => runGit(cwd, args, { env: opts.hostEnv }),
   });
   const integration = new Integration({
     core: () => core,
@@ -509,11 +536,13 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       await captain.stop();
       sources.stop();
       subscriptions.stop();
+      prLinks.stop();
       scheduler.stop();
       finished.stop();
       planReviews.stop();
       commentRouting.stop();
       integration.stop();
+      ship.stop();
       verify.stop();
       routing.stop();
       await runs.stop('shutdown');
@@ -563,6 +592,9 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     runs.startReaper();
     if (config.githubWatch)
       await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
+    // PR links first: a PR seen for the first time with a problem (a conflict) must be attached
+    // to its task before the same observation is matched, or only the global ask sees it (12/17).
+    prLinks.start();
     subscriptions.start();
     sources.start();
     scheduler.start();
@@ -570,6 +602,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     planReviews.start();
     commentRouting.start();
     integration.start();
+    ship.start();
     verify.start();
     backups.start();
     if (config.webPort !== null) {

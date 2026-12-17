@@ -39,6 +39,8 @@ export function buildEnv(spec: SpawnSpec, kind: LaunchPlan['kind']): Record<stri
   // Belt and braces with disableClaudeAiConnectors in --settings: the person's claude.ai
   // connectors never reach an agent (Captain keeps them).
   if (spec.role !== 'captain') env['ENABLE_CLAUDEAI_MCP_SERVERS'] = 'false';
+  const agentSock = spec.sandbox?.sshAgentSocket;
+  if (agentSock !== undefined) env['SSH_AUTH_SOCK'] = agentSock;
   if (kind === 'pty') {
     env['TERM'] = 'xterm-256color';
     env['COLORTERM'] = 'truecolor';

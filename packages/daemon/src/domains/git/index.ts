@@ -14,6 +14,7 @@ export {
   type SubtreeWorktrees,
 } from './worktrees.ts';
 export { Integration } from './integration.ts';
+export { ShipTrees, type ShipMode } from './ship.ts';
 
 export interface GitDomainOptions {
   core: Core;

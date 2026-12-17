@@ -22,16 +22,27 @@ export class Coalescer {
     this.now = opts.now ?? Date.now;
   }
 
-  add(target: string, line: string): void {
+  /**
+   * `urgent` skips the once-per-interval limit (still merged over `windowMs`): a handover to a
+   * leader waited 4 more minutes behind an FYI it had just been sent (Mac mini 12/17).
+   */
+  add(target: string, line: string, opts: { urgent?: boolean } = {}): void {
     const p = this.pending.get(target);
     if (p !== undefined) {
       if (!p.lines.includes(line)) p.lines.push(line);
+      if (opts.urgent === true) {
+        clearTimeout(p.timer);
+        p.timer = setTimeout(() => {
+          this.flush(target);
+        }, this.windowMs);
+        p.timer.unref();
+      }
       return;
     }
     const last = this.lastSent.get(target);
     const wait = Math.max(
       this.windowMs,
-      last === undefined ? 0 : last + this.minIntervalMs - this.now(),
+      last === undefined || opts.urgent === true ? 0 : last + this.minIntervalMs - this.now(),
     );
     const timer = setTimeout(() => {
       this.flush(target);

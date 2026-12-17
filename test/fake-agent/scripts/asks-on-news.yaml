@@ -1,0 +1,12 @@
+# A worker that, told about a PR problem, asks for help instead of committing (#105 escalation:
+# an ask is a sign of handling, Mac mini 12/17).
+reply: 'Worker: {input}'
+steps:
+  - stop: 'Ready.'
+  - wait_input: { contains: 'You are handling this' }
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      TASK=$(capi whoami --json | $J data.taskId)
+      capi ask create --task-id "$TASK" --body "The PR conflicts; may I fetch main outside the sandbox?" --json
+  - stop: 'Asked.'

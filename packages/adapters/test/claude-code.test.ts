@@ -186,6 +186,27 @@ describe('plan', () => {
     expect(Object.keys(s.hooks)).toHaveLength(11);
   });
 
+  test('an SSH agent socket (workers, Luke 12/17) is reachable in the sandbox and set in env', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: ['github.com'],
+    };
+    const agent = '/private/tmp/com.apple.launchd.x/Listeners';
+    const p = claude.plan(spec({ sandbox: { ...sandbox, sshAgentSocket: agent } }));
+    const s = JSON.parse(p.setupFiles[0]?.content ?? '{}') as {
+      sandbox: { network: { allowUnixSockets: string[] } };
+    };
+    expect(s.sandbox.network.allowUnixSockets).toEqual([sandbox.socketPath, agent]);
+    expect(p.env['SSH_AUTH_SOCK']).toBe(agent);
+    // Without it, a host SSH_AUTH_SOCK never reaches the agent (env allow-list).
+    const plain = claude.plan(
+      spec({ sandbox, hostEnv: { PATH: '/usr/bin:/bin', SSH_AUTH_SOCK: agent } }),
+    );
+    expect(plain.env['SSH_AUTH_SOCK']).toBeUndefined();
+  });
+
   test('env: allow-list only, capi first on PATH, CAPTAIN_* added', () => {
     const { env } = claude.plan(spec());
     expect(

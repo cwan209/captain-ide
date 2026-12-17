@@ -55,6 +55,8 @@ export interface DaemonConfig {
   /** Source events to one run are merged for this long, and a run is woken at most this often (§14.5). */
   coalesceMs: number;
   wakeMinIntervalMs: number;
+  /** A handler that shows no sign of work this long hands the event to its leader (§14.4). */
+  escalateMs: number;
   /** Add gh-mine and the global PR subscription on first start (off in tests and with CAPTAIN_GITHUB_WATCH=0). */
   githubWatch: boolean;
   /** Remind Captain to checkpoint this often, or once its context is this full (§11). */
@@ -77,6 +79,11 @@ export interface DaemonConfig {
    * time each verify command may take (CAPTAIN_VERIFY_TIMEOUT_S, default 600).
    */
   verify: { model: string; auto: boolean; commandTimeoutMs: number };
+  /**
+   * A tree that passed verification is pushed and opened as a PR (#105). CAPTAIN_AUTO_PR=0 turns
+   * it off; off in test mode unless =1. config.json `git.pullRequest` picks draft or ready.
+   */
+  autoPr: boolean;
   /**
    * Daily online DB backup (§5.7) into backupsDir. CAPTAIN_DB_BACKUP=0 turns the schedule off (off
    * in test mode unless =1; `capi db backup` works either way). CAPTAIN_DB_BACKUP_KEEP daily copies
@@ -166,6 +173,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     },
     coalesceMs: seconds(env['CAPTAIN_COALESCE_S'], 60) * 1000,
     wakeMinIntervalMs: seconds(env['CAPTAIN_WAKE_MIN_INTERVAL_S'], 300) * 1000,
+    escalateMs: seconds(env['CAPTAIN_ESCALATE_S'], 30 * 60) * 1000,
     githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
     checkpointEveryMs: seconds(env['CAPTAIN_CHECKPOINT_EVERY_MIN'], 120) * 60_000,
     checkpointAtCtxPct: Math.min(100, seconds(env['CAPTAIN_CHECKPOINT_AT_CTX_PCT'], 70)),
@@ -177,6 +185,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     ...(env['CAPTAIN_TEST'] === '1' && env['CAPTAIN_TEST_COMMENT_BATCH_MS'] !== undefined
       ? { commentBatchMs: Number(env['CAPTAIN_TEST_COMMENT_BATCH_MS']) }
       : {}),
+    autoPr:
+      env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_AUTO_PR'] === '1' : env['CAPTAIN_AUTO_PR'] !== '0',
     verify: {
       model: env['CAPTAIN_VERIFIER_MODEL'] ?? 'haiku',
       auto:

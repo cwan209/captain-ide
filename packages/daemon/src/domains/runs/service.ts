@@ -269,11 +269,14 @@ export class RunsService {
     return rec?.id === runId ? this.d.repo.get(runId) : null;
   }
 
-  private async sandboxFor(cwd: string): Promise<SandboxSpec | undefined> {
+  private async sandboxFor(cwd: string, role: Role): Promise<SandboxSpec | undefined> {
     const sb = this.d.env.sandbox;
     if (sb === undefined) return undefined;
     const gitCommonDir = await this.d.gitCommonDir?.(cwd);
+    // Only workers push and fetch (Luke 12/17: a worker fixing a conflict could not fetch over ssh).
+    const agentSock = role === 'worker' ? this.d.env.hostEnv['SSH_AUTH_SOCK'] : undefined;
     return {
+      ...(agentSock === undefined || agentSock === '' ? {} : { sshAgentSocket: agentSock }),
       captainHome: this.d.env.home,
       socketPath: this.d.env.socketPath,
       userHome: sb.userHome,
@@ -307,7 +310,7 @@ export class RunsService {
     }
     if (cwd === undefined) throw new CaptainError('validation', 'a run without a task needs a cwd');
 
-    const sandbox = await this.sandboxFor(cwd);
+    const sandbox = await this.sandboxFor(cwd, req.role);
     const token = randomBytes(24).toString('base64url');
     const newRunId = RunIdSchema.parse(newId('run'));
     const rec = this.d.repo.create(
