@@ -141,7 +141,7 @@ export const runMethods = defineMethods('run', {
 
   keyframes: method({
     summary:
-      "A run's replay keyframes (§5.3): saved screens at log byte offsets, oldest first. Since 1.6.0.",
+      "A run's replay keyframes (§5.3): saved screens at log byte offsets, oldest first. Since 1.7.0.",
     params: z.object({ id: IdRefSchema }),
     result: z.object({ keyframes: z.array(KeyframeMetaSchema) }),
     mutates: false,
@@ -151,7 +151,7 @@ export const runMethods = defineMethods('run', {
 
   keyframe: method({
     summary:
-      'The replay keyframe at or before a log byte offset: its screen, then `run.log` from its offset. Since 1.6.0.',
+      'The replay keyframe at or before a log byte offset: its screen, then `run.log` from its offset. Since 1.7.0.',
     params: z.object({ id: IdRefSchema, at: z.int().min(0) }),
     result: z.object({
       keyframe: KeyframeMetaSchema.extend({

@@ -97,6 +97,10 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
       'ask expired',
       15_000,
     );
+    // Who closed it and why is on the ask itself (#103 follow-up), not only in the event.
+    const [expired] = await captainAsks(w);
+    expect(expired?.closedBy).toBe('system');
+    expect(expired?.closeReason).toMatch(/^expired/);
     await until(
       async () => (await rows(w)).includes('user/assistant_text: Asked in Needs you.'),
       'reply',

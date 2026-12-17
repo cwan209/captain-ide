@@ -153,6 +153,8 @@ const BRACKETED_PASTE = (text: string) => `\u001b[200~${stripControls(text)}\u00
  */
 export class RunsService {
   private readonly plans = new Map<RunId, LaunchPlan>();
+  /** Runs the daemon stops because their work is finished: they end `exited`, not `killed`. */
+  private readonly finishing = new Set<RunId>();
   private readonly queued = new Map<RunId, { text: string; msgId: string }[]>();
   private readonly probeTimers = new Map<RunId, NodeJS.Timeout>();
   /** Permission asks whose hook is still open, waiting for the person's decision. */
@@ -808,9 +810,10 @@ export class RunsService {
     this.closeStalePermissions(runId, 'the run ended');
     this.d.repo.rerouteFromLeader(runId);
     // A long-lived headless run exits 1 after its stdin closes; that is a normal end (spike §3).
+    const finished = this.finishing.delete(runId);
     this.d.repo.transition(
       runId,
-      info.stoppedByUs ? 'killed' : 'exited',
+      info.stoppedByUs && !finished ? 'killed' : 'exited',
       'certain',
       'process:exit',
       info.exitCode,
@@ -875,13 +878,18 @@ export class RunsService {
     }
   }
 
-  async stopRun(ref: IdRef, opts: { force?: boolean } = {}): Promise<Run> {
+  /**
+   * `finished`: the daemon ends a run whose work is done (a verifier that recorded its verdict, the
+   * worker of a done task, the leader of a finished tree), so it reads as a normal end.
+   */
+  async stopRun(ref: IdRef, opts: { force?: boolean; finished?: boolean } = {}): Promise<Run> {
     const run = this.get(ref);
     if (run.state === 'queued') {
       this.d.repo.transition(run.id, 'killed', 'certain', 'user:stop');
       return this.get(run.id);
     }
     if (isTerminal(run.state)) return run;
+    if (opts.finished === true) this.finishing.add(run.id);
     const adapter = this.adapterFor(run);
     const plan = this.plans.get(run.id);
     await this.d.supervisor.stop(run.id, {

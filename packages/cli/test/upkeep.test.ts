@@ -375,7 +375,7 @@ describe('capi doctor', () => {
     expect(by('path-cap')).toMatchObject({ status: 'warn' });
     expect(by('daemon')).toMatchObject({ status: 'ok' });
     expect(by('pty')).toMatchObject({ status: 'ok' });
-    expect(by('electron')).toMatchObject({ status: 'skip' });
+    expect(by('electron')).toBeUndefined();
     expect(by('claude')).toMatchObject({ status: 'fail' });
 
     chmodSync(helper, 0o755);
@@ -481,7 +481,7 @@ describe('capi doctor', () => {
     });
     expect(checks.find((c) => c.id === 'install')?.summary).toMatch(/checkout/);
     expect(checks.find((c) => c.id === 'pty')).toMatchObject({ status: 'ok' });
-    expect(checks.find((c) => c.id === 'electron')).toBeDefined();
+    expect(checks.find((c) => c.id === 'electron')).toBeUndefined();
   }, 30_000);
 
   test('global Claude hooks are listed with their event and command', () => {
