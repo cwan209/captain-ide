@@ -18,6 +18,7 @@ export const TASK_COLUMNS: ReadonlySet<string> = new Set([
   'leader_run_id',
   'picked_run_id',
   'repo',
+  'is_option',
   'no_repo',
   'version',
   'created_at',

@@ -9,7 +9,8 @@ import { sql as verdicts } from './0008_verdicts.ts';
 import { sql as taskCommits } from './0009_task_commits.ts';
 import { sql as taskRepo } from './0010_task_repo.ts';
 import { sql as askClose } from './0011_ask_close.ts';
-import { sql as taskNoRepo } from './0012_task_no_repo.ts';
+import { sql as planOptions } from './0012_plan_options.ts';
+import { sql as taskNoRepo } from './0013_task_no_repo.ts';
 
 export interface Migration {
   version: number;
@@ -30,5 +31,6 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 9, name: 'task_commits', sql: taskCommits },
   { version: 10, name: 'task_repo', sql: taskRepo },
   { version: 11, name: 'ask_close', sql: askClose },
-  { version: 12, name: 'task_no_repo', sql: taskNoRepo },
+  { version: 12, name: 'plan_options', sql: planOptions },
+  { version: 13, name: 'task_no_repo', sql: taskNoRepo },
 ];

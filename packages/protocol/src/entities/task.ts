@@ -32,9 +32,15 @@ export const TaskSchema = z.object({
    */
   repo: z.string().min(1).nullable().default(null),
   /**
-   * The tree works in no repository (§15.2, 1.10.0): research, docs, ops. Its tasks run in one
+   * A plan option (#108): one of several alternative splits of its parent, offered for the person
+   * to pick (`plan.pick`). Its children are that option's subtasks; it never runs itself. Rows and
+   * events written before 1.10.0 have no such field, hence the default.
+   */
+  isOption: z.boolean().default(false),
+  /**
+   * The tree works in no repository (§15.2, 1.11.0): research, docs, ops. Its tasks run in one
    * plain directory Captain makes for the tree, with no worktree, branch, commit or PR. Top-level
-   * only, like `repo`, and never both. Events written before 1.10.0 have none.
+   * only, like `repo`, and never both. Events written before 1.11.0 have none.
    */
   noRepo: z.boolean().default(false),
   /** CAS version: every write increments it; writers must pass the version they read. */

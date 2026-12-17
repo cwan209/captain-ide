@@ -216,53 +216,6 @@
         "type": "object"
       }
     },
-    "system.repos": {
-      "mutates": false,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "any",
-        "worker": "any",
-        "verifier": "any",
-        "external": "any"
-      },
-      "cli": {
-        "path": [
-          "repos"
-        ],
-        "positional": [],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {},
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "repos": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "workspace": {
-            "type": "string"
-          },
-          "workspaceIsRepo": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "workspace",
-          "workspaceIsRepo",
-          "repos"
-        ],
-        "type": "object"
-      }
-    },
     "system.orphans": {
       "mutates": false,
       "destructive": false,
@@ -407,7 +360,7 @@
           "model": {
             "type": "string"
           },
-          "noRepo": {
+          "option": {
             "type": "boolean"
           },
           "parentId": {
@@ -493,6 +446,9 @@
                 ],
                 "type": "string"
               },
+              "isOption": {
+                "type": "boolean"
+              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -509,9 +465,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "ord": {
                 "type": "number"
@@ -603,7 +556,7 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "noRepo",
+              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -794,6 +747,9 @@
                 ],
                 "type": "string"
               },
+              "isOption": {
+                "type": "boolean"
+              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -810,9 +766,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "onCriticalPath": {
                 "type": "boolean"
@@ -986,7 +939,7 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "noRepo",
+              "isOption",
               "version",
               "createdAt",
               "updatedAt",
@@ -1200,6 +1153,9 @@
                   ],
                   "type": "string"
                 },
+                "isOption": {
+                  "type": "boolean"
+                },
                 "leaderRunId": {
                   "anyOf": [
                     {
@@ -1216,9 +1172,6 @@
                     "string",
                     "null"
                   ]
-                },
-                "noRepo": {
-                  "type": "boolean"
                 },
                 "onCriticalPath": {
                   "type": "boolean"
@@ -1392,7 +1345,7 @@
                 "leaderRunId",
                 "pickedRunId",
                 "repo",
-                "noRepo",
+                "isOption",
                 "version",
                 "createdAt",
                 "updatedAt",
@@ -1478,9 +1431,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "repo": {
                 "anyOf": [
@@ -1573,6 +1523,9 @@
                 ],
                 "type": "string"
               },
+              "isOption": {
+                "type": "boolean"
+              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1589,9 +1542,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "ord": {
                 "type": "number"
@@ -1683,7 +1633,7 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "noRepo",
+              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -1798,6 +1748,9 @@
                 ],
                 "type": "string"
               },
+              "isOption": {
+                "type": "boolean"
+              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1814,9 +1767,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "ord": {
                 "type": "number"
@@ -1908,7 +1858,7 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "noRepo",
+              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -2503,6 +2453,7 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
+                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -2818,6 +2769,9 @@
                 ],
                 "type": "string"
               },
+              "isOption": {
+                "type": "boolean"
+              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -2834,9 +2788,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "ord": {
                 "type": "number"
@@ -2928,7 +2879,7 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "noRepo",
+              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -2939,6 +2890,70 @@
         "required": [
           "approved",
           "task"
+        ],
+        "type": "object"
+      }
+    },
+    "plan.pick": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "subtree"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "expectVersion": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "expectVersion"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "dropped": {
+            "items": {
+              "pattern": "^t_[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kept": {
+            "items": {
+              "pattern": "^t_[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parentId": {
+            "pattern": "^t_[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parentId",
+          "kept",
+          "dropped"
         ],
         "type": "object"
       }
@@ -8235,6 +8250,7 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
+                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -11433,8 +11449,7 @@
         "properties": {
           "engine": {
             "enum": [
-              "git-grep",
-              "scan"
+              "git-grep"
             ],
             "type": "string"
           },
@@ -11523,6 +11538,7 @@
       "task.unarchived",
       "task.deleted",
       "task.verdict_recorded",
+      "plan.picked",
       "run.created",
       "run.started",
       "run.state_changed",
@@ -11630,6 +11646,7 @@
             "task.unarchived",
             "task.deleted",
             "task.verdict_recorded",
+            "plan.picked",
             "run.created",
             "run.started",
             "run.state_changed",
@@ -12176,6 +12193,7 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
+                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",

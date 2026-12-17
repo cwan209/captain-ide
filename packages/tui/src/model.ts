@@ -96,6 +96,8 @@ const ICON: Record<DisplayState, string> = {
 
 export function iconOf(n: TaskNode, asks: readonly Ask[], run: Run | null = null): string {
   if (asks.some((a) => a.taskId === n.id)) return '🙋';
+  // A plan option (#108) never runs: it is a choice, marked as one.
+  if (n.isOption && n.archivedAt === null) return '🔀';
   // A running leaf whose agent sits at its prompt is waiting for input, not working; a parent's
   // leader idles while its children work, so it keeps 🔄.
   if (n.displayState === 'running' && n.childCount === 0 && run?.state === 'idle') return '💤';
@@ -168,6 +170,8 @@ export function isLit(d: Data, n: TaskNode): boolean {
 }
 
 export function metaOf(d: Data, n: TaskNode): string {
+  // An option's brief is its one-line trade-off: the thing to read when picking.
+  if (n.isOption) return `方案 · ${n.brief.split('\n')[0] ?? ''}`;
   const run = runOf(d, n);
   const parts: string[] = [];
   const verdict = verdictText(n);

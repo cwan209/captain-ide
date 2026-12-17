@@ -13,6 +13,8 @@ describe('task-sizing skill (Luke 12/16: a prompt he can edit, not code)', () =>
     const home = mkdtempSync(join(tmpdir(), 'cap-skill-'));
     const path = await ensureTaskSizingSkill(home);
     expect(readFileSync(path, 'utf8')).toBe(TASK_SIZING_SKILL);
+    // #108: complex work may come as a few splits for the person to pick.
+    expect(TASK_SIZING_SKILL).toContain('--option');
     writeFileSync(path, 'mine');
     expect(await ensureTaskSizingSkill(home)).toBe(path);
     expect(readFileSync(path, 'utf8')).toBe('mine');

@@ -10,6 +10,7 @@ const BOOL_COLUMNS = new Set([
   'enabled',
   'paused',
   'rotate',
+  'is_option',
   'no_repo',
 ]);
 

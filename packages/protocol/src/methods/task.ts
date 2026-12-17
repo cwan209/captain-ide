@@ -34,7 +34,12 @@ export const taskMethods = defineMethods('task', {
        */
       repo: z.string().min(1).optional(),
       /**
-       * Top-level only (§15.2, 1.10.0): the work is not code in a repository (research, docs, ops).
+       * A plan option (#108): one alternative split of a draft parent, its subtasks as children.
+       * Always a draft; the person keeps one with `plan.pick`.
+       */
+      option: z.boolean().optional(),
+      /**
+       * Top-level only (§15.2, 1.11.0): the work is not code in a repository (research, docs, ops).
        * Its tree runs in a plain directory, without worktrees, branches, commits or PRs.
        */
       noRepo: z.boolean().optional(),
@@ -49,6 +54,7 @@ export const taskMethods = defineMethods('task', {
       aliases: { parent: 'parentId' },
       examples: [
         'capi task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md',
+        'capi task new "Option A: by layer" --parent t_7f3a --option --brief "fewer merges, less parallel"',
         'capi task new "Compare three CI providers" --no-repo --phase draft',
       ],
     },
