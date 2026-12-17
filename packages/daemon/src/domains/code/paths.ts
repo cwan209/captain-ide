@@ -1,4 +1,4 @@
-import { realpath, stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import { CaptainError } from '@captain/protocol';
 
@@ -27,6 +27,16 @@ export async function inside(root: string, rel: string): Promise<string> {
   try {
     real = await realpath(join(root, rel));
   } catch {
+    // Missing: refuse the same way as a link out when any part of the path is a link, so a
+    // dangling link can't tell a caller whether a path outside the worktree exists.
+    let dir = root;
+    for (const part of rel.split('/')) {
+      dir = join(dir, part);
+      const st = await lstat(dir).catch(() => null);
+      if (st === null) break;
+      if (st.isSymbolicLink())
+        throw new CaptainError('forbidden', `path leaves the worktree: ${rel}`);
+    }
     throw new CaptainError('not_found', `no such file: ${rel}`);
   }
   const r = relative(realRoot, real);

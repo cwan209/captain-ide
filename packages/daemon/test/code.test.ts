@@ -207,6 +207,10 @@ describe('code.read / tree / search', () => {
       content: null,
     });
     expect(await code(s.code.read({ taskId: t, path: 'out/secret' }))).toBe('forbidden');
+    // A missing target behind a link answers the same, so links can't probe outside paths.
+    expect(await code(s.code.read({ taskId: t, path: 'out/nope' }))).toBe('forbidden');
+    symlinkSync('/no/such/place', join(wt.path, 'dangling'));
+    expect(await code(s.code.read({ taskId: t, path: 'dangling' }))).toBe('forbidden');
     expect(await code(s.code.read({ taskId: t, path: 'src' }))).toBe('validation');
     expect(await code(s.code.read({ taskId: t, path: 'missing.ts' }))).toBe('not_found');
 

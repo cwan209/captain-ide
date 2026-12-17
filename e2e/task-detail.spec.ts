@@ -92,5 +92,8 @@ test('a parent shows its run-time tree; a node shows its changed files and a pat
   await expect(changes).toContainText('Codex adapter · live worktree');
   await changes.locator('.diff-files button').first().click();
   await expect(app.getByTestId('patch')).toContainText('+new line');
+  // Another node: the open patch belonged to the old one, so it closes.
+  await tree.getByRole('button', { name: 'Claude Code adapter' }).click();
+  await expect(app.getByTestId('patch')).toHaveCount(0);
   await expect(app.getByTestId('artifacts')).toContainText('No verdicts or commits yet.');
 });

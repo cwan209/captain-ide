@@ -185,7 +185,12 @@ export class App {
     }
     const tree = currentTree(d, this.ui);
     if (tree) {
-      if (tree.sel) this.deps.store.watchCode(tree.sel.id);
+      if (tree.sel) {
+        this.deps.store.watchCode(tree.sel.id);
+        // Another node means other rows: start the Links cursor at the top again.
+        if (this.lastFocus !== tree.sel.id) this.ui.linkIdx = 0;
+        this.lastFocus = tree.sel.id;
+      }
       for (const n of tree.nodes) this.deps.store.watchLinks(n.id);
       for (const l of linksOf(d, tree.nodes))
         if (l.group === 'PR' && l.url) this.deps.store.watchPr(l.url);
@@ -760,6 +765,9 @@ export class App {
     );
     return true;
   }
+
+  /** The node the Links panel last showed, to reset its cursor when that changes. */
+  private lastFocus: string | null = null;
 
   /** The `r` waiting for its second press, so one stray key can't mark a PR ready. */
   private readyArmed: string | null = null;

@@ -27,7 +27,12 @@ export function CodePanels(props: { task: TaskNode }) {
           <RunTree nodes={nodes} rootId={task.id} focus={focusId} onFocus={setFocus} />
         </section>
       ) : null}
-      <Changes taskId={focusId} title={nodes.find((n) => n.id === focusId)?.title ?? task.title} />
+      {/* Keyed by node: an open patch belongs to the node it was opened on. */}
+      <Changes
+        key={focusId}
+        taskId={focusId}
+        title={nodes.find((n) => n.id === focusId)?.title ?? task.title}
+      />
       <Artifacts taskId={focusId} />
     </>
   );
