@@ -153,6 +153,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       asks: {
         get: bind(db, askQuery.get),
         list: bind(db, askQuery.list),
+        trees: bind(db, askQuery.trees),
         openPermission: bind(db, askQuery.openPermission),
         openPermissionsOfRun: bind(db, askQuery.openPermissionsOfRun),
       },

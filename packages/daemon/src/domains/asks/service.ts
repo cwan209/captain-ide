@@ -90,8 +90,17 @@ export class AsksService {
   answer(ctx: Ctx, p: ParsedParamsOf<'ask.answer'>): { ask: Ask } {
     const out = this.publish(this.d.core().cmd.asks.answer(ctx, p), ctx);
     if (ctx.dryRun !== true) {
+      // Captain's run changes with every resume and checkpoint; its answer goes to whichever
+      // Captain is running now, not the run that asked (that one has usually ended).
+      const target =
+        out.ask.author === 'captain'
+          ? (this.d
+              .core()
+              .query.runs.active()
+              .find((r) => r.role === 'captain')?.id ?? null)
+          : out.ask.runId;
       this.tellRun(
-        out.ask.runId,
+        target,
         `[Captain] Answer to your question ${shortId(out.ask.id)} from ${ctx.actor}:\n${p.text}`,
       );
     }

@@ -26,7 +26,7 @@ const PART_OF = new Map<string, Part>([
 
 /**
  * The daemon's state for the views. Simple on purpose: any event of a kind refetches that kind's
- * list (task.tree, run.list, ask.list, captain.history), never patches it by hand, so the TUI can't
+ * list (task.tree, run.list, ask.trees, captain.history), never patches it by hand, so the TUI can't
  * drift from what the daemon derives (badges, display state).
  */
 export class Store {
@@ -159,8 +159,9 @@ export class Store {
             return;
           }
           case 'asks': {
-            const r = await this.call('ask.list', { state: 'open', routeTo: 'user', limit: 500 });
-            patch.asks = [...r.items].reverse();
+            const r = await this.call('ask.trees', { routeTo: 'user' });
+            patch.askTrees = r.trees;
+            patch.asks = [...r.trees.flatMap((t) => t.asks), ...r.loose];
             return;
           }
           case 'captain': {

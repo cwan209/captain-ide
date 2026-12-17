@@ -175,6 +175,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       onCriticalPath: false,
       currentRunId: liveRun(t.id)?.id ?? null,
       childCount: childrenOf(t.id).length,
+      verdict: null,
       badges: {
         total: sub.length,
         done: states.filter((s) => s === 'done').length,
@@ -343,6 +344,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         size: p.size ?? null,
         leaderRunId: null,
         pickedRunId: null,
+        repo: null,
         version: 1,
         createdAt: ts(),
         updatedAt: ts(),

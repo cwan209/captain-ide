@@ -28,6 +28,11 @@ export const taskMethods = defineMethods('task', {
       phase: TaskPhaseSchema.optional(),
       /** Insert before this sibling; default is last. */
       before: IdRefSchema.optional(),
+      /**
+       * Top-level only: the repository its tree works in, a directory under the workspace or an
+       * absolute path (a bare repository works too). Default: the workspace itself.
+       */
+      repo: z.string().min(1).optional(),
     }),
     result: z.object({ task: TaskSchema }),
     mutates: true,
