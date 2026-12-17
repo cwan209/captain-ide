@@ -6,8 +6,10 @@ import type { Logger } from '../../log.ts';
 export type TrustState = 'trusted' | 'untrusted' | 'unknown';
 
 /**
- * Has the person accepted Claude's workspace trust dialog for `dir`? The file is undocumented, so
- * anything unexpected is `unknown` and the screen probe is the safety net (spike §8).
+ * Has the person accepted Claude's workspace trust dialog for `dir` or a directory above it? Claude
+ * Code 2.1.351 walks up from the working directory (#149, checked with a parent-only entry). The
+ * file is undocumented, so anything unexpected is `unknown` and the screen probe is the safety net
+ * (spike §8).
  */
 export async function claudeTrust(dir: string, home: string): Promise<TrustState> {
   let config: unknown;
@@ -18,8 +20,11 @@ export async function claudeTrust(dir: string, home: string): Promise<TrustState
   }
   const projects = projectsOf(config);
   if (projects === null) return 'unknown';
-  for (const path of await candidates(dir)) {
-    if (isAccepted(projects[path])) return 'trusted';
+  for (const start of await candidates(dir)) {
+    for (let path = start; ; path = dirname(path)) {
+      if (isAccepted(projects[path])) return 'trusted';
+      if (dirname(path) === path) break;
+    }
   }
   return 'untrusted';
 }

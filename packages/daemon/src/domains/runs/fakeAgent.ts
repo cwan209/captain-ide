@@ -19,7 +19,7 @@ export function withFakeAgent(adapter: Adapter, opts: FakeAgentOptions): Adapter
       const plan = adapter.plan(spec);
       const script = opts.hostEnv[`FAKE_AGENT_SCRIPT_${spec.role.toUpperCase()}`] ?? 'default';
       const passthrough: Record<string, string> = {};
-      for (const key of ['FAKE_AGENT_SCRIPTS_DIR', 'FAKE_AGENT_LOG_DIR']) {
+      for (const key of ['FAKE_AGENT_SCRIPTS_DIR', 'FAKE_AGENT_LOG_DIR', 'FAKE_AGENT_TRUST']) {
         const v = opts.hostEnv[key];
         if (v !== undefined) passthrough[key] = v;
       }

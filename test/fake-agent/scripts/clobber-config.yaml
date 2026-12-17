@@ -1,0 +1,4 @@
+# A worker whose Claude rewrites ~/.claude.json from the copy it read at start as soon as someone
+# else changes it (the #149 race), then finishes its turn and idles.
+- clobber_config: {}
+- stop: 'Done.'

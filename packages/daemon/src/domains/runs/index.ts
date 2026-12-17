@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises';
 import type { AgentSetup } from '../../agentConfig.ts';
 import type { Role } from '@captain/protocol';
 import { join } from 'node:path';
@@ -105,7 +106,12 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     grantTrust: async (dir) => {
       if (hostHome === '' || opts.worktreesDir === undefined) return false;
       if (!isCaptainOwned(dir, opts.worktreesDir)) return false;
-      const r = await grantClaudeTrust(dir, {
+      // One entry for the worktrees root, not one per worktree (#149): any claude already running
+      // rewrites ~/.claude.json from the copy it read at its start, which wiped a worktree entry
+      // written moments later and left that run at the trust dialog. The root entry is there
+      // before most runs start, so their copies carry it; Claude honours a trusted ancestor.
+      await mkdir(opts.worktreesDir, { recursive: true, mode: 0o700 });
+      const r = await grantClaudeTrust(opts.worktreesDir, {
         home: hostHome,
         backupDir: opts.backupsDir ?? join(opts.home, 'backups'),
         log,

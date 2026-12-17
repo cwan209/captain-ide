@@ -808,6 +808,10 @@ export class RunsService {
     this.queued.delete(runId);
     this.plans.delete(runId);
     this.closeStalePermissions(runId, 'the run ended');
+    // "This run is stuck" (a trust dialog, a silent agent) means nothing once it has ended; left
+    // open it would sit in Needs you for good (#149).
+    for (const ask of this.d.repo.openStuckOfRun(runId))
+      this.d.repo.dismissAsk(ask.id, 'the run ended');
     this.d.repo.rerouteFromLeader(runId);
     // A long-lived headless run exits 1 after its stdin closes; that is a normal end (spike §3).
     const finished = this.finishing.delete(runId);

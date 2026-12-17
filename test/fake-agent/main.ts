@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  realpathSync,
   mkdirSync,
   readFileSync,
   unlinkSync,
@@ -119,6 +120,37 @@ class FakeAgent {
    * The session's running cost survives a resume: Claude Code 2.1.351 carries `total_cost_usd` on
    * from the process before (statusLine and stream-json alike; Mac mini, #130).
    */
+  /**
+   * ~/.claude.json as this process read it at start, or null when there is none. Claude keeps it in
+   * memory and later writes it back whole, which can undo another process's change (#149).
+   */
+  private configAtStart: string | null = null;
+
+  private configPath(): string {
+    return join(process.env['HOME'] ?? tmpdir(), '.claude.json');
+  }
+
+  /** Claude's trust check: the working directory or any directory above it was accepted. */
+  private trusted(config: string): boolean {
+    let projects: unknown;
+    try {
+      projects = (JSON.parse(config) as { projects?: unknown }).projects;
+    } catch {
+      return true;
+    }
+    if (typeof projects !== 'object' || projects === null) return false;
+    const accepted = (p: string) =>
+      (projects as Record<string, { hasTrustDialogAccepted?: unknown } | undefined>)[p]
+        ?.hasTrustDialogAccepted === true;
+    for (const start of new Set([process.cwd(), realpathSync(process.cwd())])) {
+      for (let p = start; ; p = dirname(p)) {
+        if (accepted(p)) return true;
+        if (dirname(p) === p) break;
+      }
+    }
+    return false;
+  }
+
   private costPath(): string {
     return `${this.transcriptPath()}.cost`;
   }
@@ -339,9 +371,18 @@ class FakeAgent {
       cwd: process.cwd(),
       runId: process.env['CAPTAIN_RUN_ID'] ?? null,
     });
-    // The prompt argument is the first turn, ahead of anything typed meanwhile.
-    if (this.args.prompt !== null) this.push({ text: this.args.prompt, via: 'prompt' });
     this.listen();
+    // Opt-in (FAKE_AGENT_TRUST=1, the HOME is the test's own): the trust check and dialog, as in
+    // Claude. Before the prompt is queued: the prompt argument never answers the dialog.
+    if (process.env['FAKE_AGENT_TRUST'] === '1' && existsSync(this.configPath())) {
+      this.configAtStart = readFileSync(this.configPath(), 'utf8');
+      if (!this.trusted(this.configAtStart)) await this.step({ trust_dialog: {} });
+    }
+    // The prompt argument is the first turn, ahead of anything typed meanwhile.
+    if (this.args.prompt !== null) {
+      this.log({ t: 'input', text: this.args.prompt, via: 'prompt' });
+      this.inputs.unshift({ text: this.args.prompt, via: 'prompt' });
+    }
     // Claude keeps a session only once it has had a message, and a resume of one it never kept
     // fails before SessionStart (Mac mini check, 12/15).
     if (this.args.resume !== null && !existsSync(this.transcriptPath())) {
@@ -628,6 +669,17 @@ class FakeAgent {
         this.out("Claude Code didn't start because this folder isn't trusted.\n");
         await this.shutdown(1, 'other');
       }
+    } else if ('clobber_config' in step) {
+      // Wait for someone else to change ~/.claude.json, then write back the copy read at start.
+      const before = this.configAtStart;
+      if (before === null) return;
+      const end = Date.now() + 10_000;
+      while (readFileSync(this.configPath(), 'utf8') === before) {
+        if (Date.now() > end) return;
+        await this.pause(20);
+      }
+      writeFileSync(this.configPath(), before);
+      this.log({ t: 'clobber_config' });
     } else if ('spawn_detached' in step) {
       const child = spawn('sh', ['-c', step.spawn_detached], { detached: true, stdio: 'ignore' });
       child.unref();
