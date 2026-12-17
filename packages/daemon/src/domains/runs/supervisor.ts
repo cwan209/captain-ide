@@ -365,6 +365,18 @@ export class Supervisor {
     return this.runs.get(runId)?.screen.probe() ?? null;
   }
 
+  /**
+   * The screen once everything received so far is parsed. The terminal parses output a moment
+   * after it arrives, so a probe right then can miss what just came: a trust dialog printed just
+   * before a pending probe fired was never seen, and nothing printed after it (CI, #179).
+   */
+  async probeParsed(runId: RunId): Promise<ScreenProbe | null> {
+    const m = this.runs.get(runId);
+    if (m === undefined) return null;
+    await m.screen.flush();
+    return this.runs.get(runId) === m ? m.screen.probe() : null;
+  }
+
   text(runId: RunId, lines: number): { text: string; cols: number; rows: number } | null {
     const m = this.runs.get(runId);
     if (m === undefined) return null;
