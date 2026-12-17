@@ -91,6 +91,7 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     const [ask] = await asksOf(w, task.id);
     expect(ask).toMatchObject({ kind: 'verify_fail', routeTo: 'user', state: 'open' });
     expect(ask?.body).toMatch(/lint broke/);
+    expect(ask?.body).toMatch(/exit code 3/);
     expect(await verdicts(w, task.id)).toEqual([
       expect.objectContaining({ stage: 'commands', result: 'fail', verifierRunId: null }),
     ]);
