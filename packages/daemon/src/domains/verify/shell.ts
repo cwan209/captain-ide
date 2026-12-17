@@ -54,7 +54,13 @@ export function shellCommand(
       done(false, `\n${err.message}`);
     });
     child.on('close', (code) => {
-      done(code === 0 && !timedOut, timedOut ? `\n(timed out after ${timeoutMs / 1000} s)` : '');
+      // A silent failure (`test -f x`) would otherwise reach the person as an empty body.
+      const why = timedOut
+        ? `\n(timed out after ${timeoutMs / 1000} s)`
+        : code === 0
+          ? ''
+          : `\n(exit code ${code ?? 'none'})`;
+      done(code === 0 && !timedOut, why);
     });
   });
 }

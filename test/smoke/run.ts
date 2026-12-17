@@ -1,7 +1,7 @@
 // Real-machine smoke test (docs/TECH_DESIGN.md §17.9). Installs Captain from scratch beside the
-// person's real one, then walks the critical user journeys in the browser version with real Claude
-// Code, a screenshot after every step, and an independent Claude that judges each step from the
-// screenshots alone. See test/smoke/README.md.
+// person's real one, then walks the critical user journeys in `capi tui` (a real pty) with real
+// Claude Code, a screenshot after every step, a light check of the browser version, and an
+// independent Claude that judges each step from the screenshots alone. See test/smoke/README.md.
 //
 //   node test/smoke/run.ts [--cli] [--release <tag>] [--keep] [--headed] [--video] [--report-issue]
 //
@@ -23,10 +23,13 @@ import { join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { chromium, type Page } from '@playwright/test';
 import { z } from 'zod';
-import { runJourney } from './journey.ts';
+import { ptyProcess } from '../blackbox/pty.ts';
+import { runWebCheck } from './journey.ts';
+import { runTuiJourney } from './journey-tui.ts';
 import { runCliJourney } from './journey-cli.ts';
 import { reportIssue, writeReport } from './report.ts';
 import { Recorder } from './steps.ts';
+import { showTerminal } from './termshot.ts';
 import { disagreements, verify, type VerifyOutcome } from './verify.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
@@ -212,41 +215,66 @@ function forgetTrust(): string {
   return `removed ${gone.length} smoke entries from ~/.claude.json`;
 }
 
-/** The full tier: the journeys in the browser version, with a screenshot after each step. */
-async function browserJourney(rec: Recorder): Promise<void> {
-  let loginUrl = '';
-  if (rec.passed('daemon-up')) {
-    loginUrl = (await capi(['open', '--print']).catch(() => '')).trim();
-  }
-
+/**
+ * The full tier (TECH_DESIGN §9.5): the journeys in `capi tui` in a real pty, a screenshot of the
+ * terminal after each step, then a light check of the browser version.
+ */
+async function fullJourney(rec: Recorder): Promise<void> {
   const executablePath = process.env['PW_CHROMIUM_PATH'];
   const browser = await chromium.launch({
     headless: !values.headed,
     ...(executablePath === undefined ? {} : { executablePath }),
   });
-  const viewport = { width: 1440, height: 900 };
-  let context = await browser.newContext({
-    viewport,
-    ...(values.video ? { recordVideo: { dir: reportDir, size: viewport } } : {}),
-  });
-  let page: Page;
   try {
-    page = await context.newPage();
-  } catch (e) {
-    // Recording needs Playwright's own ffmpeg build, which may not be downloaded; the test itself
-    // does not, so carry on without a video rather than fail every step.
-    if (!values.video) throw e;
-    log(`smoke: no video (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
-    await context.close();
-    context = await browser.newContext({ viewport });
-    page = await context.newPage();
-  }
-  rec.attachPage(page);
-  try {
-    await runJourney(rec, { capi, context, page, workerModel: values['worker-model'] }, loginUrl);
+    // The TUI's screenshots: its screen drawn into a page sized to 160×45 cells.
+    const shots = await browser.newContext({ viewport: { width: 1420, height: 980 } });
+    const shotPage = await shots.newPage();
+    const { sc, parentId } = await runTuiJourney(rec, {
+      capi,
+      workerModel: values['worker-model'],
+      startTui: () =>
+        ptyProcess(capiPath, ['tui'], {
+          cwd: workspace,
+          env: cliEnv({ TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }),
+          size: { cols: 160, rows: 45 },
+        }),
+      showTui: (tui) => {
+        rec.attachPage(
+          tui === undefined ? undefined : shotPage,
+          tui === undefined ? undefined : () => showTerminal(shotPage, tui.term),
+        );
+      },
+    });
+    await shots.close();
+
+    let loginUrl = '';
+    if (rec.passed('daemon-up'))
+      loginUrl = (await capi(['open', '--print']).catch(() => '')).trim();
+    const viewport = { width: 1440, height: 900 };
+    let context = await browser.newContext({
+      viewport,
+      ...(values.video ? { recordVideo: { dir: reportDir, size: viewport } } : {}),
+    });
+    let page: Page;
+    try {
+      page = await context.newPage();
+    } catch (e) {
+      // Recording needs Playwright's own ffmpeg build, which may not be downloaded; the test itself
+      // does not, so carry on without a video rather than fail every step.
+      if (!values.video) throw e;
+      log(`smoke: no video (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
+      await context.close();
+      context = await browser.newContext({ viewport });
+      page = await context.newPage();
+    }
+    rec.attachPage(page);
+    try {
+      await runWebCheck(rec, { capi, page }, loginUrl, { id: parentId, title: sc.parentTitle });
+    } finally {
+      rec.attachPage(undefined);
+      await context.close();
+    }
   } finally {
-    rec.attachPage(undefined);
-    await context.close();
     await browser.close();
   }
 }
@@ -256,7 +284,7 @@ async function main(): Promise<number> {
   await prepare();
   log(`smoke: report in ${reportDir}`);
   const rec = new Recorder(reportDir, log);
-  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${values.cli ? 'CLI only (quick tier)' : 'browser (full tier)'}`;
+  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${values.cli ? 'CLI only (quick tier)' : 'TUI + light web check (full tier)'}`;
   let linuxDaemon: ChildProcess | undefined;
 
   let tarball: { tarball: string; pubkey: string } | undefined;
@@ -362,7 +390,7 @@ async function main(): Promise<number> {
   if (values.cli) {
     await runCliJourney(rec, { capi, workerModel: values['worker-model'] });
   } else {
-    await browserJourney(rec);
+    await fullJourney(rec);
   }
 
   // Cost of the whole run as Captain itself accounts it.

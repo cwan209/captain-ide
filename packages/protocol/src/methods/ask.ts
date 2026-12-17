@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PageParamsSchema, pageOf } from '../common.ts';
-import { AskSchema, RouteToSchema } from '../entities/ask.ts';
+import { AskSchema, AskTreeSchema, RouteToSchema } from '../entities/ask.ts';
 import { AskStateSchema } from '../enums.ts';
 import { IdRefSchema } from '../ids.ts';
 import { READ_ANY, USER_ONLY } from '../permissions.ts';
@@ -42,6 +42,20 @@ export const askMethods = defineMethods('ask', {
     mutates: false,
     perm: READ_ANY,
     cli: { examples: ['capi ask list --state open --json'] },
+  }),
+
+  trees: method({
+    summary:
+      "Open asks grouped by top-level task tree, to review one tree at a time: trees in task order, each tree's asks in tree order.",
+    params: z.object({ routeTo: RouteToSchema.optional() }),
+    result: z.object({
+      trees: z.array(AskTreeSchema),
+      /** Asks about no task (Captain's own, connectors). */
+      loose: z.array(AskSchema),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { examples: ['capi ask trees', 'capi ask trees --route-to captain --json'] },
   }),
 
   answer: method({

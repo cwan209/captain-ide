@@ -41,7 +41,7 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
     await tui.waitFor('复现 bug');
 
     tui.write(']');
-    const page = await tui.waitFor('needs you 1/1');
+    const page = await tui.waitFor('needs you · 这棵树 1/1');
     expect(page).toContain('home › ');
     expect(page).toContain('touch approved.txt');
     expect(page).toContain('y 允许');

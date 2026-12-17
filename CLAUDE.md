@@ -4,18 +4,17 @@ Design: `docs/TECH_DESIGN.md` (architecture, data model, protocol). UI mockups: 
 
 ## Layout
 
-pnpm workspace, eight packages under `packages/`. Dependencies point one way only (TECH_DESIGN §4.1):
+pnpm workspace, seven packages under `packages/`. Dependencies point one way only (TECH_DESIGN §4.1):
 
-| package    | may depend on                  |
-| ---------- | ------------------------------ |
-| `protocol` | zod only, no `node:` modules   |
-| `core`     | protocol, better-sqlite3       |
-| `adapters` | protocol                       |
-| `daemon`   | core, adapters, protocol       |
-| `cli`      | protocol                       |
-| `tui`      | protocol, cli (pure JS)        |
-| `ui`       | protocol (never electron/node) |
-| `desktop`  | ui, protocol                   |
+| package    | may depend on                |
+| ---------- | ---------------------------- |
+| `protocol` | zod only, no `node:` modules |
+| `core`     | protocol, better-sqlite3     |
+| `adapters` | protocol                     |
+| `daemon`   | core, adapters, protocol     |
+| `cli`      | protocol                     |
+| `tui`      | protocol, cli (pure JS)      |
+| `ui`       | protocol (never node)        |
 
 `dependency-cruiser` and ESLint enforce this; do not add exceptions to make a check pass.
 

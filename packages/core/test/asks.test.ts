@@ -91,3 +91,85 @@ describe('asks: permission decisions and routing', () => {
     ).toEqual([a.id, b.id].sort());
   });
 });
+
+describe('asks: review tree by tree (#103)', () => {
+  test('ask.trees groups open asks per top-level tree, in tree order, others loose', () => {
+    const c = makeCore();
+    const mk = (title: string, parentId?: string) =>
+      c.cmd.tasks.create(c.ctx(), { title, ...(parentId === undefined ? {} : { parentId }) }).result
+        .task;
+    const a = mk('tree A');
+    const a1 = mk('A1', a.id);
+    const a2 = mk('A2', a.id);
+    const a21 = mk('A2.1', a2.id);
+    const b = mk('tree B');
+    mk('tree C');
+    const ask = (body: string, taskId?: string, routeTo?: 'captain') =>
+      c.cmd.asks.create(c.ctx({ actor: 'system' }), {
+        body,
+        kind: 'verify_fail',
+        ...(taskId === undefined ? {} : { taskId }),
+        ...(routeTo === undefined ? {} : { routeTo }),
+      }).result.ask;
+    // Raised out of tree order on purpose.
+    ask('b root', b.id);
+    ask('a2.1', a21.id);
+    ask('a1 first', a1.id);
+    ask('a1 second', a1.id);
+    ask('nobody', undefined);
+    ask('for captain', a.id, 'captain');
+    const answered = ask('answered', a.id);
+    c.cmd.asks.dismiss(c.ctx(), { id: answered.id });
+
+    const got = c.query.asks.trees({});
+    expect(got.trees.map((t) => [t.title, t.asks.map((x) => x.body)])).toEqual([
+      ['tree A', ['a1 first', 'a1 second', 'a2.1']],
+      ['tree B', ['b root']],
+    ]);
+    expect(got.loose.map((x) => x.body)).toEqual(['nobody']);
+    expect(c.query.asks.trees({ routeTo: 'captain' }).trees.map((t) => t.rootId)).toEqual([a.id]);
+  });
+
+  test('a task node carries its newest verdict', () => {
+    const c = makeCore();
+    const t = c.cmd.tasks.create(c.ctx(), { title: 't' }).result.task;
+    expect(c.query.tasks.get({ id: t.id }).task.verdict).toBeNull();
+    const rec = (result: 'pass' | 'fail' | 'partial', now: string, passed?: number) =>
+      c.cmd.verdicts.record(c.ctx({ now }), {
+        taskId: t.id,
+        runId: null,
+        verifierRunId: null,
+        stage: passed === undefined ? 'commands' : 'verifier',
+        result,
+        ...(passed === undefined ? {} : { passed, total: 12 }),
+        summary: 's',
+      });
+    rec('fail', '2026-12-16T10:00:00.000Z');
+    rec('partial', '2026-12-16T10:05:00.000Z', 10);
+    expect(c.query.tasks.get({ id: t.id }).task.verdict).toMatchObject({
+      stage: 'verifier',
+      result: 'partial',
+      passed: 10,
+      total: 12,
+    });
+  });
+});
+
+describe('asks: who closed it and why (#103 follow-up)', () => {
+  test('answer, decide and dismiss record closedBy; dismiss keeps its reason', () => {
+    const c = makeCore();
+    const a = c.cmd.asks.create(c.ctx(), { body: 'q1' }).result.ask;
+    expect(a).toMatchObject({ closedBy: null, closeReason: null });
+    expect(c.cmd.asks.answer(c.ctx(), { id: a.id, text: 'yes' }).result.ask).toMatchObject({
+      closedBy: 'user',
+      closeReason: null,
+    });
+    const b = c.cmd.asks.create(c.ctx(), { body: 'q2' }).result.ask;
+    c.cmd.asks.dismiss(c.ctx({ actor: 'system' }), { id: b.id, reason: 'verified again' });
+    expect(c.query.asks.get(b.id).ask).toMatchObject({
+      state: 'dismissed',
+      closedBy: 'system',
+      closeReason: 'verified again',
+    });
+  });
+});

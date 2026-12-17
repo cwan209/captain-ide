@@ -57,6 +57,7 @@ export async function startStubDaemon(socketPath: string, userKey: string): Prom
     onCriticalPath: false,
     currentRunId: null,
     childCount: [...tasks.values()].filter((c) => c.parentId === t.id).length,
+    verdict: null,
     badges: {
       total: 0,
       done: 0,
@@ -95,6 +96,7 @@ export async function startStubDaemon(socketPath: string, userKey: string): Prom
         size: null,
         leaderRunId: null,
         pickedRunId: null,
+        repo: null,
         version: 1,
         createdAt: now(),
         updatedAt: now(),

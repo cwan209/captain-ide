@@ -1,0 +1,137 @@
+// Captain must not burn sessions while nobody talks to it: no checkpoint rotation when idle, its
+// questions to the person go to Needs you and expire, and an answer reaches whichever Captain runs
+// now. Runs with CAPTAIN_BLACKBOX_REAL=1.
+import type { Ask, CaptainMessage, Run } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+interface Status {
+  run: Run | null;
+  lastCheckpointAt: string | null;
+}
+
+const rows = async (w: World) =>
+  (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.map(
+    (m) => `${m.origin}/${m.kind}: ${m.body}`,
+  );
+
+const inputs = (w: World, text: string) =>
+  w
+    .agentLog()
+    .filter((e) => e.t === 'input')
+    .map((e) => String(e['text']))
+    .filter((t) => t.includes(text)).length;
+
+const captainAsks = async (w: World) =>
+  (await w.capJson<{ items: Ask[] }>`ask list --route-to user`).items.filter(
+    (a) => a.author === 'captain',
+  );
+
+async function until<T>(fn: () => Promise<T | false>, what: string, ms = 30_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v !== false) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+const idleCaptain = async (w: World, not: string | null) =>
+  until(async () => {
+    const s = await w.capJson<Status>`captain status`;
+    return s.run !== null && s.run.id !== not && s.run.state === 'idle' ? s : false;
+  }, 'idle Captain');
+
+describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () => {
+  test('checkpoints after activity, never while idle', async () => {
+    const w = await world({
+      agents: { captain: 'captain-asks' },
+      env: { CAPTAIN_CHECKPOINT_EVERY_MIN: '0.01', CAPTAIN_TEST_CAPTAIN_TICK_MS: '200' },
+    });
+    const first = await w.capJson<{ runId: string }>`captain send ${'hello'}`;
+    // The message counts as activity, so the due checkpoint happens and a fresh session follows.
+    const fresh = await idleCaptain(w, first.runId);
+    expect(fresh.lastCheckpointAt).not.toBeNull();
+    await until(
+      () => Promise.resolve(inputs(w, 'continuing from Captain checkpoint') === 1),
+      'fresh session',
+    );
+    expect(inputs(w, 'Checkpoint time')).toBe(1);
+    const prime = await w.capJson<{ text: string }>`captain prime`;
+    expect(prime.text).toMatch(/The person last wrote to you at \d{4}-/);
+
+    // Nobody writes: the interval passes many times over, and nothing rotates.
+    await new Promise((r) => setTimeout(r, 4_000));
+    const still = await w.capJson<Status>`captain status`;
+    expect(still.run?.id).toBe(fresh.run?.id);
+    expect(still.lastCheckpointAt).toBe(fresh.lastCheckpointAt);
+    expect(inputs(w, 'Checkpoint time')).toBe(1);
+
+    // The person writes again: the next checkpoint is due again.
+    await w.capJson`captain send ${'hello again'}`;
+    const second = await idleCaptain(w, fresh.run?.id ?? null);
+    expect(second.lastCheckpointAt).not.toBe(fresh.lastCheckpointAt);
+    expect(inputs(w, 'Checkpoint time')).toBe(2);
+  });
+
+  test("Captain's question goes to Needs you and expires unanswered", async () => {
+    const w = await world({
+      agents: { captain: 'captain-asks' },
+      env: { CAPTAIN_ASK_TTL_H: '0.0005', CAPTAIN_TEST_CAPTAIN_TICK_MS: '200' },
+    });
+    await w.capJson`captain send ${'we need a decision on the VPN'}`;
+    const [asked] = await until(async () => {
+      const a = await captainAsks(w);
+      return a.length > 0 ? a : false;
+    }, 'ask from Captain');
+    expect(asked).toMatchObject({
+      kind: 'question',
+      routeTo: 'user',
+      body: 'Self-host WireGuard or use Tailscale?',
+    });
+    await until(
+      async () => (await captainAsks(w)).every((a) => a.state === 'dismissed'),
+      'ask expired',
+      15_000,
+    );
+    // Who closed it and why is on the ask itself (#103 follow-up), not only in the event.
+    const [expired] = await captainAsks(w);
+    expect(expired?.closedBy).toBe('system');
+    expect(expired?.closeReason).toMatch(/^expired/);
+    await until(
+      async () => (await rows(w)).includes('user/assistant_text: Asked in Needs you.'),
+      'reply',
+    );
+  });
+
+  test('an answer reaches Captain after it resumed as a new run', async () => {
+    const w = await world({ agents: { captain: 'captain-asks' } });
+    const sent = await w.capJson<{ runId: string }>`captain send ${'need a decision'}`;
+    const [asked] = await until(async () => {
+      const a = await captainAsks(w);
+      return a.length > 0 ? a : false;
+    }, 'ask from Captain');
+    expect(asked?.state).toBe('open');
+    await idleCaptain(w, null);
+
+    await w.daemon.kill9();
+    await w.daemon.start();
+    const resumed = await idleCaptain(w, sent.runId);
+    expect(resumed.run?.resumedFrom).toBe(sent.runId);
+
+    await w.capJson`ask answer ${asked?.id ?? ''} --text ${'Tailscale'}`;
+    await until(
+      () => Promise.resolve(inputs(w, 'Answer to your question') === 1),
+      'answer delivered',
+    );
+    const answer = w
+      .agentLog()
+      .filter((e) => e.t === 'input')
+      .map((e) => String(e['text']))
+      .find((t) => t.includes('Answer to your question'));
+    expect(answer).toContain('Tailscale');
+  });
+});

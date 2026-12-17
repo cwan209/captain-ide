@@ -7,6 +7,8 @@ import { sql as sources } from './0006_sources.ts';
 import { sql as checkpoints } from './0007_checkpoints.ts';
 import { sql as verdicts } from './0008_verdicts.ts';
 import { sql as taskCommits } from './0009_task_commits.ts';
+import { sql as taskRepo } from './0010_task_repo.ts';
+import { sql as askClose } from './0011_ask_close.ts';
 
 export interface Migration {
   version: number;
@@ -25,4 +27,6 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 7, name: 'checkpoints', sql: checkpoints },
   { version: 8, name: 'verdicts', sql: verdicts },
   { version: 9, name: 'task_commits', sql: taskCommits },
+  { version: 10, name: 'task_repo', sql: taskRepo },
+  { version: 11, name: 'ask_close', sql: askClose },
 ];
