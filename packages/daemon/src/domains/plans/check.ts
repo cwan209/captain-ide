@@ -42,6 +42,13 @@ export interface StoredFinding {
   body: string;
 }
 
+/** An open finding left by an earlier check. */
+export interface EarlierFinding {
+  taskId: TaskId;
+  kind: string;
+  body: string;
+}
+
 export interface PlanCheckDeps {
   core(): Core;
   startRun(req: StartRunRequest, actor: Actor): Promise<Run>;
@@ -53,6 +60,8 @@ export interface PlanCheckDeps {
   findingsHint(taskId: TaskId): string;
   /** Where the checker reads from: its tree's worktree or plain directory (made if missing). */
   placeOf(taskId: TaskId): Promise<{ path: string; plain: boolean }>;
+  /** Findings from earlier checks still open under the task: the next checker must not repeat them. */
+  openFindings(taskId: TaskId): readonly EarlierFinding[];
   /** Store one finding, authored by the checker run (a #161 comment thread labelled with its kind). */
   addFinding(runId: RunId, f: StoredFinding): void;
   bus: Bus;
@@ -73,6 +82,12 @@ interface Check {
   model: string;
   brief: string;
   retried: boolean;
+  /**
+   * `plan checked` ran: the result is recorded, but the run keeps its turn until it goes idle. Stopping
+   * it at once lost the turn's cost (the result event never came, Mac mini 12/17) and refused the
+   * findings it still sent after `checked` in the same command.
+   */
+  done: boolean;
 }
 
 /**
@@ -139,7 +154,14 @@ export class PlanCheckService {
     const parent = task.parentId === null ? null : core.query.tasks.get({ id: task.parentId }).task;
     const place = await this.d.placeOf(task.id);
     const used = model ?? this.d.model;
-    const brief = checkerBrief(task.id, live, deps, parent, place.plain);
+    const brief = checkerBrief(
+      task.id,
+      live,
+      deps,
+      parent,
+      place.plain,
+      this.d.openFindings(task.id),
+    );
     const run = await this.d.startRun(
       {
         taskId: task.id,
@@ -160,6 +182,7 @@ export class PlanCheckService {
       model: used,
       brief,
       retried: false,
+      done: false,
     });
     this.note(task.id, `plan check started (${used}, run ${shortId(run.id)})`);
     return { taskId: task.id, runId: run.id };
@@ -228,7 +251,10 @@ export class PlanCheckService {
   /** plan.checked by the checker itself: the check is over. */
   checked(runId: RunId, summary: string): { taskId: TaskId; findings: number } {
     const check = this.checkOf(runId);
-    this.byRun.delete(runId);
+    if (check.done) {
+      throw new CaptainError('conflict', 'this plan check already has its summary');
+    }
+    check.done = true;
     this.finish(check, `plan check done: ${count(check.findings)}. ${summary}`);
     return { taskId: check.taskId, findings: check.findings };
   }
@@ -253,6 +279,7 @@ export class PlanCheckService {
     this.byRun.delete(run.id);
     void (async () => {
       await this.stopQuietly(run.id);
+      if (check.done) return;
       if (!check.retried) {
         this.d.log.warn('plan checker ended without `plan checked`; starting it again', {
           task: check.taskId,
@@ -283,7 +310,6 @@ export class PlanCheckService {
   /** Record the outcome on the checked task, stop the checker, tell an agent that asked. */
   private finish(check: Check, text: string): void {
     this.note(check.taskId, text);
-    void this.stopQuietly(check.runId);
     const message = `Plan check of ${shortId(check.taskId)}: ${text}\n${this.d.findingsHint(check.taskId)} Nothing in the tree was changed.`;
     if (check.requester === 'captain') {
       void this.d.tellCaptain(message).catch((err: unknown) => {
@@ -359,6 +385,7 @@ export function checkerBrief(
   deps: readonly TaskDep[],
   parent: { id: TaskId; title: string; brief: string } | null,
   plain: boolean,
+  earlier: readonly EarlierFinding[] = [],
 ): string {
   const title = new Map(nodes.map((n) => [n.id, n.title]));
   const depth = new Map<TaskId, number>();
@@ -388,6 +415,9 @@ export function checkerBrief(
         : 'You start in the repository the work will happen in. Read code to check the plan against it (what exists, what would also have to change); you cannot change anything here.',
       'Report only real problems, most important first; at most about ten. A sound split may get none.',
     ].join('\n'),
+    earlier.length === 0
+      ? ''
+      : `## Already reported\n\nEarlier checks left these findings, still open (the person has not dealt with them yet). Do not report them again, even in other words; report only what they miss. If one no longer holds because the plan changed, say so in your summary.\n\n${earlier.map((f) => `- ${shortId(f.taskId)} [${f.kind}] ${f.body.replace(/\s+/g, ' ')}`).join('\n')}`,
     [
       '## How to report',
       'For each problem, run once (the task id is the short id in the heading):',

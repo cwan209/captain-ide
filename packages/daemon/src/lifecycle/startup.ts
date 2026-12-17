@@ -486,6 +486,11 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       const place = await git.worktrees.place(taskId);
       return { path: place.path, plain: place.kind === 'plain' };
     },
+    openFindings: (taskId) =>
+      core.query.comments
+        .list({ rootId: taskId, state: 'open' })
+        .filter((t) => t.label !== null && t.comments[0]?.author.startsWith('run:') === true)
+        .map((t) => ({ taskId: t.taskId, kind: t.label ?? '', body: t.comments[0]?.body ?? '' })),
     // A #161 comment thread authored by the checker run: not routed to agents (only the user's are).
     addFinding: (runId, f) => {
       const out = core.cmd.comments.add(

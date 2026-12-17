@@ -798,9 +798,13 @@ export class App {
       sel.childCount > 0 || sel.parentId === null
         ? sel
         : (this.data.nodes.find((n) => n.id === sel.parentId) ?? sel);
-    void this.act(
-      () => this.deps.store.call('plan.check', { id: target.id }),
-      `已请 reviewer 检查「${target.title}」的拆分，意见会挂到各节点上`,
+    this.deps.store.call('plan.check', { id: target.id }).then(
+      () => {
+        this.flash(`已请 reviewer 检查「${target.title}」的拆分，意见会挂到各节点上`);
+      },
+      (e: unknown) => {
+        this.flash(planCheckRefusal(e), true);
+      },
     );
   }
 
@@ -1809,6 +1813,16 @@ const PROBLEM_TEXT = {
 } as const;
 
 /** plan.approve's refusal in the TUI's language: each leaf and what it lacks. */
+const CODED = z.object({ code: z.string() });
+
+/** `K` refused: the daemon's English message, said the way the rest of the TUI speaks. */
+export function planCheckRefusal(e: unknown): string {
+  const code = CODED.safeParse(e).data?.code;
+  if (code === 'conflict') return '这棵树已经在检查了，等它的意见出来再按 K';
+  if (code === 'validation') return '这里没有可检查的拆分：先加子任务';
+  return `检查没开始：${e instanceof Error ? e.message : String(e)}`;
+}
+
 export function approveRefusal(e: unknown): string {
   const r = REFUSAL.safeParse(e);
   if (!r.success) return `批准失败：${e instanceof Error ? e.message : String(e)}`;

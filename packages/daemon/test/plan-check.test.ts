@@ -14,6 +14,7 @@ import {
   CHECKER_POLICY,
   PlanCheckService,
   checkerBrief,
+  type EarlierFinding,
   type StoredFinding,
 } from '../src/domains/plans/check.ts';
 import type { StartRunRequest } from '../src/domains/runs/index.ts';
@@ -35,6 +36,7 @@ function setup() {
   const sent: { runId: RunId; text: string }[] = [];
   const captain: string[] = [];
   const findings: { runId: RunId; f: StoredFinding }[] = [];
+  const earlier: EarlierFinding[] = [];
   let n = 0;
   const setRun = (id: string, to: RunState) => {
     publish(
@@ -77,6 +79,7 @@ function setup() {
       return Promise.resolve();
     },
     findingsHint: () => 'See the notes.',
+    openFindings: () => earlier,
     placeOf: () => Promise.resolve({ path: '/wt', plain: false }),
     addFinding: (runId, f) => findings.push({ runId, f }),
     bus,
@@ -92,7 +95,20 @@ function setup() {
       .history({ id, limit: 100 })
       .items.filter((i) => i.type === 'task.logged')
       .map((i) => i.text.replace(/^note: /, ''));
-  return { core, svc, started, stopped, sent, captain, findings, setRun, makeRun, task, notes };
+  return {
+    core,
+    svc,
+    earlier,
+    started,
+    stopped,
+    sent,
+    captain,
+    findings,
+    setRun,
+    makeRun,
+    task,
+    notes,
+  };
 }
 
 function splitTree(s: ReturnType<typeof setup>) {
@@ -199,13 +215,27 @@ describe('plan check', () => {
     s.svc.checked(runId, 'Sound.');
     await tick();
     expect(s.notes(root.id)).toContain('plan check done: 0 findings. Sound.');
+    // It keeps its turn (its cost arrives at the end of it), and a finding sent after still counts.
+    expect(s.stopped).toEqual([]);
+    expect(
+      s.svc.finding(runId, { taskId: root.id, kind: 'unclear', field: 'node', body: 'late' })
+        .findings,
+    ).toBe(1);
+    expect(() => s.svc.checked(runId, 'twice')).toThrow(/already has its summary/);
+    s.setRun(runId, 'idle');
+    await tick();
     expect(s.stopped).toEqual([runId]);
+    expect(s.started).toHaveLength(1);
     expect(s.sent.map((m) => m.runId)).toEqual([leader.id]);
     expect(s.sent[0]?.text).toMatch(/^\[captain\] Plan check of .*Sound\./);
     expect(() => s.svc.checked(runId, 'again')).toThrow(/running plan check/);
 
     // Captain asked: Captain hears it.
+    s.earlier.push({ taskId: root.id, kind: 'unclear', body: 'the top task has no brief' });
     const { runId: second } = await s.svc.check(root.id, undefined, 'captain');
+    expect(s.started[1]?.brief).toMatch(
+      /## Already reported[\s\S]*\[unclear\] the top task has no brief/,
+    );
     s.svc.checked(second, 'Still sound.');
     await tick();
     expect(s.captain).toEqual([expect.stringMatching(/Still sound\.\nSee the notes\./)]);

@@ -599,7 +599,8 @@ function drawDetail(
   const batch = batchOf(n);
   if (batch !== '') line(batch, n.onCriticalPath ? S.red : S.dim);
   const verdict = verdictText(n);
-  if (isVerifying(d, n)) line('🔍 验证中：verify 命令和 verifier 在看这个节点', S.accent);
+  if (isVerifying(d, n))
+    line('🔍 验证中：reviewer 在看这个节点（验收，或 K 的计划检查）', S.accent);
   else if (verdict !== null) {
     const bad = n.verdict?.result !== 'pass';
     if (y < area.y + area.h) {
