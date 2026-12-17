@@ -7,7 +7,10 @@ import { git, gitOk, type GitOptions } from './git.ts';
 
 export interface WorktreeDeps {
   core: Core;
-  /** The repository runs work in (§15: one workspace per daemon). */
+  /**
+   * The directory Captain works in (§15.1): a repository, or a directory of repositories that
+   * top-level tasks pick from with `repo`.
+   */
   workspace: string;
   /** ~/.captain/worktrees: the only place Captain creates or removes worktrees. */
   worktreesDir: string;
@@ -47,6 +50,8 @@ export interface EnsuredWorktree {
 export interface SubtreeWorktrees {
   /** Directories still on disk. */
   live: WorktreeRecord[];
+  /** The subtree's repository; null when it has no worktree. */
+  repo: string | null;
   /** Live worktrees with uncommitted or untracked files: `path: file, file…`. */
   dirty: { path: string; files: string[] }[];
   /** Task branches that still exist, split by whether the default branch contains them. */
@@ -77,6 +82,11 @@ export class Worktrees {
   constructor(deps: WorktreeDeps) {
     this.d = deps;
     this.now = deps.now ?? (() => new Date().toISOString());
+  }
+
+  /** The environment git runs with, for other read-only git callers (code.*). */
+  get gitEnv(): GitOptions['env'] {
+    return this.d.gitEnv;
   }
 
   private g(cwd: string, args: readonly string[]) {
@@ -121,7 +131,7 @@ export class Worktrees {
     if (rec?.removedAt === null && (await this.isWorktree(rec.path))) {
       return { path: rec.path, branch: rec.branch, baseSha: rec.baseSha, created: false };
     }
-    const repo = await this.repoRoot();
+    const repo = rec?.repo ?? (await this.repoFor(taskId));
     // A worktree directory deleted by hand leaves a registration that blocks `worktree add`.
     await this.g(repo, ['worktree', 'prune']);
     await this.clearStaleDir(path);
@@ -144,7 +154,8 @@ export class Worktrees {
     return { path, branch, baseSha, created: true };
   }
 
-  private mode(): IntegrationMode {
+  /** `tree` unless config.json says `git.integration: "direct"`. */
+  mode(): IntegrationMode {
     return this.d.integration?.() ?? 'tree';
   }
 
@@ -180,7 +191,7 @@ export class Worktrees {
     });
     if (children.length === 0) return [];
     const parent = await this.ensure(parentId);
-    const repo = await this.repoRoot();
+    const repo = await this.repoFor(parentId);
     const problems: MergeProblem[] = [];
     for (const child of children) {
       if (!(await this.branchExists(repo, child.branch))) continue;
@@ -283,17 +294,53 @@ export class Worktrees {
     return `${head.stdout.trim()}\n${status.stdout}`;
   }
 
-  /** The workspace's top level; a workspace that is not a git repository cannot host task runs. */
-  async repoRoot(): Promise<string> {
-    const r = await this.raw(this.d.workspace, ['rev-parse', '--show-toplevel']);
-    if (r.code !== 0) {
+  /**
+   * The repository a task's tree works in (§15.1): where its worktree was made, else its top-level
+   * task's `repo` resolved against the workspace. null: the workspace itself.
+   */
+  async repoFor(taskId: string | null): Promise<string> {
+    if (taskId === null) return this.resolveRepo(null);
+    const rec = this.d.core.query.worktrees.forTask(taskId);
+    if (rec !== null) return rec.repo;
+    let { task } = this.d.core.query.tasks.get({ id: taskId });
+    while (task.parentId !== null) task = this.d.core.query.tasks.get({ id: task.parentId }).task;
+    return this.resolveRepo(task.repo);
+  }
+
+  /**
+   * A repository's top level, or its git directory when it is bare (worktrees can be added to a
+   * bare repository: Luke's ~/repos holds some). A name is a directory under the workspace.
+   */
+  async resolveRepo(repo: string | null): Promise<string> {
+    const dir =
+      repo === null ? this.d.workspace : isAbsolute(repo) ? repo : join(this.d.workspace, repo);
+    const top = await this.raw(dir, ['rev-parse', '--show-toplevel']);
+    if (top.code === 0 && top.stdout.trim() !== '') return top.stdout.trim();
+    const bare = await this.raw(dir, ['rev-parse', '--is-bare-repository']);
+    if (bare.code === 0 && bare.stdout.trim() === 'true') {
+      return this.g(dir, ['rev-parse', '--absolute-git-dir']);
+    }
+    if (repo === null) {
       throw new CaptainError(
         'validation',
         `workspace ${this.d.workspace} is not a git repository`,
-        'task runs work in a git worktree; start captaind in a repository (CAPTAIN_WORKSPACE)',
+        'give the top-level task the repository to work in: capi task set <id> --repo <directory under the workspace>',
       );
     }
-    return r.stdout.trim();
+    throw new CaptainError(
+      'validation',
+      `${dir} is not a git repository`,
+      'repo is a directory under the workspace, or an absolute path, holding a git repository',
+    );
+  }
+
+  /** The repository a worktree directory belongs to: its row, else git's own record in it. */
+  private async repoOfWorktree(path: string): Promise<string | null> {
+    const rec = this.d.core.query.worktrees.all().find((w) => w.path === path);
+    if (rec !== undefined) return rec.repo;
+    if (!(await exists(path))) return null;
+    const common = await this.commonDir(path);
+    return common !== undefined && !(await samePath(common, join(path, '.git'))) ? common : null;
   }
 
   /** The default branch: origin/HEAD's name when set, else main/master, else HEAD. Local first. */
@@ -325,12 +372,13 @@ export class Worktrees {
     return r.stdout.trim();
   }
 
-  private async branchExists(repo: string, name: string): Promise<boolean> {
+  async branchExists(repo: string, name: string): Promise<boolean> {
     const r = await this.raw(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]);
     return r.code === 0;
   }
 
-  private async isWorktree(path: string): Promise<boolean> {
+  /** The directory exists and is the top level of a git worktree (not a leftover folder). */
+  async isWorktree(path: string): Promise<boolean> {
     if (!(await exists(path))) return false;
     const r = await this.raw(path, ['rev-parse', '--show-toplevel']);
     return r.code === 0 && r.stdout.trim() !== '' && (await samePath(r.stdout.trim(), path));
@@ -360,9 +408,12 @@ export class Worktrees {
 
   async inspect(taskRef: string): Promise<SubtreeWorktrees> {
     const recs = this.d.core.query.worktrees.inSubtree(taskRef);
-    const out: SubtreeWorktrees = { live: [], dirty: [], merged: [], unmerged: [] };
-    if (recs.length === 0) return out;
-    const repo = await this.repoRoot();
+    const first = recs[0];
+    const out: SubtreeWorktrees = { repo: null, live: [], dirty: [], merged: [], unmerged: [] };
+    if (first === undefined) return out;
+    // A tree has one repository (core refuses changing it once a worktree exists).
+    const repo = first.repo;
+    out.repo = repo;
     const base = await this.defaultRef(repo);
     for (const w of recs) {
       if (w.removedAt === null && (await exists(w.path))) {
@@ -396,7 +447,13 @@ export class Worktrees {
   /** Remove one worktree directory (archive or a delete's cleanup). The branch stays. */
   async remove(path: string, opts: { force: boolean }): Promise<void> {
     if (!this.isOwned(path)) throw new Error(`${path} is not under ${this.d.worktreesDir}`);
-    const repo = await this.repoRoot();
+    const repo = await this.repoOfWorktree(path);
+    if (repo === null) {
+      // Neither a row nor git knows it: only a directory is left.
+      await rm(path, { recursive: true, force: true });
+      await this.d.onRemoved?.(path);
+      return;
+    }
     if (await exists(path)) {
       const r = await this.raw(repo, [
         'worktree',
@@ -427,8 +484,11 @@ export class Worktrees {
     return n;
   }
 
-  async deleteBranch(name: string): Promise<void> {
-    const repo = await this.repoRoot();
+  /** `<repo>::<branch>` from branchTarget, or a bare branch name of the workspace's repository. */
+  async deleteBranch(target: string): Promise<void> {
+    const at = target.lastIndexOf('::');
+    const repo = at === -1 ? await this.repoFor(null) : target.slice(0, at);
+    const name = at === -1 ? target : target.slice(at + 2);
     if (!(await this.branchExists(repo, name))) return;
     await this.g(repo, ['branch', '-D', name]);
   }
@@ -455,7 +515,7 @@ export class Worktrees {
   /** Remove one orphaned worktree directory, after checking again that it still is one. */
   async removeOrphan(path: string): Promise<boolean> {
     if (!(await this.orphans()).includes(path)) return false;
-    const repo = await this.repoRoot().catch(() => null);
+    const repo = await this.repoOfWorktree(path);
     // Registered with the repository: let git drop it; otherwise it is just a directory.
     if (repo !== null) await this.raw(repo, ['worktree', 'remove', '--force', path]);
     await rm(path, { recursive: true, force: true });
@@ -505,4 +565,9 @@ async function samePath(a: string, b: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** A cleanup item for a task branch: the branch name alone is ambiguous across repositories. */
+export function branchTarget(repo: string | null, branch: string): string {
+  return repo === null ? branch : `${repo}::${branch}`;
 }

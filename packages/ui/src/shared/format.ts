@@ -18,7 +18,10 @@ export function clock(iso: string): string {
 
 export function cost(run: Pick<Run, 'costUsd' | 'costIsEstimate'>): string {
   if (run.costUsd === null) return '—';
-  return `${run.costIsEstimate ? '~' : ''}$${run.costUsd.toFixed(2)}`;
+  // Haiku runs cost cents or less: two decimals would show most of them as $0.00.
+  const usd =
+    run.costUsd >= 0.1 || run.costUsd === 0 ? run.costUsd.toFixed(2) : run.costUsd.toFixed(3);
+  return `${run.costIsEstimate ? '~' : ''}$${usd}`;
 }
 
 export function tokens(n: number): string {

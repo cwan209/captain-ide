@@ -4,7 +4,15 @@
 // It is standalone on purpose (node: modules, yaml, zod): it must not know Captain's internals.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  realpathSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -106,6 +114,71 @@ class FakeAgent {
 
   private transcriptPath(): string {
     return join(tmpdir(), 'fake-agent-transcripts', `${this.sessionId}.jsonl`);
+  }
+
+  /**
+   * The session's running cost survives a resume: Claude Code 2.1.351 carries `total_cost_usd` on
+   * from the process before (statusLine and stream-json alike; Mac mini, #130).
+   */
+  /**
+   * ~/.claude.json as this process read it at start, or null when there is none. Claude keeps it in
+   * memory and later writes it back whole, which can undo another process's change (#149).
+   */
+  private configAtStart: string | null = null;
+
+  private configPath(): string {
+    return join(process.env['HOME'] ?? tmpdir(), '.claude.json');
+  }
+
+  /** Claude's trust check for a git worktree: its own entry; a trusted parent does not count. */
+  private trusted(config: string): boolean {
+    let projects: unknown;
+    try {
+      projects = (JSON.parse(config) as { projects?: unknown }).projects;
+    } catch {
+      return true;
+    }
+    if (typeof projects !== 'object' || projects === null) return false;
+    const accepted = (p: string) =>
+      (projects as Record<string, { hasTrustDialogAccepted?: unknown } | undefined>)[p]
+        ?.hasTrustDialogAccepted === true;
+    return accepted(process.cwd()) || accepted(realpathSync(process.cwd()));
+  }
+
+  /** Starting up: someone else changed ~/.claude.json; write back our copy over it. */
+  private async staleWrite(copy: string): Promise<void> {
+    const end = Date.now() + this.script.stale_write_ms;
+    while (Date.now() < end) {
+      if (readFileSync(this.configPath(), 'utf8') !== copy) {
+        writeFileSync(this.configPath(), copy);
+        this.log({ t: 'stale_write' });
+        return;
+      }
+      await sleep(20);
+    }
+  }
+
+  private costPath(): string {
+    return `${this.transcriptPath()}.cost`;
+  }
+
+  private addCost(usd: number): void {
+    this.costUsd = Math.round((this.costUsd + usd) * 1e6) / 1e6;
+    mkdirSync(dirname(this.costPath()), { recursive: true });
+    writeFileSync(this.costPath(), String(this.costUsd));
+  }
+
+  /** Interactive: Claude runs the statusLine command with the session's cost on stdin. */
+  private async statusLine(): Promise<void> {
+    const command = this.settings.statusLine?.command;
+    if (this.headless || command === undefined) return;
+    const payload = { session_id: this.sessionId, cost: { total_cost_usd: this.costUsd } };
+    const r = await runHook(command, payload, {
+      cwd: process.cwd(),
+      env: process.env,
+      timeoutMs: 10_000,
+    });
+    this.log({ t: 'statusline', costUsd: this.costUsd, exitCode: r.exitCode });
   }
 
   /** Runs the hooks for an event; returns their stdout, which some events read as a decision. */
@@ -305,15 +378,28 @@ class FakeAgent {
       cwd: process.cwd(),
       runId: process.env['CAPTAIN_RUN_ID'] ?? null,
     });
-    // The prompt argument is the first turn, ahead of anything typed meanwhile.
-    if (this.args.prompt !== null) this.push({ text: this.args.prompt, via: 'prompt' });
     this.listen();
+    // Opt-in (FAKE_AGENT_TRUST=1, the HOME is the test's own): the trust check and dialog, as in
+    // Claude. Before the prompt is queued: the prompt argument never answers the dialog.
+    if (process.env['FAKE_AGENT_TRUST'] === '1' && existsSync(this.configPath())) {
+      this.configAtStart = readFileSync(this.configPath(), 'utf8');
+      if (!this.trusted(this.configAtStart)) await this.step({ trust_dialog: {} });
+      await this.staleWrite(this.configAtStart);
+    }
+    // The prompt argument is the first turn, ahead of anything typed meanwhile.
+    if (this.args.prompt !== null) {
+      this.log({ t: 'input', text: this.args.prompt, via: 'prompt' });
+      this.inputs.unshift({ text: this.args.prompt, via: 'prompt' });
+    }
     // Claude keeps a session only once it has had a message, and a resume of one it never kept
     // fails before SessionStart (Mac mini check, 12/15).
     if (this.args.resume !== null && !existsSync(this.transcriptPath())) {
       process.stderr.write(`No conversation found with session ID: ${this.sessionId}\n`);
       this.log({ t: 'exit', code: 1, reason: 'no_conversation' });
       process.exit(1);
+    }
+    if (this.args.resume !== null && existsSync(this.costPath())) {
+      this.costUsd = Number(readFileSync(this.costPath(), 'utf8')) || 0;
     }
     if (this.script.auto_hooks) {
       await this.hook('SessionStart', {
@@ -392,7 +478,7 @@ class FakeAgent {
     });
     if (this.headless) {
       // Cumulative for the session, as Claude reports it (spike §3).
-      this.costUsd = Math.round((this.costUsd + this.script.turn_cost_usd) * 1e6) / 1e6;
+      this.addCost(this.script.turn_cost_usd);
       this.emit({
         type: 'result',
         subtype: 'success',
@@ -487,7 +573,10 @@ class FakeAgent {
     if ('print' in step) this.say(step.print);
     else if ('sleep' in step) await this.pause(durationMs(step.sleep));
     else if ('emit' in step) await this.hook(step.emit.hook, step.emit.payload ?? {});
-    else if ('tool' in step)
+    else if ('spend' in step) {
+      this.addCost(step.spend);
+      await this.statusLine();
+    } else if ('tool' in step)
       await this.tool(step.tool.name, step.tool.input ?? {}, step.tool.run, step.tool.response);
     else if ('sh' in step) await this.tool('Bash', { command: step.sh }, step.sh);
     else if ('stop' in step) await this.stop(step.stop);

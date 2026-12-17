@@ -24,5 +24,17 @@ export const AskSchema = z.object({
   state: AskStateSchema,
   createdAt: TimestampSchema,
   answeredAt: TimestampSchema.nullable(),
+  /** Who answered, decided or dismissed it; null while open. Since 1.6.0 (null on older asks). */
+  closedBy: ActorSchema.nullable(),
+  /** Why it was dismissed (`verified again`, `expired: …`, the reason given to ask.dismiss). */
+  closeReason: z.string().nullable(),
 });
 export type Ask = z.infer<typeof AskSchema>;
+
+/** One task tree's open asks (`ask.trees`), for reviewing Needs you tree by tree (design §2). */
+export const AskTreeSchema = z.object({
+  rootId: TaskIdSchema,
+  title: z.string(),
+  asks: z.array(AskSchema),
+});
+export type AskTree = z.infer<typeof AskTreeSchema>;

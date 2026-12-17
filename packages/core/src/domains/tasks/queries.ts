@@ -8,12 +8,15 @@ import {
   type TaskDep,
   type TaskId,
   type TaskNode,
+  type VerdictBrief,
+  VerdictBriefSchema,
 } from '@captain/protocol';
 import type { Db } from '../../db/types.ts';
 import { readEvents } from '../../events/read.ts';
 import { asRecord, resolveId } from '../../sql.ts';
 import { deriveNodes, type DeriveInput, type RunBrief } from './derive.ts';
 import { allDeps, allTasks } from './rows.ts';
+import { SESSION_COSTS } from '../runs/queries.ts';
 
 export function deriveInput(db: Db): DeriveInput {
   const currentRun = new Map<TaskId, RunBrief>();
@@ -45,8 +48,8 @@ export function deriveInput(db: Db): DeriveInput {
   const runCost = new Map<TaskId, { usd: number; estimate: boolean }>();
   const costRows = db
     .prepare(
-      `SELECT task_id, sum(cost_usd) AS usd, max(cost_is_estimate) AS est FROM runs
-       WHERE task_id IS NOT NULL AND cost_usd IS NOT NULL GROUP BY task_id`,
+      `SELECT task_id, sum(usd) AS usd, max(est) AS est FROM (${SESSION_COSTS})
+       WHERE task_id IS NOT NULL GROUP BY task_id`,
     )
     .all();
   for (const raw of costRows) {
@@ -58,7 +61,39 @@ export function deriveInput(db: Db): DeriveInput {
       });
     }
   }
-  return { tasks: allTasks(db), deps: allDeps(db), currentRun, userAsks, runCost };
+  return {
+    tasks: allTasks(db),
+    deps: allDeps(db),
+    currentRun,
+    userAsks,
+    runCost,
+    verdicts: newestVerdicts(db),
+  };
+}
+
+/** The newest verdict per task (a cross-verify panel's last word, when verifiers disagree). */
+function newestVerdicts(db: Db): Map<TaskId, VerdictBrief> {
+  const out = new Map<TaskId, VerdictBrief>();
+  // Oldest first, so the newest write per task wins.
+  const rows = db
+    .prepare(
+      'SELECT task_id, stage, result, passed, total, created_at FROM verdicts ORDER BY created_at, id',
+    )
+    .all();
+  for (const raw of rows) {
+    const r = asRecord(raw);
+    out.set(
+      TaskSchema.shape.id.parse(r['task_id']),
+      VerdictBriefSchema.parse({
+        stage: r['stage'],
+        result: r['result'],
+        passed: r['passed'],
+        total: r['total'],
+        createdAt: r['created_at'],
+      }),
+    );
+  }
+  return out;
 }
 
 /** Personal scale (hundreds of tasks): derive the whole forest per read; cache when a profile says so. */

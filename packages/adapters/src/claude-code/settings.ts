@@ -73,6 +73,23 @@ export function buildSettings(
       },
     ];
   }
+  // Bash runs without asking inside the sandbox (allow rule `Bash`), and that rule would approve a
+  // retry outside it as well. Luke 12/16: such a retry asks him instead. The hook sends it to
+  // Needs you like any permission request and answers with his decision.
+  if (sandbox !== undefined && sandbox.allowEscape !== false) {
+    hooks['PreToolUse'] = [
+      {
+        matcher: 'Bash',
+        hooks: [
+          {
+            type: 'command',
+            command: `${cap} hook PreToolUse`,
+            timeout: PERMISSION_HOOK_TIMEOUT_S,
+          },
+        ],
+      },
+    ];
+  }
   return {
     hooks,
     // Only one statusLine exists; `capi hook statusline` runs the user's own one and prints its output.

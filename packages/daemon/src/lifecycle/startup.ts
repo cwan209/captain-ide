@@ -1,5 +1,11 @@
-import { agentSetupFor, loadAgentConfig, type AgentSetup } from '../agentConfig.ts';
+import {
+  agentSetupFor,
+  loadAgentConfig,
+  verifyCommandsFor,
+  type AgentSetup,
+} from '../agentConfig.ts';
 import { ConnectorsService } from '../domains/connectors/service.ts';
+import { realpathSync } from 'node:fs';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
@@ -272,6 +278,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     model: config.captainModel,
     checkpointEveryMs: config.checkpointEveryMs,
     checkpointAtCtxPct: config.checkpointAtCtxPct,
+    askTtlMs: config.captainAskTtlMs,
+    tickMs: config.captainTickMs,
   });
   const routing = new AsksService({ core: () => core, runs: () => runs.service, bus, log });
   const subscriptions = new SubscriptionsService({
@@ -303,7 +311,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       core: () => core,
       startRun: (req, actor) => runs.service.startRun(req, actor),
       sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
-      stopRun: (id) => runs.service.stopRun(id),
+      // Their job is over: ending them is a normal exit, not a kill (#103 Mac mini).
+      stopRun: (id) => runs.service.stopRun(id, { finished: true }),
       now: () => clock.now(),
       defaultModel: config.defaultModel,
       bus,
@@ -338,7 +347,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   });
   const finished = new FinishedTasks({
     core: () => core,
-    stopRun: (id) => runs.service.stopRun(id),
+    // Their job is over: ending them is a normal exit, not a kill (#103 Mac mini).
+    stopRun: (id) => runs.service.stopRun(id, { finished: true }),
     bus,
     log: log.child({ domain: 'finished' }),
   });
@@ -362,10 +372,12 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
     sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
-    stopRun: (id) => runs.service.stopRun(id),
+    // Their job is over: ending them is a normal exit, not a kill (#103 Mac mini).
+    stopRun: (id) => runs.service.stopRun(id, { finished: true }),
     worktreeOf: async (taskId) => {
       const wt = await git.worktrees.ensure(taskId);
-      return { path: wt.path, baseSha: wt.baseSha };
+      const repo = await git.worktrees.repoFor(taskId);
+      return { path: wt.path, baseSha: wt.baseSha, repo };
     },
     worktreeState: async (taskId) => git.worktrees.state((await git.worktrees.ensure(taskId)).path),
     routeFor: (taskId) => {
@@ -373,7 +385,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       return leader === null ? 'user' : (`leader:${leader.id}` as const);
     },
     // Read at each verification, so a changed config.json applies without a restart.
-    commands: () => loadAgentConfig(config.home).config.verify?.commands ?? [],
+    commands: (repo) =>
+      verifyCommandsFor(loadAgentConfig(config.home).config, config.workspace, repo, realpathSync),
     bus,
     log: log.child({ domain: 'verify' }),
     now: () => clock.now(),

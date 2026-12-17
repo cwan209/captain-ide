@@ -369,7 +369,10 @@ function setIn(obj: Record<string, unknown>, path: readonly string[], value: unk
   const [head, ...tail] = path;
   if (head === undefined) return;
   if (tail.length === 0) {
-    obj[head] = value;
+    // `--patch '{}' --repo x` and `--repo x --patch '{}'` mean the same: a JSON object flag merges
+    // with the nested flags given before it instead of dropping them (Mac mini 12/16).
+    const prev = obj[head];
+    obj[head] = isPlainObject(prev) && isPlainObject(value) ? { ...prev, ...value } : value;
     return;
   }
   const child = obj[head];
@@ -406,4 +409,8 @@ function distance(a: string, b: string): number {
     }
   }
   return d[b.length] ?? 0;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }

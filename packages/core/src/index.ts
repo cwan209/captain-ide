@@ -145,6 +145,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       runs: {
         get: bind(db, runQuery.get),
         list: bind(db, runQuery.list),
+        cost: bind(db, runQuery.cost),
         active: () => runQuery.active(db),
         byToken: bind(db, runQuery.byToken),
         record: bind(db, runQuery.record),
@@ -152,8 +153,10 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       asks: {
         get: bind(db, askQuery.get),
         list: bind(db, askQuery.list),
+        trees: bind(db, askQuery.trees),
         openPermission: bind(db, askQuery.openPermission),
         openPermissionsOfRun: bind(db, askQuery.openPermissionsOfRun),
+        openStuckOfRun: bind(db, askQuery.openStuckOfRun),
       },
       captain: {
         history: bind(db, captainQuery.history),

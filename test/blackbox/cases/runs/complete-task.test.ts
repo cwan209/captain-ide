@@ -38,9 +38,16 @@ describe.skipIf(!realDaemonAvailable())('runs: fake agent completes a task', () 
     const allowAt = args.indexOf('--allowedTools');
     const denyAt = args.indexOf('--disallowedTools');
     expect(args.slice(allowAt + 1)).toContain('Bash');
-    for (const rule of ['Bash(*--no-verify*)', 'Bash(git push *--force*)', 'Bash(gh pr merge*)']) {
+    for (const rule of [
+      'Bash(*--no-verify*)',
+      'Bash(git push *--force*)',
+      'Bash(git push *:**)',
+      'Bash(gh pr merge*)',
+    ]) {
       expect(args.indexOf(rule)).toBeGreaterThan(denyAt);
     }
+    // A trailing `:*` is Claude Code's old prefix form: such a rule never matches what it says (#147).
+    expect(args.filter((a) => /^Bash\(.*:\*\)$/.test(a))).toEqual([]);
     expect(log.filter((e) => e.t === 'hook').map((e) => e['event'])).toEqual(
       expect.arrayContaining(['SessionStart', 'UserPromptSubmit', 'Stop']),
     );

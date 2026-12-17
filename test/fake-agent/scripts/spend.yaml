@@ -1,0 +1,4 @@
+# A worker that spends $0.25 (reported through the statusLine, as Claude does) and idles. Resumed on
+# its session it spends again, and its running total carries on from the process before.
+- spend: 0.25
+- stop: 'Spent a quarter.'

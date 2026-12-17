@@ -93,6 +93,12 @@ describe('generated commands', () => {
     });
   });
 
+  test('a JSON object flag keeps the nested flags given before it', () => {
+    expect(
+      parse(`capi task set t_9c1d --repo alpha --patch '{"title":"x"}' --expect-version 1`).params,
+    ).toEqual({ id: 't_9c1d', expectVersion: 1, patch: { repo: 'alpha', title: 'x' } });
+  });
+
   test('usage errors carry a hint', () => {
     expect(() => parse('capi task new T --parnt t_7f3a')).toThrow(/unknown option --parnt/);
     expect(() => parse('capi task new two words')).toThrow(/unexpected argument: words/);

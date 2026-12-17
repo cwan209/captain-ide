@@ -38,7 +38,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^packages/core/' },
       to: {
-        path: [pkg('adapters'), pkg('daemon'), pkg('cli'), pkg('tui'), pkg('ui'), pkg('desktop')],
+        path: [pkg('adapters'), pkg('daemon'), pkg('cli'), pkg('tui'), pkg('ui')],
       },
     },
     {
@@ -55,7 +55,7 @@ module.exports = {
       comment: 'adapters only translate: protocol only.',
       severity: 'error',
       from: { path: '^packages/adapters/' },
-      to: { path: [pkg('core'), pkg('daemon'), pkg('cli'), pkg('tui'), pkg('ui'), pkg('desktop')] },
+      to: { path: [pkg('core'), pkg('daemon'), pkg('cli'), pkg('tui'), pkg('ui')] },
     },
     {
       name: 'adapters-no-process',
@@ -67,7 +67,7 @@ module.exports = {
       name: 'daemon-allowed',
       severity: 'error',
       from: { path: '^packages/daemon/' },
-      to: { path: [pkg('cli'), pkg('tui'), pkg('ui'), pkg('desktop')] },
+      to: { path: [pkg('cli'), pkg('tui'), pkg('ui')] },
     },
     {
       name: 'cli-allowed',
@@ -81,7 +81,6 @@ module.exports = {
           pkg('adapters'),
           pkg('tui'),
           pkg('ui'),
-          pkg('desktop'),
           'better-sqlite3',
           'node-pty',
         ],
@@ -94,14 +93,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^packages/tui/' },
       to: {
-        path: [
-          pkg('core'),
-          pkg('daemon'),
-          pkg('adapters'),
-          pkg('ui'),
-          pkg('desktop'),
-          '^electron$',
-        ],
+        path: [pkg('core'), pkg('daemon'), pkg('adapters'), pkg('ui'), '^electron$'],
       },
     },
     {
@@ -110,15 +102,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^packages/ui/' },
       to: {
-        path: [
-          pkg('core'),
-          pkg('daemon'),
-          pkg('adapters'),
-          pkg('cli'),
-          pkg('tui'),
-          pkg('desktop'),
-          '^electron$',
-        ],
+        path: [pkg('core'), pkg('daemon'), pkg('adapters'), pkg('cli'), pkg('tui'), '^electron$'],
       },
     },
     {
@@ -126,12 +110,6 @@ module.exports = {
       severity: 'error',
       from: { path: '^packages/ui/' },
       to: { dependencyTypes: ['core'] },
-    },
-    {
-      name: 'desktop-allowed',
-      severity: 'error',
-      from: { path: '^packages/desktop/' },
-      to: { path: [pkg('core'), pkg('daemon'), pkg('adapters'), pkg('cli'), pkg('tui')] },
     },
     {
       name: 'native-modules-only-in-core-daemon',
@@ -176,15 +154,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^test/' },
       to: {
-        path: [
-          pkg('core'),
-          pkg('daemon'),
-          pkg('adapters'),
-          pkg('cli'),
-          pkg('tui'),
-          pkg('ui'),
-          pkg('desktop'),
-        ],
+        path: [pkg('core'), pkg('daemon'), pkg('adapters'), pkg('cli'), pkg('tui'), pkg('ui')],
       },
     },
     {

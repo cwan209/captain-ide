@@ -30,6 +30,10 @@ export const PermissionRequestSchema = base.extend({
   tool_input: z.unknown().optional(),
   tool_use_id: z.string().optional(),
 });
+export const NotificationSchema = base.extend({
+  message: z.string().catch(''),
+  notification_type: z.string().optional(),
+});
 export const StopSchema = base.extend({
   last_assistant_message: z.string().optional(),
   background_tasks: z.array(z.unknown()).optional(),
