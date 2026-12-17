@@ -17,6 +17,10 @@ export interface PlanReviewsDeps {
   log: Logger;
   /** The user's note on a plan they sent back reaches Captain, who drafted it. */
   tellCaptain(text: string): Promise<void>;
+  /** A daemon note for Captain (not the person's words): its plan was approved. */
+  noteCaptain?(text: string): Promise<void>;
+  /** The plan went back with its open comments listed: comments still waiting to be sent are dropped. */
+  onSentBack?(rootId: TaskId): void;
   now(): string;
 }
 
@@ -165,11 +169,22 @@ export class PlanReviews {
         if (ask.taskId !== null && drafts.has(ask.taskId)) continue;
         const task = ask.taskId === null ? null : core.query.tasks.nodes().get(ask.taskId);
         const ctx: Ctx = { actor: 'system', now: this.d.now() };
-        const out =
-          task?.phase === 'approved' && task.intent !== 'cancelled' && task.archivedAt === null
-            ? core.cmd.asks.answer(ctx, { id: ask.id, text: APPROVED })
-            : core.cmd.asks.dismiss(ctx, { id: ask.id, reason: 'the plan is no longer a draft' });
+        const approved =
+          task?.phase === 'approved' && task.intent !== 'cancelled' && task.archivedAt === null;
+        const out = approved
+          ? core.cmd.asks.answer(ctx, { id: ask.id, text: APPROVED })
+          : core.cmd.asks.dismiss(ctx, { id: ask.id, reason: 'the plan is no longer a draft' });
         this.d.bus.emit('core.events', out.events);
+        // Without this Captain learns of the approval only by asking (Mac mini 12/17).
+        if (approved) {
+          this.d
+            .noteCaptain?.(
+              `The plan "${task.title}" (${shortId(task.id)}) was approved. The scheduler and its leader start the work; do not start runs in it yourself.`,
+            )
+            .catch((err: unknown) => {
+              this.d.log.warn('could not tell Captain a plan was approved', errorFields(err));
+            });
+        }
       }
     } catch (err) {
       this.d.log.warn('could not close plan reviews', errorFields(err));
@@ -209,6 +224,7 @@ export class PlanReviews {
       if (ask.kind !== 'plan_review' || ask.taskId === null || ask.answer === null) continue;
       const root = this.d.core().query.tasks.nodes().get(ask.taskId);
       if (root === undefined || !this.draftRoots().has(root.id)) continue;
+      this.d.onSentBack?.(root.id);
       const text = [
         `[plan sent back] The user did not approve the plan "${root.title}" (${shortId(root.id)}). Their note:`,
         ask.answer,
@@ -251,7 +267,7 @@ function reviewBody(root: TaskNode, note: string | undefined): string {
   const n = note?.trim() ?? '';
   const body = [
     `Plan draft "${root.title}" waits for your review.`,
-    `Approve: capi plan approve ${id} --expect-version <version> (TUI: y). ` +
+    `Approve: capi plan approve ${id} --expect-version <the top-level task's version, from capi task get ${id}> (TUI: y). ` +
       `Send it back to Captain with a note: capi ask answer <this ask> --text "..." (TUI: n).`,
   ].join('\n');
   return n === '' ? body : `${body}${NOTE_MARK}${n}`;

@@ -94,7 +94,10 @@ export class CommentRouting {
         const cur = this.pending.get(key);
         if (cur !== undefined) clearTimeout(cur.timer);
         const timer = setTimeout(() => {
-          void this.send(key);
+          // send() never rejects, but a timer must not be able to take the daemon down (Mac mini 12/17).
+          this.send(key).catch((err: unknown) => {
+            this.d.log.warn('could not send plan comments', errorFields(err));
+          });
         }, this.d.batchMs ?? DEFAULT_BATCH_MS);
         timer.unref();
         this.pending.set(key, { target, items: [...(cur?.items ?? []), item], timer });
@@ -122,15 +125,40 @@ export class CommentRouting {
     if (batch === undefined) return;
     clearTimeout(batch.timer);
     this.pending.delete(key);
-    const text = this.message(batch.items);
-    if (text === null) return;
     try {
-      if (batch.target.kind === 'captain') await this.d.tellCaptain(text);
-      else await this.d.sendToRun(batch.target.id, text);
+      const text = this.message(batch.items);
+      if (text === null) return;
+      await this.deliver(batch.target, key, text);
+    } catch (err) {
+      this.d.log.warn('could not build plan comments', { to: key, ...errorFields(err) });
+    }
+  }
+
+  /**
+   * A plan sent back lists its open threads itself: drop what is still waiting for Captain on that
+   * tree, so the same comment does not arrive twice (Mac mini 12/17).
+   */
+  discardFor(rootId: string): void {
+    const batch = this.pending.get('captain');
+    if (batch === undefined) return;
+    const core = this.d.core();
+    batch.items = batch.items.filter(
+      (it) => core.query.comments.get(it.threadId)?.rootId !== rootId,
+    );
+    if (batch.items.length === 0) {
+      clearTimeout(batch.timer);
+      this.pending.delete('captain');
+    }
+  }
+
+  private async deliver(target: Target, key: string, text: string): Promise<void> {
+    try {
+      if (target.kind === 'captain') await this.d.tellCaptain(text);
+      else await this.d.sendToRun(target.id, text);
     } catch (err) {
       this.d.log.warn('could not deliver plan comments', { to: key, ...errorFields(err) });
       // The run ended between comment and delivery: Captain picks it up instead of nobody.
-      if (batch.target.kind === 'run') {
+      if (target.kind === 'run') {
         await this.d.tellCaptain(text).catch((e: unknown) => {
           this.d.log.warn('could not tell Captain about plan comments', errorFields(e));
         });
@@ -143,16 +171,10 @@ export class CommentRouting {
     const threads = new Map<string, CommentThread>();
     const lines: string[] = [];
     for (const it of items) {
-      let t = threads.get(it.threadId);
-      if (t === undefined) {
-        const taskId = core.query.comments.taskOfThread(it.threadId);
-        t =
-          taskId === null
-            ? undefined
-            : core.query.comments.list({ taskId }).find((x) => x.id === it.threadId);
-        if (t === undefined) continue;
-        threads.set(it.threadId, t);
-      }
+      // A thread's task may be deleted while the batch waits: the thread is still there, orphaned.
+      const t = threads.get(it.threadId) ?? core.query.comments.get(it.threadId);
+      if (t === null) continue;
+      threads.set(it.threadId, t);
       const where = describe(core, t);
       const id = shortId(t.id);
       lines.push(
