@@ -27,7 +27,14 @@ export { WebSessionSchema, type WebSession } from './web.ts';
 export { ConnectorNameSchema, ConnectorSchema, type Connector } from './connector.ts';
 export { VerifyStartedSchema } from './verdict.ts';
 export { DbBackupSchema, type DbBackup } from './db.ts';
-export { PlanProblemSchema, type PlanProblem } from './plan.ts';
+export {
+  PlanFindingFieldSchema,
+  PlanFindingKindSchema,
+  PlanProblemSchema,
+  type PlanFindingField,
+  type PlanFindingKind,
+  type PlanProblem,
+} from './plan.ts';
 export {
   CODE_DEFAULT_MAX_BYTES,
   CodeDiffSchema,

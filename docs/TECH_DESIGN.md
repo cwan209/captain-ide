@@ -1738,6 +1738,12 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   `plan.pick {id, expectVersion}`（id 是方案）把它的子任务移到根下、原位置、原顺序，然后把所有方案节点（选中的已空）连同子树归档，
   去掉留下的任务和归档任务之间的依赖，记一条 `plan.picked {picked, kept, dropped}`；没选的方案在归档里还能看、能 unarchive。
   权限同 `plan.approve`：leader 不能替用户选自己那棵树的拆法。TUI：方案节点显示 🔀 和取舍，任务页 `p` 按两次选（批准走 Needs-you 的计划卡片）。
+  人自己拆（#109，协议 1.15.0）：`plan.check {id, model?}` / `capi plan check`，TUI 任务页 `K`，Captain 也可调。起一个 headless 只读 reviewer
+  （role 仍是 `verifier`，默认 verify 的模型），brief 里直接放整棵子树（标题、大小、模型、依赖、brief、验收）和上一层任务的说明，cwd 是树的 worktree /
+  plain 目录，只读（`readOnlyCwd`，git 写命令拒绝），不问人。它按类别（`missing_work`、`dependency`、`granularity`、`unverifiable`、`parallel`、`unclear`）
+  逐条 `capi plan finding <节点> --kind … [--field brief|acceptance|title --quote "<原文>"] --body …`（只能指向被检查的子树；引用必须在该字段里，
+  否则拒绝，免得一出生就是孤儿评论），最后 `capi plan checked --summary …`。意见存成 #161 的评论（作者 = checker 的 run，label = 类别），
+  结果记在被检查节点的历史里；一轮没 `checked` 就停的 checker 重跑一次。谁发起的谁收到结果（Captain / leader）；从不改树。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。

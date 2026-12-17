@@ -783,7 +783,25 @@ export class App {
       case 'p':
         this.pickOption(sel);
         return;
+      case 'K':
+        this.checkPlan(sel);
+        return;
     }
+  }
+
+  /**
+   * `K` (#109): have a reviewer check the split under the selected node, or under its parent when it
+   * has no subtasks. Findings arrive as comments on the nodes; nothing in the tree changes.
+   */
+  private checkPlan(sel: TaskNode): void {
+    const target =
+      sel.childCount > 0 || sel.parentId === null
+        ? sel
+        : (this.data.nodes.find((n) => n.id === sel.parentId) ?? sel);
+    void this.act(
+      () => this.deps.store.call('plan.check', { id: target.id }),
+      `已请 reviewer 检查「${target.title}」的拆分，意见会挂到各节点上`,
+    );
   }
 
   /** `y` on a plan review: approve the draft tree as shown (CAS on the root's version). */

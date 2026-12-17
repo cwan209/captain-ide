@@ -125,6 +125,7 @@ describe('handshake and dispatch', () => {
         subscriptions: () => ({}) as never,
         verify: () => ({}) as never,
         planReviews: () => ({}) as never,
+        planCheck: () => ({}) as never,
         backups: () => ({}) as never,
         cleanup: () => Promise.resolve(),
         captain: () => ({}) as never,

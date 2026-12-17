@@ -1,0 +1,116 @@
+// #109 acceptance: a split checked by a read-only reviewer run. Findings land on the nodes they are
+// about, the tree itself is untouched, and a checker that ends without its summary is run once more.
+import type { Run } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { checkInvariants } from '../../invariants.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+interface Task {
+  id: string;
+  version: number;
+}
+
+async function until(what: string, fn: () => Promise<boolean>, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+const notes = async (w: World, id: string): Promise<{ text: string; actor: string }[]> =>
+  (
+    await w.capJson<{
+      items: { type: string; text?: string; actor: string }[];
+    }>`task history ${id}`
+  ).items
+    .filter((i) => i.type === 'task.logged')
+    .map((i) => ({ text: (i.text ?? '').replace(/^note: /, ''), actor: i.actor }));
+
+/** A top-level task split by hand into two subtasks, the way Luke does it in the TUI. */
+async function split(w: World): Promise<{ root: Task; api: Task; ui: Task }> {
+  const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship login'}`;
+  const { task: api } = await w.capJson<{
+    task: Task;
+  }>`task new API --parent ${root.id} --brief ${'Add /login'} --acceptance ${'200 on good creds'}`;
+  const { task: ui } = await w.capJson<{
+    task: Task;
+  }>`task new UI --parent ${root.id} --brief ${'Build the form'} --acceptance ${'it works well'}`;
+  return { root, api, ui };
+}
+
+describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () => {
+  test('findings land on their nodes, anchored when quoted; the tree is not changed', async () => {
+    const w = await world({ agents: { verifier: 'plan-check' } });
+    const { root, api, ui } = await split(w);
+
+    const started = await w.capJson<{ taskId: string; runId: string }>`plan check ${root.id}`;
+    expect(started.taskId).toBe(root.id);
+    const { run } = await w.capJson<{ run: Run }>`run get ${started.runId}`;
+    expect(run).toMatchObject({ role: 'verifier', taskId: root.id });
+
+    await until('the check to finish', async () =>
+      (await notes(w, root.id)).some((n) => n.text.startsWith('plan check done')),
+    );
+    const rootNotes = (await notes(w, root.id)).map((n) => n.text);
+    expect(rootNotes).toContain('missing quote: refused');
+    expect(rootNotes).toContainEqual(
+      expect.stringMatching(/^plan check done: 2 findings\. Mostly sound; one dependency missing/),
+    );
+    expect(await notes(w, api.id)).toEqual([
+      {
+        text: 'finding [dependency]: needs the schema from the UI task: add a dependency',
+        actor: `run:${run.id}`,
+      },
+    ]);
+    expect((await notes(w, ui.id)).map((n) => n.text)).toEqual([
+      'finding [unverifiable] (acceptance: "works well"): say what to run and what it must show',
+    ]);
+
+    // Read-only: no node of the split changed.
+    for (const t of [root, api, ui]) {
+      const { task } = await w.capJson<{ task: Task }>`task get ${t.id}`;
+      expect(task.version).toBe(t.version);
+    }
+    const ended = await w.capJson<{
+      outcome: string;
+    }>`wait --any ${run.id}:exited,killed --timeout 30s`;
+    expect(ended.outcome).toBe('met');
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a checker that ends without its summary runs once more, then the check closes', async () => {
+    const w = await world({ agents: { verifier: 'plan-check-silent' } });
+    const { root } = await split(w);
+    await w.capJson`plan check ${root.id}`;
+
+    await until('the check to close', async () =>
+      (await notes(w, root.id)).some((n) => n.text.startsWith('plan check stopped')),
+    );
+    const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`;
+    expect(runs.items.map((r) => r.role)).toEqual(['verifier', 'verifier']);
+    expect((await notes(w, root.id)).map((n) => n.text)).toContainEqual(
+      expect.stringMatching(/^plan check stopped without a summary .*: 0 findings left/),
+    );
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('refused: nothing to check, a second check of the same tree, findings from a person', async () => {
+    const w = await world({ agents: { verifier: 'plan-check-silent' } });
+    const { task: lone } = await w.capJson<{ task: Task }>`task new ${'Not split'}`;
+    const empty = await w.cap`plan check ${lone.id} --json`;
+    expect(empty.envelope).toMatchObject({ ok: false, error: { code: 'validation' } });
+
+    const { root, api } = await split(w);
+    await w.capJson`task new ${'API tests'} --parent ${api.id}`;
+    await w.capJson`plan check ${root.id}`;
+    // A subtree of a tree under check is part of the same plan.
+    const twice = await w.cap`plan check ${api.id} --json`;
+    expect(twice.envelope).toMatchObject({ ok: false, error: { code: 'conflict' } });
+
+    const byUser = await w.cap`plan finding ${api.id} --kind unclear --body ${'hm'} --json`;
+    expect(byUser.envelope).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+});

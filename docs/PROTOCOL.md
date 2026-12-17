@@ -4,6 +4,7 @@
 2026-12-15 起冻结为 **1.0.0**（issue #10，tag `protocol-v1`）。之后只加不改。
 1.1.0（12/16）：加 `source.pr`。
 1.11.0（12/17）：加 `run.keyframes`、`run.keyframe`（回放关键帧，TECH_DESIGN §5.3），`db.backup`、`db.backups`（DB 备份，§5.7）。
+1.15.0（12/17）：加 `plan.check`、`plan.finding`、`plan.checked`（人拆的计划由只读 reviewer 检查，#109，TECH_DESIGN §12）。
 
 ## 冻结的范围
 
