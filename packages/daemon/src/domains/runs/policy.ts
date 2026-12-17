@@ -21,7 +21,9 @@ export const DANGEROUS_BASH: readonly string[] = [
   'Bash(git push * -d *)',
   'Bash(git push *--mirror*)',
   'Bash(git push *--all*)',
-  'Bash(git push *:*)',
+  // Any refspec (`:branch` deletes it, `HEAD:main` writes main). Not `*:*`: Claude Code reads a
+  // trailing `:*` as its old prefix form and the rule never matched (#147). `**` is two wildcards.
+  'Bash(git push *:**)',
   'Bash(git push * main)',
   'Bash(git push * master)',
   'Bash(gh pr merge*)',

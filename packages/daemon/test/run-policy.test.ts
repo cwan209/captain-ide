@@ -29,6 +29,22 @@ describe('agent Bash: open inside the sandbox, dangerous commands denied (Luke 1
     );
   });
 
+  test('refspec pushes are refused, and no rule uses the old trailing `:*` form (#147)', () => {
+    // Claude Code's documented reading: `*` is any text; a trailing `:*` would be a prefix rule.
+    expect(DANGEROUS_BASH.filter((r) => r.endsWith(':*)'))).toEqual([]);
+    const hits = (cmd: string) =>
+      DANGEROUS_BASH.some((r) => {
+        const body = r.slice('Bash('.length, -1);
+        const re = body.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
+        return new RegExp(`^${re.join('.*')}$`).test(cmd);
+      });
+    expect(hits('git push origin :feature')).toBe(true);
+    expect(hits('git push origin HEAD:main')).toBe(true);
+    expect(hits('git push origin HEAD:refs/heads/release')).toBe(true);
+    expect(hits('git push origin captain/t_1')).toBe(false);
+    expect(hits('git push -u origin captain/t_1')).toBe(false);
+  });
+
   test('Captain keeps its own policy', () => {
     expect(withRoleRules('captain', { allowRules: ['Read'] })).toEqual({ allowRules: ['Read'] });
   });
