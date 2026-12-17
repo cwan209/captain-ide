@@ -17,6 +17,7 @@ import {
   type ResultOf,
   type Run,
   type RunId,
+  type TaskId,
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
@@ -24,6 +25,7 @@ import { DANGEROUS_BASH, GIT_WRITES, type RunsService, type SendOutcome } from '
 import { ensureTaskSizingSkill, taskSizingPointer } from './skills.ts';
 import { Chat, type ChatRow, wireText } from './chat.ts';
 import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
+import { quietTree, routineEnd } from './news.ts';
 
 /**
  * "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and Bash
@@ -77,6 +79,8 @@ export interface CaptainServiceDeps {
   checkpointAtCtxPct?: number;
   /** Captain's questions to the person close unanswered after this (default 72 h). */
   askTtlMs?: number;
+  /** The scheduler starts approved trees' leaders and workers (config `scheduler.enabled`). */
+  schedulerOn?: boolean;
   now?: () => string;
 }
 
@@ -662,6 +666,10 @@ export class CaptainService {
     this.note(run.id, `Captain stopped (${run.state}${exit})`);
   }
 
+  private quietTree(taskId: TaskId): boolean {
+    return quietTree(this.d.core().query.tasks.nodes(), taskId, this.d.schedulerOn === true);
+  }
+
   private onCoreEvent(e: Event): void {
     if (e.type === 'run.ended' && e.entityId === this.runId) {
       if (this.switching) return;
@@ -676,6 +684,7 @@ export class CaptainService {
       if (run.role === 'captain') return;
       const task =
         run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
+      if (task !== null && routineEnd(run, task.intent) && this.quietTree(task.id)) return;
       const exit = run.exitCode === null ? '' : ` (exit ${run.exitCode})`;
       void this.notify(
         'agent',
@@ -691,6 +700,8 @@ export class CaptainService {
           : undefined;
       if (intent !== 'verify' && intent !== 'blocked' && intent !== 'done') return;
       const task = this.d.core().query.tasks.get({ id: e.entityId }).task;
+      // In a driven tree only the outcome of the whole is news: done or blocked at the top.
+      if ((task.parentId !== null || intent === 'verify') && this.quietTree(task.id)) return;
       void this.notify(
         'agent',
         `Task ${shortId(task.id)} "${task.title}" is now ${intent} (by ${actorLabel(e.actor)}).`,

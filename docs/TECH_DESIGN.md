@@ -1675,6 +1675,12 @@ CREATE TABLE captain_messages (
 没有存 `raw_from/raw_to`，原始视图（`capi captain raw`）直接读 run 日志里的 stream-json 行。
 Captain 在第一条消息时启动（之后常驻），daemon 重启后不带首条消息 `--resume`（不花一轮）；
 agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变成 verify/blocked/done、`route_to=captain` 的 ask。
+M4 终验（12/17）后收窄：有人推进的树里的日常进度不再发给 Captain（一棵 5 个任务的树里 Captain 回了 13 次“我没起 run，没事可做”，每次都是一轮花费）。
+“有人推进”= 草稿树（里面只会跑 plan checker，结果另有消息），或已批准、有子任务、且有 leader 或 Scheduler 开着的树（`domains/captain/news.ts`）。
+这种树里不发：正常结束的 run（被停掉的，包括信任对话框重启；verifier / checker 退出；worker / leader 退出时任务已 verify/done/cancelled）、
+非顶层任务的 intent 变化、顶层任务变成 verify。照常发：顶层任务 done/blocked、没跑起来的 run（spawn 失败、从没启动）、
+任务还没交就退出的 worker / leader、interrupted、`route_to=captain` 的 ask，以及计划批准、plan check 结果这类专门的消息。
+单个任务（没有子任务）、手动模式下没人推进的树照旧全发：那是 Captain 自己在等的。角色提示里写明：状态通知不用回复，不需要行动就回一个“ok”结束这一轮。
 - Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `capi captain checkpoint`：写 digest（树摘要 +
   未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `capi captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。
@@ -1764,6 +1770,11 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   跟进（协议 1.16.0，Mac mini 12/17：Haiku Captain 正文写“先后端再登录页”却没加依赖，批准后全部同时开工）：checker 的 brief 带上计划正文，
   新类别 `order` = 正文或 brief 写了先后、却没有依赖保证；Captain 每次 `plan submit` 后自动跑一次检查（`CAPTAIN_PLAN_CHECK_ON_SUBMIT=0` 关，
   测试模式默认关），结果回给 Captain，意见同时挂在节点上给人看。Captain 的角色提示和 task-sizing skill 写明“顺序只认依赖：写了先后就 `capi task block`”。
+  M4 终验（12/17）：Captain 收到 6 条意见后只是列给人看、问“要我这样做吗？”，一条没改，根任务验收是空的，计划带着 5 条未处理的意见被批准。
+  改为：检查的是 Captain 自己的草稿（树里的草稿不全是人建的、没有 leader）时，不管谁发起的（自动、Captain、人在 TUI 按 `K`），结果都发给 Captain，
+  消息里写明这是它自己的草稿、人还没审：同意的意见直接改树（验收、brief、`capi task block`、拆分），回复写改了什么并 resolve；
+  不同意或只能由人定的，回复理由、留着不关；最后几行告诉人改了什么、还剩什么。不再 `plan submit`（评审卡还在 Needs you 里，再提交会再触发检查）。
+  人自己拆的树仍按原样：人发起的检查不发给 Captain，Captain 被请去检查时只总结给人、不改树。角色提示和 task-sizing skill 同步写明这些，并要求顶层任务也写验收（它的 verifier 只查这些）。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。

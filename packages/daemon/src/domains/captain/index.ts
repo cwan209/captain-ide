@@ -19,6 +19,7 @@ export interface CaptainDomainOptions {
   checkpointEveryMs?: number;
   checkpointAtCtxPct?: number;
   askTtlMs?: number;
+  schedulerOn?: boolean;
   tickMs?: number;
 }
 
@@ -45,6 +46,7 @@ export function createCaptainDomain(opts: CaptainDomainOptions): CaptainDomain {
       ? {}
       : { checkpointAtCtxPct: opts.checkpointAtCtxPct }),
     ...(opts.askTtlMs === undefined ? {} : { askTtlMs: opts.askTtlMs }),
+    ...(opts.schedulerOn === undefined ? {} : { schedulerOn: opts.schedulerOn }),
   });
   return {
     service,

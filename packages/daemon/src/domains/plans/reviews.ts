@@ -136,6 +136,18 @@ export class PlanReviews {
     return out;
   }
 
+  /**
+   * `taskId` is in a draft tree waiting for the person's approval that Captain drafted: findings on
+   * it are Captain's to act on, not the person's own split (#172 follow-up).
+   */
+  captainDraft(taskId: TaskId): boolean {
+    const nodes = this.d.core().query.tasks.nodes();
+    const node = nodes.get(taskId);
+    const top = node === undefined ? null : topOf(nodes, node);
+    if (top === null || !this.draftRoots().has(top)) return false;
+    return !this.draftedByPerson(top);
+  }
+
   private reviewsOf(taskId: TaskId): Ask[] {
     return this.d
       .core()
@@ -211,7 +223,7 @@ export class PlanReviews {
         if (approved) {
           this.d
             .noteCaptain?.(
-              `The plan "${task.title}" (${shortId(task.id)}) was approved. The scheduler and its leader start the work; do not start runs in it yourself.`,
+              `The plan "${task.title}" (${shortId(task.id)}) was approved. The scheduler and its leader start the work; do not start runs in it yourself. You hear from it again when the whole tree is done or blocked, a run fails, or a question is routed to you. No reply needed.`,
             )
             .catch((err: unknown) => {
               this.d.log.warn('could not tell Captain a plan was approved', errorFields(err));

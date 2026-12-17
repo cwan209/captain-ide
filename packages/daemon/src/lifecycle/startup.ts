@@ -312,6 +312,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     checkpointEveryMs: config.checkpointEveryMs,
     checkpointAtCtxPct: config.checkpointAtCtxPct,
     askTtlMs: config.captainAskTtlMs,
+    schedulerOn: config.scheduler.enabled,
     tickMs: config.captainTickMs,
   });
   const routing = new AsksService({ core: () => core, runs: () => runs.service, bus, log });
@@ -497,6 +498,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     tellCaptain: (text) => captain.service.notify('system', text),
     findingsHint: (taskId) =>
       `Read them: \`capi comment list --root-id ${shortId(taskId)} --state open\` (author = the checker run, label = kind).`,
+    captainDraft: (taskId) => planReviews.captainDraft(taskId),
     placeOf: async (taskId) => {
       const place = await git.worktrees.place(taskId);
       return { path: place.path, plain: place.kind === 'plain' };
