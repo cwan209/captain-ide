@@ -206,6 +206,39 @@ describe('leaders (§11)', () => {
     await leaders.pass();
     expect(verified).toEqual([root.id]);
     expect(core.query.tasks.get({ id: root.id }).task.intent).toBe('verify');
-    expect(sent.at(-1)?.text).toContain('Captain set this task to verify');
+    expect(sent.at(-1)?.text).toContain(
+      'Every subtask of this task is done. Captain set it to verify',
+    );
+  });
+
+  test('a task in the middle of the tree is verified once its own subtasks are done', async () => {
+    const verified: string[] = [];
+    const { core, leaders, sent, track } = setup({
+      verifyTree: (id) => {
+        verified.push(id);
+        return Promise.resolve();
+      },
+    });
+    const root = task(core, 'Ship it');
+    const mid = task(core, 'Part A', root.id);
+    const leaf = task(core, 'A1', mid.id);
+    task(core, 'Part B', root.id);
+    await leaders.pass();
+    expect(verified).toEqual([]);
+    for (const [v, intent] of [
+      [0, 'verify'],
+      [1, 'done'],
+    ] as const) {
+      track(core.cmd.tasks.update(ctx(), { id: leaf.id, expectVersion: v, patch: { intent } }));
+    }
+    await leaders.pass();
+    // Part A, not the root: Part B is still open.
+    expect(verified).toEqual([mid.id]);
+    expect(core.query.tasks.get({ id: mid.id }).task.intent).toBe('verify');
+    expect(core.query.tasks.get({ id: root.id }).task.intent).toBe('todo');
+    expect(sent.at(-1)?.text).toContain('Every subtask of');
+    expect(sent.at(-1)?.text).toContain('"Part A" is done');
+    await leaders.pass();
+    expect(verified).toEqual([mid.id]);
   });
 });
