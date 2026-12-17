@@ -44,4 +44,37 @@ describe('agent limits (§10.4)', () => {
     }).toThrow(/depth 4/);
     l.createTask(user, d3, core);
   });
+
+  test('Captain: drafts are free, approved tasks count per hour, not for life', () => {
+    const core = createCore(openDb(':memory:'));
+    const captain = {
+      kind: 'captain',
+      actor: 'captain',
+      run: { id: 'r_c' as RunId, taskId: null },
+    } as unknown as Caller;
+    let now = Date.UTC(2026, 11, 16, 12);
+    const l = new AgentLimits(
+      { spawnsPerMinute: 6, maxTreeDepth: 4, maxChildrenPerAgent: 2 },
+      () => now,
+    );
+    const make = (phase: 'draft' | 'approved') =>
+      core.cmd.tasks.create(
+        { actor: 'captain', now: new Date(now).toISOString() },
+        { title: 'x', phase },
+      );
+    for (let i = 0; i < 5; i++) {
+      l.createTask(captain, undefined, core, true);
+      make('draft');
+    }
+    l.createTask(captain, undefined, core);
+    make('approved');
+    l.createTask(captain, undefined, core);
+    make('approved');
+    expect(() => {
+      l.createTask(captain, undefined, core);
+    }).toThrow(/limit 2/);
+    l.createTask(captain, undefined, core, true);
+    now += 3_601_000;
+    l.createTask(captain, undefined, core);
+  });
 });

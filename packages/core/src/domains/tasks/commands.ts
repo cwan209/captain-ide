@@ -66,6 +66,8 @@ export const create = command(
         'a subtask works in its tree’s repository; set repo on the top-level task',
       );
     }
+    const isOption = p.option === true;
+    if (isOption) refuseBadOption(parent, p.phase);
     const task: Task = {
       id: asTaskId(tx.newId('task')),
       parentId: parent?.id ?? null,
@@ -73,7 +75,7 @@ export const create = command(
       title: p.title,
       brief: p.brief ?? '',
       acceptance: p.acceptance ?? '',
-      phase: p.phase ?? parent?.phase ?? 'approved',
+      phase: isOption ? 'draft' : (p.phase ?? parent?.phase ?? 'approved'),
       archivedAt: null,
       intent: 'todo',
       model: p.model ?? null,
@@ -82,6 +84,7 @@ export const create = command(
       leaderRunId: null,
       pickedRunId: null,
       repo: parent === null ? (p.repo ?? null) : null,
+      isOption,
       version: 0,
       createdAt: ctx.now,
       updatedAt: ctx.now,
@@ -387,6 +390,19 @@ export const approve = command(
         });
       }
     }
+    const live = (t: Task) => t.archivedAt === null && t.intent !== 'cancelled';
+    const optionParents = new Set(
+      tasks.filter((t) => inSubtree.has(t.id) && t.isOption && live(t)).map((t) => t.parentId),
+    );
+    for (const id of optionParents) {
+      const t = id === null ? undefined : byId.get(id);
+      if (t === undefined) continue;
+      problems.push({
+        taskId: t.id,
+        problem: 'unpicked_options',
+        message: `"${t.title}" still has plan options to choose from: pick one (capi plan pick)`,
+      });
+    }
     const stuck = deadlocked(tasks, allDeps(db));
     for (const t of drafts) {
       if (stuck.has(t.id)) {
@@ -401,7 +417,9 @@ export const approve = command(
       throw new CaptainError(
         'validation',
         `the plan has ${problems.length} problem(s): ${problems.map((x) => x.message).join('; ')}`,
-        'fix them (capi task set / task unblock) and approve again',
+        problems.some((x) => x.problem === 'unpicked_options')
+          ? 'pick one option first (capi plan pick <option> --expect-version <v>), then approve again'
+          : 'fix them (capi task set / task unblock) and approve again',
         { problems },
       );
     }
@@ -422,6 +440,114 @@ export const approve = command(
     return { approved, task };
   },
 );
+
+/**
+ * Pick one plan option (#108): its subtasks move up under the planned task, in place of the
+ * options; every option (the picked one, now empty, included) is archived with its subtree, so the
+ * ones not picked stay readable and can be unarchived. Dependencies between a kept task and an
+ * archived one are removed: a kept task must not wait on work that will never run.
+ */
+export const pick = command(
+  'plan.pick',
+  (tx, p: ParsedParamsOf<'plan.pick'>): { parentId: TaskId; kept: TaskId[]; dropped: TaskId[] } => {
+    const { db, ctx } = tx;
+    const option = casLoad(tx, p.id, p.expectVersion);
+    if (!option.isOption || option.parentId === null) {
+      throw new CaptainError('validation', `${option.id} is not a plan option`);
+    }
+    if (option.archivedAt !== null || option.intent === 'cancelled') {
+      throw new CaptainError('conflict', `option ${option.id} is archived or cancelled`);
+    }
+    const parentId = option.parentId;
+    const options = childrenOf(db, parentId).filter((t) => t.isOption && t.archivedAt === null);
+    const dropped = options.filter((t) => t.id !== option.id).map((t) => t.id);
+
+    const kept: TaskId[] = [];
+    for (const kid of childrenOf(db, option.id)) {
+      if (kid.archivedAt !== null) continue;
+      const after: Task = {
+        ...kid,
+        parentId,
+        // Before the option itself: the kept subtasks take the options' place, in their order.
+        ord: ordFor(db, parentId, option.id, kid.id),
+        version: kid.version + 1,
+        updatedAt: ctx.now,
+      };
+      writeChange(tx, 'task.moved', kid, after);
+      kept.push(kid.id);
+    }
+
+    const gone = new Set<string>();
+    for (const o of options) {
+      const ids = subtreeIds(db, o.id);
+      const live = liveRunsIn(db, ids);
+      if (live.length > 0) {
+        throw new CaptainError('forbidden', `option ${o.id} has active runs`, 'stop them first', {
+          runs: live,
+        });
+      }
+      const archived: TaskId[] = [];
+      for (const id of ids) {
+        const t = loadTask(db, id);
+        if (t.archivedAt !== null) continue;
+        writeTask(db, id, { archivedAt: ctx.now, version: t.version + 1, updatedAt: ctx.now });
+        archived.push(id);
+        gone.add(id);
+      }
+      dismissOpenAsks(tx, ids, 'plan option not picked');
+      if (archived.length > 0) {
+        tx.emit({
+          type: 'task.archived',
+          entity: 'task',
+          entityId: o.id,
+          payload: { ids: archived, archivedAt: ctx.now },
+        });
+      }
+    }
+    for (const dep of allDeps(db)) {
+      if (gone.has(dep.blockerId) === gone.has(dep.blockedId)) continue;
+      db.prepare('DELETE FROM task_deps WHERE blocker_id = ? AND blocked_id = ?').run(
+        dep.blockerId,
+        dep.blockedId,
+      );
+      tx.emit({
+        type: 'task.deps_changed',
+        entity: 'task',
+        entityId: dep.blockedId,
+        payload: { removed: dep },
+      });
+    }
+    tx.emit({
+      type: 'plan.picked',
+      entity: 'task',
+      entityId: parentId,
+      payload: { picked: option.id, title: option.title, kept, dropped },
+    });
+    return { parentId, kept, dropped };
+  },
+);
+
+/** Options are alternatives inside a plan: only under a draft task, never under another option. */
+function refuseBadOption(parent: Task | null, phase: Task['phase'] | undefined): void {
+  if (parent === null) {
+    throw new CaptainError('validation', 'a plan option needs a parent: the task it splits');
+  }
+  if (parent.phase !== 'draft') {
+    throw new CaptainError(
+      'validation',
+      `${parent.id} is not a draft: options are offered only while its plan is open`,
+    );
+  }
+  if (parent.isOption) {
+    throw new CaptainError(
+      'validation',
+      `${parent.id} is itself an option: put subtasks under it, not options`,
+    );
+  }
+  if (phase === 'approved') {
+    throw new CaptainError('validation', 'a plan option is always a draft');
+  }
+}
 
 function casLoad(tx: Tx, ref: string, expectVersion: number): Task {
   const task = resolveTask(tx.db, ref);
