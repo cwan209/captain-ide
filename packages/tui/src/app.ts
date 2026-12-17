@@ -759,7 +759,7 @@ export class App {
     const sel = tree?.sel;
     if (!sel) return;
     if (this.planKey(k, sel)) return;
-    const ask = cardAsk(d, sel.id);
+    const ask = cardAsk(d, sel.id, ui);
     switch (k.name) {
       case 'enter':
         if (this.pane) ui.taskFocus = 'term';

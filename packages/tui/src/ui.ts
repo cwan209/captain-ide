@@ -187,10 +187,13 @@ export function asksFor(d: Data, taskId: string): Ask[] {
 }
 
 /**
- * The ask a node's card shows: its own, else its tree's plan review, so the plan can be approved
- * or sent back from whichever node is being read.
+ * The ask a node's card shows: the one `]` stepped to when it is this node's (a node can hold
+ * several, #175), else its first, else its tree's plan review, so the plan can be approved or sent
+ * back from whichever node is being read.
  */
-export function cardAsk(d: Data, nodeId: string): Ask | undefined {
+export function cardAsk(d: Data, nodeId: string, ui?: Ui): Ask | undefined {
+  const stepped = ui ? d.asks[ui.needsIdx] : undefined;
+  if (stepped?.taskId === nodeId) return stepped;
   return asksFor(d, nodeId)[0] ?? planReview(d, rootOf(d, nodeId));
 }
 
@@ -251,7 +254,17 @@ export function nextNeedsYou(d: Data, ui: Ui): void {
     return;
   }
   const tree = currentTree(d, ui);
-  const cur = tree?.sel ? d.asks.findIndex((a) => a.taskId === tree.sel?.id) : -1;
+  const selId = tree?.sel?.id;
+  // Home opens the ask highlighted in its list; a task page moves on from the ask on screen, not
+  // the node's first, so a second ask on the same node is reached too (#175).
+  const onHome = ui.screen.kind === 'home';
+  const cur = onHome
+    ? Math.min(ui.needsIdx, d.asks.length - 1) - 1
+    : selId === undefined
+      ? -1
+      : d.asks[ui.needsIdx]?.taskId === selId
+        ? ui.needsIdx
+        : d.asks.findIndex((a) => a.taskId === selId);
   const next = d.asks[(cur + 1) % d.asks.length];
   if (!next) return;
   ui.needsIdx = d.asks.indexOf(next);

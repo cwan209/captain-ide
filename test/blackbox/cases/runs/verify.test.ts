@@ -217,6 +217,57 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  test("the person's answer to a failed check reaches the leader, then the task is checked again", async () => {
+    const w = await world({
+      agents: { leader: 'idle', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    await w.capJson`task verify ${task.id}`;
+    await until('a failed check', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail' && a.state === 'open'),
+    );
+    const first = (await asksOf(w, task.id)).find((a) => a.kind === 'verify_fail');
+    await w.capJson`ask route ${first?.id ?? ''} --route-to user`;
+    await w.capJson`ask answer ${first?.id ?? ''} --text ${'README 不用改，再验一次'}`;
+
+    await until('a second check', async () => {
+      const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+        (r) => r.role === 'verifier' && r.taskId === task.id,
+      );
+      return verifiers.length === 2;
+    });
+    const log = w.agentLog();
+    const pids = new Set(
+      log.filter((e) => e.t === 'start' && e['runId'] === leader.id).map((e) => e.pid),
+    );
+    const heard = log
+      .filter((e) => e.t === 'input' && pids.has(e.pid))
+      .map((e) => String(e['text']));
+    expect(heard.some((t) => t.includes('README 不用改') && t.includes('Rank results'))).toBe(true);
+  });
+
+  test('a change a verifier leaves behind is undone and the task checked again', async () => {
+    const w = await world({ agents: { verifier: 'verify-edits-once' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Fix typo'} --brief ${'fix'} --acceptance ${'no typo'}`;
+    await w.capJson`task set ${task.id} --intent verify --expect-version ${task.version}`;
+    await w.capJson`task verify ${task.id}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
+    expect((await asksOf(w, task.id)).filter((a) => a.kind === 'stuck')).toEqual([]);
+    const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+      (r) => r.role === 'verifier' && r.taskId === task.id,
+    );
+    expect(verifiers).toHaveLength(2);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('cross-verify (#40): verifiers that disagree reach Needs you, the task stays in verify', async () => {
     const w = await world({ agents: { verifier: 'verify-split' } });
     const { task } = await w.capJson<{

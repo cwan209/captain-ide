@@ -353,6 +353,47 @@ export class Worktrees {
     return place.kind === 'git' ? this.state(place.path) : plainState(place.path);
   }
 
+  /**
+   * Undo what a verifier changed in a worktree, given `state` from before it ran (#175: `xxd a b`
+   * overwrote b). Only paths that were clean before are touched, so a worker's uncommitted work is
+   * never thrown away; a moved HEAD or a path that was already dirty is left for the person.
+   * True when the worktree is back to `before`.
+   */
+  async restore(place: TaskPlace, before: string): Promise<boolean> {
+    if (place.kind !== 'git') return false;
+    const now = await this.state(place.path);
+    if (now === before) return true;
+    const [headBefore = '', ...was] = before.split('\n');
+    const [headNow = '', ...is] = now.split('\n');
+    if (headBefore !== headNow) return false;
+    const pathOf = (line: string) => line.slice(3);
+    const dirtyBefore = new Set(was.filter((l) => l !== '').map(pathOf));
+    const tracked: string[] = [];
+    const untracked: string[] = [];
+    for (const line of is.filter((l) => l !== '' && !was.includes(l))) {
+      const path = pathOf(line);
+      // A rename, a path dirty before, or one outside the tree: not ours to undo.
+      if (
+        path.includes(' -> ') ||
+        path.startsWith('"') ||
+        dirtyBefore.has(path) ||
+        path.startsWith('..')
+      ) {
+        return false;
+      }
+      if (line.startsWith('??')) untracked.push(path);
+      else tracked.push(path);
+    }
+    if (tracked.length > 0) {
+      const r = await this.raw(place.path, ['checkout', 'HEAD', '--', ...tracked]);
+      if (r.code !== 0) return false;
+    }
+    for (const path of untracked) {
+      await rm(join(place.path, path), { recursive: true, force: true });
+    }
+    return (await this.state(place.path)) === before;
+  }
+
   /** HEAD and `git status --porcelain` (ignored files left out): what a verifier must not change. */
   async state(path: string): Promise<string> {
     const head = await this.raw(path, ['rev-parse', 'HEAD']);
