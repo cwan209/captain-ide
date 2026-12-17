@@ -548,7 +548,17 @@ export class RunsService {
       }
       if (MOVED_ON.has(event.t))
         this.closeStalePermissions(runId, 'answered in the terminal', event);
-      if (event.t === 'blocked') {
+      if (event.t === 'blocked' && event.kind === 'network') {
+        // No hook can answer Claude's network prompt, so the ask says where to (Mac mini 12/17:
+        // the worker said "the user is asked" and nothing reached Needs you). It closes as stale
+        // once the agent moves on.
+        const host = event.detail ?? 'a host outside the allowed list';
+        this.needsUser(
+          run,
+          'permission',
+          `A sandboxed command needs network access to ${host}. Captain cannot approve this from here: take over the run's terminal and press ctrl+x o to allow it for this session (ctrl+x y: always), or tell the agent to do without it.`,
+        );
+      } else if (event.t === 'blocked') {
         this.needsUser(
           run,
           'workspace_trust',

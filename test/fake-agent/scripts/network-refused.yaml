@@ -1,0 +1,17 @@
+# A worker whose command the sandbox refused a host: Claude fails the call, ends its turn, then
+# notifies ~6 s later and draws its own network prompt; no PermissionRequest (Mac mini 12/17).
+- emit:
+    hook: PostToolUseFailure
+    payload:
+      tool_name: Bash
+      tool_input: { command: 'curl -sS https://example.com' }
+      error: "Exit code 6\ncurl: (6) Could not resolve proxy\n<sandbox_violations> deny network-outbound example.com:443 </sandbox_violations>"
+- stop: 'The sandbox blocked example.com; the user is asked once my turn ends.'
+- sleep: 300ms
+- emit:
+    hook: Notification
+    payload:
+      message: A sandboxed command needs network access
+      notification_type: permission_prompt
+- wait_input: {}
+- stop: 'Going on without it.'

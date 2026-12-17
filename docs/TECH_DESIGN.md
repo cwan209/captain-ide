@@ -1690,6 +1690,14 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   加 `Edit(//<cwd>/**)` deny、git 公共目录显式放进 denyWrite（第四轮真机：只不放进 allowWrite 不够，Claude 沙箱自己会放开它，leader 的 `git commit`/`checkout -b` 成功了），
   另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
   worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
+  Luke 12/16 23:39 改回"别直接失败，问我"：worker 可以出沙箱重试（`sandboxEscape: true`），PreToolUse hook 把带 `dangerouslyDisableSandbox`
+  的 Bash 转成 `ask`，于是走 Claude 自己的权限流程，由 PermissionRequest hook 进 Needs you，只问一次。PreToolUse 直接给 allow 跳不过
+  Claude 对出沙箱的检查，第二轮真机上要批两次。leader、verifier 仍不出沙箱。worker 和 verifier 禁止 `git worktree`、`git switch`、
+  `git checkout -b/-B/--orphan`：Luke 的全局 CLAUDE.md 允许 agent 读，里面"改动先开 worktree"那条曾让 worker 提交到自建分支上。
+  沙箱拦下的网络请求（不在 allowedDomains 里的 host）不走 PermissionRequest：Claude 在本轮结束约 6 秒后只发一个 Notification
+  （`permission_prompt`，"A sandboxed command needs network access"），在自己的终端里等人按 ctrl+x o/y。适配器把它翻成
+  `blocked{kind:'network'}`（协议 1.8.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
+  写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。

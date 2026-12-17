@@ -469,6 +469,36 @@ describe('translate recorded Claude Code payloads', () => {
     ]);
   });
 
+  test('a host the sandbox refused, then Claude’s network prompt → blocked network with the host', () => {
+    // Payloads as Claude Code 2.1.351 sent them on the Mac mini (12/17, PR 120 round 3, check 9).
+    const c = ctx('working');
+    const hook = (name: string, data: unknown) =>
+      claude.translate({ source: 'hook', name, data }, c);
+    hook('PostToolUseFailure', {
+      session_id: 's',
+      hook_event_name: 'PostToolUseFailure',
+      tool_name: 'Bash',
+      tool_input: { command: 'curl -sS https://example.com' },
+      error:
+        'Exit code 6\ncurl: (6) Could not resolve host\n<sandbox_violations> deny network-outbound example.com:443 </sandbox_violations>',
+    });
+    const notice = {
+      session_id: 's',
+      hook_event_name: 'Notification',
+      message: 'A sandboxed command needs network access',
+      notification_type: 'permission_prompt',
+    };
+    expect(hook('Notification', notice)).toEqual([
+      { t: 'blocked', kind: 'network', detail: 'example.com:443' },
+    ]);
+    // The host is used once; a later prompt without a refused call names none.
+    expect(hook('Notification', notice)).toEqual([{ t: 'blocked', kind: 'network' }]);
+    expect(
+      hook('Notification', { ...notice, message: 'Claude is waiting for your input' }),
+    ).toEqual([]);
+    expect(hook('Notification', { ...notice, notification_type: 'idle_prompt' })).toEqual([]);
+  });
+
   test('PermissionRequest carries no tool_use_id: the request id is run, tool and input', () => {
     expect(recorded['PermissionRequest']).not.toHaveProperty('tool_use_id');
     const [first] = rec('PermissionRequest');

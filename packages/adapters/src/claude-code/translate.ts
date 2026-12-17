@@ -1,6 +1,7 @@
 import type { AgentEvent } from '@captain/protocol';
 import type { RawSignal, RunContext } from '../types.ts';
 import {
+  NotificationSchema,
   PermissionRequestSchema,
   PostToolUseFailureSchema,
   PostToolUseSchema,
@@ -14,6 +15,11 @@ import {
 import { isTrustDialog } from './screen.ts';
 import { StreamAssistantSchema, StreamResultSchema } from './stream-schemas.ts';
 import { summarizeTool, summarizeToolFailure } from './tool-summary.ts';
+
+/** `<sandbox_violations> deny network-outbound example.com:443 …` in a refused Bash call's error. */
+const NETWORK_VIOLATION = /deny network-outbound ([^\s]+)/;
+/** The last host the sandbox refused per run, until Claude's network prompt names none. */
+const refusedHost = new Map<string, string>();
 
 /**
  * Hooks fire for both interactive and headless runs (the settings file applies to both), so hooks are
@@ -69,6 +75,8 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
     case 'PostToolUseFailure': {
       const p = PostToolUseFailureSchema.safeParse(data);
       if (!p.success) return [];
+      const host = NETWORK_VIOLATION.exec(p.data.error)?.[1];
+      if (host !== undefined) refusedHost.set(ctx.run.id, host);
       return [
         {
           t: 'tool_call',
@@ -150,8 +158,19 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
         },
       ];
     }
+    case 'Notification': {
+      // A host the sandbox refused is not a PermissionRequest: Claude only notifies, ~6 s after
+      // the turn ends, and draws its own prompt (Mac mini 12/17). Without this the person never
+      // heard of it. The host comes from the refused call's error.
+      const p = NotificationSchema.safeParse(data);
+      if (!p.success || p.data.notification_type !== 'permission_prompt') return [];
+      if (!/network access/i.test(p.data.message)) return [];
+      const host = refusedHost.get(ctx.run.id);
+      refusedHost.delete(ctx.run.id);
+      return [{ t: 'blocked', kind: 'network', ...(host === undefined ? {} : { detail: host }) }];
+    }
     default:
-      // Notification and anything newer: kept in the run log, no neutral meaning yet.
+      // Anything newer: kept in the run log, no neutral meaning yet.
       return [];
   }
 }

@@ -67,10 +67,12 @@ export const AgentEventSchema = z.discriminatedUnion('t', [
   /**
    * The agent is stopped at a screen the daemon must not answer by keystroke (e.g. Claude's
    * workspace trust dialog, whose default choice exits). The daemon raises an ask instead.
+   * `network` (1.8.0): a sandboxed command was refused a host and the agent's own prompt, which
+   * no hook can answer, waits for the person; `detail` is the host when known.
    */
   z.object({
     t: z.literal('blocked'),
-    kind: z.enum(['workspace_trust']),
+    kind: z.enum(['workspace_trust', 'network']),
     detail: z.string().optional(),
   }),
   z.object({
