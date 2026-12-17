@@ -16,7 +16,7 @@ import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
 import { drawBoxes, drawList, layoutBoxes, listOrder, scrollTo } from './tree.ts';
-import { type Archived, asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
+import { type Archived, cardAsk, currentTree, homeRoot, planSummary, type Ui } from './ui.ts';
 import { fit, textWidth, truncate, wrap } from './width.ts';
 
 export interface Frame {
@@ -458,8 +458,7 @@ function drawDetail(
   y++;
 
   let cursor: { x: number; y: number } | null = null;
-  const asks = asksFor(d, n.id);
-  const ask = asks[0];
+  const ask = cardAsk(d, n.id);
   if (ask) {
     const idx = d.asks.indexOf(ask) + 1;
     const card = { x: area.x, y, w: area.w, h: Math.min(area.y + area.h - y, 7) };
@@ -470,15 +469,20 @@ function drawDetail(
       });
       const ci = inner(card, 1);
       let cy = ci.y;
-      for (const l of wrap(ask.body, ci.w).slice(0, Math.max(1, ci.h - 1)))
-        g.text(ci.x, cy++, l, S.text, ci);
+      const body = ask.kind === 'plan_review' ? planLines(d, ask.taskId ?? n.id) : [ask.body];
+      const lines = body.flatMap((b) => wrap(b, ci.w));
+      for (const l of lines.slice(0, Math.max(1, ci.h - 1))) g.text(ci.x, cy++, l, S.text, ci);
       const last = ci.y + ci.h - 1;
       if (ui.reply?.askId === ask.id) {
         const end = g.text(ci.x, last, `> ${ui.reply.text.replace(/\n/g, ' ⏎ ')}`, S.text, ci);
         cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
       } else {
         const keys =
-          ask.kind === 'permission' ? 'y 允许  n 拒绝并说明  r 转给 leader' : 'a 回答  x 不处理';
+          ask.kind === 'permission'
+            ? 'y 允许  n 拒绝并说明  r 转给 leader'
+            : ask.kind === 'plan_review'
+              ? 'y 批准  n 打回给 captain  x 不处理'
+              : 'a 回答  x 不处理';
         g.text(ci.x, last, keys, S.key, ci);
       }
       y += card.h + 1;
@@ -494,6 +498,16 @@ function drawDetail(
     para(n.acceptance, S.text, 4);
   }
   return cursor;
+}
+
+/** A plan review's card: what is being approved, and what approve would refuse. */
+function planLines(d: Data, rootId: string): string[] {
+  const { drafts, missing } = planSummary(d, rootId);
+  const out = [`📝 计划草稿 · ${String(drafts)} 个任务`];
+  if (missing.length > 0)
+    out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);
+  else out.push('树在上面，j/k 看每个节点的 brief');
+  return out;
 }
 
 function drawTermPanel(

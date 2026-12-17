@@ -10,6 +10,7 @@ import type { DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
+import { PlanReviews } from '../domains/plans/reviews.ts';
 import { VerifyService } from '../domains/verify/index.ts';
 import { createGitDomain, Integration, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
@@ -341,6 +342,22 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'finished' }),
   });
+  const planReviews = new PlanReviews({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'plan-reviews' }),
+    now: () => clock.now(),
+    settleMs: config.scheduler.settleMs,
+    // Sent like the user's own dock message (it is their note), which also starts Captain if it is off;
+    // with Captain open in a terminal it waits in the backlog instead.
+    tellCaptain: async (text) => {
+      try {
+        await captain.service.send(text);
+      } catch {
+        await captain.service.notify('system', text);
+      }
+    },
+  });
   const verify: VerifyService = new VerifyService({
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
@@ -390,6 +407,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       subscriptions.stop();
       scheduler.stop();
       finished.stop();
+      planReviews.stop();
       integration.stop();
       verify.stop();
       await runs.stop('shutdown');
@@ -442,6 +460,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     sources.start();
     scheduler.start();
     finished.start();
+    planReviews.start();
     integration.start();
     verify.start();
     if (config.webPort !== null) {
