@@ -157,20 +157,34 @@ export class Chat {
   private userInput(text: string, midTurn: boolean): ChatRow[] {
     // A fresh session's first message may carry the checkpoint brief in front of it.
     const i = this.pending.findIndex((t) => t.wire === text || text.endsWith(`\n\n${t.wire}`));
-    if (i < 0) {
-      // Typed into Captain's terminal (/term), or written by someone else: the person's turn.
-      const turn: Turn = { id: randomUUID(), origin: 'user', wire: text, texts: new Set() };
-      if (!(midTurn && this.current !== null)) this.current = turn;
-      return [{ turnId: turn.id, origin: 'user', kind: 'user_text', body: text }];
+    if (i >= 0) {
+      const turn = this.pending[i];
+      if (turn === undefined) return [];
+      return this.started([turn], midTurn);
     }
-    const turn = this.pending[i];
-    if (turn === undefined) return [];
-    if (midTurn && this.current !== null && this.current !== turn) {
-      // Merged into the running turn: that turn's answer covers this input too.
-      this.pending.splice(i, 1);
-      return [];
-    }
-    this.current = turn;
+    // Several inputs that queued up while Captain worked can reach it as one prompt (joined, or
+    // wrapped as a queued message). Recording that prompt as the person's turn put agent and
+    // daemon messages in the dock as "you" (#194): match the inputs it carries instead.
+    const carried = this.pending.filter((t) => t.wire !== '' && text.includes(t.wire));
+    if (carried.length > 0) return this.started(carried, midTurn);
+    // Typed into Captain's terminal (/term), or written by someone else. Only the daemon writes
+    // the tags, so a tagged prompt is an agent's or the daemon's even when it matches no input.
+    const tag = /^\[(agent|system)\] /.exec(text);
+    const origin: Origin =
+      tag?.[1] === 'agent' ? 'agent' : tag?.[1] === 'system' ? 'system' : 'user';
+    const body = tag === null ? text : text.slice(tag[0].length);
+    const turn: Turn = { id: randomUUID(), origin, wire: text, texts: new Set() };
+    if (!(midTurn && this.current !== null)) this.current = turn;
+    return [{ turnId: turn.id, origin, kind: 'user_text', body }];
+  }
+
+  /** Inputs Captain took in one prompt; the person's, if among them, owns the answer. */
+  private started(turns: readonly Turn[], midTurn: boolean): ChatRow[] {
+    const running = midTurn && this.current !== null && !turns.includes(this.current);
+    const lead = running ? null : (turns.find((t) => t.origin === 'user') ?? turns[0] ?? null);
+    // Merged into the running turn (or into the lead): that turn's answer covers these too.
+    this.pending = this.pending.filter((t) => t === lead || !turns.includes(t));
+    if (lead !== null) this.current = lead;
     return [];
   }
 
