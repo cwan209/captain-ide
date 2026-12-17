@@ -33,6 +33,11 @@ export const taskMethods = defineMethods('task', {
        * absolute path (a bare repository works too). Default: the workspace itself.
        */
       repo: z.string().min(1).optional(),
+      /**
+       * A plan option (#108): one alternative split of a draft parent, its subtasks as children.
+       * Always a draft; the person keeps one with `plan.pick`.
+       */
+      option: z.boolean().optional(),
     }),
     result: z.object({ task: TaskSchema }),
     mutates: true,
@@ -44,6 +49,7 @@ export const taskMethods = defineMethods('task', {
       aliases: { parent: 'parentId' },
       examples: [
         'capi task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md',
+        'capi task new "Option A: by layer" --parent t_7f3a --option --brief "fewer merges, less parallel"',
       ],
     },
   }),

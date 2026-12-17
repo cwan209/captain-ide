@@ -632,7 +632,20 @@ function drawDetail(
       y += card.h + 1;
     }
   }
-  if (n.brief.trim() !== '') {
+  // #108: a plan with options to choose from says how to choose; an option lists what it would do.
+  const kids = d.nodes.filter((x) => x.parentId === n.id && x.archivedAt === null);
+  const options = kids.filter((x) => x.isOption);
+  if (n.phase === 'draft' && options.length > 0) {
+    line(`${String(options.length)} 个拆法待选`, S.title);
+    para('选中一个 🔀 方案，按 p 两次用它，其余方案归档。', S.key, 2);
+    y++;
+  }
+  if (n.isOption) {
+    para(n.brief, S.text, 3);
+    line(`子任务 (${String(kids.length)}) · p 两次选这个方案`, S.title);
+    for (const k of kids) line(`· ${k.title}`, S.text);
+    y++;
+  } else if (n.brief.trim() !== '') {
     line('brief', S.title);
     para(n.brief, S.text, 4);
     y++;
@@ -729,7 +742,9 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
         ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
         : ui.taskFocus === 'term'
           ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
-          : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
+          : (currentTree(d, ui)?.nodes ?? []).some((x) => x.isOption && x.archivedAt === null)
+            ? ' j/k/h/l 选节点 · p 两次选 🔀 方案 · m 操作 · i 发消息 · ] 下一件 · ^b 0 Home'
+            : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
   g.text(0, y, hint, S.faint);
 }
 
@@ -765,6 +780,7 @@ const HELP = [
   ['v', '方框树 ↔ 列表'],
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
   ['a  x', '回答 / 不处理'],
+  ['p', '选中的 🔀 方案就用它（按两次）'],
   ['o', '浏览器打开链接'],
   ['Links 改动', '选中节点改了哪些文件；enter 看 diff，⚠ = 多个子任务改过，⏳ = 未合并'],
   ['红框', '关键路径上的子任务；“批次 N” = 依赖批次'],

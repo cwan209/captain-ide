@@ -33,6 +33,7 @@ function task(name: string, over: Partial<Task> = {}): Task {
     leaderRunId: null,
     pickedRunId: null,
     repo: null,
+    isOption: false,
     version: 0,
     createdAt: T0,
     updatedAt: T0,

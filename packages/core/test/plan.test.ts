@@ -1,5 +1,6 @@
 import { CaptainError, type PlanProblem } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
+import { openDb, replay, type Db } from '../src/index.ts';
 import { makeCore, type TestCore } from './helpers.ts';
 
 const newTask = (c: TestCore, title: string, parentId?: string, extra = {}) =>
@@ -151,5 +152,98 @@ describe('task.brief', () => {
     const c = makeCore();
     const t = newTask(c, 'Solo', undefined, { brief: 'Alone.' });
     expect(c.query.tasks.brief({ id: t.id }).brief).toBe('# Solo\n\nAlone.');
+  });
+});
+
+describe('plan options (#108)', () => {
+  /** A draft root with options A, B, C of three subtasks each; B's second waits on its first. */
+  function threeOptions(c: TestCore) {
+    const root = newTask(c, 'root', undefined, { phase: 'draft', ...ready });
+    const opts = ['A', 'B', 'C'].map((name) => {
+      const option = newTask(c, `Option ${name}`, root.id, { option: true, brief: 'trade-off' });
+      const kids = [1, 2, 3].map((i) => newTask(c, `${name}${i}`, option.id, ready));
+      return { option, kids };
+    });
+    return { root, opts };
+  }
+
+  test('an option is a draft under a draft task, never under another option or a card', () => {
+    const c = makeCore();
+    const { opts } = threeOptions(c);
+    const [a] = opts;
+    expect(a?.option.isOption).toBe(true);
+    expect(a?.option.phase).toBe('draft');
+    expect(a?.kids.every((k) => !k.isOption && k.phase === 'draft')).toBe(true);
+    const card = newTask(c, 'card');
+    expect(() => newTask(c, 'x', card.id, { option: true })).toThrow(/not a draft/);
+    expect(() => newTask(c, 'x', a?.option.id, { option: true })).toThrow(/itself an option/);
+    expect(() => newTask(c, 'x', undefined, { option: true })).toThrow(/needs a parent/);
+  });
+
+  test('a plan with options left to pick is not approved', () => {
+    const c = makeCore();
+    const { root } = threeOptions(c);
+    expect(
+      problemsOf(() => c.cmd.plans.approve(c.ctx(), { id: root.id, expectVersion: 0 })),
+    ).toEqual(['unpicked_options']);
+  });
+
+  test('pick keeps one option’s subtasks under the root and archives the rest', () => {
+    const c = makeCore();
+    const { root, opts } = threeOptions(c);
+    const [a, b, cOpt] = opts;
+    if (!a || !b || !cOpt) throw new Error('setup');
+    const [b1, b2] = b.kids;
+    if (!b1 || !b2) throw new Error('setup');
+    c.cmd.tasks.addDep(c.ctx(), { blockerId: b1.id, blockedId: b2.id });
+    // A dependency across options would leave a kept task waiting on work that never runs.
+    c.cmd.tasks.addDep(c.ctx(), { blockerId: a.kids[0]?.id ?? '', blockedId: b2.id });
+
+    const out = c.cmd.plans.pick(c.ctx(), { id: b.option.id, expectVersion: 0 });
+    expect(out.result.parentId).toBe(root.id);
+    expect(out.result.kept).toEqual(b.kids.map((k) => k.id));
+    expect(out.result.dropped).toEqual([a.option.id, cOpt.option.id]);
+    expect(out.events.map((e) => e.type)).toContain('plan.picked');
+
+    const live = c.query.tasks.tree({ rootId: root.id });
+    expect(live.nodes.map((n) => n.title)).toEqual(['root', 'B1', 'B2', 'B3']);
+    expect(live.deps).toEqual([{ blockerId: b1.id, blockedId: b2.id }]);
+    const all = c.query.tasks.tree({ rootId: root.id, includeArchived: true }).nodes;
+    const archived = all.filter((n) => n.archivedAt !== null).map((n) => n.title);
+    expect(archived.sort()).toEqual(
+      ['Option A', 'A1', 'A2', 'A3', 'Option B', 'Option C', 'C1', 'C2', 'C3'].sort(),
+    );
+
+    // The picked plan now approves as usual; the history says what was picked.
+    const approved = c.cmd.plans.approve(c.ctx(), { id: root.id, expectVersion: 0 }).result;
+    expect(approved.approved.sort()).toEqual([root.id, ...b.kids.map((k) => k.id)].sort());
+    const history = c.query.tasks.history({ id: root.id }).items.map((i) => i.text);
+    expect(history.some((s) => s.startsWith('picked option "Option B"'))).toBe(true);
+  });
+
+  test('pick refuses what is not an option, and a stale version', () => {
+    const c = makeCore();
+    const { root, opts } = threeOptions(c);
+    expect(() => c.cmd.plans.pick(c.ctx(), { id: root.id, expectVersion: 0 })).toThrow(
+      /not a plan option/,
+    );
+    expect(() =>
+      c.cmd.plans.pick(c.ctx(), { id: opts[0]?.option.id ?? '', expectVersion: 5 }),
+    ).toThrow(expect.objectContaining({ code: 'conflict' }));
+  });
+
+  test('a picked plan replays to the same state', () => {
+    const c = makeCore();
+    const { root, opts } = threeOptions(c);
+    c.cmd.plans.pick(c.ctx(), { id: opts[2]?.option.id ?? '', expectVersion: 0 });
+    const fresh = openDb(':memory:');
+    replay(fresh, c.query.events.read({ limit: 10_000 }));
+    const dump = (db: Db) => ({
+      tasks: db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+      deps: db.prepare('SELECT * FROM task_deps ORDER BY blocker_id, blocked_id').all(),
+    });
+    expect(dump(fresh)).toEqual(dump(c.db));
+    const all = c.query.tasks.tree({ rootId: root.id, includeArchived: true }).nodes;
+    expect(all.find((n) => n.title === 'Option A')?.isOption).toBe(true);
   });
 });

@@ -41,6 +41,19 @@ each with a brief and acceptance criteria, show the person the tree, and wait. R
 To plan a task that already exists (say the person made it), add the subtasks under it the same
 way: they are drafts until the person approves, so say nothing has started yet.
 
+### Offer a few ways to split it
+
+When there is more than one sensible way to break the work up (by layer or by feature, spike
+first or not, more parallel or less risky), let the person choose. Under the draft task, add 2-3
+options, each with its one-line trade-off as the brief:
+\`capi task new "<option name>" --parent <root> --option --brief "<trade-off: risk, parallelism, size>"\`.
+Under each option add only the first level: 3-7 subtasks, each with a brief and acceptance
+criteria. Do not split deeper; the leader does that after the person picks and approves.
+Then tell the person the options in a few lines and wait: they pick one with
+\`capi plan pick <option>\` (or \`p\` twice in the TUI) and then approve. If they tell you which
+one in chat, run \`capi plan pick <option> --expect-version <v>\` for them, but still wait for
+their approval. If there is really only one sensible split, skip the options and say so.
+
 ## Always
 
 - Say in your reply which one you chose and why, in one line, so the person can correct you.
