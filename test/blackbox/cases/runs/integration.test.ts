@@ -87,4 +87,57 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
     expect(files).toEqual(expect.arrayContaining([`${a.id}.txt`, `${b.id}.txt`]));
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  test('a subtask that conflicts with its parent branch goes back to a worker, which resolves it', async () => {
+    const w = await world({
+      agents: { worker: 'conflict-task', leader: 'idle' },
+      env: { CAPTAIN_SCHEDULER: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Shared file'} --phase draft`;
+    const mk = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --brief ${'write shared.txt'} --acceptance ${'done'}`
+      ).task;
+    const a = await mk('first');
+    const b = await mk('second');
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+
+    // Both are cut from the parent branch before either is merged, and both write shared.txt.
+    await until('a handed over', async () => (await getTask(w, a.id)).intent === 'verify');
+    await until('b handed over', async () => (await getTask(w, b.id)).intent === 'verify');
+    await finish(w, a.id);
+    await until(
+      'a merged',
+      async () => (await w.capJson<Commits>`task commits ${a.id}`).mergedSha !== null,
+    );
+    await finish(w, b.id);
+
+    // b conflicts: it is reopened with a note, a worker resolves it and hands it over again.
+    await until('b sent back', async () =>
+      (await notes(w, b.id)).some((n) => n.startsWith('note: merge conflict:')),
+    );
+    await until('b handed over again', async () =>
+      (await notes(w, b.id)).includes('evidence: resolved shared.txt'),
+    );
+    await until('b in verify again', async () => (await getTask(w, b.id)).intent === 'verify');
+    const runs = await w.capJson<{
+      items: { role: string; resumedFrom: string | null }[];
+    }>`run list --task-id ${b.id}`;
+    const workers = runs.items.filter((r) => r.role === 'worker');
+    expect(workers).toHaveLength(2);
+    await finish(w, b.id);
+    await until(
+      'b merged',
+      async () => (await w.capJson<Commits>`task commits ${b.id}`).mergedSha !== null,
+    );
+    // Both sides survive on the tree's branch, and nobody was asked.
+    expect(git(w, 'show', `captain/${root.id}:shared.txt`).split('\n')).toEqual([a.id, b.id]);
+    const asks = await w.capJson<{
+      items: { kind: string; state: string }[];
+    }>`ask list --task-id ${b.id}`;
+    expect(asks.items.filter((x) => x.kind === 'stuck' && x.state === 'open')).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 });

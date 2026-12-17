@@ -45,6 +45,8 @@ Your job:
   can't, hand it to the person with \`capi ask route <id> --route-to user\`.
 - Keep the subtree right: add work with \`capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …\`,
   then \`capi plan approve <id> --expect-version <v>\`; change order with \`capi task block\` / \`unblock\`.
+- A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
+  resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (\`capi run start <task>\`), change it, or ask the person.
 - When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to

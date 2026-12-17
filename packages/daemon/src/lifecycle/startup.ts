@@ -362,6 +362,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       const leader = routing.leaderFor(taskId);
       return leader === null ? 'user' : (`leader:${leader.id}` as const);
     },
+    startRun: (req, actor) => runs.service.startRun(req, actor),
+    defaultModel: config.defaultModel,
   });
   const finished = new FinishedTasks({
     core: () => core,
