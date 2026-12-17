@@ -89,7 +89,7 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
 
   useHotkeys({
     r: () => {
-      if (liveRun === undefined && !start.pending) runIt();
+      if (liveRun === undefined && !start.pending && task.phase !== 'draft') runIt();
     },
   });
 
@@ -119,7 +119,8 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
       <div className="title-row">
         <h1>{task.title}</h1>
         <div className="actions">
-          {liveRun === undefined ? (
+          {/* A draft is approved first (Plan below), never run by hand: both showed side by side on the Mac mini. */}
+          {task.phase === 'draft' && liveRun === undefined ? null : liveRun === undefined ? (
             <button className="btn primary" disabled={start.pending} onClick={runIt}>
               Run <Kbd>r</Kbd>
             </button>

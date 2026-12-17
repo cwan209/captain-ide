@@ -24,17 +24,26 @@ export function PlanPanel(props: { task: TaskNode }) {
   const tree = useQuery('task.tree', shown ? { rootId: task.id, depth: 32 } : null, ['task']);
   const approve = useMutation('plan.approve');
   if (!shown) return null;
+  // Subtasks only, as Captain and the TUI count them (Mac mini 12/17: "4 draft" for 3 subtasks).
   const drafts = (tree.data?.nodes ?? []).filter(
-    (n) => n.phase === 'draft' && n.archivedAt === null,
+    (n) => n.id !== task.id && n.phase === 'draft' && n.archivedAt === null,
   ).length;
+  const draftRoot = task.phase === 'draft';
   const problems = problemsOf(approve.error?.data);
   return (
     <section className="detail-section plan-panel" aria-label="Plan">
       <div className="plan-head">
         <h2 className="section-title">
-          Plan <span className="count">{drafts > 0 ? `${String(drafts)} draft` : 'approved'}</span>
+          Plan{' '}
+          <span className="count">
+            {drafts > 0
+              ? `${String(drafts)} subtask${drafts === 1 ? '' : 's'} in draft`
+              : draftRoot
+                ? 'draft'
+                : 'approved'}
+          </span>
         </h2>
-        {drafts > 0 ? (
+        {drafts > 0 || draftRoot ? (
           <button
             className="btn primary"
             disabled={approve.pending}

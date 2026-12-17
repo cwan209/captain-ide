@@ -6,7 +6,9 @@ test('a draft plan reads as PLAN.md and Approve approves it', async ({ app }) =>
   const plan = app.getByRole('region', { name: 'Plan' });
   await expect(plan.getByRole('heading', { name: '1 Panel shell' })).toBeVisible();
   await expect(plan.getByText('size M · draft · after: Panel shell')).toBeVisible();
-  await expect(plan.getByText('3 draft')).toBeVisible();
+  await expect(plan.getByText('2 subtasks in draft')).toBeVisible();
+  // A draft is approved, not run by hand.
+  await expect(app.getByRole('button', { name: /^Run/ })).toHaveCount(0);
   // Read-only: nothing to type into.
   await expect(plan.getByRole('textbox')).toHaveCount(0);
 

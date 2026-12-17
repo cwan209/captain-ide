@@ -20,6 +20,7 @@ import {
   usd,
 } from './model.ts';
 import { type MdRow, type MdStyle, renderMarkdown, renderSource } from './markdown.ts';
+import { type PlanRow, withComments } from './plancomments.ts';
 import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
@@ -595,9 +596,39 @@ const MD_STYLE: Record<MdStyle, Style> = {
   gutter: S.faint,
 };
 
+const COMMENT_STYLE: Record<'head' | 'body' | 'done' | 'orphan', Style> = {
+  head: S.accent,
+  body: S.text,
+  done: S.faint,
+  orphan: S.red,
+};
+
 /** PLAN.md rows for the plan tab, rendered or as written (`s`). */
 export function planRows(doc: PlanDoc, width: number, source: boolean): MdRow[] {
   return source ? renderSource(doc.markdown, width) : renderMarkdown(doc.markdown, width);
+}
+
+/** The document as drawn: PLAN.md with the tree's comment threads under their lines (#164). */
+export function planDocRows(
+  d: Data,
+  ui: Ui,
+  doc: PlanDoc,
+  rootId: string,
+  width: number,
+): PlanRow[] {
+  return withComments(
+    d,
+    doc,
+    planRows(doc, width, ui.planSource),
+    d.comments.get(rootId) ?? [],
+    width,
+  );
+}
+
+/** The document's width on a screen this wide: the plan tab's left panel, inside its border. */
+export function planDocWidth(cols: number): number {
+  const treeW = Math.max(36, Math.min(70, Math.floor(cols * 0.42)));
+  return Math.max(0, cols - treeW - 4);
 }
 
 /**
@@ -605,7 +636,7 @@ export function planRows(doc: PlanDoc, width: number, source: boolean): MdRow[] 
  * facts only. The tree takes the plan editing keys (#163); the document scrolls.
  */
 function drawPlanTab(g: Grid, d: Data, ui: Ui, r: Rect, root: TaskNode | null): void {
-  const treeW = Math.max(36, Math.min(70, Math.floor(r.w * 0.42)));
+  const treeW = r.w - 4 - planDocWidth(r.w);
   const mdR = { x: r.x, y: r.y, w: r.w - treeW, h: r.h };
   const doc = root ? d.plans.get(root.id) : undefined;
   const area = panel(
@@ -616,13 +647,36 @@ function drawPlanTab(g: Grid, d: Data, ui: Ui, r: Rect, root: TaskNode | null): 
     ui.planSource ? 's 渲染' : 's 源码',
     { kind: 'plan-focus', focus: 'md' },
   );
-  if (!doc) g.text(area.x, area.y, '读取中…', S.dim, area);
+  if (!doc || !root) g.text(area.x, area.y, '读取中…', S.dim, area);
   else {
-    const rows = planRows(doc, area.w, ui.planSource);
+    const rows = planDocRows(d, ui, doc, root.id, area.w);
+    ui.planCursor = Math.max(0, Math.min(ui.planCursor, rows.length - 1));
     ui.planScroll = Math.max(0, Math.min(ui.planScroll, rows.length - area.h));
+    if (ui.planCursor < ui.planScroll) ui.planScroll = ui.planCursor;
+    if (ui.planCursor >= ui.planScroll + area.h) ui.planScroll = ui.planCursor - area.h + 1;
+    const focused = ui.planFocus === 'md';
+    const lo = Math.min(ui.planSel ?? ui.planCursor, ui.planCursor);
+    const hi = Math.max(ui.planSel ?? ui.planCursor, ui.planCursor);
     rows.slice(ui.planScroll, ui.planScroll + area.h).forEach((row, i) => {
+      const at = ui.planScroll + i;
+      const y = area.y + i;
+      g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'plan-row', index: at });
+      const picked = focused && ui.planSel !== null && at >= lo && at <= hi;
+      const cursor = focused && at === ui.planCursor;
+      if (picked || cursor)
+        g.fill(
+          { x: area.x, y, w: area.w, h: 1 },
+          picked ? S.selected : { ...S.text, bg: '#1C2027' },
+        );
+      const bg = picked ? S.selected.bg : cursor ? '#1C2027' : null;
+      if (row.kind === 'comment') {
+        g.text(area.x, y, row.text, { ...COMMENT_STYLE[row.tone], bg }, area);
+        return;
+      }
+      // An open thread's lines carry a mark in the panel's padding column, like a margin note.
+      if (row.commented) g.text(area.x - 1, y, '▌', S.accent);
       let x = area.x;
-      for (const seg of row.segs) x = g.text(x, area.y + i, seg.text, MD_STYLE[seg.style], area);
+      for (const seg of row.segs) x = g.text(x, y, seg.text, { ...MD_STYLE[seg.style], bg }, area);
     });
     if (rows.length > area.h) {
       const end = Math.min(rows.length, ui.planScroll + area.h);
@@ -813,6 +867,8 @@ function planLines(d: Data, rootId: string, body: string): string[] {
   else if (missing.length > 0)
     out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);
   else out.push('树在上面，j/k 看每个节点的 brief');
+  const open = (d.comments.get(rootId) ?? []).filter((t) => t.state !== 'resolved').length;
+  if (open > 0) out.push(`💬 ${String(open)} 条评论没解决（2 进 plan 页看）`);
   if (note !== '') out.push(`captain：${note}`);
   return out;
 }
@@ -904,8 +960,10 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
       : ' 📌 依赖：选要等它的任务再按 b（已有就去掉）· esc 取消'
     : planTab
       ? ui.planFocus === 'md'
-        ? ' j/k 滚动 · 空格 翻页 · s 源码↔渲染 · tab 计划树 · y×2 批准草稿 · 1 任务页 · ^b 0 Home'
-        : ' j/k/h/l 选 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · tab 文档 · 1 任务页'
+        ? ui.planSel !== null
+          ? ' 选中中：j/k 扩大 · c 评论选中的行 · esc 取消'
+          : ' j/k 移动 · v 选行 · c 评论 · r 回复 · x 解决/重开 · s 源码↔渲染 · tab 计划树 · y×2 批准 · 1 任务页'
+        : ' j/k/h/l 选 · c 评论节点 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · tab 文档'
       : onLinks
         ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
         : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
@@ -953,6 +1011,8 @@ const HELP = [
   ['', '归档、删除（都要按两次）'],
   ['1 / 2', '任务页的两个 tab：1 任务、2 plan（Links 里的 计划 行按 p 也进）'],
   ['plan 页', 'tab 文档↔计划树 · j/k 空格 滚动 · s 源码↔渲染 · y 两次批准草稿 · esc 回任务'],
+  ['v  c', '评论：v 选几行（不按 v 就是光标这一行）再按 c；树节点上按 c 评论整个节点'],
+  ['r  x', '光标在评论上：r 回复、x 解决 / 重开；▌ = 这行有没解决的评论，节点 💬N'],
   ['o  E  s', '改计划：模型 / effort / 大小，每按一次换下一个（最后回到默认）'],
   ['+', '加子任务'],
   ['d d', '删掉子树：草稿直接删，已批准或跑过的归档（^b h 能恢复）'],

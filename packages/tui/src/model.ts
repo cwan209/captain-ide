@@ -3,6 +3,7 @@ import type {
   AskTree,
   CaptainMessage,
   CodeDiff,
+  CommentThread,
   CostSum,
   DisplayState,
   PlanSection,
@@ -48,6 +49,8 @@ export interface Data {
   diffs: Map<string, CodeDiff>;
   /** plan.get per top-level task whose plan tab was opened (#162); missing = not loaded yet. */
   plans: Map<string, PlanDoc>;
+  /** comment.list per tree whose plan is watched (#164). */
+  comments: Map<string, CommentThread[]>;
   connected: boolean;
   /** False until the first refresh lands: "no tasks" before that would be a lie. */
   loaded: boolean;
@@ -99,6 +102,7 @@ export const EMPTY: Data = {
   prs: new Map(),
   diffs: new Map(),
   plans: new Map(),
+  comments: new Map(),
   connected: false,
   loaded: false,
   error: null,
@@ -297,11 +301,16 @@ function planLinks(nodes: readonly TaskNode[]): Link[] {
  */
 export function planItems(d: Data, nodes: readonly TaskNode[]): TreeItem[] {
   const title = new Map(d.nodes.map((n) => [n.id, n.title]));
+  const open = new Map<string, number>();
+  for (const list of d.comments.values())
+    for (const t of list)
+      if (t.state !== 'resolved') open.set(t.taskId, (open.get(t.taskId) ?? 0) + 1);
   return nodes.map((n) => ({
     id: n.id,
     parentId: n.parentId,
     icon: n.isOption ? '🔀' : n.phase === 'draft' ? '📝' : '📋',
-    title: n.title,
+    // Open comment threads on the node (any field, #164).
+    title: (open.get(n.id) ?? 0) > 0 ? `${n.title} 💬${String(open.get(n.id))}` : n.title,
     meta: [...planFields(n), batchOf(n)].filter((x) => x !== '').join(' · '),
     critical: n.parentId !== null && n.onCriticalPath,
     waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),

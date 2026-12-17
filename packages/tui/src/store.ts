@@ -163,6 +163,21 @@ export class Store {
   }
 
   private async loadPlan(rootId: string): Promise<void> {
+    await Promise.all([this.loadPlanDoc(rootId), this.loadComments(rootId)]);
+  }
+
+  private async loadComments(rootId: string): Promise<void> {
+    try {
+      const r = await this.call('comment.list', { rootId });
+      const comments = new Map(this.data.comments);
+      comments.set(rootId, r.threads);
+      this.set({ comments });
+    } catch {
+      // As for the plan: an older daemon or a dropped connection; asked again on the next event.
+    }
+  }
+
+  private async loadPlanDoc(rootId: string): Promise<void> {
     try {
       const r = await this.call('plan.get', { id: rootId });
       const plans = new Map(this.data.plans);
@@ -180,6 +195,7 @@ export class Store {
   }
 
   private onEvent(e: Event): void {
+    // Comment events come as task events too (entity task, payload.threadId).
     if (e.entity === 'task' && this.planRoots.size > 0) {
       this.planTimer ??= setTimeout(() => {
         this.planTimer = null;

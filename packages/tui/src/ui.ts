@@ -14,6 +14,10 @@ export interface Ui {
   planSource: boolean;
   /** Plan tab: first document row shown. */
   planScroll: number;
+  /** Plan tab: the document row the cursor is on (rows include inline comments). */
+  planCursor: number;
+  /** Plan tab: `v` pressed on this row; the selection runs from here to the cursor. */
+  planSel: number | null;
   /** Selected top-level task on Home. */
   homeTask: string | null;
   /** Selected node per tree (by root id), so going back to a task keeps your place. */
@@ -102,7 +106,17 @@ export interface Menu {
 
 export interface Prompt {
   /** repo: the second step of a new task when the workspace is not itself a repository (§15.2). */
-  kind: 'new' | 'rename' | 'command' | 'edit' | 'child' | 'rerun' | 'repo';
+  kind: 'new' | 'rename' | 'command' | 'edit' | 'child' | 'rerun' | 'repo' | 'comment' | 'reply';
+  /** comment: where the new thread goes (#164). */
+  comment?: {
+    taskId: string;
+    field: 'title' | 'brief' | 'acceptance' | 'plan_prose' | 'node';
+    quote?: string;
+    prefix?: string;
+    suffix?: string;
+  };
+  /** reply: the thread answered. */
+  threadId?: string;
   /** edit: which field of taskId the text replaces. */
   field?: 'title' | 'brief' | 'acceptance' | 'model';
   label: string;
@@ -123,6 +137,8 @@ export function initialUi(): Ui {
     planFocus: 'md',
     planSource: false,
     planScroll: 0,
+    planCursor: 0,
+    planSel: null,
     homeTask: null,
     treeSel: new Map(),
     treeMode: 'boxes',
@@ -223,6 +239,8 @@ export function openPlan(d: Data, ui: Ui, rootId: string): void {
   ui.taskTab = 'plan';
   ui.planFocus = 'md';
   ui.planScroll = 0;
+  ui.planCursor = 0;
+  ui.planSel = null;
   ui.menu = null;
 }
 

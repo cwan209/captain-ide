@@ -11,6 +11,7 @@ import { type InputEvent, type Key, KeyParser, type Mouse } from './keys.ts';
 import {
   type Data,
   type Link,
+  type PlanDoc,
   linksOf,
   rootOf,
   runOf,
@@ -51,7 +52,10 @@ import {
   focusId,
   drawTask,
   type Output,
+  planDocRows,
+  planDocWidth,
 } from './views.ts';
+import { type PlanRow, quoteFor } from './plancomments.ts';
 
 /** The terminal the TUI runs in (the same shape `capi run attach` uses). */
 export interface Screen {
@@ -224,7 +228,9 @@ export class App {
       const sel = tree?.sel ?? null;
       const run = sel ? runOf(d, sel) : null;
       // Draw once to learn where the terminal goes, attach or resize, then draw with its screen.
-      if (this.ui.taskTab === 'plan' && tree) this.deps.store.watchPlan(tree.rootId);
+      // The plan review card counts open comments too, so a draft tree loads them on tab 1 as well.
+      if (tree && (this.ui.taskTab === 'plan' || tree.nodes[0]?.phase === 'draft'))
+        this.deps.store.watchPlan(tree.rootId);
       const frame = drawTask(g, d, this.ui, this.pane);
       // The plan tab has no terminal: let go of the run's pty while it shows.
       const live = this.ui.taskTab === 'task' && run?.endedAt === null ? run.id : null;
@@ -821,12 +827,12 @@ export class App {
       ui.planFocus = ui.planFocus === 'md' ? 'tree' : 'md';
       return;
     }
-    if (k.name === 'escape' && !ui.mark) {
-      ui.taskTab = 'task';
+    if (k.name === 'escape' && ui.planSel !== null) {
+      ui.planSel = null;
       return;
     }
-    if (k.name === 'v') {
-      ui.treeMode = ui.treeMode === 'boxes' ? 'list' : 'boxes';
+    if (k.name === 'escape' && !ui.mark) {
+      ui.taskTab = 'task';
       return;
     }
     if (k.name === 'y') {
@@ -838,24 +844,22 @@ export class App {
       return;
     }
     if (ui.planFocus === 'md') {
-      const page = Math.max(1, (this.last ? this.last.rows : 24) - 6);
-      const by: Record<string, number> = {
-        j: 1,
-        down: 1,
-        k: -1,
-        up: -1,
-        ' ': page,
-        pagedown: page,
-        pageup: -page,
-      };
-      const step = by[k.name];
-      if (step !== undefined) ui.planScroll = Math.max(0, ui.planScroll + step);
-      else if (k.name === 'g' || k.name === 'home') ui.planScroll = 0;
-      else if (k.name === 'G' || k.name === 'end') ui.planScroll = Number.MAX_SAFE_INTEGER;
-      else if (k.name === 's') {
-        ui.planSource = !ui.planSource;
-        ui.planScroll = 0;
-      }
+      this.planDocKey(k);
+      return;
+    }
+    if (k.name === 'v') {
+      ui.treeMode = ui.treeMode === 'boxes' ? 'list' : 'boxes';
+      return;
+    }
+    if (k.name === 'c') {
+      const sel = currentTree(d, ui)?.sel;
+      if (sel)
+        ui.prompt = {
+          kind: 'comment',
+          label: `评论「${sel.title}」这个节点`,
+          text: '',
+          comment: { taskId: sel.id, field: 'node' },
+        };
       return;
     }
     if (k.name === 'm') {
@@ -864,6 +868,114 @@ export class App {
     }
     if (this.moveTree(k)) return;
     this.planKey(k, currentTree(d, ui)?.sel ?? null);
+  }
+
+  /** The plan document's rows as drawn now, and the tree they belong to. */
+  private planDoc(): { rows: PlanRow[]; doc: PlanDoc; rootId: string } | null {
+    const ui = this.ui;
+    if (ui.screen.kind !== 'task') return null;
+    const doc = this.data.plans.get(ui.screen.rootId);
+    if (!doc) return null;
+    const width = planDocWidth(this.deps.screen.cols());
+    return {
+      rows: planDocRows(this.data, ui, doc, ui.screen.rootId, width),
+      doc,
+      rootId: ui.screen.rootId,
+    };
+  }
+
+  /**
+   * Keys on PLAN.md (#162, #164): a row cursor (j/k, space, g/G), `s` source, `v` starts a line
+   * selection, `c` comments on it (or on the cursor's line), `r` replies to the thread under the
+   * cursor, `x` resolves or reopens it.
+   */
+  private planDocKey(k: Key): void {
+    const ui = this.ui;
+    const view = this.planDoc();
+    const page = Math.max(1, this.deps.screen.rows() - 6);
+    const by: Record<string, number> = {
+      j: 1,
+      down: 1,
+      k: -1,
+      up: -1,
+      space: page,
+      pagedown: page,
+      pageup: -page,
+    };
+    const step = by[k.name];
+    if (step !== undefined) {
+      ui.planCursor = Math.max(0, ui.planCursor + step);
+      return;
+    }
+    switch (k.name) {
+      case 'g':
+      case 'home':
+        ui.planCursor = 0;
+        return;
+      case 'G':
+      case 'end':
+        ui.planCursor = Number.MAX_SAFE_INTEGER;
+        return;
+      case 's':
+        ui.planSource = !ui.planSource;
+        ui.planCursor = 0;
+        ui.planScroll = 0;
+        ui.planSel = null;
+        return;
+      case 'v':
+        ui.planSel = ui.planSel === null ? ui.planCursor : null;
+        return;
+    }
+    if (!view) return;
+    const at = view.rows[ui.planCursor];
+    if (k.name === 'c') {
+      const lo = Math.min(ui.planSel ?? ui.planCursor, ui.planCursor);
+      const hi = Math.max(ui.planSel ?? ui.planCursor, ui.planCursor);
+      const src = view.rows.slice(lo, hi + 1).flatMap((r) => (r.kind === 'md' ? [r.src] : []));
+      const from = Math.min(...src);
+      const to = Math.max(...src);
+      const q = src.length === 0 ? null : quoteFor(this.data, view.doc, from, to);
+      if (!q) {
+        this.flash('这一行不是计划里可以评论的文字（标题、brief、完成条件、计划正文才行）', true);
+        return;
+      }
+      ui.prompt = {
+        kind: 'comment',
+        label: `评论「${firstWords(q.quote)}」`,
+        text: '',
+        comment: q,
+      };
+      ui.planSel = null;
+      return;
+    }
+    // r / x act on the thread under the cursor, or the first one on the cursor's line.
+    const thread =
+      at?.kind === 'comment'
+        ? at.thread
+        : at?.kind === 'md'
+          ? view.rows.find(
+              (r, i): r is Extract<PlanRow, { kind: 'comment' }> =>
+                i > ui.planCursor && r.kind === 'comment' && r.tone !== 'orphan',
+            )?.thread
+          : undefined;
+    if (k.name === 'r' || k.name === 'x') {
+      if (!thread || (at?.kind === 'md' && !at.commented)) {
+        this.flash('把光标移到一条评论上再按 r 回复 / x 解决', true);
+        return;
+      }
+      if (k.name === 'r')
+        ui.prompt = { kind: 'reply', label: '回复这条评论', text: '', threadId: thread.id };
+      else if (thread.state === 'resolved')
+        void this.act(
+          () => this.deps.store.call('comment.reopen', { threadId: thread.id }),
+          '已重新打开',
+        );
+      else
+        void this.act(
+          () => this.deps.store.call('comment.resolve', { threadId: thread.id }),
+          '已解决',
+        );
+    }
   }
 
   /**
@@ -1504,6 +1616,10 @@ export class App {
       case 'plan-focus':
         ui.planFocus = hit.focus;
         return;
+      case 'plan-row':
+        ui.planFocus = 'md';
+        ui.planCursor = hit.index;
+        return;
       case 'menu':
         return;
     }
@@ -1522,8 +1638,8 @@ export class App {
       this.pane?.scroll(dir * 3);
       return;
     }
-    if (hit.kind === 'plan-focus' && hit.focus === 'md') {
-      ui.planScroll = Math.max(0, ui.planScroll + dir * 3);
+    if ((hit.kind === 'plan-focus' && hit.focus === 'md') || hit.kind === 'plan-row') {
+      ui.planCursor = Math.max(0, ui.planCursor + dir * 3);
       return;
     }
     if (
@@ -1909,6 +2025,19 @@ export class App {
       return;
     }
     if (text === '') return;
+    if (kind === 'comment' && p.comment) {
+      const c = p.comment;
+      void this.act(
+        () => store.call('comment.add', { ...c, body: text }),
+        c.field === 'node' ? '已评论这个节点' : '已评论',
+      );
+      return;
+    }
+    if (kind === 'reply' && p.threadId !== undefined) {
+      const threadId = p.threadId;
+      void this.act(() => store.call('comment.reply', { threadId, body: text }), '已回复');
+      return;
+    }
     if (kind === 'child' && taskId !== undefined) {
       void this.act(async () => {
         const { task } = await store.call('task.create', { title: text, parentId: taskId });
@@ -2239,6 +2368,11 @@ function fromLine(text: string): string {
     .split(/ ?⏎ ?/)
     .map((l) => l.trimEnd())
     .join('\n');
+}
+
+function firstWords(s: string): string {
+  const l = s.split('\n')[0] ?? '';
+  return l.length > 20 ? `${l.slice(0, 20)}…` : l;
 }
 
 function deleteSummary(r: {

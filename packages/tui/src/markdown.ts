@@ -49,18 +49,19 @@ export function inline(text: string, base: MdStyle = 'text'): MdSeg[] {
   return out;
 }
 
-/** Wrap styled text to `width` cells, at a space when there is one; `indent` starts later rows. */
+/**
+ * Wrap styled text to `width` cells, at a space when there is one (CJK text has none: any
+ * character). A leading bullet, quote bar or gutter is never a break point, and `indent` starts
+ * every later row. No row is ever wider than `width`: the grid would cut a wide character in two.
+ */
 export function wrapSegs(segs: readonly MdSeg[], width: number, indent: MdSeg | null): MdSeg[][] {
-  const rows: MdSeg[][] = [];
   interface G {
     g: string;
     style: MdStyle;
     w: number;
   }
-  let line: G[] = [];
-  let w = 0;
-  let lastSpace = -1;
-  const push = (gs: G[]): void => {
+  const rows: MdSeg[][] = [];
+  const flush = (gs: readonly G[]): void => {
     const row: MdSeg[] = [];
     for (const x of gs) {
       const prev = row.at(-1);
@@ -69,42 +70,61 @@ export function wrapSegs(segs: readonly MdSeg[], width: number, indent: MdSeg | 
     }
     rows.push(row);
   };
-  const indentW =
-    indent === null ? 0 : [...graphemes(indent.text)].reduce((a, g) => a + graphemeWidth(g), 0);
-  const startRow = (): void => {
-    line =
-      indent === null || rows.length === 0
-        ? []
-        : [...graphemes(indent.text)].map((g) => ({ g, style: indent.style, w: graphemeWidth(g) }));
-    w = rows.length === 0 ? 0 : indentW;
-    lastSpace = -1;
+  const split = (text: string, style: MdStyle): G[] =>
+    [...graphemes(text)].map((g) => ({ g, style, w: graphemeWidth(g) }));
+  const indentGs = indent === null ? [] : split(indent.text, indent.style);
+  const first = segs[0];
+  const lead =
+    first && (first.style === 'bullet' || first.style === 'quote' || first.style === 'gutter')
+      ? [...graphemes(first.text)].length
+      : 0;
+
+  let row: G[] = [];
+  let leadLen = lead;
+  let w = 0;
+  const newRow = (carry: readonly G[]): void => {
+    row = [...indentGs, ...carry];
+    leadLen = indentGs.length;
+    w = row.reduce((n, x) => n + x.w, 0);
   };
-  startRow();
+  // A space this close to the row's start ("- 很长的中文…") would leave a stub row: cut instead.
+  const lastSpace = (): number => {
+    for (let i = row.length - 1; i > leadLen; i--) {
+      if (row[i]?.g !== ' ') continue;
+      const before = row.slice(leadLen, i).reduce((n, x) => n + x.w, 0);
+      return before * 3 >= width ? i : -1;
+    }
+    return -1;
+  };
   for (const seg of segs) {
-    for (const g of graphemes(seg.text)) {
-      const gw = graphemeWidth(g);
-      if (g === ' ' && w + gw > width) {
-        // The space at the edge is the break itself.
-        push(line);
-        startRow();
-        continue;
-      }
-      if (w + gw > width && line.length > 0) {
-        const cut = lastSpace > 0 ? lastSpace : line.length;
-        const rest = line.slice(lastSpace > 0 ? cut + 1 : cut);
-        push(line.slice(0, cut));
-        startRow();
-        for (const x of rest) {
-          line.push(x);
-          w += x.w;
+    for (const x of split(seg.text, seg.style)) {
+      if (w + x.w > width && row.length > leadLen) {
+        if (x.g === ' ') {
+          // The space at the edge is the break itself.
+          flush(row);
+          newRow([]);
+          continue;
+        }
+        const sp = lastSpace();
+        if (sp > leadLen) {
+          const carry = row.slice(sp + 1);
+          flush(row.slice(0, sp));
+          newRow(carry);
+        } else {
+          flush(row);
+          newRow([]);
+        }
+        // A carried word longer than the room left: cut it where it stands.
+        if (w + x.w > width && row.length > leadLen) {
+          flush(row);
+          newRow([]);
         }
       }
-      if (g === ' ') lastSpace = line.length;
-      line.push({ g, style: seg.style, w: gw });
-      w += gw;
+      row.push(x);
+      w += x.w;
     }
   }
-  push(line);
+  flush(row);
   return rows;
 }
 

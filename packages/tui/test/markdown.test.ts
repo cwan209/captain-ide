@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { inline, renderMarkdown, renderSource, wrapSegs } from '../src/markdown.ts';
+import { textWidth } from '../src/width.ts';
 
 const text = (rows: { segs: { text: string }[] }[]) =>
   rows.map((r) => r.segs.map((s) => s.text).join(''));
@@ -44,4 +45,16 @@ test('wrapSegs merges a run of one style into one segment', () => {
   expect(wrapSegs([{ text: 'ab', style: 'text' }], 10, null)).toEqual([
     [{ text: 'ab', style: 'text' }],
   ]);
+});
+
+test('no row is ever wider than asked, and no character is lost (Mac mini 12/17)', () => {
+  const src =
+    '- 第一段：写清楚目的地和日期，这样读者更容易照着做，而且不会漏掉必做的事情\n> 引用 a long english quote that wraps\n普通 mixed 中文 text 段落';
+  for (let width = 8; width <= 40; width++) {
+    for (const rows of [renderMarkdown(src, width), renderSource(src, width)]) {
+      const lines = text(rows);
+      for (const l of lines) expect(textWidth(l)).toBeLessThanOrEqual(width);
+      expect(lines.join('').replace(/[\s•│\d]/g, '')).toContain('读者更容易照着做');
+    }
+  }
 });
