@@ -90,7 +90,7 @@ function apply(db: Db, e: Event): void {
       insertRow(db, 'comments', toColumns(c, COMMENT_COLUMNS));
       db.prepare('UPDATE comment_threads SET updated_at = ? WHERE id = ?').run(
         String(c['createdAt']),
-        e.entityId,
+        String(p['threadId']),
       );
       return;
     }
@@ -99,7 +99,7 @@ function apply(db: Db, e: Event): void {
       db.prepare('UPDATE comment_threads SET state = ?, updated_at = ? WHERE id = ?').run(
         String(p['state']),
         String(p['updatedAt']),
-        e.entityId,
+        String(p['threadId']),
       );
       return;
     case 'run.created':

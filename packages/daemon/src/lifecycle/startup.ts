@@ -405,21 +405,6 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'finished' }),
   });
-  const planReviews = new PlanReviews({
-    core: () => core,
-    bus,
-    log: log.child({ domain: 'plan-reviews' }),
-    now: () => clock.now(),
-    // Sent like the user's own dock message (it is their note), which also starts Captain if it is off;
-    // with Captain open in a terminal it waits in the backlog instead.
-    tellCaptain: async (text) => {
-      try {
-        await captain.service.send(text);
-      } catch {
-        await captain.service.notify('system', text);
-      }
-    },
-  });
   const commentRouting = new CommentRouting({
     core: () => core,
     bus,
@@ -437,6 +422,25 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     },
     leaderFor: (taskId) => routing.leaderFor(taskId),
     ...(config.commentBatchMs === undefined ? {} : { batchMs: config.commentBatchMs }),
+  });
+  const planReviews = new PlanReviews({
+    core: () => core,
+    noteCaptain: (text) => captain.service.notify('system', text),
+    onSentBack: (rootId) => {
+      commentRouting.discardFor(rootId);
+    },
+    bus,
+    log: log.child({ domain: 'plan-reviews' }),
+    now: () => clock.now(),
+    // Sent like the user's own dock message (it is their note), which also starts Captain if it is off;
+    // with Captain open in a terminal it waits in the backlog instead.
+    tellCaptain: async (text) => {
+      try {
+        await captain.service.send(text);
+      } catch {
+        await captain.service.notify('system', text);
+      }
+    },
   });
   const verify: VerifyService = new VerifyService({
     core: () => core,

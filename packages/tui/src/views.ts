@@ -371,9 +371,12 @@ function drawTreePanel(
   const tree = currentTree(d, ui);
   if (!tree) return null;
   const sel = tree.sel?.id ?? null;
-  const items = treeItems(d, tree.nodes, !compact).map((it) =>
-    ui.inline?.nodeId === it.id ? { ...it, input: ui.inline.text.replace(/\n/g, ' ⏎ ') } : it,
-  );
+  const items = treeItems(d, tree.nodes, !compact).map((it) => {
+    const marked = ui.mark?.id === it.id ? { ...it, icon: '📌', lit: true } : it;
+    return ui.inline?.nodeId === it.id
+      ? { ...marked, input: ui.inline.text.replace(/\n/g, ' ⏎ ') }
+      : marked;
+  });
   if (ui.treeMode === 'list') {
     const idx = listOrder(items).findIndex((x) => x.item.id === sel);
     drawList(
@@ -598,6 +601,12 @@ function drawDetail(
   if (meta !== '') line(meta, S.dim);
   const batch = batchOf(n);
   if (batch !== '') line(batch, n.onCriticalPath ? S.red : S.dim);
+  // The compact tree has no room for dependencies; the node says both ways (#163 `b`).
+  const titleOf = (id: string): string => d.nodes.find((x) => x.id === id)?.title ?? '?';
+  const waits = d.deps.filter((x) => x.blockedId === n.id).map((x) => titleOf(x.blockerId));
+  const holds = d.deps.filter((x) => x.blockerId === n.id).map((x) => titleOf(x.blockedId));
+  if (waits.length > 0) line(`⇠ 等 ${waits.join('、')}`, S.dim);
+  if (holds.length > 0) line(`⇢ ${holds.join('、')} 在等它`, S.dim);
   const verdict = verdictText(n);
   if (isVerifying(d, n))
     line('🔍 验证中：reviewer 在看这个节点（验收，或 K 的计划检查）', S.accent);
@@ -793,17 +802,26 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
     return;
   }
   const onLinks = ui.screen.kind === 'home' ? ui.homeFocus === 'links' : ui.taskFocus === 'links';
-  const hint = onLinks
-    ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
-    : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
-      ? ' 键都给 captain · ^b t 回聊天 · ^b o 离开终端 · ^b ? 键位'
-      : ui.screen.kind === 'home'
-        ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
-        : ui.taskFocus === 'term'
-          ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
-          : (currentTree(d, ui)?.nodes ?? []).some((x) => x.isOption && x.archivedAt === null)
-            ? ' j/k/h/l 选节点 · p 两次选 🔀 方案 · m 操作 · i 发消息 · ] 下一件 · ^b 0 Home'
-            : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
+  const tree = currentTree(d, ui);
+  const draft = ui.screen.kind === 'task' && tree?.nodes[0]?.phase === 'draft';
+  const options = (tree?.nodes ?? []).some((x) => x.isOption && x.archivedAt === null);
+  const hint = ui.mark
+    ? ui.mark.kind === 'move'
+      ? ' 📌 移动：选新的上级再按 M · 同一个节点再按 M 或 esc 取消'
+      : ' 📌 依赖：选要等它的任务再按 b（已有就去掉）· esc 取消'
+    : onLinks
+      ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
+      : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
+        ? ' 键都给 captain · ^b t 回聊天 · ^b o 离开终端 · ^b ? 键位'
+        : ui.screen.kind === 'home'
+          ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
+          : ui.taskFocus === 'term'
+            ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
+            : draft && !options
+              ? ' 草稿 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · m 更多 · ^b ? 键位'
+              : options
+                ? ' j/k/h/l 选节点 · p 两次选 🔀 方案 · m 操作 · i 发消息 · ] 下一件 · ^b 0 Home'
+                : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
   g.text(0, y, hint, S.faint);
 }
 
@@ -836,6 +854,11 @@ const HELP = [
   ['m / 右键', '任务操作：起停 run、换模型重跑、完成/取消/卡住'],
   ['', '验收、加子任务、改名/brief/验收标准/模型'],
   ['', '归档、删除（都要按两次）'],
+  ['o  E  s', '改计划：模型 / effort / 大小，每按一次换下一个（最后回到默认）'],
+  ['+', '加子任务'],
+  ['d d', '删掉子树：草稿直接删，已批准或跑过的归档（^b h 能恢复）'],
+  ['M … M', '移动：M 标记，选新的上级再按 M'],
+  ['b … b', '依赖：b 标记先做的，选要等它的再按 b（再来一次去掉）；esc 取消标记'],
   ['v', '方框树 ↔ 列表'],
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
   ['e', '展开 / 收起等你卡片（看完整命令或改动）'],

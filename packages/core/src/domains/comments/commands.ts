@@ -90,9 +90,9 @@ export const add = command('comment.add', (tx, p: AddCommentParams): { thread: C
   const thread = threadOf(db, row);
   tx.emit({
     type: 'comment.added',
-    entity: 'comment',
-    entityId: row.id,
-    payload: { taskId: row.taskId, thread: row, comment },
+    entity: 'task',
+    entityId: row.taskId,
+    payload: { threadId: row.id, thread: row, comment },
   });
   return { thread };
 });
@@ -105,9 +105,9 @@ export const reply = command(
     touch(tx, row.id);
     tx.emit({
       type: 'comment.replied',
-      entity: 'comment',
-      entityId: row.id,
-      payload: { taskId: row.taskId, comment },
+      entity: 'task',
+      entityId: row.taskId,
+      payload: { threadId: row.id, comment },
     });
     return { comment, thread: threadOf(tx.db, { ...row, updatedAt: tx.ctx.now }) };
   },
@@ -132,9 +132,9 @@ function setState(tx: Tx, ref: string, state: 'open' | 'resolved'): { thread: Co
     .run(state, tx.ctx.now, row.id);
   tx.emit({
     type: state === 'resolved' ? 'comment.resolved' : 'comment.reopened',
-    entity: 'comment',
-    entityId: row.id,
-    payload: { taskId: row.taskId, state, updatedAt: tx.ctx.now },
+    entity: 'task',
+    entityId: row.taskId,
+    payload: { threadId: row.id, state, updatedAt: tx.ctx.now },
   });
   return { thread: threadOf(tx.db, { ...row, state, updatedAt: tx.ctx.now }) };
 }

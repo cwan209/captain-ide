@@ -110,6 +110,11 @@ export class Store {
     return METHODS[method].result.parse(await conn.call(method, params, opts)) as ResultOf<M>;
   }
 
+  /** Read the tree again now: after a CAS conflict, so the next edit starts from what is stored. */
+  async reload(): Promise<void> {
+    await this.refresh(['tree']);
+  }
+
   /** Keep this task's links fresh from now on (the task page and Home's selection ask for it). */
   watchLinks(taskId: string): void {
     if (this.linkTasks.has(taskId)) return;

@@ -144,5 +144,30 @@ describe.skipIf(!realDaemonAvailable())(
       expect(brief).toContain('## Open comments');
       expect(brief).toContain('and a soak test');
     });
+
+    test('deleting a commented task before its comment goes out keeps the daemon up; approving tells Captain', async () => {
+      const w = await world({
+        agents: { captain: 'idle' },
+        env: { CAPTAIN_TEST_COMMENT_BATCH_MS: '1500' },
+      });
+      const { root, b } = await draftTree(w);
+      await w.capJson`comment add ${b.id} --field node --body ${'drop this one'}`;
+      // Inside the batch window (Mac mini 12/17: this crashed the daemon).
+      await w.capJson`task delete ${b.id} --yes`;
+      const msg = await until(async () => {
+        const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
+        return items.find((m) => m.body.includes('[plan comments]'));
+      }, 'the comment at Captain');
+      expect(msg.body).toContain('deleted task');
+      const { task: r } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+      await w.capJson`plan submit ${root.id}`;
+      await w.capJson`plan approve ${root.id} --expect-version ${r.version}`;
+      await until(async () => {
+        const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
+        return items.find((m) => m.body.includes('was approved'));
+      }, 'Captain told of the approval');
+      // Still the same daemon answering.
+      expect((await threads(w, root.id)).map((t) => t.state)).toEqual(['orphaned']);
+    });
   },
 );

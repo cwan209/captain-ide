@@ -207,6 +207,8 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       plans: { get: bind(db, planQuery.get) },
       comments: {
         list: bind(db, commentQuery.list),
+        /** One thread by id, whatever became of its task; null when there is no such thread. */
+        get: (id: string) => commentQuery.get(db, id),
         /** The task a thread is on (null for an unknown thread). */
         taskOfThread: (ref: string) => taskOfThread(db, resolveId(db, 'commentThread', ref)),
       },

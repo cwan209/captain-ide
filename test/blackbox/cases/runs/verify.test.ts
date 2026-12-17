@@ -141,6 +141,28 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
       (await asksOf(w, task.id)).some((a) => a.kind === 'stuck'),
     );
     expect(await verdicts(w, task.id)).toEqual([]);
+    // A quiet panel is started again once before the person is asked.
+    const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+      (r) => r.role === 'verifier' && r.taskId === task.id,
+    );
+    expect(verifiers).toHaveLength(2);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a verifier that changes the worktree has its verdict thrown away', async () => {
+    const w = await world({ agents: { verifier: 'verify-edits' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Fix typo'} --brief ${'fix'} --acceptance ${'no typo'}`;
+    await w.capJson`task set ${task.id} --intent verify --expect-version ${task.version}`;
+    await w.capJson`task verify ${task.id}`;
+
+    await until('a stuck ask', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'stuck'),
+    );
+    const [ask] = (await asksOf(w, task.id)).filter((a) => a.kind === 'stuck');
+    expect(ask?.body).toMatch(/verdict is void/);
+    expect((await getTask(w, task.id)).intent).toBe('verify');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 

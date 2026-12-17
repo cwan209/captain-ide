@@ -1,4 +1,10 @@
-import type { Credential, TaskNode } from '@captain/protocol';
+import {
+  CaptainError,
+  type Credential,
+  type Task,
+  type TaskNode,
+  TaskSchema,
+} from '@captain/protocol';
 import { z } from 'zod';
 import { hitAt, type HitTarget } from './hits.ts';
 import { type InputEvent, type Key, KeyParser, type Mouse } from './keys.ts';
@@ -33,6 +39,7 @@ import {
 } from './ui.ts';
 import { cleanNotice, notices, notifySequence, type Seen, seenOf } from './notify.ts';
 import { rawLines } from './raw.ts';
+import { EFFORTS, isUnder, MODELS, nextIn, removalOf, SIZES } from './planedit.ts';
 import {
   drawArchived,
   drawHelp,
@@ -620,6 +627,10 @@ export class App {
       this.menuForSelection();
       return;
     }
+    if (ui.homeFocus === 'tasks' || ui.homeFocus === 'tree') {
+      const node = ui.homeFocus === 'tasks' ? homeRoot(d, ui) : (currentTree(d, ui)?.sel ?? null);
+      if (this.planKey(k, node)) return;
+    }
     if (k.name === '}' || k.name === '{') {
       stepTree(d, ui, k.name === '}' ? 1 : -1);
       return;
@@ -728,6 +739,7 @@ export class App {
     if (this.moveTree(k)) return;
     const sel = tree?.sel;
     if (!sel) return;
+    if (this.planKey(k, sel)) return;
     const ask = cardAsk(d, sel.id);
     switch (k.name) {
       case 'enter':
@@ -787,6 +799,218 @@ export class App {
         this.checkPlan(sel);
         return;
     }
+  }
+
+  // --- plan tree editing (#163) ------------------------------------------------------------------
+
+  /**
+   * The keys that edit the plan in place on a tree node: `o` model, `E` effort, `s` size (each steps
+   * to the next value), `+` add a child, `d` remove the subtree (twice), `M` re-parent and `b` blocks
+   * (mark, then the same key on the target), Esc drops a mark. True when the key was one of them.
+   */
+  private planKey(k: Key, node: TaskNode | null): boolean {
+    // A second d confirms only when nothing else was pressed in between.
+    if (k.name !== 'd') this.removeArmed = null;
+    if (k.name === 'escape' && this.ui.mark) {
+      this.ui.mark = null;
+      this.flash('已取消标记');
+      return true;
+    }
+    if (!['o', 'E', 's', '+', 'd', 'M', 'b'].includes(k.name)) return false;
+    if (!node) {
+      this.flash('先选一个任务', true);
+      return true;
+    }
+    switch (k.name) {
+      case 'o':
+        this.cycle(node, 'model', MODELS);
+        break;
+      case 'E':
+        this.cycle(node, 'effort', EFFORTS);
+        break;
+      case 's':
+        this.cycle(node, 'size', SIZES);
+        break;
+      case '+':
+        this.taskAction('child', node.id);
+        break;
+      case 'd':
+        void this.removeSubtree(node);
+        break;
+      case 'M':
+        this.markOrMove(node);
+        break;
+      case 'b':
+        this.markOrBlock(node);
+        break;
+    }
+    return true;
+  }
+
+  /** The node as last written by this TUI, when that is newer than the tree it has drawn. */
+  private latest(node: TaskNode): Pick<Task, 'version' | 'model' | 'effort' | 'size'> {
+    const mine = this.written.get(node.id);
+    return mine !== undefined && mine.version > node.version ? mine : node;
+  }
+
+  /** Step a plan-time field. Uses the version this TUI just wrote, so quick presses don't conflict. */
+  private cycle(
+    node: TaskNode,
+    field: 'model' | 'effort' | 'size',
+    values: readonly string[],
+  ): void {
+    // Presses queue: each one steps from what the one before it wrote, not from the screen.
+    this.edits = this.edits.then(() => {
+      const cur = this.latest(node);
+      const next = nextIn(values, cur[field]);
+      const name = { model: '模型', effort: 'effort', size: '大小' }[field];
+      const patch =
+        field === 'size'
+          ? { size: next === null ? null : (SIZES.find((x) => x === next) ?? null) }
+          : { [field]: next };
+      return this.edit(
+        () =>
+          this.deps.store.call('task.update', {
+            id: node.id,
+            expectVersion: cur.version,
+            patch,
+          }),
+        `「${node.title}」${name} → ${next ?? '默认'}`,
+      );
+    });
+  }
+
+  /** Every CAS write here: remember what was written; on a conflict, reload and say so. */
+  private async edit(fn: () => Promise<unknown>, ok: string): Promise<void> {
+    try {
+      const r = await fn();
+      const task = TASK_RESULT.safeParse(r);
+      if (task.success) this.written.set(task.data.task.id, task.data.task);
+      this.flash(ok);
+    } catch (e) {
+      if (e instanceof CaptainError && e.code === 'conflict') {
+        this.written.clear();
+        await this.deps.store.reload().catch(() => undefined);
+        this.flash('这个节点刚被别处改过，已刷新成最新的，再按一次', true);
+        return;
+      }
+      this.flash(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
+  /**
+   * `d` twice: a plan still being written goes for good (task.delete); anything approved or ever
+   * run is archived instead, so its history stays (^b h restores it).
+   */
+  private async removeSubtree(node: TaskNode): Promise<void> {
+    const d = this.data;
+    const sub = subtree(d, node.id);
+    const runs = [...d.runs.values()];
+    const how = removalOf(sub, (id) => runs.some((r) => r.taskId === id));
+    const key = `${how}:${node.id}`;
+    const kids = sub.length - 1;
+    const what = `「${node.title}」${kids > 0 ? `和下面 ${String(kids)} 个子任务` : ''}`;
+    if (this.removeArmed !== key) {
+      this.removeArmed = key;
+      this.flash(
+        how === 'delete'
+          ? `再按一次 d 删掉${what}（草稿，不能恢复）`
+          : `再按一次 d 归档${what}（已批准或跑过，^b h 能恢复）`,
+        true,
+      );
+      return;
+    }
+    this.removeArmed = null;
+    if (this.ui.mark && sub.some((n) => n.id === this.ui.mark?.id)) this.ui.mark = null;
+    if (how === 'delete') {
+      await this.act(async () => {
+        await this.deps.store.call('task.delete', { id: node.id }, { confirmed: true });
+        if (node.parentId === null) this.ui.screen = { kind: 'home' };
+      }, `已删掉${what}`);
+      return;
+    }
+    await this.act(async () => {
+      await this.deps.store.call('task.archive', { id: node.id, stopRuns: true });
+      if (node.parentId === null) this.ui.screen = { kind: 'home' };
+    }, `已归档${what}（^b h 能恢复）`);
+  }
+
+  /** `M`: mark a node, then `M` on its new parent. No drag in a terminal (TUI.md §3). */
+  private markOrMove(node: TaskNode): void {
+    const ui = this.ui;
+    const mark = ui.mark;
+    if (mark?.kind !== 'move') {
+      ui.mark = { kind: 'move', id: node.id };
+      this.flash(`📌 已标记「${node.title}」：选新的上级再按 M，esc 取消`);
+      return;
+    }
+    if (mark.id === node.id) {
+      ui.mark = null;
+      this.flash('已取消标记');
+      return;
+    }
+    const moving = this.data.nodes.find((n) => n.id === mark.id);
+    if (!moving) {
+      ui.mark = null;
+      return;
+    }
+    if (isUnder(this.data.nodes, node.id, moving.id)) {
+      this.flash(`不能把「${moving.title}」移到它自己下面`, true);
+      return;
+    }
+    if (moving.parentId === node.id) {
+      this.flash(`「${moving.title}」已经在「${node.title}」下面了`, true);
+      return;
+    }
+    ui.mark = null;
+    void this.edit(
+      () =>
+        this.deps.store.call('task.move', {
+          id: moving.id,
+          expectVersion: this.latest(moving).version,
+          newParentId: node.id,
+        }),
+      `已把「${moving.title}」移到「${node.title}」下面`,
+    );
+    this.ui.treeSel.set(rootOf(this.data, node.id), moving.id);
+  }
+
+  /** `b`: mark the task that has to go first, then `b` on the one that waits for it (again = undo). */
+  private markOrBlock(node: TaskNode): void {
+    const ui = this.ui;
+    const mark = ui.mark;
+    if (mark?.kind !== 'dep') {
+      ui.mark = { kind: 'dep', id: node.id };
+      this.flash(`📌 「${node.title}」先做：选要等它的任务再按 b，esc 取消`);
+      return;
+    }
+    if (mark.id === node.id) {
+      ui.mark = null;
+      this.flash('已取消标记');
+      return;
+    }
+    const blocker = this.data.nodes.find((n) => n.id === mark.id);
+    ui.mark = null;
+    if (!blocker) return;
+    const exists = this.data.deps.some(
+      (x) => x.blockerId === blocker.id && x.blockedId === node.id,
+    );
+    const ids = { blockerId: blocker.id, blockedId: node.id };
+    if (exists) {
+      void this.act(
+        () => this.deps.store.call('task.removeDep', ids),
+        `已去掉：「${node.title}」不再等「${blocker.title}」`,
+      );
+      return;
+    }
+    this.deps.store.call('task.addDep', ids).then(
+      () => {
+        this.flash(`「${node.title}」现在等「${blocker.title}」做完`);
+      },
+      (e: unknown) => {
+        this.flash(depRefusal(e), true);
+      },
+    );
   }
 
   /**
@@ -853,6 +1077,11 @@ export class App {
   }
 
   private planArmed: string | null = null;
+  /** `d` armed on a node (`delete:<id>` or `archive:<id>`); the next key decides. */
+  private removeArmed: string | null = null;
+  /** Tasks as this TUI last wrote them, until the tree it draws catches up (see latest()). */
+  private readonly written = new Map<string, Task>();
+  private edits: Promise<void> = Promise.resolve();
 
   /** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
   private leaderFor(n: TaskNode): string | null {
@@ -1376,6 +1605,15 @@ export class App {
       case 'delete':
         this.taskAction(action, nodeId);
         return;
+      case 'move':
+      case 'dep': {
+        const node = d.nodes.find((n) => n.id === nodeId);
+        if (node) {
+          if (action === 'move') this.markOrMove(node);
+          else this.markOrBlock(node);
+        }
+        return;
+      }
     }
   }
 
@@ -1492,6 +1730,8 @@ export class App {
       case 'allow':
       case 'deny':
       case 'browser':
+      case 'move':
+      case 'dep':
         return;
     }
   }
@@ -1800,6 +2040,16 @@ export class App {
   }
 }
 
+const TASK_RESULT = z.object({ task: TaskSchema });
+
+/** task.addDep's refusals (cycle, deadlock with the tree) in the TUI's words. */
+export function depRefusal(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (msg.includes('deadlock')) return '加不了：会卡死，上级要等子任务都做完，子任务就不能再等上级';
+  if (msg.includes('cycle')) return '加不了：依赖会绕成一圈，谁都开始不了';
+  return msg;
+}
+
 // Loose on purpose: a newer daemon may add problem kinds; those show by name.
 const REFUSAL = z.object({
   data: z.object({ problems: z.array(z.object({ problem: z.string(), message: z.string() })) }),
@@ -1812,7 +2062,6 @@ const PROBLEM_TEXT = {
   unpicked_options: '还有没选的拆分方案',
 } as const;
 
-/** plan.approve's refusal in the TUI's language: each leaf and what it lacks. */
 const CODED = z.object({ code: z.string() });
 
 /** `K` refused: the daemon's English message, said the way the rest of the TUI speaks. */
@@ -1823,6 +2072,7 @@ export function planCheckRefusal(e: unknown): string {
   return `检查没开始：${e instanceof Error ? e.message : String(e)}`;
 }
 
+/** plan.approve's refusal in the TUI's language: each leaf and what it lacks. */
 export function approveRefusal(e: unknown): string {
   const r = REFUSAL.safeParse(e);
   if (!r.success) return `批准失败：${e instanceof Error ? e.message : String(e)}`;
@@ -1885,6 +2135,8 @@ function taskActions(
   out.push({ label: '改 brief…', action: 'brief' });
   out.push({ label: '改验收标准…', action: 'acceptance' });
   out.push({ label: '改模型…', action: 'model' });
+  out.push({ label: '移到别的任务下（M）', action: 'move' });
+  out.push({ label: '设依赖：它先做（b）', action: 'dep' });
   out.push({ label: '归档…', action: 'archive' });
   out.push({ label: '删除…', action: 'delete' });
   return out;

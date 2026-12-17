@@ -2,7 +2,7 @@ import { CaptainError, type CommentThread, type CommentThreadState } from '@capt
 import type { Db } from '../../db/types.ts';
 import { resolveId } from '../../sql.ts';
 import { subtreeIds } from '../tasks/rows.ts';
-import { threadOf, threadRows } from './rows.ts';
+import { findThreadRow, threadOf, threadRows } from './rows.ts';
 
 export interface ListParams {
   rootId?: string | undefined;
@@ -30,4 +30,9 @@ export function list(db: Db, p: ListParams): CommentThread[] {
   }
   const threads = rows.map((r) => threadOf(db, r));
   return p.state === undefined ? threads : threads.filter((t) => t.state === p.state);
+}
+
+export function get(db: Db, id: string): CommentThread | null {
+  const row = findThreadRow(db, id);
+  return row === null ? null : threadOf(db, row);
 }
