@@ -23,9 +23,10 @@ function inboxPath(ctx: RunContext): string {
  * Claude frames an inbox message as a peer's with from=unknown and suggests replying with
  * SendMessage. There is no session to reply to: a worker sent its answer to "run:r_…" (a label in
  * the text, not an agent name) and got "No agent named … is reachable" (Mac mini 12/17, #182).
+ * Without "none is needed", a worker acknowledged an answer with a new `capi ask create`.
  */
 export const INBOX_REPLY_NOTE =
-  '(Delivered by the Captain daemon. Nobody can receive a SendMessage reply to this: to answer or ask, use `capi ask create`; to record something on your task, use `capi task log`.)';
+  '(Delivered by the Captain daemon. Nobody can receive a SendMessage reply to this, and none is needed to acknowledge it. To ask a question, use `capi ask create`; to record something on your task, use `capi task log`.)';
 
 export const claudeCodeAdapter: Adapter = {
   id: 'claude-code',
