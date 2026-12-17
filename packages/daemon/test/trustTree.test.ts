@@ -2,7 +2,15 @@
 // dropped the trust entry the daemon had just written for the first worker; the worker sat at the
 // trust dialog, was killed (exit 143) with no reason recorded and started again as an unrelated
 // run, and Captain was told "ended: killed (exit 143)".
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { AgentEventEnvelope, Run, TaskId } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -115,7 +123,9 @@ describe('trust for a whole tree, in one write', () => {
       .filter(([, v]) => v.hasTrustDialogAccepted === true)
       .map(([k]) => k)
       .sort();
-    expect(trusted).toEqual([wt(root.id), wt(a.id), wt(b.id)].sort());
+    // Trust keys are real paths: on macOS a temp dir under /tmp is /private/tmp.
+    const real = (id: TaskId) => join(realpathSync(t.config.worktreesDir), id);
+    expect(trusted).toEqual([real(root.id), real(a.id), real(b.id)].sort());
     // One write for the tree.
     expect(
       readdirSync(t.config.backupsDir).filter((n) => n.startsWith('claude.json.')),
