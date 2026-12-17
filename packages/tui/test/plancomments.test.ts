@@ -1,0 +1,94 @@
+import type { CommentThread, TaskNode } from '@captain/protocol';
+import { describe, expect, test } from 'vitest';
+import { renderSource } from '../src/markdown.ts';
+import { EMPTY, type Data, type PlanDoc } from '../src/model.ts';
+import { fieldAt, quoteFor, threadLines, withComments } from '../src/plancomments.ts';
+
+const task = (id: string, title: string, brief: string): TaskNode =>
+  ({ id, parentId: null, title, brief, acceptance: '' }) as unknown as TaskNode;
+
+const d: Data = { ...EMPTY, nodes: [task('t_a', 'Login', 'line one\nline two\nline three')] };
+// "# Login", "", "line one", "line two", "line three", "", "## Plan", "", "prose here"
+const doc: PlanDoc = {
+  prose: 'prose here',
+  version: 1,
+  markdown: '# Login\n\nline one\nline two\nline three\n\n## Plan\n\nprose here\n',
+  sections: [
+    { taskId: 't_a' as never, field: 'title', line: 0, col: 2 },
+    { taskId: 't_a' as never, field: 'brief', line: 2, col: 0 },
+    { taskId: 't_a' as never, field: 'plan_prose', line: 8, col: 0 },
+  ],
+};
+
+const thread = (over: Partial<CommentThread>): CommentThread =>
+  ({
+    id: 'ct_1',
+    taskId: 't_a',
+    field: 'brief',
+    quote: 'line two',
+    state: 'open',
+    label: null,
+    anchor: { start: 9, end: 17 },
+    comments: [{ author: 'user', body: 'why?' }],
+    ...over,
+  }) as unknown as CommentThread;
+
+describe('quoteFor', () => {
+  test('whole lines of one field, with context either side', () => {
+    expect(quoteFor(d, doc, 3, 3)).toEqual({
+      taskId: 't_a',
+      field: 'brief',
+      quote: 'line two',
+      prefix: 'line one\n',
+      suffix: '\nline three',
+    });
+  });
+
+  test('a selection past the end of its field stays inside it', () => {
+    expect(quoteFor(d, doc, 3, 8)?.quote).toBe('line two\nline three');
+  });
+
+  test('lines that are no field (headings PLAN.md adds, blanks) cannot be quoted', () => {
+    expect(quoteFor(d, doc, 6, 6)).toBeNull();
+    expect(fieldAt(d, doc, 1)).toBeNull();
+  });
+});
+
+test('threadLines: quote lines, a node thread on its title line', () => {
+  expect(threadLines(d, doc, thread({}))).toEqual({ first: 3, last: 3 });
+  expect(threadLines(d, doc, thread({ field: 'node', anchor: null }))).toEqual({
+    first: 0,
+    last: 0,
+  });
+});
+
+describe('withComments', () => {
+  const rows = renderSource(doc.markdown, 60);
+  test('a thread goes under its line, which is marked; orphans gather at the end', () => {
+    const out = withComments(
+      d,
+      doc,
+      rows,
+      [thread({}), thread({ id: 'ct_2' as never, state: 'orphaned', anchor: null, quote: 'gone' })],
+      60,
+    );
+    const i = out.findIndex((r) => r.kind === 'comment');
+    expect(out[i - 1]).toMatchObject({ kind: 'md', src: 3, commented: true });
+    expect(out[i]).toMatchObject({ text: '  💬 你：why?' });
+    expect(out.at(-2)).toMatchObject({ tone: 'orphan' });
+    expect(out.at(-1)).toMatchObject({ text: '  💬 「gone」你：why?' });
+  });
+
+  test('a resolved thread folds to one line; with its text gone it sits under the title', () => {
+    const out = withComments(
+      d,
+      doc,
+      rows,
+      [thread({ state: 'resolved', anchor: null, quote: 'gone' })],
+      60,
+    );
+    const i = out.findIndex((r) => r.kind === 'comment');
+    expect(out[i - 1]).toMatchObject({ kind: 'md', src: 0, commented: false });
+    expect(out[i]).toMatchObject({ text: '  ✓ 已解决 · 你：why?（1 条）', tone: 'done' });
+  });
+});

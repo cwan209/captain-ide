@@ -5,6 +5,9 @@
 export type HitTarget =
   | { kind: 'home-focus'; focus: 'needs' | 'chat' | 'tasks' | 'tree' | 'links' }
   | { kind: 'task-focus'; focus: 'tree' | 'term' | 'links' }
+  | { kind: 'tab'; tab: 'task' | 'plan' }
+  | { kind: 'plan-focus'; focus: 'md' | 'tree' }
+  | { kind: 'plan-row'; index: number }
   | { kind: 'node'; id: string }
   | { kind: 'top'; id: string }
   | { kind: 'needs'; index: number }
