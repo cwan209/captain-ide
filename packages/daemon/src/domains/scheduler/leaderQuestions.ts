@@ -102,9 +102,12 @@ export class LeaderQuestions {
 const DECISION =
   /需要你(确认|决定|批准|回复|选|看)|请你|请确认|你确认一下|你来(决定|定)|由你(决定|定)|等你(确认|决定|批准|回复|的回复)|要不要|是否同意|请批准|please (confirm|approve|decide|let me know)|let me know|your (call|decision|approval)|should i\b|do you want|which (one|option)/i;
 
-/** Said only to rule something out: "nothing needs you", "不需要你处理". */
+/**
+ * Said only to rule something out ("nothing needs you", "不需要你处理") or as a condition for later
+ * ("在需要你决定时转交给你", Mac mini 12/17): neither asks anything now.
+ */
 const NEGATED =
-  /(不|无|没有|无需|不用)(需要你|等你|请你)|nothing needs you|no (action|decision) needed/i;
+  /(不|无|没有|无需|不用)(需要你|等你|请你)|(如果|若|当|(?<![现正还实存])在|一旦)[^。！!\n]{0,20}(需要你|等你)|(需要你|等你)[^。！!\n]{0,8}(时|的话)|nothing needs you|no (action|decision) needed|\bif (you|your) /i;
 
 /** The last paragraph of a turn asks the person something: a question mark, or a request to decide. */
 export function asksThePerson(text: string): boolean {

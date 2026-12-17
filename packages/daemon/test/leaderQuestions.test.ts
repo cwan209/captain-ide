@@ -10,6 +10,7 @@ describe('asksThePerson', () => {
     expect(asksThePerson('Drafted a fix. Please approve it with capi plan approve.')).toBe(true);
     expect(asksThePerson('计划已写好，需要你确认后再开始。')).toBe(true);
     expect(asksThePerson('新增子任务要你批准：请批准 t_1。')).toBe(true);
+    expect(asksThePerson('两个方案都可行，现在需要你确认用哪个。')).toBe(true);
   });
 
   test('status, or a question only earlier in the turn', () => {
@@ -30,5 +31,10 @@ describe('asksThePerson', () => {
       ),
     ).toBe(false);
     expect(asksThePerson('暂时不需要你确认什么。')).toBe(false);
+    expect(
+      asksThePerson(
+        '写 j2.txt 已完成。\n\n如果校验通过，本任务的两个文件都已就位。如果校验失败，我会按规则判断处理方式，并在需要你决定时转交给你。',
+      ),
+    ).toBe(false);
   });
 });
