@@ -99,6 +99,7 @@ export async function startStubDaemon(socketPath: string, userKey: string): Prom
         pickedRunId: null,
         repo: null,
         isOption: false,
+        noRepo: false,
         version: 1,
         createdAt: now(),
         updatedAt: now(),

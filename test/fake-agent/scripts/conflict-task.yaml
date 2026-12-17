@@ -1,0 +1,25 @@
+# A worker whose siblings all write the same file, so the second one to finish conflicts (12/17).
+# Sent back with a "merge conflict:" note, it merges its parent's branch, keeps both sides and
+# hands over again, as a real worker is told to.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    G="git -c user.name=fake -c user.email=fake@example.com"
+    TASK=$(capi whoami --json | $J data.taskId)
+    if capi task history "$TASK" --json | grep -q 'merge conflict:'; then
+      PARENT=$(capi task get "$TASK" --json | $J data.task.parentId)
+      $G merge "captain/$PARENT" >/dev/null 2>&1 || true
+      git show "captain/$PARENT:shared.txt" > shared.txt
+      echo "$TASK" >> shared.txt
+      git add shared.txt
+      $G commit -q --no-edit
+      capi task log "$TASK" --kind evidence --text "resolved shared.txt" --json
+    else
+      echo "$TASK" > shared.txt
+      git add -A
+      $G commit -q -m "work on $TASK"
+      capi task log "$TASK" --kind evidence --text "wrote shared.txt" --json
+    fi
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Handed over.'

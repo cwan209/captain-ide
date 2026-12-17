@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AskSchema } from '../entities/ask.ts';
 import { TaskSchema } from '../entities/task.ts';
 import { IdRefSchema, TaskIdSchema } from '../ids.ts';
 import { defineMethods, method } from './define.ts';
@@ -28,6 +29,26 @@ export const planMethods = defineMethods('plan', {
     cli: {
       positional: ['id'],
       examples: ['capi plan approve t_7f3a --expect-version 4'],
+    },
+  }),
+  submit: method({
+    summary:
+      "Say a draft plan is ready: file its review in the user's Needs you. Call it after building or revising the tree, not before.",
+    params: z.object({
+      /** The top-level task whose draft tree is ready. */
+      id: IdRefSchema,
+      /** What the reviewer should know: what changed since they sent it back, open questions. */
+      note: z.string().max(2000).optional(),
+    }),
+    /** The open review: a new one, or the one already open (submitting twice files one). */
+    result: z.object({ ask: AskSchema }),
+    mutates: true,
+    // Plans for the user to review come from Captain (or the user marking their own); a leader's drafts are its own to approve.
+    perm: { user: 'any', captain: 'any' },
+    cli: {
+      positional: ['id'],
+      fileArgs: ['note'],
+      examples: ['capi plan submit t_7f3a --note "split the API into two steps as you asked"'],
     },
   }),
   pick: method({

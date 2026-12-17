@@ -34,6 +34,7 @@ function task(name: string, over: Partial<Task> = {}): Task {
     pickedRunId: null,
     repo: null,
     isOption: false,
+    noRepo: false,
     version: 0,
     createdAt: T0,
     updatedAt: T0,

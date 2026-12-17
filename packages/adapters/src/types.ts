@@ -108,6 +108,11 @@ export interface SpawnSpec {
   model: string;
   effort?: string;
   cwd: string;
+  /**
+   * What cwd is (§15.2): `git` (default), the task's worktree; `plain`, the directory of a tree
+   * that works in no repository, shared by its tasks, with no branch to commit to.
+   */
+  place?: 'git' | 'plain';
   /** Continue `sessionRef` instead of starting it. */
   resume?: { note?: string };
   /**

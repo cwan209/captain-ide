@@ -90,7 +90,8 @@ export class AsksService {
 
   answer(ctx: Ctx, p: ParsedParamsOf<'ask.answer'>): { ask: Ask } {
     const out = this.publish(this.d.core().cmd.asks.answer(ctx, p), ctx);
-    if (ctx.dryRun !== true) {
+    // A plan review's answer is a send back: PlanReviews tells Captain, with what to do next.
+    if (ctx.dryRun !== true && out.ask.kind !== 'plan_review') {
       // Captain's run changes with every resume and checkpoint; its answer goes to whichever
       // Captain is running now, not the run that asked (that one has usually ended).
       const target =

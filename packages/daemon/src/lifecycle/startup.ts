@@ -91,6 +91,7 @@ interface Live {
   subscriptions: SubscriptionsService;
   verify: VerifyService;
   backups: DbBackups;
+  planReviews: PlanReviews;
 }
 
 /**
@@ -132,6 +133,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources: () => need().sources.service,
       subscriptions: () => need().subscriptions,
       verify: () => need().verify,
+      planReviews: () => need().planReviews,
       backups: () => need().backups,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
@@ -274,8 +276,11 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log,
     epoch: () => epoch,
     clock,
-    taskCwd: async (taskId) => (await git.worktrees.ensure(taskId)).path,
-    gitCommonDir: (cwd) => git.worktrees.commonDir(cwd),
+    taskCwd: async (taskId) => (await git.worktrees.place(taskId)).path,
+    isPlainTask: (taskId) => git.worktrees.isPlain(taskId),
+    // A plain directory has no git of its own; one that encloses it must not become writable.
+    gitCommonDir: async (cwd) =>
+      git.worktrees.isPlainPath(cwd) ? undefined : git.worktrees.commonDir(cwd),
     sandbox: config.sandbox,
     approvalWaitMs: config.approvalWaitMs,
     keyframeEveryMs: keyframeEveryMsFrom(
@@ -377,6 +382,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       const leader = routing.leaderFor(taskId);
       return leader === null ? 'user' : (`leader:${leader.id}` as const);
     },
+    startRun: (req, actor) => runs.service.startRun(req, actor),
+    defaultModel: config.defaultModel,
   });
   const finished = new FinishedTasks({
     core: () => core,
@@ -390,7 +397,6 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'plan-reviews' }),
     now: () => clock.now(),
-    settleMs: config.scheduler.settleMs,
     // Sent like the user's own dock message (it is their note), which also starts Captain if it is off;
     // with Captain open in a terminal it waits in the backlog instead.
     tellCaptain: async (text) => {
@@ -408,18 +414,27 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     // Their job is over: ending them is a normal exit, not a kill (#103 Mac mini).
     stopRun: (id) => runs.service.stopRun(id, { finished: true }),
     worktreeOf: async (taskId) => {
-      const wt = await git.worktrees.ensure(taskId);
-      const repo = await git.worktrees.repoFor(taskId);
-      return { path: wt.path, baseSha: wt.baseSha, repo };
+      const place = await git.worktrees.place(taskId);
+      return place.kind === 'git'
+        ? { path: place.path, baseSha: place.baseSha, repo: place.repo }
+        : { path: place.path, baseSha: null, repo: null };
     },
-    worktreeState: async (taskId) => git.worktrees.state((await git.worktrees.ensure(taskId)).path),
+    worktreeState: async (taskId) => git.worktrees.stateOf(await git.worktrees.place(taskId)),
     routeFor: (taskId) => {
       const leader = routing.leaderFor(taskId);
       return leader === null ? 'user' : (`leader:${leader.id}` as const);
     },
     // Read at each verification, so a changed config.json applies without a restart.
+    // A tree without a repository has no build or tests to run (§15.2): the verifier judges alone.
     commands: (repo) =>
-      verifyCommandsFor(loadAgentConfig(config.home).config, config.workspace, repo, realpathSync),
+      repo === null
+        ? []
+        : verifyCommandsFor(
+            loadAgentConfig(config.home).config,
+            config.workspace,
+            repo,
+            realpathSync,
+          ),
     bus,
     log: log.child({ domain: 'verify' }),
     now: () => clock.now(),
@@ -469,7 +484,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     clock,
     log: log.child({ domain: 'backup' }),
   });
-  live = { core, runs, git, captain, sources, subscriptions, verify, backups };
+  live = { core, runs, git, captain, sources, subscriptions, verify, backups, planReviews };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,

@@ -222,3 +222,67 @@ describe('tasks: log, history, archive', () => {
     expect(c.cmd.tasks.unarchive(c.ctx(), { id: root.id }).result.restored).toHaveLength(2);
   });
 });
+
+describe('tasks: no repository (§15.2)', () => {
+  test('top-level only; repo and noRepo exclude each other; setting one clears the other', () => {
+    const c = makeCore();
+    const root = newTask(c, 'research', undefined, { noRepo: true });
+    expect(root).toMatchObject({ noRepo: true, repo: null });
+    const kid = newTask(c, 'read', root.id);
+    expect(kid.noRepo).toBe(false);
+    // Repeating the tree's choice on a subtask is a no-op; contradicting it is refused.
+    expect(newTask(c, 'x', root.id, { noRepo: true }).noRepo).toBe(false);
+    expect(() => newTask(c, 'x2', root.id, { repo: 'alpha' })).toThrow(CaptainError);
+    const coded = newTask(c, 'code');
+    expect(() => newTask(c, 'x3', coded.id, { noRepo: true })).toThrow(/top-level task/);
+    expect(() => newTask(c, 'y', undefined, { noRepo: true, repo: 'alpha' })).toThrow(
+      /repo or noRepo/,
+    );
+    const withRepo = c.cmd.tasks.update(c.ctx(), {
+      id: root.id,
+      expectVersion: root.version,
+      patch: { repo: 'alpha' },
+    }).result.task;
+    expect(withRepo).toMatchObject({ repo: 'alpha', noRepo: false });
+    const back = c.cmd.tasks.update(c.ctx(), {
+      id: root.id,
+      expectVersion: withRepo.version,
+      patch: { noRepo: true },
+    }).result.task;
+    expect(back).toMatchObject({ repo: null, noRepo: true });
+    expect(() =>
+      c.cmd.tasks.update(c.ctx(), {
+        id: kid.id,
+        expectVersion: kid.version,
+        patch: { noRepo: true },
+      }),
+    ).toThrow(/top-level/);
+  });
+
+  test('noRepo cannot change once the tree has a worktree; a move keeps the tree’s place', () => {
+    const c = makeCore();
+    const root = newTask(c, 'code');
+    c.cmd.worktrees.record(c.ctx(), {
+      taskId: root.id,
+      repo: '/r',
+      path: '/w/x',
+      branch: `captain/${root.id}`,
+      baseSha: 'a'.repeat(40),
+    });
+    expect(() =>
+      c.cmd.tasks.update(c.ctx(), {
+        id: root.id,
+        expectVersion: root.version,
+        patch: { noRepo: true },
+      }),
+    ).toThrow(/worktrees/);
+    const plain = newTask(c, 'plain', undefined, { noRepo: true });
+    const kid = newTask(c, 'kid', plain.id);
+    const out = c.cmd.tasks.move(c.ctx(), {
+      id: kid.id,
+      expectVersion: kid.version,
+      newParentId: null,
+    }).result.task;
+    expect(out).toMatchObject({ parentId: null, noRepo: true, repo: null });
+  });
+});

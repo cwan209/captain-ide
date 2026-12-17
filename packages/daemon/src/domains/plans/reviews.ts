@@ -1,5 +1,6 @@
 import type { Core, Ctx } from '@captain/core';
 import {
+  CaptainError,
   isLive,
   shortId,
   type Ask,
@@ -17,8 +18,6 @@ export interface PlanReviewsDeps {
   /** The user's note on a plan they sent back reaches Captain, who drafted it. */
   tellCaptain(text: string): Promise<void>;
   now(): string;
-  /** Wait this long after the last task change before filing a review, so a tree built call by call is filed once, whole. */
-  settleMs: number;
 }
 
 /** Answer written on a review closed because its plan was approved (by anyone, any client). */
@@ -29,47 +28,68 @@ export const APPROVED = 'approved';
  * or its split of an approved one, #120) wait for the user's plan.approve on the root, so they must
  * show up where the user looks, not only in chat.
  *
- * The rule is stateless, so a restart or a missed event changes nothing: a tree waiting for approval
- * (see draftRoots) has one open review, unless its last review was closed (sent back, or dismissed) after the last
- * change anywhere in its subtree. Approving its drafts, cancelling or archiving the root closes its review.
- * Answering a review instead of approving it is "send back": the note goes to Captain, the tree stays a
- * draft, and Captain's next change to it files a fresh review.
+ * A review is filed when Captain says the plan is ready (`plan.submit`), not when the tree goes quiet:
+ * a timer filed reviews of half-built trees mid-edit (Mac mini 12/17), which y could then approve
+ * (Luke 12/17: Captain says it is done, then the review opens). As a net for a Captain that forgets,
+ * the end of each Captain turn files reviews for trees changed since their last review closed.
+ * Approving its drafts, cancelling or archiving the root closes its review. Answering a review instead
+ * of approving it is "send back": the note goes to Captain, the tree stays a draft until it submits again.
  */
 export class PlanReviews {
   private readonly d: PlanReviewsDeps;
-  private off: (() => void) | null = null;
-  private timer: NodeJS.Timeout | null = null;
+  private off: (() => void)[] = [];
 
   constructor(deps: PlanReviewsDeps) {
     this.d = deps;
   }
 
   start(): void {
-    if (this.off !== null) return;
-    this.off = this.d.bus.on('core.events', (events) => {
-      this.forwardSentBack(events);
-      if (!events.some((e) => e.entity === 'task')) return;
-      // Closing is immediate (an approved plan must leave Needs you at once); filing waits for the tree to settle.
-      this.closeStale();
-      this.poke();
-    });
+    if (this.off.length > 0) return;
+    this.off.push(
+      this.d.bus.on('core.events', (events) => {
+        this.forwardSentBack(events);
+        if (events.some((e) => e.entity === 'task')) this.closeStale();
+      }),
+      this.d.bus.on('run.changed', (run) => {
+        if (run.role === 'captain' && run.state === 'idle') this.fileMissing();
+      }),
+    );
     this.closeStale();
-    this.fileMissing();
   }
 
   stop(): void {
-    this.off?.();
-    this.off = null;
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = null;
+    for (const off of this.off) off();
+    this.off = [];
   }
 
-  private poke(): void {
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      if (this.off !== null) this.fileMissing();
-    }, this.d.settleMs);
+  /** `plan.submit`: the tree holding `ref` is ready; its open review (filed now if none). */
+  submit(ref: string, note: string | undefined, actor: Ctx['actor']): { ask: Ask } {
+    const core = this.d.core();
+    const nodes = core.query.tasks.nodes();
+    const { task } = core.query.tasks.get({ id: ref });
+    const node = nodes.get(task.id);
+    const top = node === undefined ? null : topOf(nodes, node);
+    const tree = top === null ? undefined : this.draftRoots().get(top);
+    if (tree === undefined) {
+      throw new CaptainError(
+        'validation',
+        `no draft plan to review under ${shortId(task.id)}: its tree has no live draft task, or a leader runs it`,
+        'create the subtasks without --phase (drafts), then submit the top-level task',
+      );
+    }
+    const open = this.reviewsOf(tree.root.id).find((a) => a.state === 'open');
+    if (open !== undefined) return { ask: open };
+    const out = core.cmd.asks.create(
+      { actor, now: this.d.now() },
+      {
+        kind: 'plan_review',
+        routeTo: 'user',
+        taskId: tree.root.id,
+        body: reviewBody(tree.root, note),
+      },
+    );
+    this.d.bus.emit('core.events', out.events);
+    return out.result;
   }
 
   /**
@@ -116,12 +136,15 @@ export class PlanReviews {
           .map((a) => a.answeredAt ?? a.createdAt)
           .reduce<string | null>((m, t) => (m === null || t > m ? t : m), null);
         if (lastClosed !== null && lastClosed > changedAt) continue;
-        const out = this.d
-          .core()
-          .cmd.asks.create(
-            { actor: 'system', now: this.d.now() },
-            { kind: 'plan_review', routeTo: 'user', taskId: root.id, body: reviewBody(root) },
-          );
+        const out = this.d.core().cmd.asks.create(
+          { actor: 'system', now: this.d.now() },
+          {
+            kind: 'plan_review',
+            routeTo: 'user',
+            taskId: root.id,
+            body: reviewBody(root, undefined),
+          },
+        );
         this.d.bus.emit('core.events', out.events);
       }
     } catch (err) {
@@ -171,7 +194,8 @@ export class PlanReviews {
         ask.answer,
         '',
         `Revise the draft tree (capi task set / task new / task move / task block); it stays a draft. ` +
-          `Your next change files a fresh review in their Needs you. Do not approve it yourself.`,
+          `When it is ready, run \`capi plan submit ${shortId(root.id)} --note "<what you changed>"\` ` +
+          `to put it back in their Needs you. Do not approve it yourself.`,
       ].join('\n');
       this.d.tellCaptain(text).catch((err: unknown) => {
         this.d.log.warn('could not tell Captain about a sent-back plan', {
@@ -198,11 +222,16 @@ function topOf(nodes: ReadonlyMap<TaskId, TaskNode>, n: TaskNode): TaskId | null
   return cur?.id ?? null;
 }
 
-function reviewBody(root: TaskNode): string {
+/** Separates the fixed text from the submitter's note, which the TUI shows on the card. */
+export const NOTE_MARK = '\n---\n';
+
+function reviewBody(root: TaskNode, note: string | undefined): string {
   const id = shortId(root.id);
-  return [
+  const n = note?.trim() ?? '';
+  const body = [
     `Plan draft "${root.title}" waits for your review.`,
     `Approve: capi plan approve ${id} --expect-version <version> (TUI: y). ` +
       `Send it back to Captain with a note: capi ask answer <this ask> --text "..." (TUI: n).`,
   ].join('\n');
+  return n === '' ? body : `${body}${NOTE_MARK}${n}`;
 }

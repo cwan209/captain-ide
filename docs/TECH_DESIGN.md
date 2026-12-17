@@ -755,12 +755,14 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
 未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
-`plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给每个活的顶层草稿树开一条
-`plan_review` ask（给用户，作者 system），树建好后等 settle 再开，一棵树只有一条。“等批”的树 = 活的顶层树里有活的草稿节点（草稿根，或 Captain 把已批准任务拆成的草稿子任务，#120），且根上没有活的 leader（leader 下面的草稿由 leader 自己批）。草稿都批完 → 这条 ask 记为 answered `approved`；
-取消或归档 → dismissed。**回答它就是打回**：备注以用户消息发给 Captain（Captain 没在跑就由这条消息启动），树保持草稿；
-之后子树里任何改动会重开一条新的。规则是无状态的（"没有开着的 review，且最近一次关闭早于子树最后一次改动 → 开一条"），
-重启后照算，不会重复。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；
-卡片列出批准会被拒的叶子（缺 brief / 完成条件）。不改协议（`plan_review` 在 v1 就有）。
+`plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给“等批”的树开一条
+`plan_review` ask（给用户），一棵树只有一条。“等批”的树 = 活的顶层树里有活的草稿节点（草稿根，或 Captain 把已批准任务拆成的草稿子任务，#120），
+且根上没有活的 leader（leader 下面的草稿由 leader 自己批）。**什么时候开**：Captain 建完/改完树后跑 `capi plan submit <根> --note "…"`
+（协议 1.12.0，`plan.submit`，备注显示在卡片上）；不再按“树停 3 秒”自动开（Mac mini 12/17 发现会开出半成品，Luke 定：Captain 说好了才开）。
+兜底：每次 Captain 回合结束，给“没有开着的 review，且最近一次关闭早于子树最后一次改动”的等批树开一条（作者 system）。
+草稿都批完 → answered `approved`；取消或归档 → dismissed。**回答它就是打回**：备注以用户消息发给 Captain（Captain 没在跑就由这条消息启动），
+树保持草稿，Captain 改完再 submit。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；
+卡片列出批准会被拒的叶子（缺 brief / 完成条件）、没选的拆分方案、Captain 的备注。
 
 ### 5.5 评论（计划评审）
 
@@ -2056,6 +2058,7 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
 - 树里只要有一个 worktree，repo 就不能再改，也不能把子树移到另一个仓库的树下：分支都在原仓库里。
   `worktrees.repo` 记下实际用的仓库，之后的合并、清理都按它来。删除时的分支清理项写成 `<repo>::<branch>`。
 - 建任务和改 repo 时，daemon 当场检查路径是不是 git 仓库；workspace 不是仓库、任务又没给 repo 时，报错里会提示加 `--repo`。
+  12/17 起这个检查提前到建批准态任务和批准计划时（§15.2）。
 - Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。
 - `verify` 可以按仓库分（12/16 Luke：缺口要补）：`config.json` 里 `verify.repos` 以仓库名（workspace 下的目录）或绝对路径为键，
   值是这个仓库自己的命令列表；没有条目的仓库用共用的 `verify.commands`。按 worktree 实际来自的仓库匹配（软链接先解开）。
@@ -2064,6 +2067,34 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
   ```json
   { "verify": { "commands": ["make check"], "repos": { "captain-ide": ["pnpm verify"], "api": ["go test ./..."] } } }
   ```
+
+### 15.2 不用仓库的任务（12/17，Luke 同意）
+
+Luke：“一个 task 不一定是写代码的，它可以是任何事”（调研、写文档、运维）。以前每个 run 都在 git worktree 里，
+没有仓库的任务直到启动才失败（Luke 正式安装里的子任务 A-2：“workspace ~/repos is not a git repository”）。改为：
+
+- 顶层任务可以标 `noRepo`（协议 1.13.0，`capi task new … --no-repo`，`capi task set <id> --no-repo`）。和 `repo` 互斥：
+  设其中一个就清掉另一个。子任务跟着树走，不能单独设。树里有了 worktree 就不能再改（和 §15.1 一样）。
+- 这样的树没有 worktree、分支、提交、集成分支、PR。整棵树共用一个普通目录 `~/.captain/worktrees/<顶层任务 id>/`
+  （放在 worktrees 目录下，信任写入/撤销、孤儿扫描、删除都按 worktree 的路子走）。共用而不是每个任务一个：
+  后面的任务要读前面任务写出来的文件，这里没有“合并”这一步。
+- worker/leader 的角色提示换成无仓库版：把产出写成这个目录里的文件，不要 `git init`，不要覆盖别的任务的文件，
+  evidence 写清是哪些文件。leader 照旧只读（沙箱里整个目录只读）。
+- 验证：不跑 `verify.commands`（那是仓库的构建/测试），只有 verifier 按验收标准判；verifier 前后对比目录里每个文件的
+  路径、大小、修改时间（代替 HEAD + `git status`），变了就作废。
+- `code.*`：`code.diff` 返回 `view: none` 并说明原因；`code.tree`/`code.read`/`code.search` 直接读这个目录
+  （search 的 `engine` 是 `scan`）。
+- 归档不动这个目录（里面是唯一一份产出）；删除时目录非空就像有未提交改动一样拒绝，`--force` 才删。
+- **仓库在任务能跑之前就要定下来**，不再等到启动时失败：
+  - 建一个批准态的顶层任务（人在 TUI/CLI 建的默认就是批准态）、在批准态的树下建子任务、`plan.approve`，
+    都要求树的位置能解析：`noRepo`，或 `repo`/workspace 是 git 仓库。否则报 validation 错误，提示里给出
+    `capi task set <root> --repo … --expect-version N` 或 `--no-repo`，以及 `capi repos`。草稿可以先不定。
+  - 把批准态的树改回 workspace（`repo: null` 或 `noRepo: false`）也要检查。
+  - 新方法 `system.repos`（`capi repos`）列出 workspace 下的仓库，以及 workspace 本身是不是仓库。
+  - TUI 新建任务（`^b c`）：workspace 不是仓库时，第二步问“在哪个仓库”，列出仓库名，`-` 表示不用仓库。
+  - Captain 的提示：不是仓库里的代码的活用 `--no-repo`；拿不准用哪个仓库、或要不要仓库，就问。
+- 调度器顺带修（同一段代码，12/17 Luke 的安装暴露）：启动失败的 stuck ask 每个任务只留一条（以前每次 daemon 重启
+  就多一条，3 次重启攒了 9 条），之后成功启动就关掉它；leader 启动失败也建 ask（以前只写日志）；ask 正文带上错误的 hint。
 
 Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 
@@ -2504,7 +2535,7 @@ main ──●──────────────────────
 - 集成分支就是父任务自己的 `captain/<task>` 分支，在它的 worktree 里（leader 就在这里跑）。子任务第一次要 worktree 时，先确保父任务的 worktree 在，
   把父任务下已经 done、还没合进去的子任务合进父分支，再从父分支的 HEAD 切。所以等着别的任务的子任务一开始就有前置任务的代码。
 - 子任务变成 done 时 daemon 立刻在父 worktree 里 `git merge --no-ff`（"Merge captain/<t>: <标题>"，一个子任务一个合并提交），记 `merged_sha`。
-  这是本地合并，不走 PR：子任务 PR 指向父分支那一步等 #105 再说。冲突就 `merge --abort`，父分支不动，发一条 `stuck` ask（leader 或人），同一对 HEAD 只报一次。
+  这是本地合并，不走 PR：子任务 PR 指向父分支那一步等 #105 再说。冲突就 `merge --abort`，父分支不动；然后（12/17 Luke：worker 遇到冲突要自己修，不是停下）把子任务从 done 退回 todo，记一条 `merge conflict:` 笔记，续上它上一个 worker 的会话（没有就新开一个），告诉它 `git merge <父分支>`、两边的改动都保留、提交、重跑检查、再交 verify；重新验证 PASS 后变 done，下一次合并就干净了。同一任务最多退回 `MAX_CONFLICT_FIXES`（2）次（数笔记，重启后也算），之后或非冲突的合并失败才发 `stuck` ask（leader 或人），同一对 HEAD 只报一次。给 worker 的消息里写明冲突归它解（角色提示里"冲突不要停"和"git merge 可以"由 #105 的 PR 154 改）。
 - `task_commits`：run 变 idle 或结束时扫它任务 worktree 的 `git rev-list --first-parent --no-merges <base_sha>..HEAD`；父任务因此只记自己的提交，不记合进来的子任务。
   `capi task commits <task>` 看分支、base、merged_sha 和提交。trailer（prepare-commit-msg）没做：要改仓库配置（worktreeConfig），先不动。
 - 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。

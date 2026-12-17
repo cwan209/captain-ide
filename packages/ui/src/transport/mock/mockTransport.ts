@@ -346,6 +346,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         pickedRunId: null,
         repo: null,
         isOption: false,
+        noRepo: false,
         version: 1,
         createdAt: ts(),
         updatedAt: ts(),

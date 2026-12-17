@@ -65,11 +65,11 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
     );
     expect(git(join(ws, 'alpha'), 'branch', '--list', 'captain/*')).toBe('');
 
-    // A tree without a repository, in a workspace that is not one, says how to fix it.
-    const { task: lost } = await w.capJson<{ task: Task }>`task new ${'No repo'}`;
-    const failed = await w.cap`run start ${lost.id} --json`;
-    expect(failed.code).not.toBe(0);
-    expect(failed.stdout + failed.stderr).toContain('--repo');
+    // A tree without a repository, in a workspace that is not one, is refused when made, with the
+    // fix (§15.2); before, it failed only when its first run started.
+    const lost = await w.cap`task new ${'No repo'} --json`;
+    expect(lost.code).not.toBe(0);
+    expect(lost.stdout + lost.stderr).toContain('--repo');
 
     const report = await checkInvariants(w);
     expect(report.violations).toEqual([]);

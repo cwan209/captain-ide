@@ -13,6 +13,7 @@ import {
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { StartRunRequest } from '../runs/index.ts';
+import { clearStartFailure, raiseStartFailure } from './stuck.ts';
 
 export interface LeaderDeps {
   core(): Core;
@@ -44,6 +45,8 @@ Your job:
   can't, hand it to the person with \`capi ask route <id> --route-to user\`.
 - Keep the subtree right: add work with \`capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …\`,
   then \`capi plan approve <id> --expect-version <v>\`; change order with \`capi task block\` / \`unblock\`.
+- A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
+  resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (\`capi run start <task>\`), change it, or ask the person.
 - When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
@@ -293,9 +296,16 @@ export class Leaders {
       this.d.bus.emit('core.events', out.events);
       this.notes.delete(root.id);
       this.d.log.info('leader started', { task: root.id, run: run.id });
+      clearStartFailure({ core, bus: this.d.bus, now: this.d.now() }, root.id);
     } catch (err) {
       this.failed.set(root.id, root.version);
       this.d.log.error('could not start a leader', { task: root.id, ...errorFields(err) });
+      // Only a log line before (12/17): the tree just sat there, and nobody saw why.
+      try {
+        raiseStartFailure({ core, bus: this.d.bus, now: this.d.now() }, root, 'the leader of', err);
+      } catch (askErr) {
+        this.d.log.error('could not raise an ask', errorFields(askErr));
+      }
     }
   }
 

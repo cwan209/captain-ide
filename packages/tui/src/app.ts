@@ -1526,8 +1526,13 @@ export class App {
   }
 
   private submitPrompt(p: Prompt, text: string): void {
-    const { kind, taskId, version } = p;
+    const { kind, taskId, version, title } = p;
     const store = this.deps.store;
+    const created = (task: { id: string }) => {
+      this.ui.homeTask = task.id;
+      this.ui.screen = { kind: 'home' };
+      this.ui.homeFocus = 'tasks';
+    };
     if (kind === 'edit' && taskId !== undefined && version !== undefined && p.field) {
       const field = p.field;
       // Clearing the model means "use the default"; an empty title is not allowed.
@@ -1564,11 +1569,36 @@ export class App {
     }
     if (kind === 'new') {
       void this.act(async () => {
-        const { task } = await store.call('task.create', { title: text });
-        this.ui.homeTask = task.id;
-        this.ui.screen = { kind: 'home' };
-        this.ui.homeFocus = 'tasks';
-      }, `已建「${text}」`);
+        // A workspace of repositories (§15.1) leaves the choice to the person, made here and not
+        // when the first agent fails to start (§15.2).
+        const ws = await store.call('system.repos', {});
+        if (!ws.workspaceIsRepo) {
+          const names = ws.repos.length > 0 ? ws.repos.join(' / ') : '工作区下没有仓库';
+          this.ui.prompt = {
+            kind: 'repo',
+            label: `「${text}」在哪个仓库（${names}；- = 不用仓库）`,
+            text: '',
+            title: text,
+          };
+          // Set after an await: nothing else redraws, and keys typed meanwhile went to a prompt
+          // nobody could see (Mac mini 12/17).
+          this.schedule();
+          return;
+        }
+        created((await store.call('task.create', { title: text })).task);
+        this.flash(`已建「${text}」`);
+      }, '');
+      return;
+    }
+    if (kind === 'repo') {
+      if (title === undefined) return;
+      const where = text === '-' ? { noRepo: true } : { repo: text };
+      void this.act(
+        async () => {
+          created((await store.call('task.create', { title, ...where })).task);
+        },
+        text === '-' ? `已建「${title}」（无仓库）` : `已建「${title}」（仓库 ${text}）`,
+      );
       return;
     }
     if (kind === 'rename') {

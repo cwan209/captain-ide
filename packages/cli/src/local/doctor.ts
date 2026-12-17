@@ -506,12 +506,20 @@ export async function runChecks(d: DoctorDeps): Promise<Check[]> {
       summary: 'no workspace set: the daemon works in its own directory',
       fix: `install.sh --workspace <repo>, or set CAPTAIN_WORKSPACE and ${CLI_NAME} daemon install`,
     });
-  } else if (!existsSync(join(ws, '.git'))) {
+  } else if (!existsSync(ws)) {
     add({
       id: 'workspace',
       status: 'fail',
-      summary: `${ws} is not a git repository`,
-      fix: 'point --workspace at the repository Captain works in',
+      summary: `${ws} does not exist`,
+      fix: 'point --workspace at the repository, or the directory of repositories, Captain works in',
+    });
+  } else if (!existsSync(join(ws, '.git'))) {
+    // A directory of repositories is a workspace too (§15.1): top-level tasks name theirs with
+    // --repo, or --no-repo for work without one (§15.2).
+    add({
+      id: 'workspace',
+      status: 'ok',
+      summary: `${ws} (not a repository itself: each top-level task picks one with --repo, or --no-repo)`,
     });
   } else {
     add({ id: 'workspace', status: 'ok', summary: ws });

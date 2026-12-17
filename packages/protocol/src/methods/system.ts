@@ -72,6 +72,22 @@ export const systemMethods = defineMethods('system', {
     cli: { hidden: true, examples: ['capi system clockAdvance --by 20m'] },
   }),
 
+  repos: method({
+    summary:
+      'The workspace and the repositories in it (§15.1): what a top-level task can pick with --repo, or --no-repo for work without one.',
+    params: z.object({}),
+    result: z.object({
+      workspace: z.string(),
+      /** The workspace is itself a repository: a task without repo or noRepo works in it. */
+      workspaceIsRepo: z.boolean(),
+      /** Directory names under the workspace that hold a repository (bare ones too), sorted. */
+      repos: z.array(z.string()),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { path: ['repos'], examples: ['capi repos --json'] },
+  }),
+
   orphans: method({
     summary:
       'Files no task or run accounts for: run directories and worktrees (§5.9). Listed, never removed on their own.',

@@ -20,6 +20,7 @@ import type { Bus } from '../bus.ts';
 const UNFINISHED = RunStateSchema.options.filter((s) => !isTerminal(s));
 import { parseDuration, type Clock } from '../clock.ts';
 import { branchTarget, Worktrees } from '../domains/git/index.ts';
+import type { PlanReviews } from '../domains/plans/reviews.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import { CodeService } from '../domains/code/index.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
@@ -64,6 +65,8 @@ export interface HandlerDeps {
   sources(): SourcesService;
   subscriptions(): SubscriptionsService;
   verify(): VerifyService;
+  /** Needs-you reviews of draft plans (plan.submit). */
+  planReviews(): PlanReviews;
   /** The daily DB backup (§5.7). */
   backups(): DbBackups;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
@@ -182,6 +185,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
       return { now: d.clock.now() };
     },
 
+    'system.repos': () => d.worktrees().repos(),
     'system.orphans': async () => ({
       runDirs: await d.runs().orphanRunDirs(),
       worktrees: await d.worktrees().orphans(),
@@ -217,12 +221,38 @@ export function createHandlers(d: HandlerDeps): Handlers {
         const draft = p.option === true || (planned.phase ?? parentPhase) === 'draft';
         d.limits.createTask(h.caller, p.parentId, d.core(), draft);
       }
+      // Runnable work must know where it runs (§15.2); a draft may settle it before approval.
+      if (planned.parentId === undefined) {
+        if ((planned.phase ?? 'approved') === 'approved' && planned.repo === undefined) {
+          await d.worktrees().requireRepo({
+            title: planned.title,
+            repo: null,
+            noRepo: planned.noRepo === true,
+          });
+        }
+      } else {
+        const parent = d.core().query.tasks.get({ id: planned.parentId }).task;
+        if ((planned.phase ?? parent.phase) === 'approved') {
+          await d.worktrees().requireRepo({ taskId: parent.id });
+        }
+      }
       return run(d.core().cmd.tasks.create(ctx(h), planned), h);
     },
     'task.get': (p) => d.core().query.tasks.get(p),
     'task.tree': (p) => d.core().query.tasks.tree(p),
     'task.update': async (p, h) => {
       if (typeof p.patch.repo === 'string') await d.worktrees().resolveRepo(p.patch.repo);
+      // Taking an approved tree's place away (back to the workspace) must still leave it one.
+      if (p.patch.repo === null || p.patch.noRepo === false) {
+        const { task } = d.core().query.tasks.get({ id: p.id });
+        if (task.parentId === null && task.phase === 'approved') {
+          await d.worktrees().requireRepo({
+            title: task.title,
+            repo: p.patch.repo === null ? null : task.repo,
+            noRepo: p.patch.noRepo ?? (p.patch.repo === null ? false : task.noRepo),
+          });
+        }
+      }
       return run(d.core().cmd.tasks.update(ctx(h), p), h);
     },
     'task.move': (p, h) => run(d.core().cmd.tasks.move(ctx(h), p), h),
@@ -261,7 +291,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'code.read': (p) => code().read(p),
     'code.tree': (p) => code().tree(p),
     'code.search': (p) => code().search(p),
-    'plan.approve': (p, h) => {
+    'plan.approve': async (p, h) => {
       // The perm table lets a leader approve within its subtree; the top-level plan stays a person's
       // call (or Captain's on their behalf), so a leader cannot approve its own task's plan.
       const own = h.caller.run?.taskId ?? null;
@@ -275,7 +305,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
           );
         }
       }
+      // Approval makes the tree runnable: settle its repository now, not at its first start.
+      await d.worktrees().requireRepo({ taskId: p.id });
       return run(d.core().cmd.plans.approve(ctx(h), p), h);
+    },
+    'plan.submit': (p, h) => {
+      if (h.opts.dryRun === true)
+        throw new CaptainError('validation', 'plan.submit has no dry run');
+      return d.planReviews().submit(p.id, p.note, ctx(h).actor);
     },
     'plan.pick': (p, h) => {
       // Like plan.approve: the split of a top-level task is the person's pick, not its leader's.
@@ -312,7 +349,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
     // §5.9: core deletes rows and purges events in one transaction; directories and branches go after.
     'task.delete': async (p, h) => {
       const state = await d.worktrees().inspect(p.id);
-      if (h.opts.dryRun !== true) Worktrees.refuseDirty(state, p.force);
+      // A tree without a repository keeps its work only in its directory (§15.2): files there
+      // count like uncommitted work.
+      const withPlain =
+        state.plain !== null && state.plain.files.length > 0
+          ? { ...state, dirty: [...state.dirty, state.plain] }
+          : state;
+      if (h.opts.dryRun !== true) Worktrees.refuseDirty(withPlain, p.force);
       // Merged branches hold nothing the default branch lacks; unmerged ones only with --delete-branches.
       const deleteBranches = (
         p.deleteBranches === true ? [...state.merged, ...state.unmerged] : state.merged
@@ -320,12 +363,15 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const r = run(d.core().cmd.tasks.delete(ctx(h), { id: p.id, deleteBranches }), h);
       const bytesFreed = await d.runs().logBytes(r.logPaths);
       if (h.opts.dryRun !== true && r.cleanupJobId !== null) await d.cleanup(r.cleanupJobId);
+      if (h.opts.dryRun !== true && state.plain !== null) {
+        await d.worktrees().removePlain(state.plain.path);
+      }
       // PRs arrive with the GitHub source (M2 line F).
       return {
         tasks: r.tasks,
         runs: r.runs,
         bytesFreed,
-        dirtyWorktrees: state.dirty.map((w) => w.path),
+        dirtyWorktrees: withPlain.dirty.map((w) => w.path),
         unmergedBranches: p.deleteBranches === true ? [] : state.unmerged,
         openPrs: [],
       };
