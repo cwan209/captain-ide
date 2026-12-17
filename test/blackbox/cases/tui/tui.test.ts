@@ -88,6 +88,8 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
     tui.write(']');
     const page = await tui.waitFor('y 接管终端');
     expect(page).toContain('touch approved.txt');
+    // Why and where to answer lead the card: collapsed, it used to cut exactly that off.
+    expect(page).toContain('Answer it in');
     expect(page).not.toContain('y 允许');
 
     tui.write('y');
@@ -100,6 +102,13 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
     // Nothing was decided in Captain: the dialog in the terminal is what answers.
     const asks = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
     expect(asks.items.every((a) => a.state !== 'answered')).toBe(true);
+    // Answering the dialog in the terminal hands the run back on its own (web, Mac mini 12/17).
+    tui.write('1\r');
+    const back = await until(async () => {
+      const r = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
+      return r.takenOver ? undefined : r;
+    }, 30_000);
+    expect(back.takenOver).toBe(false);
     tui.write(`${CTRL_B}d`);
     await tui.exited;
   });
