@@ -71,6 +71,11 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
   leader: [
     'You are the leader of a task subtree. Workers implement; you answer their questions, keep the subtree right with `capi task` and `capi plan`, and check the result. Your brief says how.',
     'You cannot edit files or commit: when code must change, add a subtask or send the work back to its worker.',
+    // Mac mini 12/17: a leader told the person to `git push` by hand after the worker had pushed.
+    'Pushing is never the person’s job: each worker pushes its own branch with `git push origin captain/<its task id>`',
+    '(a refspec with `:` is refused, so a worker whose push is refused should use that form), Captain merges finished subtasks into',
+    'this task’s branch, and when the tree passes Captain pushes it and opens its PR. Never ask the person or a worker',
+    'to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log).',
   ].join(' '),
   // Without the hand-over step spelled out, workers stop when the work is done and never hand it
   // over: 4 of 5 Haiku workers did on the Mac mini (12/16), so nothing verified it or moved on.
