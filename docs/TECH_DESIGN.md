@@ -1696,7 +1696,7 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   `git checkout -b/-B/--orphan`：Luke 的全局 CLAUDE.md 允许 agent 读，里面"改动先开 worktree"那条曾让 worker 提交到自建分支上。
   沙箱拦下的网络请求（不在 allowedDomains 里的 host）不走 PermissionRequest：Claude 在本轮结束约 6 秒后只发一个 Notification
   （`permission_prompt`，"A sandboxed command needs network access"），在自己的终端里等人按 ctrl+x o/y。适配器把它翻成
-  `blocked{kind:'network'}`（协议 1.8.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
+  `blocked{kind:'network'}`（协议 1.9.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
   写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
@@ -2375,7 +2375,7 @@ Luke 要在应用里能简单地读代码：看 git diff、看 PR diff（包括 
 | git 数据 | daemon 里调用系统 `git` 命令 | 不引入 nodegit 这类原生模块 |
 | PR 数据 | `gh` + 本地 `git fetch` PR 的 ref，然后本地 diff | 本地 diff 有完整文件上下文，跳转也能用；只用 API 的 patch 做不到 |
 | 跳转（默认） | **tree-sitter**（`web-tree-sitter`，WASM，无原生模块）建符号索引 + **ripgrep** 找引用 | 零配置，任何语言有语法就能用，但是启发式 |
-| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT） | 快 |
+| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT）；#106 先用 `git grep`，见 §19.4 | 快 |
 
 Monaco 的 bundle 不小（几 MB），在 Electron 里本地加载没有网络问题，可以接受；需要按 Electron 的 CSP 配好它的 web worker。
 
@@ -2482,6 +2482,23 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - 代码位置：`daemon/src/code/`（`git.ts`、`gh.ts`、`search.ts`、`symbols/treesitter.ts`、`prRevisions.ts`），
   `ui/src/features/code/`（`CodeView.tsx`、`DiffView.tsx`、`FileTree.tsx`、`QuickOpen.tsx`、`monacoSetup.ts`、`providers.ts`）。
 - 大文件和二进制：超过 1 MB 的文件默认不渲染，diff 里二进制只显示"已修改"。
+
+实现（#106，协议 1.8.0；`daemon/src/domains/code/`）：
+- 先做了 `code.diff`、`code.read`、`code.tree`、`code.search`，全部只读、`READ_ANY`。`code.prRevisions` 和跳转三件套留到 M5。
+- `code.diff <task> [path]` 按 §19.3 自动选视图：有合并提交 → `merged`（`M^1..M`）；有活的 worktree → `worktree`（对它和父分支的分叉点，含未提交和未跟踪文件）；
+  只剩分支 → `branch`（`父分支...任务分支`）；有开过 worktree 的子任务 → `tree`（父分支整体，每个文件标出改过它的**已合并**子任务；未合并的子任务放在
+  `pending` 里各带自己的 diff；两个以上子任务改过的文件进 `overlaps`）；什么都没有 → `none`。"按子任务筛选"就是对那个子任务调 `code.diff`。
+  带 `path` 时返回该文件的 patch，超过 `maxBytes`（默认 1 MB）截断。
+- 没有给任务时，`read/tree/search` 读默认分支的提交，不读 Luke 工作区里没提交的东西。
+- 搜索暂用 `git grep`（`--untracked`、`-I`、默认按字面），不是 ripgrep：daemon 只许经 `git/git.ts` 起子进程，加 rg 要再开一个例外；结果里 `engine` 字段留了口子。
+- 路径：拒绝绝对路径、`..`、NUL；worktree 里先 `realpath`，链接指到 worktree 外一律 `forbidden`。
+- 读活的 worktree 时，把仓库配置里所有 `filter.*` 驱动用 `-c filter.X.clean=` 等关掉，再加 `--no-ext-diff --no-textconv`：agent 能写仓库配置，daemon 不能替它执行命令。
+
+界面（#107）：TUI 是主客户端（Luke 12/16），网页只做简版。
+- TUI 任务页：Links 顶上一组"改动"，是**树上选中节点**的 `code.diff`（选节点 = 筛 diff）：文件 `M path +3 −1`，`⚠` = 两个以上子任务改过；
+  `⏳ 子任务 未合并`，enter 就在树上选中它；文件上 enter 弹出着色的 patch（可滚动）。树节点显示"批次 N"（列表视图和节点详情），
+  关键路径上没做完的子任务方框画紫（红框已给 #103 的"要你处理"）。"证据"里的 verdict 用 #103 的逐节点行。
+- 网页简版（任务详情）：缩进树（批次、关键路径）、点节点看它的改动文件、点文件看着色 patch、最小产物面板（verdict + 分支/提交）。没上 React Flow 和 Monaco。
 
 ### 19.5 不做什么
 

@@ -609,6 +609,39 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     },
 
     'connector.remove': (p) => ({ removed: connectors.delete(p.name) }),
+
+    // #107: a small made-up diff per task, so the code panels have something to show.
+    'code.diff': (p) => {
+      const t = getTask(p.taskId);
+      const file = `src/${t.id.slice(-4)}.ts`;
+      return {
+        taskId: t.id,
+        view: 'worktree',
+        base: 'HEAD',
+        head: 'worktree',
+        files: [
+          {
+            path: file,
+            oldPath: null,
+            status: 'modified',
+            additions: 2,
+            deletions: 1,
+            binary: false,
+            tasks: [],
+          },
+        ],
+        pending: [],
+        overlaps: [],
+        patch:
+          p.path === undefined
+            ? null
+            : `diff --git a/${file} b/${file}\n@@ -1,2 +1,3 @@\n-old line\n+new line\n+another\n context\n`,
+        truncated: false,
+        note: null,
+      };
+    },
+    'verdict.list': () => ({ items: [] }),
+    'task.commits': () => ({ branch: null, baseSha: null, mergedSha: null, items: [] }),
   };
 
   function captainRun(): Run {

@@ -1,0 +1,13 @@
+# Like commit-task, and also appends its id to shared.txt: two of these in one tree change the same
+# file, which code.diff reports as an overlap (#106).
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    echo "$TASK" > "$TASK.txt"
+    echo "$TASK" >> shared.txt
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Committed and handed over.'

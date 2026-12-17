@@ -21,6 +21,7 @@ const UNFINISHED = RunStateSchema.options.filter((s) => !isTerminal(s));
 import { parseDuration, type Clock } from '../clock.ts';
 import { branchTarget, Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
+import { CodeService } from '../domains/code/index.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
 import type { ConnectorsService } from '../domains/connectors/service.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
@@ -88,6 +89,15 @@ export function createHandlers(d: HandlerDeps): Handlers {
     ...(opts.dryRun === undefined ? {} : { dryRun: opts.dryRun }),
     ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
   });
+  /** Stateless: built per call so it always sees the live core and worktrees. */
+  const code = (): CodeService => {
+    const worktrees = d.worktrees();
+    return new CodeService({
+      core: d.core(),
+      worktrees,
+      ...(worktrees.gitEnv === undefined ? {} : { gitEnv: worktrees.gitEnv }),
+    });
+  };
   /** Core command → result, with its events published for subscribers (none for a dry run). */
   const run = <R>(out: CommandOutput<R>, h: HandlerCtx): R => {
     if (h.opts.dryRun !== true && out.events.length > 0) d.bus.emit('core.events', out.events);
@@ -234,6 +244,10 @@ export function createHandlers(d: HandlerDeps): Handlers {
       return { verdict: d.verify().recordFromVerifier(h.caller.run.id, p) };
     },
     'verdict.list': (p) => ({ items: d.core().query.verdicts.list(p.taskId) }),
+    'code.diff': (p) => code().diff(p),
+    'code.read': (p) => code().read(p),
+    'code.tree': (p) => code().tree(p),
+    'code.search': (p) => code().search(p),
     'plan.approve': (p, h) => {
       // The perm table lets a leader approve within its subtree; the top-level plan stays a person's
       // call (or Captain's on their behalf), so a leader cannot approve its own task's plan.
