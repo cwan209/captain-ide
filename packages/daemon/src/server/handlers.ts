@@ -23,6 +23,7 @@ import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import type { VerifyService } from '../domains/verify/index.ts';
+import type { DbBackups } from '../lifecycle/backup.ts';
 import type { Logger } from '../log.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
@@ -57,6 +58,8 @@ export interface HandlerDeps {
   sources(): SourcesService;
   subscriptions(): SubscriptionsService;
   verify(): VerifyService;
+  /** The daily DB backup (§5.7). */
+  backups(): DbBackups;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   captain(): CaptainService;
@@ -110,6 +113,8 @@ export function createHandlers(d: HandlerDeps): Handlers {
       }),
     }),
     'connector.remove': (p) => ({ removed: d.connectors().remove(p.name) }),
+    'db.backup': () => d.backups().run(),
+    'db.backups': () => d.backups().overview(),
     'web.login': () => {
       const port = d.web.port();
       if (port === null) {

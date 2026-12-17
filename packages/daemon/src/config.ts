@@ -75,6 +75,13 @@ export interface DaemonConfig {
    * time each verify command may take (CAPTAIN_VERIFY_TIMEOUT_S, default 600).
    */
   verify: { model: string; auto: boolean; commandTimeoutMs: number };
+  /**
+   * Daily online DB backup (§5.7) into backupsDir. CAPTAIN_DB_BACKUP=0 turns the schedule off (off
+   * in test mode unless =1; `capi db backup` works either way). CAPTAIN_DB_BACKUP_KEEP daily copies
+   * are kept (default 7); CAPTAIN_DB_BACKUP_EVERY_MIN is the age that makes a new one due (default
+   * 1440, a day). The first check runs startDelayMs after the daemon is ready.
+   */
+  dbBackup: { enabled: boolean; keep: number; intervalMs: number; startDelayMs: number };
 }
 
 /**
@@ -165,6 +172,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
           ? env['CAPTAIN_AUTO_VERIFY'] === '1'
           : env['CAPTAIN_AUTO_VERIFY'] !== '0',
       commandTimeoutMs: seconds(env['CAPTAIN_VERIFY_TIMEOUT_S'], 600) * 1000,
+    },
+    dbBackup: {
+      enabled:
+        env['CAPTAIN_TEST'] === '1'
+          ? env['CAPTAIN_DB_BACKUP'] === '1'
+          : env['CAPTAIN_DB_BACKUP'] !== '0',
+      keep: Math.max(1, Math.floor(seconds(env['CAPTAIN_DB_BACKUP_KEEP'], 7))),
+      intervalMs: seconds(env['CAPTAIN_DB_BACKUP_EVERY_MIN'], 1440) * 60_000,
+      // Out of the way of startup work (reconcile, resumes); tests want it at once.
+      startDelayMs: env['CAPTAIN_TEST'] === '1' ? 0 : 60_000,
     },
     scheduler: {
       enabled:

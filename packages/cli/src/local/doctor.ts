@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { type DaemonStatus, METHODS } from '@captain/protocol';
+import { type DaemonStatus, METHODS, type ResultOf } from '@captain/protocol';
 import type { GlobalOpts } from '../args.ts';
 import { connect } from '../client.ts';
 import { buildHash, credential, type Env, socketPath } from '../env.ts';
@@ -37,6 +37,44 @@ export interface DoctorDeps {
   exec(file: string, args: readonly string[], timeoutMs?: number): Promise<ExecResult>;
   probe(socket: string): Promise<boolean>;
   status(): Promise<DaemonStatus>;
+  /** `db.backups`; absent or rejecting (a daemon from before protocol 1.4) skips the check. */
+  backups?(): Promise<ResultOf<'db.backups'>>;
+  nowMs?(): number;
+}
+
+const HOUR_MS = 3_600_000;
+
+function age(ms: number): string {
+  const h = ms / HOUR_MS;
+  return h < 1
+    ? 'under an hour'
+    : h < 48
+      ? `${String(Math.floor(h))}h`
+      : `${String(Math.floor(h / 24))}d`;
+}
+
+/** How old the newest daily DB backup is (§5.7): a schedule that stopped working warns. */
+export function dbBackupCheck(r: ResultOf<'db.backups'>, nowMs: number): Check {
+  const last = r.items.find((b) => b.kind === 'daily');
+  const fix = `${CLI_NAME} db backup`;
+  const schedule = r.auto.enabled ? '' : ' (daily backups are off: CAPTAIN_DB_BACKUP=0)';
+  if (last === undefined) {
+    return {
+      id: 'db-backup',
+      status: 'warn',
+      summary: `no DB backup in ${r.dir} yet${schedule}`,
+      fix,
+    };
+  }
+  const ms = nowMs - Date.parse(last.at);
+  // Two intervals: one missed run (a sleeping laptop) is normal, two is not.
+  const stale = ms > 2 * r.auto.intervalMinutes * 60_000;
+  return {
+    id: 'db-backup',
+    status: stale ? 'warn' : 'ok',
+    summary: `last DB backup ${age(ms)} ago: ${last.path}${schedule}`,
+    ...(stale ? { fix } : {}),
+  };
 }
 
 export const DOCTOR_USAGE = `${CLI_NAME} doctor [--json]`;
@@ -309,6 +347,10 @@ export async function runChecks(d: DoctorDeps): Promise<Check[]> {
           status: 'ok',
           summary: `running (${st.phase}, pid ${String(st.pid)}, ${String(st.liveRuns)} live runs)`,
         });
+      }
+      if (d.backups !== undefined) {
+        const r = await d.backups().catch(() => null);
+        if (r !== null) add(dbBackupCheck(r, d.nowMs?.() ?? Date.now()));
       }
     } catch (e) {
       add({ id: 'daemon', status: 'warn', summary: `answers but status failed: ${String(e)}` });
@@ -622,19 +664,9 @@ export async function runDoctor(
     here: import.meta.dirname,
     exec: realExec,
     probe: (s) => probeDaemon(s),
-    status: async () => {
-      const conn = await connect({
-        socketPath: socketPath(io.env),
-        buildHash: buildHash(io.env),
-        clientVersion: buildHash(io.env),
-        credential: credential(io.env, (p) => io.readFile(p)),
-      });
-      try {
-        return METHODS['system.status'].result.parse(await conn.call('system.status', {}, {}));
-      } finally {
-        conn.close();
-      }
-    },
+    status: async () =>
+      METHODS['system.status'].result.parse(await callDaemon(io, 'system.status')),
+    backups: async () => METHODS['db.backups'].result.parse(await callDaemon(io, 'db.backups')),
     ...deps,
   };
   const checks = await runChecks(d);
@@ -656,6 +688,20 @@ export async function runDoctor(
     );
   }
   return failed === 0 ? 0 : 1;
+}
+
+async function callDaemon(io: LocalIo, method: 'system.status' | 'db.backups'): Promise<unknown> {
+  const conn = await connect({
+    socketPath: socketPath(io.env),
+    buildHash: buildHash(io.env),
+    clientVersion: buildHash(io.env),
+    credential: credential(io.env, (p) => io.readFile(p)),
+  });
+  try {
+    return await conn.call(method, {}, {});
+  } finally {
+    conn.close();
+  }
 }
 
 function realExec(file: string, args: readonly string[], timeoutMs = 5000): Promise<ExecResult> {

@@ -316,7 +316,7 @@ captain-ide/
       dashboard/  loader.ts  approvals.ts
       secrets/    keychain.ts  binding.ts           # 按主机绑定替换
       browser/    service.ts  chrome.ts  sessions.ts  screencast.ts  snapshot.ts  guards.ts   # 内嵌浏览器（§20）
-    workers/  snapshot.worker.ts  backup.worker.ts  symbols.worker.ts
+    workers/  snapshot.worker.ts  symbols.worker.ts   # 每日 DB 备份不需要 worker 线程：在线 backup 本身分步，放在 lifecycle/backup.ts
 
   packages/cli/src/
     main.ts  build-commands.ts  annotations.ts  args.ts  output.ts  client.ts
@@ -814,6 +814,25 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 不导出 events 表（太大、太吵）；它在 DB 里，由 Time Machine 之类的备份兜底。另外 daemon 每天
 用 better-sqlite3 的在线 `db.backup()`（分步进行，不阻塞事件循环）留一份 DB 备份。快照放在仓库外的 `~/.captain/snapshots/<workspace>/`，不进工作仓库（§22.9）。
 
+实现（协议 1.4.0）：备份放在 `~/.captain/backups/`，和 `claude.json.<时间>`（§8.2）同目录，所以只认、只删自己命名的文件：
+
+- 每日备份 `captain-<UTC YYYYMMDDTHHMMSSZ>.db`：在线 `db.backup()`，每步 256 页后让出事件循环；先写
+  `.captain-….db.tmp`，改成 DELETE 日志模式（单个文件，旁边没有 -wal/-shm）、`PRAGMA integrity_check` 通过后才原子 rename
+  成正式名字。之后只留最新 N 份（默认 7，`CAPTAIN_DB_BACKUP_KEEP`）。daemon 进入 ready 后不久（测试模式立即，否则 60 秒后）检查一次，
+  之后每小时检查一次：最新一份比间隔（默认 1440 分钟，`CAPTAIN_DB_BACKUP_EVERY_MIN`）旧或没有就备份。不用 24 小时的定时器，
+  因为笔记本睡眠会让它漂移，每天重启的 daemon 也永远等不到。`CAPTAIN_DB_BACKUP=0` 关掉定时（测试模式默认关，`=1` 打开）。
+- 迁移前备份 `captain-v<原 schema 版本>-premigrate-<时间>.db`（§7.2 第 1 步）：只在已有数据库（`user_version > 0`）
+  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；只留最新 3 份。
+- 方法：`db.backup`（`capi db backup`，只有用户能调：agent 连发几次就能把旧备份全挤掉）立刻备份，返回路径、大小、时间和被删掉的旧文件；
+  `db.backups`（`capi db backups`，用户和 Captain 可读）列出备份和定时设置。`capi doctor` 显示最新每日备份的年龄，超过两个间隔就警告。
+- **恢复（手动，不做命令）**：恢复会丢掉备份之后的所有事件，必须是人有意为之。
+  1. 停 daemon：`capi daemon stop`（或 `launchctl bootout gui/$(id -u)/<label>`，前台跑的就 Ctrl-C），确认 `capi status` 连不上。
+  2. 把当前库留一份：`mv ~/.captain/captain.db ~/.captain/captain.db.broken`，同时删掉（或一起移走）`captain.db-wal`、`captain.db-shm`。
+     旧的 WAL 文件留在原地会被套到恢复出来的库上。
+  3. `cp ~/.captain/backups/captain-<时间>.db ~/.captain/captain.db`。
+  4. 启动 daemon（`capi daemon start`）。它按正常启动走：备份比当前版本旧就先做迁移前备份再迁移；对账把备份里还在跑的 run 标成 `interrupted`。
+  降级时 daemon 因 schema 更新而拒绝启动，错误提示里给出备份目录，按上面步骤恢复一份 `premigrate` 备份即可。
+
 ### 5.8 其他章节定义的表
 
 为了阅读方便，部分表定义在对应功能的章节里：`captain_messages`（§11）、`sources` / `watch_state` / `subscriptions`（§14）、
@@ -966,7 +985,7 @@ pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
 
 ### 7.2 启动顺序
 
-1. 单实例检查 → 打开 DB → 跑迁移（迁移前自动备份）。
+1. 单实例检查 → 打开 DB → 跑迁移（迁移前自动备份，见 §5.7）。
 2. `daemon_epoch += 1`；崩溃计数记在 `meta`（每次崩溃都是新进程，内存计数没用）。
 3. **开放 socket**，但只服务 `status` 和 `hook.*`（hook 事件先入库，此时 run 可能还在对账中）。
 4. 回灌 hook 暂存目录（下面），然后**对账**（§7.3）并恢复会话（§7.5）。恢复出来的 run 的 hooks

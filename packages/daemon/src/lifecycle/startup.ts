@@ -38,6 +38,7 @@ import { createSocketServer, restrictSocket } from '../server/socketServer.ts';
 import { WebAuth } from '../server/web/auth.ts';
 import { WebConfirm } from '../server/web/confirm.ts';
 import { startWebServer, type WebServer } from '../server/web/server.ts';
+import { DbBackups } from './backup.ts';
 import { acquireSocket, stillOwner } from './singleInstance.ts';
 
 export interface Daemon {
@@ -75,6 +76,7 @@ interface Live {
   sources: SourcesDomain;
   subscriptions: SubscriptionsService;
   verify: VerifyService;
+  backups: DbBackups;
 }
 
 /**
@@ -116,6 +118,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources: () => need().sources.service,
       subscriptions: () => need().subscriptions,
       verify: () => need().verify,
+      backups: () => need().backups,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
       connectors: needConnectors,
@@ -184,8 +187,13 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   }
   await restrictSocket(config.socketPath);
 
-  // Migrations run inside openDb; the backup-before-migrate step (§7.2) comes with core's backup.
-  const db = openDb(config.dbPath);
+  // Migrations run inside openDb, after it copies an existing database aside (§7.2 step 1).
+  const db = openDb(config.dbPath, {
+    backupsDir: config.backupsDir,
+    onBackup: (b) => {
+      log.info('database copied before migrating', { path: b.path, fromVersion: b.schemaVersion });
+    },
+  });
   const core = createCore(db);
   const startOut = core.cmd.meta.startDaemon(
     { actor: 'system', now: clock.now() },
@@ -402,7 +410,14 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   });
   // Also in safe mode: the person can still talk to Captain there.
   replyStyle.start();
-  live = { core, runs, git, captain, sources, subscriptions, verify };
+  const backups = new DbBackups({
+    db,
+    dir: config.backupsDir,
+    config: config.dbBackup,
+    clock,
+    log: log.child({ domain: 'backup' }),
+  });
+  live = { core, runs, git, captain, sources, subscriptions, verify, backups };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -431,6 +446,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       integration.stop();
       verify.stop();
       await runs.stop('shutdown');
+      await backups.stop();
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
       // Never unlink a socket another daemon has bound in our place.
@@ -482,6 +498,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     finished.start();
     integration.start();
     verify.start();
+    backups.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).
       web = await startWebServer({

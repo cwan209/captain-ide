@@ -401,6 +401,46 @@ describe('capi doctor', () => {
     });
   });
 
+  test('db-backup: age of the newest daily backup, warns when missing or stale', async () => {
+    const { cap } = installed();
+    const env = { HOME: dir, CAPTAIN_HOME: cap, PATH: '' };
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    const list = (at: string | null, enabled = true) => ({
+      dir: '/b',
+      items:
+        at === null
+          ? []
+          : [{ path: `/b/x.db`, kind: 'daily' as const, at, bytes: 1, schemaVersion: null }],
+      auto: { enabled, keep: 7, intervalMinutes: 1440 },
+    });
+    const run = async (over: Partial<DoctorDeps>) =>
+      (await runChecks(deps(env, { nowMs: () => now, ...over }))).find((c) => c.id === 'db-backup');
+    expect(await run({})).toBeUndefined();
+    expect(
+      await run({ backups: () => Promise.reject(new Error('unknown method')) }),
+    ).toBeUndefined();
+    expect(
+      await run({ backups: () => Promise.resolve(list('2026-12-17T02:00:00.000Z')) }),
+    ).toMatchObject({ status: 'ok', summary: 'last DB backup 10h ago: /b/x.db' });
+    expect(
+      await run({ backups: () => Promise.resolve(list('2026-12-17T11:30:00.000Z', false)) }),
+    ).toMatchObject({
+      status: 'ok',
+      summary: expect.stringMatching(/under an hour.*off/) as unknown,
+    });
+    expect(
+      await run({ backups: () => Promise.resolve(list('2026-12-10T12:00:00.000Z')) }),
+    ).toMatchObject({
+      status: 'warn',
+      summary: expect.stringMatching(/7d ago/) as unknown,
+      fix: 'capi db backup',
+    });
+    expect(await run({ backups: () => Promise.resolve(list(null)) })).toMatchObject({
+      status: 'warn',
+      summary: 'no DB backup in /b yet',
+    });
+  });
+
   test('a pty that cannot open is a failure with the child output', async () => {
     const { cap } = installed();
     const checks = await runChecks(
