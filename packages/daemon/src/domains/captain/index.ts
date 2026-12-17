@@ -20,6 +20,7 @@ export interface CaptainDomainOptions {
   checkpointAtCtxPct?: number;
   askTtlMs?: number;
   tickMs?: number;
+  replyLanguage?: () => 'zh' | 'en' | null;
 }
 
 export interface CaptainDomain {
@@ -45,6 +46,7 @@ export function createCaptainDomain(opts: CaptainDomainOptions): CaptainDomain {
       ? {}
       : { checkpointAtCtxPct: opts.checkpointAtCtxPct }),
     ...(opts.askTtlMs === undefined ? {} : { askTtlMs: opts.askTtlMs }),
+    ...(opts.replyLanguage === undefined ? {} : { replyLanguage: opts.replyLanguage }),
   });
   return {
     service,

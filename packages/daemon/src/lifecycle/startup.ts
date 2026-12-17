@@ -313,6 +313,13 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     checkpointAtCtxPct: config.checkpointAtCtxPct,
     askTtlMs: config.captainAskTtlMs,
     tickMs: config.captainTickMs,
+    // The language the reply style check holds Captain to goes in its system prompt from the start.
+    replyLanguage: () => {
+      const s = resolveReplyStyle(loadAgentConfig(config.home).config.replyStyle, {
+        test: config.test,
+      });
+      return s.enabled && s.roles.includes('captain') ? s.language : null;
+    },
   });
   const routing = new AsksService({ core: () => core, runs: () => runs.service, bus, log });
   routing.start();

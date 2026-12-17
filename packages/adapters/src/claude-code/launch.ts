@@ -79,7 +79,12 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   // On resume Claude reuses the system prompt recorded at the first request (§8.2).
   if (spec.resume === undefined) {
     const extra = spec.policy.appendPrompt;
-    const prompt = rolePrompt(spec.role, spec.place, taskLanguage(spec.brief));
+    const prompt = rolePrompt(
+      spec.role,
+      spec.place,
+      taskLanguage(spec.brief),
+      spec.policy.replyLanguage,
+    );
     args.push('--append-system-prompt', extra === undefined ? prompt : `${prompt}\n\n${extra}`);
   }
 

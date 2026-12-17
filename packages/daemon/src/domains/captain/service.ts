@@ -78,6 +78,8 @@ export interface CaptainServiceDeps {
   checkpointAtCtxPct?: number;
   /** Captain's questions to the person close unanswered after this (default 72 h). */
   askTtlMs?: number;
+  /** The reply language the reply style check holds Captain to (null: none); read at each start. */
+  replyLanguage?: () => 'zh' | 'en' | null;
   now?: () => string;
 }
 
@@ -448,12 +450,15 @@ export class CaptainService {
 
   /** Captain's policy, pointing it at the task-sizing skill in its home and its drafts directory. */
   private async policy(): Promise<RunPolicy> {
-    if (this.d.home === undefined) return CAPTAIN_POLICY;
+    const lang = this.d.replyLanguage?.() ?? null;
+    const reply = lang === null ? {} : { replyLanguage: lang };
+    if (this.d.home === undefined) return { ...CAPTAIN_POLICY, ...reply };
     const path = await ensureTaskSizingSkill(this.d.home);
     const drafts = await ensureDrafts(this.d.home);
     return {
       ...CAPTAIN_POLICY,
       ...captainDrafts(drafts),
+      ...reply,
       appendPrompt: `${taskSizingPointer(path)}\n\n${draftsPointer(drafts)}`,
     };
   }

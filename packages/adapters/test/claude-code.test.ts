@@ -784,6 +784,18 @@ describe('role prompt', () => {
     expect(rolePrompt('captain')).toContain('language they write to you in');
   });
 
+  test('Captain writes in the configured reply language from its first reply (#194)', () => {
+    const zh = rolePrompt('captain', 'git', 'other', 'zh');
+    expect(zh).toContain('The person reads you in Chinese (中文)');
+    expect(zh).toContain('from your very first reply');
+    expect(zh).not.toContain('language they write to you in');
+    expect(rolePrompt('captain', 'git', 'other', 'en')).toContain(
+      'The person reads you in English',
+    );
+    // Nothing configured: the person's own language, as before.
+    expect(rolePrompt('captain')).toContain('language they write to you in');
+  });
+
   test("Captain knows the person's hand-made tasks are theirs (#194)", () => {
     const p = rolePrompt('captain');
     expect(p).toContain('created by the person, by hand');
