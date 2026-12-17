@@ -49,12 +49,28 @@ function panel(
   return inner(r, 1);
 }
 
-export function captainLabel(d: Data): string {
+export function captainLabel(d: Data, now = Date.now()): string {
   if (d.captain.mode === 'off') return 'captain ⚫ 未启动';
   const busy =
     d.captain.state === 'working' || d.captain.state === 'starting' || d.captain.pendingTurns > 0;
-  const ctx = d.captain.ctxPct === null ? '' : ` ctx ${Math.round(d.captain.ctxPct)}%`;
-  return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${ctx}`;
+  const parts = [
+    d.captain.model,
+    d.captain.ctxPct === null ? null : `ctx ${String(Math.round(d.captain.ctxPct))}%`,
+    d.captain.lastCheckpointAt === null
+      ? null
+      : `checkpoint ${ago(Date.parse(d.captain.lastCheckpointAt), now)}`,
+  ].filter((x) => x !== null);
+  const rest = parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
+  return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${rest}`;
+}
+
+/** "3 分钟前"; the label is redrawn with every frame, often enough for minutes. */
+export function ago(at: number, now: number): string {
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 60) return '刚刚';
+  if (s < 3600) return `${String(Math.floor(s / 60))} 分钟前`;
+  if (s < 86_400) return `${String(Math.floor(s / 3600))} 小时前`;
+  return `${String(Math.floor(s / 86_400))} 天前`;
 }
 
 function askLine(d: Data, a: Ask): string {
@@ -65,7 +81,7 @@ function askLine(d: Data, a: Ask): string {
 
 // --- Home ----------------------------------------------------------------------------------------
 
-export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
+export function drawHome(g: Grid, d: Data, ui: Ui, pane: TermPane | null = null): Frame {
   const W = g.cols;
   const H = g.rows - 1;
   const L = Math.max(30, Math.min(52, Math.floor(W * 0.34)));
@@ -99,7 +115,10 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     g.text(needs.x, needs.y + needs.h - 1, 'enter 进详情', S.dim, needs);
 
   const chatR = { x: 0, y: needsH, w: empty ? W : L, h: H - needsH };
-  const cursor = drawChat(g, d, ui, chatR);
+  // Captain in its real terminal (^b t): the same session, in the chat's place.
+  const cap = captainTerminal(d) ? drawCaptainTerm(g, d, ui, chatR, pane) : null;
+  const termArea = cap?.area ?? null;
+  const cursor = cap ? cap.cursor : drawChat(g, d, ui, chatR);
 
   // Right: top-level tasks, then the selected one's tree and its links.
   const root = homeRoot(d, ui);
@@ -146,7 +165,7 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
   if (empty) {
     drawStatus(g, d, ui);
     g.cursor = ui.homeFocus === 'chat' ? cursor : null;
-    return { termArea: null };
+    return { termArea };
   }
   const linksW = Math.min(34, Math.max(24, Math.floor((W - L) * 0.3)));
   const treeR = { x: L, y: listH, w: W - L - linksW, h: H - listH };
@@ -168,7 +187,45 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
 
   drawStatus(g, d, ui);
   g.cursor = ui.homeFocus === 'chat' ? cursor : ui.inline ? treeCursor : null;
-  return { termArea: null };
+  return { termArea };
+}
+
+/** Captain runs in a pty the person types into (web Ctrl+` or ^b t), not as the headless chat. */
+export function captainTerminal(d: Data): boolean {
+  return d.captain.mode === 'terminal' && d.captain.runId !== null;
+}
+
+function drawCaptainTerm(
+  g: Grid,
+  d: Data,
+  ui: Ui,
+  r: Rect,
+  pane: TermPane | null,
+): { area: Rect; cursor: { x: number; y: number } | null } {
+  const focused = ui.homeFocus === 'chat';
+  panel(
+    g,
+    r,
+    `captain · 终端${d.captain.state ? ` · ${d.captain.state}` : ''}`,
+    focused,
+    '^b t 回聊天',
+    { kind: 'home-focus', focus: 'chat' },
+  );
+  const area = { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 };
+  if (pane?.runId !== d.captain.runId) {
+    g.text(area.x + 1, area.y, '连接中…', S.dim, area);
+    return { area, cursor: null };
+  }
+  const c = pane.draw(g, area);
+  if (pane.back > 0) {
+    const tag = ` ↑ ${String(pane.back)} 行 · 滚到底回到实时 `;
+    g.text(area.x + area.w - textWidth(tag), area.y, tag, { ...S.key, inverse: true }, area);
+  }
+  if (pane.ended !== null || pane.error !== null) {
+    const msg = pane.error ?? `captain 已退出（${pane.ended ?? ''}）`;
+    g.text(area.x, area.y + area.h - 1, fit(` ${msg}`, area.w), { ...S.dim, inverse: true }, area);
+  }
+  return { area, cursor: focused ? c : null };
 }
 
 function drawProgress(t: TaskNode): { text: string; barW: number } {
@@ -573,11 +630,13 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
     return;
   }
   const hint =
-    ui.screen.kind === 'home'
-      ? ' tab 换区 · j/k 选 · enter 进任务 · i 发消息 · v 树形 · c 聊天 · ] 下一件等你 · ^b ? 键位'
-      : ui.taskFocus === 'term'
-        ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
-        : ' j/k/h/l 选节点 · enter 接管终端 · i 发消息（经 captain）· ] 下一件等你 · tab Links · ^b 0 Home';
+    ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
+      ? ' 键都给 captain · ^b t 回聊天 · ^b o 离开终端 · ^b ? 键位'
+      : ui.screen.kind === 'home'
+        ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · ^b ? 键位'
+        : ui.taskFocus === 'term'
+          ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
+          : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息（经 captain）· ] 下一件等你 · tab Links · ^b 0 Home';
   g.text(0, y, hint, S.faint);
 }
 
@@ -587,6 +646,8 @@ const HELP = [
   ['^b n / p', '下 / 上一个主任务'],
   ['^b a  或 ]', '下一件等你的事'],
   ['^b C', '回 Home 跟 captain 说话'],
+  ['^b t', 'captain 聊天 ↔ 真终端（同一会话）'],
+  ['^b r', 'captain 原始事件（工具调用、结果）'],
   ['^b o', '树 ↔ 终端'],
   ['^b z', '放大 / 还原终端'],
   ['^b c', '新建主任务'],
@@ -603,6 +664,9 @@ const HELP = [
   ['h l / ←→', '父节点 / 子节点'],
   ['enter', '进任务 / 进终端 / 打开'],
   ['i', '给选中的节点发消息（经 captain）'],
+  ['m / 右键', '任务操作：起停 run、换模型重跑、完成/取消/卡住'],
+  ['', '验收、加子任务、改名/brief/验收标准/模型'],
+  ['', '归档、删除（都要按两次）'],
   ['v', '方框树 ↔ 列表'],
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
   ['a  x', '回答 / 不处理'],

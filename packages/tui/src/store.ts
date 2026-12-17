@@ -165,6 +165,9 @@ export class Store {
             ]);
             patch.captain = {
               mode: s.mode,
+              runId: s.run?.id ?? null,
+              model: s.run?.model ?? null,
+              lastCheckpointAt: s.lastCheckpointAt,
               state: s.run?.state ?? null,
               ctxPct: s.run?.ctxPct ?? null,
               pendingTurns: s.pendingTurns,
