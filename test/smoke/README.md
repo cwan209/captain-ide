@@ -2,14 +2,20 @@
 
 The black-box suite (`test/blackbox`) runs against the fake agent. This one does the opposite: it
 installs Captain from scratch on a real Mac with real Claude Code and walks the critical user
-journeys in the browser version, the way a person would. TECH_DESIGN §17.9.
+journeys in `capi tui`, the main interface, the way a person would, then checks the browser version
+lightly. TECH_DESIGN §9.5, §17.9.
 
 Two tiers, both all-haiku by default:
 
-- **Quick (`--cli`)**: the same journeys through `capi` only. No browser, no screenshots; the
-  verifier judges each step from the command output. Run it after every fix.
-- **Full (default)**: the browser version with a screenshot after every step. Run it before a merge
-  and nightly.
+- **Quick (`--cli`)**: the same journeys through `capi` only. No TUI, no browser, no screenshots;
+  the verifier judges each step from the command output. Run it after every fix.
+- **Full (default)**: `capi tui` in a real pseudo-terminal (keys and SGR mouse bytes as a terminal
+  sends them), a screenshot of the terminal after every step, then a light check of the browser
+  version. Run it before a merge and nightly.
+
+The TUI screenshots are the headless xterm's screen (colours included) drawn into a page: the pty and
+the screen are real, the pixels are redrawn, because an unattended nightly run can't record a
+Terminal.app window without a person granting Screen Recording.
 
 ```sh
 node test/smoke/run.ts --cli           # quick tier
@@ -24,16 +30,20 @@ Options: `--captain-model` (default `haiku`), `--worker-model` (`haiku`), `--ver
 
 ## What it covers
 
-| Journey                               | Steps                                                                                                                                                         |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install from scratch                  | build + sign tarball, `install.sh` into an empty HOME, launchd starts the daemon, `capi status`, `capi doctor`                                                |
-| Open Captain                          | `capi open --print` login link → home page in Chromium                                                                                                        |
-| Create a main task                    | new top-level task from the home page                                                                                                                         |
-| Captain plans the task into a tree    | message in the Captain dock → Captain runs `capi task new --parent …` three times and replies; `capi task tree` shows the three children                      |
-| Interact with the task tree           | parent's Subtasks section, open a child, Mark done, progress 1/3                                                                                              |
-| Run a task node and talk to its agent | Run → real Claude Code in the terminal answers a sum; "Message agent" → it answers a product; Stop run → daemon confirm page → replay                         |
-| Captain reports PR state (`--cli`)    | ask Captain about a real merged PR nobody follows → it runs `capi source pr` (no `gh`) and says it has no data; add a github-pr source, poll → it says merged |
-| Uninstall                             | `capi uninstall --purge --yes`, launchd agent gone, Claude trust entries for the smoke worktrees removed                                                      |
+| Journey                               | Steps                                                                                                                                        |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install from scratch                  | build + sign tarball, `install.sh` into an empty HOME, launchd starts the daemon, `capi status`, `capi doctor`                               |
+| Open Captain                          | `capi tui` home screen (empty); at the end `^b d` leaves it and the daemon keeps running                                                     |
+| Create a main task                    | `^b c`, type the title, Enter                                                                                                                |
+| Captain plans the task into a tree    | `^b C`, message in the chat box → Captain runs `capi task new --parent …` three times and replies; `capi task tree` shows the three children |
+| Interact with the task tree           | `^b 1` task page: tree with three subtasks, 0/3; mark one done → 1/3                                                                         |
+| Run a task node and talk to its agent | click "Say hello", start its run → real Claude Code answers in the terminal pane; type into the pane → it answers again; stop the run        |
+| Web version (light check)             | one-time link → the task is listed; answer a Needs-you question in the browser                                                               |
+| Captain reports PR state (`--cli`)    | ask Captain about a merged PR nobody follows → `capi source pr`, no data; add a github-pr source, poll → it says merged                      |
+| Uninstall                             | `capi uninstall --purge --yes`, launchd agent gone, Claude trust entries for the smoke worktrees removed                                     |
+
+Starting/stopping a run and marking done go through the TUI's own `^b :` command line until the TUI
+has keys for them (#124); then those steps switch to the keys.
 
 After every step it takes a screenshot. When the script is done, a separate `claude -p` (Read tool
 only, no user settings, hooks or MCP servers) gets each step's action, expected outcome, screenshot
@@ -42,8 +52,8 @@ if every step passed **and** the verifier agrees on every one. `report.md` shows
 
 ## Not covered yet (gaps, not hidden)
 
-- **Task tree view, plan review, Approve** (M3/M4): not built. "Plan" here means Captain creating
-  subtasks with the CLI; there is no plan document, no tree canvas, no approval step to test.
+- **Plan review and Approve** (M4, #125): "Plan" here means Captain creating subtasks with the CLI;
+  there is no approval step to test yet.
 - **Leaders and the scheduler running a tree** (M3): runs are started by hand, one node.
 - **Connectors (Jira)**: OAuth needs a person in the loop for a fresh home; not automated.
 - **Needs you** (permission asks) with real Claude: not in the journey.

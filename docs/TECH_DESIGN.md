@@ -1325,6 +1325,17 @@ v1：
   成本和用量来自流里的事件，是准确值。verifier 还能用 `--max-budget-usd`、`--max-turns` 封顶。Captain 是
   长寿进程（`--input-format stream-json`），见 §11。
 
+汇总（#130，协议 1.7.0）：
+- `task.tree` 每个节点的 `badges.costUsd` = 它和所有子孙任务上全部 run 的花费（worker、leader、verifier 都算，
+  已归档的子任务也算：藏起来不等于没花）；`badges.ownCostUsd` 只算它自己的 run。
+- `run.cost [taskId]`（`capi run cost --json`）按角色分：不给任务时 `captain` 单列 Captain 自己的花费（Captain 的 run
+  不挂任务），`tasks` 是所有任务；给任务时只算那棵子树。
+- **resume 去重**：Mac mini 实测（Claude Code 2.1.351，haiku），`claude --resume` 之后新进程报的 `total_cost_usd`
+  （statusLine 和 stream-json 都一样）接着上一个进程的累计往上加，session id 不变。所以同一 session 的多个 run
+  不能相加，按 `session_ref` 取最大值。已知盲区：如果 Claude Code 没恢复上次的累计（比如同一目录里别的会话覆盖了它的记录），
+  resume 后的花费会被少算。
+- TUI：主任务列表、任务页顶栏、树节点、节点详情显示花费；Captain 的花费在聊天标题。网页任务详情显示累计。
+
 ## 9. IPC
 
 ### 9.1 Socket 协议（daemon ↔ 应用 / CLI）
@@ -2198,21 +2209,25 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
   CAPTAIN_HOME，launchd 标签 `dev.captain.daemon.captain-smoke`、端口 4891、关 GitHub watch，不碰真实 `~/.captain`、`~/.local/bin/capi`
   和正式服务。`--release <tag>` 改走发布版的真实 install.sh 和正式签名。daemon 在 launchd 下仍用真实 HOME，因为 Claude Code 的订阅登录
   换了 HOME 就失效（Mac mini 实测）。
-- **关键用户路径**：浏览器版（Playwright 驱动 Chromium）打开 → 首页建主任务 → 在 Captain 坞让它把任务拆成三个子任务（`capi task new --parent`）
-  并回复 → `capi task tree` 和任务页的 Subtasks 都看到三个 → 打开一个子任务 Mark done → 另一个子任务 Run，真 Claude Code 在终端里算出
-  加法 → "Message agent" 再问一个乘法，终端里看到答案 → Stop run 走 daemon 的确认页 → 回放 → `capi uninstall --purge`。
+- **关键用户路径（12/17 起以 TUI 为主，§9.5）**：在真 pty 里起 `capi tui`（160×45，按键和 SGR 鼠标照终端的字节发）→ `^b c` 建主任务 →
+  `^b C` 在聊天框让 Captain 拆成三个子任务（`capi task new --parent`）并回复 → `capi task tree` 看到三个 → `^b 1` 任务页的树里看到三个、
+  进度 0/3 → 一个子任务标 done（1/3）→ 点"Say hello"、启动 run，真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
+  停 run → `^b d` 退出、daemon 照常 → **网页版轻量检查**：一次性链接打开、看到这个任务、在 Needs you 里回答一个问题 → `capi uninstall --purge`。
+  TUI 还没有键的操作（启动/停止 run、标 done，#124）先走 TUI 里的 `^b :` 命令行，键做好后换成键。
+  截图是把 headless xterm 读到的屏幕（含颜色）画成页面再截，pty 和屏幕内容是真的；不截 Terminal.app 窗口，因为无人值守的每晚运行
+  没法给录屏授权。
 - **每步截图 + 独立验收**：脚本每步截图；结束后另起一个 `claude -p`（只有 Read 工具，不加载用户设置、hooks、MCP），只给它每步的动作、
   预期、截图和文字证据，不给脚本和脚本自己的判定，逐步判 pass / fail / unclear。脚本全过且验收者每步都同意才算通过。
 - **便宜模型**：Captain、worker、验收都用 haiku（Luke 12/16 定；都可改）。这要求 `capi daemon install` 把
   `CAPTAIN_WEB_PORT`、`CAPTAIN_DEFAULT_MODEL`、`CAPTAIN_CAPTAIN_MODEL`、`CAPTAIN_GITHUB_WATCH` 也写进 plist（重装时沿用旧值），
   在 config.json（§15）出现之前它们只能靠环境变量。
-- **两档（Luke 12/16 定）**：快速档 `--cli` 只走 `capi`，不起浏览器、不截图，验收 agent 读命令输出，每次修完就跑；完整档是浏览器版加截图，
-  合并前和每晚跑。报告里有每步用时、验收用时和总用时。
+- **两档（Luke 12/16 定）**：快速档 `--cli` 只走 `capi`，不起浏览器、不截图，验收 agent 读命令输出，每次修完就跑；完整档是 TUI 加网页版轻量检查，
+  每步截图，合并前和每晚跑。报告里有每步用时、验收用时和总用时。
 - **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout
   重置到 origin/main 再跑；失败开/追加 GitHub issue（标签 `smoke-test`）并弹 macOS 通知，下次通过自动关闭。
 
 **没覆盖（缺口）**：任务树视图、计划评审和 Approve（M3/M4 未做，这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
-自动跑树（M3）；connector（新 home 的 OAuth 需要人点）；真 Claude 下的 Needs you；Electron 外壳；checkout 模式下 install.sh 的 Node 下载。
+自动跑树（M3）；connector（新 home 的 OAuth 需要人点）；真 Claude 下的权限 ask；checkout 模式下 install.sh 的 Node 下载。
 
 ### 17.7 薄弱处（诚实版）
 
