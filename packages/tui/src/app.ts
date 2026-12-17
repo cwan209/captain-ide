@@ -33,6 +33,7 @@ import {
   type MenuAction,
   nextNeedsYou,
   stepTree,
+  openPlan,
   openTask,
   type Prompt,
   type Ui,
@@ -223,8 +224,11 @@ export class App {
       const sel = tree?.sel ?? null;
       const run = sel ? runOf(d, sel) : null;
       // Draw once to learn where the terminal goes, attach or resize, then draw with its screen.
+      if (this.ui.taskTab === 'plan' && tree) this.deps.store.watchPlan(tree.rootId);
       const frame = drawTask(g, d, this.ui, this.pane);
-      this.setPane(run?.endedAt === null ? run.id : null, frame.termArea);
+      // The plan tab has no terminal: let go of the run's pty while it shows.
+      const live = this.ui.taskTab === 'task' && run?.endedAt === null ? run.id : null;
+      this.setPane(live, frame.termArea);
       if (this.pendingTakeover) {
         this.pendingTakeover = false;
         if (this.pane) this.ui.taskFocus = 'term';
@@ -705,6 +709,15 @@ export class App {
   private taskKey(k: Key): void {
     const ui = this.ui;
     const d = this.data;
+    if (ui.screen.kind === 'task' && (k.name === '1' || k.name === '2')) {
+      if (k.name === '2') openPlan(d, ui, ui.screen.rootId);
+      else ui.taskTab = 'task';
+      return;
+    }
+    if (ui.taskTab === 'plan') {
+      this.planTabKey(k);
+      return;
+    }
     if (k.name === 'tab') {
       ui.taskFocus = ui.taskFocus === 'links' ? 'tree' : 'links';
       return;
@@ -796,6 +809,81 @@ export class App {
         this.pickOption(sel);
         return;
     }
+  }
+
+  // --- plan tab (#162) ---------------------------------------------------------------------------
+
+  private planTabKey(k: Key): void {
+    const ui = this.ui;
+    const d = this.data;
+    if (k.name !== 'y') this.approveArmed = null;
+    if (k.name === 'tab') {
+      ui.planFocus = ui.planFocus === 'md' ? 'tree' : 'md';
+      return;
+    }
+    if (k.name === 'escape' && !ui.mark) {
+      ui.taskTab = 'task';
+      return;
+    }
+    if (k.name === 'v') {
+      ui.treeMode = ui.treeMode === 'boxes' ? 'list' : 'boxes';
+      return;
+    }
+    if (k.name === 'y') {
+      this.approveFromPlan();
+      return;
+    }
+    if (k.name === ']') {
+      nextNeedsYou(d, ui);
+      return;
+    }
+    if (ui.planFocus === 'md') {
+      const page = Math.max(1, (this.last ? this.last.rows : 24) - 6);
+      const by: Record<string, number> = {
+        j: 1,
+        down: 1,
+        k: -1,
+        up: -1,
+        ' ': page,
+        pagedown: page,
+        pageup: -page,
+      };
+      const step = by[k.name];
+      if (step !== undefined) ui.planScroll = Math.max(0, ui.planScroll + step);
+      else if (k.name === 'g' || k.name === 'home') ui.planScroll = 0;
+      else if (k.name === 'G' || k.name === 'end') ui.planScroll = Number.MAX_SAFE_INTEGER;
+      else if (k.name === 's') {
+        ui.planSource = !ui.planSource;
+        ui.planScroll = 0;
+      }
+      return;
+    }
+    if (k.name === 'm') {
+      this.menuForSelection();
+      return;
+    }
+    if (this.moveTree(k)) return;
+    this.planKey(k, currentTree(d, ui)?.sel ?? null);
+  }
+
+  /**
+   * `y` twice on the plan tab: approve the tree's draft part as it stands. Twice, because unlike the
+   * review card nothing on this page asked for a decision.
+   */
+  private approveFromPlan(): void {
+    const root = currentTree(this.data, this.ui)?.nodes[0];
+    if (!root) return;
+    if (!subtree(this.data, root.id).some((n) => n.phase === 'draft' && n.archivedAt === null)) {
+      this.flash('这棵树没有草稿要批准', true);
+      return;
+    }
+    if (this.approveArmed !== root.id) {
+      this.approveArmed = root.id;
+      this.flash(`再按一次 y 批准「${root.title}」的计划，开始按计划跑`);
+      return;
+    }
+    this.approveArmed = null;
+    this.approvePlan(root.id);
   }
 
   // --- plan tree editing (#163) ------------------------------------------------------------------
@@ -987,13 +1075,17 @@ export class App {
       return;
     }
     const blocker = this.data.nodes.find((n) => n.id === mark.id);
-    ui.mark = null;
-    if (!blocker) return;
+    if (!blocker) {
+      ui.mark = null;
+      return;
+    }
     const exists = this.data.deps.some(
       (x) => x.blockerId === blocker.id && x.blockedId === node.id,
     );
     const ids = { blockerId: blocker.id, blockedId: node.id };
+    // Like M: a refused target keeps the mark, so another target can be tried (Mac mini 12/17).
     if (exists) {
+      ui.mark = null;
       void this.act(
         () => this.deps.store.call('task.removeDep', ids),
         `已去掉：「${node.title}」不再等「${blocker.title}」`,
@@ -1002,6 +1094,7 @@ export class App {
     }
     this.deps.store.call('task.addDep', ids).then(
       () => {
+        ui.mark = null;
         this.flash(`「${node.title}」现在等「${blocker.title}」做完`);
       },
       (e: unknown) => {
@@ -1057,6 +1150,8 @@ export class App {
   private planArmed: string | null = null;
   /** `d` armed on a node (`delete:<id>` or `archive:<id>`); the next key decides. */
   private removeArmed: string | null = null;
+  /** Plan tab: root id armed by the first `y`. */
+  private approveArmed: string | null = null;
   /** Tasks as this TUI last wrote them, until the tree it draws catches up (see latest()). */
   private readonly written = new Map<string, Task>();
   private edits: Promise<void> = Promise.resolve();
@@ -1081,8 +1176,13 @@ export class App {
     if (k.name === 'j' || k.name === 'down')
       this.ui.linkIdx = Math.min(links.length - 1, this.ui.linkIdx + 1);
     else if (k.name === 'k' || k.name === 'up') this.ui.linkIdx = Math.max(0, this.ui.linkIdx - 1);
-    else if (k.name === 'o' || k.name === 'enter') {
+    else if (k.name === 'p' || k.name === 'o' || k.name === 'enter') {
       const l = links[this.ui.linkIdx];
+      if (l?.planRoot !== undefined) {
+        openPlan(this.data, this.ui, l.planRoot);
+        return;
+      }
+      if (k.name === 'p') return;
       if (l && this.openCodeLink(l)) return;
       if (l?.url) {
         this.deps.openUrl(l.url);
@@ -1370,7 +1470,8 @@ export class App {
         if (ui.screen.kind === 'home') {
           ui.homeFocus = 'tree';
           if (double) openTask(d, ui, hit.id);
-        } else {
+        } else if (ui.taskTab === 'plan') ui.planFocus = 'tree';
+        else {
           ui.taskFocus = 'tree';
           if (double) this.pendingTakeover = true;
         }
@@ -1382,6 +1483,10 @@ export class App {
         else ui.taskFocus = 'links';
         if (double) {
           const l = this.links(this.currentTop())[hit.index];
+          if (l?.planRoot !== undefined) {
+            openPlan(d, ui, l.planRoot);
+            return;
+          }
           if (l && this.openCodeLink(l)) return;
           if (l?.url) {
             this.deps.openUrl(l.url);
@@ -1390,6 +1495,15 @@ export class App {
         }
         return;
       }
+      case 'tab':
+        if (ui.screen.kind === 'task') {
+          if (hit.tab === 'plan') openPlan(d, ui, ui.screen.rootId);
+          else ui.taskTab = 'task';
+        }
+        return;
+      case 'plan-focus':
+        ui.planFocus = hit.focus;
+        return;
       case 'menu':
         return;
     }
@@ -1408,9 +1522,14 @@ export class App {
       this.pane?.scroll(dir * 3);
       return;
     }
+    if (hit.kind === 'plan-focus' && hit.focus === 'md') {
+      ui.planScroll = Math.max(0, ui.planScroll + dir * 3);
+      return;
+    }
     if (
       hit.kind === 'node' ||
-      ((hit.kind === 'home-focus' || hit.kind === 'task-focus') && hit.focus === 'tree')
+      ((hit.kind === 'home-focus' || hit.kind === 'task-focus' || hit.kind === 'plan-focus') &&
+        hit.focus === 'tree')
     ) {
       this.moveTree(step(dir < 0 ? 'k' : 'j'));
       return;

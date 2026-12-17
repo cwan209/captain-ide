@@ -6,6 +6,14 @@ export interface Ui {
   screen: { kind: 'home' } | { kind: 'task'; rootId: string };
   homeFocus: 'needs' | 'chat' | 'tasks' | 'tree' | 'links';
   taskFocus: 'tree' | 'term' | 'links';
+  /** Task page tab (TUI.md §3): 1 任务 (tree, terminal, links) or 2 plan (PLAN.md + plan tree). */
+  taskTab: 'task' | 'plan';
+  /** Plan tab: the document or the tree has the keys. */
+  planFocus: 'md' | 'tree';
+  /** Plan tab: `s` shows PLAN.md as written instead of rendered. */
+  planSource: boolean;
+  /** Plan tab: first document row shown. */
+  planScroll: number;
   /** Selected top-level task on Home. */
   homeTask: string | null;
   /** Selected node per tree (by root id), so going back to a task keeps your place. */
@@ -111,6 +119,10 @@ export function initialUi(): Ui {
     screen: { kind: 'home' },
     homeFocus: 'tasks',
     taskFocus: 'tree',
+    taskTab: 'task',
+    planFocus: 'md',
+    planSource: false,
+    planScroll: 0,
     homeTask: null,
     treeSel: new Map(),
     treeMode: 'boxes',
@@ -202,6 +214,16 @@ export function openTask(d: Data, ui: Ui, nodeId: string): void {
   ui.reply = null;
   ui.linkIdx = 0;
   ui.treeScroll = { x: 0, y: 0 };
+  ui.taskTab = 'task';
+}
+
+/** A tree's plan tab (#162): from the Links 计划 row, the 2 key or a click on the tab. */
+export function openPlan(d: Data, ui: Ui, rootId: string): void {
+  if (ui.screen.kind !== 'task' || ui.screen.rootId !== rootId) openTask(d, ui, rootId);
+  ui.taskTab = 'plan';
+  ui.planFocus = 'md';
+  ui.planScroll = 0;
+  ui.menu = null;
 }
 
 /** `]`/`^b a`: the next open ask after the one on screen, wrapping; asks without a task go Home. */

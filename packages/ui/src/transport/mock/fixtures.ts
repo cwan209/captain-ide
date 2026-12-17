@@ -146,12 +146,31 @@ export function defaultFixtures(): Fixtures {
       brief: 'Parked until adapters land.',
       model: 'sonnet',
     }),
+    // A plan still in review (#162): a draft subtree under an approved task.
+    task(15, 14, 'Panel layout plan', {
+      phase: 'draft',
+      brief: 'Lay out the side panel: tree on the left, run on the right.',
+    }),
+    task(16, 15, 'Panel shell', {
+      phase: 'draft',
+      brief: 'An empty panel that docks right.',
+      acceptance: 'Opens and closes with the shortcut.',
+      size: 'S',
+      model: 'sonnet',
+    }),
+    task(17, 15, 'Tree in the panel', {
+      phase: 'draft',
+      brief: 'The task tree, read-only.',
+      acceptance: 'Shows the selected task tree.',
+      size: 'M',
+    }),
   ];
 
   const deps: TaskDep[] = [
     { blockerId: tid(2), blockedId: tid(3) },
     { blockerId: tid(2), blockedId: tid(4) },
     { blockerId: tid(1), blockedId: tid(14) },
+    { blockerId: tid(16), blockedId: tid(17) },
   ];
 
   const runs: Run[] = [

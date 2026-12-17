@@ -40,6 +40,9 @@ export class Store {
   /** Tasks whose diff a panel shows, newest last; a few, since each is a git call. */
   private codeTasks: string[] = [];
   private codeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Trees whose plan tab is open: PLAN.md is regenerated from the tree, so any task event counts. */
+  private planRoots = new Set<string>();
+  private planTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private readonly listeners: (() => void)[] = [];
 
@@ -82,6 +85,7 @@ export class Store {
         this.set({ connected: true, loaded: true, error: null });
         for (const url of this.prUrls) void this.loadPr(url);
         for (const t of this.codeTasks) void this.loadCode(t);
+        for (const r of this.planRoots) void this.loadPlan(r);
         await closed;
       } catch (e) {
         this.set({ error: e instanceof Error ? e.message : String(e) });
@@ -97,6 +101,7 @@ export class Store {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.codeTimer) clearTimeout(this.codeTimer);
+    if (this.planTimer) clearTimeout(this.planTimer);
     this.conn?.close();
   }
 
@@ -150,7 +155,37 @@ export class Store {
     };
   }
 
+  /** The plan tab shows this tree: load its PLAN.md and keep it fresh. */
+  watchPlan(rootId: string): void {
+    if (this.planRoots.has(rootId)) return;
+    this.planRoots.add(rootId);
+    void this.loadPlan(rootId);
+  }
+
+  private async loadPlan(rootId: string): Promise<void> {
+    try {
+      const r = await this.call('plan.get', { id: rootId });
+      const plans = new Map(this.data.plans);
+      plans.set(rootId, {
+        prose: r.plan?.prose ?? '',
+        version: r.plan?.version ?? 0,
+        markdown: r.markdown,
+        sections: r.sections,
+      });
+      this.set({ plans });
+    } catch {
+      // A deleted tree, an older daemon without plan.get, a dropped connection: the tab says
+      // "loading"; the next event or reconnect asks again.
+    }
+  }
+
   private onEvent(e: Event): void {
+    if (e.entity === 'task' && this.planRoots.size > 0) {
+      this.planTimer ??= setTimeout(() => {
+        this.planTimer = null;
+        for (const r of this.planRoots) void this.loadPlan(r);
+      }, 200);
+    }
     if ((e.entity === 'task' || e.entity === 'run') && this.codeTasks.length > 0) {
       // Commits and merges show up as task or run events; re-read after the burst.
       this.codeTimer ??= setTimeout(() => {

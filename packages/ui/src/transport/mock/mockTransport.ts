@@ -16,6 +16,7 @@ import {
   type MethodName,
   type ParamsOf,
   type ParsedParamsOf,
+  type Plan,
   type ResultOf,
   type Run,
   type RunState,
@@ -71,6 +72,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
   const runs = new Map(fx.runs.map((r) => [r.id, r]));
   const asks = new Map(fx.asks.map((a) => [a.id, a]));
   const deps = [...fx.deps];
+  const plans = new Map<string, Plan>();
   // Captain: its run lives with the others so the terminal works; messages are the dock rows.
   let captainRunId: Run['id'] | null = fx.captain?.run.id ?? null;
   if (fx.captain !== null) runs.set(fx.captain.run.id, fx.captain.run);
@@ -336,7 +338,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         title: p.title,
         brief: p.brief ?? '',
         acceptance: p.acceptance ?? '',
-        phase: 'approved',
+        phase: p.phase ?? parent?.phase ?? 'approved',
         intent: 'todo',
         archivedAt: null,
         model: p.model ?? null,
@@ -354,6 +356,60 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       tasks.set(t.id, t);
       emit('task.created', t.id, { title: t.title, parentId: t.parentId });
       return { task: t };
+    },
+
+    // A stand-in for core's planMarkdown: the same shape (prose, then the task part with facts).
+    'plan.get': (p) => {
+      const root = getTask(p.id);
+      const prose = plans.get(root.id);
+      const lines = [`# ${root.title}`];
+      if (root.brief !== '') lines.push('', root.brief);
+      lines.push('', '## Plan', '', prose?.prose ?? '_No plan prose yet._');
+      const kids = childrenOf(root.id);
+      if (kids.length > 0) lines.push('', '## Tasks');
+      const walk = (t: Task, num: string, depth: number) => {
+        const facts = [
+          t.size === null ? null : `size ${t.size}`,
+          t.model === null ? null : `model ${t.model}`,
+          t.phase === 'draft' ? 'draft' : null,
+        ].filter((x) => x !== null);
+        const after = deps
+          .filter((d) => d.blockedId === t.id)
+          .map((d) => tasks.get(d.blockerId)?.title ?? d.blockerId);
+        if (after.length > 0) facts.push(`after: ${after.join(', ')}`);
+        lines.push('', `${'#'.repeat(Math.min(6, depth + 2))} ${num} ${t.title}`);
+        if (facts.length > 0) lines.push('', `_${facts.join(' · ')}_`);
+        if (t.brief !== '') lines.push('', t.brief);
+        if (t.acceptance !== '') lines.push('', '**Done when**', '', t.acceptance);
+        childrenOf(t.id).forEach((c, i) => {
+          walk(c, `${num}.${String(i + 1)}`, depth + 1);
+        });
+      };
+      kids.forEach((c, i) => {
+        walk(c, String(i + 1), 1);
+      });
+      return { plan: prose ?? null, markdown: `${lines.join('\n')}\n`, sections: [] };
+    },
+
+    'plan.approve': (p) => {
+      const root = getTask(p.id);
+      if (root.version !== p.expectVersion)
+        throw new CaptainError('conflict', `task changed (version ${root.version})`);
+      const drafts = [root, ...descendants(root.id)].filter((t) => t.phase === 'draft');
+      const problems = drafts
+        .filter((t) => childrenOf(t.id).length === 0 && t.acceptance.trim() === '')
+        .map((t) => ({
+          taskId: t.id,
+          problem: 'no_acceptance' as const,
+          message: `"${t.title}" has no acceptance criteria`,
+        }));
+      if (problems.length > 0)
+        throw new CaptainError('validation', 'the plan is not ready', undefined, { problems });
+      for (const t of drafts) {
+        touch(t, { phase: 'approved' });
+        emit('task.updated', t.id, { patch: { phase: 'approved' } });
+      }
+      return { approved: drafts.map((t) => t.id), task: getTask(root.id) };
     },
 
     'task.update': (p) => {
