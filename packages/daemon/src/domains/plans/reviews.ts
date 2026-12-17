@@ -176,6 +176,26 @@ export class PlanReviews {
     }
   }
 
+  /** The tree's open comment threads, so a sent-back plan carries everything the user left on it. */
+  private openComments(rootId: TaskId): string[] {
+    const open = this.d.core().query.comments.list({ rootId, state: 'open' });
+    if (open.length === 0) return [];
+    const shown = open.slice(0, 10).map((t) => {
+      const first = t.comments[0]?.body.replace(/\n/g, ' ') ?? '';
+      const on = t.field === 'node' ? '' : ` on ${t.field} "${t.quote.slice(0, 60)}"`;
+      return `- ${shortId(t.id)}${on}: ${first.slice(0, 200)}`;
+    });
+    const more =
+      open.length > shown.length ? [`- … ${String(open.length - shown.length)} more`] : [];
+    return [
+      '',
+      `Open comments on the plan (${String(open.length)}; capi comment list --root-id ${shortId(rootId)} --state open):`,
+      ...shown,
+      ...more,
+      'Answer and resolve each as you revise (capi comment reply / resolve).',
+    ];
+  }
+
   /** An answered review whose tree is still a draft was sent back: Captain gets the note. */
   private forwardSentBack(events: readonly Event[]): void {
     for (const e of events) {
@@ -192,6 +212,7 @@ export class PlanReviews {
       const text = [
         `[plan sent back] The user did not approve the plan "${root.title}" (${shortId(root.id)}). Their note:`,
         ask.answer,
+        ...this.openComments(root.id),
         '',
         `Revise the draft tree (capi task set / task new / task move / task block); it stays a draft. ` +
           `When it is ready, run \`capi plan submit ${shortId(root.id)} --note "<what you changed>"\` ` +

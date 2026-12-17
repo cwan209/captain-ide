@@ -1,6 +1,6 @@
 // #109 acceptance: a split checked by a read-only reviewer run. Findings land on the nodes they are
 // about, the tree itself is untouched, and a checker that ends without its summary is run once more.
-import type { Run } from '@captain/protocol';
+import type { CommentThread, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -28,6 +28,9 @@ const notes = async (w: World, id: string): Promise<{ text: string; actor: strin
   ).items
     .filter((i) => i.type === 'task.logged')
     .map((i) => ({ text: (i.text ?? '').replace(/^note: /, ''), actor: i.actor }));
+
+const threads = async (w: World, rootId: string): Promise<CommentThread[]> =>
+  (await w.capJson<{ threads: CommentThread[] }>`comment list --root-id ${rootId}`).threads;
 
 /** A top-level task split by hand into two subtasks, the way Luke does it in the TUI. */
 async function split(w: World): Promise<{ root: Task; api: Task; ui: Task }> {
@@ -59,15 +62,21 @@ describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () =
     expect(rootNotes).toContainEqual(
       expect.stringMatching(/^plan check done: 2 findings\. Mostly sound; one dependency missing/),
     );
-    expect(await notes(w, api.id)).toEqual([
-      {
-        text: 'finding [dependency]: needs the schema from the UI task: add a dependency',
-        actor: `run:${run.id}`,
-      },
-    ]);
-    expect((await notes(w, ui.id)).map((n) => n.text)).toEqual([
-      'finding [unverifiable] (acceptance: "works well"): say what to run and what it must show',
-    ]);
+    // Findings are #161 comment threads, written by the checker run and labelled with their kind.
+    const found = await threads(w, root.id);
+    expect(
+      found.map((t) => [t.taskId, t.label, t.field, t.quote, t.state, t.comments[0]?.author]),
+    ).toEqual(
+      expect.arrayContaining([
+        [api.id, 'dependency', 'node', '', 'open', `run:${run.id}`],
+        [ui.id, 'unverifiable', 'acceptance', 'works well', 'open', `run:${run.id}`],
+      ]),
+    );
+    expect(found).toHaveLength(2);
+    expect(found.find((t) => t.taskId === ui.id)?.anchor).not.toBeNull();
+    expect(found.find((t) => t.taskId === api.id)?.comments[0]?.body).toBe(
+      'needs the schema from the UI task: add a dependency',
+    );
 
     // Read-only: no node of the split changed.
     for (const t of [root, api, ui]) {

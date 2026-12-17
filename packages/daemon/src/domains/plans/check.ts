@@ -53,7 +53,7 @@ export interface PlanCheckDeps {
   findingsHint(taskId: TaskId): string;
   /** Where the checker reads from: its tree's worktree or plain directory (made if missing). */
   placeOf(taskId: TaskId): Promise<{ path: string; plain: boolean }>;
-  /** Store one finding, authored by the checker run (a #161 comment thread). */
+  /** Store one finding, authored by the checker run (a #161 comment thread labelled with its kind). */
   addFinding(runId: RunId, f: StoredFinding): void;
   bus: Bus;
   log: Logger;
@@ -197,7 +197,15 @@ export class PlanCheckService {
           'copy the exact words from that field, or use --field node',
         );
       }
-      // An anchor that is not in the text would be an orphan from birth (#161).
+      // An anchor that is not in the text would be an orphan from birth (#161); one that is there
+      // twice would point at either.
+      if (text.split(quote).length > 2) {
+        throw new CaptainError(
+          'validation',
+          `"${quote}" appears more than once in the ${p.field} of ${shortId(task.id)}`,
+          'quote a few more words so it is unique, or use --field node',
+        );
+      }
       if (!text.includes(quote)) {
         throw new CaptainError(
           'validation',
@@ -253,7 +261,7 @@ export class PlanCheckService {
           {
             taskId: check.taskId,
             role: 'verifier',
-            brief: `${check.brief}\n\n${RETRY_NOTE(check.findings)}`,
+            brief: `${check.brief}\n\n${RETRY_NOTE(check.findings, check.taskId)}`,
             model: check.model,
             cwd: run.cwd,
             policy: CHECKER_POLICY,
@@ -317,8 +325,8 @@ export class PlanCheckService {
 
 const count = (n: number) => (n === 1 ? '1 finding' : `${n} findings`);
 
-const RETRY_NOTE = (n: number) =>
-  `## Again\n\nAn earlier checker ended without running \`capi plan checked\`. ${n === 0 ? 'It left no findings.' : `It already left ${count(n)} (\`capi comment list\` shows them): do not repeat those.`} Finish the review and end with \`capi plan checked\`.`;
+const RETRY_NOTE = (n: number, taskId: TaskId) =>
+  `## Again\n\nAn earlier checker ended without running \`capi plan checked\`. ${n === 0 ? 'It left no findings.' : `It already left ${count(n)} (\`capi comment list --root-id ${shortId(taskId)}\` shows them): do not repeat those.`} Finish the review and end with \`capi plan checked\`.`;
 
 /** One node as the checker sees it: id, title, size, model, dependencies, brief, acceptance. */
 function nodeBlock(

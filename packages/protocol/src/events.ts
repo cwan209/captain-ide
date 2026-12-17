@@ -23,6 +23,16 @@ export const EVENT_TYPES = [
    * moves and archives it caused have their own events; this one says why they happened.
    */
   'plan.picked',
+  /** A task's plan prose was written (entity task, payload { plan }). */
+  'plan.prose_set',
+  /**
+   * Comment threads (§5.5), entity `comment` (the thread id; payload carries taskId). Payload { thread, comment } for added and
+   * replied, { thread } for resolved and reopened.
+   */
+  'comment.added',
+  'comment.replied',
+  'comment.resolved',
+  'comment.reopened',
   'run.created',
   'run.started',
   'run.state_changed',
@@ -58,6 +68,8 @@ export const EntityKindSchema = z.enum([
   'daemon',
   'source',
   'subscription',
+  /** A comment thread (§5.5): kept apart from its task so deleting the task leaves it orphaned. */
+  'comment',
 ]);
 export type EntityKind = z.infer<typeof EntityKindSchema>;
 

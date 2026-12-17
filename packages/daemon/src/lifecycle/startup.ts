@@ -16,6 +16,7 @@ import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
+import { CommentRouting } from '../domains/plans/comments.ts';
 import { PlanReviews } from '../domains/plans/reviews.ts';
 import { PlanCheckService } from '../domains/plans/check.ts';
 import { VerifyService } from '../domains/verify/index.ts';
@@ -169,6 +170,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       taskOfRun: (ref) => need().core.query.runs.get({ id: ref }).run.taskId,
       routeOfAsk: (ref) => need().core.query.asks.get(ref).ask.routeTo,
       taskOfWatch: (ref) => need().core.query.sources.watch(ref).taskId,
+      taskOfThread: (ref) => need().core.query.comments.taskOfThread(ref),
     },
   );
   const connectionDeps: ConnectionDeps = {
@@ -418,6 +420,24 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       }
     },
   });
+  const commentRouting = new CommentRouting({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'plan-comments' }),
+    // The person's comments, so they reach Captain as theirs (like a sent-back note).
+    tellCaptain: async (text) => {
+      try {
+        await captain.service.send(text);
+      } catch {
+        await captain.service.notify('system', text);
+      }
+    },
+    sendToRun: async (id, text) => {
+      await runs.service.sendToRun(id, text, 'user');
+    },
+    leaderFor: (taskId) => routing.leaderFor(taskId),
+    ...(config.commentBatchMs === undefined ? {} : { batchMs: config.commentBatchMs }),
+  });
   const verify: VerifyService = new VerifyService({
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
@@ -460,19 +480,23 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     stopRun: (id) => runs.service.stopRun(id, { finished: true }),
     sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
     tellCaptain: (text) => captain.service.notify('system', text),
-    // Until #161's comments land the findings are notes in each node's history.
     findingsHint: (taskId) =>
-      `Each finding is a note in its task's history: \`capi task history <id>\` for the tasks in \`capi task tree ${shortId(taskId)}\`.`,
+      `Read them: \`capi comment list --root-id ${shortId(taskId)} --state open\` (author = the checker run, label = kind).`,
     placeOf: async (taskId) => {
       const place = await git.worktrees.place(taskId);
       return { path: place.path, plain: place.kind === 'plain' };
     },
+    // A #161 comment thread authored by the checker run: not routed to agents (only the user's are).
     addFinding: (runId, f) => {
-      // Until #161's comments land: a note on the node, written by the checker run.
-      const where = f.field === 'node' ? '' : ` (${f.field}: "${f.quote ?? ''}")`;
-      const out = core.cmd.tasks.log(
+      const out = core.cmd.comments.add(
         { actor: `run:${runId}`, now: clock.now() },
-        { id: f.taskId, kind: 'note', text: `finding [${f.kind}]${where}: ${f.body}` },
+        {
+          taskId: f.taskId,
+          field: f.field,
+          ...(f.quote === undefined ? {} : { quote: f.quote }),
+          body: f.body,
+          label: f.kind,
+        },
       );
       bus.emit('core.events', out.events);
     },
@@ -562,6 +586,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       finished.stop();
       planReviews.stop();
       planCheck.stop();
+      commentRouting.stop();
       integration.stop();
       ship.stop();
       verify.stop();
@@ -622,6 +647,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     finished.start();
     planReviews.start();
     planCheck.start();
+    commentRouting.start();
     integration.start();
     ship.start();
     verify.start();

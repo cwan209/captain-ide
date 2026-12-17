@@ -2527,6 +2527,11 @@
                     "task.deleted",
                     "task.verdict_recorded",
                     "plan.picked",
+                    "plan.prose_set",
+                    "comment.added",
+                    "comment.replied",
+                    "comment.resolved",
+                    "comment.reopened",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -2748,6 +2753,292 @@
           "dirtyWorktrees",
           "unmergedBranches",
           "openPrs"
+        ],
+        "type": "object"
+      }
+    },
+    "plan.get": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": [
+          "plan",
+          "show"
+        ],
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "markdown": {
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "approvedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "approvedBy": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "user",
+                              "captain",
+                              "system",
+                              "external"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^run:r_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^token:tk_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^source:s_[0-9a-f]{32}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prose": {
+                    "type": "string"
+                  },
+                  "rootTaskId": {
+                    "pattern": "^t_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "rootTaskId",
+                  "prose",
+                  "version",
+                  "approvedAt",
+                  "approvedBy"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sections": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "col": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "field": {
+                  "enum": [
+                    "title",
+                    "brief",
+                    "acceptance",
+                    "plan_prose"
+                  ],
+                  "type": "string"
+                },
+                "line": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "taskId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskId",
+                "field",
+                "line",
+                "col"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plan",
+          "markdown",
+          "sections"
+        ],
+        "type": "object"
+      }
+    },
+    "plan.setProse": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "subtree"
+      },
+      "cli": {
+        "path": [
+          "plan",
+          "prose"
+        ],
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [
+          "prose"
+        ],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "expectVersion": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "prose": {
+            "maxLength": 100000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "prose",
+          "expectVersion"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "additionalProperties": false,
+            "properties": {
+              "approvedAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "approvedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "prose": {
+                "type": "string"
+              },
+              "rootTaskId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "version": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "rootTaskId",
+              "prose",
+              "version",
+              "approvedAt",
+              "approvedBy"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "plan"
         ],
         "type": "object"
       }
@@ -3435,6 +3726,1148 @@
         "required": [
           "taskId",
           "findings"
+        ],
+        "type": "object"
+      }
+    },
+    "comment.add": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "subtree",
+        "worker": "own_task"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "taskId"
+        ],
+        "fileArgs": [
+          "body"
+        ],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "title",
+              "brief",
+              "acceptance",
+              "plan_prose",
+              "node"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          },
+          "prefix": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "quote": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "suffix": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "taskId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId",
+          "field",
+          "body"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "thread": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "start": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "comments": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "author": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "body": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "id": {
+                      "pattern": "^c_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    "threadId": {
+                      "pattern": "^ct_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "threadId",
+                    "author",
+                    "body",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "field": {
+                "enum": [
+                  "title",
+                  "brief",
+                  "acceptance",
+                  "plan_prose",
+                  "node"
+                ],
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^ct_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "maxLength": 40,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "rootId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "resolved",
+                  "orphaned"
+                ],
+                "type": "string"
+              },
+              "suffix": {
+                "type": "string"
+              },
+              "taskId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "updatedAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "rootId",
+              "field",
+              "quote",
+              "prefix",
+              "suffix",
+              "state",
+              "label",
+              "anchor",
+              "comments",
+              "createdAt",
+              "updatedAt"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "type": "object"
+      }
+    },
+    "comment.reply": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "subtree",
+        "worker": "own_task"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "threadId"
+        ],
+        "fileArgs": [
+          "body"
+        ],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "threadId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "body"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "user",
+                      "captain",
+                      "system",
+                      "external"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^run:r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^token:tk_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^source:s_[0-9a-f]{32}$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "body": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^c_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "threadId": {
+                "pattern": "^ct_[0-9a-f]{32}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "threadId",
+              "author",
+              "body",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "thread": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "start": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "comments": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "author": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "body": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "id": {
+                      "pattern": "^c_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    "threadId": {
+                      "pattern": "^ct_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "threadId",
+                    "author",
+                    "body",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "field": {
+                "enum": [
+                  "title",
+                  "brief",
+                  "acceptance",
+                  "plan_prose",
+                  "node"
+                ],
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^ct_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "maxLength": 40,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "rootId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "resolved",
+                  "orphaned"
+                ],
+                "type": "string"
+              },
+              "suffix": {
+                "type": "string"
+              },
+              "taskId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "updatedAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "rootId",
+              "field",
+              "quote",
+              "prefix",
+              "suffix",
+              "state",
+              "label",
+              "anchor",
+              "comments",
+              "createdAt",
+              "updatedAt"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "comment",
+          "thread"
+        ],
+        "type": "object"
+      }
+    },
+    "comment.resolve": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "subtree",
+        "worker": "own_task"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "threadId"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "threadId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "thread": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "start": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "comments": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "author": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "body": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "id": {
+                      "pattern": "^c_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    "threadId": {
+                      "pattern": "^ct_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "threadId",
+                    "author",
+                    "body",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "field": {
+                "enum": [
+                  "title",
+                  "brief",
+                  "acceptance",
+                  "plan_prose",
+                  "node"
+                ],
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^ct_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "maxLength": 40,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "rootId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "resolved",
+                  "orphaned"
+                ],
+                "type": "string"
+              },
+              "suffix": {
+                "type": "string"
+              },
+              "taskId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "updatedAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "rootId",
+              "field",
+              "quote",
+              "prefix",
+              "suffix",
+              "state",
+              "label",
+              "anchor",
+              "comments",
+              "createdAt",
+              "updatedAt"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "type": "object"
+      }
+    },
+    "comment.reopen": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "subtree",
+        "worker": "own_task"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "threadId"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "threadId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "thread": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "start": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "comments": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "author": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "captain",
+                            "system",
+                            "external"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^run:r_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^token:tk_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^source:s_[0-9a-f]{32}$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "body": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "id": {
+                      "pattern": "^c_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    "threadId": {
+                      "pattern": "^ct_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "threadId",
+                    "author",
+                    "body",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "field": {
+                "enum": [
+                  "title",
+                  "brief",
+                  "acceptance",
+                  "plan_prose",
+                  "node"
+                ],
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^ct_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "maxLength": 40,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "rootId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "resolved",
+                  "orphaned"
+                ],
+                "type": "string"
+              },
+              "suffix": {
+                "type": "string"
+              },
+              "taskId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "updatedAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "rootId",
+              "field",
+              "quote",
+              "prefix",
+              "suffix",
+              "state",
+              "label",
+              "anchor",
+              "comments",
+              "createdAt",
+              "updatedAt"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "type": "object"
+      }
+    },
+    "comment.list": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "rootId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved",
+              "orphaned"
+            ],
+            "type": "string"
+          },
+          "taskId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "threads": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "end": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "start": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "comments": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "author": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "user",
+                              "captain",
+                              "system",
+                              "external"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^run:r_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^token:tk_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^source:s_[0-9a-f]{32}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "body": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "createdAt": {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^c_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      "threadId": {
+                        "pattern": "^ct_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "threadId",
+                      "author",
+                      "body",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "createdAt": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "field": {
+                  "enum": [
+                    "title",
+                    "brief",
+                    "acceptance",
+                    "plan_prose",
+                    "node"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "pattern": "^ct_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "label": {
+                  "anyOf": [
+                    {
+                      "maxLength": 40,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                },
+                "rootId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "open",
+                    "resolved",
+                    "orphaned"
+                  ],
+                  "type": "string"
+                },
+                "suffix": {
+                  "type": "string"
+                },
+                "taskId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "taskId",
+                "rootId",
+                "field",
+                "quote",
+                "prefix",
+                "suffix",
+                "state",
+                "label",
+                "anchor",
+                "comments",
+                "createdAt",
+                "updatedAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "threads"
         ],
         "type": "object"
       }
@@ -8795,7 +10228,8 @@
               "captain",
               "daemon",
               "source",
-              "subscription"
+              "subscription",
+              "comment"
             ],
             "type": "string"
           },
@@ -8862,7 +10296,8 @@
                     "captain",
                     "daemon",
                     "source",
-                    "subscription"
+                    "subscription",
+                    "comment"
                   ],
                   "type": "string"
                 },
@@ -8898,6 +10333,11 @@
                     "task.deleted",
                     "task.verdict_recorded",
                     "plan.picked",
+                    "plan.prose_set",
+                    "comment.added",
+                    "comment.replied",
+                    "comment.resolved",
+                    "comment.reopened",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -12368,6 +13808,11 @@
       "task.deleted",
       "task.verdict_recorded",
       "plan.picked",
+      "plan.prose_set",
+      "comment.added",
+      "comment.replied",
+      "comment.resolved",
+      "comment.reopened",
       "run.created",
       "run.started",
       "run.state_changed",
@@ -12396,7 +13841,8 @@
       "captain",
       "daemon",
       "source",
-      "subscription"
+      "subscription",
+      "comment"
     ],
     "schema": {
       "additionalProperties": false,
@@ -12440,7 +13886,8 @@
             "captain",
             "daemon",
             "source",
-            "subscription"
+            "subscription",
+            "comment"
           ],
           "type": "string"
         },
@@ -12476,6 +13923,11 @@
             "task.deleted",
             "task.verdict_recorded",
             "plan.picked",
+            "plan.prose_set",
+            "comment.added",
+            "comment.replied",
+            "comment.resolved",
+            "comment.reopened",
             "run.created",
             "run.started",
             "run.state_changed",
@@ -12987,7 +14439,8 @@
                     "captain",
                     "daemon",
                     "source",
-                    "subscription"
+                    "subscription",
+                    "comment"
                   ],
                   "type": "string"
                 },
@@ -13023,6 +14476,11 @@
                     "task.deleted",
                     "task.verdict_recorded",
                     "plan.picked",
+                    "plan.prose_set",
+                    "comment.added",
+                    "comment.replied",
+                    "comment.resolved",
+                    "comment.reopened",
                     "run.created",
                     "run.started",
                     "run.state_changed",

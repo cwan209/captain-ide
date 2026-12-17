@@ -312,6 +312,13 @@ export function createHandlers(d: HandlerDeps): Handlers {
       await d.worktrees().requireRepo({ taskId: p.id });
       return run(d.core().cmd.plans.approve(ctx(h), p), h);
     },
+    'plan.get': (p) => d.core().query.plans.get(p),
+    'plan.setProse': (p, h) => run(d.core().cmd.plans.setProse(ctx(h), p), h),
+    'comment.add': (p, h) => run(d.core().cmd.comments.add(ctx(h), p), h),
+    'comment.reply': (p, h) => run(d.core().cmd.comments.reply(ctx(h), p), h),
+    'comment.resolve': (p, h) => run(d.core().cmd.comments.resolve(ctx(h), p), h),
+    'comment.reopen': (p, h) => run(d.core().cmd.comments.reopen(ctx(h), p), h),
+    'comment.list': (p) => ({ threads: d.core().query.comments.list(p) }),
     'plan.submit': (p, h) => {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'plan.submit has no dry run');

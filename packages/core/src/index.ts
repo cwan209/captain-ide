@@ -3,6 +3,11 @@ import * as askCmd from './domains/asks/commands.ts';
 import * as askQuery from './domains/asks/queries.ts';
 import * as captainCmd from './domains/captain/commands.ts';
 import * as captainQuery from './domains/captain/queries.ts';
+import * as commentCmd from './domains/comments/commands.ts';
+import * as commentQuery from './domains/comments/queries.ts';
+import { taskOfThread } from './domains/comments/rows.ts';
+import * as planCmd from './domains/plans/commands.ts';
+import * as planQuery from './domains/plans/queries.ts';
 import * as cleanupCmd from './domains/cleanup/commands.ts';
 import { pendingJobs } from './domains/cleanup/rows.ts';
 import * as metaCmd from './domains/meta/commands.ts';
@@ -55,6 +60,9 @@ export type {
   UpdateRunParams,
   TouchParams,
 } from './domains/runs/commands.ts';
+export type { AddCommentParams } from './domains/comments/commands.ts';
+export { planMarkdown } from './domains/plans/markdown.ts';
+export { locate as locateQuote } from './domains/comments/anchor.ts';
 export type { CreateAskParams } from './domains/asks/commands.ts';
 export type { AddMessageParams, CheckpointParams } from './domains/captain/commands.ts';
 export type { ObserveParams, ObservedItem } from './domains/sources/commands.ts';
@@ -99,7 +107,17 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         unarchive: taskCmd.unarchive,
         delete: taskCmd.remove,
       }),
-      plans: bindAll(e, { approve: taskCmd.approve, pick: taskCmd.pick }),
+      plans: bindAll(e, {
+        approve: taskCmd.approve,
+        pick: taskCmd.pick,
+        setProse: planCmd.setProse,
+      }),
+      comments: bindAll(e, {
+        add: commentCmd.add,
+        reply: commentCmd.reply,
+        resolve: commentCmd.resolve,
+        reopen: commentCmd.reopen,
+      }),
       verdicts: bindAll(e, { record: verdicts.record }),
       cleanup: bindAll(e, { report: cleanupCmd.report }),
       worktrees: bindAll(e, {
@@ -186,6 +204,12 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       },
       cleanup: { pending: () => pendingJobs(db) },
       verdicts: { list: (taskRef: string) => verdicts.list(db, taskRef) },
+      plans: { get: bind(db, planQuery.get) },
+      comments: {
+        list: bind(db, commentQuery.list),
+        /** The task a thread is on (null for an unknown thread). */
+        taskOfThread: (ref: string) => taskOfThread(db, resolveId(db, 'commentThread', ref)),
+      },
       worktrees: {
         forTask: (taskId: string) => findWorktree(db, taskId),
         /** Every task under `ref` (itself included) that has had a worktree. */

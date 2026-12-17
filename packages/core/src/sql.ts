@@ -101,6 +101,7 @@ const TABLE_OF: Partial<Record<IdKind, string>> = {
   ask: 'asks',
   source: 'sources',
   subscription: 'subscriptions',
+  commentThread: 'comment_threads',
 };
 
 /**

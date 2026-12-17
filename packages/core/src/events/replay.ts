@@ -3,6 +3,7 @@ import type { Db } from '../db/types.ts';
 import { ASK_COLUMNS } from '../domains/asks/rows.ts';
 import { CAPTAIN_MESSAGE_COLUMNS, CHECKPOINT_COLUMNS } from '../domains/captain/rows.ts';
 import { RUN_COLUMNS } from '../domains/runs/rows.ts';
+import { COMMENT_COLUMNS, THREAD_COLUMNS } from '../domains/comments/rows.ts';
 import { TASK_COLUMNS } from '../domains/tasks/rows.ts';
 import { VERDICT_COLUMNS } from '../domains/verdicts/index.ts';
 import { asRecord, insertRow, toColumns, updateRow } from '../sql.ts';
@@ -67,6 +68,39 @@ function apply(db: Db, e: Event): void {
     case 'task.logged':
     case 'plan.picked':
       // A pick is recorded for history; the moves and archives it caused are their own events.
+      return;
+    case 'plan.prose_set':
+      db.prepare(
+        `INSERT INTO plans (task_id, prose, version, updated_at) VALUES (@id, @prose, @version, @updatedAt)
+         ON CONFLICT(task_id) DO UPDATE SET prose = excluded.prose, version = excluded.version,
+           updated_at = excluded.updated_at`,
+      ).run({
+        id: e.entityId,
+        prose: String(p['prose']),
+        version: Number(p['version']),
+        updatedAt: String(p['updatedAt']),
+      });
+      return;
+    case 'comment.added':
+      insertRow(db, 'comment_threads', toColumns(asRecord(p['thread']), THREAD_COLUMNS));
+      insertRow(db, 'comments', toColumns(asRecord(p['comment']), COMMENT_COLUMNS));
+      return;
+    case 'comment.replied': {
+      const c = asRecord(p['comment']);
+      insertRow(db, 'comments', toColumns(c, COMMENT_COLUMNS));
+      db.prepare('UPDATE comment_threads SET updated_at = ? WHERE id = ?').run(
+        String(c['createdAt']),
+        e.entityId,
+      );
+      return;
+    }
+    case 'comment.resolved':
+    case 'comment.reopened':
+      db.prepare('UPDATE comment_threads SET state = ?, updated_at = ? WHERE id = ?').run(
+        String(p['state']),
+        String(p['updatedAt']),
+        e.entityId,
+      );
       return;
     case 'run.created':
       insertRow(db, 'runs', {
