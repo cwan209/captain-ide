@@ -1,0 +1,11 @@
+# Captain asked to plan a task the person made (approved, no subtasks): adds two subtasks under it
+# without saying which phase, the way a real Captain does (TUI smoke test 12/17).
+reply: 'Captain: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task tree --json | $J data.nodes.0.id)
+      capi task new "Step one" --parent "$ROOT" --brief "do one" --acceptance "one done" --json
+      capi task new "Step two" --parent "$ROOT" --brief "do two" --acceptance "two done" --json
+  - stop: 'Split into two steps, waiting for your approval.'

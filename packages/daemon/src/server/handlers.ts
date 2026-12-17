@@ -2,6 +2,7 @@ import type { CommandOutput, Core, Ctx } from '@captain/core';
 import {
   CaptainError,
   RunIdSchema,
+  RunStateSchema,
   METHOD_NAMES,
   METHODS,
   PROTOCOL_VERSION,
@@ -14,15 +15,21 @@ import {
   type WaitCondition,
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
+
+/** Run states that still hold, or will hold, a process. */
+const UNFINISHED = RunStateSchema.options.filter((s) => !isTerminal(s));
 import { parseDuration, type Clock } from '../clock.ts';
 import { branchTarget, Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
+import { CodeService } from '../domains/code/index.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
 import type { ConnectorsService } from '../domains/connectors/service.ts';
+import { keyframeDirOf, listKeyframes, readKeyframe } from '../domains/runs/keyframes.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import type { VerifyService } from '../domains/verify/index.ts';
+import type { DbBackups } from '../lifecycle/backup.ts';
 import type { Logger } from '../log.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
@@ -57,6 +64,8 @@ export interface HandlerDeps {
   sources(): SourcesService;
   subscriptions(): SubscriptionsService;
   verify(): VerifyService;
+  /** The daily DB backup (§5.7). */
+  backups(): DbBackups;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   captain(): CaptainService;
@@ -84,6 +93,15 @@ export function createHandlers(d: HandlerDeps): Handlers {
     ...(opts.dryRun === undefined ? {} : { dryRun: opts.dryRun }),
     ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
   });
+  /** Stateless: built per call so it always sees the live core and worktrees. */
+  const code = (): CodeService => {
+    const worktrees = d.worktrees();
+    return new CodeService({
+      core: d.core(),
+      worktrees,
+      ...(worktrees.gitEnv === undefined ? {} : { gitEnv: worktrees.gitEnv }),
+    });
+  };
   /** Core command → result, with its events published for subscribers (none for a dry run). */
   const run = <R>(out: CommandOutput<R>, h: HandlerCtx): R => {
     if (h.opts.dryRun !== true && out.events.length > 0) d.bus.emit('core.events', out.events);
@@ -110,6 +128,8 @@ export function createHandlers(d: HandlerDeps): Handlers {
       }),
     }),
     'connector.remove': (p) => ({ removed: d.connectors().remove(p.name) }),
+    'db.backup': () => d.backups().run(),
+    'db.backups': () => d.backups().overview(),
     'web.login': () => {
       const port = d.web.port();
       if (port === null) {
@@ -180,8 +200,24 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'task.create': async (p, h) => {
       // A repository that is not there fails now, not when the first worker starts.
       if (p.repo !== undefined && p.parentId === undefined) await d.worktrees().resolveRepo(p.repo);
-      if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
-      return run(d.core().cmd.tasks.create(ctx(h), p), h);
+      // What Captain plans is a plan until the person approves it (Luke 12/16: a tree Captain made
+      // started running at once). That holds under an approved task too: subtasks Captain added to
+      // a task the person made in the TUI were dispatched 3 s later (12/17). Captain asks for
+      // `approved` itself when it judges the work simple enough for one task. Leaders' and the
+      // person's tasks join their parent's phase.
+      const planned =
+        h.caller.kind === 'captain' && p.phase === undefined
+          ? { ...p, phase: 'draft' as const }
+          : p;
+      if (h.opts.dryRun !== true) {
+        const parentPhase =
+          p.parentId === undefined
+            ? undefined
+            : d.core().query.tasks.get({ id: p.parentId }).task.phase;
+        const draft = p.option === true || (planned.phase ?? parentPhase) === 'draft';
+        d.limits.createTask(h.caller, p.parentId, d.core(), draft);
+      }
+      return run(d.core().cmd.tasks.create(ctx(h), planned), h);
     },
     'task.get': (p) => d.core().query.tasks.get(p),
     'task.tree': (p) => d.core().query.tasks.tree(p),
@@ -221,6 +257,10 @@ export function createHandlers(d: HandlerDeps): Handlers {
       return { verdict: d.verify().recordFromVerifier(h.caller.run.id, p) };
     },
     'verdict.list': (p) => ({ items: d.core().query.verdicts.list(p.taskId) }),
+    'code.diff': (p) => code().diff(p),
+    'code.read': (p) => code().read(p),
+    'code.tree': (p) => code().tree(p),
+    'code.search': (p) => code().search(p),
     'plan.approve': (p, h) => {
       // The perm table lets a leader approve within its subtree; the top-level plan stays a person's
       // call (or Captain's on their behalf), so a leader cannot approve its own task's plan.
@@ -236,6 +276,21 @@ export function createHandlers(d: HandlerDeps): Handlers {
         }
       }
       return run(d.core().cmd.plans.approve(ctx(h), p), h);
+    },
+    'plan.pick': (p, h) => {
+      // Like plan.approve: the split of a top-level task is the person's pick, not its leader's.
+      const own = h.caller.run?.taskId ?? null;
+      if (h.caller.kind === 'leader' && own !== null) {
+        const { task } = d.core().query.tasks.get({ id: p.id });
+        if (task.parentId === own) {
+          throw new CaptainError(
+            'forbidden',
+            'plan.pick: the options for your own task are the user’s to pick',
+            'ask the user (capi ask new) to pick one',
+          );
+        }
+      }
+      return run(d.core().cmd.plans.pick(ctx(h), p), h);
     },
     // §5.9: live runs block it (core checks); dirty worktrees block it unless --force.
     'task.archive': async (p, h) => {
@@ -291,13 +346,28 @@ export function createHandlers(d: HandlerDeps): Handlers {
       if (h.opts.dryRun === true)
         throw new CaptainError('validation', 'run.start has no dry run: it starts a process');
       const { task } = d.core().query.tasks.get({ id: p.taskId });
+      const role = p.role ?? 'worker';
+      // One worker per task at a time (Mac mini 12/16: Captain started leaves the scheduler had
+      // just started, and two workers edited one worktree). A leader or verifier may join it.
+      const busy = d
+        .core()
+        .query.runs.list({ taskId: task.id, states: UNFINISHED, limit: 50 })
+        .items.find((r) => r.role === role && role === 'worker');
+      if (busy !== undefined) {
+        throw new CaptainError(
+          'conflict',
+          `${task.id} already has a worker running (${busy.id})`,
+          `talk to it with capi run send ${busy.id}, or stop it first`,
+          { runId: busy.id },
+        );
+      }
       d.limits.spawn(h.caller);
       const brief = p.brief ?? d.core().query.tasks.brief({ id: task.id }).brief;
       const effort = p.effort ?? task.effort;
       const run = await d.runs().startRun(
         {
           taskId: task.id,
-          role: p.role ?? 'worker',
+          role,
           brief,
           model: p.model ?? task.model ?? d.defaultModel,
           ...(effort === null ? {} : { effort }),
@@ -334,6 +404,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.cost': (p) => d.core().query.runs.cost(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
     'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
+    'run.keyframes': async (p) => ({
+      keyframes: (await listKeyframes(keyframeDirOf(d.runs().logPathOf(p.id)))).map(
+        ({ offset, cols, rows, takenAt }) => ({ offset, cols, rows, takenAt }),
+      ),
+    }),
+    'run.keyframe': async (p) => ({
+      keyframe: await readKeyframe(keyframeDirOf(d.runs().logPathOf(p.id)), p.at),
+    }),
 
     'captain.status': () => d.captain().status(),
     'captain.send': (p) => d.captain().send(p.text),

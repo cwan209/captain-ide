@@ -702,8 +702,12 @@ table.grid {
 }
 .replay .xterm-wrap {
   flex: 1;
+  /* A keyframe keeps the run's own size, which can be bigger than the pane: scroll, never cover the bar. */
+  min-height: 0;
+  overflow: auto;
 }
 .replay-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -999,4 +1003,63 @@ table.grid {
   flex-direction: column;
   flex: 1;
   gap: 4px;
+}
+
+/* #107 simple run-time tree, diff and artifacts (features/code). */
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.link-button:hover {
+  text-decoration: underline;
+}
+.run-tree,
+.diff-files,
+.commits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.run-tree li,
+.diff-files li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 3px 6px;
+  border-left: 2px solid transparent;
+}
+.run-tree li.selected {
+  background: rgba(232, 163, 61, 0.12);
+}
+.run-tree li.critical {
+  border-left-color: #e06c75;
+}
+.pending {
+  margin-top: 8px;
+}
+.patch pre {
+  margin: 8px 0 0;
+  padding: 8px;
+  max-height: 480px;
+  overflow: auto;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 4px;
+}
+.patch pre .add {
+  color: #7fb77e;
+}
+.patch pre .del {
+  color: #e06c75;
+}
+.patch pre .hunk {
+  color: #e8a33d;
+}
+.patch pre .meta {
+  opacity: 0.6;
 }

@@ -20,7 +20,18 @@ import { resolveId } from './sql.ts';
 import { readEvents, lastSeq, tail } from './events/read.ts';
 import { defaultEnv, type Command, type CommandOutput, type CoreEnv, type Ctx } from './tx.ts';
 
-export { openDb, type Db } from './db/open.ts';
+export { openDb, type Db, type OpenDbOptions } from './db/open.ts';
+export {
+  backupDb,
+  backupBeforeMigrate,
+  listBackups,
+  parseBackupName,
+  pruneBackups,
+  DEFAULT_DAILY_KEEP,
+  DEFAULT_PREMIGRATE_KEEP,
+  type BackupInfo,
+  type BackupKind,
+} from './db/backup.ts';
 export { migrate, schemaVersion } from './db/migrate.ts';
 export { MIGRATIONS, type Migration } from './db/migrations/index.ts';
 export { replay } from './events/replay.ts';
@@ -88,7 +99,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         unarchive: taskCmd.unarchive,
         delete: taskCmd.remove,
       }),
-      plans: bindAll(e, { approve: taskCmd.approve }),
+      plans: bindAll(e, { approve: taskCmd.approve, pick: taskCmd.pick }),
       verdicts: bindAll(e, { record: verdicts.record }),
       cleanup: bindAll(e, { report: cleanupCmd.report }),
       worktrees: bindAll(e, {
@@ -156,6 +167,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         trees: bind(db, askQuery.trees),
         openPermission: bind(db, askQuery.openPermission),
         openPermissionsOfRun: bind(db, askQuery.openPermissionsOfRun),
+        openStuckOfRun: bind(db, askQuery.openStuckOfRun),
       },
       captain: {
         history: bind(db, captainQuery.history),
@@ -190,6 +202,17 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
             .prepare('SELECT count(*) FROM events WHERE type = ? AND actor = ?')
             .pluck()
             .get(type, actor);
+          return typeof v === 'number' ? v : 0;
+        },
+        /** Tasks an actor created since a time that started approved (Captain's limit, §10.4). */
+        countApprovedCreatedSince: (actor: string, since: string): number => {
+          const v: unknown = db
+            .prepare(
+              `SELECT count(*) FROM events WHERE type = 'task.created' AND actor = ? AND ts >= ?
+                 AND json_extract(payload, '$.task.phase') = 'approved'`,
+            )
+            .pluck()
+            .get(actor, since);
           return typeof v === 'number' ? v : 0;
         },
       },

@@ -316,7 +316,7 @@ captain-ide/
       dashboard/  loader.ts  approvals.ts
       secrets/    keychain.ts  binding.ts           # 按主机绑定替换
       browser/    service.ts  chrome.ts  sessions.ts  screencast.ts  snapshot.ts  guards.ts   # 内嵌浏览器（§20）
-    workers/  snapshot.worker.ts  backup.worker.ts  symbols.worker.ts
+    workers/  snapshot.worker.ts  symbols.worker.ts   # 每日 DB 备份不需要 worker 线程：在线 backup 本身分步，放在 lifecycle/backup.ts
 
   packages/cli/src/
     main.ts  build-commands.ts  annotations.ts  args.ts  output.ts  client.ts
@@ -710,6 +710,15 @@ CREATE TABLE runs (
 - pty 原始字节**不进 DB**，写到 `~/.captain/runs/<run_id>.log`（带时间戳分块）。
   已结束 run 的"只读回放"就是把这个文件喂给一个只读 xterm。为了让回放进度条能快速拖动，
   运行期间每 5 分钟把 headless 终端序列化一次存为关键帧（`<run_id>.kf/`），拖动时从最近的关键帧开始重放。
+  实现（协议 1.11.0）：日志实际在 `runs/<id>/output.log`，关键帧在旁边的 `runs/<id>/output.kf/`：每帧一个
+  `<offset>.ans`（序列化的屏幕），外加 `index.jsonl`（`offset cols rows takenAt`，文件写好后才追加一行）。
+  `offset` 是**日志字节偏移**：Screen 的 seq 按 UTF-16 计，日志是 UTF-8，所以 Screen 每次 write 记下这块的
+  UTF-8 字节数，xterm 解析完一整块才前进，两边始终对齐在块边界上；日志是追加打开的，起点是启动时的文件大小。
+  解析器停在转义序列中间时不取帧（序列化带不走半个序列）。间隔 `CAPTAIN_KEYFRAME_EVERY_MIN`（默认 5，可写小数，
+  `off` 关；没设时用 config.json 的 `terminal.keyframeEveryMin`，0 关，改了要重启 daemon），上一帧之后没有新输出就不取，run 结束时再取最后一帧；
+  写失败只记日志。`run.keyframes {id}` 列出各帧，`run.keyframe {id, at}` 给 `at` 之前最近的一帧（含 data），
+  没有就是 null。回放（ReplayView）有关键帧时：终端改成帧的 cols/rows，写帧，再用 `run.log` 补帧之后到目标位置的字节，
+  不再受 16 MiB 限制；没有关键帧的 run 照旧。删除任务时关键帧和日志一起删（cleanup 的 `removalTarget`）。
 - 重跑 = 同一 `task_id` 新建一行 run，模型/effort 可以不同。成组的对比实验见 §21。
 - `daemon_epoch`：daemon 每次启动在 `meta` 表里自增。对账时用它区分"本次启动的进程"和"上次留下的"。
 
@@ -746,6 +755,12 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
 未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
+`plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给每个活的顶层草稿树开一条
+`plan_review` ask（给用户，作者 system），树建好后等 settle 再开，一棵树只有一条。“等批”的树 = 活的顶层树里有活的草稿节点（草稿根，或 Captain 把已批准任务拆成的草稿子任务，#120），且根上没有活的 leader（leader 下面的草稿由 leader 自己批）。草稿都批完 → 这条 ask 记为 answered `approved`；
+取消或归档 → dismissed。**回答它就是打回**：备注以用户消息发给 Captain（Captain 没在跑就由这条消息启动），树保持草稿；
+之后子树里任何改动会重开一条新的。规则是无状态的（"没有开着的 review，且最近一次关闭早于子树最后一次改动 → 开一条"），
+重启后照算，不会重复。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；
+卡片列出批准会被拒的叶子（缺 brief / 完成条件）。不改协议（`plan_review` 在 v1 就有）。
 
 ### 5.5 评论（计划评审）
 
@@ -813,6 +828,25 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 
 不导出 events 表（太大、太吵）；它在 DB 里，由 Time Machine 之类的备份兜底。另外 daemon 每天
 用 better-sqlite3 的在线 `db.backup()`（分步进行，不阻塞事件循环）留一份 DB 备份。快照放在仓库外的 `~/.captain/snapshots/<workspace>/`，不进工作仓库（§22.9）。
+
+实现（协议 1.11.0）：备份放在 `~/.captain/backups/`，和 `claude.json.<时间>`（§8.2）同目录，所以只认、只删自己命名的文件：
+
+- 每日备份 `captain-<UTC YYYYMMDDTHHMMSSZ>.db`：在线 `db.backup()`，每步 256 页后让出事件循环；先写
+  `.captain-….db.tmp`，改成 DELETE 日志模式（单个文件，旁边没有 -wal/-shm）、`PRAGMA integrity_check` 通过后才原子 rename
+  成正式名字。之后只留最新 N 份（默认 7，`CAPTAIN_DB_BACKUP_KEEP`）。daemon 进入 ready 后不久（测试模式立即，否则 60 秒后）检查一次，
+  之后每小时检查一次：最新一份比间隔（默认 1440 分钟，`CAPTAIN_DB_BACKUP_EVERY_MIN`）旧或没有就备份。不用 24 小时的定时器，
+  因为笔记本睡眠会让它漂移，每天重启的 daemon 也永远等不到。`CAPTAIN_DB_BACKUP=0` 关掉定时（测试模式默认关，`=1` 打开）。
+- 迁移前备份 `captain-v<原 schema 版本>-premigrate-<时间>.db`（§7.2 第 1 步）：只在已有数据库（`user_version > 0`）
+  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；只留最新 3 份。
+- 方法：`db.backup`（`capi db backup`，只有用户能调：agent 连发几次就能把旧备份全挤掉）立刻备份，返回路径、大小、时间和被删掉的旧文件；
+  `db.backups`（`capi db backups`，用户和 Captain 可读）列出备份和定时设置。`capi doctor` 显示最新每日备份的年龄，超过两个间隔就警告。
+- **恢复（手动，不做命令）**：恢复会丢掉备份之后的所有事件，必须是人有意为之。
+  1. 停 daemon：`capi daemon stop`（或 `launchctl bootout gui/$(id -u)/<label>`，前台跑的就 Ctrl-C），确认 `capi status` 连不上。
+  2. 把当前库留一份：`mv ~/.captain/captain.db ~/.captain/captain.db.broken`，同时删掉（或一起移走）`captain.db-wal`、`captain.db-shm`。
+     旧的 WAL 文件留在原地会被套到恢复出来的库上。
+  3. `cp ~/.captain/backups/captain-<时间>.db ~/.captain/captain.db`。
+  4. 启动 daemon（`capi daemon start`）。它按正常启动走：备份比当前版本旧就先做迁移前备份再迁移；对账把备份里还在跑的 run 标成 `interrupted`。
+  降级时 daemon 因 schema 更新而拒绝启动，错误提示里给出备份目录，按上面步骤恢复一份 `premigrate` 备份即可。
 
 ### 5.8 其他章节定义的表
 
@@ -966,7 +1000,7 @@ pty 输出 → 标 `stuck`，生成 `asks(kind='stuck')`，由人决定。
 
 ### 7.2 启动顺序
 
-1. 单实例检查 → 打开 DB → 跑迁移（迁移前自动备份）。
+1. 单实例检查 → 打开 DB → 跑迁移（迁移前自动备份，见 §5.7）。
 2. `daemon_epoch += 1`；崩溃计数记在 `meta`（每次崩溃都是新进程，内存计数没用）。
 3. **开放 socket**，但只服务 `status` 和 `hook.*`（hook 事件先入库，此时 run 可能还在对账中）。
 4. 回灌 hook 暂存目录（下面），然后**对账**（§7.3）并恢复会话（§7.5）。恢复出来的 run 的 hooks
@@ -1304,6 +1338,11 @@ captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headl
 （spike §8），`-p` 跳过它但不记住。做法：
 - Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktree 路径>].hasTrustDialogAccepted` 设为 `true`。
 - 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）写，不碰其他路径和其他字段；worktree 删除时（§5.9）把这一项去掉。
+- **agent 逐个启动（#149）**：正在启动的 claude 会把它启动时读到的旧 `~/.claude.json` 整个写回，冲掉紧接着为下一个 worktree
+  写的信任记录（Mac mini 上两个 run 相隔 0.4 秒启动时出现，后一个停在信任对话框）。所以下一次 spawn（连同它的信任写入）
+  要等上一个 agent 的 session 已经开始、进程已退出，或者最多 15 秒。试过"只信任 worktrees 根目录"：Claude 2.1.351 对
+  git worktree 不认上级目录的信任（对话框说的是信任整个仓库），走不通。
+- run 结束时，它自己的 `stuck` ask（信任对话框、无响应）一并关掉，不再留在 Needs you 里（#149）。
 - 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
 - 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`capi doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
   Claude Code 升级后先跑。
@@ -1549,6 +1588,11 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   加允许规则（只允许 `capi` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
   也无法用前缀规则精确表达（`git -c alias.x='!sh' x`、`git diff --output=…`、`gh api -X POST` 都能写）。真正的限制靠沙箱
   只给 Captain 一个不可写的工作目录（§22.2）。
+  12/16 落实（Luke 反馈 Captain 想自己提 PR）：Captain 的 policy 加 `readOnlyCwd`（workspace 和 git 目录在沙箱里只读），
+  deny `DANGEROUS_BASH`、改 ref 的 git 子命令、`gh pr create/edit/ready/close/reopen/comment/review`；其余 Bash 不收紧（Luke：先不收紧）。
+- 新工作先判断大小（Luke 12/16）：简单 → 一个 `--phase approved` 的顶层任务，Captain 直接 `capi run start`；复杂 → 草稿树，
+  Luke 说批准后才 `capi plan approve`。判断标准是 Luke 可改的 skill 文件 `~/.captain/skills/task-sizing/SKILL.md`
+  （daemon 只在不存在时写默认版本），Captain 的系统提示指向它、每次新工作先读。Captain 建顶层任务没写 `--phase` 时 daemon 默认草稿。
 - 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_tokens/ctx_window/ctx_pct`
   （stream-json 里的 usage）和 `meta.last_checkpoint_at`。
 
@@ -1654,6 +1698,28 @@ agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变�
 结论：大部分规则能移出来，但"事前拦截"本质上移不出来。策略定义放在我们这里（`policies.ts`），
 adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，所以换 adapter 不用改策略。
 
+实现（回复风格检查）：`daemon/src/domains/policies/`（`replyStyle.ts` 是纯函数 `checkReplyStyle`，`service.ts` 订阅
+`run.agent_event`）。只看 `turn_ended.lastMessage`，默认只查 Captain（人读的是它的回复），`roles` 可改。规则来自
+config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析时就报错，只丢 `replyStyle` 这一段并记一条 warn，其余段照常生效（config.json 每段单独解析，哪段坏只丢哪段）），每轮重读，改了不用重启：
+
+- `language`（默认 `zh`，`null` 关）：去掉代码块、行内代码、URL、路径/id/文件名后，一个汉字约等于一个英文单词，
+  汉字少于其他文字的单词数就算不合格（`en` 反过来）；合计不到 12 个的短回复不判。
+- `maxChars`（默认 2000，`null` 关）：代码块以外的字符数。
+- `forbid`（默认空）：`[{pattern, message}]`，JavaScript 正则（`u` 标志），在代码块以外的正文上匹配。
+- `cooldownMin`（默认 10）：同一个 run 两次提醒至少隔这么久；冷却中的不合格只记日志。
+- `enabled`：默认开；测试模式（`CAPTAIN_TEST=1`）默认关，免得别的黑盒用例多出提醒。
+
+不合格时：日志 `reply style not followed`（规则、是否提醒）；有任务的 run 再记一条 task note。提醒不阻断、不建 Needs-you ask：
+Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消息，人看得到），其他角色走 `sendToRun`。
+提醒以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、不要重发或改写那条回复，
+回一句短话即可。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
+
+```json
+"replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 2000,
+                "forbid": [{ "pattern": "[\\u{1F300}-\\u{1FAFF}]", "message": "不要用 emoji。" }],
+                "cooldownMin": 10 }
+```
+
 ## 13. Scheduler
 
 - 每当有 `task.*` 或 `run.exited` 事件，重算 `ready` 集合。
@@ -1664,6 +1730,14 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   不能有死锁、父任务不能还是草稿，全部通过才在一个事务里改成 approved，否则 `validation` 带 `data.problems` 列出每一条。
   leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
   （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
+  多个拆法（#108，协议 1.10.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
+  （`capi task new … --parent <根> --option --brief "<一句话取舍>"`，`tasks.is_option`，永远是草稿，不能套在方案下面，也不能挂在已批准的任务下），
+  每个方案下 3–7 个第一层子任务；更深的拆分等选定、批准后由 leader 展开。有没选的方案时 `plan.approve` 报 `unpicked_options`。
+  `plan.pick {id, expectVersion}`（id 是方案）把它的子任务移到根下、原位置、原顺序，然后把所有方案节点（选中的已空）连同子树归档，
+  去掉留下的任务和归档任务之间的依赖，记一条 `plan.picked {picked, kept, dropped}`；没选的方案在归档里还能看、能 unarchive。
+  权限同 `plan.approve`：leader 不能替用户选自己那棵树的拆法。TUI：方案节点显示 🔀 和取舍，任务页 `p` 按两次选（批准走 Needs-you 的计划卡片）。
+  agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
+  现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
   实现（#102，协议 1.3.0）：`task.verify {id, model?}` 先在任务的 worktree 里依次跑 `verify.commands`（每条默认 600 秒超时），
   有命令配置就记一条 `stage=commands` 的 verdict；失败就不起 verifier。通过后起 verifier（默认 haiku，`CAPTAIN_VERIFIER_MODEL`），
@@ -1685,6 +1759,14 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   加 `Edit(//<cwd>/**)` deny、git 公共目录显式放进 denyWrite（第四轮真机：只不放进 allowWrite 不够，Claude 沙箱自己会放开它，leader 的 `git commit`/`checkout -b` 成功了），
   另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
   worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
+  Luke 12/16 23:39 改回"别直接失败，问我"：worker 可以出沙箱重试（`sandboxEscape: true`），PreToolUse hook 把带 `dangerouslyDisableSandbox`
+  的 Bash 转成 `ask`，于是走 Claude 自己的权限流程，由 PermissionRequest hook 进 Needs you，只问一次。PreToolUse 直接给 allow 跳不过
+  Claude 对出沙箱的检查，第二轮真机上要批两次。leader、verifier 仍不出沙箱。worker 和 verifier 禁止 `git worktree`、`git switch`、
+  `git checkout -b/-B/--orphan`：Luke 的全局 CLAUDE.md 允许 agent 读，里面"改动先开 worktree"那条曾让 worker 提交到自建分支上。
+  沙箱拦下的网络请求（不在 allowedDomains 里的 host）不走 PermissionRequest：Claude 在本轮结束约 6 秒后只发一个 Notification
+  （`permission_prompt`，"A sandboxed command needs network access"），在自己的终端里等人按 ctrl+x o/y。适配器把它翻成
+  `blocked{kind:'network'}`（协议 1.9.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
+  写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
@@ -1943,7 +2025,8 @@ capi watch list --task t_9c1d --json
   "snapshot": { "dir": "~/.captain/snapshots/<workspace>", "autoCommit": false },
   "verify": { "commands": ["pnpm lint", "pnpm typecheck", "pnpm test:unit"] },
   "sources": { "defaultIntervalSec": 300, "minIntervalSec": 60, "jitterPct": 10 },
-  "subscriptions": { "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 }
+  "subscriptions": { "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 },
+  "replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 2000, "cooldownMin": 10 }
 }
 ```
 
@@ -2362,7 +2445,7 @@ Luke 要在应用里能简单地读代码：看 git diff、看 PR diff（包括 
 | git 数据 | daemon 里调用系统 `git` 命令 | 不引入 nodegit 这类原生模块 |
 | PR 数据 | `gh` + 本地 `git fetch` PR 的 ref，然后本地 diff | 本地 diff 有完整文件上下文，跳转也能用；只用 API 的 patch 做不到 |
 | 跳转（默认） | **tree-sitter**（`web-tree-sitter`，WASM，无原生模块）建符号索引 + **ripgrep** 找引用 | 零配置，任何语言有语法就能用，但是启发式 |
-| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT） | 快 |
+| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT）；#106 先用 `git grep`，见 §19.4 | 快 |
 
 Monaco 的 bundle 不小（几 MB），在 Electron 里本地加载没有网络问题，可以接受；需要按 Electron 的 CSP 配好它的 web worker。
 
@@ -2469,6 +2552,23 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - 代码位置：`daemon/src/code/`（`git.ts`、`gh.ts`、`search.ts`、`symbols/treesitter.ts`、`prRevisions.ts`），
   `ui/src/features/code/`（`CodeView.tsx`、`DiffView.tsx`、`FileTree.tsx`、`QuickOpen.tsx`、`monacoSetup.ts`、`providers.ts`）。
 - 大文件和二进制：超过 1 MB 的文件默认不渲染，diff 里二进制只显示"已修改"。
+
+实现（#106，协议 1.8.0；`daemon/src/domains/code/`）：
+- 先做了 `code.diff`、`code.read`、`code.tree`、`code.search`，全部只读、`READ_ANY`。`code.prRevisions` 和跳转三件套留到 M5。
+- `code.diff <task> [path]` 按 §19.3 自动选视图：有合并提交 → `merged`（`M^1..M`）；有活的 worktree → `worktree`（对它和父分支的分叉点，含未提交和未跟踪文件）；
+  只剩分支 → `branch`（`父分支...任务分支`）；有开过 worktree 的子任务 → `tree`（父分支整体，每个文件标出改过它的**已合并**子任务；未合并的子任务放在
+  `pending` 里各带自己的 diff；两个以上子任务改过的文件进 `overlaps`）；什么都没有 → `none`。"按子任务筛选"就是对那个子任务调 `code.diff`。
+  带 `path` 时返回该文件的 patch，超过 `maxBytes`（默认 1 MB）截断。
+- 没有给任务时，`read/tree/search` 读默认分支的提交，不读 Luke 工作区里没提交的东西。
+- 搜索暂用 `git grep`（`--untracked`、`-I`、默认按字面），不是 ripgrep：daemon 只许经 `git/git.ts` 起子进程，加 rg 要再开一个例外；结果里 `engine` 字段留了口子。
+- 路径：拒绝绝对路径、`..`、NUL；worktree 里先 `realpath`，链接指到 worktree 外一律 `forbidden`。
+- 读活的 worktree 时，把仓库配置里所有 `filter.*` 驱动用 `-c filter.X.clean=` 等关掉，再加 `--no-ext-diff --no-textconv`：agent 能写仓库配置，daemon 不能替它执行命令。
+
+界面（#107）：TUI 是主客户端（Luke 12/16），网页只做简版。
+- TUI 任务页：Links 顶上一组"改动"，是**树上选中节点**的 `code.diff`（选节点 = 筛 diff）：文件 `M path +3 −1`，`⚠` = 两个以上子任务改过；
+  `⏳ 子任务 未合并`，enter 就在树上选中它；文件上 enter 弹出着色的 patch（可滚动）。树节点显示"批次 N"（列表视图和节点详情），
+  关键路径上没做完的子任务方框画紫（红框已给 #103 的"要你处理"）。"证据"里的 verdict 用 #103 的逐节点行。
+- 网页简版（任务详情）：缩进树（批次、关键路径）、点节点看它的改动文件、点文件看着色 patch、最小产物面板（verdict + 分支/提交）。没上 React Flow 和 Monaco。
 
 ### 19.5 不做什么
 

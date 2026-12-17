@@ -75,6 +75,20 @@ export interface DaemonConfig {
    * time each verify command may take (CAPTAIN_VERIFY_TIMEOUT_S, default 600).
    */
   verify: { model: string; auto: boolean; commandTimeoutMs: number };
+  /**
+   * Daily online DB backup (§5.7) into backupsDir. CAPTAIN_DB_BACKUP=0 turns the schedule off (off
+   * in test mode unless =1; `capi db backup` works either way). CAPTAIN_DB_BACKUP_KEEP daily copies
+   * are kept (default 7); CAPTAIN_DB_BACKUP_EVERY_MIN is the age that makes a new one due (default
+   * 1440, a day). The first check runs startDelayMs after the daemon is ready.
+   */
+  dbBackup: { enabled: boolean; keep: number; intervalMs: number; startDelayMs: number };
+  /**
+   * Terminal replay (§5.3): a live run's screen is saved as a keyframe this often.
+   * CAPTAIN_KEYFRAME_EVERY_MIN (fractions allowed, so tests use 0.01 for 600 ms; `off` = 0) wins
+   * over config.json `terminal.keyframeEveryMin`; null means not set here, so config.json or the
+   * default of 5 minutes decides (keyframeEveryMsFrom).
+   */
+  terminal: { keyframeEveryMs: number | null };
 }
 
 /**
@@ -166,6 +180,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
           : env['CAPTAIN_AUTO_VERIFY'] !== '0',
       commandTimeoutMs: seconds(env['CAPTAIN_VERIFY_TIMEOUT_S'], 600) * 1000,
     },
+    dbBackup: {
+      enabled:
+        env['CAPTAIN_TEST'] === '1'
+          ? env['CAPTAIN_DB_BACKUP'] === '1'
+          : env['CAPTAIN_DB_BACKUP'] !== '0',
+      keep: Math.max(1, Math.floor(seconds(env['CAPTAIN_DB_BACKUP_KEEP'], 7))),
+      intervalMs: seconds(env['CAPTAIN_DB_BACKUP_EVERY_MIN'], 1440) * 60_000,
+      // Out of the way of startup work (reconcile, resumes); tests want it at once.
+      startDelayMs: env['CAPTAIN_TEST'] === '1' ? 0 : 60_000,
+    },
+    terminal: {
+      keyframeEveryMs:
+        env['CAPTAIN_KEYFRAME_EVERY_MIN'] === 'off'
+          ? 0
+          : env['CAPTAIN_KEYFRAME_EVERY_MIN'] === undefined
+            ? null
+            : Math.round(seconds(env['CAPTAIN_KEYFRAME_EVERY_MIN'], 5) * 60_000),
+    },
     scheduler: {
       enabled:
         env['CAPTAIN_TEST'] === '1'
@@ -204,4 +236,10 @@ function webPort(env: NodeJS.ProcessEnv, home: string): number | null {
   }
   if (env['CAPTAIN_TEST'] === '1') return null;
   return home.endsWith('/.captain') ? 4797 : 4798;
+}
+
+/** The keyframe interval: the environment, else config.json `terminal.keyframeEveryMin`, else 5 min. */
+export function keyframeEveryMsFrom(fromEnv: number | null, configMin: number | undefined): number {
+  if (fromEnv !== null) return fromEnv;
+  return Math.round((configMin ?? 5) * 60_000);
 }

@@ -12,10 +12,11 @@ import { createCore, openDb, type Core } from '@captain/core';
 import { CaptainError, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
-import type { DaemonConfig } from '../config.ts';
+import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
+import { PlanReviews } from '../domains/plans/reviews.ts';
 import { VerifyService } from '../domains/verify/index.ts';
 import { createGitDomain, Integration, type GitDomain } from '../domains/git/index.ts';
 import { createCaptainDomain, type CaptainDomain } from '../domains/captain/index.ts';
@@ -33,6 +34,7 @@ import {
   type SourcesDomain,
 } from '../domains/sources/index.ts';
 import { SubscriptionsService } from '../domains/subscriptions/index.ts';
+import { ReplyStylePolicy, resolveReplyStyle } from '../domains/policies/index.ts';
 import { errorFields, type Logger } from '../log.ts';
 import { createDispatcher } from '../server/dispatch.ts';
 import { createHandlers } from '../server/handlers.ts';
@@ -43,6 +45,7 @@ import { createSocketServer, restrictSocket } from '../server/socketServer.ts';
 import { WebAuth } from '../server/web/auth.ts';
 import { WebConfirm } from '../server/web/confirm.ts';
 import { startWebServer, type WebServer } from '../server/web/server.ts';
+import { DbBackups } from './backup.ts';
 import { acquireSocket, stillOwner } from './singleInstance.ts';
 
 export interface Daemon {
@@ -80,6 +83,7 @@ interface Live {
   sources: SourcesDomain;
   subscriptions: SubscriptionsService;
   verify: VerifyService;
+  backups: DbBackups;
 }
 
 /**
@@ -121,6 +125,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources: () => need().sources.service,
       subscriptions: () => need().subscriptions,
       verify: () => need().verify,
+      backups: () => need().backups,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
       connectors: needConnectors,
@@ -189,8 +194,13 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   }
   await restrictSocket(config.socketPath);
 
-  // Migrations run inside openDb; the backup-before-migrate step (§7.2) comes with core's backup.
-  const db = openDb(config.dbPath);
+  // Migrations run inside openDb, after it copies an existing database aside (§7.2 step 1).
+  const db = openDb(config.dbPath, {
+    backupsDir: config.backupsDir,
+    onBackup: (b) => {
+      log.info('database copied before migrating', { path: b.path, fromVersion: b.schemaVersion });
+    },
+  });
   const core = createCore(db);
   const startOut = core.cmd.meta.startDaemon(
     { actor: 'system', now: clock.now() },
@@ -222,7 +232,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   // Read once at start, like the rest of the config; secrets are read at each spawn.
   const agentCfg = loadAgentConfig(config.home);
   if (agentCfg.error !== undefined)
-    log.error('ignoring agent settings in config.json', { error: agentCfg.error });
+    log.warn('config.json has problems; those sections are ignored', { error: agentCfg.error });
   const conn = new ConnectorsService({
     home: config.home,
     log: log.child({ domain: 'connectors' }),
@@ -261,6 +271,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     gitCommonDir: (cwd) => git.worktrees.commonDir(cwd),
     sandbox: config.sandbox,
     approvalWaitMs: config.approvalWaitMs,
+    keyframeEveryMs: keyframeEveryMsFrom(
+      config.terminal.keyframeEveryMs,
+      agentCfg.config.terminal?.keyframeEveryMin,
+    ),
     ...(config.fakeAgent === undefined
       ? {}
       : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),
@@ -351,6 +365,22 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'finished' }),
   });
+  const planReviews = new PlanReviews({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'plan-reviews' }),
+    now: () => clock.now(),
+    settleMs: config.scheduler.settleMs,
+    // Sent like the user's own dock message (it is their note), which also starts Captain if it is off;
+    // with Captain open in a terminal it waits in the backlog instead.
+    tellCaptain: async (text) => {
+      try {
+        await captain.service.send(text);
+      } catch {
+        await captain.service.notify('system', text);
+      }
+    },
+  });
   const verify: VerifyService = new VerifyService({
     core: () => core,
     startRun: (req, actor) => runs.service.startRun(req, actor),
@@ -378,7 +408,48 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     commandTimeoutMs: config.verify.commandTimeoutMs,
   });
   verifyRef = verify;
-  live = { core, runs, git, captain, sources, subscriptions, verify };
+  const replyStyle = new ReplyStylePolicy({
+    bus,
+    log: log.child({ domain: 'policies' }),
+    // Read at each turn, so a changed config.json applies without a restart.
+    settings: () =>
+      resolveReplyStyle(loadAgentConfig(config.home).config.replyStyle, { test: config.test }),
+    runOf: (id) => {
+      try {
+        return runs.service.get(id);
+      } catch {
+        return null;
+      }
+    },
+    // Captain's goes through its dock, which records it as a system row the person sees.
+    remind: async (run, text) => {
+      if (run.role === 'captain') await captain.service.notify('system', text);
+      else await runs.service.sendToRun(run.id, text, 'system');
+    },
+    record: (run, violations, reminded) => {
+      if (run.taskId === null) return;
+      const out = core.cmd.tasks.log(
+        { actor: 'system', now: clock.now() },
+        {
+          id: run.taskId,
+          kind: 'note',
+          text: `reply style (${run.role} ${run.id}): ${violations.map((v) => v.rule).join(', ')}${reminded ? '; reminded' : ''}`,
+        },
+      );
+      bus.emit('core.events', out.events);
+    },
+    nowMs: () => clock.nowMs(),
+  });
+  // Also in safe mode: the person can still talk to Captain there.
+  replyStyle.start();
+  const backups = new DbBackups({
+    db,
+    dir: config.backupsDir,
+    config: config.dbBackup,
+    clock,
+    log: log.child({ domain: 'backup' }),
+  });
+  live = { core, runs, git, captain, sources, subscriptions, verify, backups };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,
@@ -398,14 +469,17 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       clearInterval(ownerTimer);
       server.close();
       await web?.close();
+      replyStyle.stop();
       await captain.stop();
       sources.stop();
       subscriptions.stop();
       scheduler.stop();
       finished.stop();
+      planReviews.stop();
       integration.stop();
       verify.stop();
       await runs.stop('shutdown');
+      await backups.stop();
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });
       db.close();
       // Never unlink a socket another daemon has bound in our place.
@@ -455,8 +529,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     sources.start();
     scheduler.start();
     finished.start();
+    planReviews.start();
     integration.start();
     verify.start();
+    backups.start();
     if (config.webPort !== null) {
       // A taken port costs the browser version, not the daemon (§9.4).
       web = await startWebServer({

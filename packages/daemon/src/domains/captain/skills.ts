@@ -1,0 +1,87 @@
+import { access, mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+/**
+ * How Captain sizes new work, as a skill file the person edits (Luke 12/16: "write it as a skill,
+ * do it with a prompt"), not rules in code. The daemon writes this default once and never
+ * overwrites it; Captain reads the file each time new work arrives, so an edit applies at once.
+ */
+export const TASK_SIZING_SKILL = `---
+name: task-sizing
+description: Decide whether new work is a simple task to run now or a complex one to plan first.
+---
+
+# Sizing new work
+
+Read this every time the person asks for new work, before you create any task.
+
+## Simple: one task, run it now
+
+All of these hold:
+- one worker can do it in one session;
+- the scope is clear: you could write its acceptance criteria now;
+- nothing needs splitting, ordering or a design decision first.
+
+Examples: a small fix, a test PR, renaming something, a doc update.
+
+Do: \`capi task new "<title>" --phase approved --brief "<what>" --acceptance "<how we know>"\`,
+then \`capi run start <id>\`.
+
+## Complex: plan first
+
+Any of these holds:
+- several parts, or an order between parts;
+- open design questions the person should weigh in on;
+- more than one area of the code, or more than a day of work.
+
+Do: create the top-level task without \`--phase\` (it starts as a draft), add subtasks under it,
+each with a brief and acceptance criteria, show the person the tree, and wait. Run
+\`capi plan approve <root> --expect-version <v>\` only when they say so. After approving, do not
+\`capi run start\` anything in the tree: the scheduler and the tree's leader start the work.
+To plan a task that already exists (say the person made it), add the subtasks under it the same
+way: they are drafts until the person approves, so say nothing has started yet.
+
+### Offer a few ways to split it
+
+When there is more than one sensible way to break the work up (by layer or by feature, spike
+first or not, more parallel or less risky), let the person choose. Under the draft task, add 2-3
+options, each with its one-line trade-off as the brief:
+\`capi task new "<option name>" --parent <root> --option --brief "<trade-off: risk, parallelism, size>"\`.
+Under each option add only the first level: 3-7 subtasks, each with a brief and acceptance
+criteria. Do not split deeper; the leader does that after the person picks and approves.
+Then tell the person the options in a few lines and wait: they pick one with
+\`capi plan pick <option>\` (or \`p\` twice in the TUI) and then approve. If they tell you which
+one in chat, run \`capi plan pick <option> --expect-version <v>\` for them, but still wait for
+their approval. If there is really only one sensible split, skip the options and say so.
+
+## Always
+
+- Say in your reply which one you chose and why, in one line, so the person can correct you.
+- When unsure, choose complex.
+- Acceptance criteria must be checkable by someone reading the code or running a command
+  ("\`notes list\` prints the saved note"), never just "done" or "works".
+- Acceptance criteria describe the result of the work, not how you plan it: rules from this
+  skill (draft or not, who starts what) never go into a task's criteria.
+- Code, commits, branches and PRs are always a worker's task, never your own work.
+`;
+
+export function taskSizingPath(home: string): string {
+  return join(home, 'skills', 'task-sizing', 'SKILL.md');
+}
+
+/** Writes the default skill unless the person already has one. */
+export async function ensureTaskSizingSkill(home: string): Promise<string> {
+  const path = taskSizingPath(home);
+  try {
+    await access(path);
+  } catch {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, TASK_SIZING_SKILL, { flag: 'wx' }).catch(() => undefined);
+  }
+  return path;
+}
+
+/** The line in Captain's system prompt that points at the skill. */
+export function taskSizingPointer(path: string): string {
+  return `Before you create tasks for new work, read the skill file ${path} with the Read tool and follow it. The person edits that file; read it fresh each time.`;
+}

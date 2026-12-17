@@ -182,7 +182,8 @@ describe('plan', () => {
     // The Read tool is not sandboxed: the same secret is denied to it by a permission rule.
     expect(s.permissions.deny).toContain('Read(//Users/me/.captain/user.key)');
     expect(s.permissions.deny.some((r) => r.endsWith('/.captain/**)'))).toBe(false);
-    expect(Object.keys(s.hooks)).toHaveLength(10);
+    // Ten events, plus PreToolUse for Bash because this run may leave the sandbox (it asks).
+    expect(Object.keys(s.hooks)).toHaveLength(11);
   });
 
   test('env: allow-list only, capi first on PATH, CAPTAIN_* added', () => {
@@ -468,6 +469,36 @@ describe('translate recorded Claude Code payloads', () => {
     ]);
   });
 
+  test('a host the sandbox refused, then Claude’s network prompt → blocked network with the host', () => {
+    // Payloads as Claude Code 2.1.351 sent them on the Mac mini (12/17, PR 120 round 3, check 9).
+    const c = ctx('working');
+    const hook = (name: string, data: unknown) =>
+      claude.translate({ source: 'hook', name, data }, c);
+    hook('PostToolUseFailure', {
+      session_id: 's',
+      hook_event_name: 'PostToolUseFailure',
+      tool_name: 'Bash',
+      tool_input: { command: 'curl -sS https://example.com' },
+      error:
+        'Exit code 6\ncurl: (6) Could not resolve host\n<sandbox_violations> deny network-outbound example.com:443 </sandbox_violations>',
+    });
+    const notice = {
+      session_id: 's',
+      hook_event_name: 'Notification',
+      message: 'A sandboxed command needs network access',
+      notification_type: 'permission_prompt',
+    };
+    expect(hook('Notification', notice)).toEqual([
+      { t: 'blocked', kind: 'network', detail: 'example.com:443' },
+    ]);
+    // The host is used once; a later prompt without a refused call names none.
+    expect(hook('Notification', notice)).toEqual([{ t: 'blocked', kind: 'network' }]);
+    expect(
+      hook('Notification', { ...notice, message: 'Claude is waiting for your input' }),
+    ).toEqual([]);
+    expect(hook('Notification', { ...notice, notification_type: 'idle_prompt' })).toEqual([]);
+  });
+
   test('PermissionRequest carries no tool_use_id: the request id is run, tool and input', () => {
     expect(recorded['PermissionRequest']).not.toHaveProperty('tool_use_id');
     const [first] = rec('PermissionRequest');
@@ -691,6 +722,25 @@ describe('read-only cwd (a leader)', () => {
     const rw = settingsOf(false);
     expect(rw.sandbox.filesystem.denyWrite).not.toContain(cwd);
     expect(rw.sandbox.filesystem.allowWrite).toContain('/Users/me/repo/.git');
+  });
+});
+
+describe('PreToolUse hook (sandbox retries ask)', () => {
+  test('only for runs that may leave the sandbox, and only for Bash', () => {
+    const sandbox = {
+      captainHome: '/Users/me/.captain',
+      socketPath: '/Users/me/.captain/captaind.sock',
+      userHome: '/Users/me',
+      allowedDomains: [],
+    };
+    const hooksOf = (sandboxEscape: boolean) =>
+      (
+        JSON.parse(
+          claude.plan(spec({ sandbox, policy: { sandboxEscape } })).setupFiles[0]?.content ?? '{}',
+        ) as { hooks: Record<string, { matcher?: string }[] | undefined> }
+      ).hooks['PreToolUse'];
+    expect(hooksOf(true)?.[0]?.matcher).toBe('Bash');
+    expect(hooksOf(false)).toBeUndefined();
   });
 });
 

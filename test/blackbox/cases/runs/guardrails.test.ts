@@ -17,6 +17,8 @@ describe.skipIf(!realDaemonAvailable())('guardrails: what an agent token may do'
 
     expect(code('delete')).toBe('5');
     expect(code('archive')).toBe('5');
+    // DB backups are the person's: a burst from an agent would prune every older copy (§5.7).
+    expect(code('dbbackup')).toBe('5');
     expect(code('forged')).not.toBe('0');
     for (let i = 0; i < 8; i++) expect(code(`child${i}`), `child ${i}`).toBe('0');
     expect(code('child8')).toBe('5');

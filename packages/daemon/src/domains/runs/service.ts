@@ -80,6 +80,8 @@ export interface RunsServiceDeps {
   now?: () => string;
   /** Debounce for probing the screen of a starting run (trust dialog detection). */
   probeDelayMs?: number;
+  /** Longest wait for the previous agent to finish starting before the next spawns (#149). */
+  startGateMs?: number;
   /** git.worktrees.ensure, injected: runs may not import another domain (§4.4). */
   taskCwd?: (taskId: TaskId) => Promise<string>;
   /** git's common directory for a cwd, injected like taskCwd; the sandbox lets the agent write it. */
@@ -161,6 +163,15 @@ export class RunsService {
   private readonly resuming = new Map<RunId, { deadline: number; brief: string }>();
   /** Exits that arrived before the row left `queued` (a process that dies at once). */
   private readonly earlyExits = new Map<RunId, ExitInfo>();
+  /**
+   * Agents start one at a time (#149). A claude that is starting writes back the ~/.claude.json
+   * it read at its start; a trust entry written for the next run's worktree in that window was
+   * wiped, and that run sat at the trust dialog (Mac mini, two runs 0.4 s apart). The next spawn
+   * (and its trust write) waits until the previous agent's session has started, it has exited, or
+   * startGateMs has passed.
+   */
+  private startGate: Promise<void> = Promise.resolve();
+  private readonly starting = new Map<RunId, () => void>();
   private readonly d: RunsServiceDeps;
   private readonly now: () => string;
   private readonly nowMs: () => number;
@@ -349,9 +360,23 @@ export class RunsService {
     this.plans.set(id, plan);
 
     let result: Awaited<ReturnType<typeof this.d.supervisor.start>>;
+    const before = this.startGate;
+    let release: () => void = () => undefined;
+    this.startGate = new Promise<void>((r) => {
+      release = r;
+    });
+    const timer = setTimeout(release, this.d.startGateMs ?? 15_000);
+    timer.unref();
+    this.starting.set(id, () => {
+      clearTimeout(timer);
+      this.starting.delete(id);
+      release();
+    });
+    await before;
     try {
       result = await this.d.supervisor.start(id, plan);
     } catch (err) {
+      this.started(id);
       // No process was ever created. queued → killed is the only way out of `queued` (§6.1);
       // without it the row would sit in `queued` for good and every restart would "interrupt" it.
       this.d.repo.transition(id, 'killed', 'certain', 'spawn_failed');
@@ -359,6 +384,7 @@ export class RunsService {
       throw err;
     }
     if (!result.ok) {
+      this.started(id);
       // Never answered by keystroke. Trust is written only for Captain's own worktrees (Luke, 12/14);
       // any other directory is the person's call (spike §8).
       this.d.repo.touch(id, { signal: 'blocked:workspace_trust' });
@@ -530,6 +556,7 @@ export class RunsService {
           ...(event.ctxPct === undefined ? {} : { ctxPct: event.ctxPct }),
         });
       }
+      if (event.t === 'session_started') this.started(runId);
       if (event.t === 'session_started' && event.sessionRef !== run.sessionRef) {
         this.d.repo.update({ id: runId, sessionRef: event.sessionRef });
       }
@@ -544,7 +571,17 @@ export class RunsService {
       }
       if (MOVED_ON.has(event.t))
         this.closeStalePermissions(runId, 'answered in the terminal', event);
-      if (event.t === 'blocked') {
+      if (event.t === 'blocked' && event.kind === 'network') {
+        // No hook can answer Claude's network prompt, so the ask says where to (Mac mini 12/17:
+        // the worker said "the user is asked" and nothing reached Needs you). It closes as stale
+        // once the agent moves on.
+        const host = event.detail ?? 'a host outside the allowed list';
+        this.needsUser(
+          run,
+          'permission',
+          `A sandboxed command needs network access to ${host}. Captain cannot approve this from here: take over the run's terminal and press ctrl+x o to allow it for this session (ctrl+x y: always), or tell the agent to do without it.`,
+        );
+      } else if (event.t === 'blocked') {
         this.needsUser(
           run,
           'workspace_trust',
@@ -561,6 +598,11 @@ export class RunsService {
       if (event.t === 'session_started') void this.flushQueued(runId);
     }
     return events;
+  }
+
+  /** The run's agent is done starting (or never will): the next spawn may go. */
+  private started(runId: RunId): void {
+    this.starting.get(runId)?.();
   }
 
   /** `capi run heartbeat`: liveness for the reaper, no state change. */
@@ -795,6 +837,7 @@ export class RunsService {
       this.earlyExits.set(runId, info);
       return;
     }
+    this.started(runId);
     const resuming = this.resuming.get(runId);
     this.resuming.delete(runId);
     this.lastOutput.delete(runId);
@@ -804,6 +847,10 @@ export class RunsService {
     this.queued.delete(runId);
     this.plans.delete(runId);
     this.closeStalePermissions(runId, 'the run ended');
+    // "This run is stuck" (a trust dialog, a silent agent) means nothing once it has ended; left
+    // open it would sit in Needs you for good (#149).
+    for (const ask of this.d.repo.openStuckOfRun(runId))
+      this.d.repo.dismissAsk(ask.id, 'the run ended');
     this.d.repo.rerouteFromLeader(runId);
     // A long-lived headless run exits 1 after its stdin closes; that is a normal end (spike §3).
     const finished = this.finishing.delete(runId);

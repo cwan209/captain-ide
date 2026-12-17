@@ -65,6 +65,8 @@ function apply(db: Db, e: Event): void {
       return;
     }
     case 'task.logged':
+    case 'plan.picked':
+      // A pick is recorded for history; the moves and archives it caused are their own events.
       return;
     case 'run.created':
       insertRow(db, 'runs', {

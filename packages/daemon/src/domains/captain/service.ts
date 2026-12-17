@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunPolicy } from '@captain/adapters';
@@ -19,7 +20,8 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
-import type { RunsService, SendOutcome } from '../runs/index.ts';
+import { DANGEROUS_BASH, GIT_WRITES, type RunsService, type SendOutcome } from '../runs/index.ts';
+import { ensureTaskSizingSkill, taskSizingPointer } from './skills.ts';
 import { Chat, type ChatRow, wireText } from './chat.ts';
 import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
 
@@ -27,6 +29,11 @@ import { buildDigest, primeText, writeCheckpointFiles } from './checkpoint.ts';
  * "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and Bash
  * runs without asking only for `capi` and a few read-only commands. dontAsk refuses the rest instead
  * of showing a dialog nobody would see. The real boundary is the sandbox (§22.2).
+ *
+ * Its sandbox still approves other commands it runs (Luke 12/16: don't limit Captain's Bash to
+ * capi), so writing is closed by other means (Luke 12/16: Captain set out to raise a PR itself):
+ * its workspace and git directory are read-only, and git writes, PR changes and the dangerous list
+ * are refused. Code and PRs are a worker's, through a task.
  */
 export const CAPTAIN_POLICY: RunPolicy = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
@@ -39,7 +46,15 @@ export const CAPTAIN_POLICY: RunPolicy = {
     'Bash(git log:*)',
     'Bash(ls:*)',
   ],
+  denyRules: [
+    ...DANGEROUS_BASH,
+    ...GIT_WRITES,
+    ...['create', 'edit', 'ready', 'close', 'reopen', 'comment', 'review'].map(
+      (c) => `Bash(gh pr ${c}*)`,
+    ),
+  ],
   permissionMode: 'dontAsk',
+  readOnlyCwd: true,
   noUserMcp: true,
 };
 
@@ -79,6 +94,8 @@ export class CaptainService {
   private runId: RunId | null = null;
   private mode: CaptainMode = 'off';
   private readonly chat = new Chat();
+  /** `<session>|<hash>`: the task-sizing skill text that Captain session has been given. */
+  private skillSeen = '';
   /** Agent and system input that arrived while the person had Captain in a terminal. */
   private backlog: Pending[] = [];
   /** Between stopping one Captain process and starting the next (dock ⇄ terminal). */
@@ -361,15 +378,18 @@ export class CaptainService {
   private async deliver(
     p: Pending,
   ): Promise<{ turnId: string; runId: RunId; outcome: SendOutcome }> {
-    const { turnId, wire, row } = this.chat.input(p.origin, p.text);
     const live = this.live();
+    const skill = p.origin === 'user' ? await this.skillUpdate(live?.sessionRef ?? null) : null;
+    const { turnId, wire, row } = this.chat.input(p.origin, p.text, skill?.note);
     if (live !== null) {
       this.record(live.id, row);
       const outcome = await this.d.runs.sendToRun(live.id, wire, p.origin);
+      if (skill !== null) this.skillSeen = `${live.sessionRef ?? ''}|${skill.hash}`;
       return { turnId, runId: live.id, outcome };
     }
     // Not running: this message starts it (or resumes its session) as the first input.
     const run = await this.launch({ brief: wire, interactive: false });
+    if (skill !== null) this.skillSeen = `${run.sessionRef ?? ''}|${skill.hash}`;
     this.record(run.id, row);
     return { turnId, runId: run.id, outcome: run.state === 'queued' ? 'queued' : 'delivered' };
   }
@@ -384,6 +404,37 @@ export class CaptainService {
       'captain',
     );
     return { message };
+  }
+
+  /**
+   * The task-sizing skill, when this Captain run has not seen its current text. Asking Captain to
+   * re-read the file was not enough (Mac mini 12/16: Haiku read it once and missed an edit), so
+   * the daemon hands it the new text with the person's next message.
+   */
+  private async skillUpdate(
+    session: string | null,
+  ): Promise<{ hash: string; note: string } | null> {
+    if (this.d.home === undefined) return null;
+    const path = await ensureTaskSizingSkill(this.d.home);
+    let text: string;
+    try {
+      text = await readFile(path, 'utf8');
+    } catch {
+      return null;
+    }
+    const hash = createHash('sha256').update(text).digest('hex').slice(0, 16);
+    if (session !== null && this.skillSeen === `${session}|${hash}`) return null;
+    return {
+      hash,
+      note: `[system] Your task-sizing skill (${path}) as it is now; follow this version for the request above:\n\n${text.trim()}`,
+    };
+  }
+
+  /** Captain's policy, pointing it at the task-sizing skill in its home. */
+  private async policy(): Promise<RunPolicy> {
+    if (this.d.home === undefined) return CAPTAIN_POLICY;
+    const path = await ensureTaskSizingSkill(this.d.home);
+    return { ...CAPTAIN_POLICY, appendPrompt: taskSizingPointer(path) };
   }
 
   /** Start Captain, resuming the newest Captain session when there is one. */
@@ -407,7 +458,7 @@ export class CaptainService {
         brief: prime === '' || opts.brief === '' ? opts.brief : `${prime}\n\n${opts.brief}`,
         model: latest?.model ?? this.d.model,
         cwd: this.d.workspace,
-        policy: CAPTAIN_POLICY,
+        policy: await this.policy(),
         ...(resumable === null
           ? {}
           : {

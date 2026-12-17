@@ -345,6 +345,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         leaderRunId: null,
         pickedRunId: null,
         repo: null,
+        isOption: false,
         version: 1,
         createdAt: ts(),
         updatedAt: ts(),
@@ -416,6 +417,16 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         size: bytes.length,
         eof: next >= bytes.length,
       };
+    },
+
+    // Mock logs are a few KiB: replay re-feeds them whole, as for a real run with no keyframes yet.
+    'run.keyframes': (p) => {
+      getRun(p.id);
+      return { keyframes: [] };
+    },
+    'run.keyframe': (p) => {
+      getRun(p.id);
+      return { keyframe: null };
     },
 
     'run.stop': (p) => {
@@ -609,6 +620,39 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     },
 
     'connector.remove': (p) => ({ removed: connectors.delete(p.name) }),
+
+    // #107: a small made-up diff per task, so the code panels have something to show.
+    'code.diff': (p) => {
+      const t = getTask(p.taskId);
+      const file = `src/${t.id.slice(-4)}.ts`;
+      return {
+        taskId: t.id,
+        view: 'worktree',
+        base: 'HEAD',
+        head: 'worktree',
+        files: [
+          {
+            path: file,
+            oldPath: null,
+            status: 'modified',
+            additions: 2,
+            deletions: 1,
+            binary: false,
+            tasks: [],
+          },
+        ],
+        pending: [],
+        overlaps: [],
+        patch:
+          p.path === undefined
+            ? null
+            : `diff --git a/${file} b/${file}\n@@ -1,2 +1,3 @@\n-old line\n+new line\n+another\n context\n`,
+        truncated: false,
+        note: null,
+      };
+    },
+    'verdict.list': () => ({ items: [] }),
+    'task.commits': () => ({ branch: null, baseSha: null, mergedSha: null, items: [] }),
   };
 
   function captainRun(): Run {

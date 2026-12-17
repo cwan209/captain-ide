@@ -159,6 +159,10 @@ export class RunRepo {
     return this.core.query.asks.openPermissionsOfRun(runId);
   }
 
+  openStuckOfRun(runId: RunId): Ask[] {
+    return this.core.query.asks.openStuckOfRun(runId);
+  }
+
   dismissAsk(id: string, reason: string): void {
     this.publish(this.core.cmd.asks.dismiss(this.ctx(), { id, reason }));
   }
