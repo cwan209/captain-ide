@@ -1,6 +1,10 @@
 import type { CaptainMessage } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { chatLines, stripIds } from '../src/dock.ts';
+import { EMPTY } from '../src/model.ts';
+import { Grid, gridText } from '../src/screen.ts';
+import { initialUi } from '../src/ui.ts';
+import { drawHome } from '../src/views.ts';
 
 let n = 0;
 function msg(
@@ -72,4 +76,28 @@ describe('captain chat lines', () => {
     expect(stripIds('on t_0123456789abcdef0123 (r_d3fdc458, haiku) ok')).toBe('on (haiku) ok');
     expect(stripIds('version 1.2 of a_b')).toBe('version 1.2 of a_b');
   });
+});
+
+// #194 A3: Captain's replies showed raw Markdown (**bold**) in the TUI chat.
+test('the chat renders Captain Markdown: bold, italic and code without their marks', () => {
+  const g = new Grid(100, 30);
+  const chat = [
+    msg('m1', 'user', 'user_text', 'how is **todo-cli**?'),
+    msg(
+      'm1',
+      'agent',
+      'assistant_text',
+      'It is **3/4 done**, the last one is `add --due` and _waiting_.',
+    ),
+  ];
+  drawHome(g, { ...EMPTY, loaded: true, chat }, initialUi());
+  const text = gridText(g);
+  // The person's own words stay as typed.
+  expect(text).toContain('you how is **todo-cli**?');
+  expect(text).toContain('cap It is 3/4 done, the last one is add --due and waiting.');
+  const rows = text.split('\n');
+  const y = rows.findIndex((r) => r.includes('cap It is'));
+  const x = (rows[y] ?? '').indexOf('3/4');
+  expect(g.get(x, y).style.bold).toBe(true);
+  expect(g.get(x - 2, y).style.bold).toBe(false);
 });

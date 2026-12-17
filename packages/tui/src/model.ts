@@ -169,6 +169,19 @@ export function runOf(d: Data, n: TaskNode): Run | null {
   return id === null ? null : (d.runs.get(id) ?? null);
 }
 
+/** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
+export function leaderFor(d: Data, n: TaskNode): string | null {
+  const byId = new Map<string, TaskNode>(d.nodes.map((x) => [x.id, x]));
+  let cur: TaskNode | undefined = n;
+  while (cur) {
+    const id = cur.leaderRunId;
+    const run = id === null ? undefined : d.runs.get(id);
+    if (run?.endedAt === null) return run.id;
+    cur = cur.parentId === null ? undefined : byId.get(cur.parentId);
+  }
+  return null;
+}
+
 export function progress(n: TaskNode): number | null {
   return n.badges.total > 0 ? n.badges.done / n.badges.total : null;
 }
