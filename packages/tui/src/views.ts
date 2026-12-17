@@ -809,7 +809,9 @@ function drawDetail(
     const body =
       ask.kind === 'plan_review'
         ? planLines(d, ask.taskId ?? n.id, ask.body, ask.author)
-        : [ask.body];
+        : ask.kind === 'permission' && !decidableInCaptain(ask)
+          ? terminalFirst(ask.body)
+          : [ask.body];
     const bodyLines = body.flatMap((b) => wrap(b, Math.max(1, area.w - 4)));
     const room = area.y + area.h - y;
     const want = bodyLines.length + 3;
@@ -1214,4 +1216,13 @@ export function drawArchived(g: Grid, a: Archived): void {
     });
   }
   footer.forEach((l, i) => g.text(body.x, body.y + listH + 1 + i, l, { ...S.red, bg }, body));
+}
+
+/**
+ * A permission only the terminal can answer ends with why and where to answer; a collapsed card cut
+ * exactly that off behind "…" (Mac mini 12/17), so it goes first.
+ */
+export function terminalFirst(body: string): string[] {
+  const cut = body.lastIndexOf('\n\n');
+  return cut < 0 ? [body] : [body.slice(cut + 2), body.slice(0, cut)];
 }

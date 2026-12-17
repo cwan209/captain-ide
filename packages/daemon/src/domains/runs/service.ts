@@ -12,6 +12,7 @@ import {
 } from '@captain/adapters';
 import {
   ANSWER_IN_TERMINAL,
+  decidableInCaptain,
   CaptainError,
   isLive,
   isTerminal,
@@ -206,6 +207,8 @@ export class RunsService {
   private readonly probeTimers = new Map<RunId, NodeJS.Timeout>();
   /** Permission asks whose hook is still open, waiting for the person's decision. */
   private readonly awaiting = new Set<string>();
+  /** Runs taken over while a terminal-only permission ask was open: handed back once it closes. */
+  private readonly forDialog = new Set<RunId>();
   /** Last pty output per run (clock ms); the DB column is only refreshed every 5 s (§6.2). */
   private readonly lastOutput = new Map<RunId, { at: number; flushed: number }>();
   /** Runs started by recovery, until their resume has held for resumeGraceMs (§7.5). */
@@ -307,7 +310,27 @@ export class RunsService {
     }
     const updated = this.d.repo.update({ id: run.id, takenOver: on }, actor);
     this.d.supervisor.setTakenOver(run.id, on);
+    // Taken over to answer a dialog only the terminal can answer: hand it back once that is done,
+    // or the run stays "taken over" and Captain's messages wait (web, Mac mini 12/17).
+    if (on && this.terminalAsks(run.id).length > 0) this.forDialog.add(run.id);
+    else this.forDialog.delete(run.id);
     return this.d.repo.get(updated.id);
+  }
+
+  private terminalAsks(runId: RunId): Ask[] {
+    return this.d.repo
+      .openPermissionsOfRun(runId)
+      .map((p) => p.ask)
+      .filter((a) => !decidableInCaptain(a));
+  }
+
+  private handBackAfterDialog(runId: RunId): void {
+    if (!this.forDialog.has(runId) || this.terminalAsks(runId).length > 0) return;
+    this.forDialog.delete(runId);
+    const run = this.d.repo.get(runId);
+    if (!run.takenOver || isTerminal(run.state)) return;
+    this.d.repo.update({ id: runId, takenOver: false }, 'system');
+    this.d.supervisor.setTakenOver(runId, false);
   }
 
   list(p: ParsedParamsOf<'run.list'>): ResultOf<'run.list'> {
@@ -623,6 +646,7 @@ export class RunsService {
       const ranIt = requestId !== null && answered.has(requestId);
       if (!waited || event?.t !== 'tool_call' || ranIt) this.d.repo.dismissAsk(ask.id, reason);
     }
+    this.handBackAfterDialog(runId);
   }
 
   /** One native signal (hook, stream line, screen probe) → neutral events → run state. */
