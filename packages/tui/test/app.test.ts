@@ -140,11 +140,13 @@ function world(
     plan?: boolean;
     /** system.repos: a directory of repositories instead of one (§15.2). */
     repos?: string[];
+    /** The asking worker's tree has no leader (a top-level or no-repo task). */
+    noLeader?: boolean;
   } = {},
 ) {
   const nodes = [
     node(1, null, '修登录重试', {
-      leaderRunId: rid(1) as TaskNode['leaderRunId'],
+      leaderRunId: (opts.noLeader === true ? null : rid(1)) as TaskNode['leaderRunId'],
       currentRunId: rid(1) as TaskNode['currentRunId'],
       badges: {
         total: 3,
@@ -256,6 +258,8 @@ function world(
         case 'ask.decide':
           asks = [];
           return Promise.resolve({ ask: { ...ASK, state: 'answered', answer: 'allow' } });
+        case 'ask.route':
+          return Promise.resolve({ ask: { ...ASK, routeTo: `leader:${rid(1)}` } });
         case 'captain.send':
           return Promise.resolve({ turnId: 'x', runId: rid(9), outcome: 'delivered' });
         case 'source.list':
@@ -547,6 +551,25 @@ describe('capi tui app', () => {
     const page = screen(w.app);
     expect(page).toMatch(/home › .*修登录重试.*1\/3 · ~\$0\.42/);
     expect(page).toContain('花费 ~$0.42（本节点 ~$0.050，其余是子任务）');
+  });
+
+  // #194 A5: the card offered "r 转给 leader" on a task with no leader to route to.
+  test('r routes a permission to the leader, and is not offered when there is none', async () => {
+    for (const noLeader of [false, true]) {
+      const w = world({ noLeader });
+      void w.store.start();
+      void w.app.run();
+      await tick();
+      w.app.input(']');
+      const s = screen(w.app);
+      expect(s).toContain('y 允许  n 拒绝并说明');
+      if (noLeader) expect(s).not.toContain('r 转给 leader');
+      else expect(s).toContain('r 转给 leader');
+      w.app.input('r');
+      await tick();
+      expect(w.calls.some((c) => c.method === 'ask.route')).toBe(!noLeader);
+      if (noLeader) expect(screen(w.app)).not.toContain('leader');
+    }
   });
 
   test('] opens the asking node, y allows, enter takes over the terminal, ^b o hands it back', async () => {

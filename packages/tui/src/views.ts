@@ -8,6 +8,7 @@ import {
   planItems,
   batchOf,
   GROUP_ORDER,
+  leaderFor,
   linksOf,
   metaOf,
   progress,
@@ -841,7 +842,8 @@ function drawDetail(
       } else {
         const keys =
           ask.kind === 'permission'
-            ? 'y 允许  n 拒绝并说明  r 转给 leader'
+            ? // Only a task under a live leader has someone to route to (#194).
+              `y 允许  n 拒绝并说明${leaderFor(d, n) === null ? '' : '  r 转给 leader'}`
             : ask.kind === 'plan_review'
               ? ask.body.includes(PLAN_REVIEW_SEND_BACK)
                 ? 'y 批准  n 打回给 captain  x 不处理'
