@@ -4,6 +4,7 @@ import {
   shortId,
   TaskIdSchema,
   type Actor,
+  type AskId,
   type Event,
   type Run,
   type RunId,
@@ -153,6 +154,24 @@ export class Leaders {
         continue;
       }
       const open = below.filter((n) => !FINISHED.has(n.intent));
+      // A finished tree whose check fails again (a person's `t` after tightening acceptance) is
+      // back in todo with every subtask done: no leaf to start, and its leader was stopped. Left
+      // so it sat for good on the Mac mini (12/17) and the person's answer reached nobody. A new
+      // leader takes the failure; one per failed check, so a leader that quits isn't restarted.
+      const failedCheck =
+        open.length === 0 && root.intent === 'todo' && root.phase === 'approved'
+          ? unansweredFailure(core, root.id, below)
+          : null;
+      if (failedCheck !== null && !alive) {
+        if (leader !== null && leader.createdAt >= failedCheck.createdAt) continue;
+        if (this.failed.get(root.id) === root.version || startBlocked(core, root)) continue;
+        // In its brief, not as news: news waits for the next pass, which may not come.
+        await this.start(
+          root,
+          `## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n${failedCheck.body}\n\nAdd subtasks for what is missing (\`capi task new <title> --parent ${root.id} …\`); Captain checks the task again once they are done. If nothing needs to change, answer the ask ${failedCheck.id} and say why. The person may answer it too; you will hear that.`,
+        );
+        continue;
+      }
       if (leader === null) {
         // Start only for a plan that is under way: approved and with work left.
         if (root.phase !== 'approved' || open.length === 0) continue;
@@ -182,7 +201,9 @@ export class Leaders {
           await this.handOver(mid, root.id);
         }
       }
-      if (open.length === 0 && !this.toldDone.has(root.id)) {
+      // Not while its last check's failure is open: checking again before anyone acted on it
+      // would only fail again.
+      if (open.length === 0 && failedCheck === null && !this.toldDone.has(root.id)) {
         this.toldDone.add(root.id);
         if (this.d.verifyTree === undefined || root.intent !== 'todo') {
           this.note(
@@ -307,10 +328,11 @@ export class Leaders {
     ].join('\n');
   }
 
-  private async start(root: TaskNode): Promise<void> {
+  /** Whether the leader started; a failure is logged and filed as an ask. */
+  private async start(root: TaskNode, extra?: string): Promise<boolean> {
     const core = this.d.core();
     try {
-      const brief = `${core.query.tasks.brief({ id: root.id }).brief}\n\n${LEADER_GUIDE.replaceAll('<id>', root.id)}`;
+      const brief = `${core.query.tasks.brief({ id: root.id }).brief}\n\n${LEADER_GUIDE.replaceAll('<id>', root.id)}${extra === undefined ? '' : `\n\n${extra}`}`;
       const run = await this.d.startRun(
         {
           taskId: root.id,
@@ -329,6 +351,7 @@ export class Leaders {
       this.notes.delete(root.id);
       this.d.log.info('leader started', { task: root.id, run: run.id });
       clearStartFailure({ core, bus: this.d.bus, now: this.d.now() }, root.id);
+      return true;
     } catch (err) {
       this.failed.set(root.id, root.version);
       this.d.log.error('could not start a leader', { task: root.id, ...errorFields(err) });
@@ -338,6 +361,7 @@ export class Leaders {
       } catch (askErr) {
         this.d.log.error('could not raise an ask', errorFields(askErr));
       }
+      return false;
     }
   }
 
@@ -349,4 +373,20 @@ export class Leaders {
       this.d.log.warn('could not stop a leader', { run: runId, ...errorFields(err) });
     }
   }
+}
+
+/**
+ * The open verify_fail ask on a tree's root that nothing has answered yet: no subtask changed since
+ * it was filed. Once one has (the leader added work and it got done), the tree is checked again.
+ */
+function unansweredFailure(
+  core: Core,
+  rootId: TaskId,
+  below: readonly TaskNode[],
+): { id: AskId; body: string; createdAt: string } | null {
+  const ask = core.query.asks
+    .list({ taskId: rootId, state: 'open', limit: 200 })
+    .items.find((a) => a.kind === 'verify_fail');
+  if (ask === undefined) return null;
+  return below.some((n) => n.updatedAt > ask.createdAt) ? null : ask;
 }

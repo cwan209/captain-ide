@@ -204,4 +204,65 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  test('a finished tree whose re-check fails gets a leader again, told what failed (#183)', async () => {
+    const w = await world({
+      agents: { leader: 'idle', worker: 'complete-task', verifier: 'verify-split' },
+      env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Parse dates'} --phase draft --brief ${'parse'} --acceptance ${'parses'}`;
+    await w.capJson`task new ${'Parser'} --parent ${root.id} --brief ${'write it'} --acceptance ${'works'}`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+    const rootNow = async () =>
+      (await w.capJson<{ task: Task & { leaderRunId: string | null } }>`task get ${root.id}`).task;
+    await until('the root to be done', async () => (await rootNow()).intent === 'done');
+    const first = (await rootNow()).leaderRunId ?? '';
+    await w.capJson`wait --any ${first}:exited,killed --timeout 30s`;
+
+    // The person checks it again (TUI `t`) with a stricter verifier: no longer holds.
+    await w.capJson`task verify ${root.id} --model ${'sonnet'}`;
+    await until('a second leader', async () => {
+      const t = await rootNow();
+      return t.intent === 'todo' && t.leaderRunId !== null && t.leaderRunId !== first;
+    });
+    const second = (await rootNow()).leaderRunId ?? '';
+    await until('the new leader to be told what failed', () =>
+      Promise.resolve(
+        w
+          .agentLog()
+          .some(
+            (e) =>
+              e.t === 'input' &&
+              typeof e['text'] === 'string' &&
+              e['text'].includes('checked again, and it no longer holds') &&
+              e['text'].includes('no test for empty input'),
+          ),
+      ),
+    );
+    // Nothing changed yet, so nothing is checked again on its own: one verifier run per check.
+    await new Promise((r) => setTimeout(r, 2000));
+    const verdicts = await w.capJson<{ items: { result: string }[] }>`verdict list ${root.id}`;
+    expect(verdicts.items.map((v) => v.result).sort()).toEqual(['partial', 'pass']);
+    // The person's answer reaches that leader.
+    const ask = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id} --state open`)
+      .items[0];
+    expect(ask?.kind).toBe('verify_fail');
+    await w.capJson`ask answer ${ask?.id ?? ''} --text ${'add a test for empty input'}`;
+    await until('the leader to hear the answer', () =>
+      Promise.resolve(
+        w
+          .agentLog()
+          .some(
+            (e) =>
+              e.t === 'input' &&
+              typeof e['text'] === 'string' &&
+              e['text'].includes('add a test for empty input'),
+          ),
+      ),
+    );
+    expect((await rootNow()).leaderRunId).toBe(second);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 });
