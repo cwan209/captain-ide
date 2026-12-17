@@ -1696,7 +1696,7 @@ M4 终验（12/17）后收窄：有人推进的树里的日常进度不再发给
 这种树里不发：正常结束的 run（被停掉的，包括信任对话框重启；verifier / checker 退出；worker / leader 退出时任务已 verify/done/cancelled）、
 非顶层任务的 intent 变化、顶层任务变成 verify。照常发：顶层任务 done/blocked、没跑起来的 run（spawn 失败、从没启动）、
 任务还没交就退出的 worker / leader、interrupted、`route_to=captain` 的 ask，以及计划批准、plan check 结果这类专门的消息。
-单个任务（没有子任务）、手动模式下没人推进的树照旧全发：那是 Captain 自己在等的。角色提示里写明：状态通知不用回复，不需要行动就回一个“ok”结束这一轮。
+批准过计划的单步顶层任务（`^b c` 再 y y，Scheduler 直接派）也算有人推进，只发它的 done/blocked。其余单个任务（没有子任务）、手动模式下没人推进的树照旧全发：那是 Captain 自己在等的。角色提示里写明：状态通知不用回复，不需要行动就回一个“ok”结束这一轮。
 - Checkpoint：每 ~2 小时或上下文占用超过阈值，Captain 运行 `capi captain checkpoint`：写 digest（树摘要 +
   未决问题 + 最近决定）到 wiki、导出快照；Supervisor 用 `capi captain prime` 的输出作为 brief 起新的
   Captain 会话，旧会话优雅退出。

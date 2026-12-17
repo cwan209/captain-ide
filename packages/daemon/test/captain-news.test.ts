@@ -39,6 +39,15 @@ describe('what Captain hears about a tree', () => {
     // A simple task Captain started itself: not a tree, Captain waits on it.
     const simple = s.task('Simple', { phase: 'approved' });
     expect(quietTree(s.nodes(), simple.id, true)).toBe(false);
+
+    // A one-step plan the person approved: the scheduler runs it, Captain hears only its end.
+    const solo = s.task('Solo', { phase: 'draft', brief: 'b', acceptance: 'a' });
+    expect(quietTree(s.nodes(), solo.id, true)).toBe(true);
+    s.core.cmd.plans.approve(ctx(), { id: solo.id, expectVersion: 0 });
+    const approved = (id: string) => s.core.query.events.approvedFromDraft(id);
+    expect(quietTree(s.nodes(), solo.id, true, approved)).toBe(true);
+    expect(quietTree(s.nodes(), solo.id, false, approved)).toBe(false);
+    expect(quietTree(s.nodes(), simple.id, true, approved)).toBe(false);
   });
 
   test('routine ends: stops, finished reviewers, handed-over work; not a worker that left early', () => {

@@ -673,7 +673,10 @@ export class CaptainService {
   }
 
   private quietTree(taskId: TaskId): boolean {
-    return quietTree(this.d.core().query.tasks.nodes(), taskId, this.d.schedulerOn === true);
+    const core = this.d.core();
+    return quietTree(core.query.tasks.nodes(), taskId, this.d.schedulerOn === true, (id) =>
+      core.query.events.approvedFromDraft(id),
+    );
   }
 
   private onCoreEvent(e: Event): void {

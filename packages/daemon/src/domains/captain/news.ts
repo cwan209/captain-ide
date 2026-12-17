@@ -3,13 +3,14 @@ import type { Run, TaskId, TaskIntent, TaskNode } from '@captain/protocol';
 /**
  * Progress in this task's tree is someone else's to follow: a draft tree (only plan checkers run
  * there, and their result comes as its own message) or an approved tree with subtasks that a leader
- * or the scheduler drives. Every worker exit, verify and subtask done there woke Captain for a turn
+ * or the scheduler drives, or a one-step plan the scheduler runs. Every worker exit, verify and subtask done there woke Captain for a turn
  * that said "nothing for me to do", 13 times in one tree (M4 acceptance, 12/17).
  */
 export function quietTree(
   nodes: ReadonlyMap<TaskId, TaskNode>,
   taskId: TaskId,
   schedulerOn: boolean,
+  approvedFromDraft: (id: TaskId) => boolean = () => false,
 ): boolean {
   let root = nodes.get(taskId);
   const seen = new Set<TaskId>();
@@ -23,7 +24,9 @@ export function quietTree(
   const hasSubtasks = [...nodes.values()].some(
     (n) => n.parentId === top && n.archivedAt === null && n.intent !== 'cancelled',
   );
-  return hasSubtasks && (root.leaderRunId !== null || schedulerOn);
+  if (hasSubtasks) return root.leaderRunId !== null || schedulerOn;
+  // A one-step plan (^b c, y y) is run by the scheduler like a subtask (§13): same noise, r2 12/17.
+  return schedulerOn && approvedFromDraft(top);
 }
 
 /** Signals of a run killed before it ever ran (runs/service.ts, runs/reconciler.ts). */
