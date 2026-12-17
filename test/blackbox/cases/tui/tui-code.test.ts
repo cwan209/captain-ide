@@ -49,6 +49,8 @@ describe.skipIf(!realDaemonAvailable())(
         return (await w.capJson<CodeDiff>`code diff ${a.id}`).view === 'merged';
       });
 
+      await w.capJson`task log ${a.id} --kind evidence --text ${'store test passes'}`;
+      await w.capJson`task log ${b.id} --kind evidence --text ${'readme renders'}`;
       const tui = ptyCapi(w, ['tui'], { cols: 180, rows: 40 });
       await tui.waitFor((x) => x.includes('▸ ') && x.includes('Cache'));
       // ^b 1, not enter: enter on Home also takes over the leader's terminal.
@@ -64,6 +66,8 @@ describe.skipIf(!realDaemonAvailable())(
       expect(s).toContain('改动');
       expect(s).toContain('⚠');
       expect(s).toContain('⏳ Readme');
+      expect(s).toContain('store test passes');
+      expect(s).toContain('readme renders');
 
       // Into Links; the first row is a file: enter shows its diff.
       tui.write('\t');
@@ -81,6 +85,9 @@ describe.skipIf(!realDaemonAvailable())(
       await tui.waitFor('已选中子任务');
       s = await tui.waitFor((x) => x.includes('改动 2') && !x.includes('⏳'));
       expect(s).toContain('shared.txt');
+      // Evidence follows the node too: Readme's own, not Store's.
+      expect(s).toContain('readme renders');
+      expect(s).not.toContain('store test passes');
 
       tui.write(`${CTRL_B}d`);
       expect(await tui.exited).toBe(0);
