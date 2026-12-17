@@ -1325,6 +1325,17 @@ v1：
   成本和用量来自流里的事件，是准确值。verifier 还能用 `--max-budget-usd`、`--max-turns` 封顶。Captain 是
   长寿进程（`--input-format stream-json`），见 §11。
 
+汇总（#130，协议 1.4.0）：
+- `task.tree` 每个节点的 `badges.costUsd` = 它和所有子孙任务上全部 run 的花费（worker、leader、verifier 都算，
+  已归档的子任务也算：藏起来不等于没花）；`badges.ownCostUsd` 只算它自己的 run。
+- `run.cost [taskId]`（`capi run cost --json`）按角色分：不给任务时 `captain` 单列 Captain 自己的花费（Captain 的 run
+  不挂任务），`tasks` 是所有任务；给任务时只算那棵子树。
+- **resume 去重**：Mac mini 实测（Claude Code 2.1.351，haiku），`claude --resume` 之后新进程报的 `total_cost_usd`
+  （statusLine 和 stream-json 都一样）接着上一个进程的累计往上加，session id 不变。所以同一 session 的多个 run
+  不能相加，按 `session_ref` 取最大值。已知盲区：如果 Claude Code 没恢复上次的累计（比如同一目录里别的会话覆盖了它的记录），
+  resume 后的花费会被少算。
+- TUI：主任务列表、任务页顶栏、树节点、节点详情显示花费；Captain 的花费在聊天标题。网页任务详情显示累计。
+
 ## 9. IPC
 
 ### 9.1 Socket 协议（daemon ↔ 应用 / CLI）

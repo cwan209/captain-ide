@@ -145,6 +145,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
       runs: {
         get: bind(db, runQuery.get),
         list: bind(db, runQuery.list),
+        cost: bind(db, runQuery.cost),
         active: () => runQuery.active(db),
         byToken: bind(db, runQuery.byToken),
         record: bind(db, runQuery.record),

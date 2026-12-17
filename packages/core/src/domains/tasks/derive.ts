@@ -121,6 +121,7 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
       asksForUser: input.userAsks.get(t.id) ?? 0,
       costUsd: input.runCost?.get(t.id)?.usd ?? 0,
       costIsEstimate: input.runCost?.get(t.id)?.estimate ?? false,
+      ownCostUsd: input.runCost?.get(t.id)?.usd ?? 0,
     };
     for (const k of kids) {
       const n = visit(k);
@@ -129,6 +130,10 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
       badges.running += (n.displayState === 'running' ? 1 : 0) + n.badges.running;
       badges.failed += (n.displayState === 'failed' ? 1 : 0) + n.badges.failed;
       badges.asksForUser += n.badges.asksForUser;
+    }
+    // Cost counts archived children too: hiding a subtree does not refund what it spent.
+    for (const k of children.get(t.id) ?? []) {
+      const n = visit(k);
       badges.costUsd += n.badges.costUsd;
       badges.costIsEstimate ||= n.badges.costIsEstimate;
     }

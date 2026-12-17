@@ -14,6 +14,7 @@ import { readEvents } from '../../events/read.ts';
 import { asRecord, resolveId } from '../../sql.ts';
 import { deriveNodes, type DeriveInput, type RunBrief } from './derive.ts';
 import { allDeps, allTasks } from './rows.ts';
+import { SESSION_COSTS } from '../runs/queries.ts';
 
 export function deriveInput(db: Db): DeriveInput {
   const currentRun = new Map<TaskId, RunBrief>();
@@ -45,8 +46,8 @@ export function deriveInput(db: Db): DeriveInput {
   const runCost = new Map<TaskId, { usd: number; estimate: boolean }>();
   const costRows = db
     .prepare(
-      `SELECT task_id, sum(cost_usd) AS usd, max(cost_is_estimate) AS est FROM runs
-       WHERE task_id IS NOT NULL AND cost_usd IS NOT NULL GROUP BY task_id`,
+      `SELECT task_id, sum(usd) AS usd, max(est) AS est FROM (${SESSION_COSTS})
+       WHERE task_id IS NOT NULL GROUP BY task_id`,
     )
     .all();
   for (const raw of costRows) {
