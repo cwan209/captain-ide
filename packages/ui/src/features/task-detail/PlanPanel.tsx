@@ -23,6 +23,9 @@ export function PlanPanel(props: { task: TaskNode }) {
   const plan = useQuery('plan.get', shown ? { id: task.id } : null, ['task']);
   const tree = useQuery('task.tree', shown ? { rootId: task.id, depth: 32 } : null, ['task']);
   const approve = useMutation('plan.approve');
+  const comments = useQuery('comment.list', shown ? { rootId: task.id } : null, ['task']);
+  // Unresolved threads (orphaned included): approving over them should be a choice, not a surprise.
+  const open = (comments.data?.threads ?? []).filter((t) => t.state !== 'resolved').length;
   if (!shown) return null;
   // Subtasks only, as Captain and the TUI count them (Mac mini 12/17: "4 draft" for 3 subtasks).
   const drafts = (tree.data?.nodes ?? []).filter(
@@ -42,6 +45,12 @@ export function PlanPanel(props: { task: TaskNode }) {
                 ? 'draft'
                 : 'approved'}
           </span>
+          {open > 0 ? (
+            <span className="count tone-warn">
+              {' '}
+              · {open} open comment{open === 1 ? '' : 's'}
+            </span>
+          ) : null}
         </h2>
         {drafts > 0 || draftRoot ? (
           <button
@@ -49,7 +58,7 @@ export function PlanPanel(props: { task: TaskNode }) {
             disabled={approve.pending}
             onClick={() => void approve.mutate({ id: task.id, expectVersion: task.version })}
           >
-            Approve plan
+            {open > 0 ? `Approve with ${String(open)} open` : 'Approve plan'}
           </button>
         ) : null}
       </div>

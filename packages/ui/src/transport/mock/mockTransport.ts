@@ -72,6 +72,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
   const runs = new Map(fx.runs.map((r) => [r.id, r]));
   const asks = new Map(fx.asks.map((a) => [a.id, a]));
   const deps = [...fx.deps];
+  const threads = fx.comments ?? [];
   const plans = new Map<string, Plan>();
   // Captain: its run lives with the others so the terminal works; messages are the dock rows.
   let captainRunId: Run['id'] | null = fx.captain?.run.id ?? null;
@@ -389,6 +390,17 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         walk(c, String(i + 1), 1);
       });
       return { plan: prose ?? null, markdown: `${lines.join('\n')}\n`, sections: [] };
+    },
+
+    'comment.list': (p) => {
+      const root = p.rootId === undefined ? null : getTask(p.rootId);
+      const under =
+        root === null ? null : new Set([root.id, ...descendants(root.id).map((t) => t.id)]);
+      return {
+        threads: threads.filter((t) =>
+          under === null ? t.taskId === p.taskId : under.has(t.taskId) || t.rootId === root?.id,
+        ),
+      };
     },
 
     'plan.approve': (p) => {

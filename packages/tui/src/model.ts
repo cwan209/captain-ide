@@ -310,7 +310,7 @@ export function planItems(d: Data, nodes: readonly TaskNode[]): TreeItem[] {
     parentId: n.parentId,
     icon: n.isOption ? '🔀' : n.phase === 'draft' ? '📝' : '📋',
     // Open comment threads on the node (any field, #164).
-    title: (open.get(n.id) ?? 0) > 0 ? `${n.title} 💬${String(open.get(n.id))}` : n.title,
+    title: (open.get(n.id) ?? 0) > 0 ? `💬${String(open.get(n.id))} ${n.title}` : n.title,
     meta: [...planFields(n), batchOf(n)].filter((x) => x !== '').join(' · '),
     critical: n.parentId !== null && n.onCriticalPath,
     waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),

@@ -60,7 +60,12 @@ export function TaskDetail(props: { taskId: string }) {
         <div className="detail-right">
           <h2 className="section-title">Runs of this task</h2>
           <ErrorLine error={runs.error} />
-          <RunsTable runs={runList} selectedId={selected?.id ?? null} onSelect={setPicked} />
+          <RunsTable
+            runs={runList}
+            selectedId={selected?.id ?? null}
+            onSelect={setPicked}
+            draft={task.phase === 'draft'}
+          />
           {selected === undefined ? null : <TerminalPane run={selected} />}
         </div>
       </div>

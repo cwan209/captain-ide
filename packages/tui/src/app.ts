@@ -905,6 +905,8 @@ export class App {
     const step = by[k.name];
     if (step !== undefined) {
       ui.planCursor = Math.max(0, ui.planCursor + step);
+      // A page key turns the page, not only the cursor: the view is clamped when drawn.
+      if (Math.abs(step) > 1) ui.planScroll = Math.max(0, ui.planScroll + step);
       return;
     }
     switch (k.name) {

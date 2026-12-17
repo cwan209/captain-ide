@@ -66,7 +66,7 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan comments', { timeout: 12
     expect(t1).toMatchObject({ field: 'brief', quote: '重试三次再报错', state: 'open' });
     let s = await tui.waitFor('💬 你：五次吧');
     expect(s).toContain('▌');
-    expect(s).toContain('后端接口 💬1');
+    expect(s).toContain('💬1 后端接口');
 
     // c on a plan tree node comments the whole node.
     tui.write('\t');
@@ -79,7 +79,7 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan comments', { timeout: 12
         ? true
         : undefined,
     );
-    await tui.waitFor('登录页面 💬1');
+    await tui.waitFor('💬1 登录页面');
     await tui.waitFor('💬 （整个节点）你：拆成两个');
 
     // r replies, x resolves, x again reopens.
@@ -99,7 +99,7 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan comments', { timeout: 12
     expect(s).not.toContain('后端接口 💬');
     click(tui, '✓ 已解决');
     tui.write('x');
-    await tui.waitFor('后端接口 💬1');
+    await tui.waitFor('💬1 后端接口');
 
     // The quoted text changes: the thread is kept, as orphaned, apart from the document.
     const fresh = (await w.capJson<{ task: Task }>`task get ${a.id}`).task;

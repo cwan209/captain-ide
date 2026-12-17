@@ -1,4 +1,4 @@
-import type { Ask, CaptainMessage, Run, Task, TaskDep } from '@captain/protocol';
+import type { Ask, CaptainMessage, CommentThread, Run, Task, TaskDep } from '@captain/protocol';
 
 /**
  * Fake data for developing the UI without a daemon. Shaped like Captain's own backlog so the
@@ -12,6 +12,8 @@ export interface Fixtures {
   asks: Ask[];
   /** The Captain dock: Captain's run (no task) and its message rows. */
   captain: { run: Run; messages: CaptainMessage[] } | null;
+  /** Plan comment threads (§5.5); read-only in the web, so a list is all the mock needs. */
+  comments?: CommentThread[];
 }
 
 /**
@@ -286,7 +288,34 @@ export function defaultFixtures(): Fixtures {
     },
   ];
 
-  return { tasks, deps, runs, asks, captain: captainFixture() };
+  // One open question on the draft plan, so Approve says it is approving over it.
+  const comments: CommentThread[] = [
+    {
+      id: fixtureId('ct', 1) as CommentThread['id'],
+      taskId: tid(16),
+      rootId: tid(14),
+      field: 'brief',
+      quote: 'docks right',
+      prefix: 'An empty panel that ',
+      suffix: '.',
+      state: 'open',
+      label: null,
+      anchor: { start: 20, end: 31 },
+      comments: [
+        {
+          id: fixtureId('c', 1) as CommentThread['comments'][number]['id'],
+          threadId: fixtureId('ct', 1) as CommentThread['id'],
+          author: 'user',
+          body: 'Left as well?',
+          createdAt: at(200),
+        },
+      ],
+      createdAt: at(200),
+      updatedAt: at(200),
+    },
+  ];
+
+  return { tasks, deps, runs, asks, captain: captainFixture(), comments };
 }
 
 /** A morning in the dock: the person's turns, an agent turn folded, one `captain say`. */
