@@ -60,6 +60,10 @@ export interface DaemonConfig {
   /** Remind Captain to checkpoint this often, or once its context is this full (§11). */
   checkpointEveryMs: number;
   checkpointAtCtxPct: number;
+  /** Questions Captain put to the person close unanswered after this long (`CAPTAIN_ASK_TTL_H`). */
+  captainAskTtlMs: number;
+  /** How often Captain's timers look (checkpoint nudge, ask expiry); tests shrink it. */
+  captainTickMs: number;
   /**
    * Auto-dispatch of ready subtasks (§13). CAPTAIN_SCHEDULER=0 is manual mode; off by default in
    * test mode (CAPTAIN_SCHEDULER=1 turns it on there). CAPTAIN_MAX_WORKERS caps live worker runs.
@@ -149,6 +153,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
     checkpointEveryMs: seconds(env['CAPTAIN_CHECKPOINT_EVERY_MIN'], 120) * 60_000,
     checkpointAtCtxPct: Math.min(100, seconds(env['CAPTAIN_CHECKPOINT_AT_CTX_PCT'], 70)),
+    captainAskTtlMs: seconds(env['CAPTAIN_ASK_TTL_H'], 72) * 3_600_000,
+    captainTickMs:
+      env['CAPTAIN_TEST'] === '1' && env['CAPTAIN_TEST_CAPTAIN_TICK_MS'] !== undefined
+        ? Number(env['CAPTAIN_TEST_CAPTAIN_TICK_MS'])
+        : 60_000,
     verify: {
       model: env['CAPTAIN_VERIFIER_MODEL'] ?? 'haiku',
       auto:

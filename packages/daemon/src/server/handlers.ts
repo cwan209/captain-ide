@@ -15,7 +15,7 @@ import {
 } from '@captain/protocol';
 import type { Bus } from '../bus.ts';
 import { parseDuration, type Clock } from '../clock.ts';
-import { Worktrees } from '../domains/git/index.ts';
+import { branchTarget, Worktrees } from '../domains/git/index.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import { CodeService } from '../domains/code/index.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
@@ -187,13 +187,18 @@ export function createHandlers(d: HandlerDeps): Handlers {
       return { removed, skipped };
     },
 
-    'task.create': (p, h) => {
+    'task.create': async (p, h) => {
+      // A repository that is not there fails now, not when the first worker starts.
+      if (p.repo !== undefined && p.parentId === undefined) await d.worktrees().resolveRepo(p.repo);
       if (h.opts.dryRun !== true) d.limits.createTask(h.caller, p.parentId, d.core());
       return run(d.core().cmd.tasks.create(ctx(h), p), h);
     },
     'task.get': (p) => d.core().query.tasks.get(p),
     'task.tree': (p) => d.core().query.tasks.tree(p),
-    'task.update': (p, h) => run(d.core().cmd.tasks.update(ctx(h), p), h),
+    'task.update': async (p, h) => {
+      if (typeof p.patch.repo === 'string') await d.worktrees().resolveRepo(p.patch.repo);
+      return run(d.core().cmd.tasks.update(ctx(h), p), h);
+    },
     'task.move': (p, h) => run(d.core().cmd.tasks.move(ctx(h), p), h),
     'task.addDep': (p, h) => run(d.core().cmd.tasks.addDep(ctx(h), p), h),
     'task.removeDep': (p, h) => run(d.core().cmd.tasks.removeDep(ctx(h), p), h),
@@ -268,8 +273,9 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const state = await d.worktrees().inspect(p.id);
       if (h.opts.dryRun !== true) Worktrees.refuseDirty(state, p.force);
       // Merged branches hold nothing the default branch lacks; unmerged ones only with --delete-branches.
-      const deleteBranches =
-        p.deleteBranches === true ? [...state.merged, ...state.unmerged] : state.merged;
+      const deleteBranches = (
+        p.deleteBranches === true ? [...state.merged, ...state.unmerged] : state.merged
+      ).map((b) => branchTarget(state.repo, b));
       const r = run(d.core().cmd.tasks.delete(ctx(h), { id: p.id, deleteBranches }), h);
       const bytesFreed = await d.runs().logBytes(r.logPaths);
       if (h.opts.dryRun !== true && r.cleanupJobId !== null) await d.cleanup(r.cleanupJobId);

@@ -89,7 +89,8 @@ export class CodeService {
     const { task } = this.d.core.query.tasks.get({ id: p.taskId });
     const path = p.path === undefined ? null : cleanRel(p.path);
     const max = p.maxBytes ?? CODE_DEFAULT_MAX_BYTES;
-    const repo = await this.d.worktrees.repoRoot();
+    // A tree lives in one repository (§15.1): the task's own.
+    const repo = await this.d.worktrees.repoFor(task.id);
     const children = this.childWorktrees(task.id);
 
     if (children.length > 0) return this.treeDiff(repo, task.id, children, path, max);
@@ -383,7 +384,9 @@ export class CodeService {
 
   /** A task's live worktree, else its branch (or merge commit); without a task, the default branch. */
   private async root(ref: string | undefined): Promise<Root> {
-    const repo = await this.d.worktrees.repoRoot();
+    const repo = await this.d.worktrees.repoFor(
+      ref === undefined ? null : this.d.core.query.tasks.get({ id: ref }).task.id,
+    );
     if (ref === undefined) {
       const rev = await this.g(repo, [
         'rev-parse',

@@ -7,6 +7,7 @@ export { runGh, type GhOptions, type GhResult } from './gh.ts';
 export {
   Worktrees,
   branchOf,
+  branchTarget,
   type EnsuredWorktree,
   type IntegrationMode,
   type MergeProblem,

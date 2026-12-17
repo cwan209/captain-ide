@@ -271,6 +271,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     model: config.captainModel,
     checkpointEveryMs: config.checkpointEveryMs,
     checkpointAtCtxPct: config.checkpointAtCtxPct,
+    askTtlMs: config.captainAskTtlMs,
+    tickMs: config.captainTickMs,
   });
   const routing = new AsksService({ core: () => core, runs: () => runs.service, bus, log });
   const subscriptions = new SubscriptionsService({
