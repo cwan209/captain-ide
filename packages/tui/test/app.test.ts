@@ -593,6 +593,7 @@ describe('capi tui app', () => {
     let s = screen(w.app);
     expect(s).toContain('🔀 方案 A：按格式拆');
     expect(s).toContain('2 个拆法待选');
+    expect(s).toContain('p 两次选 🔀 方案');
     w.app.input('p');
     expect(screen(w.app)).toContain('选中一个 🔀 方案再按 p');
     w.app.input('l');

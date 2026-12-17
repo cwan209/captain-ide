@@ -561,6 +561,7 @@ function drawDetail(
     y++;
   }
   if (n.isOption) {
+    para(n.brief, S.text, 3);
     line(`子任务 (${String(kids.length)}) · p 两次选这个方案`, S.title);
     for (const k of kids) line(`· ${k.title}`, S.text);
     y++;
@@ -659,7 +660,9 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
       ? ' tab 换区 · j/k 选 · enter 进任务 · i 发消息 · v 树形 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
       : ui.taskFocus === 'term'
         ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
-        : ' j/k/h/l 选节点 · enter 接管终端 · i 发消息（经 captain）· t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
+        : (currentTree(d, ui)?.nodes ?? []).some((x) => x.isOption && x.archivedAt === null)
+          ? ' j/k/h/l 选节点 · p 两次选 🔀 方案 · i 发消息（经 captain）· ] 下一件 · ^b 0 Home'
+          : ' j/k/h/l 选节点 · enter 接管终端 · i 发消息（经 captain）· t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
   g.text(0, y, hint, S.faint);
 }
 

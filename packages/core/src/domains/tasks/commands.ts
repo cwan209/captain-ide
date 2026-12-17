@@ -417,7 +417,9 @@ export const approve = command(
       throw new CaptainError(
         'validation',
         `the plan has ${problems.length} problem(s): ${problems.map((x) => x.message).join('; ')}`,
-        'fix them (capi task set / task unblock) and approve again',
+        problems.some((x) => x.problem === 'unpicked_options')
+          ? 'pick one option first (capi plan pick <option> --expect-version <v>), then approve again'
+          : 'fix them (capi task set / task unblock) and approve again',
         { problems },
       );
     }

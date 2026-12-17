@@ -128,7 +128,8 @@ export function deriveNodes(input: DeriveInput): Map<TaskId, TaskNode> {
     };
     for (const k of kids) {
       const n = visit(k);
-      badges.total += 1 + n.badges.total;
+      // An option node is a choice, not work: only its subtasks count.
+      badges.total += (n.isOption ? 0 : 1) + n.badges.total;
       badges.done += (n.intent === 'done' ? 1 : 0) + n.badges.done;
       badges.running += (n.displayState === 'running' ? 1 : 0) + n.badges.running;
       badges.failed += (n.displayState === 'failed' ? 1 : 0) + n.badges.failed;
