@@ -46,4 +46,24 @@ describe.skipIf(!realDaemonAvailable())('leader questions', { timeout: 60_000 },
     await new Promise((r) => setTimeout(r, 1_000));
     expect((await questions()).map((a) => a.state)).toEqual(['answered']);
   });
+
+  test('a question the leader handed to the person is not filed a second time (#183)', async () => {
+    const w = await world({ agents: { leader: 'leader-routes', verifier: 'verify-partial' } });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'发布 greet'} --brief ${'b'} --acceptance ${'a'}`;
+    await w.capJson`task new ${'参数解析'} --parent ${root.id}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 20s`;
+    await w.capJson`task verify ${root.id}`;
+
+    const open = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id} --state open`).items;
+    await until('the failed check to reach the person', async () =>
+      (await open()).some((a) => a.kind === 'verify_fail' && a.routeTo === 'user'),
+    );
+    await w.capJson`wait --any ${run.id}:idle --timeout 20s`;
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect((await open()).map((a) => [a.kind, a.routeTo])).toEqual([['verify_fail', 'user']]);
+  });
 });

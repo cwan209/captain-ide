@@ -17,6 +17,7 @@ import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
 import { LeaderQuestions } from '../domains/scheduler/leaderQuestions.ts';
+import { WorkerHandover } from '../domains/scheduler/workerHandover.ts';
 import { CommentRouting } from '../domains/plans/comments.ts';
 import { PlanReviews } from '../domains/plans/reviews.ts';
 import { PlanCheckService } from '../domains/plans/check.ts';
@@ -355,6 +356,13 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     log: log.child({ domain: 'leader-questions' }),
     now: () => clock.now(),
   });
+  const workerHandover = new WorkerHandover({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'worker-handover' }),
+    now: () => clock.now(),
+    sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
+  });
   const scheduler = new Scheduler({
     leaders: new Leaders({
       core: () => core,
@@ -605,6 +613,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       prLinks.stop();
       scheduler.stop();
       leaderQuestions.stop();
+      workerHandover.stop();
       finished.stop();
       planReviews.stop();
       planCheck.stop();
@@ -667,6 +676,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     sources.start();
     scheduler.start();
     leaderQuestions.start();
+    if (config.workerHandover) workerHandover.start();
     finished.start();
     planReviews.start();
     planCheck.start();

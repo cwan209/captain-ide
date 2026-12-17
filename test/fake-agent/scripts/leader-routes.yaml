@@ -1,0 +1,9 @@
+# A leader that hands the question routed to it to the person, then ends its turn asking them too
+# (Mac mini 12/17: Needs you showed the same matter twice).
+- wait_input: { contains: 'Verification of', timeout: 60s }
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    ASK=$(capi ask list --state open --route-to "leader:$CAPTAIN_RUN_ID" --json | $J data.items.0.id)
+    capi ask route "$ASK" --route-to user --json
+- stop: "验收没过：缺 NOTES.md。\n\n要加一个子任务补上，还是去掉这条要求？需要你确认。"
