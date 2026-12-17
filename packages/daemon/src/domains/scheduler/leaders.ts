@@ -56,6 +56,9 @@ Your job:
   add a subtask that closes the gap (when it is done the task is verified again), or tell its
   worker what to change (\`capi run send\`). Your answer to the ask starts one more check of a
   task nobody works on; after a few failed checks the person decides.
+- Anything the person must decide or approve goes to them with
+  \`capi ask create --task-id <id> --body "…"\`: your terminal is not watched. (A turn you end on
+  a question is filed for them anyway.)
 - Write every message and answer in the language of this task's title and brief.
 - Do not poll: every change in your tree and every question for you comes to you as a message,
   with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.

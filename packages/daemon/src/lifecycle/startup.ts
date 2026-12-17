@@ -16,6 +16,7 @@ import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
+import { LeaderQuestions } from '../domains/scheduler/leaderQuestions.ts';
 import { CommentRouting } from '../domains/plans/comments.ts';
 import { PlanReviews } from '../domains/plans/reviews.ts';
 import { PlanCheckService } from '../domains/plans/check.ts';
@@ -346,6 +347,12 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   });
   // Set once the verify service exists; leaders only call it later, from a scheduler pass.
   let verifyRef: VerifyService | null = null;
+  const leaderQuestions = new LeaderQuestions({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'leader-questions' }),
+    now: () => clock.now(),
+  });
   const scheduler = new Scheduler({
     leaders: new Leaders({
       core: () => core,
@@ -592,6 +599,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       subscriptions.stop();
       prLinks.stop();
       scheduler.stop();
+      leaderQuestions.stop();
       finished.stop();
       planReviews.stop();
       planCheck.stop();
@@ -653,6 +661,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     subscriptions.start();
     sources.start();
     scheduler.start();
+    leaderQuestions.start();
     finished.start();
     planReviews.start();
     planCheck.start();

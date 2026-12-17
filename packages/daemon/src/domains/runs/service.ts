@@ -40,6 +40,9 @@ import { stateAfter } from './reduce.ts';
 import type { RunRepo } from './repo.ts';
 import type { ExitInfo, Supervisor } from './supervisor.ts';
 
+/** Starts of one request at a trust dialog before the person is asked instead (#173). */
+const MAX_TRUST_STARTS = 3;
+
 export interface StartRunRequest {
   taskId: TaskId | null;
   role: Role;
@@ -96,6 +99,11 @@ export interface RunsServiceDeps {
   /** Daemon clock in ms; the test clock moves it (system.clockAdvance). */
   nowMs?: () => number;
   reaper?: ReaperLimits;
+  /**
+   * Captain may trust this directory itself (one of its worktrees): a run stuck at Claude's trust
+   * dialog there is restarted instead of asking the person (#173).
+   */
+  ownsDir?: (dir: string) => boolean;
   /** A resumed run that exits sooner than this failed to resume (§7.5). */
   resumeGraceMs?: number;
 }
@@ -176,6 +184,15 @@ export class RunsService {
    * startGateMs has passed.
    */
   private startGate: Promise<void> = Promise.resolve();
+  /**
+   * Runs being stopped because they sat at the trust dialog in a Captain worktree, with how many
+   * starts their request has had: the gate above covers a claude that is starting, but any running
+   * claude (an exiting verifier, Captain) can still write back a stale ~/.claude.json and drop the
+   * next run's trust entry (Mac mini 12/17, 2 of 2 runs with 3 workers at once). A fresh start
+   * rewrites the entry before it spawns.
+   */
+  private readonly trustRetries = new Map<RunId, { req: StartRunRequest; tries: number }>();
+  private readonly requests = new Map<RunId, { req: StartRunRequest; tries: number }>();
   private readonly starting = new Map<RunId, () => void>();
   private readonly d: RunsServiceDeps;
   private readonly now: () => string;
@@ -285,7 +302,7 @@ export class RunsService {
     };
   }
 
-  async startRun(req: StartRunRequest, actor: Actor = 'system'): Promise<Run> {
+  async startRun(req: StartRunRequest, actor: Actor = 'system', tries = 1): Promise<Run> {
     const adapterId = req.adapter ?? 'claude-code';
     const adapter = this.d.adapters.get(adapterId);
     if (adapter === undefined) throw new CaptainError('validation', `unknown adapter ${adapterId}`);
@@ -369,6 +386,7 @@ export class RunsService {
       ...(this.d.env.agentPath === undefined ? {} : { agentPath: this.d.env.agentPath }),
     });
     this.plans.set(id, plan);
+    if (req.resume === undefined) this.requests.set(id, { req, tries });
 
     let result: Awaited<ReturnType<typeof this.d.supervisor.start>>;
     const before = this.startGate;
@@ -593,11 +611,7 @@ export class RunsService {
           `A sandboxed command needs network access to ${host}. Captain cannot approve this from here: take over the run's terminal and press ctrl+x o to allow it for this session (ctrl+x y: always), or tell the agent to do without it.`,
         );
       } else if (event.t === 'blocked') {
-        this.needsUser(
-          run,
-          'workspace_trust',
-          `Claude is showing its workspace trust dialog in ${plan.cwd}. Captain does not answer it; take over the terminal and choose, or stop the run.`,
-        );
+        void this.atTrustDialog(run, plan.cwd);
       }
       run = this.d.repo.get(runId);
       if (event.t === 'session_started' && run.state === 'starting' && plan.idleAtStart === true) {
@@ -609,6 +623,56 @@ export class RunsService {
       if (event.t === 'session_started') void this.flushQueued(runId);
     }
     return events;
+  }
+
+  /**
+   * Claude shows its trust dialog. In a Captain worktree whose entry was dropped (a definite
+   * "untrusted", which the next start rewrites) the run is stopped and onExited starts it again;
+   * anywhere else, or after MAX_TRUST_STARTS, the person is asked.
+   */
+  private async atTrustDialog(run: Run, cwd: string): Promise<void> {
+    if (this.trustRetries.has(run.id)) return;
+    const start = this.requests.get(run.id);
+    const retry =
+      start !== undefined &&
+      start.tries < MAX_TRUST_STARTS &&
+      this.d.ownsDir?.(cwd) === true &&
+      (await this.d.supervisor.trustState(cwd).catch(() => 'unknown')) === 'untrusted';
+    if (!retry || this.trustRetries.has(run.id)) {
+      if (!retry) {
+        this.needsUser(
+          run,
+          'workspace_trust',
+          `Claude is showing its workspace trust dialog in ${cwd}. Captain does not answer it; take over the terminal and choose, or stop the run.`,
+        );
+      }
+      return;
+    }
+    this.trustRetries.set(run.id, start);
+    this.d.log.warn('run stopped at the trust dialog of its worktree; starting it again', {
+      runId: run.id,
+      cwd,
+    });
+    void this.d.supervisor.stop(run.id, { force: true }).catch((err: unknown) => {
+      this.d.log.warn('could not stop a run at the trust dialog', {
+        runId: run.id,
+        ...errorFields(err),
+      });
+    });
+  }
+
+  private async restartAfterTrust(run: Run, start: { req: StartRunRequest; tries: number }) {
+    try {
+      const fresh = await this.startRun(start.req, 'system', start.tries + 1);
+      this.d.log.info('run started again after the trust dialog', { from: run.id, to: fresh.id });
+    } catch (err) {
+      this.d.repo.ask({
+        body: `Run ${run.id} stopped at Claude's trust dialog, and starting it again failed: ${err instanceof Error ? err.message : String(err)}. Start it again.`,
+        kind: 'stuck',
+        runId: run.id,
+        taskId: run.taskId,
+      });
+    }
   }
 
   /** The run's agent is done starting (or never will): the next spawn may go. */
@@ -857,6 +921,9 @@ export class RunsService {
     this.probeTimers.delete(runId);
     this.queued.delete(runId);
     this.plans.delete(runId);
+    this.requests.delete(runId);
+    const retry = this.trustRetries.get(runId);
+    this.trustRetries.delete(runId);
     this.closeStalePermissions(runId, 'the run ended');
     // "This run is stuck" (a trust dialog, a silent agent) means nothing once it has ended; left
     // open it would sit in Needs you for good (#149).
@@ -882,6 +949,7 @@ export class RunsService {
     if (resuming !== undefined && !info.stoppedByUs && this.nowMs() < resuming.deadline) {
       void this.resumeFailed(this.d.repo.get(runId), resuming.brief);
     }
+    if (retry !== undefined) void this.restartAfterTrust(this.d.repo.get(runId), retry);
   }
 
   async sendToRun(ref: IdRef, text: string, origin: Origin): Promise<SendOutcome> {
