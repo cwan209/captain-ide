@@ -1643,6 +1643,28 @@ agent 来源的输入目前是：非 Captain 的 run 结束、任务 intent 变�
 结论：大部分规则能移出来，但"事前拦截"本质上移不出来。策略定义放在我们这里（`policies.ts`），
 adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，所以换 adapter 不用改策略。
 
+实现（回复风格检查）：`daemon/src/domains/policies/`（`replyStyle.ts` 是纯函数 `checkReplyStyle`，`service.ts` 订阅
+`run.agent_event`）。只看 `turn_ended.lastMessage`，默认只查 Captain（人读的是它的回复），`roles` 可改。规则来自
+config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析时就报错，整份配置按老规矩忽略并记日志），每轮重读，改了不用重启：
+
+- `language`（默认 `zh`，`null` 关）：去掉代码块、行内代码、URL、路径/id/文件名后，一个汉字约等于一个英文单词，
+  汉字少于其他文字的单词数就算不合格（`en` 反过来）；合计不到 12 个的短回复不判。
+- `maxChars`（默认 2000，`null` 关）：代码块以外的字符数。
+- `forbid`（默认空）：`[{pattern, message}]`，JavaScript 正则（`u` 标志），在代码块以外的正文上匹配。
+- `cooldownMin`（默认 10）：同一个 run 两次提醒至少隔这么久；冷却中的不合格只记日志。
+- `enabled`：默认开；测试模式（`CAPTAIN_TEST=1`）默认关，免得别的黑盒用例多出提醒。
+
+不合格时：日志 `reply style not followed`（规则、是否提醒）；有任务的 run 再记一条 task note。提醒不阻断、不建 Needs-you ask：
+Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消息，人看得到），其他角色走 `sendToRun`。
+提醒以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、不要重发或改写那条回复，
+回一句短话即可。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
+
+```json
+"replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 2000,
+                "forbid": [{ "pattern": "[\\u{1F300}-\\u{1FAFF}]", "message": "不要用 emoji。" }],
+                "cooldownMin": 10 }
+```
+
 ## 13. Scheduler
 
 - 每当有 `task.*` 或 `run.exited` 事件，重算 `ready` 集合。
@@ -1932,7 +1954,8 @@ capi watch list --task t_9c1d --json
   "snapshot": { "dir": "~/.captain/snapshots/<workspace>", "autoCommit": false },
   "verify": { "commands": ["pnpm lint", "pnpm typecheck", "pnpm test:unit"] },
   "sources": { "defaultIntervalSec": 300, "minIntervalSec": 60, "jitterPct": 10 },
-  "subscriptions": { "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 }
+  "subscriptions": { "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 },
+  "replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 2000, "cooldownMin": 10 }
 }
 ```
 

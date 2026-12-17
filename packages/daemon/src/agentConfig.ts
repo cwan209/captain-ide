@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RoleSchema, type Role } from '@captain/protocol';
 import { z } from 'zod';
+import { ReplyStyleConfigSchema } from './domains/policies/index.ts';
 
 /**
  * What agents get from `~/.captain/config.json` (§15): MCP servers per role and whether the
@@ -32,6 +33,8 @@ export const AgentConfigSchema = z.looseObject({
   verify: z.object({ commands: z.array(z.string().min(1)).optional() }).optional(),
   /** §19.3: `tree` (default) cuts subtasks from their parent's branch and merges them back. */
   git: z.object({ integration: z.enum(['tree', 'direct']).optional() }).optional(),
+  /** §12 reply style check: rules for the replies people read (domains/policies). */
+  replyStyle: ReplyStyleConfigSchema.optional(),
   mcp: z
     .object({
       servers: z.record(NameSchema, z.looseObject({})),

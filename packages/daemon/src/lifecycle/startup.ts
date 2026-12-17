@@ -27,6 +27,7 @@ import {
   type SourcesDomain,
 } from '../domains/sources/index.ts';
 import { SubscriptionsService } from '../domains/subscriptions/index.ts';
+import { ReplyStylePolicy, resolveReplyStyle } from '../domains/policies/index.ts';
 import { errorFields, type Logger } from '../log.ts';
 import { createDispatcher } from '../server/dispatch.ts';
 import { createHandlers } from '../server/handlers.ts';
@@ -367,6 +368,40 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     commandTimeoutMs: config.verify.commandTimeoutMs,
   });
   verifyRef = verify;
+  const replyStyle = new ReplyStylePolicy({
+    bus,
+    log: log.child({ domain: 'policies' }),
+    // Read at each turn, so a changed config.json applies without a restart.
+    settings: () =>
+      resolveReplyStyle(loadAgentConfig(config.home).config.replyStyle, { test: config.test }),
+    runOf: (id) => {
+      try {
+        return runs.service.get(id);
+      } catch {
+        return null;
+      }
+    },
+    // Captain's goes through its dock, which records it as a system row the person sees.
+    remind: async (run, text) => {
+      if (run.role === 'captain') await captain.service.notify('system', text);
+      else await runs.service.sendToRun(run.id, text, 'system');
+    },
+    record: (run, violations, reminded) => {
+      if (run.taskId === null) return;
+      const out = core.cmd.tasks.log(
+        { actor: 'system', now: clock.now() },
+        {
+          id: run.taskId,
+          kind: 'note',
+          text: `reply style (${run.role} ${run.id}): ${violations.map((v) => v.rule).join(', ')}${reminded ? '; reminded' : ''}`,
+        },
+      );
+      bus.emit('core.events', out.events);
+    },
+    nowMs: () => clock.nowMs(),
+  });
+  // Also in safe mode: the person can still talk to Captain there.
+  replyStyle.start();
   live = { core, runs, git, captain, sources, subscriptions, verify };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
@@ -387,6 +422,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       clearInterval(ownerTimer);
       server.close();
       await web?.close();
+      replyStyle.stop();
       await captain.stop();
       sources.stop();
       subscriptions.stop();
