@@ -1,5 +1,6 @@
 // Approving a draft tree from `capi tui`: the plan review is in Needs you, `]` opens the tree with the
-// review card, `n` sends it back to Captain with a note, `y` approves it.
+// review card, `n` sends it back to Captain with a note, `y` approves it. A plan with split options
+// (#108) is picked with `p` twice on the option.
 import type { Ask, CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -82,6 +83,49 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     });
     expect(approved.phase).toBe('approved');
     await tui.waitFor('🙋 0 等你');
+
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+  test('a plan with split options: p twice on one keeps it, the others are archived', async () => {
+    const w = await world({ agents: { captain: 'idle' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'导出改版'} --phase draft`;
+    for (const [option, child] of [
+      ['方案甲 按格式', '甲一'],
+      ['方案乙 按层', '乙一'],
+    ] as const) {
+      const { task: o } = await w.capJson<{
+        task: Task;
+      }>`task new ${option} --parent ${root.id} --option --brief ${'取舍'}`;
+      await w.capJson`task new ${child} --parent ${o.id} --brief ${'做'} --acceptance ${'好了'}`;
+    }
+    await w.capJson`plan submit ${root.id}`;
+    await openReview(w, root.id);
+
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('🙋 等你 (1)');
+    tui.write(']');
+    await tui.waitFor('y 批准');
+    // Walk the tree until p arms 方案乙; p on any other node only flashes a hint.
+    for (let i = 0; i < 8; i++) {
+      tui.write('p');
+      const armed = await tui
+        .waitFor((s) => s.includes('再按一次 p，选「方案乙'), 1_000)
+        .then(() => true)
+        .catch(() => false);
+      if (armed) break;
+      tui.write('j');
+    }
+    await tui.waitFor('再按一次 p，选「方案乙');
+    tui.write('p');
+    await tui.waitFor('已选「方案乙');
+    const kept = await until(async () => {
+      const { nodes } = await w.capJson<{
+        nodes: (Task & { depth: number })[];
+      }>`task tree --depth 5`;
+      return nodes.some((n) => n.title === '乙一' && n.parentId === root.id) ? nodes : undefined;
+    });
+    expect(kept.map((n) => n.title)).toEqual(['导出改版', '乙一']);
 
     tui.write(`${CTRL_B}d`);
     expect(await tui.exited).toBe(0);

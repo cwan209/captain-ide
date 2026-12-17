@@ -110,4 +110,31 @@ describe('plan comment routing', () => {
     expect([...captain, ...runs]).toEqual([]);
     routing.stop();
   });
+
+  test('a task deleted while its comment waits: the batch still goes out, nothing throws', async () => {
+    const { core, routing, captain, ctx, publish } = setup();
+    const root = core.cmd.tasks.create(ctx(), { title: 'Ship', phase: 'draft' }).result.task;
+    const kid = core.cmd.tasks.create(ctx(), { title: 'Gone', parentId: root.id }).result.task;
+    publish(core.cmd.comments.add(ctx(), { taskId: kid.id, field: 'node', body: 'drop it' }));
+    core.cmd.tasks.delete(ctx(), { id: kid.id });
+    await routing.flush();
+    expect(captain).toHaveLength(1);
+    expect(captain[0]).toContain('deleted task');
+    routing.stop();
+  });
+
+  test('a plan sent back drops what still waits for Captain on that tree only', async () => {
+    const { core, routing, captain, ctx, publish } = setup();
+    const a = core.cmd.tasks.create(ctx(), { title: 'A', phase: 'draft' }).result.task;
+    const b = core.cmd.tasks.create(ctx(), { title: 'B', phase: 'draft' }).result.task;
+    publish(core.cmd.comments.add(ctx(), { taskId: a.id, field: 'node', body: 'on A' }));
+    publish(core.cmd.comments.add(ctx(), { taskId: b.id, field: 'node', body: 'on B' }));
+    routing.discardFor(a.id);
+    await routing.flush();
+    expect(captain).toHaveLength(1);
+    expect(captain[0]).toContain('on B');
+    expect(captain[0]).not.toContain('on A');
+    routing.discardFor(b.id);
+    routing.stop();
+  });
 });

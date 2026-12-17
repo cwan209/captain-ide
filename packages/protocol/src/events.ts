@@ -26,8 +26,9 @@ export const EVENT_TYPES = [
   /** A task's plan prose was written (entity task, payload { plan }). */
   'plan.prose_set',
   /**
-   * Comment threads (§5.5), entity `comment` (the thread id; payload carries taskId). Payload { thread, comment } for added and
-   * replied, { thread } for resolved and reopened.
+   * Comment threads (§5.5), entity: the thread's task, so `task` subscribers see them. Payload
+   * { threadId, thread, comment } for added, { threadId, comment } for replied, { threadId, state,
+   * updatedAt } for resolved and reopened. Deleting the task keeps them (its threads stay, orphaned).
    */
   'comment.added',
   'comment.replied',
@@ -68,8 +69,6 @@ export const EntityKindSchema = z.enum([
   'daemon',
   'source',
   'subscription',
-  /** A comment thread (§5.5): kept apart from its task so deleting the task leaves it orphaned. */
-  'comment',
 ]);
 export type EntityKind = z.infer<typeof EntityKindSchema>;
 

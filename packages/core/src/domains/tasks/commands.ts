@@ -717,7 +717,7 @@ export const remove = command(
     const eventsPurged = db
       .prepare(
         `DELETE FROM events WHERE
-         (entity = 'task' AND entity_id ${IN('@t')})
+         (entity = 'task' AND entity_id ${IN('@t')} AND type NOT LIKE 'comment.%')
       OR (entity = 'run' AND entity_id ${IN('@r')})
       OR (entity = 'ask' AND entity_id ${IN('@a')})
       OR (entity = 'subscription' AND entity_id ${IN('@s')})
@@ -741,7 +741,8 @@ export const remove = command(
       .map((w) => w.path);
     db.prepare(`DELETE FROM worktrees WHERE task_id ${IN('?')}`).run(tasksJson);
     db.prepare(`DELETE FROM verdicts WHERE task_id ${IN('?')}`).run(tasksJson);
-    // Comment threads stay (orphaned, §5.5); the prose has nothing left to describe.
+    // Comment threads stay (orphaned, §5.5), and so do their events (kept by the purge above); the
+    // prose has nothing left to describe.
     db.prepare(`DELETE FROM plans WHERE task_id ${IN('?')}`).run(tasksJson);
     db.prepare(`DELETE FROM task_commits WHERE task_id ${IN('?')}`).run(tasksJson);
     db.prepare(`DELETE FROM runs WHERE id ${IN('?')}`).run(runsJson);
