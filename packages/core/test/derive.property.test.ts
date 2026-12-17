@@ -102,6 +102,7 @@ interface Expected {
     asksForUser: number;
     costUsd: number;
     costIsEstimate: boolean;
+    ownCostUsd: number;
   };
 }
 
@@ -156,6 +157,7 @@ function bruteForce(input: DeriveInput, t: Task): Expected {
       asksForUser: [t, ...desc].reduce((n, d) => n + (input.userAsks.get(d.id) ?? 0), 0),
       costUsd: 0,
       costIsEstimate: false,
+      ownCostUsd: 0,
     },
   };
 }

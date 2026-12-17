@@ -2,6 +2,7 @@ import type {
   Ask,
   AskTree,
   CaptainMessage,
+  CostSum,
   DisplayState,
   Run,
   TaskDep,
@@ -30,6 +31,8 @@ export interface Data {
     pendingTurns: number;
   };
   chat: CaptainMessage[];
+  /** What Captain's own runs cost, kept apart from the tasks' (run.cost). Null until loaded. */
+  captainCost: CostSum | null;
   /** Links per task id, from its history (T1: PR URLs and evidence). */
   links: Map<string, Link[]>;
   /** PR status per URL; null = no github-pr source follows it. Missing = not loaded yet. */
@@ -58,6 +61,7 @@ export const EMPTY: Data = {
   runs: new Map(),
   captain: { mode: 'off', state: null, ctxPct: null, pendingTurns: 0 },
   chat: [],
+  captainCost: null,
   links: new Map(),
   prs: new Map(),
   connected: false,
@@ -168,7 +172,18 @@ export function metaOf(d: Data, n: TaskNode): string {
   if (run) parts.push(run.role, run.model);
   else if (n.model !== null) parts.push(n.model);
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
+  if (n.badges.costUsd > 0) parts.push(usd(n.badges.costUsd, n.badges.costIsEstimate));
   return parts.join(' · ');
+}
+
+/**
+ * Dollars as the TUI shows them. `~` marks a client-side estimate (statusLine, §8.3). Haiku runs
+ * cost cents or less, so small amounts keep a third decimal instead of reading $0.00.
+ */
+export function usd(amount: number, estimate: boolean): string {
+  const s =
+    amount >= 100 ? amount.toFixed(0) : amount >= 0.1 ? amount.toFixed(2) : amount.toFixed(3);
+  return `${estimate ? '~' : ''}$${s}`;
 }
 
 export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boolean): TreeItem[] {

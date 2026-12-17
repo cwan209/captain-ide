@@ -33,6 +33,7 @@ export type Step =
   | { trust_dialog: Record<string, never> | null }
   | { spawn_detached: string }
   | { git: { commit: string; add?: string | undefined; push?: boolean | undefined } }
+  | { spend: number }
   | { exit: number }
   | { crash: { signal?: string | undefined; code?: number | undefined } };
 
@@ -75,6 +76,7 @@ const StepSchema: z.ZodType<Step> = z.lazy(() =>
         push: z.boolean().optional(),
       }),
     }),
+    z.strictObject({ spend: z.number().nonnegative() }),
     z.strictObject({ exit: z.int().min(0).max(255) }),
     z.strictObject({
       crash: z.strictObject({ signal: z.string().optional(), code: z.int().optional() }),

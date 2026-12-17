@@ -1325,6 +1325,17 @@ v1：
   成本和用量来自流里的事件，是准确值。verifier 还能用 `--max-budget-usd`、`--max-turns` 封顶。Captain 是
   长寿进程（`--input-format stream-json`），见 §11。
 
+汇总（#130，协议 1.7.0）：
+- `task.tree` 每个节点的 `badges.costUsd` = 它和所有子孙任务上全部 run 的花费（worker、leader、verifier 都算，
+  已归档的子任务也算：藏起来不等于没花）；`badges.ownCostUsd` 只算它自己的 run。
+- `run.cost [taskId]`（`capi run cost --json`）按角色分：不给任务时 `captain` 单列 Captain 自己的花费（Captain 的 run
+  不挂任务），`tasks` 是所有任务；给任务时只算那棵子树。
+- **resume 去重**：Mac mini 实测（Claude Code 2.1.351，haiku），`claude --resume` 之后新进程报的 `total_cost_usd`
+  （statusLine 和 stream-json 都一样）接着上一个进程的累计往上加，session id 不变。所以同一 session 的多个 run
+  不能相加，按 `session_ref` 取最大值。已知盲区：如果 Claude Code 没恢复上次的累计（比如同一目录里别的会话覆盖了它的记录），
+  resume 后的花费会被少算。
+- TUI：主任务列表、任务页顶栏、树节点、节点详情显示花费；Captain 的花费在聊天标题。网页任务详情显示累计。
+
 ## 9. IPC
 
 ### 9.1 Socket 协议（daemon ↔ 应用 / CLI）
@@ -1653,7 +1664,7 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   不能有死锁、父任务不能还是草稿，全部通过才在一个事务里改成 approved，否则 `validation` 带 `data.problems` 列出每一条。
   leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
   （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
-  多个拆法（#108，协议 1.7.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
+  多个拆法（#108，协议 1.8.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
   （`capi task new … --parent <根> --option --brief "<一句话取舍>"`，`tasks.is_option`，永远是草稿，不能套在方案下面，也不能挂在已批准的任务下），
   每个方案下 3–7 个第一层子任务；更深的拆分等选定、批准后由 leader 展开。有没选的方案时 `plan.approve` 报 `unpicked_options`。
   `plan.pick {id, expectVersion}`（id 是方案）把它的子任务移到根下、原位置、原顺序，然后把所有方案节点（选中的已空）连同子树归档，

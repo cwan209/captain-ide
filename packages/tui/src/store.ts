@@ -149,8 +149,13 @@ export class Store {
             return;
           }
           case 'runs': {
-            const r = await this.call('run.list', { limit: 500 });
+            const [r, c] = await Promise.all([
+              this.call('run.list', { limit: 500 }),
+              // Usage reports are run events, so Captain's spend refreshes with the runs.
+              this.call('run.cost', {}).catch(() => null),
+            ]);
             patch.runs = new Map(r.items.map((x) => [x.id, x]));
+            patch.captainCost = c?.captain ?? null;
             return;
           }
           case 'asks': {

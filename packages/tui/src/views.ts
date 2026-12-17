@@ -13,6 +13,7 @@ import {
   treeItems,
   isVerifying,
   verdictText,
+  usd,
 } from './model.ts';
 import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
@@ -56,7 +57,10 @@ export function captainLabel(d: Data): string {
   const busy =
     d.captain.state === 'working' || d.captain.state === 'starting' || d.captain.pendingTurns > 0;
   const ctx = d.captain.ctxPct === null ? '' : ` ctx ${Math.round(d.captain.ctxPct)}%`;
-  return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${ctx}`;
+  // Captain's own spend, apart from the tasks': an idle Captain still costs (checkpoints, polls).
+  const c = d.captainCost;
+  const spent = c === null || c.sessions === 0 ? '' : ` ${usd(c.usd, c.isEstimate)}`;
+  return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${ctx}${spent}`;
 }
 
 /** Needs you rows: a header per tree (`▾ title · N`) with its asks, then asks about no task. */
@@ -202,7 +206,11 @@ function drawProgress(t: TaskNode): { text: string; barW: number } {
   const barW = 12;
   const asks = t.badges.asksForUser > 0 ? `  🙋${t.badges.asksForUser}` : '';
   const failed = t.badges.failed > 0 ? `  ❌${t.badges.failed}` : '';
-  return { text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}`, barW };
+  const spent = t.badges.costUsd > 0 ? `  ${usd(t.badges.costUsd, t.badges.costIsEstimate)}` : '';
+  return {
+    text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}${spent}`,
+    barW,
+  };
 }
 
 function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } | null {
@@ -446,6 +454,8 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
       x = g.text(x, 0, todo, S.faint);
       x = g.text(x, 0, ` ${root.badges.done}/${root.badges.total}`, S.dim);
     }
+    if (root.badges.costUsd > 0)
+      x = g.text(x, 0, ` · ${usd(root.badges.costUsd, root.badges.costIsEstimate)}`, S.dim);
   }
   x = g.text(x, 0, '  ', S.dim);
   x = g.text(x, 0, ' 1 任务 ', { ...S.accentBold, inverse: true });
@@ -457,6 +467,16 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
     right,
     d.asks.length > 0 ? S.accent : S.dim,
   );
+}
+
+/** Where a node's money went: the subtree total, and its own runs when children spent too. */
+export function costLine(n: TaskNode): string | null {
+  const b = n.badges;
+  if (b.costUsd === 0) return null;
+  const total = usd(b.costUsd, b.costIsEstimate);
+  if (b.ownCostUsd === b.costUsd) return `花费 ${total}`;
+  if (b.ownCostUsd === 0) return `花费 ${total}（全在子任务）`;
+  return `花费 ${total}（本节点 ${usd(b.ownCostUsd, b.costIsEstimate)}，其余是子任务）`;
 }
 
 function drawDetail(
@@ -492,6 +512,8 @@ function drawDetail(
       y++;
     }
   }
+  const spent = costLine(n);
+  if (spent !== null) line(spent, S.dim);
   y++;
 
   let cursor: { x: number; y: number } | null = null;

@@ -51,6 +51,7 @@ function node(
       asksForUser: 0,
       costUsd: 0,
       costIsEstimate: false,
+      ownCostUsd: 0,
     },
     ...over,
   } as TaskNode;
@@ -148,8 +149,9 @@ function world(
         running: 1,
         failed: 0,
         asksForUser: 1,
-        costUsd: 0,
-        costIsEstimate: false,
+        costUsd: 0.42,
+        costIsEstimate: true,
+        ownCostUsd: 0.05,
       },
     }),
     node(2, 1, '复现 bug', { currentRunId: rid(2) as TaskNode['currentRunId'] }),
@@ -217,6 +219,15 @@ function world(
           });
         case 'ask.trees':
           return Promise.resolve(askTrees(nodes, asks));
+        case 'run.cost': {
+          const none = { usd: 0, isEstimate: false, sessions: 0 };
+          const captain = { usd: 9.7, isEstimate: false, sessions: 2 };
+          return Promise.resolve({
+            tasks: { usd: 0.42, isEstimate: true, sessions: 3 },
+            captain,
+            byRole: { captain, leader: none, worker: none, verifier: none },
+          });
+        }
         case 'captain.status':
           return Promise.resolve({
             run: null,
@@ -493,6 +504,21 @@ describe('capi tui app', () => {
     expect(s).toContain('⇠ 复现 bug');
     expect(s.match(/app#12/g)).toHaveLength(1);
     expect(w.out().startsWith('\x1b[?1049h')).toBe(true);
+  });
+
+  test("cost: main tasks and the top bar show the tree's spend, Captain's own is apart", async () => {
+    const w = world();
+    void w.app.run();
+    void w.store.start();
+    await tick();
+    const home = screen(w.app);
+    expect(home).toMatch(/修登录重试.*1\/3.*~\$0\.42/);
+    expect(home).toContain('captain 💤 $9.70');
+    w.app.input('\x02' + '1');
+    await tick();
+    const page = screen(w.app);
+    expect(page).toMatch(/home › .*修登录重试.*1\/3 · ~\$0\.42/);
+    expect(page).toContain('花费 ~$0.42（本节点 ~$0.050，其余是子任务）');
   });
 
   test('] opens the asking node, y allows, enter takes over the terminal, ^b o hands it back', async () => {

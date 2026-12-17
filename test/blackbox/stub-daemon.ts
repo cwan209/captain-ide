@@ -66,6 +66,7 @@ export async function startStubDaemon(socketPath: string, userKey: string): Prom
       asksForUser: 0,
       costUsd: 0,
       costIsEstimate: false,
+      ownCostUsd: 0,
     },
   });
 

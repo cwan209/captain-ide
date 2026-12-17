@@ -360,9 +360,6 @@
           "model": {
             "type": "string"
           },
-          "option": {
-            "type": "boolean"
-          },
           "parentId": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
             "type": "string"
@@ -445,9 +442,6 @@
                   "cancelled"
                 ],
                 "type": "string"
-              },
-              "isOption": {
-                "type": "boolean"
               },
               "leaderRunId": {
                 "anyOf": [
@@ -556,7 +550,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -661,6 +654,10 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "ownCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
                   "running": {
                     "maximum": 9007199254740991,
                     "minimum": 0,
@@ -679,7 +676,8 @@
                   "failed",
                   "asksForUser",
                   "costUsd",
-                  "costIsEstimate"
+                  "costIsEstimate",
+                  "ownCostUsd"
                 ],
                 "type": "object"
               },
@@ -741,9 +739,6 @@
                   "cancelled"
                 ],
                 "type": "string"
-              },
-              "isOption": {
-                "type": "boolean"
               },
               "leaderRunId": {
                 "anyOf": [
@@ -934,7 +929,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt",
@@ -1062,6 +1056,10 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "ownCostUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
                     "running": {
                       "maximum": 9007199254740991,
                       "minimum": 0,
@@ -1080,7 +1078,8 @@
                     "failed",
                     "asksForUser",
                     "costUsd",
-                    "costIsEstimate"
+                    "costIsEstimate",
+                    "ownCostUsd"
                   ],
                   "type": "object"
                 },
@@ -1142,9 +1141,6 @@
                     "cancelled"
                   ],
                   "type": "string"
-                },
-                "isOption": {
-                  "type": "boolean"
                 },
                 "leaderRunId": {
                   "anyOf": [
@@ -1335,7 +1331,6 @@
                 "leaderRunId",
                 "pickedRunId",
                 "repo",
-                "isOption",
                 "version",
                 "createdAt",
                 "updatedAt",
@@ -1513,9 +1508,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1623,7 +1615,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -1738,9 +1729,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -1848,7 +1836,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -2443,7 +2430,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -2759,9 +2745,6 @@
                 ],
                 "type": "string"
               },
-              "isOption": {
-                "type": "boolean"
-              },
               "leaderRunId": {
                 "anyOf": [
                   {
@@ -2869,7 +2852,6 @@
               "leaderRunId",
               "pickedRunId",
               "repo",
-              "isOption",
               "version",
               "createdAt",
               "updatedAt"
@@ -2880,70 +2862,6 @@
         "required": [
           "approved",
           "task"
-        ],
-        "type": "object"
-      }
-    },
-    "plan.pick": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "id"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "expectVersion": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "id": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "expectVersion"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "dropped": {
-            "items": {
-              "pattern": "^t_[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "kept": {
-            "items": {
-              "pattern": "^t_[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "parentId": {
-            "pattern": "^t_[0-9a-f]{32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "parentId",
-          "kept",
-          "dropped"
         ],
         "type": "object"
       }
@@ -4741,6 +4659,203 @@
         "required": [
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      }
+    },
+    "run.cost": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "taskId"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "taskId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "byRole": {
+            "additionalProperties": false,
+            "properties": {
+              "captain": {
+                "additionalProperties": false,
+                "properties": {
+                  "isEstimate": {
+                    "type": "boolean"
+                  },
+                  "sessions": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "usd": {
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "usd",
+                  "isEstimate",
+                  "sessions"
+                ],
+                "type": "object"
+              },
+              "leader": {
+                "additionalProperties": false,
+                "properties": {
+                  "isEstimate": {
+                    "type": "boolean"
+                  },
+                  "sessions": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "usd": {
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "usd",
+                  "isEstimate",
+                  "sessions"
+                ],
+                "type": "object"
+              },
+              "verifier": {
+                "additionalProperties": false,
+                "properties": {
+                  "isEstimate": {
+                    "type": "boolean"
+                  },
+                  "sessions": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "usd": {
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "usd",
+                  "isEstimate",
+                  "sessions"
+                ],
+                "type": "object"
+              },
+              "worker": {
+                "additionalProperties": false,
+                "properties": {
+                  "isEstimate": {
+                    "type": "boolean"
+                  },
+                  "sessions": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "usd": {
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "usd",
+                  "isEstimate",
+                  "sessions"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "captain",
+              "leader",
+              "worker",
+              "verifier"
+            ],
+            "type": "object"
+          },
+          "captain": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "isEstimate": {
+                    "type": "boolean"
+                  },
+                  "sessions": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "usd": {
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "usd",
+                  "isEstimate",
+                  "sessions"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tasks": {
+            "additionalProperties": false,
+            "properties": {
+              "isEstimate": {
+                "type": "boolean"
+              },
+              "sessions": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "usd": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "usd",
+              "isEstimate",
+              "sessions"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "tasks",
+          "captain",
+          "byRole"
         ],
         "type": "object"
       }
@@ -8043,7 +8158,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
@@ -10690,7 +10804,6 @@
       "task.unarchived",
       "task.deleted",
       "task.verdict_recorded",
-      "plan.picked",
       "run.created",
       "run.started",
       "run.state_changed",
@@ -10798,7 +10911,6 @@
             "task.unarchived",
             "task.deleted",
             "task.verdict_recorded",
-            "plan.picked",
             "run.created",
             "run.started",
             "run.state_changed",
@@ -11345,7 +11457,6 @@
                     "task.unarchived",
                     "task.deleted",
                     "task.verdict_recorded",
-                    "plan.picked",
                     "run.created",
                     "run.started",
                     "run.state_changed",
