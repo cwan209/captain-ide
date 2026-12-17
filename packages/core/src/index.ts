@@ -223,6 +223,16 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         tail: bind(db, tail),
         read: bind(db, readEvents),
         lastSeq: () => lastSeq(db),
+        /** Who created an entity (its `*.created` event's actor); null when unknown. */
+        creatorOf: (entity: string, entityId: string): string | null => {
+          const v: unknown = db
+            .prepare(
+              `SELECT actor FROM events WHERE entity = ? AND entity_id = ? AND type = ? ORDER BY seq LIMIT 1`,
+            )
+            .pluck()
+            .get(entity, entityId, `${entity}.created`);
+          return typeof v === 'string' ? v : null;
+        },
         /** How many events of a type an actor has written (agent limits, §10.4). */
         countBy: (type: string, actor: string): number => {
           const v: unknown = db

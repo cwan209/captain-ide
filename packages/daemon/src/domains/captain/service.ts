@@ -17,6 +17,7 @@ import {
   type ResultOf,
   type Run,
   type RunId,
+  type TaskId,
 } from '@captain/protocol';
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
@@ -677,6 +678,16 @@ export class CaptainService {
     this.note(run.id, `Captain stopped (${run.state}${exit})`);
   }
 
+  /**
+   * A task as Captain reads it in an event: with who created it. Told only "Task … is now done",
+   * Captain took a task the person made by hand for a stranger and asked them to confirm where it
+   * came from (#194).
+   */
+  private taskRef(task: { id: TaskId; title: string }): string {
+    const by = this.d.core().query.events.creatorOf('task', task.id);
+    return `${shortId(task.id)} "${task.title}"${by === null ? '' : ` (created by ${creatorLabel(by)})`}`;
+  }
+
   private onCoreEvent(e: Event): void {
     if (e.type === 'run.ended' && e.entityId === this.runId) {
       if (this.switching) return;
@@ -697,7 +708,7 @@ export class CaptainService {
       const job = run.purpose === 'plan_check' ? 'plan check' : run.role;
       void this.notify(
         'agent',
-        `Run ${shortId(run.id)} (${job}${task === null ? '' : ` on task ${shortId(task.id)} "${task.title}"`}) ended: ${run.state}${exit}.`,
+        `Run ${shortId(run.id)} (${job}${task === null ? '' : ` on task ${this.taskRef(task)}`}) ended: ${run.state}${exit}.`,
       );
       return;
     }
@@ -711,7 +722,7 @@ export class CaptainService {
       const task = this.d.core().query.tasks.get({ id: e.entityId }).task;
       void this.notify(
         'agent',
-        `Task ${shortId(task.id)} "${task.title}" is now ${intent} (by ${actorLabel(e.actor)}).`,
+        `Task ${this.taskRef(task)} is now ${intent} (by ${actorLabel(e.actor)}).`,
       );
       return;
     }
@@ -724,6 +735,13 @@ export class CaptainService {
       );
     }
   }
+}
+
+/** Who created a task, as Captain reads it: the person, Captain itself, or a run. */
+function creatorLabel(actor: string): string {
+  if (actor === 'user') return 'the person, by hand';
+  if (actor === 'captain') return 'you';
+  return actorLabel(actor);
 }
 
 /** The last `max` bytes of a file, or null when it can't be read. */

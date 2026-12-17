@@ -66,6 +66,12 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
         ),
       'agent turn answered',
     );
+    // The person made that task by hand: Captain is told so, not left to guess it is foreign (#194).
+    expect(await rows(w)).toContainEqual(
+      expect.stringMatching(
+        /^agent\/user_text: Task \S+ "Add login" \(created by the person, by hand\) is now verify/,
+      ),
+    );
 
     // Only Captain may say; the person gets a clear refusal.
     const refused = await w.cap`captain say ${'pretending'} --json`;

@@ -783,6 +783,12 @@ describe('role prompt', () => {
     expect(taskLanguage('修复登录页的 PR 冲突')).toBe('zh');
     expect(rolePrompt('captain')).toContain('language they write to you in');
   });
+
+  test("Captain knows the person's hand-made tasks are theirs (#194)", () => {
+    const p = rolePrompt('captain');
+    expect(p).toContain('created by the person, by hand');
+    expect(p).toContain('never ask where it came from');
+  });
 });
 
 describe('sandbox escape', () => {
