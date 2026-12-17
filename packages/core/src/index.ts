@@ -20,7 +20,18 @@ import { resolveId } from './sql.ts';
 import { readEvents, lastSeq, tail } from './events/read.ts';
 import { defaultEnv, type Command, type CommandOutput, type CoreEnv, type Ctx } from './tx.ts';
 
-export { openDb, type Db } from './db/open.ts';
+export { openDb, type Db, type OpenDbOptions } from './db/open.ts';
+export {
+  backupDb,
+  backupBeforeMigrate,
+  listBackups,
+  parseBackupName,
+  pruneBackups,
+  DEFAULT_DAILY_KEEP,
+  DEFAULT_PREMIGRATE_KEEP,
+  type BackupInfo,
+  type BackupKind,
+} from './db/backup.ts';
 export { migrate, schemaVersion } from './db/migrate.ts';
 export { MIGRATIONS, type Migration } from './db/migrations/index.ts';
 export { replay } from './events/replay.ts';

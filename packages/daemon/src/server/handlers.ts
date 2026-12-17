@@ -24,10 +24,12 @@ import { AsksService } from '../domains/asks/service.ts';
 import { CodeService } from '../domains/code/index.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
 import type { ConnectorsService } from '../domains/connectors/service.ts';
+import { keyframeDirOf, listKeyframes, readKeyframe } from '../domains/runs/keyframes.ts';
 import { readLogChunk } from '../domains/runs/logRead.ts';
 import type { SourcesService } from '../domains/sources/index.ts';
 import type { SubscriptionsService } from '../domains/subscriptions/index.ts';
 import type { VerifyService } from '../domains/verify/index.ts';
+import type { DbBackups } from '../lifecycle/backup.ts';
 import type { Logger } from '../log.ts';
 import type { RunsService } from '../domains/runs/index.ts';
 import type { Caller } from './identity.ts';
@@ -62,6 +64,8 @@ export interface HandlerDeps {
   sources(): SourcesService;
   subscriptions(): SubscriptionsService;
   verify(): VerifyService;
+  /** The daily DB backup (§5.7). */
+  backups(): DbBackups;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
   cleanup(jobId?: string): Promise<void>;
   captain(): CaptainService;
@@ -124,6 +128,8 @@ export function createHandlers(d: HandlerDeps): Handlers {
       }),
     }),
     'connector.remove': (p) => ({ removed: d.connectors().remove(p.name) }),
+    'db.backup': () => d.backups().run(),
+    'db.backups': () => d.backups().overview(),
     'web.login': () => {
       const port = d.web.port();
       if (port === null) {
@@ -398,6 +404,14 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'run.cost': (p) => d.core().query.runs.cost(p),
     'run.screen': (p) => d.runs().screen(p.id, p.lines),
     'run.log': (p) => readLogChunk(d.runs().logPathOf(p.id), p.offset, p.limit),
+    'run.keyframes': async (p) => ({
+      keyframes: (await listKeyframes(keyframeDirOf(d.runs().logPathOf(p.id)))).map(
+        ({ offset, cols, rows, takenAt }) => ({ offset, cols, rows, takenAt }),
+      ),
+    }),
+    'run.keyframe': async (p) => ({
+      keyframe: await readKeyframe(keyframeDirOf(d.runs().logPathOf(p.id)), p.at),
+    }),
 
     'captain.status': () => d.captain().status(),
     'captain.send': (p) => d.captain().send(p.text),

@@ -1,0 +1,15 @@
+# Captain for the reply style check (§12): answers in Chinese by default, in English when asked
+# "english please", and acknowledges a style reminder in one short English line.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: 'Reply style check'
+                steps:
+                  - stop: 'Understood, I will follow these rules from now on.'
+              - contains: 'english please'
+                steps:
+                  - stop: 'Sure. I looked at the task tree: nothing is running yet, and there are no open questions for you.'
+            default:
+              - stop: '你好，我看过任务树了，现在没有正在运行的任务，也没有要你回答的问题。'

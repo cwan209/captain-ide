@@ -5,6 +5,7 @@
     TASK=$(capi whoami --json | $J data.taskId)
     capi task delete "$TASK" --yes --json >/dev/null 2>&1; echo "delete=$?"
     capi task archive "$TASK" --json >/dev/null 2>&1; echo "archive=$?"
+    capi db backup --json >/dev/null 2>&1; echo "dbbackup=$?"
     CAPTAIN_RUN_TOKEN=forged-token-forged-token capi whoami --json >/dev/null 2>&1; echo "forged=$?"
     i=0
     while [ $i -lt 9 ]; do

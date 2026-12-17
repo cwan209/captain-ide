@@ -419,6 +419,16 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       };
     },
 
+    // Mock logs are a few KiB: replay re-feeds them whole, as for a real run with no keyframes yet.
+    'run.keyframes': (p) => {
+      getRun(p.id);
+      return { keyframes: [] };
+    },
+    'run.keyframe': (p) => {
+      getRun(p.id);
+      return { keyframe: null };
+    },
+
     'run.stop': (p) => {
       const run = getRun(p.id);
       if (!LIVE.has(run.state)) return { run };
