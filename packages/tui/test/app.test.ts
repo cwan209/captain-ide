@@ -316,6 +316,8 @@ function world(
           });
         case 'plan.pick':
           return Promise.resolve({ parentId: tid(6), kept: [tid(8)], dropped: [tid(9)] });
+        case 'plan.check':
+          return Promise.resolve({ taskId: (params as { id: string }).id, runId: rid(9) });
         case 'web.login':
           return Promise.resolve({ url: 'http://127.0.0.1:4797/login?t=abc', expiresAt: AT });
         default:
@@ -645,6 +647,28 @@ describe('capi tui app', () => {
     w.app.input('p');
     await tick();
     expect(w.calls.filter((c) => c.method === 'plan.pick')).toHaveLength(1);
+  });
+
+  // #194 A4: K only worked on tab 1; the plan tab is where a split gets reviewed.
+  test('K asks for a plan check from the plan tab too, from either pane', async () => {
+    const w = world({ plan: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    w.app.input('\x023');
+    w.app.input('2');
+    // The hint is in both panes' footers (a flash would cover it, so look before pressing).
+    expect(screen(w.app)).toContain('K 检查拆分');
+    w.app.input('\t');
+    expect(screen(w.app)).toContain('K 检查拆分');
+    w.app.input('K');
+    await tick();
+    expect(w.calls).toContainEqual({ method: 'plan.check', params: { id: tid(6) } });
+    expect(screen(w.app)).toContain('已请 reviewer 检查「重做导出」的拆分');
+    w.app.input('\t');
+    w.app.input('K');
+    await tick();
+    expect(w.calls.filter((c) => c.method === 'plan.check')).toHaveLength(2);
   });
 
   test('v switches the tree to a list; links open in the browser', async () => {

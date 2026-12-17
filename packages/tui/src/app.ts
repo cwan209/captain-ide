@@ -854,6 +854,15 @@ export class App {
       nextNeedsYou(d, ui);
       return;
     }
+    if (k.name === 'K') {
+      // The plan tab is where a split gets reviewed, so K works from either pane (#194).
+      const screen = ui.screen;
+      const sel =
+        currentTree(d, ui)?.sel ??
+        (screen.kind === 'task' ? d.nodes.find((n) => n.id === screen.rootId) : undefined);
+      if (sel) this.checkPlan(sel);
+      return;
+    }
     if (ui.planFocus === 'md') {
       this.planDocKey(k);
       return;

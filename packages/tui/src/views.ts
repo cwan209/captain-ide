@@ -993,8 +993,8 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
       ? ui.planFocus === 'md'
         ? ui.planSel !== null
           ? ' 选中中：j/k 扩大 · c 评论选中的行 · esc 取消'
-          : ' j/k 移动 · v 选行 · c 评论 · r 回复 · x 解决/重开 · s 源码↔渲染 · tab 计划树 · y×2 批准 · 1 任务页'
-        : ' j/k/h/l 选 · c 评论节点 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · tab 文档'
+          : ' j/k 移动 · v 选行 · c 评论 · r 回复 · x 解决/重开 · s 源码↔渲染 · K 检查拆分 · tab 计划树 · y×2 批准 · 1 任务页'
+        : ' j/k/h/l 选 · c 评论节点 · K 检查拆分 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · tab 文档'
       : onLinks
         ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
         : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
@@ -1041,7 +1041,10 @@ const HELP = [
   ['', '验收、加子任务、改名/brief/验收标准/模型'],
   ['', '归档、删除（都要按两次）'],
   ['1 / 2', '任务页的两个 tab：1 任务、2 plan（Links 里的 计划 行按 p 也进）'],
-  ['plan 页', 'tab 文档↔计划树 · j/k 空格 滚动 · s 源码↔渲染 · y 两次批准草稿 · esc 回任务'],
+  [
+    'plan 页',
+    'tab 文档↔计划树 · j/k 空格 滚动 · s 源码↔渲染 · K 检查拆分 · y 两次批准草稿 · esc 回任务',
+  ],
   ['v  c', '评论：v 选几行（不按 v 就是光标这一行）再按 c；树节点上按 c 评论整个节点'],
   ['r  x', '光标在评论上：r 回复、x 解决 / 重开；▌ = 这行有没解决的评论，节点 💬N'],
   ['o  E  s', '改计划：模型 / effort / 大小，每按一次换下一个（最后回到默认）'],
