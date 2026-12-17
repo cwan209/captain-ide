@@ -1304,6 +1304,11 @@ captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headl
 （spike §8），`-p` 跳过它但不记住。做法：
 - Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktree 路径>].hasTrustDialogAccepted` 设为 `true`。
 - 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）写，不碰其他路径和其他字段；worktree 删除时（§5.9）把这一项去掉。
+- **agent 逐个启动（#149）**：正在启动的 claude 会把它启动时读到的旧 `~/.claude.json` 整个写回，冲掉紧接着为下一个 worktree
+  写的信任记录（Mac mini 上两个 run 相隔 0.4 秒启动时出现，后一个停在信任对话框）。所以下一次 spawn（连同它的信任写入）
+  要等上一个 agent 的 session 已经开始、进程已退出，或者最多 15 秒。试过"只信任 worktrees 根目录"：Claude 2.1.351 对
+  git worktree 不认上级目录的信任（对话框说的是信任整个仓库），走不通。
+- run 结束时，它自己的 `stuck` ask（信任对话框、无响应）一并关掉，不再留在 Needs you 里（#149）。
 - 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
 - 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`capi doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
   Claude Code 升级后先跑。
@@ -1549,6 +1554,11 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   加允许规则（只允许 `capi` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
   也无法用前缀规则精确表达（`git -c alias.x='!sh' x`、`git diff --output=…`、`gh api -X POST` 都能写）。真正的限制靠沙箱
   只给 Captain 一个不可写的工作目录（§22.2）。
+  12/16 落实（Luke 反馈 Captain 想自己提 PR）：Captain 的 policy 加 `readOnlyCwd`（workspace 和 git 目录在沙箱里只读），
+  deny `DANGEROUS_BASH`、改 ref 的 git 子命令、`gh pr create/edit/ready/close/reopen/comment/review`；其余 Bash 不收紧（Luke：先不收紧）。
+- 新工作先判断大小（Luke 12/16）：简单 → 一个 `--phase approved` 的顶层任务，Captain 直接 `capi run start`；复杂 → 草稿树，
+  Luke 说批准后才 `capi plan approve`。判断标准是 Luke 可改的 skill 文件 `~/.captain/skills/task-sizing/SKILL.md`
+  （daemon 只在不存在时写默认版本），Captain 的系统提示指向它、每次新工作先读。Captain 建顶层任务没写 `--phase` 时 daemon 默认草稿。
 - 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_tokens/ctx_window/ctx_pct`
   （stream-json 里的 usage）和 `meta.last_checkpoint_at`。
 
@@ -1664,7 +1674,7 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   不能有死锁、父任务不能还是草稿，全部通过才在一个事务里改成 approved，否则 `validation` 带 `data.problems` 列出每一条。
   leader 只能批自己任务下面的草稿，自己那棵树的计划由用户（或 Captain 代为）批准。`task.block` 和 `task.move` 也拒绝和树边组成的死锁
   （父任务要等子任务都完成，所以子任务不能等“等着父任务”的任务）。
-  多个拆法（#108，协议 1.8.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
+  多个拆法（#108，协议 1.10.0，Luke 12/16 定在 M3，只在 CLI/TUI 里选）：复杂工作 Captain 在草稿根下建 2–3 个“方案节点”
   （`capi task new … --parent <根> --option --brief "<一句话取舍>"`，`tasks.is_option`，永远是草稿，不能套在方案下面，也不能挂在已批准的任务下），
   每个方案下 3–7 个第一层子任务；更深的拆分等选定、批准后由 leader 展开。有没选的方案时 `plan.approve` 报 `unpicked_options`。
   `plan.pick {id, expectVersion}`（id 是方案）把它的子任务移到根下、原位置、原顺序，然后把所有方案节点（选中的已空）连同子树归档，
@@ -1693,6 +1703,14 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
   加 `Edit(//<cwd>/**)` deny、git 公共目录显式放进 denyWrite（第四轮真机：只不放进 allowWrite 不够，Claude 沙箱自己会放开它，leader 的 `git commit`/`checkout -b` 成功了），
   另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
   worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
+  Luke 12/16 23:39 改回"别直接失败，问我"：worker 可以出沙箱重试（`sandboxEscape: true`），PreToolUse hook 把带 `dangerouslyDisableSandbox`
+  的 Bash 转成 `ask`，于是走 Claude 自己的权限流程，由 PermissionRequest hook 进 Needs you，只问一次。PreToolUse 直接给 allow 跳不过
+  Claude 对出沙箱的检查，第二轮真机上要批两次。leader、verifier 仍不出沙箱。worker 和 verifier 禁止 `git worktree`、`git switch`、
+  `git checkout -b/-B/--orphan`：Luke 的全局 CLAUDE.md 允许 agent 读，里面"改动先开 worktree"那条曾让 worker 提交到自建分支上。
+  沙箱拦下的网络请求（不在 allowedDomains 里的 host）不走 PermissionRequest：Claude 在本轮结束约 6 秒后只发一个 Notification
+  （`permission_prompt`，"A sandboxed command needs network access"），在自己的终端里等人按 ctrl+x o/y。适配器把它翻成
+  `blocked{kind:'network'}`（协议 1.9.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
+  写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
@@ -2370,7 +2388,7 @@ Luke 要在应用里能简单地读代码：看 git diff、看 PR diff（包括 
 | git 数据 | daemon 里调用系统 `git` 命令 | 不引入 nodegit 这类原生模块 |
 | PR 数据 | `gh` + 本地 `git fetch` PR 的 ref，然后本地 diff | 本地 diff 有完整文件上下文，跳转也能用；只用 API 的 patch 做不到 |
 | 跳转（默认） | **tree-sitter**（`web-tree-sitter`，WASM，无原生模块）建符号索引 + **ripgrep** 找引用 | 零配置，任何语言有语法就能用，但是启发式 |
-| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT） | 快 |
+| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT）；#106 先用 `git grep`，见 §19.4 | 快 |
 
 Monaco 的 bundle 不小（几 MB），在 Electron 里本地加载没有网络问题，可以接受；需要按 Electron 的 CSP 配好它的 web worker。
 
@@ -2477,6 +2495,23 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - 代码位置：`daemon/src/code/`（`git.ts`、`gh.ts`、`search.ts`、`symbols/treesitter.ts`、`prRevisions.ts`），
   `ui/src/features/code/`（`CodeView.tsx`、`DiffView.tsx`、`FileTree.tsx`、`QuickOpen.tsx`、`monacoSetup.ts`、`providers.ts`）。
 - 大文件和二进制：超过 1 MB 的文件默认不渲染，diff 里二进制只显示"已修改"。
+
+实现（#106，协议 1.8.0；`daemon/src/domains/code/`）：
+- 先做了 `code.diff`、`code.read`、`code.tree`、`code.search`，全部只读、`READ_ANY`。`code.prRevisions` 和跳转三件套留到 M5。
+- `code.diff <task> [path]` 按 §19.3 自动选视图：有合并提交 → `merged`（`M^1..M`）；有活的 worktree → `worktree`（对它和父分支的分叉点，含未提交和未跟踪文件）；
+  只剩分支 → `branch`（`父分支...任务分支`）；有开过 worktree 的子任务 → `tree`（父分支整体，每个文件标出改过它的**已合并**子任务；未合并的子任务放在
+  `pending` 里各带自己的 diff；两个以上子任务改过的文件进 `overlaps`）；什么都没有 → `none`。"按子任务筛选"就是对那个子任务调 `code.diff`。
+  带 `path` 时返回该文件的 patch，超过 `maxBytes`（默认 1 MB）截断。
+- 没有给任务时，`read/tree/search` 读默认分支的提交，不读 Luke 工作区里没提交的东西。
+- 搜索暂用 `git grep`（`--untracked`、`-I`、默认按字面），不是 ripgrep：daemon 只许经 `git/git.ts` 起子进程，加 rg 要再开一个例外；结果里 `engine` 字段留了口子。
+- 路径：拒绝绝对路径、`..`、NUL；worktree 里先 `realpath`，链接指到 worktree 外一律 `forbidden`。
+- 读活的 worktree 时，把仓库配置里所有 `filter.*` 驱动用 `-c filter.X.clean=` 等关掉，再加 `--no-ext-diff --no-textconv`：agent 能写仓库配置，daemon 不能替它执行命令。
+
+界面（#107）：TUI 是主客户端（Luke 12/16），网页只做简版。
+- TUI 任务页：Links 顶上一组"改动"，是**树上选中节点**的 `code.diff`（选节点 = 筛 diff）：文件 `M path +3 −1`，`⚠` = 两个以上子任务改过；
+  `⏳ 子任务 未合并`，enter 就在树上选中它；文件上 enter 弹出着色的 patch（可滚动）。树节点显示"批次 N"（列表视图和节点详情），
+  关键路径上没做完的子任务方框画紫（红框已给 #103 的"要你处理"）。"证据"里的 verdict 用 #103 的逐节点行。
+- 网页简版（任务详情）：缩进树（批次、关键路径）、点节点看它的改动文件、点文件看着色 patch、最小产物面板（verdict + 分支/提交）。没上 React Flow 和 Monaco。
 
 ### 19.5 不做什么
 

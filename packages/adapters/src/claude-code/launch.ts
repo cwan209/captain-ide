@@ -75,7 +75,11 @@ export function plan(spec: SpawnSpec): LaunchPlan {
   args.push('--settings', settingsPath);
   args.push('--messaging-socket-path', inboxPath);
   // On resume Claude reuses the system prompt recorded at the first request (§8.2).
-  if (spec.resume === undefined) args.push('--append-system-prompt', rolePrompt(spec.role));
+  if (spec.resume === undefined) {
+    const extra = spec.policy.appendPrompt;
+    const prompt = rolePrompt(spec.role);
+    args.push('--append-system-prompt', extra === undefined ? prompt : `${prompt}\n\n${extra}`);
+  }
 
   const p = spec.policy;
   // --tools limits which tools exist; --allowedTools only pre-approves. Allowing `Bash` outright

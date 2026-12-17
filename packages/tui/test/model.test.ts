@@ -1,6 +1,6 @@
-import type { Run, TaskNode } from '@captain/protocol';
+import type { CodeDiff, Run, TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
-import { iconOf, usd } from '../src/model.ts';
+import { batchOf, EMPTY, iconOf, linksOf, usd } from '../src/model.ts';
 import { costLine } from '../src/views.ts';
 import { parsePr, prKey, prStatusText } from '../src/pr.ts';
 
@@ -52,6 +52,65 @@ describe('PR status', () => {
   });
 });
 
+describe('code links (#107)', () => {
+  const diff: CodeDiff = {
+    taskId: 't_p' as CodeDiff['taskId'],
+    view: 'tree',
+    base: 'a',
+    head: 'b',
+    files: [
+      {
+        path: 'shared.txt',
+        oldPath: null,
+        status: 'modified',
+        additions: 2,
+        deletions: 1,
+        binary: false,
+        tasks: [],
+      },
+      {
+        path: 'logo.png',
+        oldPath: null,
+        status: 'added',
+        additions: null,
+        deletions: null,
+        binary: true,
+        tasks: [],
+      },
+    ],
+    pending: [
+      { taskId: 't_c' as CodeDiff['taskId'], title: 'Readme', view: 'worktree', files: [] },
+    ],
+    overlaps: [{ path: 'shared.txt', taskIds: [] }],
+    patch: null,
+    truncated: false,
+    note: null,
+  };
+  const d = { ...EMPTY, diffs: new Map([['t_p', diff]]) };
+
+  test('the focused node lists its files, overlaps and unmerged subtasks, before other links', () => {
+    const links = linksOf(d, [], 't_p');
+    expect(links.map((l) => [l.group, l.label, l.status])).toEqual([
+      ['改动', 'M shared.txt', '+2 −1 ⚠'],
+      ['改动', 'A logo.png', '二进制'],
+      ['改动', '⏳ Readme', '未合并 0 个'],
+    ]);
+    expect(links[0]?.file).toEqual({ taskId: 't_p', path: 'shared.txt' });
+    expect(links[2]?.child).toBe('t_c');
+    expect(linksOf(d, [], null)).toEqual([]);
+  });
+
+  test('batch: 1-based, critical marked, nothing for a top-level task', () => {
+    expect(
+      batchOf(node({ parentId: 't_p' as TaskNode['parentId'], wave: 1, onCriticalPath: true })),
+    ).toBe('批次 2 · 关键');
+    expect(
+      batchOf(node({ parentId: 't_p' as TaskNode['parentId'], wave: 0, onCriticalPath: false })),
+    ).toBe('批次 1');
+    expect(batchOf(node({ parentId: null, wave: 0 }))).toBe('');
+  });
+});
+
 describe('cost text', () => {
   const withCost = (costUsd: number, ownCostUsd: number) =>
     ({ badges: { costUsd, ownCostUsd, costIsEstimate: true } }) as unknown as TaskNode;
@@ -65,5 +124,32 @@ describe('cost text', () => {
     expect(costLine(withCost(0.5, 0.5))).toBe('花费 ~$0.50');
     expect(costLine(withCost(0.5, 0))).toBe('花费 ~$0.50（全在子任务）');
     expect(costLine(withCost(0.5, 0.2))).toBe('花费 ~$0.50（本节点 ~$0.20，其余是子任务）');
+  });
+});
+
+describe('evidence scope', () => {
+  const n = (id: string, parentId: string | null): TaskNode =>
+    ({ id, parentId, title: id, verdict: null }) as unknown as TaskNode;
+  const nodes = [n('t_r', null), n('t_a', 't_r'), n('t_b', 't_r')];
+  const ev = (label: string) => ({ group: '证据' as const, label, status: '', url: null });
+  const pr = {
+    group: 'PR' as const,
+    label: 'app#1',
+    status: '',
+    url: 'https://github.com/o/app/pull/1',
+  };
+  const d = {
+    ...EMPTY,
+    links: new Map([
+      ['t_r', [pr]],
+      ['t_a', [ev('a works')]],
+      ['t_b', [ev('b works')]],
+    ]),
+  };
+
+  test('a leaf shows its own evidence; the root shows all; PRs stay tree-wide', () => {
+    expect(linksOf(d, nodes, 't_a').map((l) => l.label)).toEqual(['app#1', 'a works']);
+    expect(linksOf(d, nodes, 't_r').map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
+    expect(linksOf(d, nodes).map((l) => l.label)).toEqual(['app#1', 'a works', 'b works']);
   });
 });

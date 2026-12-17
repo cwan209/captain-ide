@@ -42,6 +42,8 @@ export interface RunPolicy {
    * either. For a leader: with Bash broadly allowed, this is what keeps it from writing code.
    */
   readOnlyCwd?: boolean;
+  /** More system prompt after the role's own, e.g. where Captain's skill files are. */
+  appendPrompt?: string;
   /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).

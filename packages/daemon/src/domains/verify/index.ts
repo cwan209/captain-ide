@@ -511,7 +511,9 @@ export class VerifyService {
       ].join('\n'),
       [
         '## Report',
-        'Count the acceptance criteria. For each, decide from what you read whether it holds. Then run exactly once:',
+        // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a criterion and
+        // returned partial four times. Only the acceptance criteria count.
+        'Count the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:',
         '`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary "<one line per criterion that does not hold, with why; or: all N criteria hold>"`',
         'pass = every criterion holds; partial = some do; fail = none do, or the work is missing.',
         'You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. Always record a verdict before you stop, even an uncertain one.',

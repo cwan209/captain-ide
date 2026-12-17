@@ -42,11 +42,17 @@ export class Chat {
   private lastAnswer: string | null = null;
 
   /** An input about to be written to Captain; returns its turn and the row to record. */
-  input(origin: Origin, text: string): { turnId: string; wire: string; row: ChatRow } {
+  input(
+    origin: Origin,
+    text: string,
+    /** For Captain only, after the text (the task-sizing skill); the row shows the text alone. */
+    extra?: string,
+  ): { turnId: string; wire: string; row: ChatRow } {
+    const said = wireText(origin, text);
     const turn: Turn = {
       id: randomUUID(),
       origin,
-      wire: wireText(origin, text),
+      wire: extra === undefined ? said : `${said}\n\n${extra}`,
       text,
       texts: new Set(),
     };

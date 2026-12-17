@@ -32,6 +32,7 @@ const CAPTAIN_HOME_ENTRIES = [
   'dashboards',
   'fixtures',
   'secrets',
+  'skills',
 ] as const;
 
 /** Files in the person's home that would run code or change Claude for everyone if written. */
