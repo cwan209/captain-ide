@@ -1385,9 +1385,13 @@ v1：
 - `run.cost [taskId]`（`capi run cost --json`）按角色分：不给任务时 `captain` 单列 Captain 自己的花费（Captain 的 run
   不挂任务），`tasks` 是所有任务；给任务时只算那棵子树。
 - **resume 去重**：Mac mini 实测（Claude Code 2.1.351，haiku），`claude --resume` 之后新进程报的 `total_cost_usd`
-  （statusLine 和 stream-json 都一样）接着上一个进程的累计往上加，session id 不变。所以同一 session 的多个 run
-  不能相加，按 `session_ref` 取最大值。已知盲区：如果 Claude Code 没恢复上次的累计（比如同一目录里别的会话覆盖了它的记录），
-  resume 后的花费会被少算。
+  （statusLine 和 stream-json 都一样）接着上一个进程的累计往上加，session id 不变。所以 run 只存自己花的（#182）：第一次报
+  花费时把同一 session 之前各 run 的和定为这个 run 的基数（`cost_base_usd`，不上线），之后每次报的累计减去基数。`run.costUsd`
+  就是这个 run 自己的花费，按 run、按 session 直接相加都对。第一次报的累计比基数还小，说明 Claude Code 没恢复上次的累计
+  （比如同一目录里别的会话覆盖了它的记录），这时基数为 0。迁移 0015 把旧行的累计换成各自的花费。
+- 上下文占用：交互 run 来自 statusLine；headless run（Captain）没有 statusLine，取 stream-json 里最近一次 API 调用的
+  `usage`（input + cache 两项）作 `ctxTokens`，`result` 行 `modelUsage[model].contextWindow` 作窗口，算出 `ctxPct`；子 agent
+  （`parent_tool_use_id` 非空）的调用不算。第一轮结束前窗口未知，只有 token 数。
 - TUI：主任务列表、任务页顶栏、树节点、节点详情显示花费；Captain 的花费在聊天标题。网页任务详情显示累计。
 
 ## 9. IPC
@@ -2020,7 +2024,7 @@ capi watch list --task t_9c1d --json
   `pr.merged`）。变化 key：`ci_failed@sha`、`commented` 按评论 id、`approved`/`changes_requested` 按 review id。摘要只用模板，
   不带标题和评论正文；评论正文只在给人的 ask 里出现，放在围栏里。`data.self` 标记 gh 用户自己（及用同一登录的 agent）的评论。
 - 首次启动自动加 `gh-mine` + 全局订阅（`ci_failed`、`changes_requested`、`approved`、`commented`（非 self）、`conflict` →
-  `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。比上面列的多了评论和冲突，
+  `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。只有默认的 `~/.captain` 默认开：gh 登录是整台机器的（钥匙串），测试用的 CAPTAIN_HOME 会把真人的 PR 列进 Needs you（#182），所以其他 home 要 `CAPTAIN_GITHUB_WATCH=1` 才开。比上面列的多了评论和冲突，
   因为旧 PR Watcher 也报这些。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。
 - 任务级订阅从 M3 提前到 M2（协调者要求），但只有 `wake_run` + `wake_leader` + handler 规则；租约、`capi events claim`、
   自动升级仍是 M3。没有 handler run 时 leader 成为 handler；连 leader 都没有时转 `ask_user`。合并窗口和限速：

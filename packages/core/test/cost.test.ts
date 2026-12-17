@@ -80,6 +80,32 @@ describe('cost per task and tree', () => {
     expect(c.query.runs.cost({ taskId: t.id }).tasks.sessions).toBe(2);
   });
 
+  test('a resumed run reports only its own spend (#182), so run costs add up', () => {
+    const c = makeCore();
+    const t = newTask(c, 't');
+    const first = spend(c, t.id, 0.0102, { sessionRef: 'sess-1' });
+    const second = spend(c, t.id, 0.0151, { sessionRef: 'sess-1', resumedFrom: first.id });
+    c.cmd.runs.usage(c.ctx(), { id: second.id, costUsd: 0.02 });
+    const third = spend(c, t.id, 0.03, { sessionRef: 'sess-1', resumedFrom: second.id });
+    const own = [first, second, third].map((r) => c.query.runs.get({ id: r.id }).run.costUsd);
+    expect(own[0]).toBeCloseTo(0.0102);
+    expect(own[1]).toBeCloseTo(0.0098);
+    expect(own[2]).toBeCloseTo(0.01);
+    expect(badges(c, t.id)?.costUsd).toBeCloseTo(0.03);
+    expect(c.query.runs.cost({ taskId: t.id }).tasks.sessions).toBe(1);
+  });
+
+  test("a resume that didn't restore the session's total counts from 0", () => {
+    const c = makeCore();
+    const t = newTask(c, 't');
+    const first = spend(c, t.id, 0.5, { sessionRef: 'sess-1' });
+    const second = spend(c, t.id, 0.1, { sessionRef: 'sess-1', resumedFrom: first.id });
+    // Growing past the earlier total later must not flip it to "carried on".
+    c.cmd.runs.usage(c.ctx(), { id: second.id, costUsd: 0.7 });
+    expect(c.query.runs.get({ id: second.id }).run.costUsd).toBeCloseTo(0.7);
+    expect(badges(c, t.id)?.costUsd).toBeCloseTo(1.2);
+  });
+
   test('archived children still count: hiding work does not refund it', () => {
     const c = makeCore();
     const root = newTask(c, 'root');

@@ -16,6 +16,11 @@ export interface RunRecord extends Run {
   runToken: string;
   logPath: string;
   lastOutputAt: string | null;
+  /**
+   * The session's spend before this run, taken off the running total the agent reports, so
+   * `costUsd` is what this run spent (#182). Null until the run reports a cost.
+   */
+  costBaseUsd: number | null;
 }
 
 export const RUN_COLUMNS: ReadonlySet<string> = new Set([
@@ -45,6 +50,7 @@ export const RUN_COLUMNS: ReadonlySet<string> = new Set([
   'tokens_out',
   'cost_usd',
   'cost_is_estimate',
+  'cost_base_usd',
   'ctx_tokens',
   'ctx_window',
   'ctx_pct',
@@ -60,6 +66,10 @@ const SELECT = `SELECT ${[...RUN_COLUMNS].join(', ')} FROM runs`;
 const intOrNull = (v: unknown, col: string): number | null => {
   if (v === null || (typeof v === 'number' && Number.isInteger(v))) return v;
   throw new Error(`runs.${col}: expected an integer`);
+};
+const numOrNull = (v: unknown, col: string): number | null => {
+  if (v === null || typeof v === 'number') return v;
+  throw new Error(`runs.${col}: expected a number`);
 };
 const strOrNull = (v: unknown, col: string): string | null => {
   if (v === null || typeof v === 'string') return v;
@@ -82,6 +92,7 @@ export function runFromRow(row: unknown): RunRecord {
     runToken: str(o['runToken'], 'run_token'),
     logPath: str(o['logPath'], 'log_path'),
     lastOutputAt: strOrNull(o['lastOutputAt'], 'last_output_at'),
+    costBaseUsd: numOrNull(o['costBaseUsd'], 'cost_base_usd'),
   };
 }
 
