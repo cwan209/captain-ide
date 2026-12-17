@@ -1,4 +1,3 @@
-import { mkdir } from 'node:fs/promises';
 import type { AgentSetup } from '../../agentConfig.ts';
 import type { Role } from '@captain/protocol';
 import { join } from 'node:path';
@@ -62,6 +61,7 @@ export interface RunsDomainOptions {
   taskCwd?: (taskId: TaskId) => Promise<string>;
   graceMs?: number;
   probeDelayMs?: number;
+  startGateMs?: number;
   approvalWaitMs?: number;
   now?: () => string;
   clock?: Clock;
@@ -106,12 +106,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     grantTrust: async (dir) => {
       if (hostHome === '' || opts.worktreesDir === undefined) return false;
       if (!isCaptainOwned(dir, opts.worktreesDir)) return false;
-      // One entry for the worktrees root, not one per worktree (#149): any claude already running
-      // rewrites ~/.claude.json from the copy it read at its start, which wiped a worktree entry
-      // written moments later and left that run at the trust dialog. The root entry is there
-      // before most runs start, so their copies carry it; Claude honours a trusted ancestor.
-      await mkdir(opts.worktreesDir, { recursive: true, mode: 0o700 });
-      const r = await grantClaudeTrust(opts.worktreesDir, {
+      const r = await grantClaudeTrust(dir, {
         home: hostHome,
         backupDir: opts.backupsDir ?? join(opts.home, 'backups'),
         log,
@@ -150,6 +145,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     },
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
+    ...(opts.startGateMs === undefined ? {} : { startGateMs: opts.startGateMs }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
     ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),

@@ -20,25 +20,24 @@ same argv as `claude` (`--session-id`, `--settings`, `--model`, `--messaging-soc
 
 Steps (see `script.ts` for the schema):
 
-| step                                            | does                                                                                        |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `print: text`                                   | write to the terminal                                                                       |
-| `sleep: 2s`                                     | pause (also models "long silence")                                                          |
-| `emit: {hook, payload}`                         | fire any hook with extra payload fields                                                     |
-| `tool: {name, input, run}`                      | PreToolUse, run `run` in sh, PostToolUse                                                    |
-| `sh: cmd`                                       | `tool` with name Bash                                                                       |
-| `stop: message`                                 | print, then Stop with `last_assistant_message`                                              |
-| `wait_input: {contains, timeout}`               | wait for a message containing text                                                          |
-| `branch: {cases: [{contains, steps}], default}` | next message decides what to do                                                             |
-| `repeat: {times, steps}`                        | loop (no `times`: forever)                                                                  |
-| `permission: {tool}`                            | permission dialog + Notification; Enter/1 approves, 2 declines                              |
-| `trust_dialog: {}`                              | workspace trust dialog; the default (Enter) exits, as in Claude (spike §8)                  |
-| `clobber_config: {}`                            | once ~/.claude.json changes, write back the copy read at start (Claude's stale write, #149) |
-| `spawn_detached: cmd`                           | background process outside the process group (cleanup tests)                                |
-| `git: {commit, push}`                           | `git add -A && git commit [&& git push]`                                                    |
-| `spend: usd`                                    | add to the session's running cost; interactive: run the statusLine command                  |
-| `exit: code`                                    | SessionEnd, then exit                                                                       |
-| `crash: {signal \| code}`                       | die without SessionEnd                                                                      |
+| step                                            | does                                                                       |
+| ----------------------------------------------- | -------------------------------------------------------------------------- |
+| `print: text`                                   | write to the terminal                                                      |
+| `sleep: 2s`                                     | pause (also models "long silence")                                         |
+| `emit: {hook, payload}`                         | fire any hook with extra payload fields                                    |
+| `tool: {name, input, run}`                      | PreToolUse, run `run` in sh, PostToolUse                                   |
+| `sh: cmd`                                       | `tool` with name Bash                                                      |
+| `stop: message`                                 | print, then Stop with `last_assistant_message`                             |
+| `wait_input: {contains, timeout}`               | wait for a message containing text                                         |
+| `branch: {cases: [{contains, steps}], default}` | next message decides what to do                                            |
+| `repeat: {times, steps}`                        | loop (no `times`: forever)                                                 |
+| `permission: {tool}`                            | permission dialog + Notification; Enter/1 approves, 2 declines             |
+| `trust_dialog: {}`                              | workspace trust dialog; the default (Enter) exits, as in Claude (spike §8) |
+| `spawn_detached: cmd`                           | background process outside the process group (cleanup tests)               |
+| `git: {commit, push}`                           | `git add -A && git commit [&& git push]`                                   |
+| `spend: usd`                                    | add to the session's running cost; interactive: run the statusLine command |
+| `exit: code`                                    | SessionEnd, then exit                                                      |
+| `crash: {signal \| code}`                       | die without SessionEnd                                                     |
 
 With a prompt argument the steps are the first turn's answer (UserPromptSubmit fires before them);
 without one they start right away.
@@ -64,5 +63,7 @@ verifiers run, spike §3): no terminal output; stdout is one JSON event per line
   the script is dropped and idle answers follow.
 - When stdin closes it exits with code 1, like `claude -p`.
 
-With `FAKE_AGENT_TRUST=1` and a `$HOME/.claude.json`, the agent checks workspace trust as Claude does (the working
-directory or a directory above it accepted) and shows the trust dialog before starting if not.
+With `FAKE_AGENT_TRUST=1` and a `$HOME/.claude.json`, the agent checks workspace trust as Claude does
+for a git worktree (its own entry; a trusted parent does not count) and shows the trust dialog before
+starting if not. `stale_write_ms` (top level) then models a starting Claude writing back the copy
+it read at start once someone else changes the file (#149).

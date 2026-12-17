@@ -130,7 +130,7 @@ class FakeAgent {
     return join(process.env['HOME'] ?? tmpdir(), '.claude.json');
   }
 
-  /** Claude's trust check: the working directory or any directory above it was accepted. */
+  /** Claude's trust check for a git worktree: its own entry; a trusted parent does not count. */
   private trusted(config: string): boolean {
     let projects: unknown;
     try {
@@ -142,13 +142,20 @@ class FakeAgent {
     const accepted = (p: string) =>
       (projects as Record<string, { hasTrustDialogAccepted?: unknown } | undefined>)[p]
         ?.hasTrustDialogAccepted === true;
-    for (const start of new Set([process.cwd(), realpathSync(process.cwd())])) {
-      for (let p = start; ; p = dirname(p)) {
-        if (accepted(p)) return true;
-        if (dirname(p) === p) break;
+    return accepted(process.cwd()) || accepted(realpathSync(process.cwd()));
+  }
+
+  /** Starting up: someone else changed ~/.claude.json; write back our copy over it. */
+  private async staleWrite(copy: string): Promise<void> {
+    const end = Date.now() + this.script.stale_write_ms;
+    while (Date.now() < end) {
+      if (readFileSync(this.configPath(), 'utf8') !== copy) {
+        writeFileSync(this.configPath(), copy);
+        this.log({ t: 'stale_write' });
+        return;
       }
+      await sleep(20);
     }
-    return false;
   }
 
   private costPath(): string {
@@ -377,6 +384,7 @@ class FakeAgent {
     if (process.env['FAKE_AGENT_TRUST'] === '1' && existsSync(this.configPath())) {
       this.configAtStart = readFileSync(this.configPath(), 'utf8');
       if (!this.trusted(this.configAtStart)) await this.step({ trust_dialog: {} });
+      await this.staleWrite(this.configAtStart);
     }
     // The prompt argument is the first turn, ahead of anything typed meanwhile.
     if (this.args.prompt !== null) {
@@ -669,17 +677,6 @@ class FakeAgent {
         this.out("Claude Code didn't start because this folder isn't trusted.\n");
         await this.shutdown(1, 'other');
       }
-    } else if ('clobber_config' in step) {
-      // Wait for someone else to change ~/.claude.json, then write back the copy read at start.
-      const before = this.configAtStart;
-      if (before === null) return;
-      const end = Date.now() + 10_000;
-      while (readFileSync(this.configPath(), 'utf8') === before) {
-        if (Date.now() > end) return;
-        await this.pause(20);
-      }
-      writeFileSync(this.configPath(), before);
-      this.log({ t: 'clobber_config' });
     } else if ('spawn_detached' in step) {
       const child = spawn('sh', ['-c', step.spawn_detached], { detached: true, stdio: 'ignore' });
       child.unref();

@@ -31,7 +31,6 @@ export type Step =
   | { repeat: { times?: number | undefined; steps: Step[] } }
   | { permission: { tool: string; input?: Record<string, unknown> | undefined } }
   | { trust_dialog: Record<string, never> | null }
-  | { clobber_config: Record<string, never> | null }
   | { spawn_detached: string }
   | { git: { commit: string; add?: string | undefined; push?: boolean | undefined } }
   | { spend: number }
@@ -69,7 +68,6 @@ const StepSchema: z.ZodType<Step> = z.lazy(() =>
       permission: z.strictObject({ tool: z.string(), input: Payload.optional() }),
     }),
     z.strictObject({ trust_dialog: z.union([z.strictObject({}), z.null()]) }),
-    z.strictObject({ clobber_config: z.union([z.strictObject({}), z.null()]) }),
     z.strictObject({ spawn_detached: z.string() }),
     z.strictObject({
       git: z.strictObject({
@@ -99,6 +97,11 @@ export const ScriptSchema = z.strictObject({
   reply: z.string().default('ok'),
   /** Headless: cost added per turn to the cumulative `total_cost_usd` of each result. */
   turn_cost_usd: z.number().nonnegative().default(0.002),
+  /**
+   * While starting (before SessionStart), for this long: once ~/.claude.json changes, write back
+   * the copy read at start, as a starting Claude did (#149). Needs FAKE_AGENT_TRUST=1.
+   */
+  stale_write_ms: z.number().nonnegative().default(0),
   steps: z.array(StepSchema).default([]),
 });
 export type Script = z.infer<typeof ScriptSchema>;

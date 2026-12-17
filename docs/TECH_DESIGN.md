@@ -1302,13 +1302,12 @@ captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headl
 
 **工作区信任（Luke 12/15 定：由 daemon 写信任记录）。** Claude Code 对每个新目录（每个 worktree）都会弹信任对话框，默认选项是退出
 （spike §8），`-p` 跳过它但不记住。做法：
-- Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktrees 根目录>].hasTrustDialogAccepted` 设为 `true`
-  （#149 起写根目录一条，不再每个 worktree 一条）。Claude Code 2.1.351 会向上找：父目录信任了，子目录就不弹框（实测）。
-  原因：已经在跑的 claude 会把它启动时读到的旧 `~/.claude.json` 整个写回，冲掉之后才写的某个 worktree 的信任记录，
-  那个 run 就停在信任对话框（Mac mini 上两个 run 相隔 0.4 秒启动时出现）。根目录这一条在大多数 claude 启动前就在，
-  它们的旧副本里也有；每次 spawn 前都会检查，被别人冲掉了就再写一次。剩下的窗口只有"写入"到"新 claude 读取"之间。
-- 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）的根目录写，范围和原来一样，不碰其他路径和其他字段；
-  worktree 删除时（§5.9）把旧版本留下的单个 worktree 条目去掉。
+- Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktree 路径>].hasTrustDialogAccepted` 设为 `true`。
+- 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）写，不碰其他路径和其他字段；worktree 删除时（§5.9）把这一项去掉。
+- **agent 逐个启动（#149）**：正在启动的 claude 会把它启动时读到的旧 `~/.claude.json` 整个写回，冲掉紧接着为下一个 worktree
+  写的信任记录（Mac mini 上两个 run 相隔 0.4 秒启动时出现，后一个停在信任对话框）。所以下一次 spawn（连同它的信任写入）
+  要等上一个 agent 的 session 已经开始、进程已退出，或者最多 15 秒。试过"只信任 worktrees 根目录"：Claude 2.1.351 对
+  git worktree 不认上级目录的信任（对话框说的是信任整个仓库），走不通。
 - run 结束时，它自己的 `stuck` ask（信任对话框、无响应）一并关掉，不再留在 Needs you 里（#149）。
 - 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
 - 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`capi doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，

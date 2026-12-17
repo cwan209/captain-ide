@@ -90,22 +90,6 @@ describe('Claude workspace trust', () => {
     expect(readFileSync(join(garbled.home, '.claude.json'), 'utf8')).toBe('{not json');
   });
 
-  test('a trusted directory above counts, as in Claude (#149); false does not', async () => {
-    const { home, wt } = setup({});
-    const root = join(home, '.captain', 'worktrees');
-    writeFileSync(
-      join(home, '.claude.json'),
-      JSON.stringify({ projects: { [home]: { hasTrustDialogAccepted: false } } }),
-    );
-    expect(await claudeTrust(wt, home)).toBe('untrusted');
-    writeFileSync(
-      join(home, '.claude.json'),
-      JSON.stringify({ projects: { [root]: { hasTrustDialogAccepted: true } } }),
-    );
-    expect(await claudeTrust(wt, home)).toBe('trusted');
-    expect(await claudeTrust(join(home, 'elsewhere'), home)).toBe('untrusted');
-  });
-
   test('only directories under Captain worktrees count as Captain-owned', () => {
     const root = '/Users/x/.captain/worktrees';
     expect(isCaptainOwned(`${root}/t_1/r_2`, root)).toBe(true);
