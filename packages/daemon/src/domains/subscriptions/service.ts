@@ -283,7 +283,12 @@ export class SubscriptionsService {
     const stormed = new Set<string>();
     for (const o of observed) {
       const storm = (perSource.get(o.sourceId) ?? 0) > threshold;
-      for (const sub of this.matching(o)) {
+      const subs = this.matching(o);
+      // A PR attached to a task is that task's to handle: the person's global "my PRs" asks are
+      // for PRs no task owns (§14.4).
+      const owned = subs.some((s) => s.taskId !== null);
+      for (const sub of subs) {
+        if (owned && sub.taskId === null) continue;
         const planned = this.plan(sub, o, storm);
         const done: string[] = [];
         for (const p of planned) {
@@ -406,7 +411,17 @@ export class SubscriptionsService {
     }
     if (sub.taskId === null) return null;
     const live = runs.list({ taskId: sub.taskId, live: true }).items;
-    return live.find((r) => r.role === 'worker') ?? live.find((r) => r.role !== 'leader') ?? null;
+    const handler =
+      live.find((r) => r.role === 'worker') ?? live.find((r) => r.role !== 'leader') ?? null;
+    if (handler !== null) return handler;
+    // Its worker ended: it still knows the code best, so it is resumed to handle it (#105).
+    const { task } = this.d.core().query.tasks.get({ id: sub.taskId });
+    if (task.intent === 'done' || task.intent === 'cancelled') return null;
+    return (
+      runs
+        .list({ taskId: sub.taskId, limit: 20 })
+        .items.find((r) => r.role === 'worker' && r.sessionRef !== null) ?? null
+    );
   }
 
   private line(o: Observed): string {
@@ -469,15 +484,7 @@ export class SubscriptionsService {
       return;
     }
     if (!isLive(run.state)) {
-      // Ended while the message waited: the user hears about it instead (resume comes in M3).
-      this.publish(
-        this.d.core().cmd.asks.create(this.sys(), {
-          kind: 'event',
-          routeTo: 'user',
-          body: `Could not deliver to run ${shortId(run.id)} (it ended):\n${lines.join('\n')}`,
-          ...(run.taskId === null ? {} : { taskId: run.taskId }),
-        }),
-      );
+      void this.resumeWith(run, text, lines);
       return;
     }
     this.d
@@ -486,5 +493,66 @@ export class SubscriptionsService {
       .catch((err: unknown) => {
         this.d.log.warn('subscription delivery failed', { runId: run.id, ...errorFields(err) });
       });
+  }
+
+  /**
+   * The run ended before its news arrived: continue its session with the news as the first
+   * message (§14.4, #105), unless its task is finished. When that fails, the person hears instead.
+   */
+  private async resumeWith(run: Run, text: string, lines: readonly string[]): Promise<void> {
+    const task =
+      run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
+    const open = task !== null && task.intent !== 'done' && task.intent !== 'cancelled';
+    // Already resumed (an earlier batch of news): that run gets this one too.
+    const again =
+      run.taskId === null
+        ? undefined
+        : this.d
+            .runs()
+            .list({ taskId: run.taskId, limit: 20 })
+            .items.find(
+              (r) => r.resumedFrom === run.id && (isLive(r.state) || r.state === 'queued'),
+            );
+    if (again !== undefined) {
+      await this.d
+        .runs()
+        .sendToRun(again.id, text, 'system')
+        .catch((err: unknown) => {
+          this.d.log.warn('subscription delivery failed', { runId: again.id, ...errorFields(err) });
+        });
+      return;
+    }
+    if (open && run.sessionRef !== null) {
+      try {
+        const resumed = await this.d.runs().startRun(
+          {
+            taskId: run.taskId,
+            role: run.role,
+            brief: '',
+            model: run.model,
+            ...(run.effort === null ? {} : { effort: run.effort }),
+            resume: { from: run.id, note: text },
+          },
+          'system',
+        );
+        this.d.log.info('resumed a run to deliver source news', {
+          from: run.id,
+          runId: resumed.id,
+        });
+        return;
+      } catch (err) {
+        this.d.log.warn('resume for source news failed', { runId: run.id, ...errorFields(err) });
+      }
+    }
+    {
+      this.publish(
+        this.d.core().cmd.asks.create(this.sys(), {
+          kind: 'event',
+          routeTo: 'user',
+          body: `Could not deliver to run ${shortId(run.id)} (it ended):\n${lines.join('\n')}`,
+          ...(run.taskId === null ? {} : { taskId: run.taskId }),
+        }),
+      );
+    }
   }
 }

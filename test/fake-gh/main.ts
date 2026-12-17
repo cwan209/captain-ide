@@ -20,7 +20,7 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
     title: `PR ${pr.number}`,
     state: pr.state,
     isDraft: false,
-    headRefName: 'feature',
+    headRefName: pr.headRef,
     headRefOid: pr.headSha,
     mergeable: pr.mergeable,
     reviewDecision: pr.reviewDecision,

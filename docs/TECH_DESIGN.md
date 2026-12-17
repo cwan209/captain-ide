@@ -1939,6 +1939,15 @@ capi watch list --task t_9c1d --json
 - 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `capi source poll` 的失败直接报错，不计数。
 - agent 只能订阅自己的任务（worker 本任务、leader 子树），不能建全局订阅。
 
+**实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
+- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
+  消息里出现的 PR 链接，挂到这个 run 的任务。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
+  → `wake_run` + `wake_leader`）+ 在任务历史记一条 note（TUI 的 Links 从这里读到）。不加新表：挂没挂看任务有没有这条订阅。
+- 挂在任务上的 PR，全局的"我的 PR"订阅不再给人发同一件事（任务自己处理）。
+- `pr.merged` → 任务改成 verify；`pr.closed`（未合并）→ blocked + 给人一条 ask。由代码执行，没用 `set_task` 动作（不改协议）。
+- handler 的 worker 已经退出（任务没完成）：用 `--resume` 续它的会话，把消息作为第一条输入；同一个旧 run 只续一次，之后的消息发给续出来的那个。
+- 租约、`capi events claim`、30 分钟自动升级、daemon 推送集成分支并开 PR 在第二部分。
+
 ### 14.9 限制
 
 - 延迟最长一个轮询间隔，这是选轮询的代价，Luke 已接受。

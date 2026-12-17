@@ -32,7 +32,7 @@ import {
   seedGithubWatch,
   type SourcesDomain,
 } from '../domains/sources/index.ts';
-import { SubscriptionsService } from '../domains/subscriptions/index.ts';
+import { PrLinks, SubscriptionsService } from '../domains/subscriptions/index.ts';
 import { errorFields, type Logger } from '../log.ts';
 import { createDispatcher } from '../server/dispatch.ts';
 import { createHandlers } from '../server/handlers.ts';
@@ -290,6 +290,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     coalesceMs: config.coalesceMs,
     minWakeIntervalMs: config.wakeMinIntervalMs,
   });
+  const prLinks = new PrLinks({ core: () => core, bus, log: log.child({ domain: 'prs' }) });
   const sources = createSourcesDomain({
     core: () => core,
     bus,
@@ -401,6 +402,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       await captain.stop();
       sources.stop();
       subscriptions.stop();
+      prLinks.stop();
       scheduler.stop();
       finished.stop();
       integration.stop();
@@ -452,6 +454,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     if (config.githubWatch)
       await seedGithubWatch(core, bus, log, join(config.home, 'sources.seeded'));
     subscriptions.start();
+    prLinks.start();
     sources.start();
     scheduler.start();
     finished.start();
