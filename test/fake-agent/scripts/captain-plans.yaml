@@ -1,0 +1,13 @@
+# Captain asked for a tree: builds a root with two subtasks (one with two of its own) the way a
+# real Captain does, without saying which phase, and reports the root's id.
+reply: 'Captain: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task new "Test tree" --brief "a test" --acceptance "all done" --json | $J data.task.id)
+      A=$(capi task new "Part A" --parent "$ROOT" --brief "do A" --acceptance "A done" --json | $J data.task.id)
+      capi task new "Part B" --parent "$ROOT" --brief "do B" --acceptance "B done" --json
+      capi task new "A1" --parent "$A" --brief "do A1" --acceptance "A1 done" --json
+      capi task new "A2" --parent "$A" --brief "do A2" --acceptance "A2 done" --json
+  - stop: 'Plan ready for review.'
