@@ -107,7 +107,15 @@ async function run(io: Io, globals: GlobalOpts, words: string[]): Promise<number
     method = METHODS[name];
     rest = after.slice(1);
   } else {
-    const hit = table.match(words);
+    const exact = table.match(words);
+    const guessed = exact === null ? table.guess(words) : null;
+    if (guessed !== null) {
+      // On stderr: a --json caller's stdout stays one envelope, and the agent learns the real name.
+      io.stderr(
+        `note: \`capi ${words.slice(0, 2).join(' ')}\` is \`capi ${guessed.command.path.join(' ')}\`; ran that.\n`,
+      );
+    }
+    const hit = exact ?? guessed;
     if (!hit) {
       const near = table.under([first]);
       if (near.length > 0 && globals.help) {

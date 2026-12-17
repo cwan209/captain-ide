@@ -121,6 +121,27 @@ export class Worktrees {
     return r.code === 0 && dir !== '' ? dir : undefined;
   }
 
+  /**
+   * The git directory of `origin` when it is a repository on this disk (a path or file:// URL),
+   * absolute; undefined for a network remote or none. A worker's `git push` writes into it.
+   */
+  async localOriginDir(cwd: string): Promise<string | undefined> {
+    const r = await this.raw(cwd, ['remote', 'get-url', '--push', 'origin']);
+    const url = r.stdout.trim();
+    if (r.code !== 0 || url === '') return undefined;
+    const path = url.startsWith('file://')
+      ? decodeURIComponent(url.slice('file://'.length))
+      : isAbsolute(url)
+        ? url
+        : undefined;
+    if (path === undefined) return undefined;
+    const dir = await this.raw(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    const out = dir.stdout.trim();
+    if (dir.code !== 0 || out === '') return undefined;
+    // Seatbelt matches real paths: /tmp is /private/tmp on macOS.
+    return realpath(out).catch(() => out);
+  }
+
   pathFor(taskId: string): string {
     return join(this.d.worktreesDir, taskId);
   }

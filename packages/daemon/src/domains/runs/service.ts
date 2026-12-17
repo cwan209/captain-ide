@@ -91,6 +91,8 @@ export interface RunsServiceDeps {
   isPlainTask?: (taskId: TaskId) => boolean;
   /** git's common directory for a cwd, injected like taskCwd; the sandbox lets the agent write it. */
   gitCommonDir?: (cwd: string) => Promise<string | undefined>;
+  /** The git directory of a local-path origin for a cwd (git domain, injected); workers push to it. */
+  localOriginDir?: (cwd: string) => Promise<string | undefined>;
   /**
    * How long a permission hook waits for the person's decision in Captain before the agent falls
    * back to its own terminal dialog (§8.2).
@@ -292,7 +294,9 @@ export class RunsService {
     const gitCommonDir = await this.d.gitCommonDir?.(cwd);
     // Only workers push and fetch (Luke 12/17: a worker fixing a conflict could not fetch over ssh).
     const agentSock = role === 'worker' ? this.d.env.hostEnv['SSH_AUTH_SOCK'] : undefined;
+    const pushDir = role === 'worker' ? await this.d.localOriginDir?.(cwd) : undefined;
     return {
+      ...(pushDir === undefined ? {} : { pushDirs: [pushDir] }),
       ...(agentSock === undefined || agentSock === '' ? {} : { sshAgentSocket: agentSock }),
       captainHome: this.d.env.home,
       socketPath: this.d.env.socketPath,
