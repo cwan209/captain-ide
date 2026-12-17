@@ -42,7 +42,10 @@ const nodes = async (w: World, archived = false) =>
     }>`task tree --depth 8 --include-archived ${archived ? 'true' : 'false'}`
   ).nodes;
 
-/** m on the selection, then click the item (the screen must show it first). */
+/**
+ * m on the selection, then click the item (the screen must show it first). A wait after a pick must
+ * name the prompt itself ("改名：", "改 brief（"), not the menu label, which is still on screen.
+ */
 async function pick(tui: PtyCapi, label: string): Promise<void> {
   tui.write('m');
   await tui.waitFor(label);
@@ -91,13 +94,13 @@ describe.skipIf(!realDaemonAvailable())('capi tui: task actions', { timeout: 150
 
     // Edits: brief keeps its line breaks through the one-line prompt.
     await pick(tui, '改 brief…');
-    await tui.waitFor('改 brief');
+    await tui.waitFor('改 brief（');
     tui.write(`${CTRL_U}line one\x1b\rline two\r`);
     await until(async () =>
       (await getTask(w, task.id)).brief === 'line one\nline two' ? true : undefined,
     );
     await pick(tui, '改验收标准…');
-    await tui.waitFor('改验收标准');
+    await tui.waitFor('改验收标准（');
     tui.write(`${CTRL_U}tests pass\r`);
     await until(async () =>
       (await getTask(w, task.id)).acceptance === 'tests pass' ? true : undefined,
@@ -107,7 +110,7 @@ describe.skipIf(!realDaemonAvailable())('capi tui: task actions', { timeout: 150
     tui.write(`${CTRL_U}opus\r`);
     await until(async () => ((await getTask(w, task.id)).model === 'opus' ? true : undefined));
     await pick(tui, '改名…');
-    await tui.waitFor('改名');
+    await tui.waitFor('改名：');
     tui.write(`${CTRL_U}Ops Renamed\r`);
     await until(async () =>
       (await getTask(w, task.id)).title === 'Ops Renamed' ? true : undefined,

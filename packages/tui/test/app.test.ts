@@ -764,6 +764,22 @@ describe('capi tui T3: mouse, notifications, tmux keys', () => {
     expect(s).toMatch(/节点 ─+╮[^]*🙋 复现 bug/);
   });
 
+  test('an open menu follows the node when its state changes under it', async () => {
+    const w = await ready();
+    w.app.input(mouseAt(w.app, '⚪ 改重试逻辑', 2));
+    let s = screen(w.app);
+    expect(s).toContain('标为完成');
+    expect(s).not.toContain('重新打开');
+    const node = w.nodes.find((n) => n.title === '改重试逻辑');
+    if (!node) throw new Error('no node');
+    Object.assign(node, { intent: 'done', displayState: 'done' });
+    w.fire('task');
+    await tick();
+    s = screen(w.app);
+    expect(s).toContain('重新打开');
+    expect(s).not.toContain('标为完成');
+  });
+
   test('right-click opens the node menu; keys pick allow, a click picks the browser', async () => {
     const w = await ready();
     w.app.input(mouseAt(w.app, '🙋 复现 bug', 2));
