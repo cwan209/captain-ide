@@ -36,13 +36,14 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     const { task: page } = await w.capJson<{
       task: Task;
     }>`task new ${'登录页面'} --parent ${root.id} --brief ${'做表单'}`;
+    await w.capJson`plan submit ${root.id}`;
     const first = await openReview(w, root.id);
 
     const tui = ptyCapi(w, ['tui']);
     await tui.waitFor('🙋 等你 (1)');
     tui.write(']');
     const card = await tui.waitFor('y 批准');
-    expect(card).toContain('📝 计划草稿 · 3 个任务');
+    expect(card).toContain('📝 计划草稿 · 2 个子任务');
     // Approve would refuse this plan: the card says why before anyone presses y.
     expect(card).toContain('1 个缺 brief 或完成条件：登录页面');
     // The draft children are drawn in the tree.
@@ -66,11 +67,13 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     expect(sent.body).toContain('[plan sent back]');
     await tui.waitFor('🙋 0 等你');
 
-    // Captain revises: the fixed leaf files a fresh review, and y approves the whole tree.
+    // Captain revises and submits again: a fresh review, and y approves the whole tree.
     await w.capJson`task set ${page.id} --acceptance ${'按设计稿还原'} --expect-version ${page.version}`;
+    await w.capJson`plan submit ${root.id} --note ${'页面按设计稿做了'}`;
     const second = await openReview(w, root.id);
     expect(second.id).not.toBe(first.id);
     await tui.waitFor('树在上面');
+    await tui.waitFor('captain：页面按设计稿做了');
     tui.write('y');
     await tui.waitFor('已批准');
     const approved = await until(async () => {

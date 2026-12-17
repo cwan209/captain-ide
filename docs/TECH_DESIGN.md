@@ -755,12 +755,14 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
 未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
-`plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给每个活的顶层草稿树开一条
-`plan_review` ask（给用户，作者 system），树建好后等 settle 再开，一棵树只有一条。“等批”的树 = 活的顶层树里有活的草稿节点（草稿根，或 Captain 把已批准任务拆成的草稿子任务，#120），且根上没有活的 leader（leader 下面的草稿由 leader 自己批）。草稿都批完 → 这条 ask 记为 answered `approved`；
-取消或归档 → dismissed。**回答它就是打回**：备注以用户消息发给 Captain（Captain 没在跑就由这条消息启动），树保持草稿；
-之后子树里任何改动会重开一条新的。规则是无状态的（"没有开着的 review，且最近一次关闭早于子树最后一次改动 → 开一条"），
-重启后照算，不会重复。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；
-卡片列出批准会被拒的叶子（缺 brief / 完成条件）。不改协议（`plan_review` 在 v1 就有）。
+`plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给“等批”的树开一条
+`plan_review` ask（给用户），一棵树只有一条。“等批”的树 = 活的顶层树里有活的草稿节点（草稿根，或 Captain 把已批准任务拆成的草稿子任务，#120），
+且根上没有活的 leader（leader 下面的草稿由 leader 自己批）。**什么时候开**：Captain 建完/改完树后跑 `capi plan submit <根> --note "…"`
+（协议 1.12.0，`plan.submit`，备注显示在卡片上）；不再按“树停 3 秒”自动开（Mac mini 12/17 发现会开出半成品，Luke 定：Captain 说好了才开）。
+兜底：每次 Captain 回合结束，给“没有开着的 review，且最近一次关闭早于子树最后一次改动”的等批树开一条（作者 system）。
+草稿都批完 → answered `approved`；取消或归档 → dismissed。**回答它就是打回**：备注以用户消息发给 Captain（Captain 没在跑就由这条消息启动），
+树保持草稿，Captain 改完再 submit。TUI：草稿树任一节点的卡片上 `y` 批准（`plan.approve`，用根的版本做 CAS）、`n` 写备注打回；
+卡片列出批准会被拒的叶子（缺 brief / 完成条件）、没选的拆分方案、Captain 的备注。
 
 ### 5.5 评论（计划评审）
 
@@ -2056,7 +2058,7 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
 Luke：“一个 task 不一定是写代码的，它可以是任何事”（调研、写文档、运维）。以前每个 run 都在 git worktree 里，
 没有仓库的任务直到启动才失败（Luke 正式安装里的子任务 A-2：“workspace ~/repos is not a git repository”）。改为：
 
-- 顶层任务可以标 `noRepo`（协议 1.12.0，`capi task new … --no-repo`，`capi task set <id> --no-repo`）。和 `repo` 互斥：
+- 顶层任务可以标 `noRepo`（协议 1.13.0，`capi task new … --no-repo`，`capi task set <id> --no-repo`）。和 `repo` 互斥：
   设其中一个就清掉另一个。子任务跟着树走，不能单独设。树里有了 worktree 就不能再改（和 §15.1 一样）。
 - 这样的树没有 worktree、分支、提交、集成分支、PR。整棵树共用一个普通目录 `~/.captain/worktrees/<顶层任务 id>/`
   （放在 worktrees 目录下，信任写入/撤销、孤儿扫描、删除都按 worktree 的路子走）。共用而不是每个任务一个：

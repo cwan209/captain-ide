@@ -622,7 +622,8 @@ function drawDetail(
         : `这棵树 ${String(pos.inTree)}/${String(pos.ofTree)}${pos.trees > 1 ? ` · 树 ${String(pos.tree)}/${String(pos.trees)}` : ''}`;
     // Collapsed, the card keeps room for the brief; `e` gives it the panel so the whole command
     // or diff being approved can be read before deciding (#131).
-    const body = ask.kind === 'plan_review' ? planLines(d, ask.taskId ?? n.id) : [ask.body];
+    const body =
+      ask.kind === 'plan_review' ? planLines(d, ask.taskId ?? n.id, ask.body) : [ask.body];
     const bodyLines = body.flatMap((b) => wrap(b, Math.max(1, area.w - 4)));
     const room = area.y + area.h - y;
     const want = bodyLines.length + 3;
@@ -699,13 +700,18 @@ function drawDetail(
 }
 
 /** A plan review's card: what is being approved, and what approve would refuse. */
-function planLines(d: Data, rootId: string): string[] {
+function planLines(d: Data, rootId: string, body: string): string[] {
+  // plan.submit's note follows a "---" line in the ask body (daemon plans/reviews.ts).
+  const note = body.split('\n---\n')[1]?.trim() ?? '';
   const { drafts, missing, options } = planSummary(d, rootId);
-  const out = [`📝 计划草稿 · ${String(drafts)} 个任务`];
+  // Captain speaks of subtasks; counting the root too made the card disagree with it (Mac mini 12/17).
+  const kids = drafts - (d.nodes.find((x) => x.id === rootId)?.phase === 'draft' ? 1 : 0);
+  const out = [`📝 计划草稿 · ${kids > 0 ? `${String(kids)} 个子任务` : '1 个任务'}`];
   if (options > 0) out.push(`🔀 有 ${String(options)} 个拆分方案没选：在方案上按 p 两次选一个`);
   else if (missing.length > 0)
     out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);
   else out.push('树在上面，j/k 看每个节点的 brief');
+  if (note !== '') out.push(`captain：${note}`);
   return out;
 }
 

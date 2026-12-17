@@ -169,7 +169,7 @@ export const codeMethods = defineMethods('code', {
     }),
     result: z.object({
       root: CodeRootSchema,
-      /** git grep for now: ripgrep (§19.1) would need the daemon to spawn another binary. `scan`: a plain directory without git (§15.2, 1.12.0). */
+      /** git grep for now: ripgrep (§19.1) would need the daemon to spawn another binary. `scan`: a plain directory without git (§15.2, 1.13.0). */
       engine: z.enum(['git-grep', 'scan']),
       items: z.array(z.object({ path: z.string(), line: z.int().positive(), text: z.string() })),
       truncated: z.boolean(),

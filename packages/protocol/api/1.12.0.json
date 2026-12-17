@@ -216,53 +216,6 @@
         "type": "object"
       }
     },
-    "system.repos": {
-      "mutates": false,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "any",
-        "worker": "any",
-        "verifier": "any",
-        "external": "any"
-      },
-      "cli": {
-        "path": [
-          "repos"
-        ],
-        "positional": [],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {},
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "repos": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "workspace": {
-            "type": "string"
-          },
-          "workspaceIsRepo": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "workspace",
-          "workspaceIsRepo",
-          "repos"
-        ],
-        "type": "object"
-      }
-    },
     "system.orphans": {
       "mutates": false,
       "destructive": false,
@@ -407,9 +360,6 @@
           "model": {
             "type": "string"
           },
-          "noRepo": {
-            "type": "boolean"
-          },
           "option": {
             "type": "boolean"
           },
@@ -516,9 +466,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -610,7 +557,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -821,9 +767,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "onCriticalPath": {
                 "type": "boolean"
               },
@@ -997,7 +940,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt",
@@ -1231,9 +1173,6 @@
                     "null"
                   ]
                 },
-                "noRepo": {
-                  "type": "boolean"
-                },
                 "onCriticalPath": {
                   "type": "boolean"
                 },
@@ -1407,7 +1346,6 @@
                 "pickedRunId",
                 "repo",
                 "isOption",
-                "noRepo",
                 "version",
                 "createdAt",
                 "updatedAt",
@@ -1493,9 +1431,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "noRepo": {
-                "type": "boolean"
               },
               "repo": {
                 "anyOf": [
@@ -1608,9 +1543,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -1702,7 +1634,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -1837,9 +1768,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -1931,7 +1859,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -2862,9 +2789,6 @@
                   "null"
                 ]
               },
-              "noRepo": {
-                "type": "boolean"
-              },
               "ord": {
                 "type": "number"
               },
@@ -2956,7 +2880,6 @@
               "pickedRunId",
               "repo",
               "isOption",
-              "noRepo",
               "version",
               "createdAt",
               "updatedAt"
@@ -2967,6 +2890,232 @@
         "required": [
           "approved",
           "task"
+        ],
+        "type": "object"
+      }
+    },
+    "plan.submit": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [
+          "note"
+        ],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "ask": {
+            "additionalProperties": false,
+            "properties": {
+              "answer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "answeredAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "author": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "user",
+                      "captain",
+                      "system",
+                      "external"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^run:r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^token:tk_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^source:s_[0-9a-f]{32}$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "body": {
+                "type": "string"
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedBy": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "decisionWikiId": {
+                "anyOf": [
+                  {
+                    "pattern": "^w_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "pattern": "^a_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "question",
+                  "verify_fail",
+                  "stuck",
+                  "plan_review",
+                  "permission",
+                  "interrupted",
+                  "event"
+                ],
+                "type": "string"
+              },
+              "routeTo": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "user",
+                      "captain"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^leader:r_[0-9a-f]{32}$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "runId": {
+                "anyOf": [
+                  {
+                    "pattern": "^r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "answered",
+                  "dismissed"
+                ],
+                "type": "string"
+              },
+              "taskId": {
+                "anyOf": [
+                  {
+                    "pattern": "^t_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "runId",
+              "kind",
+              "routeTo",
+              "author",
+              "body",
+              "answer",
+              "decisionWikiId",
+              "state",
+              "createdAt",
+              "answeredAt",
+              "closedBy",
+              "closeReason"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "ask"
         ],
         "type": "object"
       }
@@ -11873,8 +12022,7 @@
         "properties": {
           "engine": {
             "enum": [
-              "git-grep",
-              "scan"
+              "git-grep"
             ],
             "type": "string"
           },

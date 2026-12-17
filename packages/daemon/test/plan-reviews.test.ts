@@ -1,8 +1,8 @@
 import { createCore, openDb, type CommandOutput, type Core, type Ctx } from '@captain/core';
-import type { Ask } from '@captain/protocol';
+import type { Ask, Run } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { Bus } from '../src/bus.ts';
-import { APPROVED, PlanReviews } from '../src/domains/plans/reviews.ts';
+import { APPROVED, NOTE_MARK, PlanReviews } from '../src/domains/plans/reviews.ts';
 import { quietLog } from './helpers.ts';
 
 // A clock that only moves when told, so "changed after the review closed" is exact.
@@ -26,7 +26,6 @@ function setup() {
     bus,
     log: quietLog,
     now: c.now,
-    settleMs: 0,
     tellCaptain: (text) => {
       told.push(text);
       return Promise.resolve();
@@ -37,7 +36,10 @@ function setup() {
     bus.emit('core.events', out.events);
     return out.result;
   };
-  return { core, bus, c, told, reviews, ctx, publish };
+  const captainIdle = () => {
+    bus.emit('run.changed', { role: 'captain', state: 'idle' } as Run);
+  };
+  return { core, c, told, reviews, ctx, publish, captainIdle };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 5));
@@ -47,7 +49,7 @@ function reviewsOf(core: Core, taskId: string): Ask[] {
 }
 
 describe('plan reviews', () => {
-  test('one review per draft tree; send back tells Captain; a change re-files; approve closes', async () => {
+  test('filed on submit only; send back tells Captain; submit again re-files; approve closes', async () => {
     const { core, c, told, reviews, ctx, publish } = setup();
     const root = core.cmd.tasks.create(ctx(), { title: 'Ship', phase: 'draft' }).result.task;
     const card = core.cmd.tasks.create(ctx(), { title: 'Typo' }).result.task;
@@ -61,50 +63,69 @@ describe('plan reviews', () => {
       }),
     );
     await settle();
-    const [first] = reviewsOf(core, root.id);
-    expect(reviewsOf(core, root.id)).toHaveLength(1);
-    expect(first).toMatchObject({ state: 'open', routeTo: 'user', author: 'system' });
-    expect(reviewsOf(core, card.id)).toEqual([]);
+    // Building the tree files nothing: half a plan must not be approvable.
+    expect(reviewsOf(core, root.id)).toEqual([]);
+
+    const { ask: first } = reviews.submit(kid.task.id, 'look at the API split', 'captain');
+    expect(first).toMatchObject({ state: 'open', routeTo: 'user', author: 'captain' });
+    expect(first.taskId).toBe(root.id);
+    expect(first.body).toContain(`${NOTE_MARK}look at the API split`);
+    // Submitting twice files one review.
+    expect(reviews.submit(root.id, undefined, 'captain').ask.id).toBe(first.id);
+    expect(() => reviews.submit(card.id, undefined, 'captain')).toThrow(/no draft plan/);
 
     c.tick();
-    publish(core.cmd.asks.answer(ctx(), { id: first?.id ?? '', text: 'smaller steps' }));
+    publish(core.cmd.asks.answer(ctx(), { id: first.id, text: 'smaller steps' }));
     await settle();
     expect(told).toHaveLength(1);
     expect(told[0]).toContain('smaller steps');
-    expect(told[0]).toContain('"Ship"');
+    expect(told[0]).toContain('capi plan submit');
     expect(reviewsOf(core, root.id).filter((a) => a.state === 'open')).toEqual([]);
 
     c.tick();
-    publish(
-      core.cmd.tasks.update(ctx(), {
-        id: kid.task.id,
-        expectVersion: kid.task.version,
-        patch: { brief: 'b2' },
-      }),
-    );
-    await settle();
-    const open = reviewsOf(core, root.id).filter((a) => a.state === 'open');
-    expect(open).toHaveLength(1);
+    const { ask: second } = reviews.submit(root.id, 'split it', 'captain');
+    expect(second.id).not.toBe(first.id);
 
     c.tick();
     const v = core.query.tasks.get({ id: root.id }).task.version;
     publish(core.cmd.plans.approve(ctx(), { id: root.id, expectVersion: v }));
-    const closed = reviewsOf(core, root.id).find((a) => a.id === open[0]?.id);
-    expect(closed).toMatchObject({ state: 'answered', answer: APPROVED });
+    expect(reviewsOf(core, root.id).find((a) => a.id === second.id)).toMatchObject({
+      state: 'answered',
+      answer: APPROVED,
+    });
     // Closing on approval is not a send back.
     expect(told).toHaveLength(1);
     reviews.stop();
   });
 
-  test('a cancelled draft loses its review; dismissed stays closed until a change', () => {
+  test('a Captain turn that ends without submitting still files, once, and not after a send back', () => {
+    const { core, c, reviews, ctx, publish, captainIdle } = setup();
+    const a = core.cmd.tasks.create(ctx(), { title: 'A', phase: 'draft' }).result.task;
+    reviews.start();
+    captainIdle();
+    const [ra] = reviewsOf(core, a.id);
+    expect(ra?.author).toBe('system');
+    captainIdle();
+    expect(reviewsOf(core, a.id)).toHaveLength(1);
+
+    c.tick();
+    publish(core.cmd.asks.answer(ctx(), { id: ra?.id ?? '', text: 'no' }));
+    captainIdle();
+    expect(reviewsOf(core, a.id).filter((x) => x.state === 'open')).toEqual([]);
+    c.tick();
+    publish(
+      core.cmd.tasks.update(ctx(), { id: a.id, expectVersion: a.version, patch: { brief: 'v2' } }),
+    );
+    captainIdle();
+    expect(reviewsOf(core, a.id).filter((x) => x.state === 'open')).toHaveLength(1);
+    reviews.stop();
+  });
+
+  test('a cancelled draft loses its review', () => {
     const { core, c, reviews, ctx, publish } = setup();
     const a = core.cmd.tasks.create(ctx(), { title: 'A', phase: 'draft' }).result.task;
-    const b = core.cmd.tasks.create(ctx(), { title: 'B', phase: 'draft' }).result.task;
     reviews.start();
-    const ra = reviewsOf(core, a.id)[0];
-    const rb = reviewsOf(core, b.id)[0];
-    expect(ra?.state).toBe('open');
-
+    reviews.submit(a.id, undefined, 'captain');
     c.tick();
     publish(
       core.cmd.tasks.update(ctx(), {
@@ -114,20 +135,14 @@ describe('plan reviews', () => {
       }),
     );
     expect(reviewsOf(core, a.id)[0]?.state).toBe('dismissed');
-
-    c.tick();
-    publish(core.cmd.asks.dismiss(ctx(), { id: rb?.id ?? '' }));
-    reviews.stop();
-    reviews.start();
-    expect(reviewsOf(core, b.id).filter((x) => x.state === 'open')).toEqual([]);
     reviews.stop();
   });
 
-  test("Captain's draft split of an approved task is reviewed too; approving the drafts closes it", async () => {
+  test("Captain's draft split of an approved task is reviewed too; approving the drafts closes it", () => {
     const { core, c, reviews, ctx, publish } = setup();
     const top = core.cmd.tasks.create(ctx(), { title: 'Card' }).result.task;
     reviews.start();
-    expect(reviewsOf(core, top.id)).toEqual([]);
+    expect(() => reviews.submit(top.id, undefined, 'captain')).toThrow(/no draft plan/);
     c.tick();
     publish(
       core.cmd.tasks.create(ctx(), {
@@ -138,7 +153,7 @@ describe('plan reviews', () => {
         acceptance: 'a',
       }),
     );
-    await settle();
+    reviews.submit(top.id, undefined, 'captain');
     expect(reviewsOf(core, top.id).map((a) => a.state)).toEqual(['open']);
     c.tick();
     const v = core.query.tasks.get({ id: top.id }).task.version;

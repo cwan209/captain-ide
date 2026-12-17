@@ -20,6 +20,7 @@ import type { Bus } from '../bus.ts';
 const UNFINISHED = RunStateSchema.options.filter((s) => !isTerminal(s));
 import { parseDuration, type Clock } from '../clock.ts';
 import { branchTarget, Worktrees } from '../domains/git/index.ts';
+import type { PlanReviews } from '../domains/plans/reviews.ts';
 import { AsksService } from '../domains/asks/service.ts';
 import { CodeService } from '../domains/code/index.ts';
 import type { CaptainService } from '../domains/captain/index.ts';
@@ -64,6 +65,8 @@ export interface HandlerDeps {
   sources(): SourcesService;
   subscriptions(): SubscriptionsService;
   verify(): VerifyService;
+  /** Needs-you reviews of draft plans (plan.submit). */
+  planReviews(): PlanReviews;
   /** The daily DB backup (§5.7). */
   backups(): DbBackups;
   /** Work through cleanup jobs (§5.9 step 3): all pending ones, or one. */
@@ -305,6 +308,11 @@ export function createHandlers(d: HandlerDeps): Handlers {
       // Approval makes the tree runnable: settle its repository now, not at its first start.
       await d.worktrees().requireRepo({ taskId: p.id });
       return run(d.core().cmd.plans.approve(ctx(h), p), h);
+    },
+    'plan.submit': (p, h) => {
+      if (h.opts.dryRun === true)
+        throw new CaptainError('validation', 'plan.submit has no dry run');
+      return d.planReviews().submit(p.id, p.note, ctx(h).actor);
     },
     'plan.pick': (p, h) => {
       // Like plan.approve: the split of a top-level task is the person's pick, not its leader's.

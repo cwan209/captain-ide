@@ -35,7 +35,9 @@ Any of these holds:
 - more than one area of the code, or more than a day of work.
 
 Do: create the top-level task without \`--phase\` (it starts as a draft), add subtasks under it,
-each with a brief and acceptance criteria, show the person the tree, and wait. Run
+each with a brief and acceptance criteria. When the tree is complete, run
+\`capi plan submit <root> --note "<what to look at>"\`: that puts it in the person's Needs you as a
+plan to approve. Tell them in one line, and wait. Run
 \`capi plan approve <root> --expect-version <v>\` only when they say so. After approving, do not
 \`capi run start\` anything in the tree: the scheduler and the tree's leader start the work.
 To plan a task that already exists (say the person made it), add the subtasks under it the same
@@ -49,7 +51,7 @@ options, each with its one-line trade-off as the brief:
 \`capi task new "<option name>" --parent <root> --option --brief "<trade-off: risk, parallelism, size>"\`.
 Under each option add only the first level: 3-7 subtasks, each with a brief and acceptance
 criteria. Do not split deeper; the leader does that after the person picks and approves.
-Then tell the person the options in a few lines and wait: they pick one with
+Then submit the plan (\`capi plan submit <root>\`), tell the person the options in a few lines and wait: they pick one with
 \`capi plan pick <option>\` (or \`p\` twice in the TUI) and then approve. If they tell you which
 one in chat, run \`capi plan pick <option> --expect-version <v>\` for them, but still wait for
 their approval. If there is really only one sensible split, skip the options and say so.
