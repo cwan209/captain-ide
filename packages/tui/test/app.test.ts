@@ -237,8 +237,6 @@ function world(
           return Promise.resolve({ archived: 3, worktreesRemoved: 0 });
         case 'plan.pick':
           return Promise.resolve({ parentId: tid(6), kept: [tid(8)], dropped: [tid(9)] });
-        case 'plan.approve':
-          return Promise.resolve({ approved: [tid(6)], task: nodes[4] });
         case 'web.login':
           return Promise.resolve({ url: 'http://127.0.0.1:4797/login?t=abc', expiresAt: AT });
         default:
@@ -424,7 +422,7 @@ describe('capi tui app', () => {
     expect(w.out().endsWith('\x1b[?1049l')).toBe(true);
   });
 
-  test('p picks a plan option and A approves the plan, each after a second press (#108)', async () => {
+  test('p picks a plan option after a second press (#108)', async () => {
     const w = world({ plan: true });
     void w.store.start();
     void w.app.run();
@@ -450,20 +448,14 @@ describe('capi tui app', () => {
       params: { id: tid(7), expectVersion: 1 },
     });
     s = screen(w.app);
-    expect(s).toContain('按 A 批准计划');
-
-    w.app.input('A');
-    expect(screen(w.app)).toContain('再按一次 A');
+    expect(s).toContain('看一遍子任务再批准计划');
+    // Any other key in between disarms the second press.
+    w.app.input('p');
     w.app.input('j');
-    w.app.input('A');
-    // Any other key in between disarms it.
-    expect(w.calls.some((c) => c.method === 'plan.approve')).toBe(false);
-    w.app.input('A');
+    w.app.input('k');
+    w.app.input('p');
     await tick();
-    expect(w.calls).toContainEqual({
-      method: 'plan.approve',
-      params: { id: tid(6), expectVersion: 2 },
-    });
+    expect(w.calls.filter((c) => c.method === 'plan.pick')).toHaveLength(1);
   });
 
   test('v switches the tree to a list; links open in the browser', async () => {

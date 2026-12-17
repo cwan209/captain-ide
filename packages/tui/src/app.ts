@@ -631,8 +631,8 @@ export class App {
       this.linksKey(k, tree?.nodes[0] ?? null);
       return;
     }
-    // A second p / A confirms only when nothing else was pressed in between.
-    if (k.name !== 'p' && k.name !== 'A') this.planArmed = null;
+    // A second p confirms only when nothing else was pressed in between.
+    if (k.name !== 'p') this.planArmed = null;
     if (this.moveTree(k)) return;
     const sel = tree?.sel;
     if (!sel) return;
@@ -681,9 +681,6 @@ export class App {
       case 'p':
         this.pickOption(sel);
         return;
-      case 'A':
-        this.approvePlan(tree.nodes[0] ?? null);
-        return;
     }
   }
 
@@ -701,25 +698,7 @@ export class App {
     this.planArmed = null;
     void this.act(
       () => this.deps.store.call('plan.pick', { id: sel.id, expectVersion: sel.version }),
-      `已选「${sel.title}」，看一遍子任务，按 A 批准计划`,
-    );
-  }
-
-  /** Approve the page's draft plan; twice, since it starts work. */
-  private approvePlan(root: TaskNode | null): void {
-    if (root?.phase !== 'draft') {
-      this.flash('这棵树不是待批准的计划', true);
-      return;
-    }
-    if (this.planArmed !== `approve:${root.id}`) {
-      this.planArmed = `approve:${root.id}`;
-      this.flash(`再按一次 A，批准「${root.title}」的计划并开始执行`);
-      return;
-    }
-    this.planArmed = null;
-    void this.act(
-      () => this.deps.store.call('plan.approve', { id: root.id, expectVersion: root.version }),
-      `已批准「${root.title}」`,
+      `已选「${sel.title}」，看一遍子任务再批准计划`,
     );
   }
 
