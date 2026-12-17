@@ -147,6 +147,9 @@ const MOVED_ON: ReadonlySet<AgentEvent['t']> = new Set([
 
 const DEFAULT_APPROVAL_WAIT_MS = 5 * 60_000;
 
+/** How a message-not-delivered ask begins: how the run's end finds it again. */
+const NOT_DELIVERED = 'A message could not be delivered safely';
+
 /**
  * Run use cases (§4.6): every entry point (socket, scheduler, subscriptions, recovery) calls these.
  * Process work goes to the Supervisor, translation to the adapter, state to the RunStore.
@@ -856,6 +859,13 @@ export class RunsService {
     // open it would sit in Needs you for good (#149).
     for (const ask of this.d.repo.openStuckOfRun(runId))
       this.d.repo.dismissAsk(ask.id, 'the run ended');
+    // Nor does a message it could not be given: there is no one left to give it to (a leader
+    // wrote to a worker that was finishing; the ask stayed in Needs you for good, 12/17).
+    for (const ask of this.d.repo.openOfRun(runId)) {
+      if (ask.kind === 'question' && ask.body.startsWith(NOT_DELIVERED)) {
+        this.d.repo.dismissAsk(ask.id, 'the run ended');
+      }
+    }
     this.d.repo.rerouteFromLeader(runId);
     // A long-lived headless run exits 1 after its stdin closes; that is a normal end (spike §3).
     const finished = this.finishing.delete(runId);
@@ -914,7 +924,7 @@ export class RunsService {
     this.needsUser(
       run,
       'message_not_delivered',
-      `A message could not be delivered safely (the agent was not at an empty prompt): ${text.slice(0, 200)}`,
+      `${NOT_DELIVERED} (the agent was not at an empty prompt): ${text.slice(0, 200)}`,
     );
     return 'asked_user';
   }

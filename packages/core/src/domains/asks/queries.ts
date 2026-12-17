@@ -126,6 +126,14 @@ export function openPermissionsOfRun(
 }
 
 /** Open `stuck` asks about a run: moot once the run has ended. */
+/** Every open ask about a run (its own, or about it, like a message it could not be given). */
+export function openOfRun(db: Db, runId: string): Ask[] {
+  return db
+    .prepare(`${ASK_SELECT} WHERE run_id = ? AND state = 'open' ORDER BY id`)
+    .all(runId)
+    .map(askFromRow);
+}
+
 export function openStuckOfRun(db: Db, runId: string): Ask[] {
   return db
     .prepare(`${ASK_SELECT} WHERE run_id = ? AND kind = 'stuck' AND state = 'open' ORDER BY id`)

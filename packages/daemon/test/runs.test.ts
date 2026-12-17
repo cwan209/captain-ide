@@ -205,9 +205,18 @@ describe('workspace trust (spike §8): never answered by keystroke, never writte
         .list({ state: 'open' })
         .items.filter((a) => a.runId === run.id && a.kind === 'stuck');
     expect(open()).toHaveLength(1);
+    const undelivered = () =>
+      t.daemon.core.query.asks
+        .list({ state: 'open' })
+        .items.filter((a) => a.runId === run.id && a.kind === 'question');
+    expect(undelivered().map((a) => a.body)).toEqual([
+      expect.stringContaining('could not be delivered safely'),
+    ]);
     await svc.stopRun(run.id, { force: true });
-    // #149: the run is over, so "it is stuck" is moot and must not linger in Needs you.
+    // #149: the run is over, so "it is stuck" is moot and must not linger in Needs you; nor does
+    // a message nobody is left to receive (12/17).
     await until(() => open().length === 0, 5000, 'stuck ask dismissed');
+    await until(() => undelivered().length === 0, 5000, 'undelivered ask dismissed');
   }, 20_000);
 });
 

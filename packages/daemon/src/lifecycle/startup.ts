@@ -300,6 +300,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     tickMs: config.captainTickMs,
   });
   const routing = new AsksService({ core: () => core, runs: () => runs.service, bus, log });
+  routing.start();
   const subscriptions = new SubscriptionsService({
     core: () => core,
     runs: () => runs.service,
@@ -491,6 +492,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       planReviews.stop();
       integration.stop();
       verify.stop();
+      routing.stop();
       await runs.stop('shutdown');
       await backups.stop();
       core.cmd.meta.cleanExit({ actor: 'system', now: clock.now() }, { epoch });

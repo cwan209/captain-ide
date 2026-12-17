@@ -168,6 +168,7 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
         openPermission: bind(db, askQuery.openPermission),
         openPermissionsOfRun: bind(db, askQuery.openPermissionsOfRun),
         openStuckOfRun: bind(db, askQuery.openStuckOfRun),
+        openOfRun: bind(db, askQuery.openOfRun),
       },
       captain: {
         history: bind(db, captainQuery.history),
