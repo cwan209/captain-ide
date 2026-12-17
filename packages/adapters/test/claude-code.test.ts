@@ -765,6 +765,17 @@ describe('role prompt', () => {
     expect(p).toContain('--intent verify');
   });
 
+  test('a leader never sends the person to push: who pushes is spelled out', () => {
+    const p = rolePrompt('leader');
+    expect(p).toContain('Pushing is never the person’s job');
+    expect(p).toContain('git push origin captain/<its task id>');
+    expect(p).toContain('never ask the person about a push');
+    const w = rolePrompt('worker');
+    expect(w).toContain('git push origin captain/<your task id>');
+    expect(w).toContain('needs nobody’s approval');
+    expect(w).toContain('Never ask the person to run git for you');
+  });
+
   test('a Chinese brief puts the task language in the system prompt', () => {
     const promptOf = (over: Partial<SpawnSpec>) => {
       const args = claude.plan(spec(over)).args;
