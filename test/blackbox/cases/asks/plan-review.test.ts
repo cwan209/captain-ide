@@ -58,6 +58,9 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
           m.body.includes('split API into two steps'),
       );
     }, 'the note at Captain');
+    // Once, as a send back; not again as a generic answer.
+    const { items: told } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
+    expect(told.filter((m) => m.body.includes('split API into two steps'))).toHaveLength(1);
     const { task: still } = await w.capJson<{ task: Task }>`task get ${root.id}`;
     expect(still.phase).toBe('draft');
     // No new review until the plan changes.

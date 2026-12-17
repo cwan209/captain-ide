@@ -704,7 +704,9 @@ function planLines(d: Data, rootId: string, body: string): string[] {
   // plan.submit's note follows a "---" line in the ask body (daemon plans/reviews.ts).
   const note = body.split('\n---\n')[1]?.trim() ?? '';
   const { drafts, missing, options } = planSummary(d, rootId);
-  const out = [`📝 计划草稿 · ${String(drafts)} 个任务`];
+  // Captain speaks of subtasks; counting the root too made the card disagree with it (Mac mini 12/17).
+  const kids = drafts - (d.nodes.find((x) => x.id === rootId)?.phase === 'draft' ? 1 : 0);
+  const out = [`📝 计划草稿 · ${kids > 0 ? `${String(kids)} 个子任务` : '1 个任务'}`];
   if (options > 0) out.push(`🔀 有 ${String(options)} 个拆分方案没选：在方案上按 p 两次选一个`);
   else if (missing.length > 0)
     out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);

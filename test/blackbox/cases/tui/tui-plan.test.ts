@@ -43,7 +43,7 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     await tui.waitFor('🙋 等你 (1)');
     tui.write(']');
     const card = await tui.waitFor('y 批准');
-    expect(card).toContain('📝 计划草稿 · 3 个任务');
+    expect(card).toContain('📝 计划草稿 · 2 个子任务');
     // Approve would refuse this plan: the card says why before anyone presses y.
     expect(card).toContain('1 个缺 brief 或完成条件：登录页面');
     // The draft children are drawn in the tree.
