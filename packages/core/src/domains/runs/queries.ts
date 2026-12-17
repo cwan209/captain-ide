@@ -68,12 +68,11 @@ export function record(db: Db, ref: string): RunRecord {
 }
 
 /**
- * One row per agent session with what it cost (§8.3). A resumed session reports a running total
- * that carries on from the process before it (Claude Code 2.1.351, both statusLine and stream-json,
- * measured on the Mac mini), so summing its runs would count the earlier spend twice: take each
- * session's highest total instead. Runs that never reported a cost count for nothing.
+ * One row per agent session with what it cost (§8.3). Each run stores only its own spend (a
+ * resumed session's carried-over total is taken off in run.usage, #182), so a session's cost is
+ * the sum of its runs. Runs that never reported a cost count for nothing.
  */
-export const SESSION_COSTS = `SELECT task_id, role, max(cost_usd) AS usd, max(cost_is_estimate) AS est
+export const SESSION_COSTS = `SELECT task_id, role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est
   FROM runs WHERE cost_usd IS NOT NULL GROUP BY coalesce(session_ref, id)`;
 
 /**

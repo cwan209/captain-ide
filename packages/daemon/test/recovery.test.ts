@@ -188,6 +188,7 @@ describe('reaper (§6.3)', () => {
       startedAt: new Date(base).toISOString(),
       lastSignalAt: new Date(base + at).toISOString(),
       lastOutputAt: null,
+      costBaseUsd: null,
       ...extra,
     }) as RunRecord;
   const limits = { silentMs: 15 * 60_000, startingMs: 60_000 };

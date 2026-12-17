@@ -206,9 +206,11 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
       .agentLog()
       .filter((e) => e.t === 'input' && typeof e['text'] === 'string')
       .map((e) => String(e['text']));
-    expect(inputs.some((t) => t.includes('Answer to your question') && t.includes('SQLite'))).toBe(
-      true,
-    );
+    const answer = inputs.find((t) => t.includes('Answer to your question'));
+    expect(answer).toContain('SQLite');
+    // Claude offers SendMessage for a peer's message, but nobody can receive it: a worker that
+    // replied that way got "No agent named 'run:r_…' is reachable" (Mac mini 12/17, #182).
+    expect(answer).toMatch(/Nobody can receive a SendMessage reply.*capi ask create/s);
 
     await w.cap`run stop ${worker.id} --yes`;
     await w.cap`run stop ${leader.id} --yes`;

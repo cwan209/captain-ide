@@ -101,6 +101,12 @@ interface Managed {
   /** Refreshes can overlap (timer and stop); a slow older one must not overwrite a newer record. */
   recordSeq: number;
   recordApplied: number;
+  /**
+   * proc.json writes, one at a time: two overlapping refreshes renamed the same tmp file and the
+   * second hit ENOENT, and a refresh still in flight at exit wrote the file back after it was
+   * removed (#182).
+   */
+  recordWrite: Promise<void>;
 }
 
 /**
@@ -296,6 +302,7 @@ export class Supervisor {
       takenOver: false,
       recordSeq: 0,
       recordApplied: 0,
+      recordWrite: Promise.resolve(),
     };
     m.procTimer.unref();
     keyframes.start();
@@ -321,6 +328,7 @@ export class Supervisor {
       for (const s of sinks) s.ended(final);
       sinks.clear();
       log.end();
+      await m.recordWrite;
       await rm(join(dir, 'proc.json'), { force: true });
       this.opts.hooks.exited(runId, final);
       return final;
@@ -347,7 +355,14 @@ export class Supervisor {
         tree: tree.map((p) => ({ pid: p.pid, start: p.start })),
         updatedAt: new Date().toISOString(),
       };
-      await writeProcRecord(join(this.runDir(m.runId), 'proc.json'), m.lastRecord);
+      const rec = m.lastRecord;
+      const write = m.recordWrite.then(async () => {
+        // The run ended while this waited: its proc.json is being removed, not refreshed.
+        if (!this.runs.has(m.runId)) return;
+        await writeProcRecord(join(this.runDir(m.runId), 'proc.json'), rec);
+      });
+      m.recordWrite = write.catch(() => undefined);
+      await write;
     } catch (err) {
       this.opts.log.warn('proc record refresh failed', { runId: m.runId, ...errorFields(err) });
     }

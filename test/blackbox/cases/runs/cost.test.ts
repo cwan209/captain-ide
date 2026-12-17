@@ -67,6 +67,11 @@ describe.skipIf(!realDaemonAvailable())('cost per task and tree', { timeout: 90_
     expect(all.tasks).toEqual({ usd: 0.5, isEstimate: true, sessions: 2 });
     // Headless Captain: exact, from its stream-json result; never part of a task's cost.
     expect(all.captain).toMatchObject({ isEstimate: false, sessions: 1 });
+    // Headless Captain has no statusLine: its context use comes from the stream (#182).
+    const captainRun = (await w.capJson<{ items: Run[] }>`run list --limit 20`).items.find(
+      (r) => r.role === 'captain',
+    );
+    expect(captainRun).toMatchObject({ ctxTokens: 20000, ctxWindow: 200000, ctxPct: 10 });
     expect(all.byRole.worker.usd).toBe(0.5);
     expect(all.byRole.captain.usd).toBe(all.captain?.usd);
     const tree = await w.capJson<Costs>`run cost ${root.id}`;
@@ -89,10 +94,13 @@ describe.skipIf(!realDaemonAvailable())('cost per task and tree', { timeout: 90_
       const all = (await w.capJson<{ items: Run[] }>`run list --limit 20`).items;
       const r = all.find((x) => x.resumedFrom === run.id);
       next = r?.id ?? '';
-      return r?.costUsd === 0.5;
+      return r?.costUsd === 0.25;
     });
     expect(next).not.toBe('');
-    // Two runs on one session reporting 0.25 then 0.5 cost 0.5, not 0.75.
+    // The session reported 0.25 then 0.5: each run shows what it spent (#182), so the run list
+    // adds up to the session's cost instead of 0.75.
+    const runs = (await w.capJson<{ items: Run[] }>`run list --limit 20`).items;
+    expect(runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0)).toBe(0.5);
     expect((await badges(w, task.id)).costUsd).toBe(0.5);
     expect((await w.capJson<Costs>`run cost ${task.id}`).tasks).toEqual({
       usd: 0.5,
