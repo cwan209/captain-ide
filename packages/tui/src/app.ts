@@ -1,7 +1,16 @@
 import type { Credential, TaskNode } from '@captain/protocol';
 import { hitAt, type HitTarget } from './hits.ts';
 import { type InputEvent, type Key, KeyParser, type Mouse } from './keys.ts';
-import { type Data, linksOf, rootOf, runOf, subtree, topLevel, treeItems } from './model.ts';
+import {
+  type Data,
+  type Link,
+  linksOf,
+  rootOf,
+  runOf,
+  subtree,
+  topLevel,
+  treeItems,
+} from './model.ts';
 import { diff, Grid } from './screen.ts';
 import type { Store } from './store.ts';
 import { type OpenTerminal, TermPane } from './termpane.ts';
@@ -15,6 +24,7 @@ import {
   type Menu,
   type MenuAction,
   nextNeedsYou,
+  stepTree,
   openTask,
   type Prompt,
   type Ui,
@@ -28,6 +38,7 @@ import {
   drawMenu,
   drawOutput,
   captainTerminal,
+  focusId,
   drawTask,
   type Output,
 } from './views.ts';
@@ -179,6 +190,12 @@ export class App {
     }
     const tree = currentTree(d, this.ui);
     if (tree) {
+      if (tree.sel) {
+        this.deps.store.watchCode(tree.sel.id);
+        // Another node means other rows: start the Links cursor at the top again.
+        if (this.lastFocus !== tree.sel.id) this.ui.linkIdx = 0;
+        this.lastFocus = tree.sel.id;
+      }
       for (const n of tree.nodes) this.deps.store.watchLinks(n.id);
       for (const l of linksOf(d, tree.nodes))
         if (l.group === 'PR' && l.url) this.deps.store.watchPr(l.url);
@@ -601,6 +618,10 @@ export class App {
       this.menuForSelection();
       return;
     }
+    if (k.name === '}' || k.name === '{') {
+      stepTree(d, ui, k.name === '}' ? 1 : -1);
+      return;
+    }
     if (k.name === 'c') {
       ui.homeFocus = 'chat';
       return;
@@ -657,6 +678,7 @@ export class App {
         if (!sel) return;
         if (k.name === 'enter') openTask(d, ui, sel.id);
         else if (k.name === 'i') ui.inline = { nodeId: sel.id, text: '' };
+        else if (k.name === 't') this.verify(sel);
         return;
       }
       case 'links':
@@ -676,6 +698,10 @@ export class App {
     }
     if (k.name === ']') {
       nextNeedsYou(d, ui);
+      return;
+    }
+    if (k.name === '}' || k.name === '{') {
+      stepTree(d, ui, k.name === '}' ? 1 : -1);
       return;
     }
     if (k.name === 'v') {
@@ -706,6 +732,9 @@ export class App {
         return;
       case 'i':
         ui.inline = { nodeId: sel.id, text: '' };
+        return;
+      case 't':
+        this.verify(sel);
         return;
       case 'y':
         if (ask?.kind === 'permission')
@@ -743,6 +772,18 @@ export class App {
     }
   }
 
+  /**
+   * `t`: check the node's work again (task.verify: verify commands, then a verifier against its
+   * acceptance). The daemon closes the node's old verify_fail ask; a new result comes back as a
+   * verdict on the node, and as a new ask if it fails again.
+   */
+  private verify(n: TaskNode): void {
+    void this.act(
+      () => this.deps.store.call('task.verify', { id: n.id }),
+      `已开始重验「${n.title}」`,
+    );
+  }
+
   /** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
   private leaderFor(n: TaskNode): string | null {
     const d = this.data;
@@ -758,24 +799,69 @@ export class App {
   }
 
   private linksKey(k: Key, root: TaskNode | null): void {
-    const d = this.data;
-    const links = root ? linksOf(d, subtree(d, root.id)) : [];
+    const links = this.links(root);
     if (k.name !== 'r') this.readyArmed = null;
     if (k.name === 'j' || k.name === 'down')
       this.ui.linkIdx = Math.min(links.length - 1, this.ui.linkIdx + 1);
     else if (k.name === 'k' || k.name === 'up') this.ui.linkIdx = Math.max(0, this.ui.linkIdx - 1);
     else if (k.name === 'o' || k.name === 'enter') {
       const l = links[this.ui.linkIdx];
+      if (l && this.openCodeLink(l)) return;
       if (l?.url) {
         this.deps.openUrl(l.url);
         this.flash(`已在浏览器打开 ${l.label}`);
       } else if (l) this.flash(l.label);
+    } else if (k.name === 't') {
+      const id = links[this.ui.linkIdx]?.verifyTaskId;
+      const n = id === undefined ? undefined : this.data.nodes.find((x) => x.id === id);
+      if (n) this.verify(n);
+      else this.flash('t 重验：选一行 verdict');
     } else if (k.name === 'u' || k.name === 'f' || k.name === 'r') {
       const l = links[this.ui.linkIdx];
       if (l?.group !== 'PR' || !l.url || !root) return;
       this.prAction(k.name, l.url, l.label, root);
     }
   }
+
+  /** The Links rows as drawn: the tree's links plus the selected node's files and verdict. */
+  private links(root: TaskNode | null): Link[] {
+    const d = this.data;
+    return root ? linksOf(d, subtree(d, root.id), focusId(d, this.ui)) : [];
+  }
+
+  /**
+   * 改动 rows: a file opens its patch in an overlay; an unmerged subtask is selected in the tree,
+   * which makes the panel show that subtask's own files (§19.3: select a node ↔ filter the diff).
+   */
+  private openCodeLink(l: Link): boolean {
+    if (l.child !== undefined) {
+      const tree = currentTree(this.data, this.ui);
+      if (tree) this.ui.treeSel.set(tree.rootId, l.child);
+      this.ui.linkIdx = 0;
+      this.flash(`已选中子任务：${l.label.replace(/^⏳ /, '')}`);
+      return true;
+    }
+    if (l.file === undefined) return false;
+    const { taskId, path } = l.file;
+    void this.deps.store.patch(taskId, path).then(
+      (p) => {
+        this.output = {
+          title: `diff ${path}${p.truncated ? ' · 太长，已截断' : ''}`,
+          text: p.text,
+          top: 0,
+          diff: true,
+        };
+        this.render();
+      },
+      (e: unknown) => {
+        this.flash(`看不了 diff：${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
+    return true;
+  }
+
+  /** The node the Links panel last showed, to reset its cursor when that changes. */
+  private lastFocus: string | null = null;
 
   /** The `r` waiting for its second press, so one stray key can't mark a PR ready. */
   private readyArmed: string | null = null;
@@ -1018,8 +1104,8 @@ export class App {
         if (ui.screen.kind === 'home') ui.homeFocus = 'links';
         else ui.taskFocus = 'links';
         if (double) {
-          const root = this.currentTop();
-          const l = root ? linksOf(d, subtree(d, root.id))[hit.index] : undefined;
+          const l = this.links(this.currentTop())[hit.index];
+          if (l && this.openCodeLink(l)) return;
           if (l?.url) {
             this.deps.openUrl(l.url);
             this.flash(`已在浏览器打开 ${l.label}`);

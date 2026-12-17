@@ -1,0 +1,5 @@
+# A worker whose Claude, while starting, writes back the ~/.claude.json it read at its start as
+# soon as someone else changes it (#149: that wiped trust written for the next run), then finishes.
+stale_write_ms: 1500
+steps:
+  - stop: 'Done.'

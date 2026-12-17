@@ -1,0 +1,9 @@
+# Captain judges the work simple: one approved top-level task, started right away.
+reply: 'Captain: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      T=$(capi task new "Raise a test PR" --phase approved --brief "open a PR" --acceptance "PR open" --json | $J data.task.id)
+      capi run start "$T" --json
+  - stop: 'Simple task: one worker, started.'

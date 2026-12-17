@@ -14,7 +14,7 @@
 #   --version <tag>      a release tag instead of the newest (stable if any, else prerelease)
 #   --workspace <dir>    the repository Captain works in (passed to the daemon)
 #   --no-launchd         install files only; do not register or start the daemon
-#   --no-desktop         accepted for the future Electron shell; nothing to skip yet
+#   --no-desktop         ignored (kept so old commands still work; there is no desktop app)
 #
 # What it does: download the pinned Node and check its SHA-256 → get the Captain tarball and its
 # signature → check the Ed25519 signature with that Node → unpack to ~/.captain/daemon/<hash>/ →

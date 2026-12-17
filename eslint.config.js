@@ -113,7 +113,7 @@ export default tseslint.config(
     rules: { 'no-restricted-exports': 'off' },
   },
 
-  // ui must run in Electron and in a plain browser: only Transport, never electron or node.
+  // ui runs in a plain browser: only Transport, never electron or node.
   {
     files: ['packages/ui/**/*.{ts,tsx}'],
     rules: {
@@ -131,39 +131,6 @@ export default tseslint.config(
       'no-restricted-globals': [
         'error',
         { name: 'fetch', message: 'ui talks to the daemon through Transport only.' },
-      ],
-    },
-  },
-
-  // desktop renderer runs in the sandboxed page: no Node, no electron (it only sees the bridge).
-  {
-    files: ['packages/desktop/src/renderer/**/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            restrict(
-              ['electron', 'electron/*', ...NODE_BUILTINS],
-              'the renderer is a sandboxed page: talk to main through window.captainBridge.',
-            ),
-          ],
-        },
-      ],
-    },
-  },
-
-  // preload is sandboxed too: electron's renderer modules only, no Node built-ins.
-  {
-    files: ['packages/desktop/src/preload/**/*.ts', 'packages/desktop/src/shared/**/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            restrict(NODE_BUILTINS, 'sandboxed preload: Node built-ins are not available.'),
-          ],
-        },
       ],
     },
   },

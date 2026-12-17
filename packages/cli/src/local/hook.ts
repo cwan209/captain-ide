@@ -208,6 +208,30 @@ function runUserStatusLine(cmd: string, input: string, timeoutMs: number): Promi
   });
 }
 
+/**
+ * PreToolUse for Bash: only a command Claude wants to run outside the sandbox matters. Agents'
+ * Bash is allowed by a rule that would approve that too, so it is turned into an ask: Claude then
+ * runs its permission flow, whose PermissionRequest hook puts it in Needs you (Luke 12/16: "don't
+ * just fail, ask me"). Deciding here as well asked the person twice: an allow from PreToolUse does
+ * not skip Claude's own check for leaving the sandbox (Mac mini, PR 120 round 2).
+ */
+export function preToolUseOutput(payload: unknown): string | null {
+  const p =
+    typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+  const input =
+    typeof p['tool_input'] === 'object' && p['tool_input'] !== null
+      ? (p['tool_input'] as Record<string, unknown>)
+      : {};
+  if (p['tool_name'] !== 'Bash' || input['dangerouslyDisableSandbox'] !== true) return null;
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'ask',
+      permissionDecisionReason: 'Runs outside the sandbox: the person decides.',
+    },
+  });
+}
+
 export async function runHook(
   argv: readonly string[],
   io: { stdin: NodeJS.ReadableStream; stdout: (s: string) => void } = {
@@ -242,6 +266,12 @@ export async function runHook(
         appendFile(join(dir, `${event}.jsonl`), `${JSON.stringify(payload)}\n`, { mode: 0o600 }),
       ),
     );
+  }
+  if (event === 'PreToolUse') {
+    const out = preToolUseOutput(payload);
+    if (out !== null) io.stdout(out);
+    await Promise.allSettled(work);
+    return 0;
   }
   const waits = WAITS_FOR_REPLY.has(event);
   work.push(

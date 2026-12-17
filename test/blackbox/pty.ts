@@ -59,24 +59,39 @@ export function ptyCapi(
   size = { cols: 140, rows: 40 },
   env: Readonly<Record<string, string>> = {},
 ): PtyCapi {
+  return ptyProcess(process.execPath, [CAP_BUNDLE, ...argv], {
+    cwd: w.repo,
+    env: {
+      ...w.env,
+      TERM: 'xterm-256color',
+      CAPTAIN_TUI_ENTRY: `${REPO_ROOT}/packages/tui/dist/capi-tui.mjs`,
+      ...env,
+    },
+    size,
+  });
+}
+
+/** A program under a pty, with the headless xterm that reads it (the smoke test renders it). */
+export interface PtyProcess extends PtyCapi {
+  term: InstanceType<typeof Terminal>;
+}
+
+/** Any command in a real pseudo-terminal, read back through a headless xterm. */
+export function ptyProcess(
+  file: string,
+  args: readonly string[],
+  opts: { cwd: string; env: NodeJS.ProcessEnv; size: { cols: number; rows: number } },
+): PtyProcess {
+  const { size } = opts;
   const term = new Terminal({ cols: size.cols, rows: size.rows, allowProposedApi: true });
   term.unicode.register(MODERN_WIDTHS);
   term.unicode.activeVersion = MODERN_WIDTHS.version;
   // A Python stdlib relay makes the pty: node-pty is a native module only core and daemon may use.
-  const p = spawn(
-    'python3',
-    [RELAY, String(size.cols), String(size.rows), '--', process.execPath, CAP_BUNDLE, ...argv],
-    {
-      cwd: w.repo,
-      env: {
-        ...w.env,
-        TERM: 'xterm-256color',
-        CAPTAIN_TUI_ENTRY: `${REPO_ROOT}/packages/tui/dist/capi-tui.mjs`,
-        ...env,
-      },
-      stdio: ['pipe', 'pipe', 'inherit'],
-    },
-  );
+  const p = spawn('python3', [RELAY, String(size.cols), String(size.rows), '--', file, ...args], {
+    cwd: opts.cwd,
+    env: opts.env,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
   let raw = '';
   p.stdout.on('data', (d: Buffer) => {
     raw += d.toString('utf8');
@@ -95,6 +110,7 @@ export function ptyCapi(
     return out.join('\n');
   };
   return {
+    term,
     screen,
     write: (d) => {
       p.stdin.write(d);

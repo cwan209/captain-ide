@@ -175,6 +175,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       onCriticalPath: false,
       currentRunId: liveRun(t.id)?.id ?? null,
       childCount: childrenOf(t.id).length,
+      verdict: null,
       badges: {
         total: sub.length,
         done: states.filter((s) => s === 'done').length,
@@ -190,6 +191,9 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
         costIsEstimate: [...runs.values()].some(
           (r) => r.taskId !== null && ids.has(r.taskId) && r.costIsEstimate,
         ),
+        ownCostUsd: [...runs.values()]
+          .filter((r) => r.taskId === t.id)
+          .reduce((n, r) => n + (r.costUsd ?? 0), 0),
       },
     };
   }
@@ -460,7 +464,13 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
 
     'ask.answer': (p) => {
       const a = resolve(asks, p.id, 'ask');
-      const next: Ask = { ...a, state: 'answered', answer: p.text, answeredAt: ts() };
+      const next: Ask = {
+        ...a,
+        state: 'answered',
+        answer: p.text,
+        answeredAt: ts(),
+        closedBy: 'user',
+      };
       asks.set(a.id, next);
       emit('ask.answered', a.id, { taskId: a.taskId });
       return { ask: next };
@@ -470,7 +480,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       const a = resolve(asks, p.id, 'ask');
       const answer =
         p.decision === 'allow' ? 'allow' : `deny${p.message === undefined ? '' : `: ${p.message}`}`;
-      const next: Ask = { ...a, state: 'answered', answer, answeredAt: ts() };
+      const next: Ask = { ...a, state: 'answered', answer, answeredAt: ts(), closedBy: 'user' };
       asks.set(a.id, next);
       emit('ask.answered', a.id, { taskId: a.taskId });
       return { ask: next };
@@ -486,7 +496,13 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
 
     'ask.dismiss': (p) => {
       const a = resolve(asks, p.id, 'ask');
-      const next: Ask = { ...a, state: 'dismissed', answeredAt: ts() };
+      const next: Ask = {
+        ...a,
+        state: 'dismissed',
+        answeredAt: ts(),
+        closedBy: 'user',
+        closeReason: p.reason ?? null,
+      };
       asks.set(a.id, next);
       emit('ask.dismissed', a.id, { taskId: a.taskId });
       return { ask: next };
@@ -593,6 +609,39 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
     },
 
     'connector.remove': (p) => ({ removed: connectors.delete(p.name) }),
+
+    // #107: a small made-up diff per task, so the code panels have something to show.
+    'code.diff': (p) => {
+      const t = getTask(p.taskId);
+      const file = `src/${t.id.slice(-4)}.ts`;
+      return {
+        taskId: t.id,
+        view: 'worktree',
+        base: 'HEAD',
+        head: 'worktree',
+        files: [
+          {
+            path: file,
+            oldPath: null,
+            status: 'modified',
+            additions: 2,
+            deletions: 1,
+            binary: false,
+            tasks: [],
+          },
+        ],
+        pending: [],
+        overlaps: [],
+        patch:
+          p.path === undefined
+            ? null
+            : `diff --git a/${file} b/${file}\n@@ -1,2 +1,3 @@\n-old line\n+new line\n+another\n context\n`,
+        truncated: false,
+        note: null,
+      };
+    },
+    'verdict.list': () => ({ items: [] }),
+    'task.commits': () => ({ branch: null, baseSha: null, mergedSha: null, items: [] }),
   };
 
   function captainRun(): Run {

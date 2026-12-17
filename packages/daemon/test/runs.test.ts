@@ -186,7 +186,8 @@ describe('workspace trust (spike §8): never answered by keystroke, never writte
   });
 
   test('dialog on screen: reported as blocked → stuck, nothing typed', async () => {
-    const { start, needs, svc } = await setup('unknown');
+    const t = await setup('unknown');
+    const { start, needs, svc } = t;
     const cwd = workdir();
     writeFileSync(`${cwd}/.fake-untrusted`, '');
     const run = await start(cwd);
@@ -199,7 +200,14 @@ describe('workspace trust (spike §8): never answered by keystroke, never writte
     // A message now must not be typed into the dialog.
     expect(await svc.sendToRun(run.id, 'yes', 'user')).toBe('asked_user');
     expect(svc.get(run.id).state).toBe('stuck');
+    const open = () =>
+      t.daemon.core.query.asks
+        .list({ state: 'open' })
+        .items.filter((a) => a.runId === run.id && a.kind === 'stuck');
+    expect(open()).toHaveLength(1);
     await svc.stopRun(run.id, { force: true });
+    // #149: the run is over, so "it is stuck" is moot and must not linger in Needs you.
+    await until(() => open().length === 0, 5000, 'stuck ask dismissed');
   }, 20_000);
 });
 

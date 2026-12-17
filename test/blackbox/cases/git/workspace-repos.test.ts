@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Run, Task } from '@captain/protocol';
+import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
@@ -73,5 +73,46 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
 
     const report = await checkInvariants(w);
     expect(report.violations).toEqual([]);
+  });
+
+  test('each repository runs its own verify commands', async () => {
+    const ws = workspace();
+    const w = await world({
+      agents: { worker: 'complete-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_WORKSPACE: ws, CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    writeFileSync(
+      join(w.home, 'config.json'),
+      JSON.stringify({
+        verify: { commands: ['true'], repos: { alpha: ['echo alpha-check broke >&2; exit 4'] } },
+      }),
+    );
+    const start = async (title: string, repo: string) => {
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${title} --repo ${repo} --brief ${'do it'} --acceptance ${'it works'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      return { task, run };
+    };
+    const a = await start('In alpha', 'alpha');
+    const b = await start('In beta', 'beta');
+
+    const end = Date.now() + 60_000;
+    const asksOf = async (id: string) =>
+      (await w.capJson<{ items: Ask[] }>`ask list --task-id ${id}`).items;
+    const intentOf = async (id: string) =>
+      (await w.capJson<{ task: Task }>`task get ${id}`).task.intent;
+    while (
+      !(await asksOf(a.task.id)).some((x) => x.kind === 'verify_fail') ||
+      (await intentOf(b.task.id)) !== 'done'
+    ) {
+      if (Date.now() > end) throw new Error('timed out waiting for both verifications');
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    // alpha's own command failed; beta, with no entry, used the shared one and passed.
+    const [ask] = await asksOf(a.task.id);
+    expect(ask?.body).toMatch(/alpha-check broke/);
+    await w.cap`run stop ${a.run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });

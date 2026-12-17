@@ -26,7 +26,7 @@ const PART_OF = new Map<string, Part>([
 
 /**
  * The daemon's state for the views. Simple on purpose: any event of a kind refetches that kind's
- * list (task.tree, run.list, ask.list, captain.history), never patches it by hand, so the TUI can't
+ * list (task.tree, run.list, ask.trees, captain.history), never patches it by hand, so the TUI can't
  * drift from what the daemon derives (badges, display state).
  */
 export class Store {
@@ -37,6 +37,9 @@ export class Store {
   private linkTasks = new Set<string>();
   private prUrls = new Set<string>();
   private prTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Tasks whose diff a panel shows, newest last; a few, since each is a git call. */
+  private codeTasks: string[] = [];
+  private codeTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private readonly listeners: (() => void)[] = [];
 
@@ -78,6 +81,7 @@ export class Store {
         await this.refresh(['tree', 'runs', 'asks', 'captain']);
         this.set({ connected: true, loaded: true, error: null });
         for (const url of this.prUrls) void this.loadPr(url);
+        for (const t of this.codeTasks) void this.loadCode(t);
         await closed;
       } catch (e) {
         this.set({ error: e instanceof Error ? e.message : String(e) });
@@ -92,6 +96,7 @@ export class Store {
   stop(): void {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.codeTimer) clearTimeout(this.codeTimer);
     this.conn?.close();
   }
 
@@ -112,7 +117,42 @@ export class Store {
     void this.loadLinks(taskId);
   }
 
+  /** The task in focus (task page selection, Home's top-level task): keep its diff fresh. */
+  watchCode(taskId: string): void {
+    if (this.codeTasks.at(-1) === taskId) return;
+    const known = this.codeTasks.includes(taskId);
+    this.codeTasks = [...this.codeTasks.filter((t) => t !== taskId), taskId].slice(-4);
+    if (!known || !this.data.diffs.has(taskId)) void this.loadCode(taskId);
+  }
+
+  private async loadCode(taskId: string): Promise<void> {
+    try {
+      const diff = await this.call('code.diff', { taskId });
+      const diffs = new Map(this.data.diffs);
+      diffs.set(taskId, diff);
+      this.set({ diffs });
+    } catch {
+      // An older daemon without code.* or a dropped connection: no 改动 rows, the rest still works.
+    }
+  }
+
+  /** One file's patch in a task's diff (enter on a 改动 row). */
+  async patch(taskId: string, path: string): Promise<{ text: string; truncated: boolean }> {
+    const r = await this.call('code.diff', { taskId, path });
+    return {
+      text: r.patch ?? '（二进制文件，没有文本 diff）',
+      truncated: r.truncated,
+    };
+  }
+
   private onEvent(e: Event): void {
+    if ((e.entity === 'task' || e.entity === 'run') && this.codeTasks.length > 0) {
+      // Commits and merges show up as task or run events; re-read after the burst.
+      this.codeTimer ??= setTimeout(() => {
+        this.codeTimer = null;
+        for (const t of this.codeTasks) void this.loadCode(t);
+      }, 500);
+    }
     if (e.entity === 'source') {
       // A poll saw something: refresh the PR rows, once per burst.
       this.prTimer ??= setTimeout(() => {
@@ -151,13 +191,19 @@ export class Store {
             return;
           }
           case 'runs': {
-            const r = await this.call('run.list', { limit: 500 });
+            const [r, c] = await Promise.all([
+              this.call('run.list', { limit: 500 }),
+              // Usage reports are run events, so Captain's spend refreshes with the runs.
+              this.call('run.cost', {}).catch(() => null),
+            ]);
             patch.runs = new Map(r.items.map((x) => [x.id, x]));
+            patch.captainCost = c?.captain ?? null;
             return;
           }
           case 'asks': {
-            const r = await this.call('ask.list', { state: 'open', routeTo: 'user', limit: 500 });
-            patch.asks = [...r.items].reverse();
+            const r = await this.call('ask.trees', { routeTo: 'user' });
+            patch.askTrees = r.trees;
+            patch.asks = [...r.trees.flatMap((t) => t.asks), ...r.loose];
             return;
           }
           case 'captain': {

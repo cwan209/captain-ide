@@ -79,13 +79,13 @@ export interface VerifyDeps {
   sendToRun(runId: RunId, text: string): Promise<unknown>;
   stopRun(runId: RunId): Promise<unknown>;
   /** The task's worktree, created if needed (the git domain's ensure). */
-  worktreeOf(taskId: TaskId): Promise<{ path: string; baseSha: string }>;
+  worktreeOf(taskId: TaskId): Promise<{ path: string; baseSha: string; repo: string }>;
   /** HEAD plus `git status --porcelain` of the task's worktree: what a verifier may not change. */
   worktreeState(taskId: TaskId): Promise<string>;
   /** `leader:<run>` when the task has a live leader above it, else `user` (asks routing, §5.4). */
   routeFor(taskId: TaskId): RouteTo;
-  /** Workspace `verify.commands` (§4.10, §15), read when a verification starts. */
-  commands(): readonly string[];
+  /** `verify.commands` for a repository (§4.10, §15.1), read when a verification starts. */
+  commands(repo: string): readonly string[];
   bus: Bus;
   log: Logger;
   now(): string;
@@ -144,9 +144,10 @@ export class VerifyService {
     }
     this.inFlight.set(task.id, 'commands');
     try {
+      this.supersedeFailAsks(task.id);
       const worker = this.workerOf(task.id);
       const wt = await this.d.worktreeOf(task.id);
-      const commands = this.d.commands();
+      const commands = this.d.commands(wt.repo);
       const results: CommandResult[] = [];
       for (const command of commands) {
         const r = await this.runCommand(command, wt.path, this.d.commandTimeoutMs);
@@ -182,6 +183,23 @@ export class VerifyService {
     } catch (err) {
       this.inFlight.delete(task.id);
       throw err;
+    }
+  }
+
+  /**
+   * A new verification answers the last one's verify_fail ask: it would otherwise stay in Needs you
+   * next to the new result (`t` in the TUI re-verifies straight from that ask).
+   */
+  private supersedeFailAsks(taskId: TaskId): void {
+    const core = this.d.core();
+    const { items } = core.query.asks.list({ taskId, state: 'open', limit: 200 });
+    for (const ask of items) {
+      if (ask.kind !== 'verify_fail') continue;
+      const out = core.cmd.asks.dismiss(
+        { actor: 'system', now: this.d.now() },
+        { id: ask.id, reason: 'verified again' },
+      );
+      this.d.bus.emit('core.events', out.events);
     }
   }
 
@@ -485,7 +503,7 @@ export class VerifyService {
         '## How to check',
         `- What changed: \`git status\`, \`git log --oneline ${baseSha}..HEAD\`, \`git diff ${baseSha}\` (includes uncommitted work).`,
         commands.length === 0
-          ? '- No verify commands are configured for this workspace.'
+          ? '- No verify commands are configured for this repository.'
           : `- These already passed here: ${commands.map((c) => `\`${c}\``).join(', ')}.`,
         evidence.length === 0
           ? '- The worker logged no evidence.'
@@ -493,7 +511,9 @@ export class VerifyService {
       ].join('\n'),
       [
         '## Report',
-        'Count the acceptance criteria. For each, decide from what you read whether it holds. Then run exactly once:',
+        // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a criterion and
+        // returned partial four times. Only the acceptance criteria count.
+        'Count the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:',
         '`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary "<one line per criterion that does not hold, with why; or: all N criteria hold>"`',
         'pass = every criterion holds; partial = some do; fail = none do, or the work is missing.',
         'You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. Always record a verdict before you stop, even an uncertain one.',

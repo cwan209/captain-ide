@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
-import { DisplayStateSchema, SizeSchema, TaskIntentSchema, TaskPhaseSchema } from '../enums.ts';
+import {
+  DisplayStateSchema,
+  SizeSchema,
+  TaskIntentSchema,
+  TaskPhaseSchema,
+  VerdictResultSchema,
+} from '../enums.ts';
 import { RunIdSchema, TaskIdSchema } from '../ids.ts';
 
 /** A task definition (§5.2). Runs are separate (run.ts): one task, many runs. */
@@ -46,12 +52,27 @@ export const TaskBadgesSchema = z.object({
   running: z.int().nonnegative(),
   failed: z.int().nonnegative(),
   asksForUser: z.int().nonnegative(),
-  /** Cost of every run on the task and below it (§8.3), in USD. */
+  /**
+   * Cost of every run on the task and below it (§8.3), in USD: workers, leaders and verifiers,
+   * archived children included (money spent stays spent). Captain's runs belong to no task.
+   */
   costUsd: z.number().nonnegative(),
   /** Part of costUsd is a client-side estimate (statusLine), not a billed figure. */
   costIsEstimate: z.boolean(),
+  /** Cost of this task's own runs only, children left out. */
+  ownCostUsd: z.number().nonnegative(),
 });
 export type TaskBadges = z.infer<typeof TaskBadgesSchema>;
+
+/** The newest verdict on a task, as tree views show it: `PASS`, `PARTIAL 10/12`, `FAIL`. */
+export const VerdictBriefSchema = z.object({
+  stage: z.enum(['commands', 'verifier']),
+  result: VerdictResultSchema,
+  passed: z.int().nonnegative().nullable(),
+  total: z.int().nonnegative().nullable(),
+  createdAt: TimestampSchema,
+});
+export type VerdictBrief = z.infer<typeof VerdictBriefSchema>;
 
 /** A task plus everything core derives about it. Derived fields are read-only. */
 export const TaskNodeSchema = TaskSchema.extend({
@@ -62,6 +83,8 @@ export const TaskNodeSchema = TaskSchema.extend({
   currentRunId: RunIdSchema.nullable(),
   childCount: z.int().nonnegative(),
   badges: TaskBadgesSchema,
+  /** The task's newest verdict (§5.3); null when it was never verified. Since 1.5.0. */
+  verdict: VerdictBriefSchema.nullable(),
 });
 export type TaskNode = z.infer<typeof TaskNodeSchema>;
 

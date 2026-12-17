@@ -21,7 +21,9 @@ export const DANGEROUS_BASH: readonly string[] = [
   'Bash(git push * -d *)',
   'Bash(git push *--mirror*)',
   'Bash(git push *--all*)',
-  'Bash(git push *:*)',
+  // Any refspec (`:branch` deletes it, `HEAD:main` writes main). Not `*:*`: Claude Code reads a
+  // trailing `:*` as its old prefix form and the rule never matched (#147). `**` is two wildcards.
+  'Bash(git push *:**)',
   'Bash(git push * main)',
   'Bash(git push * master)',
   'Bash(gh pr merge*)',
@@ -52,15 +54,14 @@ export const DANGEROUS_BASH: readonly string[] = [
 ];
 
 /**
- * Every agent role but Captain: Bash runs without asking, except DANGEROUS_BASH. The sandbox is
- * never left: a command it stops fails instead of being retried outside, because a broad `Bash`
- * allow rule would approve that retry too and the sandbox would bound nothing. An agent that needs
- * more than its sandbox gives asks the person itself (`capi ask`).
+ * Every agent role but Captain: Bash runs without asking, except DANGEROUS_BASH. A broad `Bash`
+ * allow rule would also approve a retry outside the sandbox; for a worker, Captain's PreToolUse
+ * hook turns such a retry into a question in Needs you (Luke 12/16: "don't just fail, ask me").
+ * Leaders and verifiers never leave their sandbox: nothing they do should wait on a person.
  */
 const OPEN_BASH = {
   allowRules: ['Bash', 'Read', 'Grep', 'Glob'],
   denyRules: DANGEROUS_BASH,
-  sandboxEscape: false,
 } as const satisfies RunPolicy;
 
 /**
@@ -68,7 +69,7 @@ const OPEN_BASH = {
  * directory; these are refused as well, so a gap in the sandbox (Mac mini 12/16: Claude opened the
  * git directory on its own) still leaves a leader unable to commit.
  */
-const GIT_WRITES: readonly string[] = [
+export const GIT_WRITES: readonly string[] = [
   'add',
   'am',
   'apply',
@@ -108,6 +109,20 @@ export const LEADER_POLICY = {
 } as const satisfies RunPolicy;
 
 /**
+ * A worker's worktree and branch are the task's: the daemon merges and attaches by that branch.
+ * Luke's global CLAUDE.md (read by agents, Luke 12/17) says to start a worktree for any change, and
+ * a worker that followed it committed on a branch of its own, out of the task's sight (Mac mini,
+ * PR 120 round 2). So a worker or verifier may not make worktrees or move to another branch.
+ */
+export const STAY_ON_TASK_BRANCH: readonly string[] = [
+  'Bash(git worktree *)',
+  'Bash(git switch *)',
+  'Bash(git checkout -b*)',
+  'Bash(git checkout -B*)',
+  'Bash(git checkout --orphan*)',
+];
+
+/**
  * The role's own rules merged with the run's: a caller's policy adds to a worker's or verifier's,
  * never drops the deny list. A leader's lock wins over whatever the caller passed.
  */
@@ -128,7 +143,7 @@ export function withRoleRules(role: Role, policy: RunPolicy | undefined): RunPol
   return {
     ...base,
     allowRules: [...OPEN_BASH.allowRules, ...(base.allowRules ?? [])],
-    denyRules: [...OPEN_BASH.denyRules, ...(base.denyRules ?? [])],
-    sandboxEscape: false,
+    denyRules: [...OPEN_BASH.denyRules, ...STAY_ON_TASK_BRANCH, ...(base.denyRules ?? [])],
+    sandboxEscape: role === 'worker',
   };
 }

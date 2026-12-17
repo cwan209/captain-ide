@@ -48,6 +48,7 @@ function trimEvidence(text: string): string {
 export class Recorder {
   readonly results: StepResult[] = [];
   private page: Page | undefined;
+  private beforeShot: (() => Promise<void>) | undefined;
 
   private readonly reportDir: string;
   private readonly log: (line: string) => void;
@@ -57,8 +58,10 @@ export class Recorder {
     this.log = log;
   }
 
-  attachPage(page: Page | undefined): void {
+  /** `beforeShot` redraws the page first (the TUI journey draws the terminal into it). */
+  attachPage(page: Page | undefined, beforeShot?: () => Promise<void>): void {
     this.page = page;
+    this.beforeShot = beforeShot;
   }
 
   failed(): boolean {
@@ -114,6 +117,7 @@ export class Recorder {
     if (this.page === undefined || this.page.isClosed()) return undefined;
     const file = `${String(this.results.length + 1).padStart(2, '0')}-${id}.png`;
     try {
+      await this.beforeShot?.();
       await this.page.screenshot({ path: join(this.reportDir, file), fullPage: false });
       return file;
     } catch {

@@ -4,6 +4,8 @@ import type { HitTarget } from './hits.ts';
 import {
   type Data,
   type Link,
+  batchOf,
+  GROUP_ORDER,
   linksOf,
   metaOf,
   progress,
@@ -11,12 +13,15 @@ import {
   subtree,
   topLevel,
   treeItems,
+  isVerifying,
+  verdictText,
+  usd,
 } from './model.ts';
 import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
 import { drawBoxes, drawList, layoutBoxes, listOrder, scrollTo } from './tree.ts';
-import { type Archived, asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
+import { type Archived, asksFor, currentTree, homeRoot, reviewPos, type Ui } from './ui.ts';
 import { fit, textWidth, truncate, wrap } from './width.ts';
 
 export interface Frame {
@@ -60,6 +65,9 @@ export function captainLabel(d: Data, now = Date.now()): string {
       ? null
       : `checkpoint ${ago(Date.parse(d.captain.lastCheckpointAt), now)}`,
   ].filter((x) => x !== null);
+  // Captain's own spend, apart from the tasks': an idle Captain still costs (checkpoints, polls).
+  const c = d.captainCost;
+  if (c !== null && c.sessions > 0) parts.push(usd(c.usd, c.isEstimate));
   const rest = parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
   return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${rest}`;
 }
@@ -71,6 +79,20 @@ export function ago(at: number, now: number): string {
   if (s < 3600) return `${String(Math.floor(s / 60))} 分钟前`;
   if (s < 86_400) return `${String(Math.floor(s / 3600))} 小时前`;
   return `${String(Math.floor(s / 86_400))} 天前`;
+}
+
+/** Needs you rows: a header per tree (`▾ title · N`) with its asks, then asks about no task. */
+function needsRows(d: Data): { text: string; index: number | null }[] {
+  const out: { text: string; index: number | null }[] = [];
+  const grouped = d.askTrees.length > 0;
+  for (const t of d.askTrees) {
+    out.push({ text: `▾ ${t.title} · ${String(t.asks.length)}`, index: null });
+    for (const a of t.asks) out.push({ text: askLine(d, a), index: d.asks.indexOf(a) });
+  }
+  const loose = d.asks.filter((a) => !d.askTrees.some((t) => t.asks.includes(a)));
+  if (grouped && loose.length > 0) out.push({ text: '▾ captain', index: null });
+  for (const a of loose) out.push({ text: askLine(d, a), index: d.asks.indexOf(a) });
+  return out;
 }
 
 function askLine(d: Data, a: Ask): string {
@@ -93,7 +115,7 @@ export function drawHome(g: Grid, d: Data, ui: Ui, pane: TermPane | null = null)
   const listH = Math.max(4, Math.min(tops.length + 2, Math.floor(H * 0.3)));
 
   // Left: Needs you over the Captain chat.
-  let needsH = Math.max(4, Math.min(d.asks.length + 3, Math.floor(H * 0.4)));
+  let needsH = Math.max(4, Math.min(needsRows(d).length + 3, Math.floor(H * 0.4)));
   if (empty) needsH = Math.max(needsH, listH);
   const needs = panel(
     g,
@@ -104,12 +126,23 @@ export function drawHome(g: Grid, d: Data, ui: Ui, pane: TermPane | null = null)
     { kind: 'home-focus', focus: 'needs' },
   );
   if (d.asks.length === 0) g.text(needs.x, needs.y, '没有等你的事', S.dim, needs);
-  d.asks.slice(0, needs.h - (ui.homeFocus === 'needs' ? 1 : 0)).forEach((a, i) => {
-    const sel = ui.homeFocus === 'needs' && i === ui.needsIdx;
+  // Grouped tree by tree (design §2): a header per tree, its asks under it.
+  const rows = needsRows(d);
+  const room = needs.h - (ui.homeFocus === 'needs' ? 1 : 0);
+  // Keep the selected ask in view when the list is longer than the panel.
+  const selRow = rows.findIndex((r) => r.index === ui.needsIdx);
+  const top = Math.max(0, Math.min(selRow - room + 1, rows.length - room));
+  rows.slice(top, top + room).forEach((r, i) => {
+    const y = needs.y + i;
+    if (r.index === null) {
+      g.text(needs.x, y, r.text, S.title, needs);
+      return;
+    }
+    const sel = ui.homeFocus === 'needs' && r.index === ui.needsIdx;
     const st = sel ? S.selected : S.text;
-    if (sel) g.fill({ x: needs.x, y: needs.y + i, w: needs.w, h: 1 }, st);
-    g.hit({ x: needs.x, y: needs.y + i, w: needs.w, h: 1 }, { kind: 'needs', index: i });
-    g.text(needs.x, needs.y + i, `${sel ? '▸ ' : '  '}${askLine(d, a)}`, st, needs);
+    if (sel) g.fill({ x: needs.x, y, w: needs.w, h: 1 }, st);
+    g.hit({ x: needs.x, y, w: needs.w, h: 1 }, { kind: 'needs', index: r.index });
+    g.text(needs.x, y, `${sel ? '▸ ' : '  '}${r.text}`, st, needs);
   });
   if (ui.homeFocus === 'needs' && d.asks.length > 0)
     g.text(needs.x, needs.y + needs.h - 1, 'enter 进详情', S.dim, needs);
@@ -232,7 +265,11 @@ function drawProgress(t: TaskNode): { text: string; barW: number } {
   const barW = 12;
   const asks = t.badges.asksForUser > 0 ? `  🙋${t.badges.asksForUser}` : '';
   const failed = t.badges.failed > 0 ? `  ❌${t.badges.failed}` : '';
-  return { text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}`, barW };
+  const spent = t.badges.costUsd > 0 ? `  ${usd(t.badges.costUsd, t.badges.costIsEstimate)}` : '';
+  return {
+    text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}${spent}`,
+    barW,
+  };
 }
 
 function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } | null {
@@ -339,6 +376,7 @@ function drawTreePanel(
 }
 
 const ACTIONS: Record<Link['group'], string> = {
+  改动: 'enter 看 diff',
   PR: 'u 刷新 o 打开 f 修 r ready',
   证据: 'enter 看',
   Wiki: 'enter 看',
@@ -347,9 +385,14 @@ const ACTIONS: Record<Link['group'], string> = {
 
 /** Red for what needs action, green for done or ready, dim otherwise. */
 function statusStyle(status: string): Style {
-  if (/❌|要改|冲突/.test(status)) return S.red;
+  if (/❌|要改|冲突|⚠/.test(status)) return S.red;
   if (/✅|已合并/.test(status)) return S.green;
   return S.dim;
+}
+
+/** The task whose files and verdict the Links panel shows: the selected node. */
+export function focusId(d: Data, ui: Ui): string | null {
+  return currentTree(d, ui)?.sel?.id ?? null;
 }
 
 function drawLinks(
@@ -362,49 +405,62 @@ function drawLinks(
   target: HitTarget,
 ): void {
   const area = panel(g, r, 'Links', focused, undefined, target);
-  const links = linksOf(d, nodes);
+  const links = linksOf(d, nodes, focusId(d, ui));
   if (links.length === 0) {
     g.text(area.x, area.y, '还没有链接', S.dim, area);
     return;
   }
-  let y = area.y;
+  // Lay the rows out first, then scroll so the selected one (and its key hint) is in view.
+  type Row =
+    { kind: 'head'; text: string } | { kind: 'link'; i: number } | { kind: 'hint'; text: string };
+  const rows: Row[] = [];
   let i = 0;
-  for (const group of ['PR', '证据', 'Wiki', '计划'] as const) {
-    const rows = links.filter((l) => l.group === group);
-    if (rows.length === 0) continue;
-    if (y >= area.y + area.h) break;
-    g.text(area.x, y++, group, S.title, area);
-    for (const l of rows) {
-      if (y >= area.y + area.h) break;
+  let selRow = 0;
+  for (const group of GROUP_ORDER) {
+    const groupRows = links.filter((l) => l.group === group);
+    if (groupRows.length === 0) continue;
+    rows.push({
+      kind: 'head',
+      text: group === '改动' ? `改动 ${String(groupRows.length)}` : group,
+    });
+    for (const l of groupRows) {
       const sel = focused && i === ui.linkIdx;
-      const st = sel ? S.selected : S.text;
-      if (sel) g.fill({ x: area.x, y, w: area.w, h: 1 }, st);
-      g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'link', index: i });
-      const status = l.status === '' ? '' : ` ${l.status}`;
-      g.text(
-        area.x,
-        y,
-        fit(`${sel ? '▸ ' : '  '}${l.label}`, area.w - textWidth(status)),
-        st,
-        area,
-      );
-      if (status !== '')
-        g.text(
-          area.x + area.w - textWidth(status),
-          y,
-          status,
-          { ...statusStyle(l.status), bg: st.bg },
-          area,
-        );
-      y++;
+      if (sel) selRow = rows.length;
+      rows.push({ kind: 'link', i });
       if (sel)
-        for (const line of wrap(ACTIONS[l.group], area.w - 4)) {
-          if (y >= area.y + area.h) break;
-          g.text(area.x + 4, y++, line, S.key, area);
-        }
+        for (const line of wrap(ACTIONS[l.group], area.w - 4))
+          rows.push({ kind: 'hint', text: line });
       i++;
     }
   }
+  const top = Math.max(0, Math.min(selRow + 2 - area.h, rows.length - area.h));
+  rows.slice(top, top + area.h).forEach((row, n) => {
+    const y = area.y + n;
+    if (row.kind === 'head') {
+      g.text(area.x, y, row.text, S.title, area);
+      return;
+    }
+    if (row.kind === 'hint') {
+      g.text(area.x + 4, y, row.text, S.key, area);
+      return;
+    }
+    const l = links[row.i];
+    if (!l) return;
+    const sel = focused && row.i === ui.linkIdx;
+    const st = sel ? S.selected : S.text;
+    if (sel) g.fill({ x: area.x, y, w: area.w, h: 1 }, st);
+    g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'link', index: row.i });
+    const status = l.status === '' ? '' : ` ${l.status}`;
+    g.text(area.x, y, fit(`${sel ? '▸ ' : '  '}${l.label}`, area.w - textWidth(status)), st, area);
+    if (status !== '')
+      g.text(
+        area.x + area.w - textWidth(status),
+        y,
+        status,
+        { ...statusStyle(l.status), bg: st.bg },
+        area,
+      );
+  });
 }
 
 // --- Task page -----------------------------------------------------------------------------------
@@ -476,6 +532,8 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
       x = g.text(x, 0, todo, S.faint);
       x = g.text(x, 0, ` ${root.badges.done}/${root.badges.total}`, S.dim);
     }
+    if (root.badges.costUsd > 0)
+      x = g.text(x, 0, ` · ${usd(root.badges.costUsd, root.badges.costIsEstimate)}`, S.dim);
   }
   x = g.text(x, 0, '  ', S.dim);
   x = g.text(x, 0, ' 1 任务 ', { ...S.accentBold, inverse: true });
@@ -487,6 +545,16 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
     right,
     d.asks.length > 0 ? S.accent : S.dim,
   );
+}
+
+/** Where a node's money went: the subtree total, and its own runs when children spent too. */
+export function costLine(n: TaskNode): string | null {
+  const b = n.badges;
+  if (b.costUsd === 0) return null;
+  const total = usd(b.costUsd, b.costIsEstimate);
+  if (b.ownCostUsd === b.costUsd) return `花费 ${total}`;
+  if (b.ownCostUsd === 0) return `花费 ${total}（全在子任务）`;
+  return `花费 ${total}（本节点 ${usd(b.ownCostUsd, b.costIsEstimate)}，其余是子任务）`;
 }
 
 function drawDetail(
@@ -512,17 +580,36 @@ function drawDetail(
   line(`${item?.icon ?? ''} ${n.title}`, S.bold);
   const meta = metaOf(d, n);
   if (meta !== '') line(meta, S.dim);
+  const batch = batchOf(n);
+  if (batch !== '') line(batch, n.onCriticalPath ? S.red : S.dim);
+  const verdict = verdictText(n);
+  if (isVerifying(d, n)) line('🔍 验证中：verify 命令和 verifier 在看这个节点', S.accent);
+  else if (verdict !== null) {
+    const bad = n.verdict?.result !== 'pass';
+    if (y < area.y + area.h) {
+      const end = g.text(area.x, y, `verdict ${verdict}`, bad ? S.red : S.green, area);
+      g.text(end, y, '  t 重验', S.key, area);
+      y++;
+    }
+  }
+  const spent = costLine(n);
+  if (spent !== null) line(spent, S.dim);
   y++;
 
   let cursor: { x: number; y: number } | null = null;
   const asks = asksFor(d, n.id);
   const ask = asks[0];
   if (ask) {
-    const idx = d.asks.indexOf(ask) + 1;
+    const pos = reviewPos(d, ask);
+    const where =
+      pos === null
+        ? `${String(d.asks.indexOf(ask) + 1)}/${String(d.asks.length)}`
+        : `这棵树 ${String(pos.inTree)}/${String(pos.ofTree)}${pos.trees > 1 ? ` · 树 ${String(pos.tree)}/${String(pos.trees)}` : ''}`;
     const card = { x: area.x, y, w: area.w, h: Math.min(area.y + area.h - y, 7) };
     if (card.h >= 4) {
       g.box(card, S.borderFocus, {
-        text: `needs you ${idx}/${d.asks.length} · ] 下一件`,
+        // `]` / `}` are in the status bar: the card is too narrow for them next to the position.
+        text: `needs you · ${where}`,
         style: S.accentBold,
       });
       const ci = inner(card, 1);
@@ -535,7 +622,11 @@ function drawDetail(
         cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
       } else {
         const keys =
-          ask.kind === 'permission' ? 'y 允许  n 拒绝并说明  r 转给 leader' : 'a 回答  x 不处理';
+          ask.kind === 'permission'
+            ? 'y 允许  n 拒绝并说明  r 转给 leader'
+            : ask.kind === 'verify_fail'
+              ? 't 重验  a 回答  x 不处理'
+              : 'a 回答  x 不处理';
         g.text(ci.x, last, keys, S.key, ci);
       }
       y += card.h + 1;
@@ -629,14 +720,16 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
     g.text(0, y, ` ${ui.flash.text}`, ui.flash.error ? S.red : S.green);
     return;
   }
-  const hint =
-    ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
+  const onLinks = ui.screen.kind === 'home' ? ui.homeFocus === 'links' : ui.taskFocus === 'links';
+  const hint = onLinks
+    ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
+    : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
       ? ' 键都给 captain · ^b t 回聊天 · ^b o 离开终端 · ^b ? 键位'
       : ui.screen.kind === 'home'
-        ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · ^b ? 键位'
+        ? ' tab 换区 · j/k 选 · enter 进任务 · m 操作 · i 发消息 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
         : ui.taskFocus === 'term'
           ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
-          : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息（经 captain）· ] 下一件等你 · tab Links · ^b 0 Home';
+          : ' j/k/h/l 选节点 · enter 接管终端 · m 操作 · i 发消息 · t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
   g.text(0, y, hint, S.faint);
 }
 
@@ -644,7 +737,9 @@ const HELP = [
   ['^b 0', 'Home'],
   ['^b 1–9', '第 N 个主任务'],
   ['^b n / p', '下 / 上一个主任务'],
-  ['^b a  或 ]', '下一件等你的事'],
+  ['^b a  或 ]', '下一件等你的事（一棵树看完再到下一棵）'],
+  ['} / {', '下 / 上一棵有事等你的树'],
+  ['t', '重验选中的节点（verify 命令 + verifier）'],
   ['^b C', '回 Home 跟 captain 说话'],
   ['^b t', 'captain 聊天 ↔ 真终端（同一会话）'],
   ['^b r', 'captain 原始事件（工具调用、结果）'],
@@ -671,6 +766,8 @@ const HELP = [
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
   ['a  x', '回答 / 不处理'],
   ['o', '浏览器打开链接'],
+  ['Links 改动', '选中节点改了哪些文件；enter 看 diff，⚠ = 多个子任务改过，⏳ = 未合并'],
+  ['红框', '关键路径上的子任务；“批次 N” = 依赖批次'],
   ['tab', '换区'],
   ['鼠标', '点击选中 · 双击进入 · 右键菜单 · 滚轮'],
 ];
@@ -715,17 +812,33 @@ export interface Output {
   top: number;
   /** Set by the last draw: more lines than fit, so keys scroll instead of closing. */
   long?: boolean;
+  /** A unified diff: + green, - red, @@ accent. */
+  diff?: boolean;
+}
+
+function diffLineStyle(l: string, bg: string): Style {
+  if (l.startsWith('+++') || l.startsWith('---') || l.startsWith('diff ') || l.startsWith('index '))
+    return { ...S.dim, bg };
+  if (l.startsWith('+')) return { ...S.green, bg };
+  if (l.startsWith('-')) return { ...S.red, bg };
+  if (l.startsWith('@@')) return { ...S.accent, bg };
+  return { ...S.text, bg };
 }
 
 export function drawOutput(g: Grid, out: Output): void {
-  const w = Math.min(100, g.cols - 4);
-  const lines = out.text
+  const w = Math.min(out.diff === true ? 140 : 100, g.cols - 4);
+  const bg = '#15181D';
+  // Style by the source line, so a wrapped `+` line stays green on its second row.
+  const styled = out.text
     .replace(/\n$/, '')
     .split('\n')
-    .flatMap((l) => wrap(l, w - 4));
+    .flatMap((l) => {
+      const st = out.diff === true ? diffLineStyle(l, bg) : { ...S.text, bg };
+      return wrap(l.replaceAll('\t', '    '), w - 4).map((part) => ({ part, st }));
+    });
+  const lines = styled.map((x) => x.part);
   const h = Math.min(lines.length + 2, g.rows - 2);
   const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
-  const bg = '#15181D';
   g.fill(r, { ...S.text, bg });
   const long = lines.length > h - 2;
   out.long = long;
@@ -734,9 +847,7 @@ export function drawOutput(g: Grid, out: Output): void {
     ? ` · ${String(out.top + 1)}–${String(out.top + h - 2)}/${String(lines.length)} · j/k/空格 滚动 · q 关闭`
     : ' · 任意键关闭';
   const a = panel(g, r, `${truncate(out.title, w - 6 - textWidth(where))}${where}`, true);
-  lines
-    .slice(out.top, out.top + a.h)
-    .forEach((l, i) => g.text(a.x, a.y + i, l, { ...S.text, bg }, a));
+  styled.slice(out.top, out.top + a.h).forEach((l, i) => g.text(a.x, a.y + i, l.part, l.st, a));
 }
 
 /** `^b h`: archived tasks on the left, the selected one's subtree on the right. */
