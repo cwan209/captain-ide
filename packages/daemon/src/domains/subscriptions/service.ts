@@ -589,6 +589,11 @@ export class SubscriptionsService {
   }
 
   private deliver(target: string, lines: readonly string[]): void {
+    // The handler's clock starts when it hears, not when the source saw it: the coalescing window
+    // ate 60 of a 90 s escalation limit on the Mac mini (12/17).
+    const heard = this.now();
+    for (const h of this.handling.values())
+      if (h.runId === target && h.since < heard) h.since = heard;
     const text =
       lines.length === 1
         ? `[Captain] ${lines[0] ?? ''}`

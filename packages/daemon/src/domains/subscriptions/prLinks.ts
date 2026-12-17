@@ -8,6 +8,8 @@ export interface PrLinksDeps {
   bus: Bus;
   log: Logger;
   now?: () => string;
+  /** Starts task.verify; a merged PR's task is checked like one an agent handed over. */
+  verify?: (taskId: TaskId) => Promise<unknown>;
 }
 
 /** What a task's agents hear about its PR (§14.4): they handle it, its leader is told. */
@@ -158,6 +160,16 @@ export class PrLinks {
           patch: { intent },
         }),
       );
+    }
+    // Mac mini 12/17: the task sat in verify with no verifier, since only an agent handing over
+    // starts one automatically.
+    if (merged) {
+      void this.d.verify?.(task.id).catch((err: unknown) => {
+        this.d.log.warn('could not verify a task whose PR merged', {
+          task: task.id,
+          ...errorFields(err),
+        });
+      });
     }
     if (!merged) {
       this.publish(

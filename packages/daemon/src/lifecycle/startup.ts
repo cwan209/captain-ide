@@ -317,7 +317,13 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     minWakeIntervalMs: config.wakeMinIntervalMs,
     escalateMs: config.escalateMs,
   });
-  const prLinks = new PrLinks({ core: () => core, bus, log: log.child({ domain: 'prs' }) });
+  const prLinks = new PrLinks({
+    core: () => core,
+    bus,
+    log: log.child({ domain: 'prs' }),
+    // `verify` is made below; it exists by the time a PR can merge. Same switch as an agent's hand-over.
+    ...(config.verify.auto ? { verify: (taskId: TaskId) => verify.verify(taskId) } : {}),
+  });
   const sources = createSourcesDomain({
     core: () => core,
     bus,

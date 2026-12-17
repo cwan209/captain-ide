@@ -35,7 +35,11 @@ const inputs = (w: World, runId: string) => {
 
 describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, () => {
   test('by branch: subscribed, handled by the task, merged → verify; global ask not doubled', async () => {
-    const w = await world({ github: { viewer: 'luke' }, env: FAST, agents: { worker: 'idle' } });
+    const w = await world({
+      github: { viewer: 'luke' },
+      env: { ...FAST, CAPTAIN_AUTO_VERIFY: '1' },
+      agents: { worker: 'idle', verifier: 'verify-pass' },
+    });
     const gh = w.github;
     if (gh === null) throw new Error('no fake GitHub');
     await w.capJson`source add gh-mine --kind github-pr`;
@@ -66,9 +70,10 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
 
     gh.set([{ ...pr, checks: 'SUCCESS', state: 'MERGED' }]);
     await w.capJson`source poll gh-mine`;
-    await until('the task to move to verify', async () =>
+    // Merged → verify, and a verifier checks it like any hand-over (12/17: none started).
+    await until('the merged task to be verified and done', async () =>
       Promise.resolve(
-        (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'verify',
+        (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
       ),
     );
     const report = await checkInvariants(w);
