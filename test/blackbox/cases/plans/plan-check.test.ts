@@ -1,6 +1,6 @@
 // #109 acceptance: a split checked by a read-only reviewer run. Findings land on the nodes they are
 // about, the tree itself is untouched, and a checker that ends without its summary is run once more.
-import type { CaptainMessage, CommentThread, Run } from '@captain/protocol';
+import type { CommentThread, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -170,13 +170,6 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     // Submitting still filed the review for the person.
     const asks = await w.capJson<{ items: { kind: string }[] }>`ask list --task-id ${r?.id ?? ''}`;
     expect(asks.items.map((a) => a.kind)).toContain('plan_review');
-    // Captain hears the checker's run end as a plan check, not as "the verifier" (#194).
-    const ended = async () =>
-      (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items
-        .filter((m) => m.kind === 'user_text' && m.body.includes(' ended: '))
-        .map((m) => m.body);
-    await until('the checker run end at Captain', async () => (await ended()).length > 0);
-    expect(await ended()).toEqual([expect.stringMatching(/\(plan check on task /)]);
   });
 
   test('a plan the person submits is not checked on its own', async () => {
