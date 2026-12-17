@@ -826,6 +826,70 @@
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                 "type": "string"
               },
+              "verdict": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "createdAt": {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      "passed": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "result": {
+                        "enum": [
+                          "pass",
+                          "partial",
+                          "fail"
+                        ],
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "commands",
+                          "verifier"
+                        ],
+                        "type": "string"
+                      },
+                      "total": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "stage",
+                      "result",
+                      "passed",
+                      "total",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "version": {
                 "maximum": 9007199254740991,
                 "minimum": 0,
@@ -869,7 +933,8 @@
               "onCriticalPath",
               "currentRunId",
               "childCount",
-              "badges"
+              "badges",
+              "verdict"
             ],
             "type": "object"
           }
@@ -1158,6 +1223,70 @@
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                   "type": "string"
                 },
+                "verdict": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "createdAt": {
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "type": "string"
+                        },
+                        "passed": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "result": {
+                          "enum": [
+                            "pass",
+                            "partial",
+                            "fail"
+                          ],
+                          "type": "string"
+                        },
+                        "stage": {
+                          "enum": [
+                            "commands",
+                            "verifier"
+                          ],
+                          "type": "string"
+                        },
+                        "total": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "stage",
+                        "result",
+                        "passed",
+                        "total",
+                        "createdAt"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "version": {
                   "maximum": 9007199254740991,
                   "minimum": 0,
@@ -1201,7 +1330,8 @@
                 "onCriticalPath",
                 "currentRunId",
                 "childCount",
-                "badges"
+                "badges",
+                "verdict"
               ],
               "type": "object"
             },
@@ -5164,6 +5294,367 @@
         "required": [
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      }
+    },
+    "ask.trees": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "routeTo": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "captain"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^leader:r_[0-9a-f]{32}$",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "loose": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "answer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "answeredAt": {
+                  "anyOf": [
+                    {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "author": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "user",
+                        "captain",
+                        "system",
+                        "external"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^run:r_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^token:tk_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^source:s_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "decisionWikiId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^w_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "pattern": "^a_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "question",
+                    "verify_fail",
+                    "stuck",
+                    "plan_review",
+                    "permission",
+                    "interrupted",
+                    "event"
+                  ],
+                  "type": "string"
+                },
+                "routeTo": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "user",
+                        "captain"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^leader:r_[0-9a-f]{32}$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "runId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^r_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "open",
+                    "answered",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                "taskId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "taskId",
+                "runId",
+                "kind",
+                "routeTo",
+                "author",
+                "body",
+                "answer",
+                "decisionWikiId",
+                "state",
+                "createdAt",
+                "answeredAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "trees": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "asks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "answer": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "answeredAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "author": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "user",
+                              "captain",
+                              "system",
+                              "external"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^run:r_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^token:tk_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^source:s_[0-9a-f]{32}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "body": {
+                        "type": "string"
+                      },
+                      "createdAt": {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      "decisionWikiId": {
+                        "anyOf": [
+                          {
+                            "pattern": "^w_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "pattern": "^a_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "question",
+                          "verify_fail",
+                          "stuck",
+                          "plan_review",
+                          "permission",
+                          "interrupted",
+                          "event"
+                        ],
+                        "type": "string"
+                      },
+                      "routeTo": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "user",
+                              "captain"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^leader:r_[0-9a-f]{32}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "runId": {
+                        "anyOf": [
+                          {
+                            "pattern": "^r_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "open",
+                          "answered",
+                          "dismissed"
+                        ],
+                        "type": "string"
+                      },
+                      "taskId": {
+                        "anyOf": [
+                          {
+                            "pattern": "^t_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "taskId",
+                      "runId",
+                      "kind",
+                      "routeTo",
+                      "author",
+                      "body",
+                      "answer",
+                      "decisionWikiId",
+                      "state",
+                      "createdAt",
+                      "answeredAt"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "rootId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rootId",
+                "title",
+                "asks"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "trees",
+          "loose"
         ],
         "type": "object"
       }

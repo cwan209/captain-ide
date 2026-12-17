@@ -6,6 +6,7 @@ const S = {
   box: PLAIN,
   selectedBox: PLAIN,
   criticalBox: PLAIN,
+  litBox: PLAIN,
   title: PLAIN,
   meta: PLAIN,
   line: PLAIN,

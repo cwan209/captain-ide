@@ -34,7 +34,9 @@ export const S = {
 export const TREE_STYLES = {
   box: style({ fg: C.line }),
   selectedBox: style({ fg: C.accent, bg: C.accentBg, bold: true }),
-  criticalBox: style({ fg: C.red }),
+  litBox: style({ fg: C.red, bold: true }),
+  /** Critical path: purple, so it never reads as the lit (needs you) red. */
+  criticalBox: style({ fg: '#B48EAD' }),
   title: style({ fg: C.text }),
   meta: style({ fg: C.dim }),
   line: style({ fg: C.line }),

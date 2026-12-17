@@ -26,7 +26,7 @@ const PART_OF = new Map<string, Part>([
 
 /**
  * The daemon's state for the views. Simple on purpose: any event of a kind refetches that kind's
- * list (task.tree, run.list, ask.list, captain.history), never patches it by hand, so the TUI can't
+ * list (task.tree, run.list, ask.trees, captain.history), never patches it by hand, so the TUI can't
  * drift from what the daemon derives (badges, display state).
  */
 export class Store {
@@ -37,7 +37,7 @@ export class Store {
   private linkTasks = new Set<string>();
   private prUrls = new Set<string>();
   private prTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Tasks whose diff and verdict a panel shows, newest last; a few, since each is a git call. */
+  /** Tasks whose diff a panel shows, newest last; a few, since each is a git call. */
   private codeTasks: string[] = [];
   private codeTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
@@ -117,7 +117,7 @@ export class Store {
     void this.loadLinks(taskId);
   }
 
-  /** The task in focus (task page selection, Home's top-level task): keep its diff and verdict fresh. */
+  /** The task in focus (task page selection, Home's top-level task): keep its diff fresh. */
   watchCode(taskId: string): void {
     if (this.codeTasks.at(-1) === taskId) return;
     const known = this.codeTasks.includes(taskId);
@@ -127,15 +127,10 @@ export class Store {
 
   private async loadCode(taskId: string): Promise<void> {
     try {
-      const [diff, verdicts] = await Promise.all([
-        this.call('code.diff', { taskId }),
-        this.call('verdict.list', { taskId }),
-      ]);
+      const diff = await this.call('code.diff', { taskId });
       const diffs = new Map(this.data.diffs);
       diffs.set(taskId, diff);
-      const vs = new Map(this.data.verdicts);
-      vs.set(taskId, verdicts.items[0] ?? null);
-      this.set({ diffs, verdicts: vs });
+      this.set({ diffs });
     } catch {
       // An older daemon without code.* or a dropped connection: no 改动 rows, the rest still works.
     }
@@ -152,7 +147,7 @@ export class Store {
 
   private onEvent(e: Event): void {
     if ((e.entity === 'task' || e.entity === 'run') && this.codeTasks.length > 0) {
-      // Commits, merges and verdicts all show up as task or run events; re-read after the burst.
+      // Commits and merges show up as task or run events; re-read after the burst.
       this.codeTimer ??= setTimeout(() => {
         this.codeTimer = null;
         for (const t of this.codeTasks) void this.loadCode(t);
@@ -199,8 +194,9 @@ export class Store {
             return;
           }
           case 'asks': {
-            const r = await this.call('ask.list', { state: 'open', routeTo: 'user', limit: 500 });
-            patch.asks = [...r.items].reverse();
+            const r = await this.call('ask.trees', { routeTo: 'user' });
+            patch.askTrees = r.trees;
+            patch.asks = [...r.trees.flatMap((t) => t.asks), ...r.loose];
             return;
           }
           case 'captain': {

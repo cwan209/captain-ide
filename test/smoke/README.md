@@ -47,7 +47,6 @@ if every step passed **and** the verifier agrees on every one. `report.md` shows
 - **Leaders and the scheduler running a tree** (M3): runs are started by hand, one node.
 - **Connectors (Jira)**: OAuth needs a person in the loop for a fresh home; not automated.
 - **Needs you** (permission asks) with real Claude: not in the journey.
-- **Electron shell**: the browser version only; Electron is covered by the e2e job against a mock.
 - **Node download in install.sh**: checkout mode reuses this machine's Node (test mode); only
   `--release` runs the real download and the real signing key.
 

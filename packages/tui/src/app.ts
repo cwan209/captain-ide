@@ -23,6 +23,7 @@ import {
   initialUi,
   type MenuAction,
   nextNeedsYou,
+  stepTree,
   openTask,
   type Ui,
 } from './ui.ts';
@@ -557,6 +558,10 @@ export class App {
       nextNeedsYou(d, ui);
       return;
     }
+    if (k.name === '}' || k.name === '{') {
+      stepTree(d, ui, k.name === '}' ? 1 : -1);
+      return;
+    }
     if (k.name === 'c') {
       ui.homeFocus = 'chat';
       return;
@@ -613,6 +618,7 @@ export class App {
         if (!sel) return;
         if (k.name === 'enter') openTask(d, ui, sel.id);
         else if (k.name === 'i') ui.inline = { nodeId: sel.id, text: '' };
+        else if (k.name === 't') this.verify(sel);
         return;
       }
       case 'links':
@@ -632,6 +638,10 @@ export class App {
     }
     if (k.name === ']') {
       nextNeedsYou(d, ui);
+      return;
+    }
+    if (k.name === '}' || k.name === '{') {
+      stepTree(d, ui, k.name === '}' ? 1 : -1);
       return;
     }
     if (k.name === 'v') {
@@ -658,6 +668,9 @@ export class App {
         return;
       case 'i':
         ui.inline = { nodeId: sel.id, text: '' };
+        return;
+      case 't':
+        this.verify(sel);
         return;
       case 'y':
         if (ask?.kind === 'permission')
@@ -695,6 +708,18 @@ export class App {
     }
   }
 
+  /**
+   * `t`: check the node's work again (task.verify: verify commands, then a verifier against its
+   * acceptance). The daemon closes the node's old verify_fail ask; a new result comes back as a
+   * verdict on the node, and as a new ask if it fails again.
+   */
+  private verify(n: TaskNode): void {
+    void this.act(
+      () => this.deps.store.call('task.verify', { id: n.id }),
+      `已开始重验「${n.title}」`,
+    );
+  }
+
   /** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
   private leaderFor(n: TaskNode): string | null {
     const d = this.data;
@@ -722,6 +747,11 @@ export class App {
         this.deps.openUrl(l.url);
         this.flash(`已在浏览器打开 ${l.label}`);
       } else if (l) this.flash(l.label);
+    } else if (k.name === 't') {
+      const id = links[this.ui.linkIdx]?.verifyTaskId;
+      const n = id === undefined ? undefined : this.data.nodes.find((x) => x.id === id);
+      if (n) this.verify(n);
+      else this.flash('t 重验：选一行 verdict');
     } else if (k.name === 'u' || k.name === 'f' || k.name === 'r') {
       const l = links[this.ui.linkIdx];
       if (l?.group !== 'PR' || !l.url || !root) return;

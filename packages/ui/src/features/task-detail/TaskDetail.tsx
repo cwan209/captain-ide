@@ -38,6 +38,7 @@ export function TaskDetail(props: { taskId: string }) {
       <div className="detail-body">
         <div className="detail-left">
           <OpenAsks taskId={task.id} />
+          <Verdict task={task} />
           <Section title="Acceptance">
             <p className="prose">{task.acceptance === '' ? '—' : task.acceptance}</p>
           </Section>
@@ -137,6 +138,39 @@ function Section(props: { title: string; children: ReactNode }) {
       <h2 className="section-title">{props.title}</h2>
       {props.children}
     </section>
+  );
+}
+
+const VERDICT_TONE = { pass: 'ok', partial: 'warn', fail: 'bad' } as const;
+
+/** The newest verdict (§5.3) and a way to check again; the failure itself is in the open ask. */
+function Verdict(props: { task: TaskNode }) {
+  const verify = useMutation('task.verify');
+  const v = props.task.verdict;
+  return (
+    <Section title="Verification">
+      {v === null ? (
+        <p className="empty">Not verified yet.</p>
+      ) : (
+        <p className="verdict">
+          <span className={`tone-${VERDICT_TONE[v.result]}`}>
+            {v.result.toUpperCase()}
+            {v.passed !== null && v.total !== null ? ` ${v.passed}/${v.total}` : ''}
+          </span>{' '}
+          <span className="muted">
+            · {v.stage === 'commands' ? 'verify commands' : 'verifier'} · {clock(v.createdAt)}
+          </span>
+        </p>
+      )}
+      <button
+        className="btn"
+        disabled={verify.pending}
+        onClick={() => void verify.mutate({ id: props.task.id })}
+      >
+        {v === null ? 'Verify' : 'Verify again'}
+      </button>
+      <ErrorLine error={verify.error} />
+    </Section>
   );
 }
 

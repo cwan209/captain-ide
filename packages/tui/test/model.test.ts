@@ -1,4 +1,4 @@
-import type { CodeDiff, Run, TaskNode, Verdict } from '@captain/protocol';
+import type { CodeDiff, Run, TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
 import { batchOf, EMPTY, iconOf, linksOf } from '../src/model.ts';
 import { parsePr, prKey, prStatusText } from '../src/pr.ts';
@@ -85,16 +85,14 @@ describe('code links (#107)', () => {
     truncated: false,
     note: null,
   };
-  const verdict = { result: 'partial', passed: 2, total: 3 } as Verdict;
-  const d = { ...EMPTY, diffs: new Map([['t_p', diff]]), verdicts: new Map([['t_p', verdict]]) };
+  const d = { ...EMPTY, diffs: new Map([['t_p', diff]]) };
 
-  test('the focused node lists its files, overlaps, unmerged subtasks and verdict, files first', () => {
+  test('the focused node lists its files, overlaps and unmerged subtasks, before other links', () => {
     const links = linksOf(d, [], 't_p');
     expect(links.map((l) => [l.group, l.label, l.status])).toEqual([
       ['改动', 'M shared.txt', '+2 −1 ⚠'],
       ['改动', 'A logo.png', '二进制'],
       ['改动', '⏳ Readme', '未合并 0 个'],
-      ['证据', '验收 2/3', '❌ 部分'],
     ]);
     expect(links[0]?.file).toEqual({ taskId: 't_p', path: 'shared.txt' });
     expect(links[2]?.child).toBe('t_c');

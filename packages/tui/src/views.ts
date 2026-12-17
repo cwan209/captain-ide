@@ -13,12 +13,13 @@ import {
   subtree,
   topLevel,
   treeItems,
+  verdictText,
 } from './model.ts';
 import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
 import { S, TREE_STYLES } from './theme.ts';
 import { drawBoxes, drawList, layoutBoxes, listOrder, scrollTo } from './tree.ts';
-import { type Archived, asksFor, currentTree, homeRoot, type Ui } from './ui.ts';
+import { type Archived, asksFor, currentTree, homeRoot, reviewPos, type Ui } from './ui.ts';
 import { fit, textWidth, truncate, wrap } from './width.ts';
 
 export interface Frame {
@@ -59,6 +60,20 @@ export function captainLabel(d: Data): string {
   return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${ctx}`;
 }
 
+/** Needs you rows: a header per tree (`▾ title · N`) with its asks, then asks about no task. */
+function needsRows(d: Data): { text: string; index: number | null }[] {
+  const out: { text: string; index: number | null }[] = [];
+  const grouped = d.askTrees.length > 0;
+  for (const t of d.askTrees) {
+    out.push({ text: `▾ ${t.title} · ${String(t.asks.length)}`, index: null });
+    for (const a of t.asks) out.push({ text: askLine(d, a), index: d.asks.indexOf(a) });
+  }
+  const loose = d.asks.filter((a) => !d.askTrees.some((t) => t.asks.includes(a)));
+  if (grouped && loose.length > 0) out.push({ text: '▾ captain', index: null });
+  for (const a of loose) out.push({ text: askLine(d, a), index: d.asks.indexOf(a) });
+  return out;
+}
+
 function askLine(d: Data, a: Ask): string {
   const task = d.nodes.find((n) => n.id === a.taskId);
   const body = (a.body.split('\n')[0] ?? '').trim();
@@ -79,7 +94,7 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
   const listH = Math.max(4, Math.min(tops.length + 2, Math.floor(H * 0.3)));
 
   // Left: Needs you over the Captain chat.
-  let needsH = Math.max(4, Math.min(d.asks.length + 3, Math.floor(H * 0.4)));
+  let needsH = Math.max(4, Math.min(needsRows(d).length + 3, Math.floor(H * 0.4)));
   if (empty) needsH = Math.max(needsH, listH);
   const needs = panel(
     g,
@@ -90,12 +105,23 @@ export function drawHome(g: Grid, d: Data, ui: Ui): Frame {
     { kind: 'home-focus', focus: 'needs' },
   );
   if (d.asks.length === 0) g.text(needs.x, needs.y, '没有等你的事', S.dim, needs);
-  d.asks.slice(0, needs.h - (ui.homeFocus === 'needs' ? 1 : 0)).forEach((a, i) => {
-    const sel = ui.homeFocus === 'needs' && i === ui.needsIdx;
+  // Grouped tree by tree (design §2): a header per tree, its asks under it.
+  const rows = needsRows(d);
+  const room = needs.h - (ui.homeFocus === 'needs' ? 1 : 0);
+  // Keep the selected ask in view when the list is longer than the panel.
+  const selRow = rows.findIndex((r) => r.index === ui.needsIdx);
+  const top = Math.max(0, Math.min(selRow - room + 1, rows.length - room));
+  rows.slice(top, top + room).forEach((r, i) => {
+    const y = needs.y + i;
+    if (r.index === null) {
+      g.text(needs.x, y, r.text, S.title, needs);
+      return;
+    }
+    const sel = ui.homeFocus === 'needs' && r.index === ui.needsIdx;
     const st = sel ? S.selected : S.text;
-    if (sel) g.fill({ x: needs.x, y: needs.y + i, w: needs.w, h: 1 }, st);
-    g.hit({ x: needs.x, y: needs.y + i, w: needs.w, h: 1 }, { kind: 'needs', index: i });
-    g.text(needs.x, needs.y + i, `${sel ? '▸ ' : '  '}${askLine(d, a)}`, st, needs);
+    if (sel) g.fill({ x: needs.x, y, w: needs.w, h: 1 }, st);
+    g.hit({ x: needs.x, y, w: needs.w, h: 1 }, { kind: 'needs', index: r.index });
+    g.text(needs.x, y, `${sel ? '▸ ' : '  '}${r.text}`, st, needs);
   });
   if (ui.homeFocus === 'needs' && d.asks.length > 0)
     g.text(needs.x, needs.y + needs.h - 1, 'enter 进详情', S.dim, needs);
@@ -478,17 +504,31 @@ function drawDetail(
   if (meta !== '') line(meta, S.dim);
   const batch = batchOf(n);
   if (batch !== '') line(batch, n.onCriticalPath ? S.red : S.dim);
+  const verdict = verdictText(n);
+  if (verdict !== null) {
+    const bad = n.verdict?.result !== 'pass';
+    if (y < area.y + area.h) {
+      const end = g.text(area.x, y, `verdict ${verdict}`, bad ? S.red : S.green, area);
+      g.text(end, y, '  t 重验', S.key, area);
+      y++;
+    }
+  }
   y++;
 
   let cursor: { x: number; y: number } | null = null;
   const asks = asksFor(d, n.id);
   const ask = asks[0];
   if (ask) {
-    const idx = d.asks.indexOf(ask) + 1;
+    const pos = reviewPos(d, ask);
+    const where =
+      pos === null
+        ? `${String(d.asks.indexOf(ask) + 1)}/${String(d.asks.length)}`
+        : `这棵树 ${String(pos.inTree)}/${String(pos.ofTree)}${pos.trees > 1 ? ` · 树 ${String(pos.tree)}/${String(pos.trees)}` : ''}`;
     const card = { x: area.x, y, w: area.w, h: Math.min(area.y + area.h - y, 7) };
     if (card.h >= 4) {
       g.box(card, S.borderFocus, {
-        text: `needs you ${idx}/${d.asks.length} · ] 下一件`,
+        // `]` / `}` are in the status bar: the card is too narrow for them next to the position.
+        text: `needs you · ${where}`,
         style: S.accentBold,
       });
       const ci = inner(card, 1);
@@ -501,7 +541,11 @@ function drawDetail(
         cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
       } else {
         const keys =
-          ask.kind === 'permission' ? 'y 允许  n 拒绝并说明  r 转给 leader' : 'a 回答  x 不处理';
+          ask.kind === 'permission'
+            ? 'y 允许  n 拒绝并说明  r 转给 leader'
+            : ask.kind === 'verify_fail'
+              ? 't 重验  a 回答  x 不处理'
+              : 'a 回答  x 不处理';
         g.text(ci.x, last, keys, S.key, ci);
       }
       y += card.h + 1;
@@ -597,10 +641,10 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
   }
   const hint =
     ui.screen.kind === 'home'
-      ? ' tab 换区 · j/k 选 · enter 进任务 · i 发消息 · v 树形 · c 聊天 · ] 下一件等你 · ^b ? 键位'
+      ? ' tab 换区 · j/k 选 · enter 进任务 · i 发消息 · v 树形 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
       : ui.taskFocus === 'term'
         ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'
-        : ' j/k/h/l 选节点 · enter 接管终端 · i 发消息（经 captain）· ] 下一件等你 · tab Links · ^b 0 Home';
+        : ' j/k/h/l 选节点 · enter 接管终端 · i 发消息（经 captain）· t 重验 · ] 下一件 · } 下一棵树 · tab Links · ^b 0 Home';
   g.text(0, y, hint, S.faint);
 }
 
@@ -608,7 +652,9 @@ const HELP = [
   ['^b 0', 'Home'],
   ['^b 1–9', '第 N 个主任务'],
   ['^b n / p', '下 / 上一个主任务'],
-  ['^b a  或 ]', '下一件等你的事'],
+  ['^b a  或 ]', '下一件等你的事（一棵树看完再到下一棵）'],
+  ['} / {', '下 / 上一棵有事等你的树'],
+  ['t', '重验选中的节点（verify 命令 + verifier）'],
   ['^b C', '回 Home 跟 captain 说话'],
   ['^b o', '树 ↔ 终端'],
   ['^b z', '放大 / 还原终端'],
