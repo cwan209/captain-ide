@@ -72,6 +72,38 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
     expect(asks.items.map((a) => a.answer)).toEqual(['deny: 不许碰 /etc', 'allow']);
   });
 
+  test('a permission Captain can no longer answer: y takes over the terminal with the dialog', async () => {
+    const w = await world({
+      agents: { worker: 'ask-permission' },
+      env: { CAPTAIN_APPROVAL_WAIT_S: '1' },
+    });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'清理构建'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await until(async () => (await openAsks(w))[0]);
+    // The 1 s wait ends and the ask is filed again as "answer it in the terminal".
+    await until(async () => (await openAsks(w)).find((a) => a.id !== first.id));
+
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('清理构建');
+    tui.write(']');
+    const page = await tui.waitFor('y 接管终端');
+    expect(page).toContain('touch approved.txt');
+    expect(page).not.toContain('y 允许');
+
+    tui.write('y');
+    await tui.waitFor('已接管终端');
+    const taken = await until(async () => {
+      const r = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
+      return r.takenOver ? r : undefined;
+    });
+    expect(taken.takenOver).toBe(true);
+    // Nothing was decided in Captain: the dialog in the terminal is what answers.
+    const asks = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+    expect(asks.items.every((a) => a.state !== 'answered')).toBe(true);
+    tui.write(`${CTRL_B}d`);
+    await tui.exited;
+  });
+
   test('] steps to a second ask on the same node (#175)', async () => {
     const w = await world();
     const { task } = await w.capJson<{ task: Task }>`task new ${'两个问题'}`;

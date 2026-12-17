@@ -46,7 +46,10 @@ export interface DaemonConfig {
   captainModel: string;
   /** Test mode only: the black-box harness's fake agent replaces claude. */
   fakeAgent: string | undefined;
-  /** How long a permission waits for a decision in Captain before the terminal dialog (§8.2). */
+  /**
+   * How long a permission waits for a decision in Captain (§8.2); afterwards only the terminal
+   * dialog can answer it.
+   */
   approvalWaitMs: number;
   /** What agents may start and create (§10.4); config.json (§15) will set these. */
   agentLimits: AgentLimitValues;
@@ -184,7 +187,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     defaultModel: env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
     captainModel: env['CAPTAIN_CAPTAIN_MODEL'] ?? env['CAPTAIN_DEFAULT_MODEL'] ?? 'opus',
     fakeAgent: env['CAPTAIN_TEST'] === '1' ? env['CAPTAIN_TEST_FAKE_AGENT'] : undefined,
-    approvalWaitMs: seconds(env['CAPTAIN_APPROVAL_WAIT_S'], 300) * 1000,
+    approvalWaitMs: seconds(env['CAPTAIN_APPROVAL_WAIT_S'], DEFAULT_APPROVAL_WAIT_S) * 1000,
     agentLimits: DEFAULT_AGENT_LIMITS,
     crashLoop: {
       count: 3,
@@ -259,6 +262,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
 }
 
 /** A positive number of seconds from the environment, else the default. */
+/**
+ * Claude's dialog is on screen the whole time the hook waits, so waiting long only keeps Needs you
+ * able to answer. A minute under the hook's own 24 h timeout (adapters' settings), so Captain is the
+ * one that gives up and can say so on the card.
+ */
+const DEFAULT_APPROVAL_WAIT_S = 24 * 60 * 60 - 60;
+
 function seconds(raw: string | undefined, fallback: number): number {
   const n = raw === undefined ? NaN : Number(raw);
   return Number.isFinite(n) && n > 0 ? n : fallback;

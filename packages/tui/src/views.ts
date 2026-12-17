@@ -1,4 +1,9 @@
-import { PLAN_REVIEW_SEND_BACK, type Ask, type TaskNode } from '@captain/protocol';
+import {
+  decidableInCaptain,
+  PLAN_REVIEW_SEND_BACK,
+  type Ask,
+  type TaskNode,
+} from '@captain/protocol';
 import { chatLines } from './dock.ts';
 import type { HitTarget } from './hits.ts';
 import {
@@ -847,16 +852,18 @@ function drawDetail(
         cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
       } else {
         const keys =
-          ask.kind === 'permission'
-            ? // Only a task under a live leader has someone to route to (#194).
-              `y 允许  n 拒绝并说明${leaderFor(d, n) === null ? '' : '  r 转给 leader'}`
-            : ask.kind === 'plan_review'
-              ? ask.body.includes(PLAN_REVIEW_SEND_BACK)
-                ? 'y 批准  n 打回给 captain  x 不处理'
-                : 'y 批准  2 去 plan 页评论  x 不处理'
-              : ask.kind === 'verify_fail'
-                ? 't 重验  a 回答  x 不处理'
-                : 'a 回答  x 不处理';
+          ask.kind === 'permission' && !decidableInCaptain(ask)
+            ? 'y 接管终端，在对话框里答'
+            : ask.kind === 'permission'
+              ? // Only a task under a live leader has someone to route to (#194).
+                `y 允许  n 拒绝并说明${leaderFor(d, n) === null ? '' : '  r 转给 leader'}`
+              : ask.kind === 'plan_review'
+                ? ask.body.includes(PLAN_REVIEW_SEND_BACK)
+                  ? 'y 批准  n 打回给 captain  x 不处理'
+                  : 'y 批准  2 去 plan 页评论  x 不处理'
+                : ask.kind === 'verify_fail'
+                  ? 't 重验  a 回答  x 不处理'
+                  : 'a 回答  x 不处理';
         g.text(ci.x, last, keys, S.key, ci);
       }
       y += card.h + 1;

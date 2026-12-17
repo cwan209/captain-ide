@@ -13,6 +13,11 @@ test('dock: person turns are bubbles, agent turns fold, captain say stands out',
   await expect(dock.getByText('codex-spawn is in verify; started the verifier.')).toBeVisible();
   await dock.getByRole('button', { name: /Ran 2 commands · 1 failed/ }).click();
   await expect(dock.locator('.dock-rows li.tone-bad')).toHaveText(/--intent blocked$/);
+  // Captain's Markdown renders; nothing of it shows as raw asterisks or backticks.
+  const answer = dock.locator('.dock-bubble.captain').filter({ hasText: 'side panel is' });
+  await expect(answer.locator('strong')).toHaveText('blocked');
+  await expect(answer.locator('code')).toHaveText('adapters');
+  await expect(answer).not.toContainText('**');
 });
 
 test('dock: send a message, run a slash command, Ctrl+` to the terminal and back', async ({

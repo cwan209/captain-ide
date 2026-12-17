@@ -1,7 +1,7 @@
 // Mac mini 12/17: a host the sandbox refused reached nobody. Claude's own network prompt cannot be
 // answered by a hook, so Captain files a Needs-you ask that names the host and says where to answer;
 // it closes once the agent moves on.
-import type { Ask, Run, Task } from '@captain/protocol';
+import { decidableInCaptain, type Ask, type Run, type Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -28,6 +28,8 @@ describe.skipIf(!realDaemonAvailable())('refused network host', { timeout: 60_00
     expect(ask?.kind).toBe('permission');
     expect(ask?.body).toContain('example.com:443');
     expect(ask?.body).toContain('ctrl+x o');
+    // No hook can answer it, so no client may offer allow/deny.
+    expect(ask === undefined ? true : decidableInCaptain(ask)).toBe(false);
     expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.state).toBe('idle');
 
     await w.capJson`run send ${run.id} --text ${'do without it'}`;

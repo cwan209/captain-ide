@@ -7,6 +7,7 @@ import { RUN_LABEL, clock, cost, isLive, runStateTone, shortId } from '../../sha
 import { XtermView } from '../../shared/terminal/XtermView.tsx';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
+import { BubbleText } from './Bubble.tsx';
 import { SLASH_COMMANDS, completions, isTerminalToggle, parseInput } from './slash.ts';
 import { dockItems, lastCall, type DockItem } from './turns.ts';
 
@@ -358,7 +359,7 @@ function Item(props: { item: DockItem }) {
             {item.who === 'you' ? 'You' : 'Captain'} · {clock(item.at)}
             {item.said ? <span className="badge live">says</span> : null}
           </span>
-          <div className={`dock-bubble ${item.who}${item.said ? ' said' : ''}`}>{item.text}</div>
+          <BubbleText who={item.who} text={item.text} said={item.said} />
         </div>
       );
     case 'tools':

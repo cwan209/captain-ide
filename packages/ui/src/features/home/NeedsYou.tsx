@@ -1,9 +1,10 @@
-import type { Ask } from '@captain/protocol';
+import { decidableInCaptain, type Ask } from '@captain/protocol';
 import { useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
 import { useQuery } from '../../api/useQuery.ts';
 import { age, shortId } from '../../shared/format.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
+import { navigate } from '../../routes.ts';
 
 const KIND_LABEL: Record<Ask['kind'], string> = {
   question: 'Question',
@@ -44,6 +45,8 @@ function source(ask: Ask): string {
 
 function AskCard(props: { ask: Ask }) {
   const { ask } = props;
+  if (ask.kind === 'permission' && !decidableInCaptain(ask))
+    return <TerminalPermissionCard ask={ask} />;
   if (ask.kind === 'permission') return <PermissionCard ask={ask} />;
   if (ask.kind === 'event') return <EventCard ask={ask} />;
   return <QuestionCard ask={ask} />;
@@ -179,6 +182,39 @@ function PermissionCard(props: { ask: Ask }) {
         </div>
       )}
       <ErrorLine error={decide.error} />
+    </article>
+  );
+}
+
+/**
+ * A permission only the agent's own dialog can answer (ANSWER_IN_TERMINAL): Allow here would fail
+ * with "no longer waiting", so the card takes the person to that dialog in one click instead.
+ */
+function TerminalPermissionCard(props: { ask: Ask }) {
+  const { ask } = props;
+  const takeover = useMutation('run.takeover');
+  const { runId, taskId } = ask;
+  return (
+    <article className="ask-card warn" data-ask-id={ask.id} data-kind="permission-terminal">
+      <CardHeader ask={ask} tone="warn" />
+      {/* Agent-written text: rendered as text, never as markup (§20.6). */}
+      <pre className="body mono ny-tool">{ask.body}</pre>
+      {runId === null || taskId === null ? null : (
+        <div className="ny-actions">
+          <button
+            className="btn small primary"
+            disabled={takeover.pending}
+            onClick={() => {
+              void takeover.mutate({ id: runId, on: true }).then((r) => {
+                if (r !== undefined) navigate({ page: 'task', taskId });
+              });
+            }}
+          >
+            Take over terminal
+          </button>
+        </div>
+      )}
+      <ErrorLine error={takeover.error} />
     </article>
   );
 }

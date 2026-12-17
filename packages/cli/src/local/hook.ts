@@ -20,10 +20,10 @@ import { FrameDecoder, PROTOCOL_VERSION, encodeFrame } from '@captain/protocol';
 const BUDGET_MS = 1000;
 /**
  * PermissionRequest waits for the person's decision in Captain (§8.2). The daemon gives up first
- * (5 min by default); this only bounds a daemon that hangs. Below the 600 s hook timeout in the
- * per-run settings, so Claude never sees our hook as failed.
+ * (24 h less a minute by default); this only bounds a daemon that hangs. Below the 24 h hook
+ * timeout in the per-run settings, so Claude never sees our hook as failed.
  */
-const APPROVAL_BUDGET_MS = 590_000;
+const APPROVAL_BUDGET_MS = 24 * 60 * 60_000 - 10_000;
 const WAITS_FOR_REPLY: ReadonlySet<string> = new Set(['PermissionRequest']);
 
 export interface HookEnv {

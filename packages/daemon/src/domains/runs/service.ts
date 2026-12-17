@@ -11,6 +11,7 @@ import {
   type SandboxSpec,
 } from '@captain/adapters';
 import {
+  ANSWER_IN_TERMINAL,
   CaptainError,
   isLive,
   isTerminal,
@@ -187,6 +188,7 @@ const MOVED_ON: ReadonlySet<AgentEvent['t']> = new Set([
   'error',
 ]);
 
+/** Only for a service built without config (tests); config.ts holds the real default. */
 const DEFAULT_APPROVAL_WAIT_MS = 5 * 60_000;
 
 /** How a message-not-delivered ask begins: how the run's end finds it again. */
@@ -528,8 +530,8 @@ export class RunsService {
   /**
    * Hold a permission hook open until the person decides in Captain (§8.2). Returns the text the
    * hook prints for the agent, or undefined: no decision in time, the person is at the terminal, or
-   * the adapter can't take decisions. Then the agent shows its own dialog and the ask stays open
-   * until the run moves on.
+   * the adapter can't take decisions. Then only the agent's own dialog can answer, the ask says so
+   * (ANSWER_IN_TERMINAL) and stays open until the run moves on.
    *
    * `gone` fires when the hook's connection closes. Claude kills the hook when the person answers
    * No in its dialog (Mac mini, 12/15), and nothing else says so: the ask closes then.
@@ -550,8 +552,8 @@ export class RunsService {
     if (ask === null) return undefined;
     this.awaiting.add(ask.id);
     try {
-      const decided = await new Promise<Ask | null>((resolve) => {
-        const finish = (a: Ask | null) => {
+      const decided = await new Promise<Ask | null | 'timeout'>((resolve) => {
+        const finish = (a: Ask | null | 'timeout') => {
           clearTimeout(timer);
           off();
           gone?.removeEventListener('abort', onGone);
@@ -569,11 +571,15 @@ export class RunsService {
           if (now.state !== 'open') finish(now);
         });
         const timer = setTimeout(() => {
-          finish(null);
+          finish('timeout');
         }, this.d.approvalWaitMs ?? DEFAULT_APPROVAL_WAIT_MS);
         if (gone?.aborted === true) onGone();
         else gone?.addEventListener('abort', onGone, { once: true });
       });
+      if (decided === 'timeout') {
+        this.toTerminal(runId, ask, requestId, 'Captain stopped waiting for a decision.');
+        return undefined;
+      }
       if (decided?.state !== 'answered' || decided.answer === null) return undefined;
       const message = /^deny: (.*)$/s.exec(decided.answer)?.[1];
       return adapter.approvalReply({
@@ -583,6 +589,27 @@ export class RunsService {
     } finally {
       this.awaiting.delete(ask.id);
     }
+  }
+
+  /**
+   * No hook can carry a decision on this ask any more, but the agent's dialog still waits. Allow or
+   * deny on its card would only fail with "no longer waiting" (Mac mini 12/17), so it is filed
+   * again for the same request, saying where to answer; it closes like any permission ask once the
+   * run moves on. Keystrokes into the dialog are not an option: they answer whichever dialog is on
+   * screen, which need not be this request's.
+   */
+  private toTerminal(runId: RunId, ask: Ask, requestId: string, why: string): void {
+    if (this.d.repo.getAsk(ask.id).state !== 'open') return;
+    const run = this.d.repo.get(runId);
+    if (isTerminal(run.state)) return;
+    this.d.repo.dismissAsk(ask.id, `${why} Filed again to be answered in the terminal.`);
+    this.d.repo.ask({
+      body: `${ask.body}\n\n${why} ${ANSWER_IN_TERMINAL}`,
+      kind: 'permission',
+      runId,
+      taskId: run.taskId,
+      requestId,
+    });
   }
 
   /** Permission asks the agent no longer waits on: it was answered in the terminal, or gave up. */
@@ -646,11 +673,12 @@ export class RunsService {
         this.d.repo.update({ id: runId, sessionRef: event.sessionRef });
       }
       if (event.t === 'needs_approval') {
-        const decides = this.adapterFor(run).capabilities.approvals === 'decide';
+        // Taken over: awaitApproval returns at once, so no hook will carry a decision.
+        const decides = this.adapterFor(run).capabilities.approvals === 'decide' && !run.takenOver;
         this.needsUser(
           run,
           'permission',
-          decides ? event.detail : `${event.detail}. Answer it in the run's terminal.`,
+          decides ? event.detail : `${event.detail}\n\n${ANSWER_IN_TERMINAL}`,
           event.requestId,
         );
       }
@@ -664,7 +692,7 @@ export class RunsService {
         this.needsUser(
           run,
           'permission',
-          `A sandboxed command needs network access to ${host}. Captain cannot approve this from here: take over the run's terminal and press ctrl+x o to allow it for this session (ctrl+x y: always), or tell the agent to do without it.`,
+          `A sandboxed command needs network access to ${host}, and Captain cannot approve this from here. In the terminal, ctrl+x o allows it for this session (ctrl+x y: always); or tell the agent to do without it. ${ANSWER_IN_TERMINAL}`,
         );
       } else if (event.t === 'blocked') {
         void this.atTrustDialog(run, plan.cwd);

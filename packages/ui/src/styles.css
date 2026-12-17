@@ -841,6 +841,26 @@ table.grid {
 .dock-bubble.you {
   background: #1e2633;
 }
+/* Captain's Markdown: blocks carry the line breaks, so pre-wrap would double them. */
+.dock-bubble.md {
+  white-space: normal;
+}
+.dock-bubble.md .markdown {
+  line-height: inherit;
+}
+.dock-bubble.md .markdown > :first-child {
+  margin-top: 0;
+}
+.dock-bubble.md .markdown > :last-child {
+  margin-bottom: 0;
+}
+.dock-bubble.md ul,
+.dock-bubble.md ol {
+  padding-left: 18px;
+}
+.dock-bubble.md pre {
+  white-space: pre-wrap;
+}
 .dock-bubble.said {
   border-left: 2px solid var(--live);
 }

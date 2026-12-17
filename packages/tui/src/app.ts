@@ -1,5 +1,6 @@
 import {
   CaptainError,
+  decidableInCaptain,
   PLAN_REVIEW_SEND_BACK,
   type Credential,
   type Task,
@@ -311,6 +312,19 @@ export class App {
         this.schedule();
       },
     );
+  }
+
+  /**
+   * A permission only the agent's own dialog can answer: y or n takes over its terminal, where the
+   * dialog is, instead of a decision that would fail with "no longer waiting".
+   */
+  private toDialog(): void {
+    if (!this.pane) {
+      this.flash('这个 run 没有可接管的终端', true);
+      return;
+    }
+    this.ui.taskFocus = 'term';
+    this.flash('已接管终端：在对话框里选 Yes 或 No');
   }
 
   flash(text: string, error = false): void {
@@ -789,6 +803,7 @@ export class App {
         return;
       case 'y':
         if (ask?.kind === 'plan_review') this.approvePlan(ask.taskId);
+        else if (ask?.kind === 'permission' && !decidableInCaptain(ask)) this.toDialog();
         else if (ask?.kind === 'permission')
           void this.act(
             () => this.deps.store.call('ask.decide', { id: ask.id, decision: 'allow' }),
@@ -799,7 +814,8 @@ export class App {
         else if (ask === undefined) this.approveFromPlan();
         return;
       case 'n':
-        if (ask?.kind === 'permission') ui.reply = { askId: ask.id, kind: 'deny', text: '' };
+        if (ask?.kind === 'permission' && !decidableInCaptain(ask)) this.toDialog();
+        else if (ask?.kind === 'permission') ui.reply = { askId: ask.id, kind: 'deny', text: '' };
         else if (ask?.kind === 'plan_review') {
           // A plan the person drafted has no Captain to send it back to.
           if (ask.body.includes(PLAN_REVIEW_SEND_BACK))
@@ -1780,7 +1796,7 @@ export class App {
       action: 'message',
     });
     if (run?.endedAt === null) items.push({ label: '接管终端', action: 'takeover' });
-    if (ask?.kind === 'permission') {
+    if (ask?.kind === 'permission' && decidableInCaptain(ask)) {
       items.push({ label: '允许', action: 'allow' });
       items.push({ label: '拒绝', action: 'deny' });
     }

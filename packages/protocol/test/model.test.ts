@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import {
   ActorSchema,
+  ANSWER_IN_TERMINAL,
+  decidableInCaptain,
   AgentEventSchema,
   CaptainError,
   canTransition,
@@ -114,5 +116,18 @@ describe('errors', () => {
     const back = CaptainError.fromBody(e.toBody());
     expect(back.exitCode).toBe(4);
     expect(back.data).toEqual({ current: 8 });
+  });
+});
+
+describe('permission asks only the terminal can answer', () => {
+  test('a body ending in ANSWER_IN_TERMINAL is not decidable in Captain; other kinds never are', () => {
+    expect(decidableInCaptain({ kind: 'permission', body: 'Bash: rm -rf build' })).toBe(true);
+    expect(
+      decidableInCaptain({
+        kind: 'permission',
+        body: `Bash: rm -rf build\n\n${ANSWER_IN_TERMINAL}`,
+      }),
+    ).toBe(false);
+    expect(decidableInCaptain({ kind: 'question', body: 'Which store?' })).toBe(false);
   });
 });
