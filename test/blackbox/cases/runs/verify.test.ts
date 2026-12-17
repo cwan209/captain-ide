@@ -101,6 +101,11 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`;
     expect(runs.items.map((r) => r.role)).toEqual(['worker']);
     await w.cap`run stop ${run.id} --yes`;
+
+    // Fixed by hand; the person verifies again (TUI t) and a pass finishes the task from todo.
+    verifyCommands(w, ['true']);
+    await w.capJson`task verify ${task.id}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 

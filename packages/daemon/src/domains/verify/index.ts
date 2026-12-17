@@ -411,7 +411,16 @@ export class VerifyService {
       await this.failed(task, combined, worker);
       return;
     }
-    if (task.intent === 'verify') {
+    // A person re-verifying a task that an earlier fail sent back to todo (TUI `t`) means it to
+    // finish on a pass too (Mac mini 12/17), unless subtasks under it are still open.
+    const openKids = [...core.query.tasks.nodes().values()].some(
+      (n) =>
+        n.parentId === task.id &&
+        n.archivedAt === null &&
+        n.intent !== 'done' &&
+        n.intent !== 'cancelled',
+    );
+    if (task.intent === 'verify' || (task.intent === 'todo' && !openKids)) {
       const out = core.cmd.tasks.update(
         { actor: 'system', now: this.d.now() },
         { id: task.id, expectVersion: task.version, patch: { intent: 'done' } },
