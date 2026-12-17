@@ -66,6 +66,33 @@ describe('capi main', () => {
     expect(unknown.stderr()).toMatch(/task commands: .*new/);
   });
 
+  test('a command guessed by its method name or a synonym runs the real one, with a note', async () => {
+    const dep = capture(['task', 'addDep', 't_1111', 't_2222', '--json'], () => ({ dep: {} }));
+    expect(await main(dep.io)).toBe(0);
+    expect(dep.calls[0]).toMatchObject({
+      method: 'task.addDep',
+      params: { blockerId: 't_1111', blockedId: 't_2222' },
+    });
+    expect(envelope(dep.stdout())).toMatchObject({ ok: true });
+    expect(dep.stderr()).toContain('`capi task block <blockerId> <blockedId>`');
+    for (const verb of ['update', 'edit']) {
+      const up = capture(
+        ['task', verb, 't_9c1d', '--intent', 'verify', '--expect-version', '3'],
+        () => ({
+          task: {},
+        }),
+      );
+      expect(await main(up.io)).toBe(0);
+      expect(up.calls[0]).toMatchObject({
+        method: 'task.update',
+        params: { id: 't_9c1d', expectVersion: 3, patch: { intent: 'verify' } },
+      });
+    }
+    const dash = capture(['task', 'add-dep', 't_1111', 't_2222'], () => ({ dep: {} }));
+    expect(await main(dash.io)).toBe(0);
+    expect(dash.calls[0]?.method).toBe('task.addDep');
+  });
+
   test('--fields keeps only the named fields of listed objects', async () => {
     const c = capture(['task', 'tree', '--json', '--fields', 'id,title'], () => ({
       nodes: [{ id: 't_1', title: 'A', intent: 'todo' }],

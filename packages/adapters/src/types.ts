@@ -47,6 +47,7 @@ export interface RunPolicy {
   /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
+   * Default on; only an explicit `false` lets them in.
    */
   noUserMcp?: boolean;
   /**
@@ -83,6 +84,12 @@ export interface SandboxSpec {
    * commits and refs live there, so it must be writable; its hooks and config must not be.
    */
   gitCommonDir?: string;
+  /**
+   * Git directories of local repositories the run pushes to: an origin given as a path or file://
+   * URL. `git push` writes objects and refs straight into it, outside the worktree, so the sandbox
+   * must open it like gitCommonDir (hooks and config stay closed). Ignored for a read-only run.
+   */
+  pushDirs?: readonly string[];
   /** Hosts Bash commands may reach (Claude's `*.example.com` syntax). Everything else is closed. */
   allowedDomains: readonly string[];
   /** More files no agent may read: the run's MCP config, which holds tokens. */
