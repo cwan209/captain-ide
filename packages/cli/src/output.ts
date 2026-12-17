@@ -1,4 +1,4 @@
-import { CaptainError, type ErrorBody } from '@captain/protocol';
+import { CaptainError, shortId, type ErrorBody } from '@captain/protocol';
 
 export interface Out {
   stdout(text: string): void;
@@ -18,6 +18,24 @@ export function printResult(
     return;
   }
   out.stdout(`${human(shown)}\n`);
+}
+
+/**
+ * What to do next, for a result an agent tends to mishandle: on stderr, so `--json` output stays one
+ * envelope. A Haiku worker that had asked a question polled `capi ask list` in a sleep loop (#194).
+ */
+export function nextStep(method: string, result: unknown): string | null {
+  if (method !== 'ask.create' || typeof result !== 'object' || result === null) return null;
+  const ask: unknown = 'ask' in result ? result.ask : null;
+  if (typeof ask !== 'object' || ask === null || !('id' in ask) || typeof ask.id !== 'string') {
+    return null;
+  }
+  const id = shortId(ask.id);
+  return (
+    `next: the answer comes to you as a message. To block until then, run ` +
+    `\`capi wait --any ${id}:answered,dismissed --timeout 90s\` (exit 8 = timed out: run it again); ` +
+    `do not poll \`capi ask list\`.\n`
+  );
 }
 
 export function printError(out: Out, err: CaptainError, json: boolean): void {

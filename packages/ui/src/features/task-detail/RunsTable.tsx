@@ -42,7 +42,7 @@ export function RunsTable(props: {
             }}
           >
             <td className="mono">{shortId(r.id)}</td>
-            <td className="muted">{r.role}</td>
+            <td className="muted">{r.purpose === 'plan_check' ? 'plan check' : r.role}</td>
             <td className="mono">
               {r.model}
               {r.effort === null ? '' : ` · ${r.effort}`}

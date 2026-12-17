@@ -4,6 +4,13 @@ import { z } from 'zod';
 export const RoleSchema = z.enum(['captain', 'leader', 'worker', 'verifier']);
 export type Role = z.infer<typeof RoleSchema>;
 
+/**
+ * What a run is for, when its role alone does not say: a plan check (#109) runs as a `verifier`,
+ * the same read-only reviewer, but judges a split, not finished work (#194).
+ */
+export const RunPurposeSchema = z.enum(['plan_check']);
+export type RunPurpose = z.infer<typeof RunPurposeSchema>;
+
 /** Who is calling: a run's role, the human, an outside session, or the daemon itself. */
 export const ActorKindSchema = z.enum([
   'user',

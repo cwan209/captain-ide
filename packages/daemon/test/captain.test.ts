@@ -59,6 +59,26 @@ describe('Chat: turn assembly', () => {
     expect(chat.pendingTurns).toBe(0);
   });
 
+  test('inputs Captain takes as one prompt are not recorded as the person typing (#194)', () => {
+    const chat = new Chat();
+    const done = chat.input('agent', 'Task t_1 "docs" is now done (by system).');
+    const comments = chat.input('system', '[plan comments] The user commented on the plan:\n• x');
+    const mine = chat.input('user', 'how is it going?');
+    const merged = [done.wire, comments.wire, mine.wire].join('\n');
+    expect(chat.onEvent(ev({ t: 'user_input', text: merged, midTurn: false }))).toEqual([]);
+    const rows = chat.onEvent(ev({ t: 'turn_ended', lastMessage: 'fine', backgroundWork: false }));
+    // The person's input owns the answer; the others were answered by the same turn.
+    expect(rows).toEqual([
+      { turnId: mine.turnId, origin: 'user', kind: 'assistant_text', body: 'fine' },
+    ]);
+    expect(chat.pendingTurns).toBe(0);
+    // A tagged prompt the daemon no longer knows (its input was reset) is still not the person.
+    const stray = chat.onEvent(
+      ev({ t: 'user_input', text: '[agent] Run r_2 ended.', midTurn: false }),
+    );
+    expect(stray).toMatchObject([{ origin: 'agent', kind: 'user_text', body: 'Run r_2 ended.' }]);
+  });
+
   test('unprompted output is one system turn until Stop', () => {
     const chat = new Chat();
     const a = chat.onEvent(ev({ t: 'tool_call', name: 'Bash', summary: 'capi task tree' }));

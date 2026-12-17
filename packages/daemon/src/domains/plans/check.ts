@@ -23,7 +23,8 @@ import { GIT_WRITES, type StartRunRequest } from '../runs/index.ts';
  * A plan checker reads the split and the code it is about; it writes nothing but its findings
  * (#109: "never edits the tree"). Like a leader, its directory and git are read-only, so its
  * Bash can explore (ls, git log, grep) but not change anything; nothing it runs waits for a person.
- * It is started with the verifier role: the same read-only reviewer, judging a plan, not a diff.
+ * It is started with the verifier role (the same read-only reviewer, judging a plan, not a diff)
+ * and purpose `plan_check`, so nothing shows it as an acceptance check.
  */
 export const CHECKER_POLICY: RunPolicy = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
@@ -169,6 +170,7 @@ export class PlanCheckService {
       {
         taskId: task.id,
         role: 'verifier',
+        purpose: 'plan_check',
         brief,
         model: used,
         cwd: place.path,
@@ -307,6 +309,7 @@ export class PlanCheckService {
           {
             taskId: check.taskId,
             role: 'verifier',
+            purpose: 'plan_check',
             brief: `${check.brief}\n\n${RETRY_NOTE(check.findings, check.taskId)}`,
             model: check.model,
             cwd: run.cwd,

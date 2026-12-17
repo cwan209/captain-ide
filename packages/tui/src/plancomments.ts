@@ -1,6 +1,6 @@
 import type { CommentField, CommentThread, PlanSection } from '@captain/protocol';
 import type { MdRow, MdSeg } from './markdown.ts';
-import type { Data, PlanDoc } from './model.ts';
+import { type Data, type PlanDoc, runLabel } from './model.ts';
 import { textWidth, truncate, wrap } from './width.ts';
 
 /** Same as core's anchor context (comments/anchor.ts): enough to tell repeats apart. */
@@ -130,7 +130,7 @@ export function withComments(
     out.push({ kind: 'md', src: r.src, segs: r.segs, commented: lit.has(r.src) });
     // After the last row of the source line.
     if (rows[i + 1]?.src === r.src) return;
-    for (const t of under.get(r.src) ?? []) out.push(...threadRows(t, width));
+    for (const t of under.get(r.src) ?? []) out.push(...threadRows(d, t, width));
   });
   const [first] = orphans;
   if (first) {
@@ -140,13 +140,26 @@ export function withComments(
       text: '── 找不到原文的评论（原文改了或任务删了）──',
       tone: 'orphan',
     });
-    for (const t of orphans) out.push(...threadRows(t, width, true));
+    for (const t of orphans) out.push(...threadRows(d, t, width, true));
   }
   return out;
 }
 
-function threadRows(t: CommentThread, width: number, orphan = false): PlanRow[] {
-  const who = (a: string) => (a === 'user' ? '你' : (a.split(':')[0] ?? a));
+/**
+ * Who wrote a comment, in words: `run:r_…` read as "run" (#194), so a plan check's findings had no
+ * name; a run now reads as its job (计划检查, worker, leader).
+ */
+export function commentAuthor(d: Data, author: string): string {
+  if (author === 'user') return '你';
+  if (author.startsWith('run:')) {
+    const run = d.runs.get(author.slice('run:'.length));
+    return run === undefined ? 'agent' : runLabel(run);
+  }
+  return author.split(':')[0] ?? author;
+}
+
+function threadRows(d: Data, t: CommentThread, width: number, orphan = false): PlanRow[] {
+  const who = (a: string) => commentAuthor(d, a);
   if (t.state === 'resolved') {
     const first = t.comments[0];
     // The count stays at the end however narrow the pane: the gist gives way first (Mac mini 12/17).

@@ -13,6 +13,7 @@ import { sql as planOptions } from './0012_plan_options.ts';
 import { sql as taskNoRepo } from './0013_task_no_repo.ts';
 import { sql as plansComments } from './0014_plans_comments.ts';
 import { sql as runCostBase } from './0015_run_cost_base.ts';
+import { sql as runPurpose } from './0016_run_purpose.ts';
 
 export interface Migration {
   version: number;
@@ -37,4 +38,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 13, name: 'task_no_repo', sql: taskNoRepo },
   { version: 14, name: 'plans_comments', sql: plansComments },
   { version: 15, name: 'run_cost_base', sql: runCostBase },
+  { version: 16, name: 'run_purpose', sql: runPurpose },
 ];
