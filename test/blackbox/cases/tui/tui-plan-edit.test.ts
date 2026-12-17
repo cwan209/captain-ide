@@ -135,6 +135,10 @@ describe.skipIf(!realDaemonAvailable())(
       tui.write('b');
       await tui.waitFor('加不了：会卡死');
       expect((await tree(w)).deps).toHaveLength(0);
+      // The mark stays for another target; Esc drops it.
+      expect(tui.screen()).toContain('📌 甲任务');
+      tui.write('\x1b');
+      await tui.waitFor('已取消标记');
 
       // CAS: someone else changes 甲 while the TUI still shows the old version.
       await select(tui, '甲任务');

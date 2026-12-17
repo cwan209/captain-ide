@@ -3,8 +3,10 @@ import type {
   AskTree,
   CaptainMessage,
   CodeDiff,
+  CommentThread,
   CostSum,
   DisplayState,
+  PlanSection,
   Run,
   TaskDep,
   TaskNode,
@@ -45,6 +47,10 @@ export interface Data {
   prs: Map<string, PrStatus | null>;
   /** code.diff per task the panels look at (#107); missing = not loaded yet. */
   diffs: Map<string, CodeDiff>;
+  /** plan.get per top-level task whose plan tab was opened (#162); missing = not loaded yet. */
+  plans: Map<string, PlanDoc>;
+  /** comment.list per tree whose plan is watched (#164). */
+  comments: Map<string, CommentThread[]>;
   connected: boolean;
   /** False until the first refresh lands: "no tasks" before that would be a lie. */
   loaded: boolean;
@@ -63,6 +69,16 @@ export interface Link {
   child?: string;
   /** A verdict row: the task `t` verifies again. */
   verifyTaskId?: string;
+  /** 计划: `p` / enter opens this tree's plan tab. */
+  planRoot?: string;
+}
+
+/** What plan.get returns: PLAN.md generated from the prose and the tree. */
+export interface PlanDoc {
+  prose: string;
+  version: number;
+  markdown: string;
+  sections: PlanSection[];
 }
 
 export const EMPTY: Data = {
@@ -85,6 +101,8 @@ export const EMPTY: Data = {
   links: new Map(),
   prs: new Map(),
   diffs: new Map(),
+  plans: new Map(),
+  comments: new Map(),
   connected: false,
   loaded: false,
   error: null,
@@ -261,6 +279,45 @@ export function linksFrom(history: readonly { type: string; text: string }[]): L
   return out;
 }
 
+/** The tree's PLAN.md: one row, for a tree that has a plan to read (children or prose). */
+function planLinks(nodes: readonly TaskNode[]): Link[] {
+  const root = nodes.find((n) => n.parentId === null) ?? nodes[0];
+  if (!root || (nodes.length < 2 && root.phase !== 'draft')) return [];
+  const drafts = nodes.some((n) => n.phase === 'draft' && n.archivedAt === null);
+  return [
+    {
+      group: '计划',
+      label: 'PLAN.md',
+      status: drafts ? '草稿' : '已批准',
+      url: null,
+      planRoot: root.id,
+    },
+  ];
+}
+
+/**
+ * The plan tab's tree (#162): plan-time facts only (size, model, effort, batch, critical path,
+ * deps), never run state, so a running tree reads the same as when it was approved.
+ */
+export function planItems(d: Data, nodes: readonly TaskNode[]): TreeItem[] {
+  const title = new Map(d.nodes.map((n) => [n.id, n.title]));
+  const open = new Map<string, number>();
+  for (const list of d.comments.values())
+    for (const t of list)
+      if (t.state !== 'resolved') open.set(t.taskId, (open.get(t.taskId) ?? 0) + 1);
+  return nodes.map((n) => ({
+    id: n.id,
+    parentId: n.parentId,
+    icon: n.isOption ? '🔀' : n.phase === 'draft' ? '📝' : '📋',
+    // Open comment threads on the node (any field, #164).
+    title: (open.get(n.id) ?? 0) > 0 ? `💬${String(open.get(n.id))} ${n.title}` : n.title,
+    meta: [...planFields(n), batchOf(n)].filter((x) => x !== '').join(' · '),
+    critical: n.parentId !== null && n.onCriticalPath,
+    waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),
+    progress: null,
+  }));
+}
+
 /** One 证据 row per verified node: its newest verdict, re-run with `t`. */
 function verdictLinks(nodes: readonly TaskNode[]): Link[] {
   const out: Link[] = [];
@@ -340,5 +397,6 @@ export function linksOf(
       out.push(l.group === 'PR' && l.url ? { ...l, status: prStatusText(d.prs.get(l.url)) } : l);
     }
   out.push(...verdictLinks(nodes.filter((n) => inFocus.has(n.id))));
+  out.push(...planLinks(nodes));
   return GROUP_ORDER.flatMap((g) => out.filter((l) => l.group === g));
 }

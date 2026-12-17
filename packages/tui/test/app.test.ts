@@ -486,7 +486,6 @@ describe('capi tui review tree by tree (#103)', () => {
     // From the Links panel: t on a verdict row verifies that row's node.
     w.app.input('\t');
     w.app.input('j');
-    w.app.input('j');
     w.app.input('t');
     await tick();
     expect(w.calls.filter((c) => c.method === 'task.verify').map((c) => c.params)).toContainEqual({
@@ -674,7 +673,7 @@ describe('capi tui app', () => {
     const before = w.calls.filter((c) => c.method === 'captain.send').length;
     w.app.input('r');
     expect(screen(w.app)).toContain('再按一次 r');
-    w.app.input('j');
+    w.app.input('k');
     w.app.input('r');
     await tick();
     // A key in between disarms it: still nothing sent.

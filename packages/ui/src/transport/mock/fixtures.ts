@@ -1,4 +1,4 @@
-import type { Ask, CaptainMessage, Run, Task, TaskDep } from '@captain/protocol';
+import type { Ask, CaptainMessage, CommentThread, Run, Task, TaskDep } from '@captain/protocol';
 
 /**
  * Fake data for developing the UI without a daemon. Shaped like Captain's own backlog so the
@@ -12,6 +12,8 @@ export interface Fixtures {
   asks: Ask[];
   /** The Captain dock: Captain's run (no task) and its message rows. */
   captain: { run: Run; messages: CaptainMessage[] } | null;
+  /** Plan comment threads (§5.5); read-only in the web, so a list is all the mock needs. */
+  comments?: CommentThread[];
 }
 
 /**
@@ -146,12 +148,31 @@ export function defaultFixtures(): Fixtures {
       brief: 'Parked until adapters land.',
       model: 'sonnet',
     }),
+    // A plan still in review (#162): a draft subtree under an approved task.
+    task(15, 14, 'Panel layout plan', {
+      phase: 'draft',
+      brief: 'Lay out the side panel: tree on the left, run on the right.',
+    }),
+    task(16, 15, 'Panel shell', {
+      phase: 'draft',
+      brief: 'An empty panel that docks right.',
+      acceptance: 'Opens and closes with the shortcut.',
+      size: 'S',
+      model: 'sonnet',
+    }),
+    task(17, 15, 'Tree in the panel', {
+      phase: 'draft',
+      brief: 'The task tree, read-only.',
+      acceptance: 'Shows the selected task tree.',
+      size: 'M',
+    }),
   ];
 
   const deps: TaskDep[] = [
     { blockerId: tid(2), blockedId: tid(3) },
     { blockerId: tid(2), blockedId: tid(4) },
     { blockerId: tid(1), blockedId: tid(14) },
+    { blockerId: tid(16), blockedId: tid(17) },
   ];
 
   const runs: Run[] = [
@@ -267,7 +288,34 @@ export function defaultFixtures(): Fixtures {
     },
   ];
 
-  return { tasks, deps, runs, asks, captain: captainFixture() };
+  // One open question on the draft plan, so Approve says it is approving over it.
+  const comments: CommentThread[] = [
+    {
+      id: fixtureId('ct', 1) as CommentThread['id'],
+      taskId: tid(16),
+      rootId: tid(14),
+      field: 'brief',
+      quote: 'docks right',
+      prefix: 'An empty panel that ',
+      suffix: '.',
+      state: 'open',
+      label: null,
+      anchor: { start: 20, end: 31 },
+      comments: [
+        {
+          id: fixtureId('c', 1) as CommentThread['comments'][number]['id'],
+          threadId: fixtureId('ct', 1) as CommentThread['id'],
+          author: 'user',
+          body: 'Left as well?',
+          createdAt: at(200),
+        },
+      ],
+      createdAt: at(200),
+      updatedAt: at(200),
+    },
+  ];
+
+  return { tasks, deps, runs, asks, captain: captainFixture(), comments };
 }
 
 /** A morning in the dock: the person's turns, an agent turn folded, one `captain say`. */

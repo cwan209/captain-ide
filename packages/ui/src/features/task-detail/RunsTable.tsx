@@ -5,8 +5,17 @@ export function RunsTable(props: {
   runs: readonly Run[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** A draft has no Run button: it runs once its plan is approved. */
+  draft?: boolean;
 }) {
-  if (props.runs.length === 0) return <p className="empty">No runs yet. Press Run to start one.</p>;
+  if (props.runs.length === 0)
+    return (
+      <p className="empty">
+        {props.draft === true
+          ? 'No runs yet. A draft runs once its plan is approved.'
+          : 'No runs yet. Press Run to start one.'}
+      </p>
+    );
   return (
     <table className="grid runs">
       <thead>
