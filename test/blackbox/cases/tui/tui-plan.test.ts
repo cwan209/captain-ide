@@ -49,7 +49,13 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan review', { timeout: 120_
     expect(card).toContain('后端接口');
     expect(card).toContain('登录页面');
 
+    // y now is refused, in the TUI's words, and nothing changes.
+    tui.write('y');
+    await tui.waitFor('批准被拒：「登录页面」缺完成条件');
+    expect((await w.capJson<{ task: Task }>`task get ${root.id}`).task.phase).toBe('draft');
+
     tui.write('n');
+    await tui.waitFor('写打回的理由');
     tui.write('页面要先有设计稿');
     tui.write('\r');
     await tui.waitFor('已打回');

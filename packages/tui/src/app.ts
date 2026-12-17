@@ -1,4 +1,5 @@
 import type { Credential, TaskNode } from '@captain/protocol';
+import { z } from 'zod';
 import { hitAt, type HitTarget } from './hits.ts';
 import { type InputEvent, type Key, KeyParser, type Mouse } from './keys.ts';
 import { type Data, linksOf, rootOf, runOf, subtree, topLevel, treeItems } from './model.ts';
@@ -687,9 +688,13 @@ export class App {
   private approvePlan(rootId: string | null): void {
     const root = rootId === null ? undefined : this.data.nodes.find((n) => n.id === rootId);
     if (!root) return;
-    void this.act(
-      () => this.deps.store.call('plan.approve', { id: root.id, expectVersion: root.version }),
-      '已批准，开始按计划跑',
+    this.deps.store.call('plan.approve', { id: root.id, expectVersion: root.version }).then(
+      () => {
+        this.flash('已批准，开始按计划跑');
+      },
+      (e: unknown) => {
+        this.flash(approveRefusal(e), true);
+      },
     );
   }
 
@@ -1322,6 +1327,30 @@ export class App {
       this.flash(e instanceof Error ? e.message : String(e), true);
     }
   }
+}
+
+// Loose on purpose: a newer daemon may add problem kinds; those show by name.
+const REFUSAL = z.object({
+  data: z.object({ problems: z.array(z.object({ problem: z.string(), message: z.string() })) }),
+});
+const PROBLEM_TEXT = {
+  no_brief: '缺 brief',
+  no_acceptance: '缺完成条件',
+  deadlock: '依赖成环，永远开始不了',
+  parent_is_draft: '上级计划还是草稿',
+  unpicked_options: '还有没选的拆分方案',
+} as const;
+
+/** plan.approve's refusal in the TUI's language: each leaf and what it lacks. */
+export function approveRefusal(e: unknown): string {
+  const r = REFUSAL.safeParse(e);
+  if (!r.success) return `批准失败：${e instanceof Error ? e.message : String(e)}`;
+  const parts = r.data.data.problems.map((p) => {
+    const title = /^"(.+?)"/.exec(p.message)?.[1];
+    const what = (PROBLEM_TEXT as Record<string, string | undefined>)[p.problem] ?? p.problem;
+    return title === undefined ? what : `「${title}」${what}`;
+  });
+  return `批准被拒：${parts.join('；')}`;
 }
 
 /** For callers that know a node id and want the page it lives on. */

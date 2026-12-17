@@ -474,6 +474,13 @@ function drawDetail(
       for (const l of lines.slice(0, Math.max(1, ci.h - 1))) g.text(ci.x, cy++, l, S.text, ci);
       const last = ci.y + ci.h - 1;
       if (ui.reply?.askId === ask.id) {
+        if (ui.reply.text === '' && last > ci.y) {
+          const hint =
+            ui.reply.kind === 'sendback'
+              ? '写打回的理由（发给 captain）· enter 发送 · esc 取消'
+              : 'enter 发送 · esc 取消';
+          g.text(ci.x, last - 1, hint, S.dim, ci);
+        }
         const end = g.text(ci.x, last, `> ${ui.reply.text.replace(/\n/g, ' ⏎ ')}`, S.text, ci);
         cursor = { x: Math.min(end, ci.x + ci.w - 1), y: last };
       } else {
