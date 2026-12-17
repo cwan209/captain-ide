@@ -149,7 +149,11 @@ function threadRows(t: CommentThread, width: number, orphan = false): PlanRow[] 
   const who = (a: string) => (a === 'user' ? '你' : (a.split(':')[0] ?? a));
   if (t.state === 'resolved') {
     const first = t.comments[0];
-    const text = `  ✓ 已解决 · ${who(first?.author ?? '')}：${firstLine(first?.body ?? '')}（${String(t.comments.length)} 条）`;
+    // The count stays at the end however narrow the pane: the gist gives way first (Mac mini 12/17).
+    const count = `（${String(t.comments.length)} 条）`;
+    const lead = `  ✓ 已解决 · ${who(first?.author ?? '')}：`;
+    const room = Math.max(1, width - textWidth(lead) - textWidth(count));
+    const text = `${lead}${truncate(firstLine(first?.body ?? ''), room)}${count}`;
     return [{ kind: 'comment', thread: t, text, tone: 'done' }];
   }
   const out: PlanRow[] = [];
