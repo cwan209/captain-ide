@@ -1,7 +1,7 @@
 # captain-ide
 
 Captain: a task-centric, model-agnostic agent IDE. A background daemon (`captaind`) runs the
-agents; you talk to it through the browser version, the desktop app, or the `capi` CLI.
+agents; you talk to it through the terminal UI (`capi tui`), the browser version, or the `capi` CLI.
 
 Status: early, macOS only for the daemon. Design in [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md);
 development setup in [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -34,8 +34,7 @@ sh install.sh --version v0.1.0-pre.2 --workspace ~/repos
 ### From a checkout (locked-down machine)
 
 Follow [Behind a corporate npm mirror](CONTRIBUTING.md#behind-a-corporate-npm-mirror) first: it
-covers pnpm through the mirror, versions the mirror lacks, and node-pty's `spawn-helper`. You don't
-need Electron for the browser version.
+covers pnpm through the mirror, versions the mirror lacks, and node-pty's `spawn-helper`.
 
 ```sh
 git clone <wherever you can reach the repo> ~/repos/captain-ide && cd ~/repos/captain-ide
@@ -59,10 +58,8 @@ To upgrade, pull the new `main` and run `pnpm install` if the lockfile changed. 
 
 - **Browser version:** run `capi open`. It opens `http://127.0.0.1:4797` signed in with a one-time
   link (`capi open --print` only prints the link). Nothing leaves your machine: the daemon serves
-  the page on the loopback address only. This is the way to go on a company Mac that can't run an
-  unsigned Electron app.
-- **Desktop app:** build it from a checkout (`pnpm --filter @captain/desktop build`). It needs
-  the Electron binary, see CONTRIBUTING.
+  the page on the loopback address only. There is no desktop app: the Electron shell was dropped
+  (TECH_DESIGN §9.5).
 - **CLI:** run `capi help` for everything, `capi help <noun>` for one area, and add `--json` for
   scripts. The CLI was renamed from `cap` to `capi`: an old `cap` shim from an earlier install is
   removed by `install.sh`.
