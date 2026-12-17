@@ -107,6 +107,10 @@ describe.skipIf(!realDaemonAvailable())('capi tui: plan comments', { timeout: 12
     s = await tui.waitFor('找不到原文的评论');
     expect(s).toContain('💬 「重试三次再报错」你：五次吧');
 
+    // Approving on the plan tab says what it approves over (Mac mini 12/17).
+    tui.write('y');
+    await tui.waitFor('还有 2 条评论没解决。再按一次 y 照样批准');
+
     // The plan review card on tab 1 counts the open threads.
     await w.capJson`plan submit ${root.id}`;
     tui.write('1');
