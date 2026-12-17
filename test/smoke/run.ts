@@ -227,7 +227,7 @@ async function fullJourney(rec: Recorder): Promise<void> {
   });
   try {
     // The TUI's screenshots: its screen drawn into a page sized to 160×45 cells.
-    const shots = await browser.newContext({ viewport: { width: 1300, height: 860 } });
+    const shots = await browser.newContext({ viewport: { width: 1420, height: 980 } });
     const shotPage = await shots.newPage();
     const { sc, parentId } = await runTuiJourney(rec, {
       capi,

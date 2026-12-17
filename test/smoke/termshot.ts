@@ -66,7 +66,9 @@ export function screenHtml(term: Term): string {
         c.isDim() ? 'opacity:.6' : '',
         c.isUnderline() ? 'text-decoration:underline' : '',
         // A wide character takes two cells; pin it so the rest of the row stays on the grid.
-        c.getWidth() === 2 ? 'display:inline-block;width:2ch;overflow:hidden' : '',
+        c.getWidth() === 2
+          ? 'display:inline-block;width:2ch;overflow:hidden;vertical-align:top'
+          : '',
       ]
         .filter(Boolean)
         .join(';');
@@ -76,7 +78,7 @@ export function screenHtml(term: Term): string {
   }
   return `<!DOCTYPE html><meta charset="utf-8"><style>
 body{margin:0;background:${BG};padding:12px}
-.r{font:14px/1.25 Menlo,"SF Mono","DejaVu Sans Mono",monospace;white-space:pre;height:1.25em}
+.r{font:14px/1.45 Menlo,"SF Mono","DejaVu Sans Mono",monospace;white-space:pre;height:1.45em}
 </style>${rows.join('')}`;
 }
 
