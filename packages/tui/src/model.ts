@@ -177,6 +177,10 @@ export function metaOf(d: Data, n: TaskNode): string {
   else if (n.model !== null) parts.push(n.model);
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
   if (n.badges.costUsd > 0) parts.push(usd(n.badges.costUsd, n.badges.costIsEstimate));
+  // Where a tree works (§15.1/§15.2), on its top-level task only: subtasks share it.
+  if (n.parentId === null && n.noRepo) parts.push('无仓库');
+  else if (n.parentId === null && n.repo !== null)
+    parts.push(`仓库 ${n.repo.split('/').pop() ?? n.repo}`);
   return parts.join(' · ');
 }
 

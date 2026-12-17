@@ -58,6 +58,7 @@ function build({ specs, deps }: { specs: Spec[]; deps: [number, number][] }): De
       leaderRunId: null,
       pickedRunId: null,
       repo: null,
+      noRepo: false,
       version: 0,
       createdAt: T0,
       updatedAt: T0,

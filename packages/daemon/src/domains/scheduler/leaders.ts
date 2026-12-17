@@ -13,6 +13,7 @@ import {
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { StartRunRequest } from '../runs/index.ts';
+import { clearStartFailure, raiseStartFailure } from './stuck.ts';
 
 export interface LeaderDeps {
   core(): Core;
@@ -293,9 +294,16 @@ export class Leaders {
       this.d.bus.emit('core.events', out.events);
       this.notes.delete(root.id);
       this.d.log.info('leader started', { task: root.id, run: run.id });
+      clearStartFailure({ core, bus: this.d.bus, now: this.d.now() }, root.id);
     } catch (err) {
       this.failed.set(root.id, root.version);
       this.d.log.error('could not start a leader', { task: root.id, ...errorFields(err) });
+      // Only a log line before (12/17): the tree just sat there, and nobody saw why.
+      try {
+        raiseStartFailure({ core, bus: this.d.bus, now: this.d.now() }, root, 'the leader of', err);
+      } catch (askErr) {
+        this.d.log.error('could not raise an ask', errorFields(askErr));
+      }
     }
   }
 

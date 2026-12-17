@@ -1976,6 +1976,7 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
 - 树里只要有一个 worktree，repo 就不能再改，也不能把子树移到另一个仓库的树下：分支都在原仓库里。
   `worktrees.repo` 记下实际用的仓库，之后的合并、清理都按它来。删除时的分支清理项写成 `<repo>::<branch>`。
 - 建任务和改 repo 时，daemon 当场检查路径是不是 git 仓库；workspace 不是仓库、任务又没给 repo 时，报错里会提示加 `--repo`。
+  12/17 起这个检查提前到建批准态任务和批准计划时（§15.2）。
 - Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。
 - `verify` 可以按仓库分（12/16 Luke：缺口要补）：`config.json` 里 `verify.repos` 以仓库名（workspace 下的目录）或绝对路径为键，
   值是这个仓库自己的命令列表；没有条目的仓库用共用的 `verify.commands`。按 worktree 实际来自的仓库匹配（软链接先解开）。
@@ -1984,6 +1985,34 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
   ```json
   { "verify": { "commands": ["make check"], "repos": { "captain-ide": ["pnpm verify"], "api": ["go test ./..."] } } }
   ```
+
+### 15.2 不用仓库的任务（12/17，Luke 同意）
+
+Luke：“一个 task 不一定是写代码的，它可以是任何事”（调研、写文档、运维）。以前每个 run 都在 git worktree 里，
+没有仓库的任务直到启动才失败（Luke 正式安装里的子任务 A-2：“workspace ~/repos is not a git repository”）。改为：
+
+- 顶层任务可以标 `noRepo`（协议 1.10.0，`capi task new … --no-repo`，`capi task set <id> --no-repo`）。和 `repo` 互斥：
+  设其中一个就清掉另一个。子任务跟着树走，不能单独设。树里有了 worktree 就不能再改（和 §15.1 一样）。
+- 这样的树没有 worktree、分支、提交、集成分支、PR。整棵树共用一个普通目录 `~/.captain/worktrees/<顶层任务 id>/`
+  （放在 worktrees 目录下，信任写入/撤销、孤儿扫描、删除都按 worktree 的路子走）。共用而不是每个任务一个：
+  后面的任务要读前面任务写出来的文件，这里没有“合并”这一步。
+- worker/leader 的角色提示换成无仓库版：把产出写成这个目录里的文件，不要 `git init`，不要覆盖别的任务的文件，
+  evidence 写清是哪些文件。leader 照旧只读（沙箱里整个目录只读）。
+- 验证：不跑 `verify.commands`（那是仓库的构建/测试），只有 verifier 按验收标准判；verifier 前后对比目录里每个文件的
+  路径、大小、修改时间（代替 HEAD + `git status`），变了就作废。
+- `code.*`：`code.diff` 返回 `view: none` 并说明原因；`code.tree`/`code.read`/`code.search` 直接读这个目录
+  （search 的 `engine` 是 `scan`）。
+- 归档不动这个目录（里面是唯一一份产出）；删除时目录非空就像有未提交改动一样拒绝，`--force` 才删。
+- **仓库在任务能跑之前就要定下来**，不再等到启动时失败：
+  - 建一个批准态的顶层任务（人在 TUI/CLI 建的默认就是批准态）、在批准态的树下建子任务、`plan.approve`，
+    都要求树的位置能解析：`noRepo`，或 `repo`/workspace 是 git 仓库。否则报 validation 错误，提示里给出
+    `capi task set <root> --repo … --expect-version N` 或 `--no-repo`，以及 `capi repos`。草稿可以先不定。
+  - 把批准态的树改回 workspace（`repo: null` 或 `noRepo: false`）也要检查。
+  - 新方法 `system.repos`（`capi repos`）列出 workspace 下的仓库，以及 workspace 本身是不是仓库。
+  - TUI 新建任务（`^b c`）：workspace 不是仓库时，第二步问“在哪个仓库”，列出仓库名，`-` 表示不用仓库。
+  - Captain 的提示：不是仓库里的代码的活用 `--no-repo`；拿不准用哪个仓库、或要不要仓库，就问。
+- 调度器顺带修（同一段代码，12/17 Luke 的安装暴露）：启动失败的 stuck ask 每个任务只留一条（以前每次 daemon 重启
+  就多一条，3 次重启攒了 9 条），之后成功启动就关掉它；leader 启动失败也建 ask（以前只写日志）；ask 正文带上错误的 hint。
 
 Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 

@@ -33,6 +33,11 @@ export const taskMethods = defineMethods('task', {
        * absolute path (a bare repository works too). Default: the workspace itself.
        */
       repo: z.string().min(1).optional(),
+      /**
+       * Top-level only (§15.2, 1.10.0): the work is not code in a repository (research, docs, ops).
+       * Its tree runs in a plain directory, without worktrees, branches, commits or PRs.
+       */
+      noRepo: z.boolean().optional(),
     }),
     result: z.object({ task: TaskSchema }),
     mutates: true,
@@ -44,6 +49,7 @@ export const taskMethods = defineMethods('task', {
       aliases: { parent: 'parentId' },
       examples: [
         'capi task new "Add login page" --parent t_7f3a --model sonnet --brief-file brief.md',
+        'capi task new "Compare three CI providers" --no-repo --phase draft',
       ],
     },
   }),

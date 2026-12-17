@@ -1204,7 +1204,7 @@ export class App {
         return;
       case 'enter':
         this.ui.prompt = null;
-        this.submitPrompt(p.kind, p.text.trim(), p.taskId, p.version);
+        this.submitPrompt(p.kind, p.text.trim(), p.taskId, p.version, p.title);
         return;
       default:
         if (k.ctrl && k.name === 'u') p.text = '';
@@ -1214,20 +1214,48 @@ export class App {
   }
 
   private submitPrompt(
-    kind: 'new' | 'rename' | 'command',
+    kind: 'new' | 'rename' | 'command' | 'repo',
     text: string,
     taskId?: string,
     version?: number,
+    title?: string,
   ): void {
     if (text === '') return;
     const store = this.deps.store;
+    const created = (task: { id: string }) => {
+      this.ui.homeTask = task.id;
+      this.ui.screen = { kind: 'home' };
+      this.ui.homeFocus = 'tasks';
+    };
     if (kind === 'new') {
       void this.act(async () => {
-        const { task } = await store.call('task.create', { title: text });
-        this.ui.homeTask = task.id;
-        this.ui.screen = { kind: 'home' };
-        this.ui.homeFocus = 'tasks';
-      }, `已建「${text}」`);
+        // A workspace of repositories (§15.1) leaves the choice to the person, made here and not
+        // when the first agent fails to start (§15.2).
+        const ws = await store.call('system.repos', {});
+        if (!ws.workspaceIsRepo) {
+          const names = ws.repos.length > 0 ? ws.repos.join(' / ') : '工作区下没有仓库';
+          this.ui.prompt = {
+            kind: 'repo',
+            label: `「${text}」在哪个仓库（${names}；- = 不用仓库）`,
+            text: '',
+            title: text,
+          };
+          return;
+        }
+        created((await store.call('task.create', { title: text })).task);
+        this.flash(`已建「${text}」`);
+      }, '');
+      return;
+    }
+    if (kind === 'repo') {
+      if (title === undefined) return;
+      const where = text === '-' ? { noRepo: true } : { repo: text };
+      void this.act(
+        async () => {
+          created((await store.call('task.create', { title, ...where })).task);
+        },
+        text === '-' ? `已建「${title}」（无仓库）` : `已建「${title}」（仓库 ${text}）`,
+      );
       return;
     }
     if (kind === 'rename') {

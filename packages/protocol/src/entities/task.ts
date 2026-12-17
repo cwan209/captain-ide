@@ -31,6 +31,12 @@ export const TaskSchema = z.object({
    * Events written before 1.4.0 have none.
    */
   repo: z.string().min(1).nullable().default(null),
+  /**
+   * The tree works in no repository (§15.2, 1.10.0): research, docs, ops. Its tasks run in one
+   * plain directory Captain makes for the tree, with no worktree, branch, commit or PR. Top-level
+   * only, like `repo`, and never both. Events written before 1.10.0 have none.
+   */
+  noRepo: z.boolean().default(false),
   /** CAS version: every write increments it; writers must pass the version they read. */
   version: z.int().nonnegative(),
   createdAt: TimestampSchema,
@@ -98,8 +104,10 @@ export const TaskPatchSchema = z
     model: z.string().nullable(),
     effort: z.string().nullable(),
     size: SizeSchema.nullable(),
-    /** Top-level tasks only, and only before any of its tree has a worktree. */
+    /** Top-level tasks only, and only before any of its tree has a worktree. Clears noRepo. */
     repo: z.string().min(1).nullable(),
+    /** Top-level tasks only (§15.2): true clears repo; not once the tree has a worktree. */
+    noRepo: z.boolean(),
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, 'patch is empty');

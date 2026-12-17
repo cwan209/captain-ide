@@ -60,6 +60,8 @@ export interface RunsDomainOptions {
   trust?: (dir: string) => Promise<TrustState>;
   /** A task run's working directory: its worktree (issue #58), made by the git domain. */
   taskCwd?: (taskId: TaskId) => Promise<string>;
+  /** The task's tree works in no repository (§15.2): its agents get the plain-directory prompt. */
+  isPlainTask?: (taskId: TaskId) => boolean;
   graceMs?: number;
   probeDelayMs?: number;
   startGateMs?: number;
@@ -148,6 +150,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
     ...(opts.startGateMs === undefined ? {} : { startGateMs: opts.startGateMs }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
+    ...(opts.isPlainTask === undefined ? {} : { isPlainTask: opts.isPlainTask }),
     ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),
     ...(opts.clock === undefined ? {} : { nowMs: opts.clock.nowMs }),

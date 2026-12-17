@@ -26,7 +26,8 @@ const UNTRACKED_LIMIT = 2_000;
 const SEARCH_TEXT_MAX = 400;
 
 type Root =
-  | { kind: 'worktree'; cwd: string; taskId: TaskId }
+  /** plain: a tree's directory without git (§15.2), read from the file system. */
+  | { kind: 'worktree'; cwd: string; taskId: TaskId; plain?: true }
   | { kind: 'revision'; cwd: string; rev: string; taskId: TaskId | null };
 
 interface Computed {
@@ -89,6 +90,20 @@ export class CodeService {
     const { task } = this.d.core.query.tasks.get({ id: p.taskId });
     const path = p.path === undefined ? null : cleanRel(p.path);
     const max = p.maxBytes ?? CODE_DEFAULT_MAX_BYTES;
+    if (this.d.worktrees.isPlain(task.id)) {
+      return {
+        taskId: task.id,
+        view: 'none',
+        base: null,
+        head: null,
+        files: [],
+        pending: [],
+        overlaps: [],
+        patch: null,
+        truncated: false,
+        note: 'this tree works in no repository: no diff; its files are in its directory (code.tree)',
+      };
+    }
     // A tree lives in one repository (§15.1): the task's own.
     const repo = await this.d.worktrees.repoFor(task.id);
     const children = this.childWorktrees(task.id);
@@ -384,6 +399,18 @@ export class CodeService {
 
   /** A task's live worktree, else its branch (or merge commit); without a task, the default branch. */
   private async root(ref: string | undefined): Promise<Root> {
+    const plain = ref === undefined ? null : this.d.worktrees.plainPathOf(ref);
+    if (plain !== null && ref !== undefined) {
+      const { task } = this.d.core.query.tasks.get({ id: ref });
+      if (!(await isDir(plain))) {
+        throw new CaptainError(
+          'not_found',
+          `task ${task.id} has no files yet`,
+          'its directory is made when it first runs',
+        );
+      }
+      return { kind: 'worktree', cwd: plain, taskId: task.id, plain: true };
+    }
     const repo = await this.d.worktrees.repoFor(
       ref === undefined ? null : this.d.core.query.tasks.get({ id: ref }).task.id,
     );
@@ -452,6 +479,17 @@ export class CodeService {
   async tree(p: ParsedParamsOf<'code.tree'>): Promise<ResultOf<'code.tree'>> {
     const prefix = p.prefix === undefined ? [] : [cleanRel(p.prefix)];
     const r = await this.root(p.taskId);
+    if (r.kind === 'worktree' && r.plain === true) {
+      const under = prefix[0];
+      const files = (await this.d.worktrees.listPlain(r.cwd, TREE_LIMIT + 1)).filter(
+        (f) => under === undefined || f === under || f.startsWith(`${under}/`),
+      );
+      return {
+        root: this.rootOut(r),
+        files: files.slice(0, TREE_LIMIT),
+        truncated: files.length > TREE_LIMIT,
+      };
+    }
     const out =
       r.kind === 'worktree'
         ? await this.g(r.cwd, [
@@ -476,6 +514,7 @@ export class CodeService {
     const prefix = p.prefix === undefined ? [] : [cleanRel(p.prefix)];
     const limit = p.limit ?? 200;
     const r = await this.root(p.taskId);
+    if (r.kind === 'worktree' && r.plain === true) return this.searchPlain(r, p, prefix[0], limit);
     const args = [
       'grep',
       '-n',
@@ -514,6 +553,71 @@ export class CodeService {
       items: items.slice(0, limit),
       truncated: items.length > limit,
     };
+  }
+
+  /** code.search in a plain directory (§15.2): a line scan of text files, no git. */
+  private async searchPlain(
+    r: Root & { kind: 'worktree' },
+    p: ParsedParamsOf<'code.search'>,
+    under: string | undefined,
+    limit: number,
+  ): Promise<ResultOf<'code.search'>> {
+    let re: RegExp;
+    try {
+      re =
+        p.regex === true
+          ? new RegExp(p.query, p.ignoreCase === true ? 'i' : '')
+          : new RegExp(
+              p.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+              p.ignoreCase === true ? 'i' : '',
+            );
+    } catch (err) {
+      throw new CaptainError(
+        'validation',
+        `search failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const files = (await this.d.worktrees.listPlain(r.cwd, PLAIN_SEARCH_FILES)).filter(
+      (f) => under === undefined || f === under || f.startsWith(`${under}/`),
+    );
+    const items: ResultOf<'code.search'>['items'] = [];
+    for (const f of files) {
+      if (items.length > limit) break;
+      let real: string;
+      try {
+        real = await inside(r.cwd, f);
+      } catch {
+        continue;
+      }
+      const st = await stat(real).catch(() => null);
+      if (st === null || !st.isFile() || st.size > PLAIN_SEARCH_BYTES) continue;
+      const buf = await readFile(real);
+      if (looksBinary(buf)) continue;
+      const lines = buf.toString('utf8').split('\n');
+      for (let i = 0; i < lines.length && items.length <= limit; i++) {
+        const line = lines[i] ?? '';
+        if (re.test(line))
+          items.push({ path: f, line: i + 1, text: line.slice(0, SEARCH_TEXT_MAX) });
+      }
+    }
+    return {
+      root: this.rootOut(r),
+      engine: 'scan',
+      items: items.slice(0, limit),
+      truncated: items.length > limit,
+    };
+  }
+}
+
+/** Files read per plain search, and the largest one: a scan, not an index. */
+const PLAIN_SEARCH_FILES = 5_000;
+const PLAIN_SEARCH_BYTES = 1_000_000;
+
+async function isDir(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
   }
 }
 

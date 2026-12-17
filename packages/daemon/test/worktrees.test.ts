@@ -274,3 +274,86 @@ describe('integration branches (§19.3, #104)', () => {
     expect(await wts.integrate(root)).toEqual([]);
   });
 });
+
+describe('trees without a repository (§15.2)', () => {
+  function plainSetup() {
+    const ws = tmpHome();
+    const home = tmpHome();
+    dirs.push(ws, home);
+    const alpha = join(ws, 'alpha');
+    mkdirSync(alpha);
+    execFileSync('git', ['init', '-q', '-b', 'main', alpha]);
+    mkdirSync(join(ws, 'notes'));
+    const core = createCore(openDb(':memory:'));
+    const ctx = () => ({ actor: 'user' as const, now: new Date().toISOString() });
+    const wts = new Worktrees({
+      core,
+      workspace: ws,
+      worktreesDir: join(home, 'wt'),
+      log: quietLog,
+    });
+    return { ws, home, core, ctx, wts };
+  }
+
+  test('place: one plain directory for the whole tree, under the worktrees dir; no git calls', async () => {
+    const { core, ctx, wts, home } = plainSetup();
+    const root = core.cmd.tasks.create(ctx(), { title: 'Research', noRepo: true }).result.task;
+    const kid = core.cmd.tasks.create(ctx(), { title: 'Read', parentId: root.id }).result.task;
+    const a = await wts.place(root.id);
+    const b = await wts.place(kid.id);
+    expect(a).toEqual({ kind: 'plain', path: join(home, 'wt', root.id), rootId: root.id });
+    expect(b).toEqual(a);
+    expect(existsSync(a.path)).toBe(true);
+    expect(wts.isPlain(kid.id)).toBe(true);
+    expect(wts.isPlainPath(a.path)).toBe(true);
+    await expect(wts.ensure(kid.id)).rejects.toMatchObject({ code: 'validation' });
+    await expect(wts.repoFor(kid.id)).rejects.toMatchObject({ code: 'validation' });
+    // Not an orphan while its task lives.
+    expect(await wts.orphans()).toEqual([]);
+    expect(core.query.worktrees.all()).toEqual([]);
+  });
+
+  test('stateOf a plain directory changes when a file does', async () => {
+    const { core, ctx, wts } = plainSetup();
+    const root = core.cmd.tasks.create(ctx(), { title: 'R', noRepo: true }).result.task;
+    const place = await wts.place(root.id);
+    const empty = await wts.stateOf(place);
+    writeFileSync(join(place.path, 'report.md'), '# hi');
+    const one = await wts.stateOf(place);
+    expect(one).not.toBe(empty);
+    expect(await wts.stateOf(place)).toBe(one);
+    mkdirSync(join(place.path, 'sub'));
+    writeFileSync(join(place.path, 'sub', 'x.txt'), 'x');
+    expect(await wts.stateOf(place)).toContain('sub/x.txt');
+  });
+
+  test('requireRepo: a workspace of repositories needs repo or noRepo, with the fix in the hint', async () => {
+    const { core, ctx, wts } = plainSetup();
+    await expect(wts.requireRepo({ title: 'X', repo: null, noRepo: false })).rejects.toMatchObject({
+      code: 'validation',
+      hint: expect.stringContaining('--no-repo') as unknown,
+    });
+    await wts.requireRepo({ title: 'X', repo: null, noRepo: true });
+    await wts.requireRepo({ title: 'X', repo: 'alpha', noRepo: false });
+    const t = core.cmd.tasks.create(ctx(), { title: 'Old' }).result.task;
+    await expect(wts.requireRepo({ taskId: t.id })).rejects.toMatchObject({
+      hint: expect.stringContaining(`capi task set ${t.id} --repo`) as unknown,
+    });
+  });
+
+  test('repos lists the repositories under the workspace, not plain folders', async () => {
+    const { wts, ws } = plainSetup();
+    expect(await wts.repos()).toEqual({ workspace: ws, workspaceIsRepo: false, repos: ['alpha'] });
+  });
+
+  test('inspect reports the plain directory and its files; removePlain deletes it', async () => {
+    const { core, ctx, wts } = plainSetup();
+    const root = core.cmd.tasks.create(ctx(), { title: 'R', noRepo: true }).result.task;
+    expect((await wts.inspect(root.id)).plain).toBeNull();
+    const place = await wts.place(root.id);
+    writeFileSync(join(place.path, 'a.md'), 'a');
+    expect((await wts.inspect(root.id)).plain).toEqual({ path: place.path, files: ['a.md'] });
+    await wts.removePlain(place.path);
+    expect(existsSync(place.path)).toBe(false);
+  });
+});

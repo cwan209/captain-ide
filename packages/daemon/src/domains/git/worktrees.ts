@@ -1,7 +1,7 @@
-import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import type { CleanupJob, Core, WorktreeRecord } from '@captain/core';
-import { CaptainError, type TaskId } from '@captain/protocol';
+import { CaptainError, type Task, type TaskId } from '@captain/protocol';
 import type { Logger } from '../../log.ts';
 import { git, gitOk, type GitOptions } from './git.ts';
 
@@ -46,6 +46,14 @@ export interface EnsuredWorktree {
   created: boolean;
 }
 
+/**
+ * Where a task runs (§15.2): its git worktree, or, when its tree works in no repository, the plain
+ * directory Captain made for the whole tree.
+ */
+export type TaskPlace =
+  | { kind: 'git'; path: string; branch: string; baseSha: string; repo: string }
+  | { kind: 'plain'; path: string; rootId: TaskId };
+
 /** What a subtree's worktrees look like before an archive or delete (§5.9 preview). */
 export interface SubtreeWorktrees {
   /** Directories still on disk. */
@@ -57,6 +65,12 @@ export interface SubtreeWorktrees {
   /** Task branches that still exist, split by whether the default branch contains them. */
   merged: string[];
   unmerged: string[];
+  /**
+   * The plain directory of a tree without a repository (§15.2), when the subtree is that whole tree
+   * and the directory exists. Its files are the tree's only copy of the work: archive keeps it, and
+   * delete removes it only when it is empty or forced.
+   */
+  plain: { path: string; files: string[] } | null;
 }
 
 export const branchOf = (taskId: string): string => `captain/${taskId}`;
@@ -116,7 +130,40 @@ export class Worktrees {
     return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && !rel.includes('/');
   }
 
+  /** The top-level task of a task's tree. */
+  private rootOf(taskId: string): Task {
+    let { task } = this.d.core.query.tasks.get({ id: taskId });
+    while (task.parentId !== null) task = this.d.core.query.tasks.get({ id: task.parentId }).task;
+    return task;
+  }
+
+  /** The task's tree works in no repository (§15.2). */
+  isPlain(taskId: string): boolean {
+    return this.rootOf(taskId).noRepo;
+  }
+
+  /**
+   * Where a task runs, made if missing: its worktree, or its tree's plain directory (§15.2). The
+   * plain directory sits where the root's worktree would, so trust, orphan scans and removal treat
+   * it like one.
+   */
+  async place(taskId: TaskId): Promise<TaskPlace> {
+    const root = this.rootOf(taskId);
+    if (!root.noRepo)
+      return { kind: 'git', ...(await this.ensure(taskId)), repo: await this.repoFor(taskId) };
+    const path = this.pathFor(root.id);
+    await mkdir(this.d.worktreesDir, { recursive: true, mode: 0o700 });
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    return { kind: 'plain', path, rootId: root.id };
+  }
+
   ensure(taskId: TaskId): Promise<EnsuredWorktree> {
+    if (this.isPlain(taskId)) {
+      // Every git caller must go through place() for such a tree; this one did not.
+      return Promise.reject(
+        new CaptainError('validation', `task ${taskId}'s tree works in no repository`),
+      );
+    }
     const running = this.inflight.get(taskId);
     if (running !== undefined) return running;
     const p = this.doEnsure(taskId).finally(() => this.inflight.delete(taskId));
@@ -287,6 +334,14 @@ export class Worktrees {
     ).result.added;
   }
 
+  /**
+   * What a verifier must not change: for a worktree, HEAD and `git status --porcelain` (ignored
+   * files left out); for a plain directory, every file's path, size and modification time.
+   */
+  async stateOf(place: TaskPlace): Promise<string> {
+    return place.kind === 'git' ? this.state(place.path) : plainState(place.path);
+  }
+
   /** HEAD and `git status --porcelain` (ignored files left out): what a verifier must not change. */
   async state(path: string): Promise<string> {
     const head = await this.raw(path, ['rev-parse', 'HEAD']);
@@ -302,9 +357,68 @@ export class Worktrees {
     if (taskId === null) return this.resolveRepo(null);
     const rec = this.d.core.query.worktrees.forTask(taskId);
     if (rec !== null) return rec.repo;
-    let { task } = this.d.core.query.tasks.get({ id: taskId });
-    while (task.parentId !== null) task = this.d.core.query.tasks.get({ id: task.parentId }).task;
-    return this.resolveRepo(task.repo);
+    const root = this.rootOf(taskId);
+    if (root.noRepo) {
+      throw new CaptainError(
+        'validation',
+        `task ${taskId}'s tree works in no repository`,
+        'it has no branch, diff or commits; its files are in its plain directory',
+      );
+    }
+    return this.resolveRepo(root.repo);
+  }
+
+  /**
+   * A tree's repository must be settled before its work can run (§15.2; Luke 12/17: a tree
+   * approved in a workspace of repositories failed only when its first subtask started). Passes
+   * for a tree with no repository; otherwise the repository must resolve. `title` names a task
+   * that does not exist yet.
+   */
+  async requireRepo(
+    of: { taskId: string } | { title: string; repo: string | null; noRepo: boolean },
+  ): Promise<void> {
+    const root = 'taskId' in of ? this.rootOf(of.taskId) : null;
+    const want = root ?? ('taskId' in of ? null : of);
+    if (want === null) return;
+    if (want.noRepo) return;
+    try {
+      await this.resolveRepo(want.repo);
+    } catch (err) {
+      if (!(err instanceof CaptainError) || err.code !== 'validation') throw err;
+      const name = root === null ? `"${want.title}"` : `"${root.title}" (${root.id})`;
+      throw new CaptainError(
+        'validation',
+        `${name} has no repository to run in: ${err.message}`,
+        root === null
+          ? 'give it --repo <directory under the workspace>, or --no-repo when the work is not code in a repository (`capi repos` lists them)'
+          : `capi task set ${root.id} --repo <directory under the workspace> --expect-version ${String(root.version)}, or --no-repo when the work is not code in a repository (\`capi repos\` lists them)`,
+      );
+    }
+  }
+
+  /** The workspace and the repositories directly under it (system.repos). */
+  async repos(): Promise<{ workspace: string; workspaceIsRepo: boolean; repos: string[] }> {
+    const ws = this.d.workspace;
+    const isRepo = async (dir: string) => {
+      const r = await this.raw(dir, ['rev-parse', '--git-dir']);
+      if (r.code !== 0) return false;
+      // A directory inside the workspace's own repository is not a repository of its own.
+      const top = await this.raw(dir, ['rev-parse', '--show-toplevel']);
+      if (top.code === 0 && top.stdout.trim() !== '') return samePath(top.stdout.trim(), dir);
+      const bare = await this.raw(dir, ['rev-parse', '--is-bare-repository']);
+      return bare.code === 0 && bare.stdout.trim() === 'true';
+    };
+    let names: string[];
+    try {
+      names = (await readdir(ws, { withFileTypes: true }))
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+        .map((e) => e.name);
+    } catch {
+      names = [];
+    }
+    const repos: string[] = [];
+    for (const name of names.sort()) if (await isRepo(join(ws, name))) repos.push(name);
+    return { workspace: ws, workspaceIsRepo: await isRepo(ws), repos };
   }
 
   /**
@@ -409,7 +523,19 @@ export class Worktrees {
   async inspect(taskRef: string): Promise<SubtreeWorktrees> {
     const recs = this.d.core.query.worktrees.inSubtree(taskRef);
     const first = recs[0];
-    const out: SubtreeWorktrees = { repo: null, live: [], dirty: [], merged: [], unmerged: [] };
+    const out: SubtreeWorktrees = {
+      repo: null,
+      live: [],
+      dirty: [],
+      merged: [],
+      unmerged: [],
+      plain: null,
+    };
+    const { task } = this.d.core.query.tasks.get({ id: taskRef });
+    if (task.parentId === null && task.noRepo && (await exists(this.pathFor(task.id)))) {
+      const path = this.pathFor(task.id);
+      out.plain = { path, files: await plainFiles(path, 20) };
+    }
     if (first === undefined) return out;
     // A tree has one repository (core refuses changing it once a worktree exists).
     const repo = first.repo;
@@ -442,6 +568,30 @@ export class Worktrees {
       'commit or stash them, or pass --force to remove them anyway',
       { dirtyWorktrees: state.dirty },
     );
+  }
+
+  /** Remove a tree's plain directory (§15.2): no git is involved, whatever encloses it. */
+  async removePlain(path: string): Promise<void> {
+    if (!this.isOwned(path)) throw new Error(`${path} is not under ${this.d.worktreesDir}`);
+    await rm(path, { recursive: true, force: true });
+    await this.d.onRemoved?.(path);
+    this.d.log.info('plain directory removed', { path });
+  }
+
+  /** A task's tree's plain directory, when the tree works in no repository (§15.2); not made here. */
+  plainPathOf(taskId: string): string | null {
+    const root = this.rootOf(taskId);
+    return root.noRepo ? this.pathFor(root.id) : null;
+  }
+
+  /** Files under a plain directory, relative and sorted, at most `limit` (code.tree). */
+  listPlain(path: string, limit: number): Promise<string[]> {
+    return plainFiles(path, limit);
+  }
+
+  /** `path` is the plain directory of a tree without a repository (§15.2). */
+  isPlainPath(path: string): boolean {
+    return this.isOwned(path) && this.isPlainDirOf(relative(this.d.worktreesDir, path));
   }
 
   /** Remove one worktree directory (archive or a delete's cleanup). The branch stays. */
@@ -544,9 +694,19 @@ export class Worktrees {
     const out: string[] = [];
     for (const name of names.sort()) {
       const path = join(this.d.worktreesDir, name);
-      if (!known.has(path)) out.push(path);
+      if (!known.has(path) && !this.isPlainDirOf(name)) out.push(path);
     }
     return out;
+  }
+
+  /** `name` is a top-level task without a repository: the directory is its tree's (§15.2). */
+  private isPlainDirOf(name: string): boolean {
+    try {
+      const { task } = this.d.core.query.tasks.get({ id: name });
+      return task.id === name && task.parentId === null && task.noRepo;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -557,6 +717,51 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Up to `limit` files under a directory, relative, sorted; [] when it is gone. */
+async function plainFiles(dir: string, limit: number): Promise<string[]> {
+  const out: string[] = [];
+  await walk(dir, '', (rel) => {
+    out.push(rel);
+    return out.length < limit;
+  });
+  return out.sort();
+}
+
+/** Every file's path, size and mtime under a plain directory: changes when any file does. */
+async function plainState(dir: string): Promise<string> {
+  const lines: string[] = [];
+  await walk(dir, '', (rel, st) => {
+    lines.push(`${rel}\t${String(st.size)}\t${String(st.mtimeMs)}`);
+    return lines.length < PLAIN_STATE_LIMIT;
+  });
+  return lines.sort().join('\n');
+}
+const PLAIN_STATE_LIMIT = 50_000;
+
+/** Depth-first over files (links are not followed); `visit` returns false to stop. */
+async function walk(
+  dir: string,
+  rel: string,
+  visit: (rel: string, st: { size: number; mtimeMs: number }) => boolean,
+): Promise<boolean> {
+  let entries;
+  try {
+    entries = await readdir(join(dir, rel), { withFileTypes: true });
+  } catch {
+    return true;
+  }
+  for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const r = rel === '' ? e.name : `${rel}/${e.name}`;
+    if (e.isDirectory()) {
+      if (!(await walk(dir, r, visit))) return false;
+      continue;
+    }
+    const st = await lstat(join(dir, r)).catch(() => null);
+    if (st !== null && !visit(r, st)) return false;
+  }
+  return true;
 }
 
 async function samePath(a: string, b: string): Promise<boolean> {
