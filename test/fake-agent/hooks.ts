@@ -18,6 +18,7 @@ const HookGroupSchema = z.looseObject({
 });
 const SettingsSchema = z.looseObject({
   hooks: z.record(z.string(), z.array(HookGroupSchema)).optional(),
+  statusLine: z.looseObject({ type: z.literal('command'), command: z.string() }).optional(),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
