@@ -302,41 +302,51 @@ function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } |
   const inputLines = chatInputLines(ui.chatInput, body.w - 1);
   const inputH = Math.max(1, Math.min(inputLines.length, Math.floor(body.h / 3)));
   const area = { ...body, h: Math.max(0, body.h - inputH - 1) };
-  const lines: { text: string; style: Style }[] = [];
+  const lines: { segs: { text: string; style: Style }[] }[] = [];
+  const push = (text: string, style: Style): void => {
+    lines.push({ segs: [{ text, style }] });
+  };
   for (const l of chatLines(d.chat)) {
     switch (l.kind) {
       case 'you':
-      case 'captain': {
-        const who = l.kind === 'you' ? 'you ' : 'cap ';
-        const st = l.kind === 'you' ? S.accent : S.text;
-        wrap(l.text, area.w - 4).forEach((t, i) =>
-          lines.push({ text: `${i === 0 ? who : '    '}${t}`, style: st }),
-        );
-        break;
-      }
-      case 'tools':
-        lines.push({
-          text: `    ▸ ${l.count} 个命令${l.failed > 0 ? `（${l.failed} 失败）` : ''} · ${l.last}`,
-          style: l.failed > 0 ? S.red : S.dim,
+        wrap(l.text, area.w - 4).forEach((t, i) => {
+          push(`${i === 0 ? 'you ' : '    '}${t}`, S.accent);
         });
+        break;
+      case 'captain':
+        // Captain writes Markdown; raw ** and ` read as noise in a terminal (#194).
+        renderMarkdown(l.text, area.w - 4).forEach((row, i) => {
+          lines.push({
+            segs: [
+              { text: i === 0 ? 'cap ' : '    ', style: S.text },
+              ...row.segs.map((seg) => ({ text: seg.text, style: MD_STYLE[seg.style] })),
+            ],
+          });
+        });
+        break;
+      case 'tools':
+        push(
+          `    ▸ ${l.count} 个命令${l.failed > 0 ? `（${l.failed} 失败）` : ''} · ${l.last}`,
+          l.failed > 0 ? S.red : S.dim,
+        );
         break;
       case 'folded':
       case 'note':
         // Wrapped, not cut at the border: these were unreadable in a narrow chat column.
-        wrap(l.kind === 'note' ? `── ${l.text} ──` : `┄ ${l.text}`, area.w - 6).forEach((t, i) =>
-          lines.push({ text: `${i === 0 ? '  ' : '    '}${t}`, style: S.faint }),
-        );
+        wrap(l.kind === 'note' ? `── ${l.text} ──` : `┄ ${l.text}`, area.w - 6).forEach((t, i) => {
+          push(`${i === 0 ? '  ' : '    '}${t}`, S.faint);
+        });
         break;
     }
   }
-  if (lines.length === 0)
-    lines.push({ text: '跟 captain 说要做什么（c 或 ^b C 到这里打字）', style: S.dim });
+  if (lines.length === 0) push('跟 captain 说要做什么（c 或 ^b C 到这里打字）', S.dim);
   const maxBack = Math.max(0, lines.length - area.h);
   ui.chatBack = Math.min(ui.chatBack, maxBack);
   const end0 = lines.length - ui.chatBack;
-  lines
-    .slice(Math.max(0, end0 - area.h), end0)
-    .forEach((l, i) => g.text(area.x, area.y + i, l.text, l.style, area));
+  lines.slice(Math.max(0, end0 - area.h), end0).forEach((l, i) => {
+    let x = area.x;
+    for (const seg of l.segs) x = g.text(x, area.y + i, seg.text, seg.style, area);
+  });
   if (ui.chatBack > 0) {
     const hint = ` ↓ 还有 ${String(ui.chatBack)} 行 `;
     g.text(area.x + area.w - textWidth(hint), area.y + area.h - 1, hint, S.accent, area);
