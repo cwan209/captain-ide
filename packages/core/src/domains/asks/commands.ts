@@ -38,6 +38,8 @@ export const create = command('ask.create', (tx, p: CreateAskParams): { ask: Ask
     state: 'open',
     createdAt: ctx.now,
     answeredAt: null,
+    closedBy: null,
+    closeReason: null,
   };
   insertAsk(db, ask, p.requestId);
   tx.emit({
@@ -51,7 +53,7 @@ export const create = command('ask.create', (tx, p: CreateAskParams): { ask: Ask
 
 export const answer = command('ask.answer', (tx, p: { id: string; text: string }): { ask: Ask } => {
   const before = openAsk(tx, p.id);
-  const after: Ask = { ...before, answer: p.text, state: 'answered', answeredAt: tx.ctx.now };
+  const after: Ask = { ...before, answer: p.text, state: 'answered', ...closed(tx) };
   write(tx, 'ask.answered', before, after);
   return { ask: after };
 });
@@ -75,7 +77,7 @@ export const decide = command(
       p.decision === 'allow'
         ? 'allow'
         : `deny${p.message === undefined || p.message === '' ? '' : `: ${p.message}`}`;
-    const after: Ask = { ...before, answer: text, state: 'answered', answeredAt: tx.ctx.now };
+    const after: Ask = { ...before, answer: text, state: 'answered', ...closed(tx) };
     write(tx, 'ask.answered', before, after);
     return { ask: after };
   },
@@ -113,7 +115,7 @@ export const dismiss = command(
   'ask.dismiss',
   (tx, p: { id: string; reason?: string | undefined }): { ask: Ask } => {
     const before = openAsk(tx, p.id);
-    const after: Ask = { ...before, state: 'dismissed', answeredAt: tx.ctx.now };
+    const after: Ask = { ...before, state: 'dismissed', ...closed(tx, p.reason) };
     write(tx, 'ask.dismissed', before, after, p.reason);
     return { ask: after };
   },
@@ -133,11 +135,15 @@ export function dismissOpenAsks(tx: Tx, taskIds: readonly TaskId[], reason: stri
       tx,
       'ask.dismissed',
       before,
-      { ...before, state: 'dismissed', answeredAt: tx.ctx.now },
+      { ...before, state: 'dismissed', ...closed(tx, reason) },
       reason,
     );
   }
   return open.length;
+}
+
+function closed(tx: Tx, reason?: string): Pick<Ask, 'answeredAt' | 'closedBy' | 'closeReason'> {
+  return { answeredAt: tx.ctx.now, closedBy: tx.ctx.actor, closeReason: reason ?? null };
 }
 
 function openAsk(tx: Tx, ref: string): Ask {

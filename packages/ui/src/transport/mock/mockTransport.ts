@@ -461,7 +461,13 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
 
     'ask.answer': (p) => {
       const a = resolve(asks, p.id, 'ask');
-      const next: Ask = { ...a, state: 'answered', answer: p.text, answeredAt: ts() };
+      const next: Ask = {
+        ...a,
+        state: 'answered',
+        answer: p.text,
+        answeredAt: ts(),
+        closedBy: 'user',
+      };
       asks.set(a.id, next);
       emit('ask.answered', a.id, { taskId: a.taskId });
       return { ask: next };
@@ -471,7 +477,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       const a = resolve(asks, p.id, 'ask');
       const answer =
         p.decision === 'allow' ? 'allow' : `deny${p.message === undefined ? '' : `: ${p.message}`}`;
-      const next: Ask = { ...a, state: 'answered', answer, answeredAt: ts() };
+      const next: Ask = { ...a, state: 'answered', answer, answeredAt: ts(), closedBy: 'user' };
       asks.set(a.id, next);
       emit('ask.answered', a.id, { taskId: a.taskId });
       return { ask: next };
@@ -487,7 +493,13 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
 
     'ask.dismiss': (p) => {
       const a = resolve(asks, p.id, 'ask');
-      const next: Ask = { ...a, state: 'dismissed', answeredAt: ts() };
+      const next: Ask = {
+        ...a,
+        state: 'dismissed',
+        answeredAt: ts(),
+        closedBy: 'user',
+        closeReason: p.reason ?? null,
+      };
       asks.set(a.id, next);
       emit('ask.dismissed', a.id, { taskId: a.taskId });
       return { ask: next };

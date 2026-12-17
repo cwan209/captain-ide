@@ -67,11 +67,13 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect(judged).toMatchObject({ passed: 2, total: 2, summary: 'all 2 criteria hold' });
     expect(judged?.verifierRunId).toMatch(/^r_/);
 
+    // Stopped because their work is done: a normal end, not a kill (#103 follow-up).
     for (const id of [run.id, judged?.verifierRunId ?? '']) {
       const stopped = await w.capJson<{
         outcome: string;
       }>`wait --any ${id}:exited,killed --timeout 30s`;
       expect(stopped.outcome).toBe('met');
+      expect((await w.capJson<{ run: Run }>`run get ${id}`).run.state).toBe('exited');
     }
     expect(await asksOf(w, task.id)).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);

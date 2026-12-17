@@ -24,6 +24,10 @@ export const AskSchema = z.object({
   state: AskStateSchema,
   createdAt: TimestampSchema,
   answeredAt: TimestampSchema.nullable(),
+  /** Who answered, decided or dismissed it; null while open. Since 1.6.0 (null on older asks). */
+  closedBy: ActorSchema.nullable(),
+  /** Why it was dismissed (`verified again`, `expired: …`, the reason given to ask.dismiss). */
+  closeReason: z.string().nullable(),
 });
 export type Ask = z.infer<typeof AskSchema>;
 
