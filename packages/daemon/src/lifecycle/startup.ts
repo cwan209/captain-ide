@@ -418,14 +418,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     core: () => core,
     bus,
     log: log.child({ domain: 'plan-comments' }),
-    // The person's comments, so they reach Captain as theirs (like a sent-back note).
-    tellCaptain: async (text) => {
-      try {
-        await captain.service.send(text);
-      } catch {
-        await captain.service.notify('system', text);
-      }
-    },
+    // The person's comments in a daemon-written message: starts Captain if needed, folded in the dock.
+    tellCaptain: (text) => captain.service.relay(text),
     sendToRun: async (id, text) => {
       await runs.service.sendToRun(id, text, 'user');
     },
@@ -441,15 +435,9 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'plan-reviews' }),
     now: () => clock.now(),
-    // Sent like the user's own dock message (it is their note), which also starts Captain if it is off;
-    // with Captain open in a terminal it waits in the backlog instead.
-    tellCaptain: async (text) => {
-      try {
-        await captain.service.send(text);
-      } catch {
-        await captain.service.notify('system', text);
-      }
-    },
+    // The person's note in a daemon-written message: starts Captain if it is off; with Captain open
+    // in a terminal it waits in the backlog instead.
+    tellCaptain: (text) => captain.service.relay(text),
   });
   const verify: VerifyService = new VerifyService({
     core: () => core,

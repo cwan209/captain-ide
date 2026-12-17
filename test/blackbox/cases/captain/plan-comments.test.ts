@@ -98,11 +98,13 @@ describe.skipIf(!realDaemonAvailable())(
       });
       await w.capJson`comment add ${b.id} --field node --body ${'too vague'}`;
 
-      // Both reach Captain as one message from the person.
+      // Both reach Captain as one daemon message quoting the person: a folded system turn in the
+      // dock, never a bubble as if the person had typed the instructions (#194).
       const msg = await until(async () => {
         const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
-        return items.find((m) => m.origin === 'user' && m.body.includes('[plan comments]'));
+        return items.find((m) => m.body.includes('[plan comments]'));
       }, 'the comments at Captain');
+      expect(msg.origin).toBe('system');
       expect(msg.body).toContain('why 3? use 5');
       expect(msg.body).toContain('too vague');
 

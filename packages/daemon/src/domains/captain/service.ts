@@ -361,6 +361,21 @@ export class CaptainService {
     });
   }
 
+  /**
+   * The person's words wrapped by the daemon (plan comments, a sent-back plan's note). Like a dock
+   * message it starts Captain when it is off, but the daemon wrote it, so it is a `[system]` turn:
+   * sent as the person's, the whole instruction block showed in the dock as if they typed it (#194).
+   */
+  relay(text: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.mode === 'terminal' && this.live() !== null) {
+        this.backlog.push({ origin: 'system', text });
+        return;
+      }
+      await this.deliver({ origin: 'system', text });
+    });
+  }
+
   /** Input from agents (`agent`) or the daemon (`system`); dropped when Captain isn't running. */
   notify(origin: 'agent' | 'system', text: string): Promise<void> {
     return this.serial(async () => {
