@@ -3,7 +3,7 @@ import { AskSchema } from '../entities/ask.ts';
 import { CommentFieldSchema } from '../entities/comment.ts';
 import { PlanSchema } from '../entities/plan.ts';
 import { TaskSchema } from '../entities/task.ts';
-import { IdRefSchema, TaskIdSchema } from '../ids.ts';
+import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
@@ -27,6 +27,30 @@ export const PlanSectionSchema = z.object({
   col: z.int().nonnegative(),
 });
 export type PlanSection = z.infer<typeof PlanSectionSchema>;
+
+/**
+ * What a plan checker found (#109): the categories its brief asks about. Stored as the label of the
+ * comment thread the finding becomes, so a UI can group or filter them.
+ */
+export const PlanFindingKindSchema = z.enum([
+  /** Work the parent needs that no node covers. */
+  'missing_work',
+  /** A dependency that is wrong, or one that is missing (B needs A's output but can start first). */
+  'dependency',
+  /** Uneven size: a node far bigger than its siblings, or one too small to be a task of its own. */
+  'granularity',
+  /** Acceptance criteria that nobody could check, or none at all. */
+  'unverifiable',
+  /** Nodes chained one after another that could run at the same time. */
+  'parallel',
+  /** A brief another agent could not act on without asking. */
+  'unclear',
+]);
+export type PlanFindingKind = z.infer<typeof PlanFindingKindSchema>;
+
+/** Where on a node a finding points: the whole node, or a quote from one of its fields. */
+export const PlanFindingFieldSchema = z.enum(['node', 'title', 'brief', 'acceptance']);
+export type PlanFindingField = z.infer<typeof PlanFindingFieldSchema>;
 
 export const planMethods = defineMethods('plan', {
   get: method({
@@ -128,6 +152,65 @@ export const planMethods = defineMethods('plan', {
     cli: {
       positional: ['id'],
       examples: ['capi plan pick t_8b2e --expect-version 0'],
+    },
+  }),
+  check: method({
+    summary:
+      'Have a read-only reviewer agent check a split: missing work, wrong or missing dependencies, uneven sizes, acceptance nobody can check, chains that could run in parallel. Findings become comments on the nodes; the tree is never changed.',
+    params: z.object({
+      /** The task whose subtree is checked (usually a top-level task Luke split by hand). */
+      id: IdRefSchema,
+      /** The reviewer's model; default: the verifier model (config.json `verify.model`). */
+      model: z.string().min(1).optional(),
+    }),
+    result: z.object({ taskId: TaskIdSchema, runId: RunIdSchema }),
+    mutates: true,
+    // It costs a run, not a change to the tree: whoever may plan the tree may ask for a check.
+    perm: { user: 'any', captain: 'any', leader: 'subtree' },
+    cli: {
+      positional: ['id'],
+      examples: ['capi plan check t_7f3a', 'capi plan check t_7f3a --model sonnet'],
+    },
+  }),
+  finding: method({
+    summary:
+      "A plan checker's finding on one node of the split it is checking; it becomes a comment there. For checker runs only.",
+    params: z.object({
+      /** The node the finding is about: the checked task or one below it. */
+      taskId: IdRefSchema,
+      kind: PlanFindingKindSchema,
+      /** `node` for the node as a whole; otherwise `quote` must be text from that field. */
+      field: PlanFindingFieldSchema.default('node'),
+      /** The exact words the finding is about, copied from `field`. */
+      quote: z.string().min(1).max(500).optional(),
+      /** What is wrong and what to do about it. */
+      body: z.string().min(1).max(4000),
+    }),
+    result: z.object({ taskId: TaskIdSchema, findings: z.int().nonnegative() }),
+    mutates: true,
+    // Only the checker records findings, and only on the split it was started on (handler).
+    perm: { verifier: 'own_run' },
+    cli: {
+      positional: ['taskId'],
+      fileArgs: ['body'],
+      examples: [
+        'capi plan finding t_8b2e --kind dependency --body "needs the schema from t_4c1a: add a dependency"',
+        'capi plan finding t_8b2e --kind unverifiable --field acceptance --quote "works well" --body "say what to run and what it must print"',
+      ],
+    },
+  }),
+  checked: method({
+    summary: 'End a plan check: a one-paragraph verdict on the split. For checker runs only.',
+    params: z.object({
+      /** The overall judgement; the findings themselves are already on the nodes. */
+      summary: z.string().min(1).max(2000),
+    }),
+    result: z.object({ taskId: TaskIdSchema, findings: z.int().nonnegative() }),
+    mutates: true,
+    perm: { verifier: 'own_run' },
+    cli: {
+      fileArgs: ['summary'],
+      examples: ['capi plan checked --summary "sound split; two dependencies missing"'],
     },
   }),
 });

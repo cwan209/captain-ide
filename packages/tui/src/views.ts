@@ -608,7 +608,8 @@ function drawDetail(
   if (waits.length > 0) line(`⇠ 等 ${waits.join('、')}`, S.dim);
   if (holds.length > 0) line(`⇢ ${holds.join('、')} 在等它`, S.dim);
   const verdict = verdictText(n);
-  if (isVerifying(d, n)) line('🔍 验证中：verify 命令和 verifier 在看这个节点', S.accent);
+  if (isVerifying(d, n))
+    line('🔍 验证中：reviewer 在看这个节点（验收，或 K 的计划检查）', S.accent);
   else if (verdict !== null) {
     const bad = n.verdict?.result !== 'pass';
     if (y < area.y + area.h) {
@@ -863,6 +864,7 @@ const HELP = [
   ['e', '展开 / 收起等你卡片（看完整命令或改动）'],
   ['a  x', '回答 / 不处理'],
   ['p', '选中的 🔀 方案就用它（按两次）'],
+  ['K', '请 reviewer 检查选中节点下的拆分（只给意见，不改树）'],
   ['o', '浏览器打开链接'],
   ['Links 改动', '选中节点改了哪些文件；enter 看 diff，⚠ = 多个子任务改过，⏳ = 未合并'],
   ['红框', '关键路径上的子任务；“批次 N” = 依赖批次'],

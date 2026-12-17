@@ -29,8 +29,12 @@ export { ConnectorNameSchema, ConnectorSchema, type Connector } from './connecto
 export { VerifyStartedSchema } from './verdict.ts';
 export { DbBackupSchema, type DbBackup } from './db.ts';
 export {
+  PlanFindingFieldSchema,
+  PlanFindingKindSchema,
   PlanProblemSchema,
   PlanSectionSchema,
+  type PlanFindingField,
+  type PlanFindingKind,
   type PlanProblem,
   type PlanSection,
 } from './plan.ts';
