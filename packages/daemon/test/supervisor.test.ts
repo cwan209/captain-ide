@@ -201,6 +201,16 @@ describe('Supervisor', () => {
 });
 
 describe('Screen', () => {
+  test('a probe taken as output arrives misses it; after flush it is there (#179)', async () => {
+    const s = new Screen(60, 6);
+    s.write('Do you trust the files in this folder?\r\n❯ 1. No, exit\r\n');
+    // What the starting probe used to read when a timer fired right after the dialog arrived.
+    expect(s.probe().lines.join('\n')).not.toContain('Do you trust');
+    await s.flush();
+    expect(s.probe().lines.join('\n')).toContain('Do you trust');
+    s.dispose();
+  });
+
   test('snapshot + pending reproduce the screen while parsing is in flight', async () => {
     const s = new Screen(40, 6);
     s.write('line one\r\n\u001b[1mbold\u001b[0m\r\n');

@@ -210,6 +210,8 @@ export class App {
         if (this.lastFocus !== tree.sel.id) this.ui.linkIdx = 0;
         this.lastFocus = tree.sel.id;
       }
+      // The selected node's diff first, then the rest of the tree's, so moving is instant.
+      this.deps.store.prefetchCode(tree.nodes.map((n) => n.id));
       for (const n of tree.nodes) this.deps.store.watchLinks(n.id);
       for (const l of linksOf(d, tree.nodes))
         if (l.group === 'PR' && l.url) this.deps.store.watchPr(l.url);

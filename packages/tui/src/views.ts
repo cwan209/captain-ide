@@ -743,7 +743,8 @@ function drawDetail(
     });
   };
   const item = treeItems(d, [n], false)[0];
-  line(`${item?.icon ?? ''} ${n.title}`, S.bold);
+  // The trees cut long titles to fit their boxes; the selected node's is shown whole here (#184).
+  para(`${item?.icon ?? ''} ${n.title}`, S.bold, 4);
   const meta = metaOf(d, n);
   if (meta !== '') line(meta, S.dim);
   const batch = batchOf(n);
@@ -791,7 +792,9 @@ function drawDetail(
       x: area.x,
       y,
       w: area.w,
-      h: Math.min(room, expanded ? want : Math.min(want, 9)),
+      // Collapsed, it still takes what the panel can spare beyond a few lines for the brief: a
+      // plan note or a short command then reads whole without `e` (#184).
+      h: Math.min(room, expanded ? want : Math.min(want, Math.max(9, room - 8))),
     };
     if (card.h >= 4) {
       const more = bodyLines.length > card.h - 3;
