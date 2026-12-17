@@ -770,7 +770,7 @@ function drawDetail(
   y++;
 
   let cursor: { x: number; y: number } | null = null;
-  const ask = cardAsk(d, n.id);
+  const ask = cardAsk(d, n.id, ui);
   if (ask) {
     const pos = reviewPos(d, ask);
     const where =

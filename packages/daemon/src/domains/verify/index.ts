@@ -4,6 +4,7 @@ import {
   isLive,
   isTerminal,
   shortId,
+  RunIdSchema,
   TaskIdSchema,
   VerdictSchema,
   type Actor,
@@ -85,6 +86,8 @@ export interface VerifyDeps {
   ): Promise<{ path: string; baseSha: string | null; repo: string | null }>;
   /** HEAD plus `git status --porcelain` of the task's worktree: what a verifier may not change. */
   worktreeState(taskId: TaskId): Promise<string>;
+  /** Undo a verifier's changes to the worktree, back to `before`; true when that worked. */
+  restoreWorktree?(taskId: TaskId, before: string): Promise<boolean>;
   /** `leader:<run>` when the task has a live leader above it, else `user` (asks routing, §5.4). */
   routeFor(taskId: TaskId): RouteTo;
   /** `verify.commands` for a repository (§4.10, §15.1), read when a verification starts. */
@@ -303,6 +306,15 @@ export class VerifyService {
       this.afterLeaderAnswer(e.entityId);
       return;
     }
+    if (e.type === 'ask.answered' && e.actor === 'user') {
+      void this.afterPersonAnswer(e.entityId).catch((err: unknown) => {
+        this.d.log.warn('could not act on the answer to a failed check', {
+          ask: e.entityId,
+          ...errorFields(err),
+        });
+      });
+      return;
+    }
     // An agent handing its task over starts a verification; a person setting verify does not
     // (they may be about to judge it themselves, or will run `capi task verify`).
     if (!this.d.auto || e.type !== 'task.updated' || !e.actor.startsWith('run:')) return;
@@ -329,11 +341,44 @@ export class VerifyService {
    * the rounds before the person decides.
    */
   private afterLeaderAnswer(askId: string): void {
-    if (!this.d.auto) return;
+    const ask = this.d.core().query.asks.get(askId).ask;
+    if (ask.kind !== 'verify_fail' || ask.taskId === null || ask.routeTo === 'user') return;
+    this.recheckIfIdle(ask.taskId, 'a leader answer');
+  }
+
+  /**
+   * The person answered a failed check routed to them (12/17: the answer reached nobody and nothing
+   * checked again). A live worker hears it from the asks domain as the person's words. The tree's
+   * leader is told here and the task is checked again once that leader's turn ends with nobody
+   * working on it; without a leader, at once.
+   */
+  private async afterPersonAnswer(askId: string): Promise<void> {
     const core = this.d.core();
     const ask = core.query.asks.get(askId).ask;
-    if (ask.kind !== 'verify_fail' || ask.taskId === null || ask.routeTo === 'user') return;
+    if (ask.kind !== 'verify_fail' || ask.taskId === null) return;
     const { task } = core.query.tasks.get({ id: ask.taskId });
+    const route = this.d.routeFor(task.id);
+    const parsed = RunIdSchema.safeParse(route.slice('leader:'.length));
+    const leader = route.startsWith('leader:') && parsed.success ? parsed.data : null;
+    if (leader === null) {
+      this.recheckIfIdle(task.id, "the person's answer");
+      return;
+    }
+    this.afterTurnOf.set(leader, [...(this.afterTurnOf.get(leader) ?? []), task.id]);
+    await this.d.sendToRun(
+      leader,
+      `[captain] The person answered the failed check of "${task.title}" (${shortId(task.id)}):\n${ask.answer ?? ''}\n\nAct on it now (add a subtask, or tell its worker what to change). When your turn ends with nobody working on the task, Captain checks it again.`,
+    );
+  }
+
+  /** Leaders told of a person's answer: the tasks to check again when their turn ends. */
+  private readonly afterTurnOf = new Map<RunId, TaskId[]>();
+
+  /** Check a task again when nobody works on it: no live worker, no open subtask. */
+  private recheckIfIdle(taskId: TaskId, why: string): void {
+    if (!this.d.auto) return;
+    const core = this.d.core();
+    const { task } = core.query.tasks.get({ id: taskId });
     if (task.intent !== 'todo' || this.inFlight.has(task.id)) return;
     const worker = this.workerOf(task.id);
     // A live worker hears the answer and hands the task over again itself.
@@ -347,14 +392,21 @@ export class VerifyService {
     );
     if (openKids) return;
     void this.verify(task.id).catch((err: unknown) => {
-      this.d.log.error('re-verification after a leader answer failed to start', {
+      this.d.log.error('re-verification failed to start', {
         task: task.id,
+        after: why,
         ...errorFields(err),
       });
     });
   }
 
   private onRunChanged(run: Run): void {
+    const waiting = this.afterTurnOf.get(run.id);
+    if (waiting !== undefined && (run.state === 'idle' || isTerminal(run.state))) {
+      this.afterTurnOf.delete(run.id);
+      for (const taskId of waiting) this.recheckIfIdle(taskId, "the person's answer");
+      return;
+    }
     if (run.role !== 'verifier' || run.taskId === null) return;
     const flight = this.inFlight.get(run.taskId);
     if (flight === undefined || flight === 'commands' || !flight.runs.includes(run.id)) return;
@@ -373,7 +425,19 @@ export class VerifyService {
       if (this.inFlight.get(taskId) !== flight) return;
       this.inFlight.delete(taskId);
       if ((await this.d.worktreeState(taskId)) !== flight.before) {
-        this.void(taskId);
+        // Undo it and check once more; a second offence, or a change that can't be undone safely,
+        // goes to the person (#175).
+        const restored =
+          !flight.retried &&
+          ((await this.d.restoreWorktree?.(taskId, flight.before).catch(() => false)) ?? false);
+        if (!restored) {
+          this.void(taskId);
+          return;
+        }
+        this.d.log.warn('a verifier changed the worktree; undone, checking again', {
+          task: taskId,
+        });
+        await this.startPanel(taskId, flight.models, flight.brief, true);
         return;
       }
       if (flight.silent.size > 0 && !flight.retried) {

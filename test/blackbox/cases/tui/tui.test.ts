@@ -72,6 +72,31 @@ describe.skipIf(!realDaemonAvailable())('capi tui', { timeout: 120_000 }, () => 
     expect(asks.items.map((a) => a.answer)).toEqual(['deny: 不许碰 /etc', 'allow']);
   });
 
+  test('] steps to a second ask on the same node (#175)', async () => {
+    const w = await world();
+    const { task } = await w.capJson<{ task: Task }>`task new ${'两个问题'}`;
+    await w.capJson`ask create --body ${'第一个问题：用 A 吗？'} --task-id ${task.id}`;
+    await w.capJson`ask create --body ${'第二个问题：用 B 吗？'} --task-id ${task.id}`;
+
+    const tui = ptyCapi(w, ['tui']);
+    await tui.waitFor('🙋 等你 (2)');
+    const card = (screen: string): string => screen.slice(screen.indexOf('needs you · 这棵树'));
+    tui.write(']');
+    const first = card(await tui.waitFor('needs you · 这棵树 1/2'));
+    tui.write(']');
+    const second = card(await tui.waitFor('needs you · 这棵树 2/2'));
+    // Each card shows its own question, so both are reachable from the one node.
+    const shown = [first, second].map((c) =>
+      c.includes('第一个问题') ? 1 : c.includes('第二个问题') ? 2 : 0,
+    );
+    expect(shown.sort()).toEqual([1, 2]);
+    // And round again to the first.
+    tui.write(']');
+    await tui.waitFor('needs you · 这棵树 1/2');
+    tui.write(`${CTRL_B}d`);
+    expect(await tui.exited).toBe(0);
+  });
+
   test('enter takes the terminal over, typing reaches the agent, ^b o hands it back', async () => {
     const w = await world({ agents: { worker: 'answer' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Echo task'}`;

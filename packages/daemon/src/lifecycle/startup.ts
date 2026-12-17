@@ -462,6 +462,8 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
         : { path: place.path, baseSha: null, repo: null };
     },
     worktreeState: async (taskId) => git.worktrees.stateOf(await git.worktrees.place(taskId)),
+    restoreWorktree: async (taskId, before) =>
+      git.worktrees.restore(await git.worktrees.place(taskId), before),
     routeFor: (taskId) => {
       const leader = routing.leaderFor(taskId);
       return leader === null ? 'user' : (`leader:${leader.id}` as const);
