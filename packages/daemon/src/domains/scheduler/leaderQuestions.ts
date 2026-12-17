@@ -97,14 +97,21 @@ export class LeaderQuestions {
   }
 }
 
+// A request to the person, not a word that also turns up in status reports: bare 批准 ("新建并批准了"),
+// 你决定 ("交给你决定") and 等你 filed two progress reports as questions on the Mac mini (12/17).
 const DECISION =
-  /需要你|请你|请确认|你确认|你来(决定|定)|你决定|等你|由你|要不要|批准|please (confirm|approve|decide|let me know)|let me know|your (call|decision|approval)|should i\b|do you want|which (one|option)/i;
+  /需要你(确认|决定|批准|回复|选|看)|请你|请确认|你确认一下|你来(决定|定)|由你(决定|定)|等你(确认|决定|批准|回复|的回复)|要不要|是否同意|请批准|please (confirm|approve|decide|let me know)|let me know|your (call|decision|approval)|should i\b|do you want|which (one|option)/i;
+
+/** Said only to rule something out: "nothing needs you", "不需要你处理". */
+const NEGATED =
+  /(不|无|没有|无需|不用)(需要你|等你|请你)|nothing needs you|no (action|decision) needed/i;
 
 /** The last paragraph of a turn asks the person something: a question mark, or a request to decide. */
 export function asksThePerson(text: string): boolean {
   const paragraphs = text.trim().split(/\n\s*\n/);
   const last = paragraphs[paragraphs.length - 1] ?? '';
-  return /[?？]/.test(last) || DECISION.test(last);
+  if (/[?？]/.test(last)) return true;
+  return DECISION.test(last) && !NEGATED.test(last);
 }
 
 function clip(text: string, max: number): string {

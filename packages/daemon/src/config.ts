@@ -85,6 +85,11 @@ export interface DaemonConfig {
    */
   planCheckOnSubmit: boolean;
   /**
+   * Remind a subtask's worker that ends its turn without handing over, then tell its leader
+   * (#183). CAPTAIN_WORKER_HANDOVER=0 turns it off; off in test mode unless =1.
+   */
+  workerHandover: boolean;
+  /**
    * A tree that passed verification is pushed and opened as a PR (#105). CAPTAIN_AUTO_PR=0 turns
    * it off; off in test mode unless =1. config.json `git.pullRequest` picks draft or ready.
    */
@@ -217,6 +222,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
       env['CAPTAIN_TEST'] === '1'
         ? env['CAPTAIN_PLAN_CHECK_ON_SUBMIT'] === '1'
         : env['CAPTAIN_PLAN_CHECK_ON_SUBMIT'] !== '0',
+    workerHandover:
+      env['CAPTAIN_TEST'] === '1'
+        ? env['CAPTAIN_WORKER_HANDOVER'] === '1'
+        : env['CAPTAIN_WORKER_HANDOVER'] !== '0',
     dbBackup: {
       enabled:
         env['CAPTAIN_TEST'] === '1'
