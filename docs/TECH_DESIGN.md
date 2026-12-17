@@ -1767,6 +1767,8 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   （`permission_prompt`，"A sandboxed command needs network access"），在自己的终端里等人按 ctrl+x o/y。适配器把它翻成
   `blocked{kind:'network'}`（协议 1.9.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
   写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
+  worker 的沙箱放开 Luke 的 SSH agent socket（`SSH_AUTH_SOCK`，Luke 12/17 选的）：ssh remote 上的 fetch/push 不用每次出沙箱批准，
+  解冲突时也一样。钥匙文件仍被 Claude 沙箱藏着，agent 只负责签名，网络也仍只限 allowedDomains。leader、verifier、Captain 不给。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
