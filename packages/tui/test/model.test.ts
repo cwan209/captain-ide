@@ -1,6 +1,7 @@
 import type { CodeDiff, Run, TaskNode } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
-import { batchOf, EMPTY, iconOf, linksOf } from '../src/model.ts';
+import { batchOf, EMPTY, iconOf, linksOf, usd } from '../src/model.ts';
+import { costLine } from '../src/views.ts';
 import { parsePr, prKey, prStatusText } from '../src/pr.ts';
 
 const node = (over: Partial<TaskNode>): TaskNode =>
@@ -107,5 +108,21 @@ describe('code links (#107)', () => {
       batchOf(node({ parentId: 't_p' as TaskNode['parentId'], wave: 0, onCriticalPath: false })),
     ).toBe('批次 1');
     expect(batchOf(node({ parentId: null, wave: 0 }))).toBe('');
+  });
+});
+
+describe('cost text', () => {
+  const withCost = (costUsd: number, ownCostUsd: number) =>
+    ({ badges: { costUsd, ownCostUsd, costIsEstimate: true } }) as unknown as TaskNode;
+  test('small amounts keep a third decimal; ~ marks an estimate', () => {
+    expect(usd(0.0123, true)).toBe('~$0.012');
+    expect(usd(9.7, false)).toBe('$9.70');
+    expect(usd(123.4, false)).toBe('$123');
+  });
+  test('a node says where its money went', () => {
+    expect(costLine(withCost(0, 0))).toBeNull();
+    expect(costLine(withCost(0.5, 0.5))).toBe('花费 ~$0.50');
+    expect(costLine(withCost(0.5, 0))).toBe('花费 ~$0.50（全在子任务）');
+    expect(costLine(withCost(0.5, 0.2))).toBe('花费 ~$0.50（本节点 ~$0.20，其余是子任务）');
   });
 });

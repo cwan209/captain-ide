@@ -50,6 +50,7 @@ function node(
       asksForUser: 0,
       costUsd: 0,
       costIsEstimate: false,
+      ownCostUsd: 0,
     },
     ...over,
   } as TaskNode;
@@ -99,6 +100,8 @@ const ASK: Ask = {
   state: 'open',
   createdAt: AT,
   answeredAt: null,
+  closedBy: null,
+  closeReason: null,
 } as Ask;
 
 /** What the daemon's ask.trees answers: asks per top-level tree, in tree order. */
@@ -143,8 +146,9 @@ function world(
         running: 1,
         failed: 0,
         asksForUser: 1,
-        costUsd: 0,
-        costIsEstimate: false,
+        costUsd: 0.42,
+        costIsEstimate: true,
+        ownCostUsd: 0.05,
       },
     }),
     node(2, 1, '复现 bug', { currentRunId: rid(2) as TaskNode['currentRunId'] }),
@@ -152,6 +156,7 @@ function world(
     node(4, null, 'Wiki import', { displayState: 'todo' }),
   ];
   const calls: { method: string; params: unknown }[] = [];
+  const verifiers: Run[] = [];
   const failAsk = (n: number, task: number, body: string): Ask =>
     ({ ...ASK, id: `a_${hex(n)}`, taskId: tid(task), kind: 'verify_fail', body }) as Ask;
   if (opts.review === true) {
@@ -195,11 +200,21 @@ function world(
               opts.workerEnded === true
                 ? { ...run(2, 2, 'worker'), state: 'killed', endedAt: AT, exitCode: 143 }
                 : run(2, 2, 'worker'),
+              ...verifiers,
             ],
             nextCursor: null,
           });
         case 'ask.trees':
           return Promise.resolve(askTrees(nodes, asks));
+        case 'run.cost': {
+          const none = { usd: 0, isEstimate: false, sessions: 0 };
+          const captain = { usd: 9.7, isEstimate: false, sessions: 2 };
+          return Promise.resolve({
+            tasks: { usd: 0.42, isEstimate: true, sessions: 3 },
+            captain,
+            byRole: { captain, leader: none, worker: none, verifier: none },
+          });
+        }
         case 'captain.status':
           return Promise.resolve({
             run: null,
@@ -269,6 +284,9 @@ function world(
           return Promise.resolve({ archived: 3, worktreesRemoved: 0 });
         case 'task.verify':
           asks = asks.filter((a) => a.taskId !== (params as { id: string }).id);
+          verifiers.push(
+            run(9, Number.parseInt((params as { id: string }).id.slice(2), 16), 'verifier'),
+          );
           return Promise.resolve({
             verdict: null,
             verifierRunId: rid(9),
@@ -408,6 +426,9 @@ describe('capi tui review tree by tree (#103)', () => {
     expect(screen(w.app)).toContain('needs you · 这棵树 1/2 · 树 1/2');
     w.app.input('}');
     expect(screen(w.app)).toContain('Wiki import');
+    // The Links panel says what its keys do, t on evidence included.
+    w.app.input('\t');
+    expect(screen(w.app)).toContain('证据: t 重验');
   });
 
   test('t re-verifies the selected node; verdicts show on the nodes and in Links', async () => {
@@ -427,6 +448,12 @@ describe('capi tui review tree by tree (#103)', () => {
     await tick();
     s = screen(w.app);
     expect(s).toContain('已开始重验「复现 bug」');
+    // While its verifier runs the node says so, instead of the old verdict.
+    w.fire('run');
+    await tick();
+    s = screen(w.app);
+    expect(s).toContain('🔍 复现 bug');
+    expect(s).toContain('🔍 验证中');
     // Its verify_fail ask is closed by the daemon; the tree has one left.
     expect(s).not.toContain('Verification of "复现 bug"');
     w.app.input(']');
@@ -462,6 +489,21 @@ describe('capi tui app', () => {
     expect(s).toContain('⇠ 复现 bug');
     expect(s.match(/app#12/g)).toHaveLength(1);
     expect(w.out().startsWith('\x1b[?1049h')).toBe(true);
+  });
+
+  test("cost: main tasks and the top bar show the tree's spend, Captain's own is apart", async () => {
+    const w = world();
+    void w.app.run();
+    void w.store.start();
+    await tick();
+    const home = screen(w.app);
+    expect(home).toMatch(/修登录重试.*1\/3.*~\$0\.42/);
+    expect(home).toContain('captain 💤 $9.70');
+    w.app.input('\x02' + '1');
+    await tick();
+    const page = screen(w.app);
+    expect(page).toMatch(/home › .*修登录重试.*1\/3 · ~\$0\.42/);
+    expect(page).toContain('花费 ~$0.42（本节点 ~$0.050，其余是子任务）');
   });
 
   test('] opens the asking node, y allows, enter takes over the terminal, ^b o hands it back', async () => {

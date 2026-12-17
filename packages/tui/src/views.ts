@@ -13,7 +13,9 @@ import {
   subtree,
   topLevel,
   treeItems,
+  isVerifying,
   verdictText,
+  usd,
 } from './model.ts';
 import { type Grid, inner, type Rect, type Style } from './screen.ts';
 import type { TermPane } from './termpane.ts';
@@ -57,7 +59,10 @@ export function captainLabel(d: Data): string {
   const busy =
     d.captain.state === 'working' || d.captain.state === 'starting' || d.captain.pendingTurns > 0;
   const ctx = d.captain.ctxPct === null ? '' : ` ctx ${Math.round(d.captain.ctxPct)}%`;
-  return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${ctx}`;
+  // Captain's own spend, apart from the tasks': an idle Captain still costs (checkpoints, polls).
+  const c = d.captainCost;
+  const spent = c === null || c.sessions === 0 ? '' : ` ${usd(c.usd, c.isEstimate)}`;
+  return `captain ${busy ? '🔄' : '💤'}${d.captain.mode === 'terminal' ? ' 终端' : ''}${ctx}${spent}`;
 }
 
 /** Needs you rows: a header per tree (`▾ title · N`) with its asks, then asks about no task. */
@@ -203,7 +208,11 @@ function drawProgress(t: TaskNode): { text: string; barW: number } {
   const barW = 12;
   const asks = t.badges.asksForUser > 0 ? `  🙋${t.badges.asksForUser}` : '';
   const failed = t.badges.failed > 0 ? `  ❌${t.badges.failed}` : '';
-  return { text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}`, barW };
+  const spent = t.badges.costUsd > 0 ? `  ${usd(t.badges.costUsd, t.badges.costIsEstimate)}` : '';
+  return {
+    text: `${' '.repeat(barW)} ${t.badges.done}/${t.badges.total}${asks}${failed}${spent}`,
+    barW,
+  };
 }
 
 function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } | null {
@@ -466,6 +475,8 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
       x = g.text(x, 0, todo, S.faint);
       x = g.text(x, 0, ` ${root.badges.done}/${root.badges.total}`, S.dim);
     }
+    if (root.badges.costUsd > 0)
+      x = g.text(x, 0, ` · ${usd(root.badges.costUsd, root.badges.costIsEstimate)}`, S.dim);
   }
   x = g.text(x, 0, '  ', S.dim);
   x = g.text(x, 0, ' 1 任务 ', { ...S.accentBold, inverse: true });
@@ -477,6 +488,16 @@ function drawTopBar(g: Grid, d: Data, root: TaskNode | null): void {
     right,
     d.asks.length > 0 ? S.accent : S.dim,
   );
+}
+
+/** Where a node's money went: the subtree total, and its own runs when children spent too. */
+export function costLine(n: TaskNode): string | null {
+  const b = n.badges;
+  if (b.costUsd === 0) return null;
+  const total = usd(b.costUsd, b.costIsEstimate);
+  if (b.ownCostUsd === b.costUsd) return `花费 ${total}`;
+  if (b.ownCostUsd === 0) return `花费 ${total}（全在子任务）`;
+  return `花费 ${total}（本节点 ${usd(b.ownCostUsd, b.costIsEstimate)}，其余是子任务）`;
 }
 
 function drawDetail(
@@ -505,7 +526,8 @@ function drawDetail(
   const batch = batchOf(n);
   if (batch !== '') line(batch, n.onCriticalPath ? S.red : S.dim);
   const verdict = verdictText(n);
-  if (verdict !== null) {
+  if (isVerifying(d, n)) line('🔍 验证中：verify 命令和 verifier 在看这个节点', S.accent);
+  else if (verdict !== null) {
     const bad = n.verdict?.result !== 'pass';
     if (y < area.y + area.h) {
       const end = g.text(area.x, y, `verdict ${verdict}`, bad ? S.red : S.green, area);
@@ -513,6 +535,8 @@ function drawDetail(
       y++;
     }
   }
+  const spent = costLine(n);
+  if (spent !== null) line(spent, S.dim);
   y++;
 
   let cursor: { x: number; y: number } | null = null;
@@ -639,8 +663,10 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
     g.text(0, y, ` ${ui.flash.text}`, ui.flash.error ? S.red : S.green);
     return;
   }
-  const hint =
-    ui.screen.kind === 'home'
+  const onLinks = ui.screen.kind === 'home' ? ui.homeFocus === 'links' : ui.taskFocus === 'links';
+  const hint = onLinks
+    ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
+    : ui.screen.kind === 'home'
       ? ' tab 换区 · j/k 选 · enter 进任务 · i 发消息 · v 树形 · c 聊天 · ] 下一件等你 · } 下一棵树 · ^b ? 键位'
       : ui.taskFocus === 'term'
         ? ' 键都给 agent · ^b o 交还并回到树 · ^b z 放大 · ^b 0 Home'

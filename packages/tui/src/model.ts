@@ -3,6 +3,7 @@ import type {
   AskTree,
   CaptainMessage,
   CodeDiff,
+  CostSum,
   DisplayState,
   Run,
   TaskDep,
@@ -31,6 +32,8 @@ export interface Data {
     pendingTurns: number;
   };
   chat: CaptainMessage[];
+  /** What Captain's own runs cost, kept apart from the tasks' (run.cost). Null until loaded. */
+  captainCost: CostSum | null;
   /** Links per task id, from its history (T1: PR URLs and evidence). */
   links: Map<string, Link[]>;
   /** PR status per URL; null = no github-pr source follows it. Missing = not loaded yet. */
@@ -65,6 +68,7 @@ export const EMPTY: Data = {
   runs: new Map(),
   captain: { mode: 'off', state: null, ctxPct: null, pendingTurns: 0 },
   chat: [],
+  captainCost: null,
   links: new Map(),
   prs: new Map(),
   diffs: new Map(),
@@ -145,6 +149,13 @@ export function verdictText(n: TaskNode): string | null {
   return `${v.result.toUpperCase()}${score}${stage}`;
 }
 
+/** A verifier is checking the node right now (after `t`, or an agent handing it over). */
+export function isVerifying(d: Data, n: TaskNode): boolean {
+  for (const r of d.runs.values())
+    if (r.taskId === n.id && r.role === 'verifier' && r.endedAt === null) return true;
+  return false;
+}
+
 /** A node the review lights up: something waits on the person, or its last check failed. */
 export function isLit(d: Data, n: TaskNode): boolean {
   if (d.asks.some((a) => a.taskId === n.id)) return true;
@@ -160,10 +171,12 @@ export function metaOf(d: Data, n: TaskNode): string {
   const run = runOf(d, n);
   const parts: string[] = [];
   const verdict = verdictText(n);
-  if (verdict !== null) parts.push(verdict);
+  if (isVerifying(d, n)) parts.push('验证中…');
+  else if (verdict !== null) parts.push(verdict);
   if (run) parts.push(run.role, run.model);
   else if (n.model !== null) parts.push(n.model);
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
+  if (n.badges.costUsd > 0) parts.push(usd(n.badges.costUsd, n.badges.costIsEstimate));
   return parts.join(' · ');
 }
 
@@ -173,12 +186,25 @@ export function batchOf(n: TaskNode): string {
   return `批次 ${String(n.wave + 1)}${n.onCriticalPath ? ' · 关键' : ''}`;
 }
 
+/**
+ * Dollars as the TUI shows them. `~` marks a client-side estimate (statusLine, §8.3). Haiku runs
+ * cost cents or less, so small amounts keep a third decimal instead of reading $0.00.
+ */
+export function usd(amount: number, estimate: boolean): string {
+  const s =
+    amount >= 100 ? amount.toFixed(0) : amount >= 0.1 ? amount.toFixed(2) : amount.toFixed(3);
+  return `${estimate ? '~' : ''}$${s}`;
+}
+
 export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boolean): TreeItem[] {
   const title = new Map(d.nodes.map((n) => [n.id, n.title]));
   return nodes.map((n) => ({
     id: n.id,
     parentId: n.parentId,
-    icon: iconOf(n, d.asks, runOf(d, n)),
+    icon:
+      isVerifying(d, n) && !d.asks.some((a) => a.taskId === n.id)
+        ? '🔍'
+        : iconOf(n, d.asks, runOf(d, n)),
     title: n.title,
     meta: [batchOf(n), metaOf(d, n)].filter((x) => x !== '').join(' · '),
     critical: n.parentId !== null && n.onCriticalPath && n.intent !== 'done',
