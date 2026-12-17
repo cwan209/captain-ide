@@ -772,6 +772,10 @@ export class App {
         if (ask && ask.kind !== 'permission' && ask.kind !== 'plan_review')
           ui.reply = { askId: ask.id, kind: 'answer', text: '' };
         return;
+      case 'e':
+        // Kept per ask, so the next card starts folded again.
+        if (ask) ui.askExpanded = ui.askExpanded === ask.id ? null : ask.id;
+        return;
       case 'x':
         if (ask && ask.kind !== 'permission')
           void this.act(() => this.deps.store.call('ask.dismiss', { id: ask.id }), '已不处理');
@@ -1208,7 +1212,10 @@ export class App {
     const ask = asksFor(d, nodeId)[0];
     const items: { label: string; action: MenuAction }[] = [];
     if (this.ui.screen.kind === 'home') items.push({ label: '打开任务页', action: 'open' });
-    items.push({ label: '发消息（经 captain）', action: 'message' });
+    items.push({
+      label: run?.endedAt === null ? '发消息（直接给 agent）' : '发消息（经 captain）',
+      action: 'message',
+    });
     if (run?.endedAt === null) items.push({ label: '接管终端', action: 'takeover' });
     if (ask?.kind === 'permission') {
       items.push({ label: '允许', action: 'allow' });
@@ -1683,8 +1690,19 @@ export class App {
       const node = d.nodes.find((n) => n.id === ui.inline?.nodeId);
       ui.inline = null;
       if (text === '' || !node) return;
-      // Captain routes it (canvas decision): it gets the task's id to find the agent, the person
-      // never sees ids.
+      // A node with a live agent gets the message straight from you, so the agent reads it as your
+      // own words (#132): relayed by Captain it reads as another Claude session's, and the agent
+      // rightly refuses what only you can allow.
+      const run = runOf(d, node);
+      if (run?.endedAt === null) {
+        void this.act(
+          () => this.deps.store.call('run.send', { id: run.id, text }),
+          '已直接发给 agent（以你的身份），回复在它的终端里',
+        );
+        return;
+      }
+      // No agent yet: Captain routes it (canvas decision), with the task's id to find the work; the
+      // person never sees ids.
       const msg = `[关于任务「${node.title}」(${node.id.slice(-8)})] ${text}`;
       void this.act(
         () => this.deps.store.call('captain.send', { text: msg }),

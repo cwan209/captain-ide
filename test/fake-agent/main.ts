@@ -22,10 +22,13 @@ import { commandsFor, loadSettings, runHook, type Settings } from './hooks.ts';
 import { durationMs, parseScript, type Script, type Step } from './script.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const PASTE_START = '\u001b[200~';
+const PASTE_END = '\u001b[201~';
 
 interface Input {
   text: string;
-  via: 'prompt' | 'stdin' | 'socket';
+  /** `paste`: a bracketed paste into the terminal, which Claude takes as the person typing. */
+  via: 'prompt' | 'stdin' | 'paste' | 'socket';
 }
 
 /** A headless interrupt (control_request) unwinds the current turn. */
@@ -46,6 +49,9 @@ class FakeAgent {
   private readonly inputs: Input[] = [];
   private waiter: (() => void) | null = null;
   private stdinBuf = '';
+  /** Inside a bracketed paste, and what it has brought so far: newlines in it are content. */
+  private pasting = false;
+  private pasted: string | null = null;
   private inbox: Server | null = null;
   private lastMessage = '';
   private exiting = false;
@@ -221,16 +227,39 @@ class FakeAgent {
     w?.();
   }
 
+  private drainStdin(): void {
+    for (;;) {
+      if (this.pasting) {
+        const end = this.stdinBuf.indexOf(PASTE_END);
+        if (end < 0) return;
+        this.pasted = (this.pasted ?? '') + this.stdinBuf.slice(0, end);
+        this.stdinBuf = this.stdinBuf.slice(end + PASTE_END.length);
+        this.pasting = false;
+        continue;
+      }
+      const nl = /\r\n|\r|\n/.exec(this.stdinBuf);
+      const start = this.headless ? -1 : this.stdinBuf.indexOf(PASTE_START);
+      if (start >= 0 && (nl === null || start < nl.index)) {
+        this.pasted = (this.pasted ?? '') + this.stdinBuf.slice(0, start);
+        this.stdinBuf = this.stdinBuf.slice(start + PASTE_START.length);
+        this.pasting = true;
+        continue;
+      }
+      if (nl === null) return;
+      const typed = this.stdinBuf.slice(0, nl.index);
+      this.stdinBuf = this.stdinBuf.slice(nl.index + nl[0].length);
+      if (this.headless) this.stdinJson(typed);
+      else if (this.pasted !== null) this.push({ text: this.pasted + typed, via: 'paste' });
+      else this.push({ text: typed, via: 'stdin' });
+      this.pasted = null;
+    }
+  }
+
   listen(): void {
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', (chunk: string) => {
       this.stdinBuf += chunk;
-      const parts = this.stdinBuf.split(/\r\n|\r|\n/);
-      this.stdinBuf = parts.pop() ?? '';
-      for (const line of parts) {
-        if (this.headless) this.stdinJson(line);
-        else this.push({ text: line, via: 'stdin' });
-      }
+      this.drainStdin();
     });
     process.stdin.on('end', () => {
       // Pipes, not a terminal (tests): finish what was typed, then exit like Claude at EOF.
