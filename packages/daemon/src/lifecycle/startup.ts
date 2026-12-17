@@ -84,6 +84,7 @@ interface Live {
   subscriptions: SubscriptionsService;
   verify: VerifyService;
   backups: DbBackups;
+  planReviews: PlanReviews;
 }
 
 /**
@@ -125,6 +126,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
       sources: () => need().sources.service,
       subscriptions: () => need().subscriptions,
       verify: () => need().verify,
+      planReviews: () => need().planReviews,
       backups: () => need().backups,
       cleanup: (jobId) => runCleanups(need(), jobId),
       captain: () => need().captain.service,
@@ -370,7 +372,6 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     bus,
     log: log.child({ domain: 'plan-reviews' }),
     now: () => clock.now(),
-    settleMs: config.scheduler.settleMs,
     // Sent like the user's own dock message (it is their note), which also starts Captain if it is off;
     // with Captain open in a terminal it waits in the backlog instead.
     tellCaptain: async (text) => {
@@ -449,7 +450,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     clock,
     log: log.child({ domain: 'backup' }),
   });
-  live = { core, runs, git, captain, sources, subscriptions, verify, backups };
+  live = { core, runs, git, captain, sources, subscriptions, verify, backups, planReviews };
   log.info('socket open; replaying spool and reconciling', {
     socket: config.socketPath,
     epoch,

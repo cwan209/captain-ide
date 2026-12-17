@@ -621,7 +621,8 @@ function drawDetail(
       });
       const ci = inner(card, 1);
       let cy = ci.y;
-      const body = ask.kind === 'plan_review' ? planLines(d, ask.taskId ?? n.id) : [ask.body];
+      const body =
+        ask.kind === 'plan_review' ? planLines(d, ask.taskId ?? n.id, ask.body) : [ask.body];
       const lines = body.flatMap((b) => wrap(b, ci.w));
       for (const l of lines.slice(0, Math.max(1, ci.h - 1))) g.text(ci.x, cy++, l, S.text, ci);
       const last = ci.y + ci.h - 1;
@@ -675,13 +676,16 @@ function drawDetail(
 }
 
 /** A plan review's card: what is being approved, and what approve would refuse. */
-function planLines(d: Data, rootId: string): string[] {
+function planLines(d: Data, rootId: string, body: string): string[] {
+  // plan.submit's note follows a "---" line in the ask body (daemon plans/reviews.ts).
+  const note = body.split('\n---\n')[1]?.trim() ?? '';
   const { drafts, missing, options } = planSummary(d, rootId);
   const out = [`📝 计划草稿 · ${String(drafts)} 个任务`];
   if (options > 0) out.push(`🔀 有 ${String(options)} 个拆分方案没选：在方案上按 p 两次选一个`);
   else if (missing.length > 0)
     out.push(`⚠ ${String(missing.length)} 个缺 brief 或完成条件：${missing.join('、')}`);
   else out.push('树在上面，j/k 看每个节点的 brief');
+  if (note !== '') out.push(`captain：${note}`);
   return out;
 }
 

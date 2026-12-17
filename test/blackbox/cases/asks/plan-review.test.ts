@@ -32,8 +32,13 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
       task: Task;
     }>`task new API --parent ${root.id} --brief ${'Add /login'} --acceptance ${'200 on good creds'}`;
 
+    // Building the tree files nothing; Captain (here the user) says when it is ready.
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await reviews(w, root.id)).toEqual([]);
+    await w.capJson`plan submit ${kid.id} --note ${'look at the API'}`;
     const first = await openReview(w, root.id);
-    expect(first).toMatchObject({ routeTo: 'user', author: 'system', taskId: root.id });
+    expect(first).toMatchObject({ routeTo: 'user', author: 'user', taskId: root.id });
+    expect(first.body).toContain('look at the API');
     expect(first.body).toContain('Ship login');
     // One review per tree, however many tasks it has.
     expect(await reviews(w, root.id)).toHaveLength(1);
@@ -60,6 +65,7 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     expect((await reviews(w, root.id)).filter((a) => a.state === 'open')).toEqual([]);
 
     await w.capJson`task set ${kid.id} --brief ${'Add /login and /logout'} --expect-version ${kid.version}`;
+    await w.capJson`plan submit ${root.id}`;
     const second = await openReview(w, root.id);
     expect(second.id).not.toBe(first.id);
 
@@ -77,6 +83,7 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     await new Promise((r) => setTimeout(r, 800));
     expect(await reviews(w, top.id)).toEqual([]);
     await w.capJson`task new ${'Reproduce'} --parent ${top.id} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+    await w.capJson`plan submit ${top.id}`;
     const open = await openReview(w, top.id);
     await w.capJson`plan approve ${top.id} --expect-version ${top.version}`;
     const closed = await until(
@@ -92,7 +99,10 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     const { task: draft } = await w.capJson<{
       task: Task;
     }>`task new ${'Big refactor'} --phase draft`;
+    await w.capJson`plan submit ${draft.id}`;
     const open = await openReview(w, draft.id);
+    const refused = await w.cap`plan submit ${card.id} --json`;
+    expect(refused.envelope).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(await reviews(w, card.id)).toEqual([]);
 
     await w.capJson`task set ${draft.id} --intent cancelled --expect-version ${draft.version}`;
@@ -108,6 +118,7 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     const { task } = await w.capJson<{
       task: Task;
     }>`task new ${'Draft before restart'} --phase draft`;
+    await w.capJson`plan submit ${task.id}`;
     const first = await openReview(w, task.id);
     await w.capJson`ask dismiss ${first.id}`;
     await w.daemon.kill9();
@@ -115,5 +126,15 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     // Dismissed and unchanged since: a restart must not bring it back.
     await new Promise((r) => setTimeout(r, 1500));
     expect((await reviews(w, task.id)).filter((a) => a.state === 'open')).toEqual([]);
+  });
+
+  test('a Captain turn that ends without submitting files the review as a net', async () => {
+    const w = await world({ agents: { captain: 'idle' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Forgot to submit'} --phase draft`;
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await reviews(w, task.id)).toEqual([]);
+    await w.capJson`captain send ${'plan it'}`;
+    const review = await openReview(w, task.id);
+    expect(review.author).toBe('system');
   });
 });
