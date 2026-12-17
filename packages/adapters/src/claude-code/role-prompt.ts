@@ -14,6 +14,16 @@ export const INBOX_PARAGRAPH = [
   'still needs it. The person talks to you directly, as normal user messages.',
 ].join(' ');
 
+/**
+ * A Haiku worker waiting on its own question polled `capi ask list` in a `sleep 15` loop (#194).
+ * The answer arrives as a message anyway; `capi wait` blocks on the ask itself.
+ */
+const ASK_WAIT = [
+  'The answer to an ask comes to you as a message. If you cannot go on without it, wait with',
+  '`capi wait --any <ask id>:answered,dismissed --timeout 90s` (exit 8 means it timed out: run it again);',
+  'never poll `capi ask list` in a loop.',
+].join(' ');
+
 const ROLE_LINES: Readonly<Record<Role, string>> = {
   captain: [
     'You are Captain, the coordinator. You plan and delegate through the `capi` CLI; you do not implement.',
@@ -87,6 +97,7 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     'When every acceptance criterion holds, log what shows it with `capi task log <task> --kind evidence',
     '--text "<what you checked>"`, then hand the task over with `capi task set <task> --intent verify',
     '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',
+    ASK_WAIT,
     'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused; `git merge` into your own branch is fine.',
     'A command the sandbox stops (writing outside this directory, an unlisted host) may be retried outside it only with the person’s approval, which Captain asks for you; retry it only when the task truly needs it. If the person denies it and you cannot finish without it, do not just stop: ask with `capi ask create` or set the task blocked.',
   ].join(' '),
@@ -108,6 +119,7 @@ const PLAIN_LINES: Partial<Readonly<Record<Role, string>>> = {
     'When every acceptance criterion holds, log what shows it, naming the files, with `capi task log <task> --kind evidence',
     '--text "<what you checked; which files>"`, then hand the task over with `capi task set <task> --intent verify',
     '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',
+    ASK_WAIT,
     'Commands run without asking inside your sandbox, except a few dangerous ones (sudo…), which are refused.',
     'A command the sandbox stops (writing outside this directory, an unlisted host) may be retried outside it only with the person’s approval, which Captain asks for you; retry it only when the task truly needs it. If the person denies it and you cannot finish without it, do not just stop: ask with `capi ask create` or set the task blocked.',
   ].join(' '),

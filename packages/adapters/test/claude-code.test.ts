@@ -796,6 +796,14 @@ describe('role prompt', () => {
     expect(rolePrompt('captain')).toContain('language they write to you in');
   });
 
+  test('workers wait for an answer with capi wait, not a polling loop (#194)', () => {
+    for (const place of ['git', 'plain'] as const) {
+      const p = rolePrompt('worker', place);
+      expect(p).toContain('capi wait --any <ask id>:answered,dismissed --timeout 90s');
+      expect(p).toContain('never poll `capi ask list`');
+    }
+  });
+
   test("Captain knows the person's hand-made tasks are theirs (#194)", () => {
     const p = rolePrompt('captain');
     expect(p).toContain('created by the person, by hand');
