@@ -28,6 +28,7 @@ export {
   type SendOutcome,
   type StartRunRequest,
 } from './service.ts';
+export { DANGEROUS_BASH, GIT_WRITES } from './policy.ts';
 export { DEFAULT_REAPER_LIMITS, type ReaperLimits } from './reaper.ts';
 export { replaySpool, SpoolLineSchema, type SpoolLine } from './spool.ts';
 export type { Snapshot } from './screen.ts';
@@ -63,6 +64,7 @@ export interface RunsDomainOptions {
   /** Replay keyframe interval per live run (§5.3). */
   keyframeEveryMs?: number;
   probeDelayMs?: number;
+  startGateMs?: number;
   approvalWaitMs?: number;
   now?: () => string;
   clock?: Clock;
@@ -147,6 +149,7 @@ export function createRunsDomain(opts: RunsDomainOptions): RunsDomain {
     },
     now,
     ...(opts.probeDelayMs === undefined ? {} : { probeDelayMs: opts.probeDelayMs }),
+    ...(opts.startGateMs === undefined ? {} : { startGateMs: opts.startGateMs }),
     ...(opts.taskCwd === undefined ? {} : { taskCwd: opts.taskCwd }),
     ...(opts.gitCommonDir === undefined ? {} : { gitCommonDir: opts.gitCommonDir }),
     ...(opts.approvalWaitMs === undefined ? {} : { approvalWaitMs: opts.approvalWaitMs }),

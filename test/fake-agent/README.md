@@ -35,6 +35,7 @@ Steps (see `script.ts` for the schema):
 | `trust_dialog: {}`                              | workspace trust dialog; the default (Enter) exits, as in Claude (spike §8) |
 | `spawn_detached: cmd`                           | background process outside the process group (cleanup tests)               |
 | `git: {commit, push}`                           | `git add -A && git commit [&& git push]`                                   |
+| `spend: usd`                                    | add to the session's running cost; interactive: run the statusLine command |
 | `exit: code`                                    | SessionEnd, then exit                                                      |
 | `crash: {signal \| code}`                       | die without SessionEnd                                                     |
 
@@ -43,6 +44,7 @@ without one they start right away.
 
 Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: exit|ignore`,
 `reply` (the idle answer after the steps, `{input}` = the message; default `ok`), `turn_cost_usd`
+(the running cost survives `--resume`, as in Claude Code)
 (headless). A bare list is just the steps.
 
 **Headless** (`-p --input-format stream-json --output-format stream-json`, how Captain and
@@ -60,3 +62,8 @@ verifiers run, spike §3): no terminal output; stdout is one JSON event per line
   fires `Interrupt` and ends the turn with `result.subtype = error_during_execution`; the rest of
   the script is dropped and idle answers follow.
 - When stdin closes it exits with code 1, like `claude -p`.
+
+With `FAKE_AGENT_TRUST=1` and a `$HOME/.claude.json`, the agent checks workspace trust as Claude does
+for a git worktree (its own entry; a trusted parent does not count) and shows the trust dialog before
+starting if not. `stale_write_ms` (top level) then models a starting Claude writing back the copy
+it read at start once someone else changes the file (#149).

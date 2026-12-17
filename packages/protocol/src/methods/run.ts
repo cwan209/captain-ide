@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
-import { RunSchema } from '../entities/run.ts';
+import { CostSumSchema, RunSchema } from '../entities/run.ts';
 import { RoleSchema, RunStateSchema } from '../enums.ts';
 import { IdRefSchema } from '../ids.ts';
 import { READ_ANY, USER_ONLY } from '../permissions.ts';
@@ -97,6 +97,30 @@ export const runMethods = defineMethods('run', {
     cli: { examples: ['capi run list --live', 'capi run list --task-id t_9c1d --limit 5'] },
   }),
 
+  cost: method({
+    summary:
+      "Where the money went: run costs summed by role. With a task, its subtree only; without, everything, Captain's own runs apart from the tasks'.",
+    params: z.object({ taskId: IdRefSchema.optional() }),
+    result: z.object({
+      /** Runs on tasks: the task's subtree, or every task. */
+      tasks: CostSumSchema,
+      /** Captain's runs (they belong to no task); null when asked about one task. */
+      captain: CostSumSchema.nullable(),
+      byRole: z.object({
+        captain: CostSumSchema,
+        leader: CostSumSchema,
+        worker: CostSumSchema,
+        verifier: CostSumSchema,
+      }),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      positional: ['taskId'],
+      examples: ['capi run cost --json', 'capi run cost t_7f3a --json'],
+    },
+  }),
+
   screen: method({
     summary: "Current screen of a run as plain text, from the daemon's headless terminal.",
     params: z.object({ id: IdRefSchema, lines: z.int().min(1).max(500).optional() }),
@@ -141,7 +165,7 @@ export const runMethods = defineMethods('run', {
 
   keyframes: method({
     summary:
-      "A run's replay keyframes (§5.3): saved screens at log byte offsets, oldest first. Since 1.7.0.",
+      "A run's replay keyframes (§5.3): saved screens at log byte offsets, oldest first. Since 1.10.0.",
     params: z.object({ id: IdRefSchema }),
     result: z.object({ keyframes: z.array(KeyframeMetaSchema) }),
     mutates: false,
@@ -151,7 +175,7 @@ export const runMethods = defineMethods('run', {
 
   keyframe: method({
     summary:
-      'The replay keyframe at or before a log byte offset: its screen, then `run.log` from its offset. Since 1.7.0.',
+      'The replay keyframe at or before a log byte offset: its screen, then `run.log` from its offset. Since 1.10.0.',
     params: z.object({ id: IdRefSchema, at: z.int().min(0) }),
     result: z.object({
       keyframe: KeyframeMetaSchema.extend({

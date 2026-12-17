@@ -61,7 +61,7 @@ export class KeyframeReplay {
     this.keyframes = keyframes;
   }
 
-  /** The keyframes of a run; [] when it has none or the daemon predates protocol 1.7.0. */
+  /** The keyframes of a run; [] when it has none or the daemon predates protocol 1.10.0. */
   static async list(transport: Transport, runId: RunId): Promise<KeyframeInfo[]> {
     try {
       return (await transport.call('run.keyframes', { id: runId })).keyframes;

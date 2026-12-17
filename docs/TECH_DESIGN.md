@@ -710,7 +710,7 @@ CREATE TABLE runs (
 - pty 原始字节**不进 DB**，写到 `~/.captain/runs/<run_id>.log`（带时间戳分块）。
   已结束 run 的"只读回放"就是把这个文件喂给一个只读 xterm。为了让回放进度条能快速拖动，
   运行期间每 5 分钟把 headless 终端序列化一次存为关键帧（`<run_id>.kf/`），拖动时从最近的关键帧开始重放。
-  实现（协议 1.7.0）：日志实际在 `runs/<id>/output.log`，关键帧在旁边的 `runs/<id>/output.kf/`：每帧一个
+  实现（协议 1.10.0）：日志实际在 `runs/<id>/output.log`，关键帧在旁边的 `runs/<id>/output.kf/`：每帧一个
   `<offset>.ans`（序列化的屏幕），外加 `index.jsonl`（`offset cols rows takenAt`，文件写好后才追加一行）。
   `offset` 是**日志字节偏移**：Screen 的 seq 按 UTF-16 计，日志是 UTF-8，所以 Screen 每次 write 记下这块的
   UTF-8 字节数，xterm 解析完一整块才前进，两边始终对齐在块边界上；日志是追加打开的，起点是启动时的文件大小。
@@ -823,7 +823,7 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 不导出 events 表（太大、太吵）；它在 DB 里，由 Time Machine 之类的备份兜底。另外 daemon 每天
 用 better-sqlite3 的在线 `db.backup()`（分步进行，不阻塞事件循环）留一份 DB 备份。快照放在仓库外的 `~/.captain/snapshots/<workspace>/`，不进工作仓库（§22.9）。
 
-实现（协议 1.7.0）：备份放在 `~/.captain/backups/`，和 `claude.json.<时间>`（§8.2）同目录，所以只认、只删自己命名的文件：
+实现（协议 1.10.0）：备份放在 `~/.captain/backups/`，和 `claude.json.<时间>`（§8.2）同目录，所以只认、只删自己命名的文件：
 
 - 每日备份 `captain-<UTC YYYYMMDDTHHMMSSZ>.db`：在线 `db.backup()`，每步 256 页后让出事件循环；先写
   `.captain-….db.tmp`，改成 DELETE 日志模式（单个文件，旁边没有 -wal/-shm）、`PRAGMA integrity_check` 通过后才原子 rename
@@ -1332,6 +1332,11 @@ captaind 自己持有 pty / 子进程，`LaunchPlan.kind` 仍只有 `pty | headl
 （spike §8），`-p` 跳过它但不记住。做法：
 - Supervisor 满足 `workspace_trust` 前置条件时，在 `~/.claude.json` 里把 `projects[<worktree 路径>].hasTrustDialogAccepted` 设为 `true`。
 - 只为 Captain 自己建的 worktree（`~/.captain/worktrees/` 下）写，不碰其他路径和其他字段；worktree 删除时（§5.9）把这一项去掉。
+- **agent 逐个启动（#149）**：正在启动的 claude 会把它启动时读到的旧 `~/.claude.json` 整个写回，冲掉紧接着为下一个 worktree
+  写的信任记录（Mac mini 上两个 run 相隔 0.4 秒启动时出现，后一个停在信任对话框）。所以下一次 spawn（连同它的信任写入）
+  要等上一个 agent 的 session 已经开始、进程已退出，或者最多 15 秒。试过"只信任 worktrees 根目录"：Claude 2.1.351 对
+  git worktree 不认上级目录的信任（对话框说的是信任整个仓库），走不通。
+- run 结束时，它自己的 `stuck` ask（信任对话框、无响应）一并关掉，不再留在 Needs you 里（#149）。
 - 写法：读 → 只改这一个键 → 写临时文件 → 原子 rename；第一次写之前备份到 `~/.captain/backups/claude.json.<时间>`。
 - 这是未文档化的格式：解析失败或结构不认识时不写，生成 ask，`capi doctor` 里也检查一遍；Mac mini 上的契约测试（§17.4）覆盖它，
   Claude Code 升级后先跑。
@@ -1352,6 +1357,17 @@ v1：
 - **headless run（Captain、verifier）**：用 `claude -p --output-format stream-json`（`LaunchPlan.kind='headless'`），
   成本和用量来自流里的事件，是准确值。verifier 还能用 `--max-budget-usd`、`--max-turns` 封顶。Captain 是
   长寿进程（`--input-format stream-json`），见 §11。
+
+汇总（#130，协议 1.7.0）：
+- `task.tree` 每个节点的 `badges.costUsd` = 它和所有子孙任务上全部 run 的花费（worker、leader、verifier 都算，
+  已归档的子任务也算：藏起来不等于没花）；`badges.ownCostUsd` 只算它自己的 run。
+- `run.cost [taskId]`（`capi run cost --json`）按角色分：不给任务时 `captain` 单列 Captain 自己的花费（Captain 的 run
+  不挂任务），`tasks` 是所有任务；给任务时只算那棵子树。
+- **resume 去重**：Mac mini 实测（Claude Code 2.1.351，haiku），`claude --resume` 之后新进程报的 `total_cost_usd`
+  （statusLine 和 stream-json 都一样）接着上一个进程的累计往上加，session id 不变。所以同一 session 的多个 run
+  不能相加，按 `session_ref` 取最大值。已知盲区：如果 Claude Code 没恢复上次的累计（比如同一目录里别的会话覆盖了它的记录），
+  resume 后的花费会被少算。
+- TUI：主任务列表、任务页顶栏、树节点、节点详情显示花费；Captain 的花费在聊天标题。网页任务详情显示累计。
 
 ## 9. IPC
 
@@ -1566,6 +1582,11 @@ Captain 和 leader 会读 worker 的屏幕、ask、证据和事件，而它们�
   加允许规则（只允许 `capi` 和少量只读命令）。只禁 Edit/Write 不够（`sed -i`、`cat >` 一样能写），而"只读 git / gh"
   也无法用前缀规则精确表达（`git -c alias.x='!sh' x`、`git diff --output=…`、`gh api -X POST` 都能写）。真正的限制靠沙箱
   只给 Captain 一个不可写的工作目录（§22.2）。
+  12/16 落实（Luke 反馈 Captain 想自己提 PR）：Captain 的 policy 加 `readOnlyCwd`（workspace 和 git 目录在沙箱里只读），
+  deny `DANGEROUS_BASH`、改 ref 的 git 子命令、`gh pr create/edit/ready/close/reopen/comment/review`；其余 Bash 不收紧（Luke：先不收紧）。
+- 新工作先判断大小（Luke 12/16）：简单 → 一个 `--phase approved` 的顶层任务，Captain 直接 `capi run start`；复杂 → 草稿树，
+  Luke 说批准后才 `capi plan approve`。判断标准是 Luke 可改的 skill 文件 `~/.captain/skills/task-sizing/SKILL.md`
+  （daemon 只在不存在时写默认版本），Captain 的系统提示指向它、每次新工作先读。Captain 建顶层任务没写 `--phase` 时 daemon 默认草稿。
 - 首页 Captain 状态（运行中、模型、`ctx 124k/200k`、上次 checkpoint）来自 `runs.ctx_tokens/ctx_window/ctx_pct`
   （stream-json 里的 usage）和 `meta.last_checkpoint_at`。
 
@@ -1724,6 +1745,14 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   加 `Edit(//<cwd>/**)` deny、git 公共目录显式放进 denyWrite（第四轮真机：只不放进 allowWrite 不够，Claude 沙箱自己会放开它，leader 的 `git commit`/`checkout -b` 成功了），
   另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
   worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
+  Luke 12/16 23:39 改回"别直接失败，问我"：worker 可以出沙箱重试（`sandboxEscape: true`），PreToolUse hook 把带 `dangerouslyDisableSandbox`
+  的 Bash 转成 `ask`，于是走 Claude 自己的权限流程，由 PermissionRequest hook 进 Needs you，只问一次。PreToolUse 直接给 allow 跳不过
+  Claude 对出沙箱的检查，第二轮真机上要批两次。leader、verifier 仍不出沙箱。worker 和 verifier 禁止 `git worktree`、`git switch`、
+  `git checkout -b/-B/--orphan`：Luke 的全局 CLAUDE.md 允许 agent 读，里面"改动先开 worktree"那条曾让 worker 提交到自建分支上。
+  沙箱拦下的网络请求（不在 allowedDomains 里的 host）不走 PermissionRequest：Claude 在本轮结束约 6 秒后只发一个 Notification
+  （`permission_prompt`，"A sandboxed command needs network access"），在自己的终端里等人按 ctrl+x o/y。适配器把它翻成
+  `blocked{kind:'network'}`（协议 1.9.0），host 取自前一次失败调用的 `deny network-outbound <host>`。daemon 据此开一条 Needs you 询问，
+  写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
   除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
@@ -2249,21 +2278,25 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
   CAPTAIN_HOME，launchd 标签 `dev.captain.daemon.captain-smoke`、端口 4891、关 GitHub watch，不碰真实 `~/.captain`、`~/.local/bin/capi`
   和正式服务。`--release <tag>` 改走发布版的真实 install.sh 和正式签名。daemon 在 launchd 下仍用真实 HOME，因为 Claude Code 的订阅登录
   换了 HOME 就失效（Mac mini 实测）。
-- **关键用户路径**：浏览器版（Playwright 驱动 Chromium）打开 → 首页建主任务 → 在 Captain 坞让它把任务拆成三个子任务（`capi task new --parent`）
-  并回复 → `capi task tree` 和任务页的 Subtasks 都看到三个 → 打开一个子任务 Mark done → 另一个子任务 Run，真 Claude Code 在终端里算出
-  加法 → "Message agent" 再问一个乘法，终端里看到答案 → Stop run 走 daemon 的确认页 → 回放 → `capi uninstall --purge`。
+- **关键用户路径（12/17 起以 TUI 为主，§9.5）**：在真 pty 里起 `capi tui`（160×45，按键和 SGR 鼠标照终端的字节发）→ `^b c` 建主任务 →
+  `^b C` 在聊天框让 Captain 拆成三个子任务（`capi task new --parent`）并回复 → `capi task tree` 看到三个 → `^b 1` 任务页的树里看到三个、
+  进度 0/3 → 一个子任务标 done（1/3）→ 点"Say hello"、启动 run，真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
+  停 run → `^b d` 退出、daemon 照常 → **网页版轻量检查**：一次性链接打开、看到这个任务、在 Needs you 里回答一个问题 → `capi uninstall --purge`。
+  TUI 还没有键的操作（启动/停止 run、标 done，#124）先走 TUI 里的 `^b :` 命令行，键做好后换成键。
+  截图是把 headless xterm 读到的屏幕（含颜色）画成页面再截，pty 和屏幕内容是真的；不截 Terminal.app 窗口，因为无人值守的每晚运行
+  没法给录屏授权。
 - **每步截图 + 独立验收**：脚本每步截图；结束后另起一个 `claude -p`（只有 Read 工具，不加载用户设置、hooks、MCP），只给它每步的动作、
   预期、截图和文字证据，不给脚本和脚本自己的判定，逐步判 pass / fail / unclear。脚本全过且验收者每步都同意才算通过。
 - **便宜模型**：Captain、worker、验收都用 haiku（Luke 12/16 定；都可改）。这要求 `capi daemon install` 把
   `CAPTAIN_WEB_PORT`、`CAPTAIN_DEFAULT_MODEL`、`CAPTAIN_CAPTAIN_MODEL`、`CAPTAIN_GITHUB_WATCH` 也写进 plist（重装时沿用旧值），
   在 config.json（§15）出现之前它们只能靠环境变量。
-- **两档（Luke 12/16 定）**：快速档 `--cli` 只走 `capi`，不起浏览器、不截图，验收 agent 读命令输出，每次修完就跑；完整档是浏览器版加截图，
-  合并前和每晚跑。报告里有每步用时、验收用时和总用时。
+- **两档（Luke 12/16 定）**：快速档 `--cli` 只走 `capi`，不起浏览器、不截图，验收 agent 读命令输出，每次修完就跑；完整档是 TUI 加网页版轻量检查，
+  每步截图，合并前和每晚跑。报告里有每步用时、验收用时和总用时。
 - **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout
   重置到 origin/main 再跑；失败开/追加 GitHub issue（标签 `smoke-test`）并弹 macOS 通知，下次通过自动关闭。
 
 **没覆盖（缺口）**：任务树视图、计划评审和 Approve（M3/M4 未做，这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
-自动跑树（M3）；connector（新 home 的 OAuth 需要人点）；真 Claude 下的 Needs you；Electron 外壳；checkout 模式下 install.sh 的 Node 下载。
+自动跑树（M3）；connector（新 home 的 OAuth 需要人点）；真 Claude 下的权限 ask；checkout 模式下 install.sh 的 Node 下载。
 
 ### 17.7 薄弱处（诚实版）
 
@@ -2398,7 +2431,7 @@ Luke 要在应用里能简单地读代码：看 git diff、看 PR diff（包括 
 | git 数据 | daemon 里调用系统 `git` 命令 | 不引入 nodegit 这类原生模块 |
 | PR 数据 | `gh` + 本地 `git fetch` PR 的 ref，然后本地 diff | 本地 diff 有完整文件上下文，跳转也能用；只用 API 的 patch 做不到 |
 | 跳转（默认） | **tree-sitter**（`web-tree-sitter`，WASM，无原生模块）建符号索引 + **ripgrep** 找引用 | 零配置，任何语言有语法就能用，但是启发式 |
-| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT） | 快 |
+| 搜索 | ripgrep（`@vscode/ripgrep` 自带二进制，MIT）；#106 先用 `git grep`，见 §19.4 | 快 |
 
 Monaco 的 bundle 不小（几 MB），在 Electron 里本地加载没有网络问题，可以接受；需要按 Electron 的 CSP 配好它的 web worker。
 
@@ -2505,6 +2538,23 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 - 代码位置：`daemon/src/code/`（`git.ts`、`gh.ts`、`search.ts`、`symbols/treesitter.ts`、`prRevisions.ts`），
   `ui/src/features/code/`（`CodeView.tsx`、`DiffView.tsx`、`FileTree.tsx`、`QuickOpen.tsx`、`monacoSetup.ts`、`providers.ts`）。
 - 大文件和二进制：超过 1 MB 的文件默认不渲染，diff 里二进制只显示"已修改"。
+
+实现（#106，协议 1.8.0；`daemon/src/domains/code/`）：
+- 先做了 `code.diff`、`code.read`、`code.tree`、`code.search`，全部只读、`READ_ANY`。`code.prRevisions` 和跳转三件套留到 M5。
+- `code.diff <task> [path]` 按 §19.3 自动选视图：有合并提交 → `merged`（`M^1..M`）；有活的 worktree → `worktree`（对它和父分支的分叉点，含未提交和未跟踪文件）；
+  只剩分支 → `branch`（`父分支...任务分支`）；有开过 worktree 的子任务 → `tree`（父分支整体，每个文件标出改过它的**已合并**子任务；未合并的子任务放在
+  `pending` 里各带自己的 diff；两个以上子任务改过的文件进 `overlaps`）；什么都没有 → `none`。"按子任务筛选"就是对那个子任务调 `code.diff`。
+  带 `path` 时返回该文件的 patch，超过 `maxBytes`（默认 1 MB）截断。
+- 没有给任务时，`read/tree/search` 读默认分支的提交，不读 Luke 工作区里没提交的东西。
+- 搜索暂用 `git grep`（`--untracked`、`-I`、默认按字面），不是 ripgrep：daemon 只许经 `git/git.ts` 起子进程，加 rg 要再开一个例外；结果里 `engine` 字段留了口子。
+- 路径：拒绝绝对路径、`..`、NUL；worktree 里先 `realpath`，链接指到 worktree 外一律 `forbidden`。
+- 读活的 worktree 时，把仓库配置里所有 `filter.*` 驱动用 `-c filter.X.clean=` 等关掉，再加 `--no-ext-diff --no-textconv`：agent 能写仓库配置，daemon 不能替它执行命令。
+
+界面（#107）：TUI 是主客户端（Luke 12/16），网页只做简版。
+- TUI 任务页：Links 顶上一组"改动"，是**树上选中节点**的 `code.diff`（选节点 = 筛 diff）：文件 `M path +3 −1`，`⚠` = 两个以上子任务改过；
+  `⏳ 子任务 未合并`，enter 就在树上选中它；文件上 enter 弹出着色的 patch（可滚动）。树节点显示"批次 N"（列表视图和节点详情），
+  关键路径上没做完的子任务方框画紫（红框已给 #103 的"要你处理"）。"证据"里的 verdict 用 #103 的逐节点行。
+- 网页简版（任务详情）：缩进树（批次、关键路径）、点节点看它的改动文件、点文件看着色 patch、最小产物面板（verdict + 分支/提交）。没上 React Flow 和 Monaco。
 
 ### 19.5 不做什么
 

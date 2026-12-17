@@ -2,6 +2,8 @@ import type {
   Ask,
   AskTree,
   CaptainMessage,
+  CodeDiff,
+  CostSum,
   DisplayState,
   Run,
   TaskDep,
@@ -30,10 +32,14 @@ export interface Data {
     pendingTurns: number;
   };
   chat: CaptainMessage[];
+  /** What Captain's own runs cost, kept apart from the tasks' (run.cost). Null until loaded. */
+  captainCost: CostSum | null;
   /** Links per task id, from its history (T1: PR URLs and evidence). */
   links: Map<string, Link[]>;
   /** PR status per URL; null = no github-pr source follows it. Missing = not loaded yet. */
   prs: Map<string, PrStatus | null>;
+  /** code.diff per task the panels look at (#107); missing = not loaded yet. */
+  diffs: Map<string, CodeDiff>;
   connected: boolean;
   /** False until the first refresh lands: "no tasks" before that would be a lie. */
   loaded: boolean;
@@ -41,11 +47,15 @@ export interface Data {
 }
 
 export interface Link {
-  group: 'PR' | '证据' | 'Wiki' | '计划';
+  group: '改动' | 'PR' | '证据' | 'Wiki' | '计划';
   label: string;
   status: string;
   /** Opened with `o` (browser) when set. */
   url: string | null;
+  /** 改动: enter shows this file's patch in that task's diff. */
+  file?: { taskId: string; path: string };
+  /** 改动: a subtask not merged yet; enter selects it in the tree. */
+  child?: string;
   /** A verdict row: the task `t` verifies again. */
   verifyTaskId?: string;
 }
@@ -58,8 +68,10 @@ export const EMPTY: Data = {
   runs: new Map(),
   captain: { mode: 'off', state: null, ctxPct: null, pendingTurns: 0 },
   chat: [],
+  captainCost: null,
   links: new Map(),
   prs: new Map(),
+  diffs: new Map(),
   connected: false,
   loaded: false,
   error: null,
@@ -164,7 +176,24 @@ export function metaOf(d: Data, n: TaskNode): string {
   if (run) parts.push(run.role, run.model);
   else if (n.model !== null) parts.push(n.model);
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
+  if (n.badges.costUsd > 0) parts.push(usd(n.badges.costUsd, n.badges.costIsEstimate));
   return parts.join(' · ');
+}
+
+/** `批次 2 · 关键`: where a subtask sits in its tree's schedule (§5.6); empty for a top-level task. */
+export function batchOf(n: TaskNode): string {
+  if (n.parentId === null || n.wave === null) return '';
+  return `批次 ${String(n.wave + 1)}${n.onCriticalPath ? ' · 关键' : ''}`;
+}
+
+/**
+ * Dollars as the TUI shows them. `~` marks a client-side estimate (statusLine, §8.3). Haiku runs
+ * cost cents or less, so small amounts keep a third decimal instead of reading $0.00.
+ */
+export function usd(amount: number, estimate: boolean): string {
+  const s =
+    amount >= 100 ? amount.toFixed(0) : amount >= 0.1 ? amount.toFixed(2) : amount.toFixed(3);
+  return `${estimate ? '~' : ''}$${s}`;
 }
 
 export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boolean): TreeItem[] {
@@ -177,7 +206,8 @@ export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boo
         ? '🔍'
         : iconOf(n, d.asks, runOf(d, n)),
     title: n.title,
-    meta: metaOf(d, n),
+    meta: [batchOf(n), metaOf(d, n)].filter((x) => x !== '').join(' · '),
+    critical: n.parentId !== null && n.onCriticalPath && n.intent !== 'done',
     waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),
     progress: withProgress && n.parentId === null ? progress(n) : null,
     lit: isLit(d, n),
@@ -220,19 +250,73 @@ function verdictLinks(nodes: readonly TaskNode[]): Link[] {
   return out;
 }
 
-const GROUP_ORDER: readonly Link['group'][] = ['PR', '证据', 'Wiki', '计划'];
+export const GROUP_ORDER: readonly Link['group'][] = ['改动', 'PR', '证据', 'Wiki', '计划'];
 
-/** Links of a set of nodes as the panel lists them: grouped, and each URL once (several nodes often cite one PR). */
-export function linksOf(d: Data, nodes: readonly TaskNode[]): Link[] {
+const STATUS_CHAR: Record<string, string> = {
+  added: 'A',
+  modified: 'M',
+  deleted: 'D',
+  renamed: 'R',
+  copied: 'C',
+  typechange: 'T',
+  untracked: '?',
+};
+
+/** 改动 rows for the task in focus: its files (⚠ = two subtasks touched it), then unmerged subtasks. */
+export function diffLinks(d: Data, focusId: string | null): Link[] {
+  const diff = focusId === null ? undefined : d.diffs.get(focusId);
+  if (!diff) return [];
+  const overlap = new Set(diff.overlaps.map((o) => o.path));
+  const out: Link[] = diff.files.map((f) => ({
+    group: '改动',
+    label: `${STATUS_CHAR[f.status] ?? '?'} ${f.path}`,
+    status: `${f.binary ? '二进制' : `+${String(f.additions ?? 0)} −${String(f.deletions ?? 0)}`}${overlap.has(f.path) ? ' ⚠' : ''}`,
+    url: null,
+    file: { taskId: diff.taskId, path: f.path },
+  }));
+  for (const p of diff.pending)
+    out.push({
+      group: '改动',
+      label: `⏳ ${p.title}`,
+      status: `未合并 ${String(p.files.length)} 个`,
+      url: null,
+      child: p.taskId,
+    });
+  return out;
+}
+
+/**
+ * Links of a set of nodes as the panel lists them: grouped, and each URL once (several nodes often
+ * cite one PR). `focusId` adds that task's changed files.
+ */
+/** The ids under `focusId` (itself included), or every node when nothing is focused. */
+function focusedIds(nodes: readonly TaskNode[], focusId: string | null): Set<string> {
+  if (focusId === null || !nodes.some((n) => n.id === focusId))
+    return new Set(nodes.map((n) => n.id));
+  const ids = new Set<string>([focusId]);
+  // nodes come depth-first, so a child always follows its parent.
+  for (const n of nodes) if (n.parentId !== null && ids.has(n.parentId)) ids.add(n.id);
+  return ids;
+}
+
+export function linksOf(
+  d: Data,
+  nodes: readonly TaskNode[],
+  focusId: string | null = null,
+): Link[] {
   const seen = new Set<string>();
-  const out: Link[] = [];
+  const out: Link[] = [...diffLinks(d, focusId)];
+  // Evidence and verdicts belong to a node: show the focused node's subtree only (a leaf shows its
+  // own). PRs, wiki and plan stay tree-wide: one PR usually carries the whole tree.
+  const inFocus = focusedIds(nodes, focusId);
   for (const n of nodes)
     for (const l of d.links.get(n.id) ?? []) {
+      if (l.group === '证据' && !inFocus.has(n.id)) continue;
       const key = l.url ?? `${l.group}:${l.label}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(l.group === 'PR' && l.url ? { ...l, status: prStatusText(d.prs.get(l.url)) } : l);
     }
-  out.push(...verdictLinks(nodes));
+  out.push(...verdictLinks(nodes.filter((n) => inFocus.has(n.id))));
   return GROUP_ORDER.flatMap((g) => out.filter((l) => l.group === g));
 }

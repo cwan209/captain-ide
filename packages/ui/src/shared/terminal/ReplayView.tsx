@@ -15,7 +15,7 @@ type Phase = 'loading' | 'ready' | 'error';
 
 /**
  * Read-only replay of a finished run (§5.3): its raw output log fed into an xterm with no input.
- * With keyframes (protocol 1.7.0) a seek draws the nearest saved screen at its own size and feeds
+ * With keyframes (protocol 1.10.0) a seek draws the nearest saved screen at its own size and feeds
  * only the log after it, so any log scrubs whole. A run without them (older, or too short for one)
  * loads its log (the last 16 MiB at most) and a seek resets and re-writes from the start.
  */

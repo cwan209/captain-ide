@@ -40,3 +40,13 @@ export const RunSchema = z.object({
   endedAt: TimestampSchema.nullable(),
 });
 export type Run = z.infer<typeof RunSchema>;
+
+/** Summed run costs (§8.3), in USD. */
+export const CostSumSchema = z.object({
+  usd: z.number().nonnegative(),
+  /** Part of usd is a client-side estimate (statusLine), not a billed figure. */
+  isEstimate: z.boolean(),
+  /** Agent sessions that reported a cost; a session resumed in several runs counts once. */
+  sessions: z.int().nonnegative(),
+});
+export type CostSum = z.infer<typeof CostSumSchema>;

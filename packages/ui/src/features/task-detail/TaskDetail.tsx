@@ -2,10 +2,19 @@ import type { Run, TaskNode } from '@captain/protocol';
 import { useState, type ReactNode } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
 import { useQuery } from '../../api/useQuery.ts';
-import { DISPLAY_LABEL, age, clock, displayTone, isLive, shortId } from '../../shared/format.ts';
+import {
+  DISPLAY_LABEL,
+  age,
+  clock,
+  cost,
+  displayTone,
+  isLive,
+  shortId,
+} from '../../shared/format.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { useHotkeys } from '../../shared/ui/useHotkeys.ts';
+import { CodePanels } from '../code/CodePanels.tsx';
 import { RunsTable } from './RunsTable.tsx';
 import { TerminalPane } from './TerminalPane.tsx';
 
@@ -43,6 +52,7 @@ export function TaskDetail(props: { taskId: string }) {
           </Section>
           <Deps blockers={got.data?.blockers ?? []} blocks={got.data?.blocks ?? []} />
           <Subtasks task={task} />
+          <CodePanels key={task.id} task={task} />
           <History taskId={task.id} />
         </div>
         <div className="detail-right">
@@ -91,8 +101,17 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
         <span className="muted">
           · {task.model ?? 'default model'}
           {task.effort === null ? '' : ` · ${task.effort}`}
-          {task.size === null ? '' : ` · size ${task.size}`} · created {clock(task.createdAt)} ·{' '}
-          <span className="mono">{shortId(task.id)}</span>
+          {task.size === null ? '' : ` · size ${task.size}`}
+          {task.badges.costUsd === 0 ? null : (
+            <span title="All runs on this task and its subtasks (leaders and verifiers included); in brackets, this task's own runs">
+              {' · '}
+              {cost({ costUsd: task.badges.costUsd, costIsEstimate: task.badges.costIsEstimate })}
+              {task.badges.ownCostUsd === task.badges.costUsd
+                ? ''
+                : ` (own ${cost({ costUsd: task.badges.ownCostUsd, costIsEstimate: task.badges.costIsEstimate })})`}
+            </span>
+          )}{' '}
+          · created {clock(task.createdAt)} · <span className="mono">{shortId(task.id)}</span>
         </span>
       </div>
       <div className="title-row">

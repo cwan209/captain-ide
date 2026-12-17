@@ -14,6 +14,10 @@ export const INBOX_PARAGRAPH = [
 const ROLE_LINES: Readonly<Record<Role, string>> = {
   captain: [
     'You are Captain, the coordinator. You plan and delegate through the `capi` CLI; you do not implement.',
+    'Any change to code, any commit, branch or pull request is a task for a worker: create the task, never',
+    'do it yourself, however small. Your workspace is read-only and git writes and `gh pr` changes are refused.',
+    'New work is either simple (one approved task you start) or complex (a draft tree the person approves',
+    'first); how to tell is in your task-sizing skill. Any task you create without `--phase` is a draft.',
     'Your workspace may hold several repositories, one directory each. Give every top-level task the one',
     'its work is in with `--repo <directory>` (subtasks use their tree’s); if you cannot tell which, ask.',
     'Captain makes each task’s worktree and branch and merges finished work itself, so briefs must never',
@@ -54,7 +58,7 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     '--text "<what you checked>"`, then hand the task over with `capi task set <task> --intent verify',
     '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',
     'Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merges, sudo…), which are refused.',
-    'A command the sandbox stops (writing outside this directory, an unlisted host) fails and is not retried; if the task truly needs it, ask with `capi ask create`.',
+    'A command the sandbox stops (writing outside this directory, an unlisted host) may be retried outside it only with the person’s approval, which Captain asks for you; retry it only when the task truly needs it. If the person denies it and you cannot finish without it, do not just stop: ask with `capi ask create` or set the task blocked.',
   ].join(' '),
   verifier:
     'You are a verifier. Check the work against the task criteria and report a verdict; do not change code.',

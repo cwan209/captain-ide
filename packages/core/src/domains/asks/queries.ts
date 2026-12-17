@@ -124,3 +124,11 @@ export function openPermissionsOfRun(
       requestId: (row as { request_id: string | null }).request_id,
     }));
 }
+
+/** Open `stuck` asks about a run: moot once the run has ended. */
+export function openStuckOfRun(db: Db, runId: string): Ask[] {
+  return db
+    .prepare(`${ASK_SELECT} WHERE run_id = ? AND kind = 'stuck' AND state = 'open' ORDER BY id`)
+    .all(runId)
+    .map(askFromRow);
+}

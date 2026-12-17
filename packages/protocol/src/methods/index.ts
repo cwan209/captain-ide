@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { askMethods } from './ask.ts';
 import { captainMethods } from './captain.ts';
+import { codeMethods } from './code.ts';
 import { connectorMethods } from './connector.ts';
 import { dbMethods } from './db.ts';
 import { eventsMethods } from './events.ts';
@@ -27,6 +28,15 @@ export { ConnectorNameSchema, ConnectorSchema, type Connector } from './connecto
 export { VerifyStartedSchema } from './verdict.ts';
 export { DbBackupSchema, type DbBackup } from './db.ts';
 export { PlanProblemSchema, type PlanProblem } from './plan.ts';
+export {
+  CODE_DEFAULT_MAX_BYTES,
+  CodeDiffSchema,
+  DiffFileSchema,
+  DiffViewSchema,
+  type CodeDiff,
+  type DiffFile,
+  type DiffView,
+} from './code.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
 /**
@@ -47,6 +57,7 @@ export const METHODS = {
   ...webMethods,
   ...connectorMethods,
   ...dbMethods,
+  ...codeMethods,
 };
 
 export type Methods = typeof METHODS;

@@ -33,7 +33,8 @@ function targetOf(state: RunState, event: AgentEvent): RunState | null {
       return 'idle';
     // Nothing will happen until a person deals with the dialog; the reaper would say the same later.
     case 'blocked':
-      return 'stuck';
+      // A network prompt waits after the turn ended: the run is idle with an ask open.
+      return event.kind === 'network' ? null : 'stuck';
     // The process exit decides exited vs killed.
     case 'session_ended':
     case 'usage':
