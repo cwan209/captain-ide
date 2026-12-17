@@ -155,6 +155,7 @@ export class App {
     );
     this.deps.store.onChange(() => {
       this.noticeChanges();
+      this.refreshMenu();
       this.schedule();
     });
     this.render();
@@ -1700,9 +1701,46 @@ export class App {
 
   private openMenu(nodeId: string, x: number, y: number): void {
     const d = this.data;
-    const node = d.nodes.find((n) => n.id === nodeId);
-    if (!node) return;
+    const items = this.menuItems(nodeId);
+    if (!items) return;
     this.ui.treeSel.set(rootOf(d, nodeId), nodeId);
+    this.ui.menu = { x, y, nodeId, items, index: 0 };
+  }
+
+  /**
+   * A menu stays open while the tree changes under it: its items follow the node's state, so a
+   * menu opened a moment before the TUI heard of a change (done → reopened) does not offer the
+   * old state's actions (CI flake, #179). The cursor stays on the same action; an armed confirm
+   * is left as it is.
+   */
+  private refreshMenu(): void {
+    const menu = this.ui.menu;
+    if (!menu || menu.armed !== undefined) return;
+    const items = this.menuItems(menu.nodeId);
+    if (!items) {
+      this.ui.menu = null;
+      return;
+    }
+    const same =
+      items.length === menu.items.length &&
+      items.every((it, i) => {
+        const was = menu.items[i];
+        if (was === undefined) return false;
+        return it.action === was.action && it.label === was.label;
+      });
+    if (same) return;
+    const was = menu.items[menu.index]?.action;
+    const index = Math.max(
+      0,
+      items.findIndex((it) => it.action === was),
+    );
+    this.ui.menu = { ...menu, items, index };
+  }
+
+  private menuItems(nodeId: string): { label: string; action: MenuAction }[] | null {
+    const d = this.data;
+    const node = d.nodes.find((n) => n.id === nodeId);
+    if (!node) return null;
     const run = runOf(d, node);
     const ask = asksFor(d, nodeId)[0];
     const items: { label: string; action: MenuAction }[] = [];
@@ -1718,7 +1756,7 @@ export class App {
     }
     items.push(...taskActions(node, run));
     items.push({ label: '在浏览器打开', action: 'browser' });
-    this.ui.menu = { x, y, nodeId, items, index: 0 };
+    return items;
   }
 
   /** `m`: the menu for the selected node, drawn at its box (or row) like a right-click there. */

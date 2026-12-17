@@ -179,6 +179,8 @@ describe.skipIf(!realDaemonAvailable())(
       const tui = ptyCapi(w, ['tui']);
       await tui.waitFor('已批准的根');
       tui.write('\r');
+      // Home draws this tree too: wait for the task page, or the click lands on Home's copy.
+      await tui.waitFor('home › ');
       await select(tui, '已批准的子任务');
       tui.write('d');
       await tui.waitFor('再按一次 d 归档「已批准的子任务」');
