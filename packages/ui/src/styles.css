@@ -331,6 +331,10 @@ p {
   white-space: pre-wrap;
   font-size: 12px;
 }
+.ny-outside::first-line {
+  color: var(--bad);
+  font-weight: 600;
+}
 .ny-actions {
   display: flex;
   gap: 6px;

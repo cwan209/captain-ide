@@ -11,6 +11,7 @@ import {
   StopSchema,
   UserPromptSubmitSchema,
 } from './hook-schemas.ts';
+import { approvalBody } from './approval.ts';
 import { isTrustDialog } from './screen.ts';
 import { StreamAssistantSchema, StreamResultSchema } from './stream-schemas.ts';
 import { summarizeTool, summarizeToolFailure } from './tool-summary.ts';
@@ -89,7 +90,7 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
           // apart well enough to send each decision to the hook waiting on it.
           requestId: p.data.tool_use_id ?? callKey(ctx.run.id, p.data.tool_name, p.data.tool_input),
           tool: p.data.tool_name,
-          detail: summary,
+          detail: approvalBody(p.data.tool_name, p.data.tool_input, summary),
         },
       ];
     }
