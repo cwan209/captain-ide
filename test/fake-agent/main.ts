@@ -114,7 +114,13 @@ class FakeAgent {
     this.out(`${text}\n`);
     this.emit({
       type: 'assistant',
-      message: { role: 'assistant', content: [{ type: 'text', text }] },
+      message: {
+        role: 'assistant',
+        model: this.args.model ?? 'fake',
+        content: [{ type: 'text', text }],
+        // What the context holds after this call: input plus cache, as Claude's usage reports it.
+        usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
+      },
     });
   }
 
@@ -533,6 +539,7 @@ class FakeAgent {
         num_turns: 1,
         total_cost_usd: this.costUsd,
         usage: { input_tokens: 1000, output_tokens: 50 },
+        modelUsage: { [this.args.model ?? 'fake']: { contextWindow: 200000 } },
       });
     }
     this.inTurn = false;

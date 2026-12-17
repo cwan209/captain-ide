@@ -32,7 +32,7 @@ export function translate(raw: RawSignal, ctx: RunContext): readonly AgentEvent[
     case 'hook':
       return translateHook(raw.name, raw.data, ctx);
     case 'stream':
-      return translateStream(raw.data);
+      return translateStream(raw.data, ctx.run.id);
     case 'screen':
       return isTrustDialog(raw.data)
         ? [{ t: 'blocked', kind: 'workspace_trust', detail: ctx.plan.cwd }]
@@ -176,7 +176,37 @@ function translateHook(name: string, data: unknown, ctx: RunContext): AgentEvent
   }
 }
 
-function translateStream(data: unknown): AgentEvent[] {
+/**
+ * A headless run has no statusLine, so its context use comes from the stream (#182): the tokens of
+ * its latest API call, and the window from the `result` line's per-model usage. Per run, because
+ * the window arrives only at the end of a turn.
+ */
+interface StreamContext {
+  model?: string;
+  tokens?: number;
+  window?: number;
+}
+const streamContext = new Map<string, StreamContext>();
+
+function contextUsage(c: StreamContext): AgentEvent[] {
+  if (c.tokens === undefined) return [];
+  const pct =
+    c.window === undefined
+      ? undefined
+      : Math.min(100, Math.round((c.tokens / c.window) * 1000) / 10);
+  return [
+    {
+      t: 'usage',
+      source: 'stream',
+      estimate: false,
+      ctxTokens: c.tokens,
+      ...(c.window === undefined ? {} : { ctxWindow: c.window }),
+      ...(pct === undefined ? {} : { ctxPct: pct }),
+    },
+  ];
+}
+
+function translateStream(data: unknown, runId: string): AgentEvent[] {
   const assistant = StreamAssistantSchema.safeParse(data);
   if (assistant.success) {
     const out: AgentEvent[] = [];
@@ -185,13 +215,41 @@ function translateStream(data: unknown): AgentEvent[] {
         out.push({ t: 'assistant_text', text: block.text });
       }
     }
+    const u = assistant.data.message.usage;
+    const own = (assistant.data.parent_tool_use_id ?? null) === null;
+    if (own && u?.input_tokens !== undefined) {
+      const c = streamContext.get(runId) ?? {};
+      c.tokens = Math.round(
+        u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
+      );
+      if (assistant.data.message.model !== undefined) c.model = assistant.data.message.model;
+      streamContext.set(runId, c);
+      out.push(...contextUsage(c));
+    }
     return out;
   }
   const result = StreamResultSchema.safeParse(data);
-  if (result.success && result.data.total_cost_usd !== undefined) {
-    return [{ t: 'usage', source: 'stream', estimate: false, costUsd: result.data.total_cost_usd }];
+  if (!result.success) return [];
+  const out: AgentEvent[] = [];
+  if (result.data.total_cost_usd !== undefined) {
+    out.push({
+      t: 'usage',
+      source: 'stream',
+      estimate: false,
+      costUsd: result.data.total_cost_usd,
+    });
   }
-  return [];
+  const c = streamContext.get(runId);
+  const models = result.data.modelUsage ?? {};
+  // The run's own model; when the stream did not name it, the largest window listed.
+  const window =
+    (c?.model === undefined ? undefined : models[c.model]?.contextWindow) ??
+    Math.max(0, ...Object.values(models).map((m) => m.contextWindow ?? 0));
+  if (c !== undefined && window > 0 && window !== c.window) {
+    c.window = window;
+    out.push(...contextUsage(c));
+  }
+  return out;
 }
 
 /** 32-bit FNV-1a, hex: a short stable fingerprint, not a security boundary. */

@@ -57,7 +57,7 @@ export interface DaemonConfig {
   wakeMinIntervalMs: number;
   /** A handler that shows no sign of work this long hands the event to its leader (§14.4). */
   escalateMs: number;
-  /** Add gh-mine and the global PR subscription on first start (off in tests and with CAPTAIN_GITHUB_WATCH=0). */
+  /** Add gh-mine and the global PR subscription on first start (see githubWatch below). */
   githubWatch: boolean;
   /** Remind Captain to checkpoint this often, or once its context is this full (§11). */
   checkpointEveryMs: number;
@@ -118,6 +118,19 @@ export function capPathFrom(
   return fromEnv;
 }
 
+/**
+ * `gh-mine` lists every open PR of the machine's gh login, and gh's login is per machine (keychain),
+ * not per CAPTAIN_HOME: a test home on the Mac mini filled its Needs you with Luke's real PRs (#182).
+ * So only the default home watches by default; any other home needs CAPTAIN_GITHUB_WATCH=1.
+ */
+export function githubWatch(env: NodeJS.ProcessEnv, home: string): boolean {
+  if (env['CAPTAIN_TEST'] === '1') return false;
+  const flag = env['CAPTAIN_GITHUB_WATCH'];
+  if (flag === '0') return false;
+  if (flag === '1') return true;
+  return home === resolve(join(homedir(), '.captain'));
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
   const home = resolve(
     env['CAPTAIN_HOME'] ??
@@ -174,7 +187,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
     coalesceMs: seconds(env['CAPTAIN_COALESCE_S'], 60) * 1000,
     wakeMinIntervalMs: seconds(env['CAPTAIN_WAKE_MIN_INTERVAL_S'], 300) * 1000,
     escalateMs: seconds(env['CAPTAIN_ESCALATE_S'], 30 * 60) * 1000,
-    githubWatch: env['CAPTAIN_TEST'] !== '1' && env['CAPTAIN_GITHUB_WATCH'] !== '0',
+    githubWatch: githubWatch(env, home),
     checkpointEveryMs: seconds(env['CAPTAIN_CHECKPOINT_EVERY_MIN'], 120) * 60_000,
     checkpointAtCtxPct: Math.min(100, seconds(env['CAPTAIN_CHECKPOINT_AT_CTX_PCT'], 70)),
     captainAskTtlMs: seconds(env['CAPTAIN_ASK_TTL_H'], 72) * 3_600_000,
