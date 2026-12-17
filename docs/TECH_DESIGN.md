@@ -715,7 +715,7 @@ CREATE TABLE runs (
   `offset` 是**日志字节偏移**：Screen 的 seq 按 UTF-16 计，日志是 UTF-8，所以 Screen 每次 write 记下这块的
   UTF-8 字节数，xterm 解析完一整块才前进，两边始终对齐在块边界上；日志是追加打开的，起点是启动时的文件大小。
   解析器停在转义序列中间时不取帧（序列化带不走半个序列）。间隔 `CAPTAIN_KEYFRAME_EVERY_MIN`（默认 5，可写小数，
-  `off` 关；对应 config 的 `terminal.keyframeEveryMin`），上一帧之后没有新输出就不取，run 结束时再取最后一帧；
+  `off` 关；没设时用 config.json 的 `terminal.keyframeEveryMin`，0 关，改了要重启 daemon），上一帧之后没有新输出就不取，run 结束时再取最后一帧；
   写失败只记日志。`run.keyframes {id}` 列出各帧，`run.keyframe {id, at}` 给 `at` 之前最近的一帧（含 data），
   没有就是 null。回放（ReplayView）有关键帧时：终端改成帧的 cols/rows，写帧，再用 `run.log` 补帧之后到目标位置的字节，
   不再受 16 MiB 限制；没有关键帧的 run 照旧。删除任务时关键帧和日志一起删（cleanup 的 `removalTarget`）。
@@ -1673,7 +1673,7 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
 
 实现（回复风格检查）：`daemon/src/domains/policies/`（`replyStyle.ts` 是纯函数 `checkReplyStyle`，`service.ts` 订阅
 `run.agent_event`）。只看 `turn_ended.lastMessage`，默认只查 Captain（人读的是它的回复），`roles` 可改。规则来自
-config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析时就报错，整份配置按老规矩忽略并记日志），每轮重读，改了不用重启：
+config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析时就报错，只丢 `replyStyle` 这一段并记一条 warn，其余段照常生效（config.json 每段单独解析，哪段坏只丢哪段）），每轮重读，改了不用重启：
 
 - `language`（默认 `zh`，`null` 关）：去掉代码块、行内代码、URL、路径/id/文件名后，一个汉字约等于一个英文单词，
   汉字少于其他文字的单词数就算不合格（`en` 反过来）；合计不到 12 个的短回复不判。

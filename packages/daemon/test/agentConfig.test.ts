@@ -52,7 +52,35 @@ describe('agent config', () => {
     );
   });
 
-  test('bad config is reported, not half-applied', () => {
+  test('a bad section is dropped alone; the rest still loads', () => {
+    const mixed = JSON.stringify({
+      mcp: { servers: { atlassian }, roles: { captain: ['atlassian'] } },
+      verify: { commands: ['pnpm verify'] },
+      replyStyle: { forbid: [{ pattern: '(unclosed', message: 'x' }] },
+      terminal: { keyframeEveryMin: -1 },
+    });
+    const r = loadAgentConfig('/h', files({ '/h/config.json': mixed }));
+    expect(r.config.replyStyle).toBeUndefined();
+    expect(r.config.terminal).toBeUndefined();
+    expect(r.config.verify?.commands).toEqual(['pnpm verify']);
+    expect(r.config.mcp?.roles?.captain).toEqual(['atlassian']);
+    expect(r.error).toContain('ignoring "replyStyle"');
+    expect(r.error).toContain('ignoring "terminal"');
+    expect(loadAgentConfig('/h', files({ '/h/config.json': '[1]' })).error).toMatch(
+      /not a JSON object/,
+    );
+  });
+
+  test('terminal.keyframeEveryMin parses', () => {
+    const r = loadAgentConfig(
+      '/h',
+      files({ '/h/config.json': '{"terminal":{"keyframeEveryMin":2}}' }),
+    );
+    expect(r.error).toBeUndefined();
+    expect(r.config.terminal?.keyframeEveryMin).toBe(2);
+  });
+
+  test('a bad mcp section is reported and dropped', () => {
     expect(loadAgentConfig('/h', files({ '/h/config.json': '{' })).error).toMatch(/not JSON/);
     const typo = JSON.stringify({
       mcp: { servers: { atlassian }, roles: { captain: ['atlasian'] } },

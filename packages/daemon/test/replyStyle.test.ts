@@ -93,7 +93,8 @@ describe('reply style checker', () => {
       JSON.stringify({ replyStyle: { forbid: [{ pattern: '(unclosed', message: 'x' }] } });
     const { config, error } = loadAgentConfig('/h', read);
     expect(config).toEqual({});
-    expect(error).toContain('replyStyle.forbid[0].pattern');
+    expect(error).toContain('ignoring "replyStyle"');
+    expect(error).toContain('forbid[0].pattern');
     expect(error).toContain('not a valid regular expression');
   });
 

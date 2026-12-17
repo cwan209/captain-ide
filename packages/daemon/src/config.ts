@@ -83,11 +83,12 @@ export interface DaemonConfig {
    */
   dbBackup: { enabled: boolean; keep: number; intervalMs: number; startDelayMs: number };
   /**
-   * Terminal replay (§5.3, config.json `terminal.keyframeEveryMin`): a live run's screen is saved as
-   * a keyframe this often. CAPTAIN_KEYFRAME_EVERY_MIN sets it (fractions allowed, so tests use
-   * 0.01 for 600 ms); `off` turns keyframes off.
+   * Terminal replay (§5.3): a live run's screen is saved as a keyframe this often.
+   * CAPTAIN_KEYFRAME_EVERY_MIN (fractions allowed, so tests use 0.01 for 600 ms; `off` = 0) wins
+   * over config.json `terminal.keyframeEveryMin`; null means not set here, so config.json or the
+   * default of 5 minutes decides (keyframeEveryMsFrom).
    */
-  terminal: { keyframeEveryMs: number };
+  terminal: { keyframeEveryMs: number | null };
 }
 
 /**
@@ -193,7 +194,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
       keyframeEveryMs:
         env['CAPTAIN_KEYFRAME_EVERY_MIN'] === 'off'
           ? 0
-          : Math.round(seconds(env['CAPTAIN_KEYFRAME_EVERY_MIN'], 5) * 60_000),
+          : env['CAPTAIN_KEYFRAME_EVERY_MIN'] === undefined
+            ? null
+            : Math.round(seconds(env['CAPTAIN_KEYFRAME_EVERY_MIN'], 5) * 60_000),
     },
     scheduler: {
       enabled:
@@ -233,4 +236,10 @@ function webPort(env: NodeJS.ProcessEnv, home: string): number | null {
   }
   if (env['CAPTAIN_TEST'] === '1') return null;
   return home.endsWith('/.captain') ? 4797 : 4798;
+}
+
+/** The keyframe interval: the environment, else config.json `terminal.keyframeEveryMin`, else 5 min. */
+export function keyframeEveryMsFrom(fromEnv: number | null, configMin: number | undefined): number {
+  if (fromEnv !== null) return fromEnv;
+  return Math.round((configMin ?? 5) * 60_000);
 }

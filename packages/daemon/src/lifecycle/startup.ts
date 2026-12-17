@@ -6,7 +6,7 @@ import { createCore, openDb, type Core } from '@captain/core';
 import { CaptainError, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
-import type { DaemonConfig } from '../config.ts';
+import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
 import { Scheduler } from '../domains/scheduler/index.ts';
 import { Leaders } from '../domains/scheduler/leaders.ts';
 import { FinishedTasks } from '../domains/scheduler/finished.ts';
@@ -225,7 +225,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
   // Read once at start, like the rest of the config; secrets are read at each spawn.
   const agentCfg = loadAgentConfig(config.home);
   if (agentCfg.error !== undefined)
-    log.error('ignoring agent settings in config.json', { error: agentCfg.error });
+    log.warn('config.json has problems; those sections are ignored', { error: agentCfg.error });
   const conn = new ConnectorsService({
     home: config.home,
     log: log.child({ domain: 'connectors' }),
@@ -264,7 +264,10 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     gitCommonDir: (cwd) => git.worktrees.commonDir(cwd),
     sandbox: config.sandbox,
     approvalWaitMs: config.approvalWaitMs,
-    keyframeEveryMs: config.terminal.keyframeEveryMs,
+    keyframeEveryMs: keyframeEveryMsFrom(
+      config.terminal.keyframeEveryMs,
+      agentCfg.config.terminal?.keyframeEveryMin,
+    ),
     ...(config.fakeAgent === undefined
       ? {}
       : { fakeAgent: { entry: config.fakeAgent, nodePath: process.execPath } }),
