@@ -17,7 +17,7 @@ import { buildCommands } from './commands.ts';
 import { buildHash, credential, type Env, socketPath } from './env.ts';
 import { commandHelp, helpIndex, helpText, type LocalCommandInfo, schemaOf } from './help.ts';
 import { LOCAL_COMMANDS } from './local/index.ts';
-import { type Out, printError, printResult, toCaptainError } from './output.ts';
+import { nextStep, type Out, printError, printResult, toCaptainError } from './output.ts';
 
 export interface Io extends Out, Files {
   argv: readonly string[];
@@ -178,6 +178,8 @@ async function run(io: Io, globals: GlobalOpts, words: string[]): Promise<number
   try {
     const result = await conn.call(method.name, params, opts);
     printResult(io, result, globals.json, globals.fields);
+    const next = globals.dryRun ? null : nextStep(method.name, result);
+    if (next !== null) io.stderr(next);
     return exitCodeForResult(result);
   } finally {
     conn.close();

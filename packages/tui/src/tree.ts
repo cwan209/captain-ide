@@ -69,6 +69,8 @@ export function childrenOf(items: readonly TreeItem[]): Map<string | null, TreeI
 }
 
 const GAP_X = 4;
+/** Narrowest a box gets when columns are squeezed to fit: icon and a few words of title. */
+const MIN_BOX_WIDTH = 16;
 
 /**
  * Horizontal box tree (the canvas's 方框树): depth goes right, siblings stack down, a parent lines up
@@ -76,7 +78,7 @@ const GAP_X = 4;
  */
 export function layoutBoxes(
   items: readonly TreeItem[],
-  opts: { compact: boolean; maxBoxWidth: number },
+  opts: { compact: boolean; maxBoxWidth: number; fitWidth?: number },
 ): TreeLayout {
   const kids = childrenOf(items);
   const depthOf = new Map<string, number>();
@@ -98,6 +100,15 @@ export function layoutBoxes(
       it.input === undefined ? 0 : textWidth(`> ${it.input}`) + 1,
     );
     colWidth[d] = Math.min(opts.maxBoxWidth, Math.max(colWidth[d] ?? 0, content + 4));
+  }
+  if (opts.fitWidth !== undefined && colWidth.length > 0) {
+    // Narrower boxes (titles end in …) beat a scrolled view that cuts the root box mid-title (#194).
+    const n = colWidth.length;
+    const total = colWidth.reduce((a, b) => a + b, 0) + GAP_X * (n - 1);
+    const cap = Math.floor((opts.fitWidth - GAP_X * (n - 1)) / n);
+    // Too deep to fit even squeezed: keep the titles readable and scroll by columns instead.
+    if (total > opts.fitWidth && cap >= MIN_BOX_WIDTH)
+      for (let d = 0; d < n; d++) colWidth[d] = Math.min(colWidth[d] ?? 0, cap);
   }
   const colX: number[] = [];
   let x = 0;
@@ -152,7 +163,10 @@ function bar(width: number, progress: number): { done: string; todo: string } {
   return { done: '█'.repeat(n), todo: '░'.repeat(width - n) };
 }
 
-/** Scroll so the selected box is fully inside the viewport, keeping the old scroll if it already is. */
+/**
+ * Scroll so the selected box is fully inside the viewport, keeping the old scroll if it already is.
+ * Sideways it moves by whole columns, so a box is never shown cut through its title (#194).
+ */
 export function scrollTo(
   layout: TreeLayout,
   selected: string | null,
@@ -162,8 +176,13 @@ export function scrollTo(
   const n = layout.nodes.find((p) => p.item.id === selected);
   if (!n) return prev;
   let { x, y } = prev;
-  if (n.x < x) x = n.x;
-  if (n.x + n.w > x + view.w) x = n.x + n.w - view.w;
+  if (layout.width <= view.w) x = 0;
+  else {
+    const cols = [...new Set(layout.nodes.map((p) => p.x))].sort((a, b) => a - b);
+    x = cols.filter((c) => c <= x).at(-1) ?? 0;
+    if (n.x < x) x = n.x;
+    if (n.x + n.w > x + view.w) x = cols.find((c) => c <= n.x && n.x + n.w <= c + view.w) ?? n.x;
+  }
   if (n.y < y) y = n.y;
   if (n.y + n.h > y + view.h) y = n.y + n.h - view.h;
   return { x: Math.max(0, x), y: Math.max(0, y) };

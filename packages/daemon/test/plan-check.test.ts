@@ -32,6 +32,7 @@ function setup() {
     return out;
   };
   const started: StartRunRequest[] = [];
+  const startedRuns: RunId[] = [];
   const stopped: RunId[] = [];
   const sent: { runId: RunId; text: string }[] = [];
   const captain: string[] = [];
@@ -65,7 +66,9 @@ function setup() {
     core: () => core,
     startRun: (req) => {
       started.push(req);
-      return Promise.resolve(makeRun(req.taskId, req.role));
+      const run = makeRun(req.taskId, req.role);
+      startedRuns.push(run.id);
+      return Promise.resolve(run);
     },
     stopRun: (runId) => {
       stopped.push(runId);
@@ -105,6 +108,7 @@ function setup() {
     earlier,
     captainDrafts,
     started,
+    startedRuns,
     stopped,
     sent,
     captain,
@@ -137,6 +141,7 @@ describe('plan check', () => {
     expect(req).toMatchObject({
       taskId: root.id,
       role: 'verifier',
+      purpose: 'plan_check',
       model: 'haiku',
       cwd: '/wt',
       policy: CHECKER_POLICY,
@@ -325,6 +330,13 @@ describe('plan check', () => {
     await s.svc.afterSubmit(root.id, 'user');
     expect(s.started).toHaveLength(0);
     await s.svc.afterSubmit(root.id, 'captain');
+    await s.svc.afterSubmit(root.id, 'captain');
+    expect(s.started).toHaveLength(1);
+    // Captain fixes the findings and submits again: no second automatic check (it looped, #194).
+    const auto = s.startedRuns[0] ?? '';
+    s.svc.checked(RunIdSchema.parse(auto), 'Sound.');
+    s.setRun(auto, 'idle');
+    await tick();
     await s.svc.afterSubmit(root.id, 'captain');
     expect(s.started).toHaveLength(1);
     // A tree with nothing to check: logged, never thrown at the submit.

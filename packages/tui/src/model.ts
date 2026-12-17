@@ -169,6 +169,19 @@ export function runOf(d: Data, n: TaskNode): Run | null {
   return id === null ? null : (d.runs.get(id) ?? null);
 }
 
+/** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
+export function leaderFor(d: Data, n: TaskNode): string | null {
+  const byId = new Map<string, TaskNode>(d.nodes.map((x) => [x.id, x]));
+  let cur: TaskNode | undefined = n;
+  while (cur) {
+    const id = cur.leaderRunId;
+    const run = id === null ? undefined : d.runs.get(id);
+    if (run?.endedAt === null) return run.id;
+    cur = cur.parentId === null ? undefined : byId.get(cur.parentId);
+  }
+  return null;
+}
+
 export function progress(n: TaskNode): number | null {
   return n.badges.total > 0 ? n.badges.done / n.badges.total : null;
 }
@@ -185,8 +198,28 @@ export function verdictText(n: TaskNode): string | null {
 /** A verifier is checking the node right now (after `t`, or an agent handing it over). */
 export function isVerifying(d: Data, n: TaskNode): boolean {
   for (const r of d.runs.values())
-    if (r.taskId === n.id && r.role === 'verifier' && r.endedAt === null) return true;
+    if (r.taskId === n.id && r.role === 'verifier' && !isPlanCheck(r) && r.endedAt === null)
+      return true;
   return false;
+}
+
+/**
+ * A plan check (K, or Captain's submit) is reading the node's split right now. It runs as a
+ * verifier, but a draft under review read as 验证中 (#194).
+ */
+export function isPlanChecking(d: Data, n: TaskNode): boolean {
+  for (const r of d.runs.values())
+    if (r.taskId === n.id && isPlanCheck(r) && r.endedAt === null) return true;
+  return false;
+}
+
+export function isPlanCheck(r: Run): boolean {
+  return r.purpose === 'plan_check';
+}
+
+/** A run's job in words: its role, or 计划检查 for the verifier that checks a plan. */
+export function runLabel(r: Run): string {
+  return isPlanCheck(r) ? '计划检查' : r.role;
 }
 
 /** A node the review lights up: something waits on the person, or its last check failed. */
@@ -207,9 +240,10 @@ export function metaOf(d: Data, n: TaskNode): string {
   const parts: string[] = [];
   const verdict = verdictText(n);
   if (isVerifying(d, n)) parts.push('验证中…');
+  else if (isPlanChecking(d, n)) parts.push('计划检查中…');
   else if (verdict !== null) parts.push(verdict);
   // Plan-time fields (#163); with a run, its own model stands in for the planned one.
-  if (run) parts.push(run.role, run.model, ...planFields({ ...n, model: null }));
+  if (run) parts.push(runLabel(run), run.model, ...planFields({ ...n, model: null }));
   else parts.push(...planFields(n));
   if (n.badges.total > 0) parts.push(`${n.badges.done}/${n.badges.total}`);
   if (n.badges.costUsd > 0) parts.push(usd(n.badges.costUsd, n.badges.costIsEstimate));
@@ -242,7 +276,7 @@ export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boo
     id: n.id,
     parentId: n.parentId,
     icon:
-      isVerifying(d, n) && !d.asks.some((a) => a.taskId === n.id)
+      (isVerifying(d, n) || isPlanChecking(d, n)) && !d.asks.some((a) => a.taskId === n.id)
         ? '🔍'
         : iconOf(n, d.asks, runOf(d, n)),
     title: n.title,

@@ -140,11 +140,13 @@ function world(
     plan?: boolean;
     /** system.repos: a directory of repositories instead of one (§15.2). */
     repos?: string[];
+    /** The asking worker's tree has no leader (a top-level or no-repo task). */
+    noLeader?: boolean;
   } = {},
 ) {
   const nodes = [
     node(1, null, '修登录重试', {
-      leaderRunId: rid(1) as TaskNode['leaderRunId'],
+      leaderRunId: (opts.noLeader === true ? null : rid(1)) as TaskNode['leaderRunId'],
       currentRunId: rid(1) as TaskNode['currentRunId'],
       badges: {
         total: 3,
@@ -256,6 +258,8 @@ function world(
         case 'ask.decide':
           asks = [];
           return Promise.resolve({ ask: { ...ASK, state: 'answered', answer: 'allow' } });
+        case 'ask.route':
+          return Promise.resolve({ ask: { ...ASK, routeTo: `leader:${rid(1)}` } });
         case 'captain.send':
           return Promise.resolve({ turnId: 'x', runId: rid(9), outcome: 'delivered' });
         case 'source.list':
@@ -318,6 +322,8 @@ function world(
           return Promise.resolve({ approved: [], task: nodes[0] });
         case 'plan.pick':
           return Promise.resolve({ parentId: tid(6), kept: [tid(8)], dropped: [tid(9)] });
+        case 'plan.check':
+          return Promise.resolve({ taskId: (params as { id: string }).id, runId: rid(9) });
         case 'web.login':
           return Promise.resolve({ url: 'http://127.0.0.1:4797/login?t=abc', expiresAt: AT });
         default:
@@ -553,6 +559,25 @@ describe('capi tui app', () => {
     expect(page).toContain('花费 ~$0.42（本节点 ~$0.050，其余是子任务）');
   });
 
+  // #194 A5: the card offered "r 转给 leader" on a task with no leader to route to.
+  test('r routes a permission to the leader, and is not offered when there is none', async () => {
+    for (const noLeader of [false, true]) {
+      const w = world({ noLeader });
+      void w.store.start();
+      void w.app.run();
+      await tick();
+      w.app.input(']');
+      const s = screen(w.app);
+      expect(s).toContain('y 允许  n 拒绝并说明');
+      if (noLeader) expect(s).not.toContain('r 转给 leader');
+      else expect(s).toContain('r 转给 leader');
+      w.app.input('r');
+      await tick();
+      expect(w.calls.some((c) => c.method === 'ask.route')).toBe(!noLeader);
+      if (noLeader) expect(screen(w.app)).not.toContain('leader');
+    }
+  });
+
   test('] opens the asking node, y allows, enter takes over the terminal, ^b o hands it back', async () => {
     const w = world();
     void w.store.start();
@@ -651,6 +676,28 @@ describe('capi tui app', () => {
     w.app.input('p');
     await tick();
     expect(w.calls.filter((c) => c.method === 'plan.pick')).toHaveLength(1);
+  });
+
+  // #194 A4: K only worked on tab 1; the plan tab is where a split gets reviewed.
+  test('K asks for a plan check from the plan tab too, from either pane', async () => {
+    const w = world({ plan: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    w.app.input('\x023');
+    w.app.input('2');
+    // The hint is in both panes' footers (a flash would cover it, so look before pressing).
+    expect(screen(w.app)).toContain('K 检查拆分');
+    w.app.input('\t');
+    expect(screen(w.app)).toContain('K 检查拆分');
+    w.app.input('K');
+    await tick();
+    expect(w.calls).toContainEqual({ method: 'plan.check', params: { id: tid(6) } });
+    expect(screen(w.app)).toContain('已请 reviewer 检查「重做导出」的拆分');
+    w.app.input('\t');
+    w.app.input('K');
+    await tick();
+    expect(w.calls.filter((c) => c.method === 'plan.check')).toHaveLength(2);
   });
 
   test('a draft cannot run, close or verify until approved; y approves it from the task tab', async () => {

@@ -52,7 +52,8 @@ describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () =
     const started = await w.capJson<{ taskId: string; runId: string }>`plan check ${root.id}`;
     expect(started.taskId).toBe(root.id);
     const { run } = await w.capJson<{ run: Run }>`run get ${started.runId}`;
-    expect(run).toMatchObject({ role: 'verifier', taskId: root.id });
+    // A verifier by role, but marked as a plan check so nothing shows it as acceptance (#194).
+    expect(run).toMatchObject({ role: 'verifier', purpose: 'plan_check', taskId: root.id });
 
     await until('the check to finish', async () =>
       (await notes(w, root.id)).some((n) => n.text.startsWith('plan check done')),
@@ -99,7 +100,10 @@ describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () =
       (await notes(w, root.id)).some((n) => n.text.startsWith('plan check stopped')),
     );
     const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`;
-    expect(runs.items.map((r) => r.role)).toEqual(['verifier', 'verifier']);
+    expect(runs.items.map((r) => [r.role, r.purpose])).toEqual([
+      ['verifier', 'plan_check'],
+      ['verifier', 'plan_check'],
+    ]);
     expect((await notes(w, root.id)).map((n) => n.text)).toContainEqual(
       expect.stringMatching(/^plan check stopped without a summary .*: 0 findings left/),
     );

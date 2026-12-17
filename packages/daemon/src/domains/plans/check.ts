@@ -23,7 +23,8 @@ import { GIT_WRITES, type StartRunRequest } from '../runs/index.ts';
  * A plan checker reads the split and the code it is about; it writes nothing but its findings
  * (#109: "never edits the tree"). Like a leader, its directory and git are read-only, so its
  * Bash can explore (ls, git log, grep) but not change anything; nothing it runs waits for a person.
- * It is started with the verifier role: the same read-only reviewer, judging a plan, not a diff.
+ * It is started with the verifier role (the same read-only reviewer, judging a plan, not a diff)
+ * and purpose `plan_check`, so nothing shows it as an acceptance check.
  */
 export const CHECKER_POLICY: RunPolicy = {
   allowedTools: ['Bash', 'Read', 'Grep', 'Glob'],
@@ -111,6 +112,13 @@ export class PlanCheckService {
   private readonly d: PlanCheckDeps;
   /** Checks under way, by checker run. */
   private readonly byRun = new Map<RunId, Check>();
+  /**
+   * Trees already checked on submit. Once per tree: Haiku Captain fixed the findings, resubmitted,
+   * got a fresh check with new findings, and looped eight times (~$0.5) on the Mac mini (#194).
+   * In memory on purpose: after a daemon restart one more check is cheap, and an explicit
+   * `capi plan check` (or K in the TUI) still runs any time.
+   */
+  private readonly checkedOnSubmit = new Set<TaskId>();
   private offs: (() => void)[] = [];
 
   constructor(deps: PlanCheckDeps) {
@@ -175,6 +183,7 @@ export class PlanCheckService {
       {
         taskId: task.id,
         role: 'verifier',
+        purpose: 'plan_check',
         brief,
         model: used,
         cwd: place.path,
@@ -201,11 +210,14 @@ export class PlanCheckService {
    * After Captain submits a plan for review: check it once, so the person sees the findings next to the
    * plan, and Captain hears them and can fix the plan before the person gets to it (Mac mini 12/17:
    * Haiku Captain wrote "first the backend, then the page" and added no dependency). A check already
-   * running on that tree is enough; a failure to start is logged, never the submit's problem.
+   * running on that tree is enough, and so is one earlier submit check of it; a failure to start is
+   * logged, never the submit's problem.
    */
   async afterSubmit(rootId: TaskId, actor: Actor): Promise<void> {
     if (!this.d.onSubmit || actor !== 'captain') return;
+    if (this.checkedOnSubmit.has(rootId)) return;
     if ([...this.byRun.values()].some((c) => c.nodes.has(rootId))) return;
+    this.checkedOnSubmit.add(rootId);
     try {
       await this.check(rootId, undefined, actor);
     } catch (err) {
@@ -313,6 +325,7 @@ export class PlanCheckService {
           {
             taskId: check.taskId,
             role: 'verifier',
+            purpose: 'plan_check',
             brief: `${check.brief}\n\n${RETRY_NOTE(check.findings, check.taskId)}`,
             model: check.model,
             cwd: run.cwd,

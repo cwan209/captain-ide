@@ -8,13 +8,16 @@ import {
   planItems,
   batchOf,
   GROUP_ORDER,
+  leaderFor,
   linksOf,
   metaOf,
   progress,
+  runLabel,
   runOf,
   subtree,
   topLevel,
   treeItems,
+  isPlanChecking,
   isVerifying,
   verdictText,
   usd,
@@ -306,41 +309,51 @@ function drawChat(g: Grid, d: Data, ui: Ui, r: Rect): { x: number; y: number } |
   const inputLines = chatInputLines(ui.chatInput, body.w - 1);
   const inputH = Math.max(1, Math.min(inputLines.length, Math.floor(body.h / 3)));
   const area = { ...body, h: Math.max(0, body.h - inputH - 1) };
-  const lines: { text: string; style: Style }[] = [];
+  const lines: { segs: { text: string; style: Style }[] }[] = [];
+  const push = (text: string, style: Style): void => {
+    lines.push({ segs: [{ text, style }] });
+  };
   for (const l of chatLines(d.chat)) {
     switch (l.kind) {
       case 'you':
-      case 'captain': {
-        const who = l.kind === 'you' ? 'you ' : 'cap ';
-        const st = l.kind === 'you' ? S.accent : S.text;
-        wrap(l.text, area.w - 4).forEach((t, i) =>
-          lines.push({ text: `${i === 0 ? who : '    '}${t}`, style: st }),
-        );
-        break;
-      }
-      case 'tools':
-        lines.push({
-          text: `    ▸ ${l.count} 个命令${l.failed > 0 ? `（${l.failed} 失败）` : ''} · ${l.last}`,
-          style: l.failed > 0 ? S.red : S.dim,
+        wrap(l.text, area.w - 4).forEach((t, i) => {
+          push(`${i === 0 ? 'you ' : '    '}${t}`, S.accent);
         });
+        break;
+      case 'captain':
+        // Captain writes Markdown; raw ** and ` read as noise in a terminal (#194).
+        renderMarkdown(l.text, area.w - 4).forEach((row, i) => {
+          lines.push({
+            segs: [
+              { text: i === 0 ? 'cap ' : '    ', style: S.text },
+              ...row.segs.map((seg) => ({ text: seg.text, style: MD_STYLE[seg.style] })),
+            ],
+          });
+        });
+        break;
+      case 'tools':
+        push(
+          `    ▸ ${l.count} 个命令${l.failed > 0 ? `（${l.failed} 失败）` : ''} · ${l.last}`,
+          l.failed > 0 ? S.red : S.dim,
+        );
         break;
       case 'folded':
       case 'note':
         // Wrapped, not cut at the border: these were unreadable in a narrow chat column.
-        wrap(l.kind === 'note' ? `── ${l.text} ──` : `┄ ${l.text}`, area.w - 6).forEach((t, i) =>
-          lines.push({ text: `${i === 0 ? '  ' : '    '}${t}`, style: S.faint }),
-        );
+        wrap(l.kind === 'note' ? `── ${l.text} ──` : `┄ ${l.text}`, area.w - 6).forEach((t, i) => {
+          push(`${i === 0 ? '  ' : '    '}${t}`, S.faint);
+        });
         break;
     }
   }
-  if (lines.length === 0)
-    lines.push({ text: '跟 captain 说要做什么（c 或 ^b C 到这里打字）', style: S.dim });
+  if (lines.length === 0) push('跟 captain 说要做什么（c 或 ^b C 到这里打字）', S.dim);
   const maxBack = Math.max(0, lines.length - area.h);
   ui.chatBack = Math.min(ui.chatBack, maxBack);
   const end0 = lines.length - ui.chatBack;
-  lines
-    .slice(Math.max(0, end0 - area.h), end0)
-    .forEach((l, i) => g.text(area.x, area.y + i, l.text, l.style, area));
+  lines.slice(Math.max(0, end0 - area.h), end0).forEach((l, i) => {
+    let x = area.x;
+    for (const seg of l.segs) x = g.text(x, area.y + i, seg.text, seg.style, area);
+  });
   if (ui.chatBack > 0) {
     const hint = ` ↓ 还有 ${String(ui.chatBack)} 行 `;
     g.text(area.x + area.w - textWidth(hint), area.y + area.h - 1, hint, S.accent, area);
@@ -397,7 +410,11 @@ function drawTreePanel(
     );
     return null;
   }
-  const layout = layoutBoxes(items, { compact, maxBoxWidth: compact ? 26 : 30 });
+  const layout = layoutBoxes(items, {
+    compact,
+    maxBoxWidth: compact ? 26 : 30,
+    fitWidth: area.w,
+  });
   ui.treeScroll = scrollTo(layout, sel, area, ui.treeScroll);
   return drawBoxes(g, area, layout, TREE_STYLES, sel, ui.treeScroll);
 }
@@ -712,7 +729,7 @@ function drawPlanTab(g: Grid, d: Data, ui: Ui, r: Rect, root: TaskNode | null): 
     drawList(g, tArea, items, TREE_STYLES, sel, Math.max(0, idx - tArea.h + 1));
     return;
   }
-  const layout = layoutBoxes(items, { compact: false, maxBoxWidth: 36 });
+  const layout = layoutBoxes(items, { compact: false, maxBoxWidth: 36, fitWidth: tArea.w });
   ui.treeScroll = scrollTo(layout, sel, tArea, ui.treeScroll);
   drawBoxes(g, tArea, layout, TREE_STYLES, ui.planFocus === 'tree' ? sel : null, ui.treeScroll);
 }
@@ -760,8 +777,8 @@ function drawDetail(
   if (waits.length > 0) line(`⇠ 等 ${waits.join('、')}`, S.dim);
   if (holds.length > 0) line(`⇢ ${holds.join('、')} 在等它`, S.dim);
   const verdict = verdictText(n);
-  if (isVerifying(d, n))
-    line('🔍 验证中：reviewer 在看这个节点（验收，或 K 的计划检查）', S.accent);
+  if (isVerifying(d, n)) line('🔍 验证中：reviewer 在验收这个节点', S.accent);
+  else if (isPlanChecking(d, n)) line('🔍 计划检查中：检查意见会作为评论出现在各节点上', S.accent);
   else if (verdict !== null) {
     const bad = n.verdict?.result !== 'pass';
     if (y < area.y + area.h) {
@@ -831,7 +848,8 @@ function drawDetail(
       } else {
         const keys =
           ask.kind === 'permission'
-            ? 'y 允许  n 拒绝并说明  r 转给 leader'
+            ? // Only a task under a live leader has someone to route to (#194).
+              `y 允许  n 拒绝并说明${leaderFor(d, n) === null ? '' : '  r 转给 leader'}`
             : ask.kind === 'plan_review'
               ? ask.body.includes(PLAN_REVIEW_SEND_BACK)
                 ? 'y 批准  n 打回给 captain  x 不处理'
@@ -904,7 +922,7 @@ function drawTermPanel(
 ): Rect | null {
   const run = n ? runOf(d, n) : null;
   const focused = ui.taskFocus === 'term';
-  const title = run ? `${run.role} · ${run.model} · ${run.state}` : '终端';
+  const title = run ? `${runLabel(run)} · ${run.model} · ${run.state}` : '终端';
   // A finished run has no live terminal to attach to; its output stays in the run log.
   const over = run !== null && run.endedAt !== null && pane?.runId !== run.id;
   const hint = over ? '' : focused ? '接管中，自动消息已暂停 · ^b o 交还' : 'enter 接管终端';
@@ -983,8 +1001,8 @@ function drawStatus(g: Grid, d: Data, ui: Ui): void {
       ? ui.planFocus === 'md'
         ? ui.planSel !== null
           ? ' 选中中：j/k 扩大 · c 评论选中的行 · esc 取消'
-          : ' j/k 移动 · v 选行 · c 评论 · r 回复 · x 解决/重开 · s 源码↔渲染 · tab 计划树 · y×2 批准 · 1 任务页'
-        : ' j/k/h/l 选 · c 评论节点 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · tab 文档'
+          : ' j/k 移动 · v 选行 · c 评论 · r 回复 · x 解决/重开 · s 源码↔渲染 · K 检查拆分 · tab 计划树 · y×2 批准 · 1 任务页'
+        : ' j/k/h/l 选 · c 评论节点 · K 检查拆分 · o 模型 · E effort · s 大小 · + 子任务 · d×2 删 · M 移动 · b 依赖 · tab 文档'
       : onLinks
         ? ' j/k 选 · o 打开 · PR: u 刷新 f 让 agent 修 r×2 标 ready · 证据: t 重验 · tab 换区'
         : ui.screen.kind === 'home' && ui.homeFocus === 'chat' && captainTerminal(d)
@@ -1031,7 +1049,10 @@ const HELP = [
   ['', '验收、加子任务、改名/brief/验收标准/模型'],
   ['', '归档、删除（都要按两次）'],
   ['1 / 2', '任务页的两个 tab：1 任务、2 plan（Links 里的 计划 行按 p 也进）'],
-  ['plan 页', 'tab 文档↔计划树 · j/k 空格 滚动 · s 源码↔渲染 · y 两次批准草稿 · esc 回任务'],
+  [
+    'plan 页',
+    'tab 文档↔计划树 · j/k 空格 滚动 · s 源码↔渲染 · K 检查拆分 · y 两次批准草稿 · esc 回任务',
+  ],
   ['v  c', '评论：v 选几行（不按 v 就是光标这一行）再按 c；树节点上按 c 评论整个节点'],
   ['r  x', '光标在评论上：r 回复、x 解决 / 重开；▌ = 这行有没解决的评论，节点 💬N'],
   ['o  E  s', '改计划：模型 / effort / 大小，每按一次换下一个（最后回到默认）'],

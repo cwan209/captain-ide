@@ -1755,6 +1755,9 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
 提醒以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、不要重发或改写那条回复，
 回一句短话即可。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
 
+#194：检查对 Captain 生效时（`enabled` 且 `roles` 含 captain，`language` 不为 null），这个语言从 Captain 会话一开始就写进它的系统提示
+（`RunPolicy.replyLanguage`），不再等第一次提醒才改口；已在跑或被 `--resume` 的会话沿用旧提示，下一个新会话生效。
+
 ```json
 "replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 2000,
                 "forbid": [{ "pattern": "[\\u{1F300}-\\u{1FAFF}]", "message": "不要用 emoji。" }],

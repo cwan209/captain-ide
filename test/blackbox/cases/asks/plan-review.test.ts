@@ -55,13 +55,14 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     }>`ask list --state open --route-to user`;
     expect(userAsks.map((a) => a.id)).toContain(first.id);
 
-    // Send back: the note goes to Captain as the user's message; the tree stays a draft.
+    // Send back: the note goes to Captain in a daemon message (#194: not dressed up as typed by the
+    // person, so the dock folds it); the tree stays a draft.
     await w.capJson`ask answer ${first.id} --text ${'split API into two steps'}`;
     await until(async () => {
       const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
       return items.find(
         (m) =>
-          m.origin === 'user' &&
+          m.origin === 'system' &&
           m.body.includes('[plan sent back]') &&
           m.body.includes('split API into two steps'),
       );

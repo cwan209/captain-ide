@@ -2,7 +2,15 @@
 // dropped the trust entry the daemon had just written for the first worker; the worker sat at the
 // trust dialog, was killed (exit 143) with no reason recorded and started again as an unrelated
 // run, and Captain was told "ended: killed (exit 143)".
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { AgentEventEnvelope, Run, TaskId } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -115,7 +123,9 @@ describe('trust for a whole tree, in one write', () => {
       .filter(([, v]) => v.hasTrustDialogAccepted === true)
       .map(([k]) => k)
       .sort();
-    expect(trusted).toEqual([wt(root.id), wt(a.id), wt(b.id)].sort());
+    // Trust keys are real paths: on macOS a temp dir under /tmp is /private/tmp.
+    const real = (id: TaskId) => join(realpathSync(t.config.worktreesDir), id);
+    expect(trusted).toEqual([real(root.id), real(a.id), real(b.id)].sort());
     // One write for the tree.
     expect(
       readdirSync(t.config.backupsDir).filter((n) => n.startsWith('claude.json.')),
@@ -185,7 +195,8 @@ describe('a run stopped at the trust dialog of its worktree (#173)', () => {
 
     const fresh = await until(
       () => svc.list({ taskId: task.id }).items.find((r: Run) => r.id !== first.id),
-      10_000,
+      // Under the full parallel suite on a Mac mini the restart alone took close to 10 s.
+      25_000,
       'restarted run',
     );
     const ended = svc.get(first.id);
@@ -197,7 +208,7 @@ describe('a run stopped at the trust dialog of its worktree (#173)', () => {
     const log = join(t.config.runsDir, fresh.id, 'output.log');
     await until(
       () => existsSync(log) && readFileSync(log, 'utf8').includes('working on: after the restart'),
-      10_000,
+      25_000,
       'queued message delivered to the new run',
     );
     // Nobody is asked: the daemon handled it.
@@ -207,7 +218,7 @@ describe('a run stopped at the trust dialog of its worktree (#173)', () => {
     expect(open).toEqual([]);
     expect(events.filter((e) => e.runId === fresh.id && e.event.t === 'blocked')).toEqual([]);
     await svc.stopRun(fresh.id, { force: true });
-  }, 30_000);
+  }, 60_000);
 
   test('a run ended for any other reason is news', () => {
     expect(endedForRestart({ state: 'killed', lastSignal: 'process:exit' })).toBe(false);

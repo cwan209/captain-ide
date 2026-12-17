@@ -85,6 +85,8 @@ export interface CaptainServiceDeps {
   checkpointAtCtxPct?: number;
   /** Captain's questions to the person close unanswered after this (default 72 h). */
   askTtlMs?: number;
+  /** The reply language the reply style check holds Captain to (null: none); read at each start. */
+  replyLanguage?: () => 'zh' | 'en' | null;
   /** The scheduler starts approved trees' leaders and workers (config `scheduler.enabled`). */
   schedulerOn?: boolean;
   now?: () => string;
@@ -371,6 +373,21 @@ export class CaptainService {
     });
   }
 
+  /**
+   * The person's words wrapped by the daemon (plan comments, a sent-back plan's note). Like a dock
+   * message it starts Captain when it is off, but the daemon wrote it, so it is a `[system]` turn:
+   * sent as the person's, the whole instruction block showed in the dock as if they typed it (#194).
+   */
+  relay(text: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.mode === 'terminal' && this.live() !== null) {
+        this.backlog.push({ origin: 'system', text });
+        return;
+      }
+      await this.deliver({ origin: 'system', text });
+    });
+  }
+
   /** Input from agents (`agent`) or the daemon (`system`); dropped when Captain isn't running. */
   notify(origin: 'agent' | 'system', text: string): Promise<void> {
     return this.serial(async () => {
@@ -449,12 +466,15 @@ export class CaptainService {
 
   /** Captain's policy, pointing it at the task-sizing skill in its home and its drafts directory. */
   private async policy(): Promise<RunPolicy> {
-    if (this.d.home === undefined) return CAPTAIN_POLICY;
+    const lang = this.d.replyLanguage?.() ?? null;
+    const reply = lang === null ? {} : { replyLanguage: lang };
+    if (this.d.home === undefined) return { ...CAPTAIN_POLICY, ...reply };
     const path = await ensureTaskSizingSkill(this.d.home);
     const drafts = await ensureDrafts(this.d.home);
     return {
       ...CAPTAIN_POLICY,
       ...captainDrafts(drafts),
+      ...reply,
       appendPrompt: `${taskSizingPointer(path)}\n\n${draftsPointer(drafts)}`,
     };
   }
@@ -679,6 +699,16 @@ export class CaptainService {
     this.note(run.id, `Captain stopped (${run.state}${exit})`);
   }
 
+  /**
+   * A task as Captain reads it in an event: with who created it. Told only "Task … is now done",
+   * Captain took a task the person made by hand for a stranger and asked them to confirm where it
+   * came from (#194).
+   */
+  private taskRef(task: { id: TaskId; title: string }): string {
+    const by = this.d.core().query.events.creatorOf('task', task.id);
+    return `${shortId(task.id)} "${task.title}"${by === null ? '' : ` (created by ${creatorLabel(by)})`}`;
+  }
+
   private quietTree(taskId: TaskId): boolean {
     const core = this.d.core();
     return quietTree(core.query.tasks.nodes(), taskId, this.d.schedulerOn === true, (id) =>
@@ -703,9 +733,12 @@ export class CaptainService {
         run.taskId === null ? null : this.d.core().query.tasks.get({ id: run.taskId }).task;
       if (task !== null && routineEnd(run, task.intent) && this.quietTree(task.id)) return;
       const exit = run.exitCode === null ? '' : ` (exit ${run.exitCode})`;
+      // A plan check runs as a verifier; named by its role, Captain told the person "the verifier
+      // finished" about a draft nobody had verified (#194).
+      const job = run.purpose === 'plan_check' ? 'plan check' : run.role;
       void this.notify(
         'agent',
-        `Run ${shortId(run.id)} (${run.role}${task === null ? '' : ` on task ${shortId(task.id)} "${task.title}"`}) ended: ${run.state}${exit}.`,
+        `Run ${shortId(run.id)} (${job}${task === null ? '' : ` on task ${this.taskRef(task)}`}) ended: ${run.state}${exit}.`,
       );
       return;
     }
@@ -721,7 +754,7 @@ export class CaptainService {
       if ((task.parentId !== null || intent === 'verify') && this.quietTree(task.id)) return;
       void this.notify(
         'agent',
-        `Task ${shortId(task.id)} "${task.title}" is now ${intent} (by ${actorLabel(e.actor)}).`,
+        `Task ${this.taskRef(task)} is now ${intent} (by ${actorLabel(e.actor)}).`,
       );
       return;
     }
@@ -734,6 +767,13 @@ export class CaptainService {
       );
     }
   }
+}
+
+/** Who created a task, as Captain reads it: the person, Captain itself, or a run. */
+function creatorLabel(actor: string): string {
+  if (actor === 'user') return 'the person, by hand';
+  if (actor === 'captain') return 'you';
+  return actorLabel(actor);
 }
 
 /** The last `max` bytes of a file, or null when it can't be read. */

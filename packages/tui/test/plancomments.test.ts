@@ -104,6 +104,29 @@ describe('withComments', () => {
         expect(joined).toContain(bit);
     }
   });
+  // #194 A1: an English first row was cut at the pane edge ("…and their acc", then "fixtures…").
+  test('English words wrap whole after a lead: none is cut or lost', () => {
+    const body =
+      'Spell out the unit tests for each subtask and their acceptance fixtures, so a reviewer can check them';
+    for (const width of [30, 41, 52, 60]) {
+      const out = withComments(
+        d,
+        doc,
+        renderSource(doc.markdown, width),
+        [thread({ label: 'missing_acceptance', comments: [{ author: 'user', body }] as never })],
+        width,
+      ).filter((r) => r.kind === 'comment');
+      for (const r of out) expect(textWidth(r.text)).toBeLessThanOrEqual(width);
+      const words = out
+        .map((r) => r.text)
+        .join(' ')
+        .split(/\s+/)
+        .filter((w) => w !== '');
+      // Every word of the body arrives whole and in order (the first carries 你：).
+      const tail = words.slice(words.findIndex((w) => w.endsWith('Spell')) + 1);
+      expect(tail.join(' ')).toBe(body.split(' ').slice(1).join(' '));
+    }
+  });
   test('a thread goes under its line, which is marked; orphans gather at the end', () => {
     const out = withComments(
       d,

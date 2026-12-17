@@ -45,6 +45,11 @@ export interface RunPolicy {
   /** More system prompt after the role's own, e.g. where Captain's skill files are. */
   appendPrompt?: string;
   /**
+   * The language the person configured for replies (config `replyStyle.language`): Captain writes in
+   * it from its first reply, instead of only after the reply style check objects (#194).
+   */
+  replyLanguage?: 'zh' | 'en';
+  /**
    * Load none of the person's own MCP servers. Their tool definitions go into every request:
    * on a real setup ~170k tokens for an agent that only needs `capi` (Mac mini check, 12/15).
    * Default on; only an explicit `false` lets them in.

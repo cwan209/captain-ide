@@ -13,6 +13,7 @@ import {
   type Data,
   type Link,
   type PlanDoc,
+  leaderFor,
   linksOf,
   rootOf,
   runOf,
@@ -808,9 +809,9 @@ export class App {
         return;
       case 'r':
         if (ask) {
-          const leader = this.leaderFor(sel);
-          if (leader === null) this.flash('上面没有 leader 可以转', true);
-          else
+          // No leader above: the card offers no r, so the key does nothing (#194).
+          const leader = leaderFor(d, sel);
+          if (leader !== null)
             void this.act(
               () =>
                 this.deps.store.call('ask.route', {
@@ -866,6 +867,15 @@ export class App {
     }
     if (k.name === ']') {
       nextNeedsYou(d, ui);
+      return;
+    }
+    if (k.name === 'K') {
+      // The plan tab is where a split gets reviewed, so K works from either pane (#194).
+      const screen = ui.screen;
+      const sel =
+        currentTree(d, ui)?.sel ??
+        (screen.kind === 'task' ? d.nodes.find((n) => n.id === screen.rootId) : undefined);
+      if (sel) this.checkPlan(sel);
       return;
     }
     if (ui.planFocus === 'md') {
@@ -1333,20 +1343,6 @@ export class App {
   /** Tasks as this TUI last wrote them, until the tree it draws catches up (see latest()). */
   private readonly written = new Map<string, Task>();
   private edits: Promise<void> = Promise.resolve();
-
-  /** The nearest live leader above (or on) a node: where `r` sends a permission ask. */
-  private leaderFor(n: TaskNode): string | null {
-    const d = this.data;
-    const byId = new Map<string, TaskNode>(d.nodes.map((x) => [x.id, x]));
-    let cur: TaskNode | undefined = n;
-    while (cur) {
-      const id = cur.leaderRunId;
-      const run = id === null ? undefined : d.runs.get(id);
-      if (run?.endedAt === null) return run.id;
-      cur = cur.parentId === null ? undefined : byId.get(cur.parentId);
-    }
-    return null;
-  }
 
   private linksKey(k: Key, root: TaskNode | null): void {
     const links = this.links(root);

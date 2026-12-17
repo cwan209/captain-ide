@@ -48,6 +48,14 @@ describe.skipIf(!realDaemonAvailable())('captain reply style', { timeout: 90_000
     );
 
     await exchange(w, '你好', ZH_ANSWER, 1);
+    // The language the check holds Captain to is in its system prompt from the start (#194): the
+    // first replies are not left to drift into English until a reminder arrives.
+    const { run } = await w.capJson<{ run: { id: string } | null }>`captain status`;
+    const start = w.agentLog().find((e) => e.t === 'start' && e['runId'] === run?.id);
+    const args = (start?.['args'] ?? []) as string[];
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain(
+      'The person reads you in Chinese (中文)',
+    );
     // Give a wrongly sent reminder time to show up before saying there is none.
     await new Promise((r) => setTimeout(r, 1000));
     expect(await reminders(w)).toEqual([]);

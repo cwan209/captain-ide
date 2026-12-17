@@ -45,7 +45,7 @@ export function RunsTable(props: {
           >
             <td className="mono">{shortId(r.id)}</td>
             <td className="muted">
-              {props.planChecks?.has(r.id) === true ? (
+              {props.planChecks?.has(r.id) === true || r.purpose === 'plan_check' ? (
                 <span title="A reviewer that read this task's split and left findings as comments">
                   plan check
                 </span>

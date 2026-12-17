@@ -24,6 +24,7 @@ import {
   type ParsedParamsOf,
   type ResultOf,
   type Role,
+  type RunPurpose,
   type Run,
   type RunId,
   type RunState,
@@ -47,6 +48,13 @@ const MAX_TRUST_STARTS = 3;
  * The last signal of a run the daemon stopped at Claude's trust dialog and started again as a new
  * run (`resumedFrom` → this one). Its end is not news: the request carries on in the new run.
  */
+/** A start that replaces a run stopped at the trust dialog, with the messages it never got. */
+interface Restart {
+  tries: number;
+  of: RunId;
+  carry?: readonly { text: string; msgId: string; origin: Origin }[];
+}
+
 export const RESTARTED_AT_TRUST = 'restarted:workspace_trust';
 
 /** Did this run end only because the daemon started its work again in a new run? */
@@ -60,6 +68,8 @@ const DEFAULT_START_SETTLE_MS = 1000;
 export interface StartRunRequest {
   taskId: TaskId | null;
   role: Role;
+  /** What the run is for, when its role does not say (a plan check runs as a verifier). */
+  purpose?: RunPurpose;
   brief: string;
   model: string;
   effort?: string;
@@ -338,7 +348,7 @@ export class RunsService {
   async startRun(
     req: StartRunRequest,
     actor: Actor = 'system',
-    restart: { tries: number; of: RunId } | null = null,
+    restart: Restart | null = null,
   ): Promise<Run> {
     const tries = restart?.tries ?? 1;
     const adapterId = req.adapter ?? 'claude-code';
@@ -373,6 +383,7 @@ export class RunsService {
         id: newRunId,
         taskId: req.taskId,
         role: req.role,
+        purpose: req.purpose ?? null,
         adapter: adapterId,
         model: req.model,
         effort: req.effort ?? null,
@@ -386,6 +397,12 @@ export class RunsService {
       actor,
     );
     const id = rec.id;
+    // Messages the run that hit the trust dialog never got wait in this run's queue from birth, so
+    // its SessionStart delivers them. Sent after startRun returned, they raced its first turn and
+    // were lost when the agent was already busy with its brief (Mac mini, full suite, #173).
+    if (restart?.carry !== undefined && restart.carry.length > 0) {
+      this.queued.set(id, [...restart.carry]);
+    }
 
     const plan = adapter.plan({
       runId: id,
@@ -426,7 +443,7 @@ export class RunsService {
     this.plans.set(id, plan);
     if (req.resume === undefined) this.requests.set(id, { req, tries });
 
-    let result: Awaited<ReturnType<typeof this.d.supervisor.start>>;
+    let result: Awaited<ReturnType<RunsServiceDeps['supervisor']['start']>>;
     const before = this.startGate;
     let release: () => void = () => undefined;
     this.startGate = new Promise<void>((r) => {
@@ -659,7 +676,12 @@ export class RunsService {
         this.d.repo.transition(runId, 'idle', 'certain', 'session_started:no_input');
         run = this.d.repo.get(runId);
       }
-      if (event.t === 'session_started') void this.flushQueued(runId);
+      // A run launched with a brief starts working on it at once; typed into its terminal then, a
+      // queued message found no prompt and was lost (Mac mini, full suite, #173). Wait for the
+      // first turn to end instead.
+      if (event.t === 'session_started' || (run.state === 'idle' && this.queued.has(runId))) {
+        void this.flushQueued(runId);
+      }
     }
     return events;
   }
@@ -707,11 +729,15 @@ export class RunsService {
   private async restartAfterTrust(
     run: Run,
     start: { req: StartRunRequest; tries: number },
-    queued: readonly { text: string; origin: Origin }[],
+    queued: readonly { text: string; msgId: string; origin: Origin }[],
   ): Promise<void> {
     let fresh: Run;
     try {
-      fresh = await this.startRun(start.req, 'system', { tries: start.tries + 1, of: run.id });
+      fresh = await this.startRun(start.req, 'system', {
+        tries: start.tries + 1,
+        of: run.id,
+        carry: queued,
+      });
     } catch (err) {
       if (run.role === 'leader') this.d.repo.rerouteFromLeader(run.id);
       const lost =
@@ -726,15 +752,6 @@ export class RunsService {
     }
     this.d.log.info('run started again after the trust dialog', { from: run.id, to: fresh.id });
     if (run.role === 'leader') this.d.repo.rerouteLeader(run.id, fresh.id);
-    for (const m of queued) {
-      await this.sendToRun(fresh.id, m.text, m.origin).catch((err: unknown) => {
-        this.d.log.warn('message not carried over to the restarted run', {
-          from: run.id,
-          to: fresh.id,
-          ...errorFields(err),
-        });
-      });
-    }
   }
 
   /**
@@ -937,6 +954,7 @@ export class RunsService {
           {
             taskId: run.taskId,
             role: run.role,
+            ...purposeOf(run),
             brief,
             model: run.model,
             ...(run.effort === null ? {} : { effort: run.effort }),
@@ -988,6 +1006,7 @@ export class RunsService {
         {
           taskId: run.taskId,
           role: run.role,
+          ...purposeOf(run),
           brief,
           model: run.model,
           ...(run.effort === null ? {} : { effort: run.effort }),
@@ -1114,6 +1133,10 @@ export class RunsService {
   private async flushQueued(runId: RunId): Promise<void> {
     const q = this.queued.get(runId);
     if (q === undefined) return;
+    const now = this.d.repo.get(runId);
+    // Only the person's messages are typed, so only they need the empty prompt of an idle run.
+    const typed = this.plans.get(runId)?.kind !== 'headless' && q.some((m) => m.origin === 'user');
+    if (typed && now.state === 'starting') return;
     this.queued.delete(runId);
     for (const m of q) {
       const run = this.d.repo.get(runId);
@@ -1174,4 +1197,9 @@ export class RunsService {
   static spoolFile(spoolDir: string, runId: string): string {
     return join(spoolDir, `${runId}.jsonl`);
   }
+}
+
+/** A run started again in its place does the same job (a resumed plan check is still one). */
+function purposeOf(run: Run): { purpose?: RunPurpose } {
+  return run.purpose === undefined || run.purpose === null ? {} : { purpose: run.purpose };
 }
