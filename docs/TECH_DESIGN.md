@@ -1918,7 +1918,14 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
 - 树里只要有一个 worktree，repo 就不能再改，也不能把子树移到另一个仓库的树下：分支都在原仓库里。
   `worktrees.repo` 记下实际用的仓库，之后的合并、清理都按它来。删除时的分支清理项写成 `<repo>::<branch>`。
 - 建任务和改 repo 时，daemon 当场检查路径是不是 git 仓库；workspace 不是仓库、任务又没给 repo 时，报错里会提示加 `--repo`。
-- Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。`verify.commands` 仍是整个 workspace 共用一份（按仓库区分以后再说）。
+- Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。
+- `verify` 可以按仓库分（12/16 Luke：缺口要补）：`config.json` 里 `verify.repos` 以仓库名（workspace 下的目录）或绝对路径为键，
+  值是这个仓库自己的命令列表；没有条目的仓库用共用的 `verify.commands`。按 worktree 实际来自的仓库匹配（软链接先解开）。
+  命令仍只来自 `~/.captain/config.json`，不读仓库里的文件：agent 能改自己的 worktree，不能让它决定 daemon 跑什么（§22.5）。
+
+  ```json
+  { "verify": { "commands": ["make check"], "repos": { "captain-ide": ["pnpm verify"], "api": ["go test ./..."] } } }
+  ```
 
 Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 
