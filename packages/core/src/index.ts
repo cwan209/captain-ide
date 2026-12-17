@@ -231,6 +231,19 @@ export function createCore(db: Db, env: Partial<Omit<CoreEnv, 'db'>> = {}) {
             .get(type, actor);
           return typeof v === 'number' ? v : 0;
         },
+        /**
+         * Whether a task went from draft to approved: a plan was approved for it. A top-level task
+         * created approved is a card the person runs; one approved as a plan runs on its own (§13).
+         */
+        approvedFromDraft: (taskId: string): boolean =>
+          db
+            .prepare(
+              `SELECT 1 FROM events WHERE entity = 'task' AND entity_id = ? AND type = 'task.updated'
+                 AND json_extract(payload, '$.before.phase') = 'draft'
+                 AND json_extract(payload, '$.after.phase') = 'approved' LIMIT 1`,
+            )
+            .pluck()
+            .get(taskId) !== undefined,
         /** Tasks an actor created since a time that started approved (Captain's limit, §10.4). */
         countApprovedCreatedSince: (actor: string, since: string): number => {
           const v: unknown = db

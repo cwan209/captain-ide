@@ -39,8 +39,9 @@ export interface SchedulerDeps {
 }
 
 /**
- * Starts ready leaves (§13). Only subtasks are dispatched: a top-level task is a card the person
- * runs, while a subtask exists because a plan split work for agents. A task is started at most
+ * Starts ready leaves (§13). Subtasks are dispatched, and a top-level task without subtasks once
+ * its plan was approved (a one-step draft, ^b c then y y): approving said "run it". A top-level task
+ * created approved is a card the person runs. A task is started at most
  * once: one with any earlier worker run (failed, or ended without being marked done) waits for a
  * person or its leader, so a failing task can't loop and a daemon restart can't start it twice.
  */
@@ -118,7 +119,8 @@ export class Scheduler {
       .filter(
         (n) =>
           n.ready &&
-          n.parentId !== null &&
+          (n.parentId !== null ||
+            (n.childCount === 0 && core.query.events.approvedFromDraft(n.id))) &&
           n.currentRunId === null &&
           this.failed.get(n.id) !== n.version &&
           !startBlocked(core, n),

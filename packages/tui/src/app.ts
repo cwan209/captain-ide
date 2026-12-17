@@ -637,8 +637,14 @@ export class App {
       nextNeedsYou(d, ui);
       return;
     }
+    if (k.name !== 'y') this.approveArmed = null;
     if (k.name === 'm' && (ui.homeFocus === 'tasks' || ui.homeFocus === 'tree')) {
       this.menuForSelection();
+      return;
+    }
+    // ^b c's hint says "y to approve" and leaves you on home (Mac mini 12/17: y did nothing here).
+    if (k.name === 'y' && (ui.homeFocus === 'tasks' || ui.homeFocus === 'tree')) {
+      this.approveFromPlan();
       return;
     }
     if (ui.homeFocus === 'tasks' || ui.homeFocus === 'tree') {
@@ -2441,7 +2447,15 @@ export function splitArgs(line: string): string[] {
 const DRAFT_NEXT = '：+ 加子任务或 ^b C 让 captain 拆，好了按 y 批准';
 
 /** What a draft cannot do before its plan is approved: hidden from its menu, refused by key. */
-const DRAFT_HIDDEN: ReadonlySet<MenuAction> = new Set(['start', 'rerun', 'done', 'verify']);
+const DRAFT_HIDDEN: ReadonlySet<MenuAction> = new Set([
+  'start',
+  'rerun',
+  'done',
+  'verify',
+  // A draft is deleted (d d), not cancelled; blocked is a state of work that has started.
+  'cancel',
+  'blocked',
+]);
 
 /** The task part of a node's menu, by what makes sense in its state. */
 function taskActions(

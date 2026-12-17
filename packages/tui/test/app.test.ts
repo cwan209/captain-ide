@@ -658,7 +658,14 @@ describe('capi tui app', () => {
     w.app.input('m');
     const s = screen(w.app);
     expect(s).toContain('加子任务…');
-    for (const hidden of ['启动 run', '换模型重跑…', '标为完成', '验收（跑 verifier）'])
+    for (const hidden of [
+      '启动 run',
+      '换模型重跑…',
+      '标为完成',
+      '验收（跑 verifier）',
+      '取消任务',
+      '标为卡住',
+    ])
       expect(s).not.toContain(hidden);
     w.app.input('q');
     w.app.input('t');
@@ -681,6 +688,24 @@ describe('capi tui app', () => {
     w.app.input('y');
     await tick();
     expect(w.calls.filter((c) => c.method === 'plan.approve')).toHaveLength(1);
+  });
+
+  test('y y on home approves the selected draft (the hint ^b c leaves says so)', async () => {
+    const w = world({ plan: true });
+    void w.store.start();
+    void w.app.run();
+    await tick();
+    for (let i = 0; i < 8; i++) {
+      w.app.input('y');
+      w.app.input('y');
+      await tick();
+      if (w.calls.some((c) => c.method === 'plan.approve')) break;
+      w.app.input('j');
+    }
+    expect(w.calls).toContainEqual({
+      method: 'plan.approve',
+      params: { id: tid(6), expectVersion: 2 },
+    });
   });
 
   test('v switches the tree to a list; links open in the browser', async () => {

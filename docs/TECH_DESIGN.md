@@ -1830,7 +1830,7 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
-  实现（#100）：只派**子任务**（顶层任务是 Luke 手动点 Run 的卡片）；每个任务最多自动派一次（之前有过 worker run 的，不管失败还是结束了没标 done，都等人或 leader 处理），
+  实现（#100）：只派**子任务**（建成 approved 的顶层任务是 Luke 手动点 Run 的卡片），外加批准过计划、没有子任务的顶层任务（`^b c` 建的一步草稿，y y 批准就是“去跑”，Mac mini 12/17 批准后没人跑）；每个任务最多自动派一次（之前有过 worker run 的，不管失败还是结束了没标 done，都等人或 leader 处理），
   所以失败不会循环重试，daemon 重启也不会重复派。ready 现在也看祖先的 blocker 和祖先是否 cancelled，和批次一致。
   并发上限只算忙的 worker（queued/starting/working/waiting_permission），idle 的不占位：做完的 worker 会一直 idle，算进去队列就永远卡住。
   事件后等 3 秒（`CAPTAIN_SCHEDULER_SETTLE_MS`）没有新的任务事件才派，免得 Captain 一条条建树时第一个叶子先跑。启动失败的任务生成一条 `stuck` ask，

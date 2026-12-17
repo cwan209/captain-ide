@@ -42,6 +42,11 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
     '`capi comment reply <thread> --body "<what you changed>"` and `capi comment resolve <thread>`. Where you disagree,',
     'or only the person can decide, reply with your reason and leave the thread open. Then tell the person in a few',
     'lines what you fixed and what is left for them.',
+    // Mac mini 12/17 (#197): a `for t in …; do capi … $t; done` was refused, and Haiku told the
+    // person its Bash was switched off and changed nothing.
+    'Your Bash runs `capi` and a few read-only commands, one plain command per call: loops, `$` variables,',
+    'pipes into other programs, `;`/`&&` chains and backticks are refused without asking anyone. A refused',
+    'command is not a lost permission: run the same work again as separate single commands and carry on.',
     'The person comments on plans; their comments reach you as [plan comments] messages, in their words. For each,',
     'change the tree or prose as asked, then `capi comment reply <id> --body "<what you changed>"` and',
     '`capi comment resolve <id>`. If you disagree or need more, reply and leave the thread open.',

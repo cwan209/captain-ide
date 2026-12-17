@@ -9,7 +9,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore, openDb, type Core } from '@captain/core';
-import { CaptainError, shortId, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
+import { CaptainError, type DaemonPhase, type Role, type TaskId } from '@captain/protocol';
 import { Bus } from '../bus.ts';
 import { createClock, type Clock } from '../clock.ts';
 import { keyframeEveryMsFrom, type DaemonConfig } from '../config.ts';
@@ -498,7 +498,7 @@ export async function startDaemon(config: DaemonConfig, opts: StartOptions): Pro
     sendToRun: (id, text) => runs.service.sendToRun(id, text, 'system'),
     tellCaptain: (text) => captain.service.notify('system', text),
     findingsHint: (taskId) =>
-      `Read them: \`capi comment list --root-id ${shortId(taskId)} --state open\` (author = the checker run, label = kind).`,
+      `Read them: \`capi comment list --root-id ${taskId} --state open\` (author = the checker run, label = kind).`,
     captainDraft: (taskId) => planReviews.captainDraft(taskId),
     placeOf: async (taskId) => {
       const place = await git.worktrees.place(taskId);

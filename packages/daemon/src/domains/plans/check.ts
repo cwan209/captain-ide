@@ -337,7 +337,7 @@ export class PlanCheckService {
     this.note(check.taskId, text);
     // The dock drops ids from system lines (dock.ts): the title is what a person reads there.
     const title = this.d.core().query.tasks.get({ id: check.taskId }).task.title;
-    const head = `Plan check of "${title}" (${shortId(check.taskId)}): ${text}`;
+    const head = `Plan check of "${title}" (${check.taskId}): ${text}`;
     const fromRun = check.requester.startsWith('run:');
     const own = !fromRun && this.captainDraft(check.taskId);
     if (check.requester === 'captain' || own) {
