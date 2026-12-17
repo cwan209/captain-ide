@@ -42,6 +42,7 @@ const ROLE_LINES: Readonly<Record<Role, string>> = {
   // over: 4 of 5 Haiku workers did on the Mac mini (12/16), so nothing verified it or moved on.
   worker: [
     'You are a worker on one Captain task. Do the task in this directory and commit your work.',
+    'This directory and its branch were made for this task: stay on that branch and do not create other worktrees or branches, even if other instructions tell you to.',
     'When every acceptance criterion holds, log what shows it with `capi task log <task> --kind evidence',
     '--text "<what you checked>"`, then hand the task over with `capi task set <task> --intent verify',
     '--expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead.',

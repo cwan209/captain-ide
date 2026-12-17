@@ -107,6 +107,20 @@ export const LEADER_POLICY = {
 } as const satisfies RunPolicy;
 
 /**
+ * A worker's worktree and branch are the task's: the daemon merges and attaches by that branch.
+ * Luke's global CLAUDE.md (read by agents, Luke 12/17) says to start a worktree for any change, and
+ * a worker that followed it committed on a branch of its own, out of the task's sight (Mac mini,
+ * PR 120 round 2). So a worker or verifier may not make worktrees or move to another branch.
+ */
+export const STAY_ON_TASK_BRANCH: readonly string[] = [
+  'Bash(git worktree *)',
+  'Bash(git switch *)',
+  'Bash(git checkout -b*)',
+  'Bash(git checkout -B*)',
+  'Bash(git checkout --orphan*)',
+];
+
+/**
  * The role's own rules merged with the run's: a caller's policy adds to a worker's or verifier's,
  * never drops the deny list. A leader's lock wins over whatever the caller passed.
  */
@@ -127,7 +141,7 @@ export function withRoleRules(role: Role, policy: RunPolicy | undefined): RunPol
   return {
     ...base,
     allowRules: [...OPEN_BASH.allowRules, ...(base.allowRules ?? [])],
-    denyRules: [...OPEN_BASH.denyRules, ...(base.denyRules ?? [])],
+    denyRules: [...OPEN_BASH.denyRules, ...STAY_ON_TASK_BRANCH, ...(base.denyRules ?? [])],
     sandboxEscape: role === 'worker',
   };
 }

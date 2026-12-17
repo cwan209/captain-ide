@@ -45,6 +45,8 @@ each with a brief and acceptance criteria, show the person the tree, and wait. R
 - When unsure, choose complex.
 - Acceptance criteria must be checkable by someone reading the code or running a command
   ("\`notes list\` prints the saved note"), never just "done" or "works".
+- Acceptance criteria describe the result of the work, not how you plan it: rules from this
+  skill (draft or not, who starts what) never go into a task's criteria.
 - Code, commits, branches and PRs are always a worker's task, never your own work.
 `;
 
