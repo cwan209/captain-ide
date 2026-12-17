@@ -4,6 +4,8 @@ import type { HitTarget } from './hits.ts';
 import {
   type Data,
   type Link,
+  batchOf,
+  GROUP_ORDER,
   linksOf,
   metaOf,
   progress,
@@ -282,6 +284,7 @@ function drawTreePanel(
 }
 
 const ACTIONS: Record<Link['group'], string> = {
+  改动: 'enter 看 diff',
   PR: 'u 刷新 o 打开 f 修 r ready',
   证据: 'enter 看',
   Wiki: 'enter 看',
@@ -290,9 +293,14 @@ const ACTIONS: Record<Link['group'], string> = {
 
 /** Red for what needs action, green for done or ready, dim otherwise. */
 function statusStyle(status: string): Style {
-  if (/❌|要改|冲突/.test(status)) return S.red;
+  if (/❌|要改|冲突|⚠/.test(status)) return S.red;
   if (/✅|已合并/.test(status)) return S.green;
   return S.dim;
+}
+
+/** The task whose files and verdict the Links panel shows: the selected node. */
+export function focusId(d: Data, ui: Ui): string | null {
+  return currentTree(d, ui)?.sel?.id ?? null;
 }
 
 function drawLinks(
@@ -305,49 +313,62 @@ function drawLinks(
   target: HitTarget,
 ): void {
   const area = panel(g, r, 'Links', focused, undefined, target);
-  const links = linksOf(d, nodes);
+  const links = linksOf(d, nodes, focusId(d, ui));
   if (links.length === 0) {
     g.text(area.x, area.y, '还没有链接', S.dim, area);
     return;
   }
-  let y = area.y;
+  // Lay the rows out first, then scroll so the selected one (and its key hint) is in view.
+  type Row =
+    { kind: 'head'; text: string } | { kind: 'link'; i: number } | { kind: 'hint'; text: string };
+  const rows: Row[] = [];
   let i = 0;
-  for (const group of ['PR', '证据', 'Wiki', '计划'] as const) {
-    const rows = links.filter((l) => l.group === group);
-    if (rows.length === 0) continue;
-    if (y >= area.y + area.h) break;
-    g.text(area.x, y++, group, S.title, area);
-    for (const l of rows) {
-      if (y >= area.y + area.h) break;
+  let selRow = 0;
+  for (const group of GROUP_ORDER) {
+    const groupRows = links.filter((l) => l.group === group);
+    if (groupRows.length === 0) continue;
+    rows.push({
+      kind: 'head',
+      text: group === '改动' ? `改动 ${String(groupRows.length)}` : group,
+    });
+    for (const l of groupRows) {
       const sel = focused && i === ui.linkIdx;
-      const st = sel ? S.selected : S.text;
-      if (sel) g.fill({ x: area.x, y, w: area.w, h: 1 }, st);
-      g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'link', index: i });
-      const status = l.status === '' ? '' : ` ${l.status}`;
-      g.text(
-        area.x,
-        y,
-        fit(`${sel ? '▸ ' : '  '}${l.label}`, area.w - textWidth(status)),
-        st,
-        area,
-      );
-      if (status !== '')
-        g.text(
-          area.x + area.w - textWidth(status),
-          y,
-          status,
-          { ...statusStyle(l.status), bg: st.bg },
-          area,
-        );
-      y++;
+      if (sel) selRow = rows.length;
+      rows.push({ kind: 'link', i });
       if (sel)
-        for (const line of wrap(ACTIONS[l.group], area.w - 4)) {
-          if (y >= area.y + area.h) break;
-          g.text(area.x + 4, y++, line, S.key, area);
-        }
+        for (const line of wrap(ACTIONS[l.group], area.w - 4))
+          rows.push({ kind: 'hint', text: line });
       i++;
     }
   }
+  const top = Math.max(0, Math.min(selRow + 2 - area.h, rows.length - area.h));
+  rows.slice(top, top + area.h).forEach((row, n) => {
+    const y = area.y + n;
+    if (row.kind === 'head') {
+      g.text(area.x, y, row.text, S.title, area);
+      return;
+    }
+    if (row.kind === 'hint') {
+      g.text(area.x + 4, y, row.text, S.key, area);
+      return;
+    }
+    const l = links[row.i];
+    if (!l) return;
+    const sel = focused && row.i === ui.linkIdx;
+    const st = sel ? S.selected : S.text;
+    if (sel) g.fill({ x: area.x, y, w: area.w, h: 1 }, st);
+    g.hit({ x: area.x, y, w: area.w, h: 1 }, { kind: 'link', index: row.i });
+    const status = l.status === '' ? '' : ` ${l.status}`;
+    g.text(area.x, y, fit(`${sel ? '▸ ' : '  '}${l.label}`, area.w - textWidth(status)), st, area);
+    if (status !== '')
+      g.text(
+        area.x + area.w - textWidth(status),
+        y,
+        status,
+        { ...statusStyle(l.status), bg: st.bg },
+        area,
+      );
+  });
 }
 
 // --- Task page -----------------------------------------------------------------------------------
@@ -455,6 +476,8 @@ function drawDetail(
   line(`${item?.icon ?? ''} ${n.title}`, S.bold);
   const meta = metaOf(d, n);
   if (meta !== '') line(meta, S.dim);
+  const batch = batchOf(n);
+  if (batch !== '') line(batch, n.onCriticalPath ? S.red : S.dim);
   y++;
 
   let cursor: { x: number; y: number } | null = null;
@@ -607,6 +630,8 @@ const HELP = [
   ['y n r', '允许 / 拒绝并说明 / 转给 leader'],
   ['a  x', '回答 / 不处理'],
   ['o', '浏览器打开链接'],
+  ['Links 改动', '选中节点改了哪些文件；enter 看 diff，⚠ = 多个子任务改过，⏳ = 未合并'],
+  ['红框', '关键路径上的子任务；“批次 N” = 依赖批次'],
   ['tab', '换区'],
   ['鼠标', '点击选中 · 双击进入 · 右键菜单 · 滚轮'],
 ];
@@ -651,17 +676,33 @@ export interface Output {
   top: number;
   /** Set by the last draw: more lines than fit, so keys scroll instead of closing. */
   long?: boolean;
+  /** A unified diff: + green, - red, @@ accent. */
+  diff?: boolean;
+}
+
+function diffLineStyle(l: string, bg: string): Style {
+  if (l.startsWith('+++') || l.startsWith('---') || l.startsWith('diff ') || l.startsWith('index '))
+    return { ...S.dim, bg };
+  if (l.startsWith('+')) return { ...S.green, bg };
+  if (l.startsWith('-')) return { ...S.red, bg };
+  if (l.startsWith('@@')) return { ...S.accent, bg };
+  return { ...S.text, bg };
 }
 
 export function drawOutput(g: Grid, out: Output): void {
-  const w = Math.min(100, g.cols - 4);
-  const lines = out.text
+  const w = Math.min(out.diff === true ? 140 : 100, g.cols - 4);
+  const bg = '#15181D';
+  // Style by the source line, so a wrapped `+` line stays green on its second row.
+  const styled = out.text
     .replace(/\n$/, '')
     .split('\n')
-    .flatMap((l) => wrap(l, w - 4));
+    .flatMap((l) => {
+      const st = out.diff === true ? diffLineStyle(l, bg) : { ...S.text, bg };
+      return wrap(l.replaceAll('\t', '    '), w - 4).map((part) => ({ part, st }));
+    });
+  const lines = styled.map((x) => x.part);
   const h = Math.min(lines.length + 2, g.rows - 2);
   const r = { x: Math.floor((g.cols - w) / 2), y: Math.floor((g.rows - h) / 2), w, h };
-  const bg = '#15181D';
   g.fill(r, { ...S.text, bg });
   const long = lines.length > h - 2;
   out.long = long;
@@ -670,9 +711,7 @@ export function drawOutput(g: Grid, out: Output): void {
     ? ` · ${String(out.top + 1)}–${String(out.top + h - 2)}/${String(lines.length)} · j/k/空格 滚动 · q 关闭`
     : ' · 任意键关闭';
   const a = panel(g, r, `${truncate(out.title, w - 6 - textWidth(where))}${where}`, true);
-  lines
-    .slice(out.top, out.top + a.h)
-    .forEach((l, i) => g.text(a.x, a.y + i, l, { ...S.text, bg }, a));
+  styled.slice(out.top, out.top + a.h).forEach((l, i) => g.text(a.x, a.y + i, l.part, l.st, a));
 }
 
 /** `^b h`: archived tasks on the left, the selected one's subtree on the right. */

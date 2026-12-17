@@ -14,6 +14,8 @@ export interface TreeItem {
   waitsFor: readonly string[];
   /** 0..1, drawn as a bar under the meta when not null. */
   progress: number | null;
+  /** On the tree's critical path (§5.6): its box is drawn red. */
+  critical?: boolean;
   /** Text being typed into this node (`i`): drawn in the box in place of the meta, compact or not. */
   input?: string;
 }
@@ -21,6 +23,7 @@ export interface TreeItem {
 export interface TreeStyles {
   box: Style;
   selectedBox: Style;
+  criticalBox: Style;
   title: Style;
   meta: Style;
   line: Style;
@@ -216,7 +219,7 @@ export function drawBoxes(
     if (bx + n.w <= area.x || bx >= area.x + area.w || by + n.h <= area.y || by >= area.y + area.h)
       continue;
     const isSel = n.item.id === sel;
-    const boxStyle = isSel ? st.selectedBox : st.box;
+    const boxStyle = isSel ? st.selectedBox : n.item.critical === true ? st.criticalBox : st.box;
     {
       // Clickable: the part of the box inside the area.
       const x0 = Math.max(area.x, bx);

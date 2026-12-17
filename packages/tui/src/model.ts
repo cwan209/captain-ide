@@ -1,4 +1,13 @@
-import type { Ask, CaptainMessage, DisplayState, Run, TaskDep, TaskNode } from '@captain/protocol';
+import type {
+  Ask,
+  CaptainMessage,
+  CodeDiff,
+  DisplayState,
+  Run,
+  TaskDep,
+  TaskNode,
+  Verdict,
+} from '@captain/protocol';
 import type { TreeItem } from './tree.ts';
 import { type PrStatus, prStatusText } from './pr.ts';
 
@@ -21,6 +30,10 @@ export interface Data {
   links: Map<string, Link[]>;
   /** PR status per URL; null = no github-pr source follows it. Missing = not loaded yet. */
   prs: Map<string, PrStatus | null>;
+  /** code.diff per task the panels look at (#107); missing = not loaded yet. */
+  diffs: Map<string, CodeDiff>;
+  /** Newest verdict per task looked at; null = none yet. */
+  verdicts: Map<string, Verdict | null>;
   connected: boolean;
   /** False until the first refresh lands: "no tasks" before that would be a lie. */
   loaded: boolean;
@@ -28,11 +41,15 @@ export interface Data {
 }
 
 export interface Link {
-  group: 'PR' | '证据' | 'Wiki' | '计划';
+  group: '改动' | 'PR' | '证据' | 'Wiki' | '计划';
   label: string;
   status: string;
   /** Opened with `o` (browser) when set. */
   url: string | null;
+  /** 改动: enter shows this file's patch in that task's diff. */
+  file?: { taskId: string; path: string };
+  /** 改动: a subtask not merged yet; enter selects it in the tree. */
+  child?: string;
 }
 
 export const EMPTY: Data = {
@@ -44,6 +61,8 @@ export const EMPTY: Data = {
   chat: [],
   links: new Map(),
   prs: new Map(),
+  diffs: new Map(),
+  verdicts: new Map(),
   connected: false,
   loaded: false,
   error: null,
@@ -121,6 +140,12 @@ export function metaOf(d: Data, n: TaskNode): string {
   return parts.join(' · ');
 }
 
+/** `批次 2 · 关键`: where a subtask sits in its tree's schedule (§5.6); empty for a top-level task. */
+export function batchOf(n: TaskNode): string {
+  if (n.parentId === null || n.wave === null) return '';
+  return `批次 ${String(n.wave + 1)}${n.onCriticalPath ? ' · 关键' : ''}`;
+}
+
 export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boolean): TreeItem[] {
   const title = new Map(d.nodes.map((n) => [n.id, n.title]));
   return nodes.map((n) => ({
@@ -128,7 +153,8 @@ export function treeItems(d: Data, nodes: readonly TaskNode[], withProgress: boo
     parentId: n.parentId,
     icon: iconOf(n, d.asks, runOf(d, n)),
     title: n.title,
-    meta: metaOf(d, n),
+    meta: [batchOf(n), metaOf(d, n)].filter((x) => x !== '').join(' · '),
+    critical: n.parentId !== null && n.onCriticalPath && n.intent !== 'done',
     waitsFor: d.deps.filter((x) => x.blockedId === n.id).map((x) => title.get(x.blockerId) ?? '?'),
     progress: withProgress && n.parentId === null ? progress(n) : null,
   }));
@@ -159,12 +185,62 @@ export function linksFrom(history: readonly { type: string; text: string }[]): L
   return out;
 }
 
-const GROUP_ORDER: readonly Link['group'][] = ['PR', '证据', 'Wiki', '计划'];
+export const GROUP_ORDER: readonly Link['group'][] = ['改动', 'PR', '证据', 'Wiki', '计划'];
 
-/** Links of a set of nodes as the panel lists them: grouped, and each URL once (several nodes often cite one PR). */
-export function linksOf(d: Data, nodes: readonly TaskNode[]): Link[] {
+const STATUS_CHAR: Record<string, string> = {
+  added: 'A',
+  modified: 'M',
+  deleted: 'D',
+  renamed: 'R',
+  copied: 'C',
+  typechange: 'T',
+  untracked: '?',
+};
+
+/** 改动 rows for the task in focus: its files (⚠ = two subtasks touched it), then unmerged subtasks. */
+export function diffLinks(d: Data, focusId: string | null): Link[] {
+  const diff = focusId === null ? undefined : d.diffs.get(focusId);
+  if (!diff) return [];
+  const overlap = new Set(diff.overlaps.map((o) => o.path));
+  const out: Link[] = diff.files.map((f) => ({
+    group: '改动',
+    label: `${STATUS_CHAR[f.status] ?? '?'} ${f.path}`,
+    status: `${f.binary ? '二进制' : `+${String(f.additions ?? 0)} −${String(f.deletions ?? 0)}`}${overlap.has(f.path) ? ' ⚠' : ''}`,
+    url: null,
+    file: { taskId: diff.taskId, path: f.path },
+  }));
+  for (const p of diff.pending)
+    out.push({
+      group: '改动',
+      label: `⏳ ${p.title}`,
+      status: `未合并 ${String(p.files.length)} 个`,
+      url: null,
+      child: p.taskId,
+    });
+  return out;
+}
+
+const VERDICT: Record<string, string> = { pass: '✅', partial: '❌ 部分', fail: '❌' };
+
+/**
+ * Links of a set of nodes as the panel lists them: grouped, and each URL once (several nodes often
+ * cite one PR). `focusId` adds that task's changed files and newest verdict.
+ */
+export function linksOf(
+  d: Data,
+  nodes: readonly TaskNode[],
+  focusId: string | null = null,
+): Link[] {
   const seen = new Set<string>();
-  const out: Link[] = [];
+  const out: Link[] = [...diffLinks(d, focusId)];
+  const v = focusId === null ? null : (d.verdicts.get(focusId) ?? null);
+  if (v)
+    out.push({
+      group: '证据',
+      label: `验收 ${v.passed !== null && v.total !== null ? `${String(v.passed)}/${String(v.total)}` : v.result}`,
+      status: VERDICT[v.result] ?? v.result,
+      url: null,
+    });
   for (const n of nodes)
     for (const l of d.links.get(n.id) ?? []) {
       const key = l.url ?? `${l.group}:${l.label}`;
