@@ -13,7 +13,7 @@ import {
 import type { Bus } from '../../bus.ts';
 import { errorFields, type Logger } from '../../log.ts';
 import type { StartRunRequest } from '../runs/index.ts';
-import { clearStartFailure, raiseStartFailure } from './stuck.ts';
+import { clearStartFailure, raiseStartFailure, startBlocked } from './stuck.ts';
 
 export interface LeaderDeps {
   core(): Core;
@@ -157,7 +157,7 @@ export class Leaders {
         // Start only for a plan that is under way: approved and with work left.
         if (root.phase !== 'approved' || open.length === 0) continue;
         if (!open.some((n) => n.phase === 'approved')) continue;
-        if (this.failed.get(root.id) === root.version) continue;
+        if (this.failed.get(root.id) === root.version || startBlocked(core, root)) continue;
         await this.start(root);
         continue;
       }

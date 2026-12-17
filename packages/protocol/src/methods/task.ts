@@ -276,6 +276,10 @@ export const taskMethods = defineMethods('task', {
       dirtyWorktrees: z.array(z.string()),
       unmergedBranches: z.array(z.string()),
       openPrs: z.array(z.string()),
+      /** The repository the tree works in; null when it has none (see `dir`) or none resolves. Since 1.17.0. */
+      repo: z.string().nullable().optional(),
+      /** The plain directory of a tree without a repository (§15.2), else null. Since 1.17.0. */
+      dir: z.string().nullable().optional(),
     }),
     mutates: true,
     destructive: true,

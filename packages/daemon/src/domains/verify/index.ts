@@ -573,9 +573,11 @@ export class VerifyService {
       },
     );
     this.d.bus.emit('core.events', out.events);
-    // Back to work: the worker fixes it and hands it over again, which verifies again.
+    // Back to work: the worker fixes it and hands it over again, which verifies again. A done task
+    // that a person checks again (TUI `t`) and that no longer holds reopens too: left done, the
+    // failed check reached nobody who would act on it (Mac mini 12/17).
     const now = core.query.tasks.get({ id: task.id }).task;
-    if (now.intent === 'verify') {
+    if (now.intent === 'verify' || now.intent === 'done') {
       const upd = core.cmd.tasks.update(
         { actor: 'system', now: this.d.now() },
         { id: now.id, expectVersion: now.version, patch: { intent: 'todo' } },
