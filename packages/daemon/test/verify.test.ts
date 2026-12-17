@@ -34,6 +34,7 @@ function setup(opts: { commands?: string[]; failing?: string; auto?: boolean } =
   const sent: { runId: RunId; text: string }[] = [];
   const stopped: RunId[] = [];
   const ran: string[] = [];
+  const repos: string[] = [];
   const state = { value: 'clean' };
   let n = 0;
   const makeRun = (taskId: TaskId, role: Run['role'], model = 'sonnet'): Run => {
@@ -75,10 +76,13 @@ function setup(opts: { commands?: string[]; failing?: string; auto?: boolean } =
       setRun(runId, 'killed');
       return Promise.resolve();
     },
-    worktreeOf: () => Promise.resolve({ path: '/wt', baseSha: 'abc123' }),
+    worktreeOf: () => Promise.resolve({ path: '/wt', baseSha: 'abc123', repo: '/ws/alpha' }),
     worktreeState: () => Promise.resolve(state.value),
     routeFor: () => 'user',
-    commands: () => opts.commands ?? [],
+    commands: (repo) => {
+      repos.push(repo);
+      return opts.commands ?? [];
+    },
     bus,
     log: quietLog,
     now,
@@ -123,6 +127,7 @@ function setup(opts: { commands?: string[]; failing?: string; auto?: boolean } =
     sent,
     stopped,
     ran,
+    repos,
     handOver,
     intent,
     asks,
@@ -137,6 +142,8 @@ describe('task.verify (§12, §13)', () => {
     s.handOver();
     await tick();
     expect(s.ran).toEqual(['pnpm lint']);
+    // The task's own repository picks the commands (§15.1).
+    expect(s.repos).toEqual(['/ws/alpha']);
     expect(s.started).toEqual([]);
     const [v] = s.core.query.verdicts.list(s.task.id);
     expect(v).toMatchObject({ stage: 'commands', result: 'fail', runId: s.worker.id });

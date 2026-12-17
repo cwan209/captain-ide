@@ -148,3 +148,41 @@ export function nextNeedsYou(d: Data, ui: Ui): void {
     openTask(d, ui, next.taskId);
   }
 }
+
+/**
+ * `}` / `{`: the next or previous tree with something open (design §2, review tree by tree), at its
+ * first ask. Wraps; with one tree it stays on it.
+ */
+export function stepTree(d: Data, ui: Ui, dir: 1 | -1): void {
+  const trees = d.askTrees;
+  if (trees.length === 0) {
+    ui.flash = { text: '没有哪棵树在等你', error: false };
+    return;
+  }
+  const askTask = d.asks[ui.needsIdx]?.taskId ?? null;
+  const cur =
+    ui.screen.kind === 'task' ? ui.screen.rootId : askTask === null ? null : rootOf(d, askTask);
+  const i = trees.findIndex((t) => t.rootId === cur);
+  const next =
+    i < 0 ? (dir === 1 ? trees[0] : trees.at(-1)) : trees[(i + dir + trees.length) % trees.length];
+  const first = next?.asks[0];
+  if (!next || !first || first.taskId === null) return;
+  ui.needsIdx = d.asks.indexOf(first);
+  openTask(d, ui, first.taskId);
+}
+
+/** Where an ask sits in its tree's review: `2/3` of this tree, and which tree of how many. */
+export function reviewPos(
+  d: Data,
+  ask: Ask,
+): { inTree: number; ofTree: number; tree: number; trees: number } | null {
+  const t = d.askTrees.findIndex((x) => x.asks.some((a) => a.id === ask.id));
+  const tree = d.askTrees[t];
+  if (!tree) return null;
+  return {
+    inTree: tree.asks.findIndex((a) => a.id === ask.id) + 1,
+    ofTree: tree.asks.length,
+    tree: t + 1,
+    trees: d.askTrees.length,
+  };
+}
