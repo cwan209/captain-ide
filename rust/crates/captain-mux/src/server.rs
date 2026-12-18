@@ -29,7 +29,7 @@ use crate::pane::{Pane, PaneEvent, Spawn};
 use crate::persist::{self, Saved, SavedPane, SavedWindow};
 use crate::proto::{self, Hello, Resize};
 use crate::render::{Col, Frame, Style, draw_borders, draw_pane};
-use crate::screen::{OuterColors, kitty_flags};
+use crate::screen::{CopyAction, OuterColors, kitty_flags};
 
 pub type ClientId = u32;
 
@@ -1096,6 +1096,17 @@ impl Server {
                     }
                     return;
                 }
+                if let Some(p) = self.focused()
+                    && p.screen.copy_mode()
+                {
+                    let action = p.screen.copy_keys(&bytes);
+                    p.dirty = true;
+                    self.dirty = true;
+                    if let CopyAction::Copy(text) = action {
+                        self.copy(&text);
+                    }
+                    return;
+                }
                 if let Some(p) = self.focused() {
                     let mut changed = p.screen.clear_selection();
                     if p.screen.display_offset() > 0 {
@@ -1193,7 +1204,7 @@ impl Server {
             }
             PrefixKey::Char('[') => {
                 if let Some(p) = self.focused() {
-                    p.screen.scroll(Scroll::PageUp);
+                    p.screen.copy_enter();
                     p.dirty = true;
                 }
                 self.dirty = true;
@@ -1481,6 +1492,22 @@ impl Server {
                 attrs: 1,
             },
         );
+        let copying = self
+            .panes
+            .get(&self.focus())
+            .is_some_and(|p| p.screen.copy_mode());
+        if copying {
+            x = frame.text(
+                x,
+                y,
+                " COPY ",
+                Style {
+                    fg: Col::Idx(0),
+                    bg: Col::Idx(6),
+                    attrs: 1,
+                },
+            );
+        }
         if prefix {
             x = frame.text(
                 x,
@@ -1523,7 +1550,11 @@ impl Server {
                 },
             );
         }
-        let hint = "^b % \" split  ^b ←→ focus  ^b c new  ^b 0-9 window  ^b z zoom  ^b d detach ";
+        let hint = if copying {
+            "hjkl/wb move  ^u ^d page  g G top/end  v V ^v select  y copy  q quit "
+        } else {
+            "^b % \" split  ^b ←→ focus  ^b c new  ^b 0-9 window  ^b z zoom  ^b [ copy  ^b d detach "
+        };
         let hint_w = crate::render::sat_u16(hint.chars().count());
         if frame.cols > x + hint_w + 1 {
             frame.text(

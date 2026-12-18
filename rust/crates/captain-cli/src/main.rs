@@ -20,8 +20,10 @@ impl Files for RealFiles {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    let mut out = std::io::stdout().lock();
-    let mut err = std::io::stderr().lock();
+    // Unlocked handles lock per write: holding the locks for the whole process blocked every
+    // other thread's logging under `capi daemon run` (a tokio worker hung in its first log line).
+    let mut out = std::io::stdout();
+    let mut err = std::io::stderr();
     let mut ctx = Ctx {
         env: Env::from_process(),
         out: &mut out,

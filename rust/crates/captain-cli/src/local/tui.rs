@@ -89,6 +89,8 @@ fn panel(exe: &str, words: &[&str], tag: &str) -> PaneSpec {
     PaneSpec {
         argv,
         tag: Some(tag.to_string()),
+        // ^b % on the 32-column sidebar would halve it; the mux splits a neighbour instead.
+        no_split: (tag == "sidebar").then_some(true),
         ..PaneSpec::default()
     }
 }

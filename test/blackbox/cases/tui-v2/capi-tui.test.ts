@@ -37,6 +37,16 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // The sidebar keeps its fixed width; Captain's pane fills the rest.
       expect(tui.at('上线个人博客').x).toBeLessThan(32);
       await tui.waitFor('^b d detach');
+      // The sidebar has focus; ^b % splits Captain's pane instead, so the sidebar keeps its width.
+      tui.write(`${PREFIX}%`);
+      await new Promise((r) => setTimeout(r, 500));
+      expect(tui.at('上线个人博客').x).toBeLessThan(32);
+      expect(tui.screen()).toContain('m 操作');
+      tui.write('exit\r');
+      await new Promise((r) => setTimeout(r, 500));
+      // Typing right after the focus change got lost; give the mux a moment.
+      tui.write(`${PREFIX}\x1b[D`);
+      await new Promise((r) => setTimeout(r, 1000));
 
       // ⏎ on a task opens its own window with the task's agent terminal.
       tui.write(ENTER);
@@ -60,8 +70,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(await again.exited).toBe(0);
 
       // The mux server dies (reboot, crash): the next capi tui restores the windows and puts the
-      // panels back in them, not bare shells. The mux saves its layout every 2 s.
-      await new Promise((r) => setTimeout(r, 2500));
+      // panels back in them, not bare shells.
       execFileSync('pkill', ['-f', '--', `--mux-server ${w.home}/mux/sock`]);
       await new Promise((r) => setTimeout(r, 300));
       const restored = ptyCapi(w, ['tui'], { cols: 120, rows: 30 });
