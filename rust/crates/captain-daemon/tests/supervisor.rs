@@ -187,12 +187,55 @@ async fn force_stop_kills_the_whole_group_and_exit_is_reported() {
 }
 
 #[tokio::test]
-async fn pty_runs_wait_for_the_mux_backend() {
+async fn pty_run_types_at_its_prompt_and_answers_terminal_queries() {
     let dir = tempfile::tempdir().unwrap();
-    let (sup, _) = supervisor(dir.path());
-    let mut p = plan("true", "s1");
+    let (sup, hooks) = supervisor(dir.path());
+    // Asks for the cursor position first (as Claude does at start-up): without the emulator's
+    // reply written back, `read` would wait for good.
+    let script = r#"printf '\033[6n'; IFS= read -r -d R pos; printf 'ready> '; read -r line; echo "got:$line"; sleep 0.2"#;
+    let mut p = plan(script, "s1");
     p.kind = LaunchKind::Pty;
-    let err = sup.start("r_1", &p).await.unwrap_err();
-    assert!(err.to_string().contains("captain-mux"), "{err}");
-    assert!(!sup.has("r_1"));
+    p.file = "/bin/bash".into();
+    p.stdin_lines = None;
+    let StartResult::Started { pid, .. } = sup.start("r_1", &p).await.unwrap() else {
+        panic!("not started")
+    };
+    assert!(pid > 1);
+    // The tty echoes the emulator's cursor report (`^[[1;1R`) before the prompt.
+    until(|| {
+        sup.probe("r_1")
+            .is_some_and(|s| s.lines.iter().any(|l| l.ends_with("ready>")))
+    })
+    .await;
+    let at_prompt =
+        |s: &captain_adapters::ScreenProbe| s.lines.iter().any(|l| l.ends_with("ready>"));
+    let sent = sup
+        .deliver(
+            "r_1",
+            &SendAction::Pty {
+                bytes: "hello\r".into(),
+                require_input_prompt: true,
+            },
+            &at_prompt,
+        )
+        .await;
+    assert_eq!(sent, DeliverResult::Delivered);
+    until(|| {
+        sup.text("r_1", 10)
+            .is_some_and(|(t, _, _)| t.contains("got:hello"))
+    })
+    .await;
+    until(|| {
+        hooks
+            .exits
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(id, _)| id == "r_1")
+    })
+    .await;
+    let exits = hooks.exits.lock().unwrap().clone();
+    assert_eq!(exits[0].1.exit_code, Some(0));
+    let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();
+    assert!(log.contains("got:hello"), "{log}");
 }

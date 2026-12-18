@@ -12,6 +12,7 @@ axum.workspace = true
 base64.workspace = true
 captain-adapters.workspace = true
 captain-core.workspace = true
+captain-mux.workspace = true
 captain-protocol.workspace = true
 futures-util.workspace = true
 nix.workspace = true

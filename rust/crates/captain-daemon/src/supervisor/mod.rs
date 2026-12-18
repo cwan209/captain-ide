@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::clock::Clock;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
-pub use backend::{Backend, Exit, InterimBackend, PtyProcess, PtySpec, Screen};
+pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
 use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
 
 pub const DEFAULT_SCROLLBACK: usize = 5000;
@@ -103,7 +103,7 @@ impl SupervisorOptions {
         Self {
             runs_dir,
             hooks,
-            backend: Arc::new(InterimBackend),
+            backend: Arc::new(MuxBackend),
             trust: Arc::new(NoTrustGate),
             clock,
             grace: Duration::from_secs(5),

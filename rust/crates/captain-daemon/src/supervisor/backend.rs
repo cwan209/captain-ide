@@ -1,11 +1,11 @@
-//! What the supervisor needs from the terminal stack. captain-mux provides both pieces
-//! (`captain_mux::pty::Pty`, `captain_mux::screen::Screen`, agreed with L1 on 12/18) so the daemon
-//! and the TUI share one emulator; until that lands on main, [`PlainScreen`] stands in for the
-//! screen and pty runs are refused.
+//! What the supervisor needs from the terminal stack. [`MuxBackend`] is captain-mux's pty and
+//! emulator (`captain_mux::pty::Pty`, `captain_mux::screen::Screen`), so the daemon and the TUI
+//! share one emulator. [`PlainScreen`] is a line buffer for tests.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use captain_adapters::{Cursor, ScreenProbe};
 
@@ -59,25 +59,143 @@ pub trait Backend: Send + Sync {
     fn screen(&self, cols: u16, rows: u16, scrollback: usize) -> Box<dyn Screen>;
 }
 
-/// Until captain-mux's library lands: headless runs work, pty runs are refused.
+/// The real stack: captain-mux's pty and its alacritty-based emulator, shared with the TUI.
 #[derive(Debug, Default)]
-pub struct InterimBackend;
+pub struct MuxBackend;
 
-impl Backend for InterimBackend {
-    fn spawn_pty(&self, _: &PtySpec) -> std::io::Result<Box<dyn PtyProcess>> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "pty runs need captain-mux's pty (not merged yet)",
-        ))
+impl Backend for MuxBackend {
+    fn spawn_pty(&self, spec: &PtySpec) -> std::io::Result<Box<dyn PtyProcess>> {
+        let pty = captain_mux::pty::Pty::spawn(&captain_mux::pty::PtySpec {
+            argv: spec.argv.clone(),
+            cwd: Some(spec.cwd.clone()),
+            env: captain_mux::pty::Env::Exact(
+                spec.env
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ),
+            cols: spec.cols,
+            rows: spec.rows,
+        })?;
+        let pid = i32::try_from(pty.pid()).map_err(std::io::Error::other)?;
+        let reader = pty.reader()?;
+        Ok(Box::new(MuxPty {
+            pid,
+            reader: Mutex::new(Some(reader)),
+            pty: Mutex::new(pty),
+        }))
     }
 
     fn screen(&self, cols: u16, rows: u16, scrollback: usize) -> Box<dyn Screen> {
-        Box::new(PlainScreen::new(cols, rows, scrollback))
+        Box::new(MuxScreen(captain_mux::screen::Screen::new(
+            cols, rows, scrollback,
+        )))
     }
 }
 
-/// A line buffer, not an emulator: escape sequences are dropped, `\r\n` ends a line. Enough for
-/// headless runs, whose output is plain text the supervisor wrote itself.
+struct MuxPty {
+    pid: i32,
+    reader: Mutex<Option<Box<dyn Read + Send>>>,
+    pty: Mutex<captain_mux::pty::Pty>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl PtyProcess for MuxPty {
+    fn pid(&self) -> i32 {
+        self.pid
+    }
+
+    fn take_reader(&self) -> Option<Box<dyn Read + Send>> {
+        lock(&self.reader).take()
+    }
+
+    fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
+        lock(&self.pty).write(bytes)
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        if let Err(e) = lock(&self.pty).resize(cols, rows) {
+            tracing::debug!(pid = self.pid, error = %e, "pty resize failed");
+        }
+    }
+
+    /// Reaped by pid, not through the pty's own `wait`: that needs the pty exclusively, and the
+    /// lock would then block every write until the child exits.
+    fn wait(&self) -> Exit {
+        use nix::sys::wait::{WaitStatus, waitpid};
+        let pid = nix::unistd::Pid::from_raw(self.pid);
+        loop {
+            match waitpid(pid, None) {
+                Ok(WaitStatus::Exited(_, code)) => {
+                    return Exit {
+                        code: Some(code),
+                        signal: None,
+                    };
+                }
+                Ok(WaitStatus::Signaled(_, sig, _)) => {
+                    return Exit {
+                        code: None,
+                        signal: Some(sig as i32),
+                    };
+                }
+                Ok(_) | Err(nix::errno::Errno::EINTR) => {}
+                // Already reaped (ECHILD): nothing more to learn.
+                Err(_) => {
+                    return Exit {
+                        code: None,
+                        signal: None,
+                    };
+                }
+            }
+        }
+    }
+}
+
+struct MuxScreen(captain_mux::screen::Screen);
+
+impl Screen for MuxScreen {
+    fn write(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.0.write(bytes).reply
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.0.resize(cols, rows);
+    }
+
+    fn size(&self) -> (u16, u16) {
+        self.0.size()
+    }
+
+    fn probe(&self) -> ScreenProbe {
+        let p = self.0.probe();
+        ScreenProbe {
+            lines: p.lines,
+            cursor: Cursor {
+                row: usize::from(p.cursor.row),
+                col: usize::from(p.cursor.col),
+            },
+            cols: p.cols,
+            rows: p.rows,
+        }
+    }
+
+    fn text(&self, n: usize) -> String {
+        self.0.text(n)
+    }
+
+    fn snapshot_ansi(&self, scrollback: bool) -> String {
+        self.0.snapshot_ansi(scrollback)
+    }
+
+    fn at_ground(&self) -> bool {
+        self.0.at_ground()
+    }
+}
+
+/// A line buffer, not an emulator: escape sequences are dropped, `\r\n` ends a line.
 #[derive(Debug)]
 pub struct PlainScreen {
     cols: u16,

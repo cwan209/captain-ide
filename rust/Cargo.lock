@@ -242,6 +242,7 @@ dependencies = [
  "base64",
  "captain-adapters",
  "captain-core",
+ "captain-mux",
  "captain-protocol",
  "futures-util",
  "nix 0.30.1",
