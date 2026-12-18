@@ -656,11 +656,19 @@ mod control {
             },
         );
         o.send("\x02%");
-        let Reply::List { windows } = ok(&o, &Request::List) else {
-            panic!("not a list");
+        // The key travels through the client process; the list request does not, so wait.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let windows = loop {
+            let Reply::List { windows } = ok(&o, &Request::List) else {
+                panic!("not a list");
+            };
+            if windows[0].panes.len() == 3 {
+                break windows;
+            }
+            assert!(Instant::now() < deadline, "no split: {windows:?}");
+            thread::sleep(Duration::from_millis(50));
         };
         let panes = &windows[0].panes;
-        assert_eq!(panes.len(), 3, "{panes:?}");
         assert_eq!(panes[0].tag.as_deref(), Some("sidebar"));
         assert_eq!(panes[0].cols, 20);
         assert!(panes[2].focused, "new pane takes focus: {panes:?}");
