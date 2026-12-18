@@ -68,7 +68,7 @@ fn real_main() -> anyhow::Result<ExitCode> {
             if server::connect(&socket).is_err() {
                 start_server(&socket)?;
             }
-            let reason = client::attach(&socket, first_cmd)?;
+            let reason = client::attach(&socket, first_cmd, None)?;
             let _ = writeln!(std::io::stdout(), "[capi-mux: {reason}]");
             Ok(ExitCode::SUCCESS)
         }

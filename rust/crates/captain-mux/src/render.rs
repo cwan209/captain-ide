@@ -5,13 +5,16 @@
 use std::fmt::Write as _;
 
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, CursorShape};
 
 use crate::layout::{Rect, Split};
-use crate::pane::Pane;
+use alacritty_terminal::Term;
+use alacritty_terminal::term::cell::Cell;
+
+use crate::screen::{Collector, Screen};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Col {
@@ -157,8 +160,8 @@ fn sat_u8(v: usize) -> u8 {
     u8::try_from(v).unwrap_or(u8::MAX)
 }
 
-fn map_color(c: Color, pane: &Pane) -> Col {
-    let colors = pane.term.colors();
+fn map_color(c: Color, term: &Term<Collector>) -> Col {
+    let colors = term.colors();
     let lookup = |i: usize, fallback: Col| match colors[i] {
         Some(rgb) => Col::Rgb(rgb.r, rgb.g, rgb.b),
         None => fallback,
@@ -176,6 +179,14 @@ fn map_color(c: Color, pane: &Pane) -> Col {
                 _ => lookup(n, Col::Default),
             }
         }
+    }
+}
+
+pub(crate) fn cell_style(cell: &Cell, term: &Term<Collector>) -> Style {
+    Style {
+        fg: map_color(cell.fg, term),
+        bg: map_color(cell.bg, term),
+        attrs: map_flags(cell.flags),
     }
 }
 
@@ -202,8 +213,10 @@ fn map_flags(f: Flags) -> u16 {
 }
 
 /// Copies one pane's visible grid (honouring scrollback offset) into `frame` at `rect`.
-pub fn draw_pane(frame: &mut Frame, pane: &Pane, rect: Rect, focused: bool) {
-    let grid = pane.term.grid();
+pub fn draw_pane(frame: &mut Frame, screen: &Screen, rect: Rect, focused: bool) {
+    let term = screen.term();
+    let grid = term.grid();
+    let selection = screen.selection_range();
     let offset = i32::try_from(grid.display_offset()).unwrap_or(i32::MAX);
     let rows = sat_u16(grid.screen_lines()).min(rect.h);
     let cols = sat_u16(grid.columns()).min(rect.w);
@@ -239,10 +252,14 @@ pub fn draw_pane(frame: &mut Frame, pane: &Pane, rect: Rect, focused: bool) {
                 FCell {
                     ch,
                     zw,
-                    style: Style {
-                        fg: map_color(cell.fg, pane),
-                        bg: map_color(cell.bg, pane),
-                        attrs: map_flags(cell.flags),
+                    style: {
+                        let mut st = cell_style(cell, term);
+                        if selection
+                            .is_some_and(|r| r.contains(Point::new(line, Column(usize::from(x)))))
+                        {
+                            st.attrs ^= INVERSE;
+                        }
+                        st
                     },
                     width,
                 },
@@ -263,12 +280,12 @@ pub fn draw_pane(frame: &mut Frame, pane: &Pane, rect: Rect, focused: bool) {
             },
         );
     }
-    if focused && offset == 0 && pane.term.mode().contains(TermMode::SHOW_CURSOR) {
-        let c = pane.term.grid().cursor.point;
+    if focused && offset == 0 && term.mode().contains(TermMode::SHOW_CURSOR) {
+        let c = grid.cursor.point;
         let cx = sat_u16(c.column.0);
         let cy = u16::try_from(c.line.0.max(0)).unwrap_or(u16::MAX);
         if cx < rect.w && cy < rect.h {
-            let style = pane.term.cursor_style();
+            let style = term.cursor_style();
             frame.cursor = Some((rect.x + cx, rect.y + cy, style.shape, style.blinking));
         }
     }
@@ -341,7 +358,7 @@ fn cluster_span(row: &[FCell], x: usize, end: usize) -> usize {
     if row[x].width == 1 { j + 2 - x } else { 1 }
 }
 
-fn sgr(out: &mut String, s: Style) {
+pub(crate) fn sgr(out: &mut String, s: Style) {
     out.push_str("\x1b[0");
     for (bit, code) in [
         (BOLD, "1"),
