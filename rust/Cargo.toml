@@ -12,6 +12,8 @@ publish = false
 
 [workspace.dependencies]
 captain-protocol = { path = "crates/captain-protocol" }
+captain-client = { path = "crates/captain-client" }
+captain-daemon = { path = "crates/captain-daemon" }
 jsonschema = { version = "0.66", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

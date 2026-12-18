@@ -7,3 +7,4 @@ coverage/
 test-results/
 playwright-report/
 packages/protocol/api/
+rust/crates/captain-cli/cli-meta.json
