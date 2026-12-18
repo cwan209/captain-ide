@@ -11,7 +11,10 @@ use captain_core::domains::tasks::{
     AddDepParams, ApproveParams, DeleteParams, HistoryParams, IdParams, LogParams, MoveParams,
     TaskTreeParams, UpdateParams,
 };
-use captain_core::{AddCommentParams, CommentListParams, TaskCreateParams, TaskPhase};
+use captain_core::{
+    AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams,
+    TaskCreateParams, TaskPhase,
+};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -380,9 +383,51 @@ impl Tasks {
         Ok(json!({ "removed": removed, "skipped": skipped }))
     }
 
-    /// The cleanup jobs a crash left pending (startup, §5.9 step 3).
+    /// Startup after recovery: the cleanup jobs a crash left pending (§5.9 step 3), then the
+    /// orphan scan (step 4), which lists and asks but never deletes.
     pub async fn run_pending_cleanups(&self) -> Result<(), CaptainError> {
-        cleanup::run_cleanups(&self.store, &self.worktrees, &self.rt.config.runs_dir, None).await
+        cleanup::run_cleanups(&self.store, &self.worktrees, &self.rt.config.runs_dir, None).await?;
+        self.report_orphans()
+    }
+
+    /// One open ask at a time says what was found; the person removes what they confirm with
+    /// `capi orphans remove`.
+    pub fn report_orphans(&self) -> Result<(), CaptainError> {
+        let mut all = cleanup::orphan_run_dirs(&self.store, &self.rt.config.runs_dir);
+        all.extend(self.worktrees.orphans()?);
+        if all.is_empty() {
+            return Ok(());
+        }
+        tracing::warn!(orphans = ?all, "orphans found");
+        let open = self.store.query(|c| {
+            c.ask_list(&AskListParams {
+                state: Some(AskState::Open),
+                limit: Some(1000),
+                ..AskListParams::default()
+            })
+        })?;
+        if open.items.iter().any(|a| a.body.starts_with(ORPHAN_ASK)) {
+            return Ok(());
+        }
+        let mut shown: Vec<String> = all.iter().take(20).map(|p| format!("- {p}")).collect();
+        if all.len() > 20 {
+            shown.push(format!("- … and {} more", all.len() - 20));
+        }
+        let p = CreateAskParams {
+            body: format!(
+                "{ORPHAN_ASK} ({}):\n{}\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{{\"paths\":[…]}}' --yes` for the ones to go.",
+                all.len(),
+                shown.join("\n")
+            ),
+            task_id: None,
+            run_id: None,
+            kind: None,
+            route_to: None,
+            request_id: None,
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        Ok(())
     }
 
     #[must_use]
@@ -394,6 +439,8 @@ impl Tasks {
         }
     }
 }
+
+const ORPHAN_ASK: &str = "Captain found files no task or run accounts for";
 
 macro_rules! sync_cmd {
     ($reg:expr, $me:expr, $method:literal, $p:ty, $f:ident) => {{
@@ -702,5 +749,26 @@ mod tests {
         assert_eq!(repos["workspaceIsRepo"], true);
         let o = h.ok("system.orphans", json!({})).await;
         assert_eq!(o, json!({"runDirs": [], "worktrees": []}));
+    }
+
+    #[tokio::test]
+    async fn startup_asks_once_about_orphans_and_deletes_nothing() {
+        let h = Harness::new(true).await;
+        let stray =
+            h.rt.config
+                .runs_dir
+                .join("r_0123456789abcdef0123456789abcdef");
+        std::fs::create_dir_all(&stray).unwrap();
+        h.domains.tasks.run_pending_cleanups().await.unwrap();
+        h.domains.tasks.run_pending_cleanups().await.unwrap();
+        let asks = h
+            .store
+            .query(|c| c.ask_list(&captain_core::AskListParams::default()))
+            .unwrap()
+            .items;
+        assert_eq!(asks.len(), 1);
+        assert!(asks[0].body.starts_with(super::ORPHAN_ASK));
+        assert!(asks[0].body.contains(stray.to_str().unwrap()));
+        assert!(stray.exists());
     }
 }
