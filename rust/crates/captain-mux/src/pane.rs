@@ -61,6 +61,7 @@ const OUTER_TERMINAL_VARS: &[&str] = &[
 pub struct Pane {
     pub id: PaneId,
     pub tag: Option<String>,
+    pub no_split: bool,
     pub serial: u64,
     pub screen: Screen,
     pty: Pty,
@@ -146,6 +147,7 @@ impl Pane {
         Ok(Pane {
             id,
             tag: None,
+            no_split: false,
             serial,
             screen: Screen::with_colors(cols, rows, SCROLLBACK, colors),
             pty,

@@ -278,6 +278,7 @@ impl Server {
                         let pane = SavedPane {
                             tag: p.tag.clone(),
                             cwd: p.cwd().map(|c| c.to_string_lossy().into_owned()),
+                            no_split: p.no_split,
                         };
                         (p.id, pane)
                     })
@@ -320,6 +321,7 @@ impl Server {
                 let spec = PaneSpec {
                     cwd: sp.cwd.filter(|c| Path::new(c).is_dir()),
                     tag,
+                    no_split: Some(sp.no_split),
                     ..PaneSpec::default()
                 };
                 match self.start_pane(id, &spec, &layout) {
@@ -698,6 +700,7 @@ impl Server {
                 }
             })?;
         pane.tag.clone_from(&spec.tag);
+        pane.no_split = spec.no_split.unwrap_or(false);
         self.panes.insert(id, pane);
         Ok(())
     }
@@ -946,6 +949,9 @@ impl Server {
                     message: format!("{e:#}"),
                 })?;
                 p.tag = spec.tag;
+                if let Some(n) = spec.no_split {
+                    p.no_split = n;
+                }
                 self.restored.remove(&t);
                 self.dirty = true;
                 Ok(Reply::Pane { id: t })
@@ -1174,8 +1180,30 @@ impl Server {
     }
 
     fn split_focused(&mut self, dir: Split) {
-        let target = self.focus();
-        let spec = self.here();
+        // A no-split pane (a sidebar) passes the split to the biggest other pane on screen.
+        let focus = self.focus();
+        let splittable = |id: &PaneId| self.panes.get(id).is_some_and(|p| !p.no_split);
+        let target = if splittable(&focus) {
+            focus
+        } else {
+            let Some((id, _)) = self
+                .rects
+                .iter()
+                .filter(|(id, _)| splittable(id))
+                .max_by_key(|(_, r)| u32::from(r.w) * u32::from(r.h))
+            else {
+                return;
+            };
+            *id
+        };
+        let spec = PaneSpec {
+            cwd: self
+                .panes
+                .get(&target)
+                .and_then(Pane::cwd)
+                .map(|p| p.to_string_lossy().into_owned()),
+            ..PaneSpec::default()
+        };
         if let Err(e) = self.split(target, dir, None, false, &spec, true) {
             log(&format!("split: {e}"));
         }

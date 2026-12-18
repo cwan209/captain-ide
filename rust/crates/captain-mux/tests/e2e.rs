@@ -499,6 +499,15 @@ mod control {
         );
         // Saved before the reply, not on the next 2 s tick.
         assert!(saved(&o).contains("sidebar"), "{}", saved(&o));
+        ok(
+            &o,
+            &Request::NewWindow {
+                name: Some("上线个人博客".into()),
+                tag: Some("task:1".into()),
+                layout: LayoutSpec::Pane(sh("agent:1", "exec sleep 600")),
+                select: Some(false),
+            },
+        );
         o.send("mkdir -p kept-dir && cd kept-dir && echo IN-$(basename $PWD)\r");
         o.wait_for("cd", |s| s.iter().any(|l| l.contains("IN-kept-dir")));
         let state = o.socket.with_extension("layout.json");
@@ -527,7 +536,9 @@ mod control {
         let Reply::List { windows } = ok(&o2, &Request::List) else {
             panic!("not a list");
         };
-        assert_eq!(windows.len(), 1);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[1].name, "上线个人博客");
+        assert_eq!(windows[1].tag.as_deref(), Some("task:1"));
         let panes = &windows[0].panes;
         assert_eq!(panes.len(), 2);
         assert_eq!(panes[0].tag.as_deref(), Some("sidebar"));
@@ -593,6 +604,39 @@ mod control {
             assert!(Instant::now() < deadline, "fg {fg:?} bg {bg:?}");
             thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    #[test]
+    fn prefix_split_on_a_no_split_sidebar_splits_the_main_pane() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let first = windows[0].panes[0].id;
+        ok(
+            &o,
+            &Request::Split {
+                target: Target::Id(first),
+                dir: Split::Horizontal,
+                size: Some(Size::Cells(20)),
+                before: true,
+                pane: PaneSpec {
+                    no_split: Some(true),
+                    ..sh("sidebar", "exec sleep 600")
+                },
+                focus: Some(true),
+            },
+        );
+        o.send("\x02%");
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let panes = &windows[0].panes;
+        assert_eq!(panes.len(), 3, "{panes:?}");
+        assert_eq!(panes[0].tag.as_deref(), Some("sidebar"));
+        assert_eq!(panes[0].cols, 20);
+        assert!(panes[2].focused, "new pane takes focus: {panes:?}");
     }
 
     fn saved(o: &Outer) -> String {
