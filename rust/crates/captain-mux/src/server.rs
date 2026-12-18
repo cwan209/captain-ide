@@ -88,6 +88,8 @@ pub struct Server {
     tx: SyncSender<Ev>,
     drag: Option<Border>,
     mouse_down: Option<PaneId>,
+    /// Pane in which a mouse text selection is being dragged.
+    selecting: Option<PaneId>,
     dirty: bool,
     last_render: Instant,
     bell: Option<(PaneId, Instant)>,
@@ -169,6 +171,7 @@ pub fn run(socket: &Path) -> Result<()> {
         tx,
         drag: None,
         mouse_down: None,
+        selecting: None,
         dirty: false,
         last_render: Instant::now(),
         bell: None,
@@ -855,12 +858,16 @@ impl Server {
                     }
                     return;
                 }
-                if let Some(p) = self.focused()
-                    && p.screen.display_offset() > 0
-                {
-                    p.screen.scroll(Scroll::Bottom);
-                    p.dirty = true;
-                    self.dirty = true;
+                if let Some(p) = self.focused() {
+                    let mut changed = p.screen.clear_selection();
+                    if p.screen.display_offset() > 0 {
+                        p.screen.scroll(Scroll::Bottom);
+                        changed = true;
+                    }
+                    if changed {
+                        p.dirty = true;
+                        self.dirty = true;
+                    }
                 }
                 self.send_focused(&bytes);
             }
@@ -998,11 +1005,11 @@ impl Server {
         self.rects.iter().copied().find(|(_, r)| r.contains(x, y))
     }
 
-    fn mouse(&mut self, button: u16, x: u16, y: u16, press: bool) {
+    /// Border drags; true if the event was one.
+    fn mouse_border(&mut self, button: u16, x: u16, y: u16, press: bool) -> bool {
         let wheel = button & 64 != 0;
         let motion = button & 32 != 0;
         let btn = button & 3;
-
         if let Some(border) = self.drag.clone() {
             if motion {
                 let pos = match border.dir {
@@ -1017,15 +1024,26 @@ impl Server {
             } else if !press {
                 self.drag = None;
             }
-            return;
+            return true;
         }
 
         if press && !motion && !wheel && btn == 0 && !self.zoomed() {
             let area = self.area();
             if let Some(b) = self.layout().and_then(|l| l.border_at(area, x, y)) {
                 self.drag = Some(b);
-                return;
+                return true;
             }
+        }
+
+        false
+    }
+
+    fn mouse(&mut self, button: u16, x: u16, y: u16, press: bool) {
+        let wheel = button & 64 != 0;
+        let motion = button & 32 != 0;
+        let btn = button & 3;
+        if self.mouse_border(button, x, y, press) {
+            return;
         }
 
         let target = if motion || !press {
@@ -1049,38 +1067,65 @@ impl Server {
         let ly = y.saturating_sub(rect.y).min(rect.h.saturating_sub(1));
 
         if wheel {
-            if wants_mouse {
-                pane.write(&encode_mouse(mode, button, lx, ly, true));
-            } else if mode.contains(TermMode::ALT_SCREEN)
-                && mode.contains(TermMode::ALTERNATE_SCROLL)
-            {
-                let up = btn == 0;
-                let key: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
-                    (true, true) => b"\x1bOA",
-                    (true, false) => b"\x1b[A",
-                    (false, true) => b"\x1bOB",
-                    (false, false) => b"\x1b[B",
-                };
-                for _ in 0..3 {
-                    pane.write(key);
-                }
-            } else {
-                let delta = if btn == 0 { 3 } else { -3 };
-                pane.screen.scroll(Scroll::Delta(delta));
-                pane.dirty = true;
+            if wheel_event(pane, mode, button, lx, ly) {
                 self.dirty = true;
             }
             return;
         }
 
-        if press && !motion {
+        // Text selection: in panes that don't take the mouse, or with Shift held (as in tmux and
+        // most terminals, Shift overrides a program's mouse mode). Alt makes it a block.
+        let shift = button & 4 != 0;
+        if self.selecting == Some(id) {
+            if motion {
+                pane.screen.select_update(lx, ly);
+                pane.dirty = true;
+                self.dirty = true;
+            } else if !press {
+                let text = pane.screen.selection_text();
+                if text.is_none() {
+                    pane.screen.clear_selection();
+                }
+                self.selecting = None;
+                self.mouse_down = None;
+                self.dirty = true;
+                if let Some(t) = text {
+                    self.copy(&t);
+                }
+            }
+            return;
+        }
+        if press && !motion && btn == 0 && (!wants_mouse || shift) {
+            pane.screen.select_start(lx, ly, button & 8 != 0);
+            pane.dirty = true;
+            self.selecting = Some(id);
             self.mouse_down = Some(id);
             if cur_focus != id
                 && let Some(w) = self.windows.get_mut(active)
             {
                 w.focus = id;
-                self.dirty = true;
             }
+            // One selection at a time: clear the others.
+            for p in self.panes.values_mut() {
+                if p.id != id && p.screen.clear_selection() {
+                    p.dirty = true;
+                }
+            }
+            self.dirty = true;
+            return;
+        }
+
+        if press && !motion {
+            self.mouse_down = Some(id);
+            if pane.screen.clear_selection() {
+                pane.dirty = true;
+            }
+            if cur_focus != id
+                && let Some(w) = self.windows.get_mut(active)
+            {
+                w.focus = id;
+            }
+            self.dirty = true;
             if wants_mouse {
                 pane.write(&encode_mouse(mode, button, lx, ly, true));
             }
@@ -1101,6 +1146,31 @@ impl Server {
             pane.write(&encode_mouse(mode, button, lx, ly, false));
         }
         self.mouse_down = None;
+    }
+
+    /// Puts text on the user's clipboard. OSC 52 reaches the clipboard of whatever terminal the
+    /// client runs in (iTerm2, kitty, `WezTerm`…; Terminal.app ignores it), and on macOS `pbcopy`
+    /// covers the machine the server runs on, which for a local session is the same one.
+    fn copy(&mut self, text: &str) {
+        let osc = format!("\x1b]52;c;{}\x07", base64(text.as_bytes()));
+        for c in self.clients.values_mut() {
+            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, osc.as_bytes());
+        }
+        if cfg!(target_os = "macos") {
+            let text = text.to_string();
+            let _ = thread::Builder::new().name("pbcopy".into()).spawn(move || {
+                use std::io::Write as _;
+                if let Ok(mut child) = std::process::Command::new("pbcopy")
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()
+                {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                    let _ = child.wait();
+                }
+            });
+        }
     }
 
     fn compose(&mut self) -> Frame {
@@ -1291,6 +1361,54 @@ fn log(msg: &str) {
     eprintln!("{msg}");
 }
 
+/// A wheel turn: to the program if it takes the mouse, as arrow keys on an alternate screen
+/// that asked for that, else our own scrollback. True if the pane must be repainted.
+fn wheel_event(pane: &mut Pane, mode: TermMode, button: u16, lx: u16, ly: u16) -> bool {
+    // Low two bits are the button: 0 = wheel up, 1 = wheel down.
+    let up = button.is_multiple_of(4);
+    if mode.intersects(TermMode::MOUSE_MODE) {
+        pane.write(&encode_mouse(mode, button, lx, ly, true));
+        false
+    } else if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
+        let key: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
+            (true, true) => b"\x1bOA",
+            (true, false) => b"\x1b[A",
+            (false, true) => b"\x1bOB",
+            (false, false) => b"\x1b[B",
+        };
+        for _ in 0..3 {
+            pane.write(key);
+        }
+        false
+    } else {
+        pane.screen.scroll(Scroll::Delta(if up { 3 } else { -3 }));
+        pane.dirty = true;
+        true
+    }
+}
+
+/// Standard base64, for OSC 52.
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(T[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn encode_mouse(mode: TermMode, button: u16, x: u16, y: u16, press: bool) -> Vec<u8> {
     if mode.contains(TermMode::SGR_MOUSE) {
         let end = if press { 'M' } else { 'm' };
@@ -1315,4 +1433,16 @@ pub fn connect(socket: &Path) -> io::Result<UnixStream> {
         thread::sleep(Duration::from_millis(40));
     }
     Err(last.unwrap_or_else(|| io::Error::other("connect failed")))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_matches_rfc4648() {
+        assert_eq!(super::base64(b""), "");
+        assert_eq!(super::base64(b"f"), "Zg==");
+        assert_eq!(super::base64(b"fo"), "Zm8=");
+        assert_eq!(super::base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(super::base64("中".as_bytes()), "5Lit");
+    }
 }

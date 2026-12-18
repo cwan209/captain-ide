@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
@@ -340,6 +341,58 @@ impl Screen {
         self.term.grid().display_offset()
     }
 
+    /// The grid point under a cell of the pane as currently shown (scrollback view included).
+    fn view_point(&self, col: u16, row: u16) -> Point {
+        let offset = i32::try_from(self.display_offset()).unwrap_or(0);
+        let last_col = self.term.grid().columns().saturating_sub(1);
+        Point::new(
+            Line(i32::from(row) - offset),
+            Column(usize::from(col).min(last_col)),
+        )
+    }
+
+    /// Starts a mouse selection at a cell of the visible pane; `block` selects a rectangle.
+    pub fn select_start(&mut self, col: u16, row: u16, block: bool) {
+        let ty = if block {
+            SelectionType::Block
+        } else {
+            SelectionType::Simple
+        };
+        let p = self.view_point(col, row);
+        self.term.selection = Some(Selection::new(ty, p, Side::Left));
+    }
+
+    pub fn select_update(&mut self, col: u16, row: u16) {
+        let p = self.view_point(col, row);
+        if let Some(sel) = self.term.selection.as_mut() {
+            sel.update(p, Side::Right);
+        }
+    }
+
+    /// Selected text, `None` when nothing (or only an empty span) is selected.
+    #[must_use]
+    pub fn selection_text(&self) -> Option<String> {
+        self.term
+            .selection
+            .as_ref()
+            .filter(|s| !s.is_empty())
+            .and_then(|_| self.term.selection_to_string())
+            .filter(|t| !t.is_empty())
+    }
+
+    /// Clears the selection; true if there was one (so the pane needs a repaint).
+    pub fn clear_selection(&mut self) -> bool {
+        self.term.selection.take().is_some()
+    }
+
+    #[must_use]
+    pub fn selection_range(&self) -> Option<SelectionRange> {
+        self.term
+            .selection
+            .as_ref()
+            .and_then(|s| s.to_range(&self.term))
+    }
+
     fn row_text(&self, line: Line) -> (String, bool) {
         let grid = self.term.grid();
         let row = &grid[line];
@@ -588,6 +641,18 @@ mod tests {
         assert!(!s.at_ground());
         s.write(&"中".as_bytes()[2..]);
         assert!(s.at_ground());
+    }
+
+    #[test]
+    fn mouse_selection_copies_text() {
+        let mut s = Screen::new(20, 3, 10);
+        s.write(b"hello world\r\nsecond line");
+        s.select_start(6, 0, false);
+        s.select_update(5, 1);
+        assert_eq!(s.selection_text().as_deref(), Some("world\nsecond"));
+        assert!(s.selection_range().is_some());
+        assert!(s.clear_selection());
+        assert_eq!(s.selection_text(), None);
     }
 
     #[test]

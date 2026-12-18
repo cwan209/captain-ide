@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, CursorShape};
@@ -216,6 +216,7 @@ fn map_flags(f: Flags) -> u16 {
 pub fn draw_pane(frame: &mut Frame, screen: &Screen, rect: Rect, focused: bool) {
     let term = screen.term();
     let grid = term.grid();
+    let selection = screen.selection_range();
     let offset = i32::try_from(grid.display_offset()).unwrap_or(i32::MAX);
     let rows = sat_u16(grid.screen_lines()).min(rect.h);
     let cols = sat_u16(grid.columns()).min(rect.w);
@@ -251,7 +252,15 @@ pub fn draw_pane(frame: &mut Frame, screen: &Screen, rect: Rect, focused: bool) 
                 FCell {
                     ch,
                     zw,
-                    style: cell_style(cell, term),
+                    style: {
+                        let mut st = cell_style(cell, term);
+                        if selection
+                            .is_some_and(|r| r.contains(Point::new(line, Column(usize::from(x)))))
+                        {
+                            st.attrs ^= INVERSE;
+                        }
+                        st
+                    },
                     width,
                 },
             );

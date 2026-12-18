@@ -25,11 +25,20 @@ use alacritty_terminal::vte::ansi::Processor;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[derive(Clone)]
-struct Replies(Sender<String>);
+struct Replies(Sender<String>, Arc<Mutex<Option<String>>>);
 impl EventListener for Replies {
     fn send_event(&self, e: Event) {
-        if let Event::PtyWrite(s) = e {
-            let _ = self.0.send(s);
+        match e {
+            Event::PtyWrite(s) => {
+                let _ = self.0.send(s);
+            }
+            // What the mux put on the "user's" clipboard with OSC 52.
+            Event::ClipboardStore(_, text) => {
+                if let Ok(mut c) = self.1.lock() {
+                    *c = Some(text);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -49,6 +58,7 @@ impl Dimensions for Size {
 
 struct Outer {
     term: Arc<Mutex<Term<Replies>>>,
+    clipboard: Arc<Mutex<Option<String>>>,
     writer: Box<dyn Write + Send>,
     replies: Receiver<String>,
     socket: PathBuf,
@@ -104,13 +114,14 @@ impl Outer {
         let mut reader = pair.master.try_clone_reader().expect("reader");
         let writer = pair.master.take_writer().expect("writer");
         let (rtx, rrx) = mpsc::channel();
+        let clipboard = Arc::new(Mutex::new(None));
         let term = Arc::new(Mutex::new(Term::new(
             Config {
                 kitty_keyboard: true,
                 ..Config::default()
             },
             &Size(usize::from(COLS), usize::from(ROWS)),
-            Replies(rtx),
+            Replies(rtx, Arc::clone(&clipboard)),
         )));
         let t2 = Arc::clone(&term);
         thread::spawn(move || {
@@ -127,6 +138,7 @@ impl Outer {
         });
         Outer {
             term,
+            clipboard,
             writer,
             replies: rrx,
             socket,
@@ -515,4 +527,38 @@ fn split_starts_in_the_focused_shells_directory() {
             .collect();
         right.contains(&want)
     });
+}
+
+#[test]
+fn mouse_drag_selects_and_copies() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("clear; echo 'alpha copy-me-please omega'\r");
+    let s = o.wait_for("text", |s| {
+        s.iter().any(|l| l.starts_with("alpha copy-me-please"))
+    });
+    let row = s
+        .iter()
+        .position(|l| l.starts_with("alpha copy-me-please"))
+        .unwrap_or(0)
+        + 1;
+    // Drag from column 7 to 20 (1-based), over "copy-me-please".
+    o.send(&format!("\x1b[<0;7;{row}M"));
+    o.send(&format!("\x1b[<32;14;{row}M"));
+    o.send(&format!("\x1b[<32;20;{row}M"));
+    o.send(&format!("\x1b[<0;20;{row}m"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        o.pump();
+        let got = o.clipboard.lock().ok().and_then(|c| c.clone());
+        if got.as_deref() == Some("copy-me-please") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "clipboard: {got:?}; {}",
+            o.diag()
+        );
+        thread::sleep(Duration::from_millis(30));
+    }
 }
