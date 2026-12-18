@@ -2,7 +2,6 @@
 
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -133,7 +132,7 @@ fn query_colors() -> (Rgb8, Rgb8, Vec<u8>) {
 }
 
 pub fn attach(socket: &Path, argv: Vec<String>) -> Result<String> {
-    let stream = UnixStream::connect(socket).context("connect")?;
+    let stream = crate::server::connect(socket).context("connect")?;
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
     let mut reader = stream;
 

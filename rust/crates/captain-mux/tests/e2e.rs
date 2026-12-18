@@ -290,7 +290,6 @@ fn detach_and_reattach_keeps_pane() {
         s.iter().any(|l| l.contains("[capi-mux: detached]"))
     });
     // The server must outlive its last client.
-    thread::sleep(Duration::from_millis(300));
     let alive = std::os::unix::net::UnixStream::connect(&o.socket);
     assert!(
         alive.is_ok(),

@@ -100,7 +100,9 @@ pub fn run(socket: &Path) -> Result<()> {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
     if socket.exists() {
-        if UnixStream::connect(socket).is_ok() {
+        // Only a socket nobody answers on is stale. A live server that refuses one connect
+        // (seen once on macOS CI) must not lose its socket to us: that orphans every pane.
+        if connect(socket).is_ok() {
             anyhow::bail!("a server is already listening on {}", socket.display());
         }
         std::fs::remove_file(socket)?;
@@ -899,6 +901,16 @@ fn encode_mouse(mode: TermMode, button: u16, x: u16, y: u16, press: bool) -> Vec
     }
 }
 
+/// Connects, retrying briefly: a refused connect is not proof that no server is there.
 pub fn connect(socket: &Path) -> io::Result<UnixStream> {
-    UnixStream::connect(socket)
+    let mut last = None;
+    for _ in 0..5 {
+        match UnixStream::connect(socket) {
+            Ok(s) => return Ok(s),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(e),
+            Err(e) => last = Some(e),
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("connect failed")))
 }
