@@ -108,6 +108,9 @@ impl Outer {
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "$ ");
         cmd.env("ENV", "");
+        // As if started from Terminal.app; panes must not see these (see shell_sees_its_own_terminal).
+        cmd.env("TERM_PROGRAM", "Apple_Terminal");
+        cmd.env("TERM_SESSION_ID", "outer-window-1");
         // A UTF-8 locale for the inner shell: macOS /bin/sh (bash) mangles typed CJK
         // into "--------" when LANG is empty (e.g. under a launchd/agent environment).
         cmd.env("LANG", "en_US.UTF-8");
@@ -313,6 +316,33 @@ fn throughput_flood_renders_last_line() {
     assert!(took < Duration::from_secs(10));
 }
 
+/// A client that never reads (a frozen terminal) must not stall the server for everyone else.
+#[test]
+fn a_client_that_stops_reading_does_not_block_others() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    let mut stuck = std::os::unix::net::UnixStream::connect(&o.socket).expect("connect");
+    let hello = captain_mux::proto::Hello {
+        cols: COLS,
+        rows: ROWS,
+        ..captain_mux::proto::Hello::default()
+    };
+    captain_mux::proto::write_frame(
+        &mut stuck,
+        captain_mux::proto::HELLO,
+        &serde_json::to_vec(&hello).expect("json"),
+    )
+    .expect("hello");
+    // Hundreds of whole-screen repaints: far more than any socket buffer holds.
+    o.send(
+        "i=0; while [ $i -lt 150 ]; do seq -f '%090.0f' $i $((i+40)); i=$((i+1)); sleep 0.01; done; echo DONE-WITH-STUCK\r",
+    );
+    o.wait_for("repaints finished despite the stuck client", |s| {
+        s.iter().any(|l| l == "DONE-WITH-STUCK")
+    });
+    drop(stuck);
+}
+
 #[test]
 fn detach_and_reattach_keeps_pane() {
     let mut o = Outer::start(&["/bin/sh"]);
@@ -339,6 +369,14 @@ fn detach_and_reattach_keeps_pane() {
     o2.wait_for("same shell", |s| {
         s.iter().any(|l| l == "before-detach") && s.iter().any(|l| l == "after-reattach")
     });
+}
+
+#[test]
+fn shell_sees_its_own_terminal() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("echo \"S=[$TERM_SESSION_ID] P=[$TERM_PROGRAM]\"\r");
+    o.wait_for("env", |s| s.iter().any(|l| l == "S=[] P=[capi-mux]"));
 }
 
 #[test]
@@ -486,6 +524,17 @@ mod control {
                 focus: Some(false),
             },
         );
+        // Saved before the reply, not on the next 2 s tick.
+        assert!(saved(&o).contains("sidebar"), "{}", saved(&o));
+        ok(
+            &o,
+            &Request::NewWindow {
+                name: Some("上线个人博客".into()),
+                tag: Some("task:1".into()),
+                layout: LayoutSpec::Pane(sh("agent:1", "exec sleep 600")),
+                select: Some(false),
+            },
+        );
         o.send("mkdir -p kept-dir && cd kept-dir && echo IN-$(basename $PWD)\r");
         o.wait_for("cd", |s| s.iter().any(|l| l.contains("IN-kept-dir")));
         let state = o.socket.with_extension("layout.json");
@@ -514,7 +563,9 @@ mod control {
         let Reply::List { windows } = ok(&o2, &Request::List) else {
             panic!("not a list");
         };
-        assert_eq!(windows.len(), 1);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[1].name, "上线个人博客");
+        assert_eq!(windows[1].tag.as_deref(), Some("task:1"));
         let panes = &windows[0].panes;
         assert_eq!(panes.len(), 2);
         assert_eq!(panes[0].tag.as_deref(), Some("sidebar"));
@@ -537,6 +588,90 @@ mod control {
         };
         assert!(!windows[0].panes[0].restored);
         assert!(windows[0].panes[1].restored);
+    }
+
+    /// An agent in a window nobody is looking at must still draw at the real width.
+    #[test]
+    fn background_window_has_the_client_size() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        ok(
+            &o,
+            &Request::NewWindow {
+                name: None,
+                tag: Some("bg".into()),
+                layout: LayoutSpec::Pane(sh("bg-pane", "exec sleep 600")),
+                select: Some(false),
+            },
+        );
+        // A smaller second client shrinks the session; the hidden window must follow.
+        let mut small = std::os::unix::net::UnixStream::connect(&o.socket).expect("connect");
+        let hello = captain_mux::proto::Hello {
+            cols: 60,
+            rows: 20,
+            ..captain_mux::proto::Hello::default()
+        };
+        captain_mux::proto::write_frame(
+            &mut small,
+            captain_mux::proto::HELLO,
+            &serde_json::to_vec(&hello).expect("json"),
+        )
+        .expect("hello");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let Reply::List { windows } = ok(&o, &Request::List) else {
+                panic!("not a list");
+            };
+            let fg = &windows[0].panes[0];
+            let bg = &windows[1].panes[0];
+            assert!(!windows[1].active);
+            if fg.cols == 60 && (bg.cols, bg.rows) == (fg.cols, fg.rows) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "fg {fg:?} bg {bg:?}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn prefix_split_on_a_no_split_sidebar_splits_the_main_pane() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let first = windows[0].panes[0].id;
+        ok(
+            &o,
+            &Request::Split {
+                target: Target::Id(first),
+                dir: Split::Horizontal,
+                size: Some(Size::Cells(20)),
+                before: true,
+                pane: PaneSpec {
+                    no_split: Some(true),
+                    ..sh("sidebar", "exec sleep 600")
+                },
+                focus: Some(true),
+            },
+        );
+        o.send("\x02%");
+        // The key travels through the client process; the list request does not, so wait.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let windows = loop {
+            let Reply::List { windows } = ok(&o, &Request::List) else {
+                panic!("not a list");
+            };
+            if windows[0].panes.len() == 3 {
+                break windows;
+            }
+            assert!(Instant::now() < deadline, "no split: {windows:?}");
+            thread::sleep(Duration::from_millis(50));
+        };
+        let panes = &windows[0].panes;
+        assert_eq!(panes[0].tag.as_deref(), Some("sidebar"));
+        assert_eq!(panes[0].cols, 20);
+        assert!(panes[2].focused, "new pane takes focus: {panes:?}");
     }
 
     fn saved(o: &Outer) -> String {
