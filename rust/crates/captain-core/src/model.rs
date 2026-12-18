@@ -1,0 +1,461 @@
+//! The entities core reads and writes, shaped as the protocol's JSON (camelCase), so a value
+//! serializes exactly as the TS daemon sent it. Field order follows the protocol's schemas.
+
+use serde::{Deserialize, Serialize};
+
+use crate::json;
+
+macro_rules! string_enum {
+    ($(#[$m:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        pub enum $name {
+            $(#[serde(rename = $text)] $variant),+
+        }
+
+        impl $name {
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $text),+ }
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+string_enum!(TaskPhase { Draft = "draft", Approved = "approved" });
+string_enum!(
+    /// Only what a person or agent wrote. Display state is derived (§5.2), never stored.
+    TaskIntent { Todo = "todo", Blocked = "blocked", Verify = "verify", Done = "done", Cancelled = "cancelled" }
+);
+string_enum!(
+    /// Derived by core for display. Nobody writes it.
+    DisplayState {
+        Draft = "draft", Todo = "todo", Ready = "ready", Running = "running", Failed = "failed",
+        Blocked = "blocked", Verify = "verify", Done = "done", Cancelled = "cancelled",
+        Archived = "archived",
+    }
+);
+string_enum!(Size { S = "S", M = "M", L = "L" });
+string_enum!(
+    /// Role of an agent run.
+    RunRole { Captain = "captain", Leader = "leader", Worker = "worker", Verifier = "verifier" }
+);
+string_enum!(
+    /// What a run is for when its role does not say (a plan check runs as a verifier, #194).
+    RunPurpose { PlanCheck = "plan_check" }
+);
+string_enum!(
+    /// §6.1. Transitions are [`RunState::can_transition`].
+    RunState {
+        Queued = "queued", Starting = "starting", Working = "working", Idle = "idle",
+        WaitingPermission = "waiting_permission", Errored = "errored", Stuck = "stuck",
+        Exited = "exited", Killed = "killed", Interrupted = "interrupted",
+    }
+);
+string_enum!(Confidence { Certain = "certain", Guessed = "guessed" });
+string_enum!(AskKind {
+    Question = "question", VerifyFail = "verify_fail", Stuck = "stuck", PlanReview = "plan_review",
+    Permission = "permission", Interrupted = "interrupted", Event = "event",
+});
+string_enum!(AskState { Open = "open", Answered = "answered", Dismissed = "dismissed" });
+string_enum!(VerdictResult { Pass = "pass", Partial = "partial", Fail = "fail" });
+string_enum!(VerdictStage { Commands = "commands", Verifier = "verifier" });
+string_enum!(
+    /// Where a message to an agent came from (`captain_messages.origin`, §11).
+    Origin { User = "user", Agent = "agent", System = "system", CaptainSay = "captain_say" }
+);
+string_enum!(CaptainMessageKind {
+    UserText = "user_text", AssistantText = "assistant_text", ToolCall = "tool_call", Event = "event",
+});
+string_enum!(CommentField {
+    Title = "title", Brief = "brief", Acceptance = "acceptance", PlanProse = "plan_prose", Node = "node",
+});
+string_enum!(CommentThreadState { Open = "open", Resolved = "resolved", Orphaned = "orphaned" });
+string_enum!(SourceKindName { GithubPr = "github-pr" });
+string_enum!(SourceState { Ok = "ok", Error = "error", Backoff = "backoff" });
+
+impl RunState {
+    /// The run state machine (§6.1), as protocol `RUN_TRANSITIONS`.
+    #[must_use]
+    pub const fn next(self) -> &'static [Self] {
+        use RunState::{
+            Errored, Exited, Idle, Interrupted, Killed, Queued, Starting, Stuck, WaitingPermission,
+            Working,
+        };
+        match self {
+            Queued => &[Starting, Killed],
+            Starting => &[Working, Idle, Errored, Stuck, Exited, Killed, Interrupted],
+            Working => &[
+                Idle,
+                WaitingPermission,
+                Errored,
+                Stuck,
+                Exited,
+                Killed,
+                Interrupted,
+            ],
+            Idle => &[Working, Exited, Killed, Interrupted],
+            WaitingPermission => &[Working, Idle, Errored, Exited, Killed, Interrupted],
+            Errored => &[Working, Idle, Exited, Killed, Interrupted],
+            // A late hook signal brings a stuck run back.
+            Stuck => &[
+                Working,
+                Idle,
+                WaitingPermission,
+                Errored,
+                Exited,
+                Killed,
+                Interrupted,
+            ],
+            // Terminal. Resuming a session creates a new run with resumedFrom set.
+            Exited | Killed | Interrupted => &[],
+        }
+    }
+
+    #[must_use]
+    pub fn can_transition(self, to: Self) -> bool {
+        self.next().contains(&to)
+    }
+
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        self.next().is_empty()
+    }
+
+    /// The run holds a process (counts against concurrency limits).
+    #[must_use]
+    pub const fn is_live(self) -> bool {
+        !matches!(self, Self::Queued) && !self.is_terminal()
+    }
+}
+
+/// A task definition (§5.2). Runs are separate: one task, many runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub parent_id: Option<String>,
+    #[serde(with = "json::num")]
+    pub ord: f64,
+    pub title: String,
+    pub brief: String,
+    pub acceptance: String,
+    pub phase: TaskPhase,
+    pub intent: TaskIntent,
+    pub archived_at: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub size: Option<Size>,
+    pub leader_run_id: Option<String>,
+    pub picked_run_id: Option<String>,
+    /// The repository a top-level task's tree works in (§15.1); null on subtasks and for the
+    /// workspace itself. Events before 1.4.0 have none.
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// A plan option (#108). Events before 1.10.0 have none.
+    #[serde(default)]
+    pub is_option: bool,
+    /// The tree works in no repository (§15.2). Events before 1.13.0 have none.
+    #[serde(default)]
+    pub no_repo: bool,
+    /// CAS version: every write increments it.
+    pub version: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// "blocker blocks blocked".
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDep {
+    pub blocker_id: String,
+    pub blocked_id: String,
+}
+
+/// Aggregates over a subtree, for home-page badges.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskBadges {
+    pub total: i64,
+    pub done: i64,
+    pub running: i64,
+    pub failed: i64,
+    pub asks_for_user: i64,
+    /// Every run on the task and below it, archived children included.
+    #[serde(with = "json::num")]
+    pub cost_usd: f64,
+    pub cost_is_estimate: bool,
+    /// This task's own runs only.
+    #[serde(with = "json::num")]
+    pub own_cost_usd: f64,
+}
+
+/// The newest verdict on a task, as tree views show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerdictBrief {
+    pub stage: VerdictStage,
+    pub result: VerdictResult,
+    pub passed: Option<i64>,
+    pub total: Option<i64>,
+    pub created_at: String,
+}
+
+/// A task plus everything core derives about it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskNode {
+    #[serde(flatten)]
+    pub task: Task,
+    pub display_state: DisplayState,
+    pub ready: bool,
+    pub wave: Option<i64>,
+    pub on_critical_path: bool,
+    pub current_run_id: Option<String>,
+    pub child_count: i64,
+    pub badges: TaskBadges,
+    pub verdict: Option<VerdictBrief>,
+}
+
+/// A run as clients see it (§5.3). Process details and the run token stay in [`RunRecord`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub role: RunRole,
+    #[serde(default)]
+    pub purpose: Option<RunPurpose>,
+    pub adapter: String,
+    pub model: String,
+    pub effort: Option<String>,
+    pub cwd: String,
+    pub session_ref: Option<String>,
+    pub resumed_from: Option<String>,
+    pub state: RunState,
+    pub confidence: Confidence,
+    pub taken_over: bool,
+    pub last_signal: Option<String>,
+    pub last_signal_at: Option<String>,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    #[serde(with = "json::opt_num")]
+    pub cost_usd: Option<f64>,
+    pub cost_is_estimate: bool,
+    pub ctx_tokens: Option<i64>,
+    pub ctx_window: Option<i64>,
+    #[serde(with = "json::opt_num")]
+    pub ctx_pct: Option<f64>,
+    pub diff_stat: Option<String>,
+    pub exit_code: Option<i64>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+}
+
+/// A run as the daemon sees it: the wire [`Run`] plus process details and the run token, which
+/// never leave the daemon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRecord {
+    #[serde(flatten)]
+    pub run: Run,
+    pub pid: Option<i64>,
+    pub pgid: Option<i64>,
+    pub sid: Option<i64>,
+    pub pid_start: Option<String>,
+    pub daemon_epoch: Option<i64>,
+    /// Secret. Never put it in an event payload or a wire response.
+    pub run_token: String,
+    pub log_path: String,
+    pub last_output_at: Option<String>,
+    /// The session's spend before this run, taken off the running total the agent reports, so
+    /// `cost_usd` is what this run spent (#182). Null until the run reports a cost.
+    #[serde(with = "json::opt_num")]
+    pub cost_base_usd: Option<f64>,
+}
+
+/// Summed run costs (§8.3), in USD.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostSum {
+    #[serde(with = "json::num")]
+    pub usd: f64,
+    pub is_estimate: bool,
+    pub sessions: i64,
+}
+
+/// Something that needs an answer (§5.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub run_id: Option<String>,
+    pub kind: AskKind,
+    /// `user`, `captain` or `leader:<run id>`.
+    pub route_to: String,
+    pub author: String,
+    pub body: String,
+    pub answer: Option<String>,
+    pub decision_wiki_id: Option<String>,
+    pub state: AskState,
+    pub created_at: String,
+    pub answered_at: Option<String>,
+    /// Since 1.6.0 (null on older asks).
+    #[serde(default)]
+    pub closed_by: Option<String>,
+    #[serde(default)]
+    pub close_reason: Option<String>,
+}
+
+/// One tree's open asks (`ask.trees`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskTree {
+    pub root_id: String,
+    pub title: String,
+    pub asks: Vec<Ask>,
+}
+
+/// One row of the Captain dock (§11, `captain_messages`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptainMessage {
+    pub id: String,
+    pub run_id: String,
+    pub turn_id: String,
+    pub origin: Origin,
+    pub kind: CaptainMessageKind,
+    pub body: String,
+    pub ok: Option<bool>,
+    pub created_at: String,
+}
+
+/// A Captain checkpoint (§11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checkpoint {
+    pub id: String,
+    pub created_at: String,
+    pub run_id: Option<String>,
+    pub note: String,
+    pub digest: String,
+    pub rotate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comment {
+    pub id: String,
+    pub thread_id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+}
+
+/// Where a quote is in its field's current text, in UTF-16 code units (JS string indexes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentAnchor {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// A thread anchored to quoted text (§5.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentThread {
+    pub id: String,
+    pub task_id: String,
+    pub root_id: String,
+    pub field: CommentField,
+    pub quote: String,
+    pub prefix: String,
+    pub suffix: String,
+    pub state: CommentThreadState,
+    pub label: Option<String>,
+    pub anchor: Option<CommentAnchor>,
+    pub comments: Vec<Comment>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// The prose half of a task's plan (§5.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub root_task_id: String,
+    pub prose: String,
+    pub version: i64,
+    pub approved_at: Option<String>,
+    pub approved_by: Option<String>,
+}
+
+/// Where a task field starts in generated PLAN.md.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSection {
+    pub task_id: String,
+    pub field: CommentField,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// A polled external source (§14).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub id: String,
+    pub name: String,
+    pub kind: SourceKindName,
+    pub config: serde_json::Map<String, serde_json::Value>,
+    pub watch: Option<Vec<String>>,
+    pub interval_sec: i64,
+    pub enabled: bool,
+    pub state: SourceState,
+    pub last_error: Option<String>,
+    pub last_polled_at: Option<String>,
+    pub created_at: String,
+}
+
+/// A subscription (§14.4). `match` and `actions` were checked against the protocol schema by the
+/// caller; core keeps them as JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watch {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub source_id: Option<String>,
+    #[serde(rename = "match")]
+    pub matcher: serde_json::Map<String, serde_json::Value>,
+    pub actions: Vec<serde_json::Value>,
+    pub created_by: String,
+    /// `task_closed`, `forever` or an ISO time.
+    pub until: String,
+    pub paused: bool,
+    pub created_at: String,
+}
+
+/// One verification of a task's work (§5.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Verdict {
+    pub id: String,
+    pub task_id: String,
+    pub run_id: Option<String>,
+    pub verifier_run_id: Option<String>,
+    pub stage: VerdictStage,
+    pub result: VerdictResult,
+    pub passed: Option<i64>,
+    pub total: Option<i64>,
+    pub summary: String,
+    pub created_at: String,
+}
