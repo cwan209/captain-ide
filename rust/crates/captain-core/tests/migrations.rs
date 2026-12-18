@@ -59,7 +59,7 @@ fn fresh_database_has_the_ts_schema() {
     let core = Core::open(&path, &OpenOptions::default()).unwrap().0;
     assert_eq!(
         core.schema_version().unwrap(),
-        i64::from(MIGRATIONS.last().unwrap().version)
+        MIGRATIONS.last().unwrap().version
     );
     drop(core);
     let got = schema(&path);
