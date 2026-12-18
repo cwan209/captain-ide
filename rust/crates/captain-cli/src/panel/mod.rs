@@ -9,7 +9,10 @@ pub mod model;
 pub mod sidebar;
 pub mod store;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long a success notice stays.
+const NOTICE_FOR: Duration = Duration::from_secs(5);
 
 use captain_client::{CallOptions, ClientOptions, Env};
 use captain_protocol::{CaptainError, ErrorCode};
@@ -52,7 +55,12 @@ struct TermGuard;
 impl Drop for TermGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
+        let _ = execute!(
+            std::io::stdout(),
+            DisableMouseCapture,
+            LeaveAlternateScreen,
+            crossterm::cursor::Show
+        );
     }
 }
 
@@ -79,14 +87,21 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
-    execute!(std::io::stdout(), EnterAlternateScreen, EnableMouseCapture)
-        .map_err(|e| io_err(&e))?;
+    execute!(
+        std::io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        crossterm::cursor::Hide
+    )
+    .map_err(|e| io_err(&e))?;
     let mut term =
         Terminal::new(CrosstermBackend::new(std::io::stdout())).map_err(|e| io_err(&e))?;
     let mut ui = Sidebar::default();
     let mut data = model::Data::default();
     let mut pending = Pending::default();
     let mut dirty = true;
+    let mut shown: Option<Notice> = None;
+    let mut shown_at = Instant::now();
     loop {
         while let Ok(d) = store.updates.try_recv() {
             data = d;
@@ -94,6 +109,15 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
         }
         for n in pending.poll() {
             ui.notice = Some(n);
+            dirty = true;
+        }
+        // Success notices fade; errors stay until Esc, since they may need reading twice.
+        if ui.notice != shown {
+            shown.clone_from(&ui.notice);
+            shown_at = Instant::now();
+        } else if ui.notice.as_ref().is_some_and(|n| !n.error) && shown_at.elapsed() >= NOTICE_FOR {
+            ui.notice = None;
+            shown = None;
             dirty = true;
         }
         if dirty {

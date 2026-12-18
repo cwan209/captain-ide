@@ -430,7 +430,8 @@ impl Sidebar {
             let y = inner.y + u16::try_from(i - top).unwrap_or(0);
             self.hits.push((y, n.id.clone()));
             let is_sel = sel.as_deref() == Some(n.id.as_str());
-            let line = task_line(d, n, *depth, is_sel, inner.width as usize);
+            let open = self.expanded.contains(&n.id);
+            let line = task_line(d, n, *depth, is_sel, open, inner.width as usize);
             let style = if is_sel {
                 Style::default().add_modifier(Modifier::REVERSED)
             } else {
@@ -449,9 +450,11 @@ fn dim() -> Style {
 }
 
 /// `▸ 🔄 Title ……… 3/4`, cut to `w` cells with the count kept.
-fn task_line(d: &Data, n: &Node, depth: usize, sel: bool, w: usize) -> Line<'static> {
+fn task_line(d: &Data, n: &Node, depth: usize, sel: bool, open: bool, w: usize) -> Line<'static> {
     let fold = if d.children(&n.id).next().is_none() {
         " "
+    } else if open {
+        "-"
     } else {
         "+"
     };
