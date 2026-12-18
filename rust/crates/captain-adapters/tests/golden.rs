@@ -1,0 +1,165 @@
+//! The Rust Claude Code adapter must reproduce the frozen TS adapter exactly: plans (arguments,
+//! environment, settings and MCP files byte for byte), message delivery, approval replies,
+//! translation of every signal in sequence, and prompt detection. `golden/gen.ts` writes the data.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use captain_adapters::{
+    Adapter, ApprovalDecision, ClaudeCode, Cursor, LaunchPlan, MessageSource, RawSignal,
+    RunContext, RunState, ScreenProbe, SpawnSpec,
+};
+use serde_json::{Value, json};
+
+fn golden() -> Value {
+    serde_json::from_str(include_str!("golden/claude-code.json")).unwrap()
+}
+
+fn plans(g: &Value) -> Vec<(String, LaunchPlan)> {
+    let cc = ClaudeCode::new();
+    g["specs"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, spec)| {
+            let spec: SpawnSpec =
+                serde_json::from_value(spec.clone()).unwrap_or_else(|e| panic!("spec {name}: {e}"));
+            (name.clone(), cc.plan(&spec).unwrap())
+        })
+        .collect()
+}
+
+fn plan_named(g: &Value, name: &str) -> LaunchPlan {
+    plans(g).into_iter().find(|(n, _)| n == name).unwrap().1
+}
+
+#[test]
+fn plans_match() {
+    let g = golden();
+    for (name, plan) in plans(&g) {
+        let want = &g["plans"][&name];
+        let got = serde_json::to_value(&plan).unwrap();
+        for key in want.as_object().unwrap().keys() {
+            assert_eq!(got[key], want[key], "plan {name}: {key}");
+        }
+        assert_eq!(got, *want, "plan {name}");
+    }
+}
+
+#[test]
+fn too_long_inbox_path_is_refused() {
+    let g = golden();
+    let mut spec: SpawnSpec = serde_json::from_value(g["specs"]["plainWorker"].clone()).unwrap();
+    spec.run_dir = format!("/{}", "d".repeat(100));
+    let err = ClaudeCode::new().plan(&spec).unwrap_err();
+    assert_eq!(json!(err.0), g["tooLong"]);
+}
+
+#[test]
+fn sends_match() {
+    let g = golden();
+    let cc = ClaudeCode::new();
+    for name in ["worker", "captain"] {
+        let plan = plan_named(&g, name);
+        let ctx = RunContext {
+            run_id: "r_0123456789abcdef0123456789abcdef",
+            state: RunState::Idle,
+            plan: &plan,
+        };
+        let want = &g["sends"][name];
+        let user = cc.send(
+            &ctx,
+            "hello\nworld \u{1b}[201~ done",
+            "m_1",
+            MessageSource::User,
+        );
+        assert_eq!(
+            serde_json::to_value(user.unwrap()).unwrap(),
+            want["user"],
+            "{name} user"
+        );
+        let relay = cc.send(&ctx, "[agent] run ended", "m_2", MessageSource::Relay);
+        assert_eq!(
+            serde_json::to_value(relay.unwrap()).unwrap(),
+            want["relay"],
+            "{name} relay"
+        );
+        assert_eq!(
+            serde_json::to_value(cc.interrupt(&ctx)).unwrap(),
+            want["interrupt"],
+            "{name}"
+        );
+        assert_eq!(
+            serde_json::to_value(cc.exit(&ctx)).unwrap(),
+            want["exit"],
+            "{name} exit"
+        );
+    }
+    let a = &g["approvals"];
+    let reply = |allow, message: Option<&str>| {
+        json!(cc.approval_reply(&ApprovalDecision {
+            allow,
+            message: message.map(str::to_owned)
+        }))
+    };
+    assert_eq!(reply(true, None), a["allow"]);
+    assert_eq!(reply(false, None), a["deny"]);
+    assert_eq!(reply(false, Some("not now")), a["denyWhy"]);
+}
+
+fn raw(v: &Value) -> RawSignal {
+    match v["source"].as_str().unwrap() {
+        "hook" => RawSignal::Hook {
+            name: v["name"].as_str().unwrap().to_owned(),
+            data: v["data"].clone(),
+        },
+        "stream" => RawSignal::Stream {
+            data: v["data"].clone(),
+        },
+        _ => RawSignal::Screen(serde_json::from_value(v["data"].clone()).unwrap()),
+    }
+}
+
+#[test]
+fn translation_matches_in_sequence() {
+    let g = golden();
+    let cc = ClaudeCode::new();
+    let worker = plan_named(&g, "worker");
+    let captain = plan_named(&g, "captain");
+    for (i, case) in g["translate"].as_array().unwrap().iter().enumerate() {
+        let plan = if case["plan"] == "worker" {
+            &worker
+        } else {
+            &captain
+        };
+        let state: RunState = serde_json::from_value(case["state"].clone()).unwrap();
+        let ctx = RunContext {
+            run_id: "r_0123456789abcdef0123456789abcdef",
+            state,
+            plan,
+        };
+        let got = serde_json::to_value(cc.translate(&raw(&case["raw"]), &ctx)).unwrap();
+        assert_eq!(got, case["events"], "signal #{i}: {}", case["raw"]);
+    }
+}
+
+#[test]
+fn prompt_detection_matches() {
+    let g = golden();
+    let cc = ClaudeCode::new();
+    for p in g["prompts"].as_array().unwrap() {
+        let screen: ScreenProbe = serde_json::from_value(p["screen"].clone()).unwrap();
+        assert_eq!(
+            json!(cc.is_at_input_prompt(&screen)),
+            p["atPrompt"],
+            "{}",
+            p["screen"]
+        );
+    }
+    // Typing at a prompt the cursor is not on is never "at prompt".
+    let off = ScreenProbe {
+        lines: vec!["> ".into()],
+        cursor: Cursor { row: 5, col: 2 },
+        cols: 80,
+        rows: 24,
+    };
+    assert!(!cc.is_at_input_prompt(&off));
+}
