@@ -1,10 +1,10 @@
 # 提案：Captain v2，整体换成 Rust，每个 pane 都是真 session
 
-> 状态：提案，等 Luke 拍板。2026-12-18。只是方案，不改代码。
+> 状态：**Luke 12/18 已批准，按 §12 开工。** 2026-12-18。
 > 起因：Luke 12/18 自己用 `capi tui` 一天后说"这样不行"。他要的效果像 herdr 和 cmux：里面起的 session 就是真 session，
 > 框框能像 tmux 一样分屏、拖动改大小，Captain 默认就是真终端。
 > 12/18 通话里定了：**自己做多路复用器**（不用 tmux）；**用 Rust**；**daemon 一起换**；**现有 TS 版不改，直接重写**（Q3）。
-> 分工见 §12，真机测试并行见 §13；真机测试不放进 CI（Luke 12/18）。等 Luke 看过分工再开工。
+> 分工见 §12，真机测试并行见 §13；真机测试不放进 CI（Luke 12/18）。
 > 这是**设计变更**，覆盖 TECH_DESIGN §2（技术选型）、§4（代码结构）、§6（pty 归谁）、§11（Captain 无界面 + 对话坞），
 > 以及 TUI 提案 PR #88 的界面结构。
 
@@ -171,13 +171,13 @@ captaind（Rust，一个进程）
 
 已定（12/18 通话）：自己做多路复用器；Rust；daemon 一起换。
 
-- **Q1**：公司电脑上能不能跑一个我们自己编、没签名的二进制？R0 时给你一个小测试程序，你跑一下就知道。
-- **Q2**：重写期间 TS 版只修 bug，M4.5 浏览器和 M5 模型实验顺延 6–8 周，可以吗？
+- ~~Q1~~ 先不管（Luke 12/18：公司电脑先不管）。测试小程序不做，以后需要再说。
+- ~~Q2~~ 已定：可以接受，M4.5、M5 顺延 6–8 周，重写期间 TS 版不改。
 - ~~Q3~~ 已定：TS 版不改，直接重写。
 - **Q4**：网页版保持 React/TS 不换（建议）？
 - **Q5**：先出里程碑 A（新 TUI，后台还是 TS daemon，第 3 周左右能用）再切 daemon（建议），还是 daemon 和 TUI 一起切？
 - ~~Q6~~ 已定：真机测试不放进 CI，继续在 Mac mini 上跑（按 §13 并行）。
-- **Q7**：§12 的分工（6 条线、3 个里程碑）可以就开工吗？
+- ~~Q7~~ 已定：按 §12 开工（Luke 12/18 "直接重写"）。
 
 ## 12. 分工：几条线、谁管什么、什么顺序
 
@@ -203,7 +203,7 @@ Cargo workspace 放在仓库的 `rust/` 下，和 `packages/` 并列（TS 版原
 
 | 线 | 名字 | 负责 | 前置 | 估算 |
 |---|---|---|---|---|
-| **L0** | 地基（本线程） | workspace、CI（Linux + macOS 编译）、Rust 版 CLAUDE.md 规则、`captain-protocol`（对照快照）、黑盒测试双跑开关（harness 用环境变量选 TS 或 Rust）、公司电脑测试小程序（Q1）、整体计划和集成 | 无 | 3–4 天，**第 1–2 天先交 workspace + protocol**，别的线才能开 |
+| **L0** | 地基（本线程） | workspace、CI（Linux + macOS 编译）、Rust 版 CLAUDE.md 规则、`captain-protocol`（对照快照）、黑盒测试双跑开关（harness 用环境变量选 TS 或 Rust）、整体计划和集成 | 无 | 3–4 天，**第 1–2 天先交 workspace + protocol**，别的线才能开 |
 | **L1** | mux | `captain-mux` + 独立的 `capi-mux` 二进制：R0 保真度测试（中文、emoji、Shift+Enter、鼠标、吞吐、CPU，alacritty vs libghostty），再做 R2 全部 | 无（第 1 天就开） | 10–13 天 |
 | **L2** | core | `captain-core`：所有迁移（能打开你现有的库）、命令层、权限表 | L0 的 protocol | 5–7 天 |
 | **L3** | daemon 运行时 | socket/WS 服务、鉴权、事件总线、订阅续传、supervisor（接 mux）、adapters、runs、恢复/对账、Captain（真终端默认、inbox、轮换） | L2 的库 API；mux 先用桩，L1 的库稳定后换上 | 10–12 天 |
