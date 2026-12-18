@@ -486,6 +486,8 @@ mod control {
                 focus: Some(false),
             },
         );
+        // Saved before the reply, not on the next 2 s tick.
+        assert!(saved(&o).contains("sidebar"), "{}", saved(&o));
         o.send("mkdir -p kept-dir && cd kept-dir && echo IN-$(basename $PWD)\r");
         o.wait_for("cd", |s| s.iter().any(|l| l.contains("IN-kept-dir")));
         let state = o.socket.with_extension("layout.json");

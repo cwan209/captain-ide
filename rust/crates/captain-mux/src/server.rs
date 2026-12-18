@@ -484,7 +484,16 @@ impl Server {
             proto::CONTROL => {
                 self.hold_save = false;
                 let resp: Response = match serde_json::from_slice::<Request>(payload) {
-                    Ok(req) => self.control(req),
+                    Ok(req) => {
+                        let changes = !matches!(req, Request::List);
+                        let resp = self.control(req);
+                        // Saved before the reply: a caller that sees Ok can rely on the layout
+                        // surviving a crash right after.
+                        if changes && resp.is_ok() {
+                            self.save();
+                        }
+                        resp
+                    }
                     Err(e) => Err(ControlError {
                         code: ErrorCode::Invalid,
                         message: e.to_string(),
@@ -1009,6 +1018,8 @@ impl Server {
                     bytes.split_at(1)
                 };
                 self.prefix_command(cid, prefix_key(key));
+                // Splits, windows and kills are on disk before the next key, not up to 2 s later.
+                self.save();
                 if !rest.is_empty() {
                     self.send_focused(rest);
                 }
