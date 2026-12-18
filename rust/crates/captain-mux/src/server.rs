@@ -54,8 +54,59 @@ struct OuterModes {
     mouse_motion: bool,
 }
 
+/// Frames to one client, written by its own thread. The server never blocks on a client: one
+/// that stops reading (a stuck terminal, a test that never reads) would otherwise freeze every
+/// pane once its socket buffer is full, which on macOS is only a few KiB.
+struct ClientOut {
+    tx: SyncSender<(u8, Vec<u8>)>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SendError {
+    /// The client is behind; this frame was dropped.
+    Full,
+    Gone,
+}
+
+impl ClientOut {
+    fn new(id: ClientId, mut stream: UnixStream) -> ClientOut {
+        let (tx, rx) = mpsc::sync_channel::<(u8, Vec<u8>)>(64);
+        // Bounds how long a server that is exiting waits for a client that stopped reading.
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+        let thread = thread::Builder::new()
+            .name(format!("client-out-{id}"))
+            .spawn(move || {
+                for (kind, payload) in rx {
+                    if proto::write_frame(&mut stream, kind, &payload).is_err() {
+                        return;
+                    }
+                }
+            })
+            .ok();
+        ClientOut { tx, thread }
+    }
+
+    /// Waits until everything queued (an EXIT frame, say) is written or the client is gone.
+    fn finish(self) {
+        drop(self.tx);
+        if let Some(t) = self.thread {
+            let _ = t.join();
+        }
+    }
+
+    fn send(&self, kind: u8, payload: &[u8]) -> Result<(), SendError> {
+        self.tx
+            .try_send((kind, payload.to_vec()))
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => SendError::Full,
+                mpsc::TrySendError::Disconnected(_) => SendError::Gone,
+            })
+    }
+}
+
 struct Client {
-    stream: UnixStream,
+    stream: ClientOut,
     tok: Tokenizer,
     prefix: bool,
     paste: bool,
@@ -210,6 +261,9 @@ pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
     }
     let result = server.main_loop(&rx);
     server.save();
+    for (_, c) in std::mem::take(&mut server.clients) {
+        c.stream.finish();
+    }
     let _ = std::fs::remove_file(socket);
     result
 }
@@ -246,7 +300,7 @@ impl Server {
             }
             if started && self.windows.is_empty() {
                 for c in self.clients.values_mut() {
-                    let _ = proto::write_frame(&mut c.stream, proto::EXIT, b"all panes closed");
+                    let _ = c.stream.send(proto::EXIT, b"all panes closed");
                 }
                 return Ok(());
             }
@@ -367,7 +421,7 @@ impl Server {
                 self.clients.insert(
                     id,
                     Client {
-                        stream,
+                        stream: ClientOut::new(id, stream),
                         tok: Tokenizer::default(),
                         prefix: false,
                         paste: false,
@@ -404,7 +458,7 @@ impl Server {
                     if !pass.is_empty() {
                         // Only attached terminals: a control connection expects just its reply.
                         for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
-                            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, &pass);
+                            let _ = c.stream.send(proto::OUTPUT, &pass);
                         }
                     }
                 }
@@ -458,12 +512,10 @@ impl Server {
                     });
                     if let Err(e) = self.new_window(None, None, &layout, true) {
                         log(&format!("first window: {e}"));
-                        if let Some(c) = self.clients.get_mut(&id) {
-                            let _ = proto::write_frame(
-                                &mut c.stream,
-                                proto::EXIT,
-                                format!("could not start: {e}").as_bytes(),
-                            );
+                        if let Some(c) = self.clients.get(&id) {
+                            let _ = c
+                                .stream
+                                .send(proto::EXIT, format!("could not start: {e}").as_bytes());
                         }
                     }
                 }
@@ -502,10 +554,10 @@ impl Server {
                     }),
                 };
                 // A control connection is one request; dropping it closes the socket.
-                if let Some(mut c) = self.clients.remove(&id)
+                if let Some(c) = self.clients.remove(&id)
                     && let Ok(body) = serde_json::to_vec(&resp)
                 {
-                    let _ = proto::write_frame(&mut c.stream, proto::CONTROL_REPLY, &body);
+                    let _ = c.stream.send(proto::CONTROL_REPLY, &body);
                 }
             }
             _ => {}
@@ -1134,8 +1186,8 @@ impl Server {
                 self.select_window(i);
             }
             PrefixKey::Char('d') => {
-                if let Some(mut c) = self.clients.remove(&cid) {
-                    let _ = proto::write_frame(&mut c.stream, proto::EXIT, b"detached");
+                if let Some(c) = self.clients.remove(&cid) {
+                    let _ = c.stream.send(proto::EXIT, b"detached");
                 }
                 self.fit_size();
             }
@@ -1362,7 +1414,7 @@ impl Server {
     fn copy(&mut self, text: &str) {
         let osc = format!("\x1b]52;c;{}\x07", base64(text.as_bytes()));
         for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
-            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, osc.as_bytes());
+            let _ = c.stream.send(proto::OUTPUT, osc.as_bytes());
         }
         if cfg!(target_os = "macos") {
             let text = text.to_string();
@@ -1543,11 +1595,16 @@ impl Server {
                 out.push_str("\x1b[0m\x1b[H\x1b[2J");
             }
             out.push_str(&crate::render::diff(c.prev.as_ref(), &frame));
-            if proto::write_frame(&mut c.stream, proto::OUTPUT, out.as_bytes()).is_err() {
-                dead.push(id);
-                continue;
+            match c.stream.send(proto::OUTPUT, out.as_bytes()) {
+                Ok(()) => c.prev = Some(frame),
+                // The diff was dropped, so the client's screen is unknown: repaint it whole.
+                Err(SendError::Full) => {
+                    c.prev = None;
+                    c.modes = None;
+                    self.dirty = true;
+                }
+                Err(SendError::Gone) => dead.push(id),
             }
-            c.prev = Some(frame);
         }
         for id in dead {
             self.clients.remove(&id);

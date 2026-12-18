@@ -316,6 +316,33 @@ fn throughput_flood_renders_last_line() {
     assert!(took < Duration::from_secs(10));
 }
 
+/// A client that never reads (a frozen terminal) must not stall the server for everyone else.
+#[test]
+fn a_client_that_stops_reading_does_not_block_others() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    let mut stuck = std::os::unix::net::UnixStream::connect(&o.socket).expect("connect");
+    let hello = captain_mux::proto::Hello {
+        cols: COLS,
+        rows: ROWS,
+        ..captain_mux::proto::Hello::default()
+    };
+    captain_mux::proto::write_frame(
+        &mut stuck,
+        captain_mux::proto::HELLO,
+        &serde_json::to_vec(&hello).expect("json"),
+    )
+    .expect("hello");
+    // Hundreds of whole-screen repaints: far more than any socket buffer holds.
+    o.send(
+        "i=0; while [ $i -lt 400 ]; do seq -f '%090.0f' $i $((i+40)); i=$((i+1)); sleep 0.005; done; echo DONE-WITH-STUCK\r",
+    );
+    o.wait_for("repaints finished despite the stuck client", |s| {
+        s.iter().any(|l| l == "DONE-WITH-STUCK")
+    });
+    drop(stuck);
+}
+
 #[test]
 fn detach_and_reattach_keeps_pane() {
     let mut o = Outer::start(&["/bin/sh"]);
