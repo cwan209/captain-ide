@@ -29,6 +29,8 @@ export default tseslint.config(
       'coverage/**',
       'design/**',
       'docs/**',
+      // The Rust workspace has its own checks (cargo fmt, clippy); its TS golden generators run with node.
+      'rust/**',
     ],
   },
 

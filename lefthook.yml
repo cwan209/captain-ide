@@ -8,6 +8,8 @@ pre-commit:
       stage_fixed: true
     - name: eslint
       glob: '*.{ts,tsx,js,cjs,mjs}'
+      # rust/ is ignored by eslint.config.js (its TS golden generators run with node only).
+      exclude: 'rust/**'
       run: pnpm exec eslint --max-warnings 0 {staged_files}
     - name: rustfmt
       glob: 'rust/**/*.rs'
