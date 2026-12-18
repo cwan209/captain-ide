@@ -95,6 +95,7 @@ pub(crate) struct Entry {
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
     current: &'static str,
+    http: Vec<axum::Router>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -181,6 +182,20 @@ impl Registry {
             },
         );
         Ok(())
+    }
+
+    /// HTTP routes on the browser shell's port (the OAuth redirect, the agents' MCP proxy).
+    /// They sit behind its Host check, and `/mcp/*` refuses any request with an Origin; every
+    /// other check (auth, methods) is the route's own. Unused when the browser shell is off.
+    pub fn http(&mut self, router: axum::Router) {
+        self.http.push(router);
+    }
+
+    /// Every domain's routes in one router.
+    pub(crate) fn take_http(&mut self) -> axum::Router {
+        std::mem::take(&mut self.http)
+            .into_iter()
+            .fold(axum::Router::new(), axum::Router::merge)
     }
 
     pub(crate) fn get(&self, method: &str) -> Option<&Entry> {

@@ -16,6 +16,7 @@ use crate::config::DaemonConfig;
 use crate::events::{EventLog, MemoryEventLog};
 use crate::permissions::{ScopeLookup, TaskRef};
 use crate::terminal::{NoTerminals, TerminalHost};
+use crate::web::WebPorts;
 
 /// The startup phase (TECH_DESIGN §7.2), as `system.status` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -47,6 +48,7 @@ pub struct Runtime {
     scope: OnceLock<Arc<dyn ScopeLookup>>,
     runs: OnceLock<Arc<dyn RunRegistry>>,
     terminals: OnceLock<Arc<dyn TerminalHost>>,
+    web: OnceLock<WebPorts>,
 }
 
 impl std::fmt::Debug for dyn EventLog {
@@ -105,6 +107,7 @@ impl Runtime {
             scope: OnceLock::new(),
             runs: OnceLock::new(),
             terminals: OnceLock::new(),
+            web: OnceLock::new(),
         })
     }
 
@@ -130,6 +133,23 @@ impl Runtime {
 
     pub fn set_epoch(&self, epoch: u64) {
         self.epoch.store(epoch, Ordering::SeqCst);
+    }
+
+    /// The browser shell's ports once it listens; `None` while starting, when off, or when its
+    /// port was taken.
+    #[must_use]
+    pub fn web_ports(&self) -> Option<WebPorts> {
+        self.web.get().copied()
+    }
+
+    /// The browser shell's port, for links and OAuth redirects.
+    #[must_use]
+    pub fn web_port(&self) -> Option<u16> {
+        self.web_ports().map(|p| p.port)
+    }
+
+    pub(crate) fn set_web_ports(&self, ports: WebPorts) {
+        let _ = self.web.set(ports);
     }
 
     // Plugs: each is set once, before the daemon serves. Setting one twice is a wiring bug.

@@ -25,6 +25,9 @@ pub struct DaemonConfig {
     pub test: bool,
     /// Browser shell port; `None` is off (off by default in test mode).
     pub web_port: Option<u16>,
+    /// The built browser UI: `CAPTAIN_UI_DIR`, else `ui/` beside the binary, else the repo's
+    /// `packages/ui/dist-web` when the binary runs from `rust/target/*/`.
+    pub ui_dir: PathBuf,
     pub default_model: String,
     pub captain_model: String,
     env: BTreeMap<String, String>,
@@ -69,6 +72,7 @@ impl DaemonConfig {
             None if home.ends_with(".captain") => Some(4797),
             None => Some(4798),
         };
+        let ui_dir = get("CAPTAIN_UI_DIR").map_or_else(default_ui_dir, |d| cwd.join(d));
         let default_model = get("CAPTAIN_DEFAULT_MODEL").unwrap_or("opus").to_owned();
         let captain_model =
             get("CAPTAIN_CAPTAIN_MODEL").map_or_else(|| default_model.clone(), str::to_owned);
@@ -85,6 +89,7 @@ impl DaemonConfig {
             build_hash: get("CAPTAIN_BUILD_HASH").unwrap_or("dev").to_owned(),
             test,
             web_port,
+            ui_dir,
             default_model,
             captain_model,
             home,
@@ -125,6 +130,22 @@ impl DaemonConfig {
         }
         self.var(name).and_then(|raw| raw.parse().ok())
     }
+}
+
+fn default_ui_dir() -> PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let beside = exe_dir.join("ui");
+    if beside.is_dir() {
+        return beside;
+    }
+    exe_dir
+        .ancestors()
+        .map(|a| a.join("packages/ui/dist-web"))
+        .find(|d| d.is_dir())
+        .unwrap_or(beside)
 }
 
 #[cfg(test)]

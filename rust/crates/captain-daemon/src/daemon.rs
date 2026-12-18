@@ -14,6 +14,7 @@ use crate::domains::system::System;
 use crate::runtime::{Phase, Runtime};
 use crate::server::socket::{Acquired, acquire_socket, still_owner};
 use crate::server::{ConnectionOptions, serve_connection};
+use crate::web::{Web, WebDeps, start_web};
 
 /// How often the daemon checks that its socket file was not replaced by another daemon.
 const OWNER_CHECK: Duration = Duration::from_secs(5);
@@ -29,6 +30,7 @@ pub enum Outcome {
 pub struct Daemon {
     rt: Arc<Runtime>,
     domains: Vec<Arc<dyn Domain>>,
+    web: Arc<Web>,
 }
 
 impl std::fmt::Debug for Daemon {
@@ -46,13 +48,16 @@ impl Daemon {
     /// A daemon with the runtime's own `system` domain.
     #[must_use]
     pub fn new(rt: Arc<Runtime>) -> Self {
+        let web = Arc::new(Web::new(&rt));
         let mut d = Self {
             rt,
             domains: Vec::new(),
+            web: Arc::clone(&web),
         };
         d.add(Arc::new(System {
             limits: crate::domains::system::AgentLimits::default(),
         }));
+        d.add(web);
         d
     }
 
@@ -79,7 +84,9 @@ impl Daemon {
 
     /// Serve until `rt.shutdown` is cancelled.
     pub async fn serve(self) -> Result<Outcome, CaptainError> {
-        let registry = Arc::new(self.registry()?);
+        let mut registry = self.registry()?;
+        let http = registry.take_http();
+        let registry = Arc::new(registry);
         let rt = Arc::clone(&self.rt);
         let path = rt.config.socket_path.clone();
         let (listener, inode) = match acquire_socket(&path).await? {
@@ -88,6 +95,7 @@ impl Daemon {
         };
         tracing::info!(socket = %path.display(), missing = registry.missing().len(), "serving");
         let dispatcher = Dispatcher::new(Arc::clone(&rt), registry);
+        let web_dispatcher = dispatcher.clone();
 
         let accept_rt = Arc::clone(&rt);
         let accept = tokio::spawn(async move {
@@ -144,6 +152,11 @@ impl Daemon {
             }
             started.push(Arc::clone(d));
         }
+        if let Some(port) = rt.config.web_port
+            && !rt.shutdown.is_cancelled()
+        {
+            self.start_web(port, web_dispatcher, http).await;
+        }
         if !rt.shutdown.is_cancelled() && rt.phase() == Phase::Starting {
             rt.set_phase(Phase::Ready);
         }
@@ -158,6 +171,27 @@ impl Daemon {
             let _ = std::fs::remove_file(&path);
         }
         Ok(Outcome::Stopped)
+    }
+}
+
+impl Daemon {
+    /// A taken port costs the browser version, not the daemon (§9.4).
+    async fn start_web(&self, port: u16, dispatcher: Dispatcher, extra: axum::Router) {
+        let deps = WebDeps {
+            rt: Arc::clone(&self.rt),
+            dispatcher,
+            auth: Arc::clone(&self.web.auth),
+            confirm: Arc::clone(&self.web.confirm),
+            ui_dir: self.rt.config.ui_dir.clone(),
+            extra,
+        };
+        match start_web(deps, port).await {
+            Ok(ports) => {
+                self.rt.set_web_ports(ports);
+                tracing::info!(port = ports.port, confirm_port = ?ports.confirm_port, "browser version listening");
+            }
+            Err(e) => tracing::warn!(error = %e, port, "browser version not started"),
+        }
     }
 }
 

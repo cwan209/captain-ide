@@ -17,6 +17,7 @@ pub mod permissions;
 pub mod runtime;
 pub mod server;
 pub mod terminal;
+pub mod web;
 
 pub use caller::{Caller, CallerRun};
 pub use config::DaemonConfig;
