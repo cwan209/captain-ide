@@ -103,6 +103,15 @@ pub trait RunControl: Send + Sync {
     fn notify_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
 }
 
+/// Captain's inbox as the runs domain forwards to it (the Captain domain implements it), so the
+/// business domains keep talking to [`RunControl`] alone.
+pub trait CaptainInbox: Send + Sync {
+    /// The person's words wrapped by the daemon; starts Captain when it is off.
+    fn relay<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
+    /// Agent or daemon input; dropped when Captain is not running.
+    fn notify<'a>(&'a self, origin: Origin, text: &'a str) -> BoxFuture<'a, ()>;
+}
+
 /// Until the runs domain is plugged in nothing can start.
 #[derive(Debug)]
 pub struct NoRuns;

@@ -670,6 +670,38 @@ impl Runs {
         })
     }
 
+    /// Claude would stop at its trust dialog in `dir` (TS `Supervisor.trustBlocked`): untrusted,
+    /// and not a directory Captain made itself, whose trust the daemon may write.
+    pub async fn trust_blocked(&self, dir: &str) -> bool {
+        use supervisor::trust::{
+            GrantOptions, TrustState, claude_trust, grant_claude_trust, is_captain_owned,
+        };
+        let Some(home) = self.opts.host_env.get("HOME").map(PathBuf::from) else {
+            return false;
+        };
+        let dir = dir.to_owned();
+        let root = self.opts.worktrees_dir.clone();
+        let backup_dir = self.opts.backups_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            if claude_trust(&dir, &home) != TrustState::Untrusted {
+                return false;
+            }
+            if !is_captain_owned(Path::new(&dir), &root) {
+                return true;
+            }
+            grant_claude_trust(
+                std::slice::from_ref(&dir),
+                &GrantOptions {
+                    home: home.clone(),
+                    backup_dir,
+                },
+            );
+            claude_trust(&dir, &home) == TrustState::Untrusted
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     pub async fn start_run(&self, req: StartRunRequest, actor: &str) -> Result<Run, CaptainError> {
         self.start_run_as(req, actor, None).await
     }

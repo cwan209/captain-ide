@@ -345,7 +345,15 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
         Arc::new(crate::supervisor::MuxBackend),
         run_opts,
     )?;
-    daemon.add(runs);
+    daemon.add(Arc::clone(&runs) as Arc<dyn Domain>);
+    // After runs: it resumes Captain once runs are reconciled, and stops before runs stop.
+    daemon.add(crate::domains::captain::CaptainDomain::build(
+        rt,
+        &store,
+        &runs,
+        crate::domains::captain::CaptainOptions::from_config(&rt.config),
+        safe_mode,
+    ));
     daemon.add(crate::domains::events::Events::new(
         Arc::clone(rt),
         Arc::clone(&store),

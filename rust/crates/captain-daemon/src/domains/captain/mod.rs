@@ -1,0 +1,163 @@
+//! The Captain domain (§11): the `captain.*` methods over [`Captain`], ported from TS
+//! `packages/daemon/src/domains/captain` and the `captain.*` handlers of `server/handlers.ts`.
+
+pub mod chat;
+pub mod checkpoint;
+pub mod news;
+pub mod service;
+pub mod skills;
+
+use std::sync::Arc;
+
+use captain_core::CaptainHistoryParams;
+use captain_protocol::{CaptainError, ErrorCode};
+use serde::Deserialize;
+use serde_json::json;
+
+pub use service::{Captain, CaptainOptions, Mode, captain_policy, drafts_dir, language_nudge};
+
+use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::runs::RunsDomain;
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+#[derive(Debug, Deserialize)]
+struct TextParams {
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckpointParams {
+    note: String,
+    rotate: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawParams {
+    run_id: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TerminalParams {
+    on: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Empty {}
+
+pub struct CaptainDomain {
+    pub captain: Arc<Captain>,
+    safe_mode: bool,
+}
+
+impl std::fmt::Debug for CaptainDomain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptainDomain").finish_non_exhaustive()
+    }
+}
+
+impl CaptainDomain {
+    /// Builds Captain on the runs domain and plugs it in as the runs domain's Captain inbox.
+    #[must_use]
+    pub fn build(
+        rt: &Arc<Runtime>,
+        store: &Arc<Store>,
+        runs: &Arc<RunsDomain>,
+        opts: CaptainOptions,
+        safe_mode: bool,
+    ) -> Arc<Self> {
+        let captain = Captain::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&runs.runs),
+            opts,
+        );
+        captain.listen();
+        runs.plug_captain(Arc::clone(&captain) as Arc<dyn crate::run_control::CaptainInbox>);
+        Arc::new(Self { captain, safe_mode })
+    }
+}
+
+macro_rules! handler {
+    ($reg:expr, $me:expr, $method:literal, |$c:ident, $p:ident : $pt:ty, $call:ident| $body:expr) => {{
+        let outer = Arc::clone(&$me.captain);
+        $reg.method($method, move |$p: $pt, $call: Call| {
+            let $c = Arc::clone(&outer);
+            async move { $body }
+        })?;
+    }};
+}
+
+impl Domain for CaptainDomain {
+    fn name(&self) -> &'static str {
+        "captain"
+    }
+
+    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+        let c = Arc::clone(&self.captain);
+        reg.sync("captain.status", move |_: Empty, _: &Call| c.status())?;
+        handler!(reg, self, "captain.send", |c, p: TextParams, _call| {
+            let (turn_id, run_id, outcome) = c.send(&p.text).await?;
+            Ok::<_, CaptainError>(json!({ "turnId": turn_id, "runId": run_id, "outcome": outcome }))
+        });
+        let c = Arc::clone(&self.captain);
+        reg.sync("captain.say", move |p: TextParams, call: &Call| {
+            let Some(run) = &call.caller.run else {
+                return Err(CaptainError::new(
+                    ErrorCode::Forbidden,
+                    "only Captain may say",
+                ));
+            };
+            c.say(&run.id, &p.text)
+        })?;
+        let c = Arc::clone(&self.captain);
+        reg.sync(
+            "captain.history",
+            move |p: CaptainHistoryParams, _: &Call| c.history(&p),
+        )?;
+        handler!(reg, self, "captain.raw", |c, p: RawParams, _call| c
+            .raw(p.run_id.as_deref(), p.limit)
+            .await);
+        handler!(
+            reg,
+            self,
+            "captain.terminal",
+            |c, p: TerminalParams, _call| c.terminal(p.on).await
+        );
+        handler!(
+            reg,
+            self,
+            "captain.checkpoint",
+            |c, p: CheckpointParams, call| {
+                let caller = call.caller.run.as_ref().map(|r| r.id.clone());
+                c.checkpoint(caller.as_deref(), &p.note, p.rotate).await
+            }
+        );
+        let c = Arc::clone(&self.captain);
+        reg.sync("captain.prime", move |_: Empty, _: &Call| c.prime())
+    }
+
+    /// After the runs domain reconciled: resume Captain if the last daemon left it running.
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        Box::pin(async move {
+            if self.safe_mode {
+                return Ok(());
+            }
+            if let Err(e) = self.captain.recover().await {
+                tracing::warn!(error = %e, "captain recovery failed");
+            }
+            self.captain.start_timers();
+            Ok(())
+        })
+    }
+
+    /// Before the runs domain stops every process (domains stop in reverse order).
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            self.captain.before_shutdown().await;
+            self.captain.dispose();
+        })
+    }
+}

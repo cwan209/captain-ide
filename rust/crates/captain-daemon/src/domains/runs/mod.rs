@@ -133,6 +133,8 @@ pub struct RunsDomain {
     /// Cleanup jobs a crash left pending run once recovery is done (§5.9 step 3).
     tasks: Option<Arc<crate::domains::tasks::Tasks>>,
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Plugged by the Captain domain once it is built.
+    captain: std::sync::OnceLock<Arc<dyn crate::run_control::CaptainInbox>>,
 }
 
 impl std::fmt::Debug for RunsDomain {
@@ -165,11 +167,17 @@ impl RunsDomain {
             limits: tasks.map(|t| Arc::clone(&t.limits)),
             tasks: tasks.map(|t| Arc::clone(&t.tasks)),
             reaper: Mutex::new(None),
+            captain: std::sync::OnceLock::new(),
         });
         rt.plug_run_control(Arc::clone(&me) as Arc<dyn RunControl>)?;
         rt.plug_runs(Arc::clone(&me) as Arc<dyn RunRegistry>)?;
         rt.plug_terminals(Arc::clone(&me) as Arc<dyn TerminalHost>)?;
         Ok(me)
+    }
+
+    /// Where `relay_to_captain` and `notify_captain` go from now on.
+    pub fn plug_captain(&self, inbox: Arc<dyn crate::run_control::CaptainInbox>) {
+        let _ = self.captain.set(inbox);
     }
 
     fn start_reaper(self: &Arc<Self>) {
@@ -517,13 +525,22 @@ impl RunControl for RunsDomain {
         self.runs.is_awaiting_approval(ask_id)
     }
 
-    // Captain (its own domain, next) is not running yet: the person reads these in Needs you.
-    fn relay_to_captain<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
-        Box::pin(async { Ok(()) })
+    fn relay_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
+        Box::pin(async move {
+            match self.captain.get() {
+                Some(c) => c.relay(text).await,
+                None => Ok(()),
+            }
+        })
     }
 
-    fn notify_captain<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
-        Box::pin(async { Ok(()) })
+    fn notify_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
+        Box::pin(async move {
+            if let Some(c) = self.captain.get() {
+                c.notify(Origin::System, text).await;
+            }
+            Ok(())
+        })
     }
 }
 

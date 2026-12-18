@@ -1,0 +1,487 @@
+//! Turn assembly for the dock (§11, TS `domains/captain/chat.ts`): which turn each of Captain's
+//! neutral events belongs to. Deterministic and agent-neutral: it reads only [`AgentEvent`].
+//!
+//! Inputs are written in order and answered in order. A message written while Captain works may be
+//! merged into the running turn (spike §3); its `user_input` then says `midTurn` and the running
+//! turn answers both. Stream text and hooks travel separate paths, so the head of the queue is the
+//! fallback whenever an event arrives before the `user_input` that starts its turn.
+
+use std::collections::HashSet;
+
+use captain_adapters::AgentEvent;
+use captain_core::{CaptainMessageKind, Origin};
+
+/// A dock row to record; the service writes it through core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatRow {
+    pub turn_id: String,
+    pub origin: Origin,
+    pub kind: CaptainMessageKind,
+    pub body: String,
+    pub ok: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+struct Turn {
+    id: String,
+    origin: Origin,
+    /// The text as written to Captain (tagged), to recognise its `user_input` event.
+    wire: String,
+    /// As the sender wrote it; `None` for a turn typed in the terminal.
+    text: Option<String>,
+    /// Assistant texts already recorded, so `turn_ended`'s last message isn't recorded twice.
+    texts: HashSet<String>,
+}
+
+/// An input written through the dock that Captain has not answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub origin: Origin,
+    pub text: String,
+}
+
+/// Tag non-person input so Captain knows who is speaking (§11; the role prompt explains the tags).
+#[must_use]
+pub fn wire_text(origin: Origin, text: &str) -> String {
+    match origin {
+        Origin::Agent => format!("[agent] {text}"),
+        Origin::System => format!("[system] {text}"),
+        Origin::User | Origin::CaptainSay => text.to_owned(),
+    }
+}
+
+fn new_turn_id() -> String {
+    let hex: String = captain_protocol::Id::new(captain_protocol::IdKind::CaptainMessage)
+        .as_str()
+        .split_once('_')
+        .map_or_else(String::new, |(_, h)| h.to_owned());
+    if hex.len() < 32 {
+        return hex;
+    }
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+#[derive(Debug, Default)]
+pub struct Chat {
+    pending: Vec<Turn>,
+    /// Index-free: the current turn is kept by id; it may also sit in `pending`.
+    current: Option<Turn>,
+    /// Last answer of the last closed turn: a stream copy arriving after Stop is not a new turn.
+    last_answer: Option<String>,
+}
+
+impl Chat {
+    /// An input about to be written to Captain: its turn id, the wire text and the row to record.
+    /// `extra` goes to Captain only, after the text (the task-sizing skill); the row shows the
+    /// text alone.
+    pub fn input(
+        &mut self,
+        origin: Origin,
+        text: &str,
+        extra: Option<&str>,
+    ) -> (String, String, ChatRow) {
+        let said = wire_text(origin, text);
+        let wire = match extra {
+            Some(x) => format!("{said}\n\n{x}"),
+            None => said,
+        };
+        let turn = Turn {
+            id: new_turn_id(),
+            origin,
+            wire: wire.clone(),
+            text: Some(text.to_owned()),
+            texts: HashSet::new(),
+        };
+        let id = turn.id.clone();
+        self.pending.push(turn);
+        let row = ChatRow {
+            turn_id: id.clone(),
+            origin,
+            kind: CaptainMessageKind::UserText,
+            body: text.to_owned(),
+            ok: None,
+        };
+        (id, wire, row)
+    }
+
+    fn current_is_pending(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|c| self.pending.iter().any(|t| t.id == c.id))
+    }
+
+    /// Inputs written but not yet answered.
+    #[must_use]
+    pub fn pending_turns(&self) -> usize {
+        self.pending.len() + usize::from(self.current.is_some() && !self.current_is_pending())
+    }
+
+    /// The turn a `capi captain say` belongs to: the one Captain is working on, if any.
+    pub fn say_turn(&self) -> String {
+        self.current
+            .as_ref()
+            .or_else(|| self.pending.first())
+            .map_or_else(new_turn_id, |t| t.id.clone())
+    }
+
+    /// Inputs written through the dock that Captain has not answered yet, oldest first.
+    #[must_use]
+    pub fn unanswered(&self) -> Vec<Pending> {
+        let mut turns: Vec<&Turn> = Vec::new();
+        if let Some(c) = &self.current
+            && !self.current_is_pending()
+        {
+            turns.push(c);
+        }
+        turns.extend(self.pending.iter());
+        turns
+            .into_iter()
+            .filter_map(|t| {
+                t.text.as_ref().map(|text| Pending {
+                    origin: t.origin,
+                    text: text.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Captain's process went away: nothing pending will be answered by it.
+    pub fn reset(&mut self) {
+        self.pending.clear();
+        self.current = None;
+        self.last_answer = None;
+    }
+
+    pub fn on_event(&mut self, ev: &AgentEvent) -> Vec<ChatRow> {
+        match ev {
+            AgentEvent::UserInput { text, mid_turn, .. } => self.user_input(text, *mid_turn),
+            AgentEvent::AssistantText { text } => {
+                let Some((id, origin)) = self.active_key() else {
+                    if self.last_answer.as_deref() == Some(text) {
+                        return Vec::new();
+                    }
+                    return self.spontaneous(CaptainMessageKind::AssistantText, text);
+                };
+                self.with_active(|t| {
+                    t.texts.insert(text.clone());
+                });
+                vec![row(
+                    &id,
+                    origin,
+                    CaptainMessageKind::AssistantText,
+                    text,
+                    None,
+                )]
+            }
+            AgentEvent::ToolCall {
+                name, summary, ok, ..
+            } => {
+                let body = if summary.is_empty() { name } else { summary };
+                let (id, origin) = self
+                    .active_key()
+                    .unwrap_or_else(|| self.new_turn(Origin::System));
+                vec![row(&id, origin, CaptainMessageKind::ToolCall, body, *ok)]
+            }
+            AgentEvent::TurnEnded { last_message, .. } => {
+                let mut rows = Vec::new();
+                let last = last_message.as_deref().filter(|s| !s.is_empty());
+                match self.active_key() {
+                    None => {
+                        if let Some(l) = last
+                            && self.last_answer.as_deref() != Some(l)
+                        {
+                            rows.extend(self.spontaneous(CaptainMessageKind::AssistantText, l));
+                        }
+                    }
+                    Some((id, origin)) => {
+                        let seen = self.with_active(|t| last.is_some_and(|l| t.texts.contains(l)));
+                        if let Some(l) = last
+                            && !seen.unwrap_or(false)
+                        {
+                            // Interactive runs (Captain in a terminal) only report the final reply.
+                            rows.push(row(&id, origin, CaptainMessageKind::AssistantText, l, None));
+                        }
+                    }
+                }
+                self.close_active();
+                self.last_answer.clone_from(last_message);
+                rows
+            }
+            AgentEvent::Interrupted => {
+                let Some((id, origin)) = self.active_key() else {
+                    return Vec::new();
+                };
+                self.close_active();
+                vec![row(
+                    &id,
+                    origin,
+                    CaptainMessageKind::Event,
+                    "interrupted",
+                    None,
+                )]
+            }
+            AgentEvent::Error { kind, message, .. } => {
+                let kind = serde_json::to_value(kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                let body = format!("error ({kind}): {message}");
+                match self.active_key() {
+                    None => self.spontaneous(CaptainMessageKind::Event, &body),
+                    Some((id, origin)) => {
+                        vec![row(&id, origin, CaptainMessageKind::Event, &body, None)]
+                    }
+                }
+            }
+            // dontAsk never shows a dialog; a refused call comes back as a failed tool_call.
+            AgentEvent::NeedsApproval { .. }
+            | AgentEvent::SessionStarted { .. }
+            | AgentEvent::TurnStarted
+            | AgentEvent::Blocked { .. }
+            | AgentEvent::SessionEnded { .. }
+            | AgentEvent::Usage { .. } => Vec::new(),
+        }
+    }
+
+    fn user_input(&mut self, text: &str, mid_turn: bool) -> Vec<ChatRow> {
+        // A fresh session's first message may carry the checkpoint brief in front of it.
+        if let Some(i) = self
+            .pending
+            .iter()
+            .position(|t| t.wire == text || text.ends_with(&format!("\n\n{}", t.wire)))
+        {
+            let id = self.pending[i].id.clone();
+            return self.started(&[id], mid_turn);
+        }
+        // Several inputs that queued up while Captain worked can reach it as one prompt (joined,
+        // or wrapped as a queued message). Recording that prompt as the person's turn put agent
+        // and daemon messages in the dock as "you" (#194): match the inputs it carries instead.
+        let carried: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|t| !t.wire.is_empty() && text.contains(&t.wire))
+            .map(|t| t.id.clone())
+            .collect();
+        if !carried.is_empty() {
+            return self.started(&carried, mid_turn);
+        }
+        // Typed into Captain's terminal, or written by someone else. Only the daemon writes the
+        // tags, so a tagged prompt is an agent's or the daemon's even when it matches no input.
+        let (origin, body) = if let Some(rest) = text.strip_prefix("[agent] ") {
+            (Origin::Agent, rest)
+        } else if let Some(rest) = text.strip_prefix("[system] ") {
+            (Origin::System, rest)
+        } else {
+            (Origin::User, text)
+        };
+        let turn = Turn {
+            id: new_turn_id(),
+            origin,
+            wire: text.to_owned(),
+            text: None,
+            texts: HashSet::new(),
+        };
+        let id = turn.id.clone();
+        if !(mid_turn && self.current.is_some()) {
+            self.current = Some(turn);
+        }
+        vec![row(&id, origin, CaptainMessageKind::UserText, body, None)]
+    }
+
+    /// Inputs Captain took in one prompt; the person's, if among them, owns the answer.
+    fn started(&mut self, ids: &[String], mid_turn: bool) -> Vec<ChatRow> {
+        let running = mid_turn && self.current.as_ref().is_some_and(|c| !ids.contains(&c.id));
+        let lead: Option<Turn> = if running {
+            None
+        } else {
+            let turns: Vec<&Turn> = self
+                .pending
+                .iter()
+                .filter(|t| ids.contains(&t.id))
+                .collect();
+            turns
+                .iter()
+                .find(|t| t.origin == Origin::User)
+                .or_else(|| turns.first())
+                .map(|t| (*t).clone())
+        };
+        let lead_id = lead.as_ref().map(|t| t.id.clone());
+        // Merged into the running turn (or into the lead): that turn's answer covers these too.
+        self.pending
+            .retain(|t| Some(&t.id) == lead_id.as_ref() || !ids.contains(&t.id));
+        if lead.is_some() {
+            self.current = lead;
+        }
+        Vec::new()
+    }
+
+    fn active_key(&self) -> Option<(String, Origin)> {
+        self.current
+            .as_ref()
+            .or_else(|| self.pending.first())
+            .map(|t| (t.id.clone(), t.origin))
+    }
+
+    /// Apply `f` to the active turn, in both places it may live.
+    fn with_active<R>(&mut self, mut f: impl FnMut(&mut Turn) -> R) -> Option<R> {
+        let (id, _) = self.active_key()?;
+        let mut out = None;
+        if let Some(c) = self.current.as_mut()
+            && c.id == id
+        {
+            out = Some(f(c));
+        }
+        if let Some(p) = self.pending.iter_mut().find(|t| t.id == id) {
+            let r = f(p);
+            out.get_or_insert(r);
+        }
+        out
+    }
+
+    fn close_active(&mut self) {
+        if let Some((id, _)) = self.active_key() {
+            self.pending.retain(|t| t.id != id);
+        }
+        self.current = None;
+    }
+
+    /// Output nobody asked for (no turn pending): a system turn of its own, open until Stop.
+    fn spontaneous(&mut self, kind: CaptainMessageKind, body: &str) -> Vec<ChatRow> {
+        let (id, origin) = self.new_turn(Origin::System);
+        if kind == CaptainMessageKind::AssistantText
+            && let Some(c) = self.current.as_mut()
+        {
+            c.texts.insert(body.to_owned());
+        }
+        vec![row(&id, origin, kind, body, None)]
+    }
+
+    fn new_turn(&mut self, origin: Origin) -> (String, Origin) {
+        let turn = Turn {
+            id: new_turn_id(),
+            origin,
+            wire: String::new(),
+            text: None,
+            texts: HashSet::new(),
+        };
+        let id = turn.id.clone();
+        // Later output of the same unprompted stretch joins it instead of starting a turn each.
+        self.current = Some(turn);
+        (id, origin)
+    }
+}
+
+fn row(
+    turn_id: &str,
+    origin: Origin,
+    kind: CaptainMessageKind,
+    body: &str,
+    ok: Option<bool>,
+) -> ChatRow {
+    ChatRow {
+        turn_id: turn_id.to_owned(),
+        origin,
+        kind,
+        body: body.to_owned(),
+        ok,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(t: &str) -> AgentEvent {
+        AgentEvent::AssistantText { text: t.into() }
+    }
+
+    fn input(t: &str, mid: bool) -> AgentEvent {
+        AgentEvent::UserInput {
+            text: t.into(),
+            msg_id: None,
+            mid_turn: mid,
+            origin: None,
+        }
+    }
+
+    fn ended(last: Option<&str>) -> AgentEvent {
+        AgentEvent::TurnEnded {
+            last_message: last.map(str::to_owned),
+            background_work: false,
+        }
+    }
+
+    #[test]
+    fn answers_go_under_the_turn_that_asked() {
+        let mut c = Chat::default();
+        let (turn, wire, row0) = c.input(Origin::User, "hi", None);
+        assert_eq!(row0.kind, CaptainMessageKind::UserText);
+        assert_eq!(c.pending_turns(), 1);
+        assert!(c.on_event(&input(&wire, false)).is_empty());
+        let answer = c.on_event(&text("hello"));
+        assert_eq!(answer[0].turn_id, turn);
+        assert_eq!(answer[0].origin, Origin::User);
+        // The final message repeats the streamed text: not recorded twice.
+        assert!(c.on_event(&ended(Some("hello"))).is_empty());
+        assert_eq!(c.pending_turns(), 0);
+        // A stream copy after Stop is not a new turn.
+        assert!(c.on_event(&text("hello")).is_empty());
+    }
+
+    #[test]
+    fn agent_input_is_tagged_and_typed_input_gets_its_own_turn() {
+        let mut c = Chat::default();
+        let (_, wire, _) = c.input(Origin::Agent, "done", None);
+        assert_eq!(wire, "[agent] done");
+        let rows = c.on_event(&input("[system] from nowhere", false));
+        assert_eq!(rows[0].origin, Origin::System);
+        assert_eq!(rows[0].body, "from nowhere");
+        // The agent input is still pending.
+        assert_eq!(c.unanswered().len(), 1);
+    }
+
+    #[test]
+    fn joined_inputs_go_to_the_persons_turn() {
+        let mut c = Chat::default();
+        let (_, a, _) = c.input(Origin::Agent, "run ended", None);
+        let (user, u, _) = c.input(Origin::User, "what now?", None);
+        assert!(c.on_event(&input(&format!("{a}\n{u}"), false)).is_empty());
+        let rows = c.on_event(&ended(Some("answer")));
+        assert_eq!(rows[0].turn_id, user);
+        assert_eq!(c.pending_turns(), 0);
+    }
+
+    #[test]
+    fn interactive_final_reply_is_recorded_once() {
+        let mut c = Chat::default();
+        let (turn, wire, _) = c.input(Origin::User, "x", Some("extra"));
+        assert!(wire.ends_with("\n\nextra"));
+        c.on_event(&input(&format!("brief\n\n{wire}"), false));
+        let rows = c.on_event(&ended(Some("final")));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].turn_id, turn);
+    }
+
+    #[test]
+    fn spontaneous_output_is_one_system_turn() {
+        let mut c = Chat::default();
+        let a = c.on_event(&text("note"));
+        let b = c.on_event(&AgentEvent::ToolCall {
+            name: "Bash".into(),
+            answers: None,
+            summary: String::new(),
+            ok: Some(true),
+            refs: None,
+        });
+        assert_eq!(a[0].turn_id, b[0].turn_id);
+        assert_eq!(b[0].body, "Bash");
+        assert!(c.on_event(&ended(Some("note"))).is_empty());
+    }
+}
