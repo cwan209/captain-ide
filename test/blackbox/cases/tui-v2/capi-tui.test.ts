@@ -1,0 +1,82 @@
+// `capi tui` (v2, V2-RUST §4): the mux with Captain's panes in it, in a real pty against a real
+// daemon. The mux server outlives the client: detaching and starting `capi tui` again comes back to
+// the same windows. Only the Rust capi has it, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
+import { execFileSync } from 'node:child_process';
+import { afterEach, describe, expect, test } from 'vitest';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { ptyCapi } from '../../pty.ts';
+
+const servers: string[] = [];
+
+afterEach(async () => {
+  // The mux server is detached from the test's pty on purpose; stop it by its socket.
+  for (const sock of servers.splice(0)) {
+    try {
+      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+    } catch {
+      // already gone
+    }
+  }
+  await closeAllWorlds();
+});
+
+const ENTER = '\r';
+const PREFIX = '\x02';
+
+describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
+  'v2 mux session',
+  { timeout: 90_000 },
+  () => {
+    test('sidebar and Captain side by side, a window per task, detach and come back', async () => {
+      const w = await world({});
+      servers.push(`${w.home}/mux/sock`);
+      await w.capJson`task new ${'上线个人博客'}`;
+
+      const tui = ptyCapi(w, ['tui'], { cols: 120, rows: 30 });
+      await tui.waitFor('上线个人博客');
+      // The sidebar keeps its fixed width; Captain's pane fills the rest.
+      expect(tui.at('上线个人博客').x).toBeLessThan(32);
+      await tui.waitFor('^b d detach');
+
+      // ⏎ on a task opens its own window with the task's agent terminal.
+      tui.write(ENTER);
+      await tui.waitFor('现在没有 agent 在跑');
+      expect(tui.screen()).not.toContain('m 操作');
+
+      // ^b 0 goes back home.
+      tui.write(`${PREFIX}0`);
+      await tui.waitFor('m 操作');
+
+      // ^b d detaches; the panes keep running in the server.
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+      expect(tui.raw()).toContain('[capi tui: detached]');
+
+      const again = ptyCapi(w, ['tui'], { cols: 120, rows: 30 });
+      await again.waitFor('上线个人博客');
+      again.write(`${PREFIX}1`);
+      await again.waitFor('现在没有 agent 在跑');
+      again.write(`${PREFIX}d`);
+      expect(await again.exited).toBe(0);
+
+      // The mux server dies (reboot, crash): the next capi tui restores the windows and puts the
+      // panels back in them, not bare shells. The mux saves its layout every 2 s.
+      await new Promise((r) => setTimeout(r, 2500));
+      execFileSync('pkill', ['-f', '--', `--mux-server ${w.home}/mux/sock`]);
+      await new Promise((r) => setTimeout(r, 300));
+      const restored = ptyCapi(w, ['tui'], { cols: 120, rows: 30 });
+      await restored.waitFor('上线个人博客');
+      restored.write(`${PREFIX}1`);
+      await restored.waitFor('现在没有 agent 在跑');
+      restored.write(`${PREFIX}d`);
+      expect(await restored.exited).toBe(0);
+    });
+
+    test('refuses to nest inside its own pane', async () => {
+      const w = await world({});
+      const r = await w.capArgv(['tui'], { CAPTAIN_MUX_SOCKET: '/tmp/x' });
+      expect(r.code).not.toBe(0);
+      expect(r.stderr).toContain('already inside capi tui');
+    });
+  },
+);

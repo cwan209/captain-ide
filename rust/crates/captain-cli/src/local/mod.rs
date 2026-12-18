@@ -5,6 +5,7 @@
 pub mod attach;
 pub mod daemon;
 pub mod hook;
+pub mod tui;
 
 use captain_protocol::CaptainError;
 
@@ -39,5 +40,17 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         summary: "Put a run's terminal in this one (raw passthrough). Ctrl+] detaches; the agent keeps running.",
         usage: attach::USAGE,
         run: attach::run,
+    },
+    LocalCommand {
+        path: &["panel"],
+        summary: "A TUI pane program: the sidebar, Captain's terminal, or a task's agent terminal.",
+        usage: crate::panel::USAGE,
+        run: crate::panel::run,
+    },
+    LocalCommand {
+        path: &["tui"],
+        summary: "Open the TUI: sidebar, Captain's terminal and a window per task, all real panes (^b d detaches).",
+        usage: tui::USAGE,
+        run: tui::run,
     },
 ];
