@@ -1485,6 +1485,7 @@ fn walk(dir: &Path, rel: &str, visit: &mut dyn FnMut(&str, &std::fs::Metadata) -
 }
 
 #[cfg(test)]
+#[allow(clippy::many_single_char_names)]
 mod tests {
     use std::path::Path;
 
@@ -1495,7 +1496,6 @@ mod tests {
 
     struct Fx {
         _dir: tempfile::TempDir,
-        ws: PathBuf,
         store: Arc<Store>,
         wt: Arc<Worktrees>,
         problems: Arc<Mutex<Vec<MergeProblem>>>,
@@ -1520,7 +1520,6 @@ mod tests {
         wt.set_on_merge_problem(Arc::new(move |p| p2.lock().unwrap().push(p.clone())));
         Fx {
             _dir: dir,
-            ws,
             store,
             wt,
             problems,
@@ -1658,7 +1657,7 @@ mod tests {
         assert_eq!(s.dirty[0].files, ["x.txt"]);
         assert_eq!(
             s.merged,
-            [w.branch.clone()],
+            std::slice::from_ref(&w.branch),
             "no commits yet: main contains it"
         );
         let e = Worktrees::refuse_dirty(&s, false).unwrap_err();
@@ -1672,7 +1671,7 @@ mod tests {
         let plain = create(&f.store, json!({"title": "notes", "noRepo": true}));
         let place = f.wt.place(&plain.id).await.unwrap();
         assert!(matches!(place, TaskPlace::Plain { .. }));
-        assert_eq!(f.wt.orphans().unwrap(), [stray.clone()]);
+        assert_eq!(f.wt.orphans().unwrap(), std::slice::from_ref(&stray));
         assert!(f.wt.remove_orphan(Path::new(&stray)).await.unwrap());
         assert!(f.wt.orphans().unwrap().is_empty());
         assert!(f.wt.ensure(&plain.id).await.is_err());
