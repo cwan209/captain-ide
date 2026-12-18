@@ -393,6 +393,18 @@ impl Server {
                         self.bell = Some((p.id, Instant::now()));
                     }
                     self.dirty = true;
+                    // The real terminal raises the notification (Dock bounce, banner), as it
+                    // would for the program without us in between.
+                    let mut pass = out.notify.concat();
+                    if out.bell {
+                        pass.push(0x07);
+                    }
+                    if !pass.is_empty() {
+                        // Only attached terminals: a control connection expects just its reply.
+                        for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
+                            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, &pass);
+                        }
+                    }
                 }
             }
             PaneEvent::Exited(serial) => {
@@ -1304,7 +1316,7 @@ impl Server {
     /// covers the machine the server runs on, which for a local session is the same one.
     fn copy(&mut self, text: &str) {
         let osc = format!("\x1b]52;c;{}\x07", base64(text.as_bytes()));
-        for c in self.clients.values_mut() {
+        for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
             let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, osc.as_bytes());
         }
         if cfg!(target_os = "macos") {

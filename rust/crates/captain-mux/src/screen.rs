@@ -237,13 +237,22 @@ pub struct Output {
     pub reply: Vec<u8>,
     pub title: Option<Title>,
     pub bell: bool,
+    /// Desktop notifications the program sent (OSC 9 / 99 / 777, which the emulator does not
+    /// act on), as complete sequences to pass on to the real terminal.
+    pub notify: Vec<Vec<u8>>,
 }
+
+/// Longest OSC we keep while looking for notifications; longer ones (clipboard images) are not
+/// notifications and are only skipped.
+const MAX_OSC: usize = 4096;
 
 pub struct Screen {
     term: Term<Collector>,
     parser: Processor,
     collector: Collector,
     ground: ParseState,
+    /// Body of the OSC being parsed, while it may still be a notification.
+    osc: Option<Vec<u8>>,
     cols: u16,
     rows: u16,
 }
@@ -282,6 +291,7 @@ impl Screen {
             parser: Processor::new(),
             collector,
             ground: ParseState::Ground,
+            osc: None,
             cols,
             rows,
         }
@@ -289,10 +299,45 @@ impl Screen {
 
     pub fn write(&mut self, bytes: &[u8]) -> Output {
         self.parser.advance(&mut self.term, bytes);
+        let mut notify = Vec::new();
         for &b in bytes {
-            self.ground = self.ground.step(b);
+            let prev = self.ground;
+            self.ground = prev.step(b);
+            match (prev, self.ground) {
+                (ParseState::Esc, ParseState::Str) => {
+                    self.osc = (b == b']').then(Vec::new);
+                }
+                (ParseState::Str | ParseState::StrEsc, ParseState::Ground) => {
+                    if let Some(body) = self.osc.take()
+                        && is_notification(&body)
+                    {
+                        let mut seq = b"\x1b]".to_vec();
+                        seq.extend_from_slice(&body);
+                        seq.push(0x07);
+                        notify.push(seq);
+                    }
+                }
+                (ParseState::Str, ParseState::Str) => {
+                    if let Some(body) = &mut self.osc {
+                        if body.len() < MAX_OSC {
+                            body.push(b);
+                        } else {
+                            self.osc = None;
+                        }
+                    }
+                }
+                // ESC then not `\`: the ESC was part of the body.
+                (ParseState::StrEsc, ParseState::Str) => {
+                    if let Some(body) = &mut self.osc {
+                        body.extend_from_slice(&[0x1b, b]);
+                    }
+                }
+                _ => {}
+            }
         }
-        self.collector.with(std::mem::take).into()
+        let mut out: Output = self.collector.with(std::mem::take).into();
+        out.notify = notify;
+        out
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
@@ -594,12 +639,17 @@ pub fn kitty_flags(m: TermMode) -> u8 {
     kitty
 }
 
+fn is_notification(body: &[u8]) -> bool {
+    body.starts_with(b"9;") || body.starts_with(b"99;") || body.starts_with(b"777;notify;")
+}
+
 impl From<Pending> for Output {
     fn from(p: Pending) -> Output {
         Output {
             reply: p.reply,
             title: p.title,
             bell: p.bell,
+            notify: Vec::new(),
         }
     }
 }
@@ -661,6 +711,27 @@ mod tests {
         let out = s.write(b"\x1b]2;hello\x07\x07");
         assert_eq!(out.title, Some(Title::Set("hello".into())));
         assert!(out.bell);
+    }
+
+    #[test]
+    fn notifications_are_kept_for_the_real_terminal() {
+        let mut s = Screen::new(20, 3, 0);
+        let out =
+            s.write(b"a\x1b]9;Claude needs you\x07b\x1b]0;title\x07\x1b]777;notify;T;B\x1b\\");
+        assert_eq!(
+            out.notify,
+            vec![
+                b"\x1b]9;Claude needs you\x07".to_vec(),
+                b"\x1b]777;notify;T;B\x07".to_vec()
+            ]
+        );
+        // Split across writes, as pty reads split them.
+        assert!(s.write(b"\x1b]99;i=1;he").notify.is_empty());
+        assert_eq!(
+            s.write(b"llo\x1b\\").notify,
+            vec![b"\x1b]99;i=1;hello\x07".to_vec()]
+        );
+        assert_eq!(s.probe().lines[0], "ab");
     }
 
     #[test]

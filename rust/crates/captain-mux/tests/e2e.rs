@@ -59,6 +59,8 @@ impl Dimensions for Size {
 struct Outer {
     term: Arc<Mutex<Term<Replies>>>,
     clipboard: Arc<Mutex<Option<String>>>,
+    /// Every byte the client wrote to its terminal, for what the emulator drops (OSC 9).
+    raw: Arc<Mutex<Vec<u8>>>,
     writer: Box<dyn Write + Send>,
     replies: Receiver<String>,
     socket: PathBuf,
@@ -124,6 +126,8 @@ impl Outer {
             Replies(rtx, Arc::clone(&clipboard)),
         )));
         let t2 = Arc::clone(&term);
+        let raw = Arc::new(Mutex::new(Vec::new()));
+        let raw2 = Arc::clone(&raw);
         thread::spawn(move || {
             let _keep = pair.master;
             let mut p: Processor = Processor::new();
@@ -132,6 +136,9 @@ impl Outer {
                 if n == 0 {
                     break;
                 }
+                if let Ok(mut r) = raw2.lock() {
+                    r.extend_from_slice(&buf[..n]);
+                }
                 let Ok(mut t) = t2.lock() else { return };
                 p.advance(&mut *t, &buf[..n]);
             }
@@ -139,6 +146,7 @@ impl Outer {
         Outer {
             term,
             clipboard,
+            raw,
             writer,
             replies: rrx,
             socket,
@@ -331,6 +339,29 @@ fn detach_and_reattach_keeps_pane() {
     o2.wait_for("same shell", |s| {
         s.iter().any(|l| l == "before-detach") && s.iter().any(|l| l == "after-reattach")
     });
+}
+
+#[test]
+fn notifications_reach_the_real_terminal() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("printf '\\033]9;NOTE-FROM-PANE\\033\\\\'; echo; printf '\\007'; echo SENT\r");
+    o.wait_for("printed", |s| s.iter().any(|l| l == "SENT"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let raw = o.raw.lock().expect("raw").clone();
+        let has = |needle: &[u8]| raw.windows(needle.len()).any(|w| w == needle);
+        // Re-sent with BEL as terminator; then the bare BEL in its own frame.
+        if has(b"\x1b]9;NOTE-FROM-PANE\x07") && raw.split(|&b| b == 0x07).count() > 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "not passed through; {}",
+            o.diag()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Manual check: `cargo test --test e2e claude_screen -- --ignored --nocapture` prints what Claude
