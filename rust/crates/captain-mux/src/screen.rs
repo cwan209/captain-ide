@@ -12,6 +12,7 @@ use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::vi_mode::ViMotion;
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
 
 use crate::render::{Style, cell_style, sgr};
@@ -430,6 +431,131 @@ impl Screen {
         self.term.selection.take().is_some()
     }
 
+    /// Copy mode: the keyboard moves a cursor through screen and scrollback (vi keys, as in
+    /// tmux's vi copy mode) instead of reaching the program.
+    #[must_use]
+    pub fn copy_mode(&self) -> bool {
+        self.term.mode().contains(TermMode::VI)
+    }
+
+    pub fn copy_enter(&mut self) {
+        if !self.copy_mode() {
+            self.term.selection = None;
+            self.term.toggle_vi_mode();
+        }
+    }
+
+    pub fn copy_exit(&mut self) {
+        if self.copy_mode() {
+            self.term.toggle_vi_mode();
+        }
+        self.term.selection = None;
+        self.term.scroll_display(Scroll::Bottom);
+    }
+
+    /// The copy cursor in pane cells, when it is on screen.
+    #[must_use]
+    pub fn copy_cursor(&self) -> Option<(u16, u16)> {
+        if !self.copy_mode() {
+            return None;
+        }
+        let p = self.term.vi_mode_cursor.point;
+        let offset = i32::try_from(self.display_offset()).unwrap_or(0);
+        let row = u16::try_from(p.line.0 + offset).ok()?;
+        let col = u16::try_from(p.column.0).ok()?;
+        (row < self.rows && col < self.cols).then_some((col, row))
+    }
+
+    /// Handles keys typed in copy mode. `keys` may hold several keys (fast typing, pastes).
+    pub fn copy_keys(&mut self, keys: &[u8]) -> CopyAction {
+        let mut rest = keys;
+        while !rest.is_empty() {
+            let (key, tail) = split_key(rest);
+            rest = tail;
+            match self.copy_key(key) {
+                CopyAction::Stay => {}
+                done => return done,
+            }
+        }
+        CopyAction::Stay
+    }
+
+    fn copy_key(&mut self, key: &[u8]) -> CopyAction {
+        let half = Scroll::Delta(i32::from(self.rows / 2).max(1));
+        let motion = match key {
+            b"h" | b"\x1b[D" | b"\x1bOD" => Some(ViMotion::Left),
+            b"l" | b"\x1b[C" | b"\x1bOC" => Some(ViMotion::Right),
+            b"k" | b"\x1b[A" | b"\x1bOA" => Some(ViMotion::Up),
+            b"j" | b"\x1b[B" | b"\x1bOB" => Some(ViMotion::Down),
+            b"0" => Some(ViMotion::First),
+            b"$" => Some(ViMotion::Last),
+            b"^" => Some(ViMotion::FirstOccupied),
+            b"w" => Some(ViMotion::SemanticRight),
+            b"b" => Some(ViMotion::SemanticLeft),
+            b"e" => Some(ViMotion::SemanticRightEnd),
+            b"W" => Some(ViMotion::WordRight),
+            b"B" => Some(ViMotion::WordLeft),
+            b"E" => Some(ViMotion::WordRightEnd),
+            b"H" => Some(ViMotion::High),
+            b"M" => Some(ViMotion::Middle),
+            b"L" => Some(ViMotion::Low),
+            _ => None,
+        };
+        if let Some(m) = motion {
+            self.term.vi_motion(m);
+            return CopyAction::Stay;
+        }
+        match key {
+            // Ctrl+U / Ctrl+D half pages, Ctrl+B / Ctrl+F and PgUp / PgDn whole pages.
+            b"\x15" => self.copy_scroll(half),
+            b"\x04" => self.copy_scroll(match half {
+                Scroll::Delta(n) => Scroll::Delta(-n),
+                other => other,
+            }),
+            b"\x02" | b"\x1b[5~" => self.copy_scroll(Scroll::PageUp),
+            b"\x06" | b"\x1b[6~" => self.copy_scroll(Scroll::PageDown),
+            b"g" => {
+                let top = self.term.topmost_line();
+                self.term.vi_goto_point(Point::new(top, Column(0)));
+            }
+            b"G" => {
+                let bottom = self.term.bottommost_line();
+                self.term.vi_goto_point(Point::new(bottom, Column(0)));
+            }
+            b"v" | b"V" | b"\x16" => {
+                let ty = match key {
+                    b"V" => SelectionType::Lines,
+                    b"\x16" => SelectionType::Block,
+                    _ => SelectionType::Simple,
+                };
+                if self.term.selection.as_ref().is_some_and(|s| s.ty == ty) {
+                    self.term.selection = None;
+                } else {
+                    let mut sel = Selection::new(ty, self.term.vi_mode_cursor.point, Side::Left);
+                    // An empty selection never follows the cursor; make it hold this cell.
+                    sel.include_all();
+                    self.term.selection = Some(sel);
+                }
+            }
+            b"y" | b"\r" => {
+                let text = self.selection_text();
+                self.copy_exit();
+                return text.map_or(CopyAction::Exit, CopyAction::Copy);
+            }
+            b"q" | b"\x1b" | b"\x03" => {
+                self.copy_exit();
+                return CopyAction::Exit;
+            }
+            _ => {}
+        }
+        CopyAction::Stay
+    }
+
+    fn copy_scroll(&mut self, scroll: Scroll) {
+        // The cursor keeps its row on screen, as in tmux, so it moves through the text.
+        self.term.scroll_display(scroll);
+    }
+
     #[must_use]
     pub fn selection_range(&self) -> Option<SelectionRange> {
         self.term
@@ -639,6 +765,32 @@ pub fn kitty_flags(m: TermMode) -> u8 {
     kitty
 }
 
+/// What a key in copy mode led to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyAction {
+    Stay,
+    Exit,
+    /// Leave copy mode and put this text on the clipboard.
+    Copy(String),
+}
+
+/// The first key of `bytes`: an escape sequence, a lone Esc, or one UTF-8 character.
+fn split_key(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let len = match bytes {
+        [0x1b, b'[' | b'O', rest @ ..] => rest
+            .iter()
+            .position(|b| (0x40..=0x7e).contains(b))
+            .map_or(bytes.len(), |i| i + 3),
+        [b, ..] if *b >= 0xc0 => bytes
+            .iter()
+            .skip(1)
+            .position(|b| b & 0xc0 != 0x80)
+            .map_or(bytes.len(), |i| i + 1),
+        _ => 1,
+    };
+    bytes.split_at(len.min(bytes.len()))
+}
+
 fn is_notification(body: &[u8]) -> bool {
     body.starts_with(b"9;") || body.starts_with(b"99;") || body.starts_with(b"777;notify;")
 }
@@ -703,6 +855,42 @@ mod tests {
         assert!(s.selection_range().is_some());
         assert!(s.clear_selection());
         assert_eq!(s.selection_text(), None);
+    }
+
+    #[test]
+    fn copy_mode_moves_selects_and_copies() {
+        let mut s = Screen::new(20, 4, 100);
+        for i in 0..30 {
+            s.write(format!("line {i}\r\n").as_bytes());
+        }
+        s.write(b"alpha beta-two gamma");
+        s.copy_enter();
+        assert!(s.copy_mode());
+        // Starts on the program's cursor line.
+        assert_eq!(s.copy_cursor().map(|c| c.1), Some(3));
+        // Start of the line, one word right, select to the end of that word.
+        assert_eq!(s.copy_keys(b"0w"), CopyAction::Stay);
+        assert_eq!(s.copy_keys(b"vE"), CopyAction::Stay);
+        assert_eq!(s.copy_keys(b"y"), CopyAction::Copy("beta-two".into()));
+        assert!(!s.copy_mode());
+
+        // Into the scrollback: top of history, a whole line.
+        s.copy_enter();
+        s.copy_keys(b"g");
+        assert!(s.display_offset() > 0);
+        assert_eq!(s.copy_cursor(), Some((0, 0)));
+        assert_eq!(s.copy_keys(b"jVy"), CopyAction::Copy("line 1\n".into()));
+        assert_eq!(
+            s.display_offset(),
+            0,
+            "leaving copy mode returns to the bottom"
+        );
+
+        s.copy_enter();
+        s.copy_keys(b"0\x1b[A\x1b[A");
+        assert_eq!(s.copy_cursor(), Some((0, 1)));
+        assert_eq!(s.copy_keys(b"q"), CopyAction::Exit);
+        assert!(!s.copy_mode());
     }
 
     #[test]

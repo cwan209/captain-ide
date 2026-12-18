@@ -863,3 +863,33 @@ fn mouse_drag_selects_and_copies() {
         thread::sleep(Duration::from_millis(30));
     }
 }
+
+#[test]
+fn keyboard_copy_mode_copies_a_word() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("echo word-to-copy; echo after\r");
+    o.wait_for("output", |s| s.iter().any(|l| l == "after"));
+    o.send("\x02[");
+    o.wait_for("copy mode on", |s| s.iter().any(|l| l.contains(" COPY ")));
+    // Up past "after" to "word-to-copy", select it, copy.
+    o.send("kk0vEy");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        o.pump();
+        let got = o.clipboard.lock().ok().and_then(|c| c.clone());
+        if got.as_deref() == Some("word-to-copy") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "clipboard: {got:?}; {}",
+            o.diag()
+        );
+        thread::sleep(Duration::from_millis(30));
+    }
+    o.wait_for("copy mode off", |s| !s.iter().any(|l| l.contains(" COPY ")));
+    // Keys reach the shell again.
+    o.send("echo back-to-shell\r");
+    o.wait_for("typing works", |s| s.iter().any(|l| l == "back-to-shell"));
+}
