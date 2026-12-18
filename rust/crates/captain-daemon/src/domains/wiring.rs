@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::asks::Asks;
+use super::code::Code;
 use super::git::integration::Integration;
 use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
@@ -37,6 +38,7 @@ pub struct TaskDomains {
     pub finished: Arc<FinishedTasks>,
     pub leader_questions: Arc<LeaderQuestions>,
     pub worker_handover: Arc<WorkerHandover>,
+    pub code: Arc<Code>,
 }
 
 impl TaskDomains {
@@ -99,6 +101,7 @@ impl TaskDomains {
         let finished = FinishedTasks::new(Arc::clone(rt), Arc::clone(store));
         let leader_questions = LeaderQuestions::new(Arc::clone(rt), Arc::clone(store));
         let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
+        let code = Code::new(Arc::clone(store), Arc::clone(&worktrees));
         Self {
             worktrees,
             asks,
@@ -114,6 +117,7 @@ impl TaskDomains {
             finished,
             leader_questions,
             worker_handover,
+            code,
         }
     }
 
@@ -133,6 +137,7 @@ impl TaskDomains {
             Arc::clone(&self.finished) as Arc<dyn Domain>,
             Arc::clone(&self.leader_questions) as Arc<dyn Domain>,
             Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
+            Arc::clone(&self.code) as Arc<dyn Domain>,
         ]
     }
 
