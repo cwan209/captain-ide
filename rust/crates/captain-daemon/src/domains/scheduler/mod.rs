@@ -1,0 +1,560 @@
+//! Starts ready leaves (§13). Subtasks are dispatched, and a top-level task without subtasks once
+//! its plan was approved (a one-step draft, ^b c then y y): approving said "run it". A top-level
+//! task created approved is a card the person runs. A task is started at most once: one with any
+//! earlier worker run (failed, or ended without being marked done) waits for a person or its
+//! leader, so a failing task can't loop and a daemon restart can't start it twice.
+//!
+//! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
+
+pub mod finished;
+pub mod leader_questions;
+pub mod leaders;
+pub mod stuck;
+pub mod worker_handover;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use captain_core::{RunRole, RunState, TaskNode};
+use captain_protocol::CaptainError;
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+pub use finished::FinishedTasks;
+pub use leader_questions::LeaderQuestions;
+pub use leaders::Leaders;
+pub use worker_handover::WorkerHandover;
+
+use crate::bus::Subscription;
+use crate::domain::{BoxFuture, Domain, Registry};
+use crate::events::Committed;
+use crate::run_control::StartRunRequest;
+use crate::runtime::Runtime;
+use crate::store::Store;
+use stuck::{clear_start_failure, raise_start_failure, start_blocked};
+
+#[derive(Debug, Clone, Copy)]
+pub struct SchedulerConfig {
+    pub enabled: bool,
+    /// Worker runs busy at once (not idle), counting ones people started by hand.
+    pub max_workers: usize,
+    /// Wait this long after the last task or run event before dispatching, so a tree built call
+    /// by call (task new, task block, …) is complete before its first leaf starts.
+    pub settle: Duration,
+}
+
+impl SchedulerConfig {
+    #[must_use]
+    pub fn from(cfg: &crate::config::DaemonConfig) -> Self {
+        let test = cfg.test;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let max_workers = cfg.seconds("CAPTAIN_MAX_WORKERS", 3.0).max(1.0) as usize;
+        let settle_ms = cfg.seconds(
+            "CAPTAIN_SCHEDULER_SETTLE_MS",
+            if test { 300.0 } else { 3000.0 },
+        );
+        Self {
+            enabled: cfg.flag("CAPTAIN_SCHEDULER"),
+            max_workers,
+            settle: Duration::from_secs_f64(settle_ms / 1000.0),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// Tasks that failed to start, at the version they failed at: retried once they change.
+    failed: HashMap<String, i64>,
+    subs: Vec<Subscription>,
+    worker: Option<tokio::task::JoinHandle<()>>,
+}
+
+#[derive(Debug)]
+pub struct Scheduler {
+    rt: Arc<Runtime>,
+    store: Arc<Store>,
+    leaders: Arc<Leaders>,
+    config: SchedulerConfig,
+    /// Bumped by every poke: only the newest timer runs a pass.
+    pokes: AtomicU64,
+    /// Passes never overlap: a poke during one runs another right after.
+    passing: tokio::sync::Mutex<()>,
+    state: Mutex<State>,
+}
+
+/// Worker states that take a slot. An idle worker waits for input and costs nothing; a finished
+/// worker sits idle until someone stops it, so counting idle ones would stall the queue for good.
+fn busy(s: RunState) -> bool {
+    matches!(
+        s,
+        RunState::Queued | RunState::Starting | RunState::Working | RunState::WaitingPermission
+    )
+}
+
+/// Critical path first, then earlier batch, then tree order (§13).
+fn priority(a: &TaskNode, b: &TaskNode) -> std::cmp::Ordering {
+    b.on_critical_path
+        .cmp(&a.on_critical_path)
+        .then_with(|| a.wave.unwrap_or(i64::MAX).cmp(&b.wave.unwrap_or(i64::MAX)))
+        .then_with(|| a.task.ord.total_cmp(&b.task.ord))
+        .then_with(|| a.task.id.cmp(&b.task.id))
+}
+
+impl Scheduler {
+    #[must_use]
+    pub fn new(
+        rt: Arc<Runtime>,
+        store: Arc<Store>,
+        leaders: Arc<Leaders>,
+        config: SchedulerConfig,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            rt,
+            store,
+            leaders,
+            config,
+            pokes: AtomicU64::new(0),
+            passing: tokio::sync::Mutex::new(()),
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Schedule a pass after the settle delay; events inside it push it back.
+    pub fn poke(self: &Arc<Self>) {
+        let n = self.pokes.fetch_add(1, Ordering::Relaxed) + 1;
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(me.config.settle).await;
+            if me.pokes.load(Ordering::Relaxed) == n {
+                me.pass().await;
+            }
+        });
+    }
+
+    /// One dispatch pass.
+    pub async fn pass(&self) {
+        let _one = self.passing.lock().await;
+        if let Err(err) = self.leaders.pass().await {
+            tracing::error!(error = %err, "leader pass failed");
+        }
+        let picked = match self.pick() {
+            Ok(p) => p,
+            Err(err) => {
+                tracing::error!(error = %err, "scheduler could not pick tasks");
+                return;
+            }
+        };
+        for task in picked {
+            self.dispatch(&task).await;
+        }
+    }
+
+    /// The tasks a pass would start now, in order.
+    pub fn pick(&self) -> Result<Vec<TaskNode>, CaptainError> {
+        let failed = self.lock().failed.clone();
+        self.store.query(|c| {
+            let workers = c
+                .runs_active()?
+                .iter()
+                .filter(|r| r.run.role == RunRole::Worker && busy(r.run.state))
+                .count();
+            let free = self.config.max_workers.saturating_sub(workers);
+            if free == 0 {
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            for n in c.task_nodes()?.into_values() {
+                let eligible = n.ready
+                    && (n.task.parent_id.is_some()
+                        || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
+                    && n.current_run_id.is_none()
+                    && failed.get(&n.task.id) != Some(&n.task.version)
+                    && !start_blocked(c, &n.task.id, &n.task.updated_at)?;
+                if eligible {
+                    out.push(n);
+                }
+            }
+            out.sort_by(priority);
+            out.truncate(free);
+            Ok(out)
+        })
+    }
+
+    async fn dispatch(&self, task: &TaskNode) {
+        let started = async {
+            let brief = self.store.query(|c| c.task_brief(&task.task.id))?.brief;
+            let model = task
+                .task
+                .model
+                .clone()
+                .unwrap_or_else(|| self.rt.config.default_model.clone());
+            let mut req = StartRunRequest::new(&task.task.id, RunRole::Worker, brief, model);
+            req.effort.clone_from(&task.task.effort);
+            self.rt.run_control().start_run(req, "system").await
+        }
+        .await;
+        match started {
+            Ok(run) => {
+                tracing::info!(task = task.task.id, run = run.id, "scheduler started a run");
+                if let Err(err) = clear_start_failure(&self.store, &task.task.id) {
+                    tracing::warn!(task = task.task.id, error = %err, "could not close a start failure");
+                }
+            }
+            Err(err) => {
+                // A task that can't start (bad model, git failure) must not block the rest of the
+                // queue, nor be retried on every event: it waits for a person, until someone
+                // changes it.
+                self.lock()
+                    .failed
+                    .insert(task.task.id.clone(), task.task.version);
+                tracing::error!(task = task.task.id, error = %err, "scheduler could not start a task");
+                if let Err(ask_err) = raise_start_failure(
+                    &self.store,
+                    &task.task.id,
+                    &task.task.title,
+                    &task.task.updated_at,
+                    "",
+                    &err,
+                ) {
+                    tracing::error!(error = %ask_err, "scheduler could not raise an ask");
+                }
+            }
+        }
+    }
+}
+
+/// Events a pass reacts to.
+fn relevant(e: &crate::events::PublishedEvent) -> bool {
+    e.entity == "task"
+        || e.json
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.starts_with("run."))
+}
+
+impl Domain for Scheduler {
+    fn name(&self) -> &'static str {
+        "scheduler"
+    }
+
+    fn register(self: Arc<Self>, _reg: &mut Registry) -> Result<(), CaptainError> {
+        Ok(())
+    }
+
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        if self.config.enabled {
+            // The listener runs under the store lock: it hands the batch to a worker that reads
+            // the store once the lock is free, in order.
+            let (tx, mut rx) = mpsc::unbounded_channel::<(Vec<Arc<Value>>, bool)>();
+            let sub = self.rt.bus.on(move |b: &Committed| {
+                let poke = b.0.iter().any(relevant);
+                let events: Vec<Arc<Value>> = b.0.iter().map(|e| Arc::clone(&e.json)).collect();
+                let _ = tx.send((events, poke));
+            });
+            let me = Arc::clone(&self);
+            let worker = tokio::spawn(async move {
+                while let Some((events, poke)) = rx.recv().await {
+                    if let Err(err) = me.leaders.observe(&events) {
+                        tracing::warn!(error = %err, "could not collect leader news");
+                    }
+                    if poke {
+                        me.poke();
+                    }
+                }
+            });
+            let mut st = self.lock();
+            st.subs.push(sub);
+            st.worker = Some(worker);
+            drop(st);
+            self.poke();
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        let mut st = self.lock();
+        st.subs.clear();
+        if let Some(w) = st.worker.take() {
+            w.abort();
+        }
+        drop(st);
+        // A pending timer finds a newer poke count and does nothing.
+        self.pokes.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::many_single_char_names)]
+mod tests {
+    use super::*;
+    use crate::domain::CallOptions;
+    use crate::testkit::{Harness, RunCall, settle};
+    use captain_core::{AskKind, AskListParams, AskState};
+    use serde_json::json;
+
+    fn starts(h: &Harness) -> Vec<StartRunRequest> {
+        h.runs
+            .calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                RunCall::Start(r) => Some(r),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn sent(h: &Harness) -> Vec<(String, String)> {
+        h.runs
+            .calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                RunCall::Send(to, t) => Some((to, t)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn open_asks(h: &Harness, task: &str) -> Vec<captain_core::Ask> {
+        h.store
+            .query(|c| {
+                c.ask_list(&AskListParams {
+                    task_id: Some(task.to_owned()),
+                    state: Some(AskState::Open),
+                    ..AskListParams::default()
+                })
+            })
+            .unwrap()
+            .items
+    }
+
+    /// An approved plan: a root with two subtasks, the second after the first.
+    async fn plan(h: &Harness) -> (String, String, String) {
+        let id = |v: serde_json::Value| v["task"]["id"].as_str().unwrap().to_owned();
+        let root = id(h
+            .ok(
+                "task.create",
+                json!({"title": "root", "brief": "b", "acceptance": "a", "phase": "draft"}),
+            )
+            .await);
+        let a = id(h
+            .ok(
+                "task.create",
+                json!({"title": "a", "brief": "b", "acceptance": "a", "parentId": root, "phase": "draft"}),
+            )
+            .await);
+        let b = id(h
+            .ok(
+                "task.create",
+                json!({"title": "b", "brief": "b", "acceptance": "a", "parentId": root, "phase": "draft"}),
+            )
+            .await);
+        h.ok("task.addDep", json!({"blockerId": a, "blockedId": b}))
+            .await;
+        let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+        h.ok("plan.approve", json!({"id": root, "expectVersion": v}))
+            .await;
+        (root, a, b)
+    }
+
+    fn scheduler(h: &Harness, max_workers: usize) -> Arc<Scheduler> {
+        Scheduler::new(
+            Arc::clone(&h.rt),
+            Arc::clone(&h.store),
+            Arc::new(Leaders::new(Arc::clone(&h.rt), Arc::clone(&h.store), None)),
+            SchedulerConfig {
+                enabled: true,
+                max_workers,
+                settle: Duration::from_millis(10),
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn a_pass_starts_the_leader_and_the_ready_leaf_once() {
+        let h = Harness::new(true).await;
+        let (root, a, _) = plan(&h).await;
+        let s = scheduler(&h, 3);
+        s.pass().await;
+        let st = starts(&h);
+        assert_eq!(st.len(), 2, "{st:?}");
+        assert_eq!(st[0].role, RunRole::Leader);
+        assert_eq!(st[0].task_id.as_deref(), Some(root.as_str()));
+        assert!(st[0].brief.contains("## You lead this task"));
+        assert!(
+            st[0]
+                .brief
+                .contains(&format!("--parent {root} --phase draft"))
+        );
+        assert_eq!(st[1].role, RunRole::Worker);
+        assert_eq!(st[1].task_id.as_deref(), Some(a.as_str()));
+        let led = h.store.query(|c| c.task_get(&root)).unwrap().task.task;
+        assert!(led.leader_run_id.is_some());
+        // Started once: the leaf has a run now, the leader is recorded.
+        s.pass().await;
+        assert_eq!(starts(&h).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn no_free_slot_no_start() {
+        let h = Harness::new(true).await;
+        plan(&h).await;
+        let s = scheduler(&h, 1);
+        assert_eq!(s.pick().unwrap().len(), 1);
+        let other = h.ok("task.create", json!({"title": "by hand"})).await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        h.agent(RunRole::Worker, Some(&other));
+        assert!(s.pick().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn start_failures_are_told_once_and_block_until_the_task_changes() {
+        let h = Harness::new(true).await;
+        let (_, a, _) = plan(&h).await;
+        let task = h.store.query(|c| c.task_get(&a)).unwrap().task.task;
+        let err = CaptainError::new(captain_protocol::ErrorCode::Validation, "no repository")
+            .with_hint("capi task set --repo");
+        for _ in 0..2 {
+            raise_start_failure(&h.store, &a, &task.title, &task.updated_at, "", &err).unwrap();
+        }
+        let asks = open_asks(&h, &a);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(
+            asks[0].body,
+            "Captain could not start \"a\": no repository. Fix: capi task set --repo. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart."
+        );
+        assert!(
+            scheduler(&h, 3)
+                .pick()
+                .unwrap()
+                .iter()
+                .all(|n| n.task.id != a)
+        );
+        clear_start_failure(&h.store, &a).unwrap();
+        assert!(open_asks(&h, &a).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
+        let h = Harness::new(true).await;
+        let (root, a, b) = plan(&h).await;
+        let s = scheduler(&h, 3);
+        s.pass().await;
+        let leader = h
+            .store
+            .query(|c| c.task_get(&root))
+            .unwrap()
+            .task
+            .task
+            .leader_run_id
+            .unwrap();
+        for id in [&a, &b] {
+            let worker = h.agent(RunRole::Worker, Some(id));
+            let v = h.ok("task.get", json!({"id": id})).await["task"]["version"].clone();
+            h.call_as(
+                &worker,
+                "task.update",
+                json!({"id": id, "expectVersion": v, "patch": {"intent": "done"}}),
+                CallOptions::default(),
+            )
+            .await
+            .unwrap();
+        }
+        let events: Vec<Arc<Value>> = crate::events::EventLog::read(&*h.store, 0)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.json)
+            .collect();
+        s.leaders.observe(&events).unwrap();
+        s.pass().await;
+        let to_leader: Vec<String> = sent(&h)
+            .into_iter()
+            .filter(|(to, _)| *to == leader)
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(to_leader.len(), 1, "{to_leader:?}");
+        let news = &to_leader[0];
+        assert!(
+            news.starts_with("[captain] News in your tree \"root\":"),
+            "{news}"
+        );
+        assert!(news.contains("\"a\" is now done."));
+        assert!(news.contains("Every subtask is done. Check the result against this task's acceptance, then set it to verify."));
+        assert!(news.contains(&format!("- {a} \"a\": done")));
+        assert!(news.contains("No open asks for you."));
+    }
+
+    #[tokio::test]
+    async fn a_finished_task_stops_its_worker_and_closes_agent_questions() {
+        let h = Harness::new(true).await;
+        let (_, a, _) = plan(&h).await;
+        let worker = h.agent(RunRole::Worker, Some(&a));
+        let wid = worker.run.clone().unwrap().id;
+        h.call_as(
+            &worker,
+            "ask.create",
+            json!({"body": "which?", "taskId": a, "routeTo": "user"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+        let v = h.ok("task.get", json!({"id": a})).await["task"]["version"].clone();
+        h.ok(
+            "task.update",
+            json!({"id": a, "expectVersion": v, "patch": {"intent": "done"}}),
+        )
+        .await;
+        for _ in 0..50 {
+            settle().await;
+            if h.runs.calls().contains(&RunCall::Stop(wid.clone())) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(h.runs.calls().contains(&RunCall::Stop(wid)));
+        assert!(open_asks(&h, &a).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_quiet_worker_is_reminded_once_then_reported() {
+        let h = Harness::new(true).await;
+        let (_, a, _) = plan(&h).await;
+        let worker = h.agent(RunRole::Worker, Some(&a)).run.unwrap().id;
+        let wh = &h.domains.worker_handover;
+        wh.on_turn_ended(&worker, "done, committed").await.unwrap();
+        assert!(sent(&h)[0].1.contains("is still todo"));
+        wh.on_turn_ended(&worker, "done, committed").await.unwrap();
+        let asks = open_asks(&h, &a);
+        assert_eq!(asks[0].kind, AskKind::Stuck);
+        assert!(asks[0].body.contains("ended its turn twice"));
+        wh.on_turn_ended(&worker, "x").await.unwrap();
+        assert_eq!(open_asks(&h, &a).len(), 1, "once per run");
+    }
+
+    #[tokio::test]
+    async fn a_leader_ending_on_a_question_files_it_for_the_person() {
+        let h = Harness::new(true).await;
+        let (root, _, _) = plan(&h).await;
+        let leader = h.agent(RunRole::Leader, Some(&root)).run.unwrap().id;
+        let lq = &h.domains.leader_questions;
+        lq.on_turn_ended(&leader, "All set up.").unwrap();
+        assert!(open_asks(&h, &root).is_empty());
+        lq.on_turn_ended(&leader, "Plan ready.\n\nShould I split the API?")
+            .unwrap();
+        let asks = open_asks(&h, &root);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].author, format!("run:{leader}"));
+        assert!(asks[0].body.starts_with("The leader of \"root\""));
+        lq.on_turn_ended(&leader, "Still: should I split it?")
+            .unwrap();
+        assert_eq!(open_asks(&h, &root).len(), 1, "its own open ask is enough");
+    }
+}

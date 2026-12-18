@@ -233,6 +233,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bytes",
+ "captain-adapters",
+ "captain-core",
  "captain-protocol",
  "futures-util",
  "nix 0.30.1",
