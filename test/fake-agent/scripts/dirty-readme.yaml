@@ -1,0 +1,3 @@
+# Leaves README.md modified and uncommitted, so a later change to it keeps the same `git status`.
+- sh: echo "wip line" >> README.md
+- stop: 'Left README.md modified.'
