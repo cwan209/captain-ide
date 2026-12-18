@@ -54,7 +54,7 @@ impl Dispatcher {
                 if e.code() == ErrorCode::Internal {
                     tracing::error!(method, error = %e, "handler failed");
                 }
-                Err(e.body)
+                Err(*e.body)
             }
         }
     }
