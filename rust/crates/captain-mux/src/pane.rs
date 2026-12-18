@@ -145,6 +145,11 @@ impl Pane {
     }
 
     #[must_use]
+    pub fn cwd(&self) -> Option<std::path::PathBuf> {
+        self.pty.cwd()
+    }
+
+    #[must_use]
     pub fn pid(&self) -> u32 {
         self.pty.pid()
     }

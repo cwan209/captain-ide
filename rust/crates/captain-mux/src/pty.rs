@@ -160,6 +160,21 @@ impl Pty {
         Ok(())
     }
 
+    /// Working directory of the program in the foreground (what the user is looking at, e.g. the
+    /// shell after `cd`), falling back to the pane's own process. New panes start there, as in
+    /// tmux with `-c '#{pane_current_path}'`.
+    #[allow(unsafe_code)]
+    #[must_use]
+    pub fn cwd(&self) -> Option<PathBuf> {
+        // SAFETY: tcgetpgrp on a descriptor we own; -1 on error.
+        let fg = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        let own = i32::try_from(self.pid).ok()?;
+        [fg, own]
+            .into_iter()
+            .filter(|p| *p > 0)
+            .find_map(process_cwd)
+    }
+
     /// Signals the whole process group, so helpers the program started go too.
     #[allow(unsafe_code)]
     pub fn kill(&self, signal: i32) -> io::Result<()> {
@@ -185,6 +200,47 @@ impl Pty {
             signal: st.signal(),
         }))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn process_cwd(pid: i32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn process_cwd(pid: i32) -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let size = i32::try_from(std::mem::size_of::<libc::proc_vnodepathinfo>()).ok()?;
+    // SAFETY: the buffer is exactly one proc_vnodepathinfo; the kernel fills at most `size` bytes.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if n != size {
+        return None;
+    }
+    // SAFETY: proc_pidinfo filled the whole struct (checked above).
+    let info = unsafe { info.assume_init() };
+    let raw = info.pvi_cdir.vip_path.as_flattened();
+    // SAFETY: c_char and u8 have the same size; the kernel NUL-terminates the path.
+    let bytes = unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<u8>(), raw.len()) };
+    let path = CStr::from_bytes_until_nul(bytes).ok()?;
+    let path = std::ffi::OsStr::from_bytes(path.to_bytes());
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_cwd(_pid: i32) -> Option<PathBuf> {
+    None
 }
 
 #[allow(unsafe_code)]
@@ -251,6 +307,27 @@ mod tests {
             .collect();
         let pid = p.pid().to_string();
         assert_eq!(ids, vec![pid.as_str(), pid.as_str(), pid.as_str()]);
+    }
+
+    #[test]
+    fn cwd_follows_the_shell() {
+        let dir = std::env::temp_dir().canonicalize().expect("tmp");
+        let p = Pty::spawn(&PtySpec {
+            cwd: Some(dir.clone()),
+            ..spec(&["/bin/sh", "-c", "sleep 5"])
+        })
+        .expect("spawn");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut seen = None;
+        while std::time::Instant::now() < deadline {
+            seen = p.cwd();
+            if seen.as_ref() == Some(&dir) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(seen, Some(dir));
+        let _ = p.kill(libc::SIGKILL);
     }
 
     #[test]

@@ -493,3 +493,26 @@ mod control {
         });
     }
 }
+
+#[test]
+fn split_starts_in_the_focused_shells_directory() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    let sub = o.socket.with_file_name("sub-dir");
+    std::fs::create_dir_all(&sub).expect("mkdir");
+    let sub = sub.canonicalize().expect("canonical");
+    o.send(&format!("cd {}\r", sub.display()));
+    o.send("\x02%");
+    o.wait_for("border", |s| Outer::border_col(s, 0).is_some());
+    o.send("pwd\r");
+    let want = sub.display().to_string();
+    // The right pane is narrow; the path may wrap, so compare with whitespace removed.
+    o.wait_for("pwd in new pane", |s| {
+        let col = Outer::border_col(s, 0).unwrap_or(0);
+        let right: String = s
+            .iter()
+            .map(|l| l.chars().skip(col + 1).collect::<String>())
+            .collect();
+        right.contains(&want)
+    });
+}

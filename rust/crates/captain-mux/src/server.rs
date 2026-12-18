@@ -924,9 +924,8 @@ impl Server {
                 }
             }
             PrefixKey::Char('c') => {
-                if let Err(e) =
-                    self.new_window(None, None, &LayoutSpec::Pane(PaneSpec::default()), true)
-                {
+                let spec = self.here();
+                if let Err(e) = self.new_window(None, None, &LayoutSpec::Pane(spec), true) {
                     log(&format!("new window: {e}"));
                 }
             }
@@ -975,9 +974,22 @@ impl Server {
         }
     }
 
+    /// A login shell in the focused pane's current directory, for `^b %`, `^b "` and `^b c`.
+    fn here(&self) -> PaneSpec {
+        PaneSpec {
+            cwd: self
+                .panes
+                .get(&self.focus())
+                .and_then(Pane::cwd)
+                .map(|p| p.to_string_lossy().into_owned()),
+            ..PaneSpec::default()
+        }
+    }
+
     fn split_focused(&mut self, dir: Split) {
         let target = self.focus();
-        if let Err(e) = self.split(target, dir, None, false, &PaneSpec::default(), true) {
+        let spec = self.here();
+        if let Err(e) = self.split(target, dir, None, false, &spec, true) {
             log(&format!("split: {e}"));
         }
     }
