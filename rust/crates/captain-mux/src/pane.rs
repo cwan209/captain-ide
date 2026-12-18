@@ -184,7 +184,16 @@ impl Pane {
     /// How the program ended, if it has: the pty closing usually means it exited, but a
     /// program can close its terminal and live on.
     pub fn exit_status(&mut self) -> Option<crate::pty::Exit> {
-        self.pty.try_wait().ok().flatten()
+        // The kernel closes a dying process's files before it becomes waitable, so the pty can
+        // report EOF a moment before the exit status exists (seen under load). Wait briefly.
+        for _ in 0..50 {
+            match self.pty.try_wait() {
+                Ok(Some(exit)) => return Some(exit),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(4)),
+                Err(_) => return None,
+            }
+        }
+        None
     }
 
     #[must_use]
