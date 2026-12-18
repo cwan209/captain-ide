@@ -149,6 +149,12 @@ impl Pane {
         self.pty.cwd()
     }
 
+    /// How the program ended, if it has: the pty closing usually means it exited, but a
+    /// program can close its terminal and live on.
+    pub fn exit_status(&mut self) -> Option<crate::pty::Exit> {
+        self.pty.try_wait().ok().flatten()
+    }
+
     #[must_use]
     pub fn pid(&self) -> u32 {
         self.pty.pid()

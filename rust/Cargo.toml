@@ -1,5 +1,5 @@
 # Captain v2 (docs/proposals/V2-RUST.md §12.1). Crate dependencies only point one way:
-# protocol <- core <- daemon, adapters <- daemon, mux <- daemon, protocol <- client <- cli.
+# protocol <- core <- daemon, adapters <- daemon, mux <- daemon, protocol <- client <- cli; mux <- cli (the TUI client).
 [workspace]
 resolver = "3"
 members = ["crates/*"]
@@ -15,6 +15,8 @@ captain-adapters = { path = "crates/captain-adapters" }
 captain-core = { path = "crates/captain-core" }
 captain-mux = { path = "crates/captain-mux" }
 captain-protocol = { path = "crates/captain-protocol" }
+captain-client = { path = "crates/captain-client" }
+captain-daemon = { path = "crates/captain-daemon" }
 jsonschema = { version = "0.66", default-features = false }
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }

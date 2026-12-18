@@ -59,6 +59,8 @@ impl Dimensions for Size {
 struct Outer {
     term: Arc<Mutex<Term<Replies>>>,
     clipboard: Arc<Mutex<Option<String>>>,
+    /// Every byte the client wrote to its terminal, for what the emulator drops (OSC 9).
+    raw: Arc<Mutex<Vec<u8>>>,
     writer: Box<dyn Write + Send>,
     replies: Receiver<String>,
     socket: PathBuf,
@@ -124,6 +126,8 @@ impl Outer {
             Replies(rtx, Arc::clone(&clipboard)),
         )));
         let t2 = Arc::clone(&term);
+        let raw = Arc::new(Mutex::new(Vec::new()));
+        let raw2 = Arc::clone(&raw);
         thread::spawn(move || {
             let _keep = pair.master;
             let mut p: Processor = Processor::new();
@@ -132,6 +136,9 @@ impl Outer {
                 if n == 0 {
                     break;
                 }
+                if let Ok(mut r) = raw2.lock() {
+                    r.extend_from_slice(&buf[..n]);
+                }
                 let Ok(mut t) = t2.lock() else { return };
                 p.advance(&mut *t, &buf[..n]);
             }
@@ -139,6 +146,7 @@ impl Outer {
         Outer {
             term,
             clipboard,
+            raw,
             writer,
             replies: rrx,
             socket,
@@ -333,6 +341,29 @@ fn detach_and_reattach_keeps_pane() {
     });
 }
 
+#[test]
+fn notifications_reach_the_real_terminal() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("printf '\\033]9;NOTE-FROM-PANE\\033\\\\'; echo; printf '\\007'; echo SENT\r");
+    o.wait_for("printed", |s| s.iter().any(|l| l == "SENT"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let raw = o.raw.lock().expect("raw").clone();
+        let has = |needle: &[u8]| raw.windows(needle.len()).any(|w| w == needle);
+        // Re-sent with BEL as terminator; then the bare BEL in its own frame.
+        if has(b"\x1b]9;NOTE-FROM-PANE\x07") && raw.split(|&b| b == 0x07).count() > 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "not passed through; {}",
+            o.diag()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Manual check: `cargo test --test e2e claude_screen -- --ignored --nocapture` prints what Claude
 /// Code draws inside a pane next to a shell.
 #[test]
@@ -431,6 +462,141 @@ mod control {
             },
         );
         assert!(matches!(err, Ok(Err(_))), "{err:?}");
+    }
+
+    /// A server that dies (kill-server stands in for logout or a reboot) comes back with the
+    /// same windows, split sizes and tags, each shell in its old directory, marked for its owner
+    /// to respawn.
+    #[test]
+    fn layout_survives_a_server_restart() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let first = windows[0].panes[0].id;
+        ok(
+            &o,
+            &Request::Split {
+                target: Target::Id(first),
+                dir: Split::Horizontal,
+                size: Some(Size::Cells(20)),
+                before: true,
+                pane: sh("sidebar", "echo SIDEBAR; exec sleep 600"),
+                focus: Some(false),
+            },
+        );
+        o.send("mkdir -p kept-dir && cd kept-dir && echo IN-$(basename $PWD)\r");
+        o.wait_for("cd", |s| s.iter().any(|l| l.contains("IN-kept-dir")));
+        let state = o.socket.with_extension("layout.json");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let text = std::fs::read_to_string(&state).unwrap_or_default();
+            if text.contains("sidebar") && text.contains("kept-dir") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "layout not saved: {text:?}");
+            thread::sleep(Duration::from_millis(100));
+        }
+        let killed = std::process::Command::new(env!("CARGO_BIN_EXE_capi-mux"))
+            .args(["--socket", o.socket.to_str().expect("utf8"), "kill-server"])
+            .output()
+            .expect("kill-server");
+        assert!(killed.status.success());
+        o.wait_for("client sees the server go", |s| {
+            s.iter().any(|l| l.contains("[capi-mux:"))
+        });
+
+        let dir = std::env::temp_dir().join(format!("capi-mux-e2e-restore-{}", rand_suffix()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut o2 = Outer::start_on(&[], dir, o.socket.clone());
+        o2.wait_for("restored split", |s| Outer::border_col(s, 0) == Some(20));
+        let Reply::List { windows } = ok(&o2, &Request::List) else {
+            panic!("not a list");
+        };
+        assert_eq!(windows.len(), 1);
+        let panes = &windows[0].panes;
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[0].tag.as_deref(), Some("sidebar"));
+        assert_eq!(panes[0].cols, 20);
+        assert!(panes.iter().all(|p| p.restored));
+        assert!(panes[1].focused);
+        o2.send("echo AT-$(basename $PWD)\r");
+        o2.wait_for("shell in its old directory", |s| {
+            s.iter().any(|l| l.contains("AT-kept-dir"))
+        });
+        ok(
+            &o2,
+            &Request::Respawn {
+                target: Target::Tag("sidebar".into()),
+                pane: sh("sidebar", "echo SIDEBAR-AGAIN; exec sleep 600"),
+            },
+        );
+        let Reply::List { windows } = ok(&o2, &Request::List) else {
+            panic!("not a list");
+        };
+        assert!(!windows[0].panes[0].restored);
+        assert!(windows[0].panes[1].restored);
+    }
+
+    fn saved(o: &Outer) -> String {
+        std::fs::read_to_string(o.socket.with_extension("layout.json")).unwrap_or_default()
+    }
+
+    fn wait_saved(o: &Outer, what: &str, f: impl Fn(&str) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !f(&saved(o)) {
+            assert!(Instant::now() < deadline, "{what}: {:?}", saved(o));
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// At logout every program dies by a signal before the server does; saving then would
+    /// replace the layout with an empty one. A pane killed by a signal is kept in the saved
+    /// layout until someone types again.
+    #[test]
+    fn signal_deaths_do_not_overwrite_the_saved_layout() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let first = windows[0].panes[0].id;
+        let Reply::Pane { id } = ok(
+            &o,
+            &Request::Split {
+                target: Target::Id(first),
+                dir: Split::Horizontal,
+                size: None,
+                before: false,
+                pane: sh("victim", "echo VICTIM; exec sleep 600"),
+                focus: Some(false),
+            },
+        ) else {
+            panic!("not a pane");
+        };
+        wait_saved(&o, "victim saved", |t| t.contains("victim"));
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let pid = windows[0]
+            .panes
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.pid)
+            .expect("victim pid");
+        let k = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .expect("kill");
+        assert!(k.success());
+        o.wait_for("victim pane closed", |s| Outer::border_col(s, 0).is_none());
+        thread::sleep(Duration::from_millis(2500));
+        assert!(saved(&o).contains("victim"), "{}", saved(&o));
+        o.send("echo awake\r");
+        wait_saved(&o, "layout saved again after input", |t| {
+            !t.contains("victim")
+        });
     }
 
     #[test]
