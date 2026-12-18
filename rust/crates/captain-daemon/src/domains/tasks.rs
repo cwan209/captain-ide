@@ -184,7 +184,8 @@ impl Tasks {
             }
         }
         let out = self.store.command(call, |c, ctx| c.task_update(ctx, &p))?;
-        to_json(&out)
+        // `changed` is core's own; the protocol result is the task alone (TS strips it).
+        Ok(json!({ "task": out.task }))
     }
 
     pub fn commits(&self, id: &str) -> Result<Value, CaptainError> {

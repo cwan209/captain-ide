@@ -1,6 +1,9 @@
 //! task.verify (§13): the person's verify.commands, then a read-only verifier.
 
+pub mod service;
 pub mod shell;
+
+pub use service::Verify;
 
 use crate::config::DaemonConfig;
 
