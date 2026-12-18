@@ -333,14 +333,22 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     let mut daemon = Daemon::new(Arc::clone(rt));
     daemon.set_safe_mode(safe_mode);
     let tasks = TaskDomains::build(rt, &store, AgentLimits::default());
-    // Also in safe mode: the person can still read and edit tasks and answer asks.
-    daemon.add(Arc::clone(&tasks.asks) as Arc<dyn Domain>);
-    daemon.add(Arc::clone(&tasks.tasks) as Arc<dyn Domain>);
+    // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
+    // and the reply style policy keeps checking (as in TS).
+    let always: [Arc<dyn Domain>; 4] = [
+        Arc::clone(&tasks.asks) as Arc<dyn Domain>,
+        Arc::clone(&tasks.tasks) as Arc<dyn Domain>,
+        Arc::clone(&tasks.code) as Arc<dyn Domain>,
+        Arc::clone(&tasks.reply_style) as Arc<dyn Domain>,
+    ];
+    let names: Vec<&str> = always.iter().map(|d| d.name()).collect();
     for d in tasks.domains() {
-        let name = d.name();
-        if name != tasks.asks.name() && name != tasks.tasks.name() {
+        if !names.contains(&d.name()) {
             daemon.add_background(d);
         }
+    }
+    for d in always {
+        daemon.add(d);
     }
     Ok((daemon, store))
 }
