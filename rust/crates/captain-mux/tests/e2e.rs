@@ -87,6 +87,9 @@ impl Outer {
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "$ ");
         cmd.env("ENV", "");
+        // A UTF-8 locale for the inner shell: macOS /bin/sh (bash) mangles typed CJK
+        // into "--------" when LANG is empty (e.g. under a launchd/agent environment).
+        cmd.env("LANG", "en_US.UTF-8");
         cmd.cwd(&dir);
         pair.slave.spawn_command(cmd).expect("spawn");
         let mut reader = pair.master.try_clone_reader().expect("reader");
