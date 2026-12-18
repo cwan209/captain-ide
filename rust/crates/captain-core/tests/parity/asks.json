@@ -1,0 +1,1677 @@
+{
+  "name": "asks",
+  "steps": [
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:00.000Z" },
+      "params": { "title": "Asking" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001000",
+            "parentId": null,
+            "ord": 1,
+            "title": "Asking",
+            "brief": "",
+            "acceptance": "",
+            "phase": "approved",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:00.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 1,
+            "ts": "2026-12-18T00:00:00.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001000",
+                "parentId": null,
+                "ord": 1,
+                "title": "Asking",
+                "brief": "",
+                "acceptance": "",
+                "phase": "approved",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:00.000Z",
+                "updatedAt": "2026-12-18T00:00:00.000Z"
+              }
+            },
+            "cmdId": "cmd-1"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:01.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "role": "leader",
+        "adapter": "claude-code",
+        "model": "opus",
+        "cwd": "/w",
+        "runToken": "tok-t_00000000000000000000000000001000-leader-0123456789abcdef",
+        "logPath": "/logs/leader"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "leader",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-t_00000000000000000000000000001000-leader-0123456789abcdef",
+            "logPath": "/logs/leader",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 2,
+            "ts": "2026-12-18T00:00:01.000Z",
+            "actor": "user",
+            "type": "run.created",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": {
+              "run": {
+                "id": "r_00000000000000000000000000001001",
+                "taskId": "t_00000000000000000000000000001000",
+                "role": "leader",
+                "purpose": null,
+                "adapter": "claude-code",
+                "model": "opus",
+                "effort": null,
+                "cwd": "/w",
+                "sessionRef": null,
+                "resumedFrom": null,
+                "state": "queued",
+                "confidence": "certain",
+                "takenOver": false,
+                "lastSignal": null,
+                "lastSignalAt": null,
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "costIsEstimate": true,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "diffStat": null,
+                "exitCode": null,
+                "createdAt": "2026-12-18T00:00:01.000Z",
+                "startedAt": null,
+                "endedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null,
+                "logPath": "/logs/leader",
+                "lastOutputAt": null,
+                "costBaseUsd": null
+              }
+            },
+            "cmdId": "cmd-2"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:02.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "cwd": "/w",
+        "runToken": "tok-worker-0123456789abcdef",
+        "logPath": "/logs/worker"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001002",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:02.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 3,
+            "ts": "2026-12-18T00:00:02.000Z",
+            "actor": "user",
+            "type": "run.created",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001002",
+            "payload": {
+              "run": {
+                "id": "r_00000000000000000000000000001002",
+                "taskId": "t_00000000000000000000000000001000",
+                "role": "worker",
+                "purpose": null,
+                "adapter": "claude-code",
+                "model": "opus",
+                "effort": null,
+                "cwd": "/w",
+                "sessionRef": null,
+                "resumedFrom": null,
+                "state": "queued",
+                "confidence": "certain",
+                "takenOver": false,
+                "lastSignal": null,
+                "lastSignalAt": null,
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "costIsEstimate": true,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "diffStat": null,
+                "exitCode": null,
+                "createdAt": "2026-12-18T00:00:02.000Z",
+                "startedAt": null,
+                "endedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null,
+                "logPath": "/logs/worker",
+                "lastOutputAt": null,
+                "costBaseUsd": null
+              }
+            },
+            "cmdId": "cmd-3"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.create",
+      "ctx": {
+        "actor": "run:r_00000000000000000000000000001002",
+        "now": "2026-12-18T00:00:03.000Z"
+      },
+      "params": {
+        "body": "Which DB?",
+        "taskId": "t_00000000000000000000000000001000",
+        "runId": "r_00000000000000000000000000001002",
+        "routeTo": "leader:r_00000000000000000000000000001001"
+      },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001003",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "question",
+            "routeTo": "leader:r_00000000000000000000000000001001",
+            "author": "run:r_00000000000000000000000000001002",
+            "body": "Which DB?",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:03.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        },
+        "events": [
+          {
+            "seq": 4,
+            "ts": "2026-12-18T00:00:03.000Z",
+            "actor": "run:r_00000000000000000000000000001002",
+            "type": "ask.created",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001003",
+            "payload": {
+              "ask": {
+                "id": "a_00000000000000000000000000001003",
+                "taskId": "t_00000000000000000000000000001000",
+                "runId": "r_00000000000000000000000000001002",
+                "kind": "question",
+                "routeTo": "leader:r_00000000000000000000000000001001",
+                "author": "run:r_00000000000000000000000000001002",
+                "body": "Which DB?",
+                "answer": null,
+                "decisionWikiId": null,
+                "state": "open",
+                "createdAt": "2026-12-18T00:00:03.000Z",
+                "answeredAt": null,
+                "closedBy": null,
+                "closeReason": null
+              }
+            },
+            "cmdId": "cmd-4"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:04.000Z" },
+      "params": {
+        "body": "May I run rm?",
+        "taskId": "t_00000000000000000000000000001000",
+        "runId": "r_00000000000000000000000000001002",
+        "kind": "permission",
+        "requestId": "req-1"
+      },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001004",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "permission",
+            "routeTo": "user",
+            "author": "user",
+            "body": "May I run rm?",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:04.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        },
+        "events": [
+          {
+            "seq": 5,
+            "ts": "2026-12-18T00:00:04.000Z",
+            "actor": "user",
+            "type": "ask.created",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001004",
+            "payload": {
+              "ask": {
+                "id": "a_00000000000000000000000000001004",
+                "taskId": "t_00000000000000000000000000001000",
+                "runId": "r_00000000000000000000000000001002",
+                "kind": "permission",
+                "routeTo": "user",
+                "author": "user",
+                "body": "May I run rm?",
+                "answer": null,
+                "decisionWikiId": null,
+                "state": "open",
+                "createdAt": "2026-12-18T00:00:04.000Z",
+                "answeredAt": null,
+                "closedBy": null,
+                "closeReason": null
+              },
+              "requestId": "req-1"
+            },
+            "cmdId": "cmd-5"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:05.000Z" },
+      "params": {
+        "body": "Stuck",
+        "taskId": "t_00000000000000000000000000001000",
+        "runId": "r_00000000000000000000000000001002",
+        "kind": "stuck"
+      },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "stuck",
+            "routeTo": "user",
+            "author": "user",
+            "body": "Stuck",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        },
+        "events": [
+          {
+            "seq": 6,
+            "ts": "2026-12-18T00:00:05.000Z",
+            "actor": "user",
+            "type": "ask.created",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001005",
+            "payload": {
+              "ask": {
+                "id": "a_00000000000000000000000000001005",
+                "taskId": "t_00000000000000000000000000001000",
+                "runId": "r_00000000000000000000000000001002",
+                "kind": "stuck",
+                "routeTo": "user",
+                "author": "user",
+                "body": "Stuck",
+                "answer": null,
+                "decisionWikiId": null,
+                "state": "open",
+                "createdAt": "2026-12-18T00:00:05.000Z",
+                "answeredAt": null,
+                "closedBy": null,
+                "closeReason": null
+              }
+            },
+            "cmdId": "cmd-6"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:06.000Z" },
+      "params": { "body": "Loose one" },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001006",
+            "taskId": null,
+            "runId": null,
+            "kind": "question",
+            "routeTo": "user",
+            "author": "user",
+            "body": "Loose one",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:06.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        },
+        "events": [
+          {
+            "seq": 7,
+            "ts": "2026-12-18T00:00:06.000Z",
+            "actor": "user",
+            "type": "ask.created",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001006",
+            "payload": {
+              "ask": {
+                "id": "a_00000000000000000000000000001006",
+                "taskId": null,
+                "runId": null,
+                "kind": "question",
+                "routeTo": "user",
+                "author": "user",
+                "body": "Loose one",
+                "answer": null,
+                "decisionWikiId": null,
+                "state": "open",
+                "createdAt": "2026-12-18T00:00:06.000Z",
+                "answeredAt": null,
+                "closedBy": null,
+                "closeReason": null
+              }
+            },
+            "cmdId": "cmd-7"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:asks.list",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "a_00000000000000000000000000001006",
+              "taskId": null,
+              "runId": null,
+              "kind": "question",
+              "routeTo": "user",
+              "author": "user",
+              "body": "Loose one",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:06.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            },
+            {
+              "id": "a_00000000000000000000000000001005",
+              "taskId": "t_00000000000000000000000000001000",
+              "runId": "r_00000000000000000000000000001002",
+              "kind": "stuck",
+              "routeTo": "user",
+              "author": "user",
+              "body": "Stuck",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:05.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            },
+            {
+              "id": "a_00000000000000000000000000001004",
+              "taskId": "t_00000000000000000000000000001000",
+              "runId": "r_00000000000000000000000000001002",
+              "kind": "permission",
+              "routeTo": "user",
+              "author": "user",
+              "body": "May I run rm?",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:04.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            },
+            {
+              "id": "a_00000000000000000000000000001003",
+              "taskId": "t_00000000000000000000000000001000",
+              "runId": "r_00000000000000000000000000001002",
+              "kind": "question",
+              "routeTo": "leader:r_00000000000000000000000000001001",
+              "author": "run:r_00000000000000000000000000001002",
+              "body": "Which DB?",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:03.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "op": "q:asks.list",
+      "params": [{ "state": "open", "taskId": "t_00000000000000000000000000001000", "limit": 2 }],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "a_00000000000000000000000000001005",
+              "taskId": "t_00000000000000000000000000001000",
+              "runId": "r_00000000000000000000000000001002",
+              "kind": "stuck",
+              "routeTo": "user",
+              "author": "user",
+              "body": "Stuck",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:05.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            },
+            {
+              "id": "a_00000000000000000000000000001004",
+              "taskId": "t_00000000000000000000000000001000",
+              "runId": "r_00000000000000000000000000001002",
+              "kind": "permission",
+              "routeTo": "user",
+              "author": "user",
+              "body": "May I run rm?",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:04.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            }
+          ],
+          "nextCursor": "a_00000000000000000000000000001004"
+        }
+      }
+    },
+    {
+      "op": "q:asks.trees",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "trees": [
+            {
+              "rootId": "t_00000000000000000000000000001000",
+              "title": "Asking",
+              "asks": [
+                {
+                  "id": "a_00000000000000000000000000001004",
+                  "taskId": "t_00000000000000000000000000001000",
+                  "runId": "r_00000000000000000000000000001002",
+                  "kind": "permission",
+                  "routeTo": "user",
+                  "author": "user",
+                  "body": "May I run rm?",
+                  "answer": null,
+                  "decisionWikiId": null,
+                  "state": "open",
+                  "createdAt": "2026-12-18T00:00:04.000Z",
+                  "answeredAt": null,
+                  "closedBy": null,
+                  "closeReason": null
+                },
+                {
+                  "id": "a_00000000000000000000000000001005",
+                  "taskId": "t_00000000000000000000000000001000",
+                  "runId": "r_00000000000000000000000000001002",
+                  "kind": "stuck",
+                  "routeTo": "user",
+                  "author": "user",
+                  "body": "Stuck",
+                  "answer": null,
+                  "decisionWikiId": null,
+                  "state": "open",
+                  "createdAt": "2026-12-18T00:00:05.000Z",
+                  "answeredAt": null,
+                  "closedBy": null,
+                  "closeReason": null
+                }
+              ]
+            }
+          ],
+          "loose": [
+            {
+              "id": "a_00000000000000000000000000001006",
+              "taskId": null,
+              "runId": null,
+              "kind": "question",
+              "routeTo": "user",
+              "author": "user",
+              "body": "Loose one",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:06.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "q:asks.trees",
+      "params": [{ "routeTo": "user" }],
+      "expect": {
+        "ok": {
+          "trees": [
+            {
+              "rootId": "t_00000000000000000000000000001000",
+              "title": "Asking",
+              "asks": [
+                {
+                  "id": "a_00000000000000000000000000001004",
+                  "taskId": "t_00000000000000000000000000001000",
+                  "runId": "r_00000000000000000000000000001002",
+                  "kind": "permission",
+                  "routeTo": "user",
+                  "author": "user",
+                  "body": "May I run rm?",
+                  "answer": null,
+                  "decisionWikiId": null,
+                  "state": "open",
+                  "createdAt": "2026-12-18T00:00:04.000Z",
+                  "answeredAt": null,
+                  "closedBy": null,
+                  "closeReason": null
+                },
+                {
+                  "id": "a_00000000000000000000000000001005",
+                  "taskId": "t_00000000000000000000000000001000",
+                  "runId": "r_00000000000000000000000000001002",
+                  "kind": "stuck",
+                  "routeTo": "user",
+                  "author": "user",
+                  "body": "Stuck",
+                  "answer": null,
+                  "decisionWikiId": null,
+                  "state": "open",
+                  "createdAt": "2026-12-18T00:00:05.000Z",
+                  "answeredAt": null,
+                  "closedBy": null,
+                  "closeReason": null
+                }
+              ]
+            }
+          ],
+          "loose": [
+            {
+              "id": "a_00000000000000000000000000001006",
+              "taskId": null,
+              "runId": null,
+              "kind": "question",
+              "routeTo": "user",
+              "author": "user",
+              "body": "Loose one",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:06.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "q:asks.openPermission",
+      "params": [{ "runId": "r_00000000000000000000000000001002", "requestId": "req-1" }],
+      "expect": {
+        "ok": {
+          "id": "a_00000000000000000000000000001004",
+          "taskId": "t_00000000000000000000000000001000",
+          "runId": "r_00000000000000000000000000001002",
+          "kind": "permission",
+          "routeTo": "user",
+          "author": "user",
+          "body": "May I run rm?",
+          "answer": null,
+          "decisionWikiId": null,
+          "state": "open",
+          "createdAt": "2026-12-18T00:00:04.000Z",
+          "answeredAt": null,
+          "closedBy": null,
+          "closeReason": null
+        }
+      }
+    },
+    {
+      "op": "q:asks.openPermissionsOfRun",
+      "params": ["r_00000000000000000000000000001002"],
+      "expect": {
+        "ok": [
+          {
+            "ask": {
+              "id": "a_00000000000000000000000000001004",
+              "taskId": "t_00000000000000000000000000001000",
+              "runId": "r_00000000000000000000000000001002",
+              "kind": "permission",
+              "routeTo": "user",
+              "author": "user",
+              "body": "May I run rm?",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "open",
+              "createdAt": "2026-12-18T00:00:04.000Z",
+              "answeredAt": null,
+              "closedBy": null,
+              "closeReason": null
+            },
+            "requestId": "req-1"
+          }
+        ]
+      }
+    },
+    {
+      "op": "q:asks.openOfRun",
+      "params": ["r_00000000000000000000000000001002"],
+      "expect": {
+        "ok": [
+          {
+            "id": "a_00000000000000000000000000001003",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "question",
+            "routeTo": "leader:r_00000000000000000000000000001001",
+            "author": "run:r_00000000000000000000000000001002",
+            "body": "Which DB?",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:03.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          },
+          {
+            "id": "a_00000000000000000000000000001004",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "permission",
+            "routeTo": "user",
+            "author": "user",
+            "body": "May I run rm?",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:04.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          },
+          {
+            "id": "a_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "stuck",
+            "routeTo": "user",
+            "author": "user",
+            "body": "Stuck",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        ]
+      }
+    },
+    {
+      "op": "q:asks.openStuckOfRun",
+      "params": ["r_00000000000000000000000000001002"],
+      "expect": {
+        "ok": [
+          {
+            "id": "a_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "stuck",
+            "routeTo": "user",
+            "author": "user",
+            "body": "Stuck",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        ]
+      }
+    },
+    {
+      "op": "cmd:asks.decide",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:15.000Z" },
+      "params": { "id": "a_00000000000000000000000000001003", "decision": "allow" },
+      "expect": {
+        "err": {
+          "code": "validation",
+          "message": "ask a_00000000000000000000000000001003 is a question, not a permission",
+          "hint": "answer it with ask.answer"
+        }
+      }
+    },
+    {
+      "op": "cmd:asks.decide",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:16.000Z" },
+      "params": { "id": "a_00000000000000000000000000001004", "decision": "deny", "message": "no" },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001004",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "permission",
+            "routeTo": "user",
+            "author": "user",
+            "body": "May I run rm?",
+            "answer": "deny: no",
+            "decisionWikiId": null,
+            "state": "answered",
+            "createdAt": "2026-12-18T00:00:04.000Z",
+            "answeredAt": "2026-12-18T00:00:16.000Z",
+            "closedBy": "user",
+            "closeReason": null
+          }
+        },
+        "events": [
+          {
+            "seq": 8,
+            "ts": "2026-12-18T00:00:16.000Z",
+            "actor": "user",
+            "type": "ask.answered",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001004",
+            "payload": {
+              "before": { "answer": null, "state": "open", "answeredAt": null, "closedBy": null },
+              "after": {
+                "answer": "deny: no",
+                "state": "answered",
+                "answeredAt": "2026-12-18T00:00:16.000Z",
+                "closedBy": "user"
+              }
+            },
+            "cmdId": "cmd-9"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.answer",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:17.000Z" },
+      "params": { "id": "a_00000000000000000000000000001003", "text": "SQLite" },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001003",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "question",
+            "routeTo": "leader:r_00000000000000000000000000001001",
+            "author": "run:r_00000000000000000000000000001002",
+            "body": "Which DB?",
+            "answer": "SQLite",
+            "decisionWikiId": null,
+            "state": "answered",
+            "createdAt": "2026-12-18T00:00:03.000Z",
+            "answeredAt": "2026-12-18T00:00:17.000Z",
+            "closedBy": "user",
+            "closeReason": null
+          }
+        },
+        "events": [
+          {
+            "seq": 9,
+            "ts": "2026-12-18T00:00:17.000Z",
+            "actor": "user",
+            "type": "ask.answered",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001003",
+            "payload": {
+              "before": { "answer": null, "state": "open", "answeredAt": null, "closedBy": null },
+              "after": {
+                "answer": "SQLite",
+                "state": "answered",
+                "answeredAt": "2026-12-18T00:00:17.000Z",
+                "closedBy": "user"
+              }
+            },
+            "cmdId": "cmd-10"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.answer",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:18.000Z" },
+      "params": { "id": "a_00000000000000000000000000001003", "text": "again" },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "ask a_00000000000000000000000000001003 is already answered",
+          "data": {
+            "ask": {
+              "id": "a_00000000000000000000000000001003",
+              "taskId": "t_00000000000000000000000000001000",
+              "runId": "r_00000000000000000000000000001002",
+              "kind": "question",
+              "routeTo": "leader:r_00000000000000000000000000001001",
+              "author": "run:r_00000000000000000000000000001002",
+              "body": "Which DB?",
+              "answer": "SQLite",
+              "decisionWikiId": null,
+              "state": "answered",
+              "createdAt": "2026-12-18T00:00:03.000Z",
+              "answeredAt": "2026-12-18T00:00:17.000Z",
+              "closedBy": "user",
+              "closeReason": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "cmd:asks.route",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:19.000Z" },
+      "params": {
+        "id": "a_00000000000000000000000000001005",
+        "routeTo": "captain",
+        "reason": "leader gone"
+      },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "stuck",
+            "routeTo": "captain",
+            "author": "user",
+            "body": "Stuck",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        },
+        "events": [
+          {
+            "seq": 10,
+            "ts": "2026-12-18T00:00:19.000Z",
+            "actor": "user",
+            "type": "ask.routed",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001005",
+            "payload": {
+              "before": { "routeTo": "user" },
+              "after": { "routeTo": "captain" },
+              "reason": "leader gone"
+            },
+            "cmdId": "cmd-12"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.reroute",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:20.000Z" },
+      "params": { "from": "captain", "to": "user", "reason": "captain down" },
+      "expect": {
+        "ok": { "rerouted": 1 },
+        "events": [
+          {
+            "seq": 11,
+            "ts": "2026-12-18T00:00:20.000Z",
+            "actor": "user",
+            "type": "ask.routed",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001005",
+            "payload": {
+              "before": { "routeTo": "captain" },
+              "after": { "routeTo": "user" },
+              "reason": "captain down"
+            },
+            "cmdId": "cmd-13"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.dismiss",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:21.000Z" },
+      "params": { "id": "a_00000000000000000000000000001006", "reason": "old" },
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001006",
+            "taskId": null,
+            "runId": null,
+            "kind": "question",
+            "routeTo": "user",
+            "author": "user",
+            "body": "Loose one",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "dismissed",
+            "createdAt": "2026-12-18T00:00:06.000Z",
+            "answeredAt": "2026-12-18T00:00:21.000Z",
+            "closedBy": "user",
+            "closeReason": "old"
+          }
+        },
+        "events": [
+          {
+            "seq": 12,
+            "ts": "2026-12-18T00:00:21.000Z",
+            "actor": "user",
+            "type": "ask.dismissed",
+            "entity": "ask",
+            "entityId": "a_00000000000000000000000000001006",
+            "payload": {
+              "before": {
+                "state": "open",
+                "answeredAt": null,
+                "closedBy": null,
+                "closeReason": null
+              },
+              "after": {
+                "state": "dismissed",
+                "answeredAt": "2026-12-18T00:00:21.000Z",
+                "closedBy": "user",
+                "closeReason": "old"
+              },
+              "reason": "old"
+            },
+            "cmdId": "cmd-14"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:asks.dismiss",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:22.000Z" },
+      "params": { "id": "a_00000000000000000000000000001006" },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "ask a_00000000000000000000000000001006 is already dismissed",
+          "data": {
+            "ask": {
+              "id": "a_00000000000000000000000000001006",
+              "taskId": null,
+              "runId": null,
+              "kind": "question",
+              "routeTo": "user",
+              "author": "user",
+              "body": "Loose one",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "dismissed",
+              "createdAt": "2026-12-18T00:00:06.000Z",
+              "answeredAt": "2026-12-18T00:00:21.000Z",
+              "closedBy": "user",
+              "closeReason": "old"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "q:asks.get",
+      "params": ["a_00000000000000000000000000001005"],
+      "expect": {
+        "ok": {
+          "ask": {
+            "id": "a_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "runId": "r_00000000000000000000000000001002",
+            "kind": "stuck",
+            "routeTo": "user",
+            "author": "user",
+            "body": "Stuck",
+            "answer": null,
+            "decisionWikiId": null,
+            "state": "open",
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "answeredAt": null,
+            "closedBy": null,
+            "closeReason": null
+          }
+        }
+      }
+    },
+    {
+      "op": "q:tasks.tree",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "nodes": [
+            {
+              "id": "t_00000000000000000000000000001000",
+              "parentId": null,
+              "ord": 1,
+              "title": "Asking",
+              "brief": "",
+              "acceptance": "",
+              "phase": "approved",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 0,
+              "createdAt": "2026-12-18T00:00:00.000Z",
+              "updatedAt": "2026-12-18T00:00:00.000Z",
+              "displayState": "running",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": true,
+              "currentRunId": "r_00000000000000000000000000001002",
+              "childCount": 0,
+              "badges": {
+                "total": 0,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 1,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            }
+          ],
+          "deps": []
+        }
+      }
+    },
+    {
+      "op": "cmd:runs.transition",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:25.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001002",
+        "to": "killed",
+        "confidence": "certain"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001002",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "killed",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:02.000Z",
+            "startedAt": null,
+            "endedAt": "2026-12-18T00:00:25.000Z",
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 13,
+            "ts": "2026-12-18T00:00:25.000Z",
+            "actor": "user",
+            "type": "run.ended",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001002",
+            "payload": {
+              "before": { "state": "queued", "endedAt": null },
+              "after": { "state": "killed", "endedAt": "2026-12-18T00:00:25.000Z" }
+            },
+            "cmdId": "cmd-16"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:asks.list",
+      "params": [{ "state": "dismissed" }],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "a_00000000000000000000000000001006",
+              "taskId": null,
+              "runId": null,
+              "kind": "question",
+              "routeTo": "user",
+              "author": "user",
+              "body": "Loose one",
+              "answer": null,
+              "decisionWikiId": null,
+              "state": "dismissed",
+              "createdAt": "2026-12-18T00:00:06.000Z",
+              "answeredAt": "2026-12-18T00:00:21.000Z",
+              "closedBy": "user",
+              "closeReason": "old"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    }
+  ],
+  "tables": {
+    "asks": [
+      {
+        "id": "a_00000000000000000000000000001003",
+        "task_id": "t_00000000000000000000000000001000",
+        "run_id": "r_00000000000000000000000000001002",
+        "kind": "question",
+        "route_to": "leader:r_00000000000000000000000000001001",
+        "author": "run:r_00000000000000000000000000001002",
+        "body": "Which DB?",
+        "answer": "SQLite",
+        "decision_wiki_id": null,
+        "state": "answered",
+        "created_at": "2026-12-18T00:00:03.000Z",
+        "answered_at": "2026-12-18T00:00:17.000Z",
+        "request_id": null,
+        "closed_by": "user",
+        "close_reason": null
+      },
+      {
+        "id": "a_00000000000000000000000000001004",
+        "task_id": "t_00000000000000000000000000001000",
+        "run_id": "r_00000000000000000000000000001002",
+        "kind": "permission",
+        "route_to": "user",
+        "author": "user",
+        "body": "May I run rm?",
+        "answer": "deny: no",
+        "decision_wiki_id": null,
+        "state": "answered",
+        "created_at": "2026-12-18T00:00:04.000Z",
+        "answered_at": "2026-12-18T00:00:16.000Z",
+        "request_id": "req-1",
+        "closed_by": "user",
+        "close_reason": null
+      },
+      {
+        "id": "a_00000000000000000000000000001005",
+        "task_id": "t_00000000000000000000000000001000",
+        "run_id": "r_00000000000000000000000000001002",
+        "kind": "stuck",
+        "route_to": "user",
+        "author": "user",
+        "body": "Stuck",
+        "answer": null,
+        "decision_wiki_id": null,
+        "state": "open",
+        "created_at": "2026-12-18T00:00:05.000Z",
+        "answered_at": null,
+        "request_id": null,
+        "closed_by": null,
+        "close_reason": null
+      },
+      {
+        "id": "a_00000000000000000000000000001006",
+        "task_id": null,
+        "run_id": null,
+        "kind": "question",
+        "route_to": "user",
+        "author": "user",
+        "body": "Loose one",
+        "answer": null,
+        "decision_wiki_id": null,
+        "state": "dismissed",
+        "created_at": "2026-12-18T00:00:06.000Z",
+        "answered_at": "2026-12-18T00:00:21.000Z",
+        "request_id": null,
+        "closed_by": "user",
+        "close_reason": "old"
+      }
+    ],
+    "captain_messages": [],
+    "checkpoints": [],
+    "cleanup_jobs": [],
+    "comment_threads": [],
+    "comments": [],
+    "events": [
+      {
+        "seq": 1,
+        "ts": "2026-12-18T00:00:00.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001000\",\"parentId\":null,\"ord\":1,\"title\":\"Asking\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"approved\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:00.000Z\",\"updatedAt\":\"2026-12-18T00:00:00.000Z\"}}",
+        "cmd_id": "cmd-1"
+      },
+      {
+        "seq": 2,
+        "ts": "2026-12-18T00:00:01.000Z",
+        "actor": "user",
+        "type": "run.created",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"run\":{\"id\":\"r_00000000000000000000000000001001\",\"taskId\":\"t_00000000000000000000000000001000\",\"role\":\"leader\",\"purpose\":null,\"adapter\":\"claude-code\",\"model\":\"opus\",\"effort\":null,\"cwd\":\"/w\",\"sessionRef\":null,\"resumedFrom\":null,\"state\":\"queued\",\"confidence\":\"certain\",\"takenOver\":false,\"lastSignal\":null,\"lastSignalAt\":null,\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"costIsEstimate\":true,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"diffStat\":null,\"exitCode\":null,\"createdAt\":\"2026-12-18T00:00:01.000Z\",\"startedAt\":null,\"endedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null,\"logPath\":\"/logs/leader\",\"lastOutputAt\":null,\"costBaseUsd\":null}}",
+        "cmd_id": "cmd-2"
+      },
+      {
+        "seq": 3,
+        "ts": "2026-12-18T00:00:02.000Z",
+        "actor": "user",
+        "type": "run.created",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001002",
+        "payload": "{\"run\":{\"id\":\"r_00000000000000000000000000001002\",\"taskId\":\"t_00000000000000000000000000001000\",\"role\":\"worker\",\"purpose\":null,\"adapter\":\"claude-code\",\"model\":\"opus\",\"effort\":null,\"cwd\":\"/w\",\"sessionRef\":null,\"resumedFrom\":null,\"state\":\"queued\",\"confidence\":\"certain\",\"takenOver\":false,\"lastSignal\":null,\"lastSignalAt\":null,\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"costIsEstimate\":true,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"diffStat\":null,\"exitCode\":null,\"createdAt\":\"2026-12-18T00:00:02.000Z\",\"startedAt\":null,\"endedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null,\"logPath\":\"/logs/worker\",\"lastOutputAt\":null,\"costBaseUsd\":null}}",
+        "cmd_id": "cmd-3"
+      },
+      {
+        "seq": 4,
+        "ts": "2026-12-18T00:00:03.000Z",
+        "actor": "run:r_00000000000000000000000000001002",
+        "type": "ask.created",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001003",
+        "payload": "{\"ask\":{\"id\":\"a_00000000000000000000000000001003\",\"taskId\":\"t_00000000000000000000000000001000\",\"runId\":\"r_00000000000000000000000000001002\",\"kind\":\"question\",\"routeTo\":\"leader:r_00000000000000000000000000001001\",\"author\":\"run:r_00000000000000000000000000001002\",\"body\":\"Which DB?\",\"answer\":null,\"decisionWikiId\":null,\"state\":\"open\",\"createdAt\":\"2026-12-18T00:00:03.000Z\",\"answeredAt\":null,\"closedBy\":null,\"closeReason\":null}}",
+        "cmd_id": "cmd-4"
+      },
+      {
+        "seq": 5,
+        "ts": "2026-12-18T00:00:04.000Z",
+        "actor": "user",
+        "type": "ask.created",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001004",
+        "payload": "{\"ask\":{\"id\":\"a_00000000000000000000000000001004\",\"taskId\":\"t_00000000000000000000000000001000\",\"runId\":\"r_00000000000000000000000000001002\",\"kind\":\"permission\",\"routeTo\":\"user\",\"author\":\"user\",\"body\":\"May I run rm?\",\"answer\":null,\"decisionWikiId\":null,\"state\":\"open\",\"createdAt\":\"2026-12-18T00:00:04.000Z\",\"answeredAt\":null,\"closedBy\":null,\"closeReason\":null},\"requestId\":\"req-1\"}",
+        "cmd_id": "cmd-5"
+      },
+      {
+        "seq": 6,
+        "ts": "2026-12-18T00:00:05.000Z",
+        "actor": "user",
+        "type": "ask.created",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001005",
+        "payload": "{\"ask\":{\"id\":\"a_00000000000000000000000000001005\",\"taskId\":\"t_00000000000000000000000000001000\",\"runId\":\"r_00000000000000000000000000001002\",\"kind\":\"stuck\",\"routeTo\":\"user\",\"author\":\"user\",\"body\":\"Stuck\",\"answer\":null,\"decisionWikiId\":null,\"state\":\"open\",\"createdAt\":\"2026-12-18T00:00:05.000Z\",\"answeredAt\":null,\"closedBy\":null,\"closeReason\":null}}",
+        "cmd_id": "cmd-6"
+      },
+      {
+        "seq": 7,
+        "ts": "2026-12-18T00:00:06.000Z",
+        "actor": "user",
+        "type": "ask.created",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001006",
+        "payload": "{\"ask\":{\"id\":\"a_00000000000000000000000000001006\",\"taskId\":null,\"runId\":null,\"kind\":\"question\",\"routeTo\":\"user\",\"author\":\"user\",\"body\":\"Loose one\",\"answer\":null,\"decisionWikiId\":null,\"state\":\"open\",\"createdAt\":\"2026-12-18T00:00:06.000Z\",\"answeredAt\":null,\"closedBy\":null,\"closeReason\":null}}",
+        "cmd_id": "cmd-7"
+      },
+      {
+        "seq": 8,
+        "ts": "2026-12-18T00:00:16.000Z",
+        "actor": "user",
+        "type": "ask.answered",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001004",
+        "payload": "{\"before\":{\"answer\":null,\"state\":\"open\",\"answeredAt\":null,\"closedBy\":null},\"after\":{\"answer\":\"deny: no\",\"state\":\"answered\",\"answeredAt\":\"2026-12-18T00:00:16.000Z\",\"closedBy\":\"user\"}}",
+        "cmd_id": "cmd-9"
+      },
+      {
+        "seq": 9,
+        "ts": "2026-12-18T00:00:17.000Z",
+        "actor": "user",
+        "type": "ask.answered",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001003",
+        "payload": "{\"before\":{\"answer\":null,\"state\":\"open\",\"answeredAt\":null,\"closedBy\":null},\"after\":{\"answer\":\"SQLite\",\"state\":\"answered\",\"answeredAt\":\"2026-12-18T00:00:17.000Z\",\"closedBy\":\"user\"}}",
+        "cmd_id": "cmd-10"
+      },
+      {
+        "seq": 10,
+        "ts": "2026-12-18T00:00:19.000Z",
+        "actor": "user",
+        "type": "ask.routed",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001005",
+        "payload": "{\"before\":{\"routeTo\":\"user\"},\"after\":{\"routeTo\":\"captain\"},\"reason\":\"leader gone\"}",
+        "cmd_id": "cmd-12"
+      },
+      {
+        "seq": 11,
+        "ts": "2026-12-18T00:00:20.000Z",
+        "actor": "user",
+        "type": "ask.routed",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001005",
+        "payload": "{\"before\":{\"routeTo\":\"captain\"},\"after\":{\"routeTo\":\"user\"},\"reason\":\"captain down\"}",
+        "cmd_id": "cmd-13"
+      },
+      {
+        "seq": 12,
+        "ts": "2026-12-18T00:00:21.000Z",
+        "actor": "user",
+        "type": "ask.dismissed",
+        "entity": "ask",
+        "entity_id": "a_00000000000000000000000000001006",
+        "payload": "{\"before\":{\"state\":\"open\",\"answeredAt\":null,\"closedBy\":null,\"closeReason\":null},\"after\":{\"state\":\"dismissed\",\"answeredAt\":\"2026-12-18T00:00:21.000Z\",\"closedBy\":\"user\",\"closeReason\":\"old\"},\"reason\":\"old\"}",
+        "cmd_id": "cmd-14"
+      },
+      {
+        "seq": 13,
+        "ts": "2026-12-18T00:00:25.000Z",
+        "actor": "user",
+        "type": "run.ended",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001002",
+        "payload": "{\"before\":{\"state\":\"queued\",\"endedAt\":null},\"after\":{\"state\":\"killed\",\"endedAt\":\"2026-12-18T00:00:25.000Z\"}}",
+        "cmd_id": "cmd-16"
+      }
+    ],
+    "idempotency": [],
+    "meta": [],
+    "plans": [],
+    "runs": [
+      {
+        "id": "r_00000000000000000000000000001001",
+        "task_id": "t_00000000000000000000000000001000",
+        "role": "leader",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": null,
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "queued",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-t_00000000000000000000000000001000-leader-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/logs/leader",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": null,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-18T00:00:01.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": null,
+        "purpose": null
+      },
+      {
+        "id": "r_00000000000000000000000000001002",
+        "task_id": "t_00000000000000000000000000001000",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": null,
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "killed",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-worker-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/logs/worker",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": null,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-18T00:00:02.000Z",
+        "started_at": null,
+        "ended_at": "2026-12-18T00:00:25.000Z",
+        "cost_base_usd": null,
+        "purpose": null
+      }
+    ],
+    "sources": [],
+    "subscriptions": [],
+    "task_commits": [],
+    "task_deps": [],
+    "tasks": [
+      {
+        "id": "t_00000000000000000000000000001000",
+        "parent_id": null,
+        "ord": 1,
+        "title": "Asking",
+        "brief": "",
+        "acceptance": "",
+        "phase": "approved",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-18T00:00:00.000Z",
+        "updated_at": "2026-12-18T00:00:00.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      }
+    ],
+    "verdicts": [],
+    "watch_state": [],
+    "worktrees": []
+  }
+}

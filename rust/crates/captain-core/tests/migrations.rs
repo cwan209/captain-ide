@@ -1,0 +1,139 @@
+// Test helpers outside #[test] fns are not covered by clippy.toml's allow-*-in-tests.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! The Rust core opens the TS core's database: the same migrations make the same schema, and an
+//! old database (v12, before run cost bases and run purposes) migrates to the same rows. Goldens
+//! come from `scripts/core-parity/record.ts`.
+
+use std::fs;
+use std::path::Path;
+
+use captain_core::{Core, MIGRATIONS, OpenOptions};
+use rusqlite::Connection;
+use serde_json::{Map, Value, json};
+
+fn golden() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity/migrations.json");
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn schema(path: &Path) -> Value {
+    let conn = Connection::open(path).unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "type": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "tbl_name": r.get::<_, String>(2)?,
+                "sql": r.get::<_, Option<String>>(3)?,
+            }))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    Value::Array(rows)
+}
+
+/// Numbers as f64 (JS has one number type).
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
+#[test]
+fn fresh_database_has_the_ts_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let core = Core::open(&path, &OpenOptions::default()).unwrap().0;
+    assert_eq!(
+        core.schema_version().unwrap(),
+        MIGRATIONS.last().unwrap().version
+    );
+    drop(core);
+    let got = schema(&path);
+    let want = &golden()["schema"];
+    assert!(
+        same(&got, want),
+        "schema differs from TS:\nTS   {want}\nRust {got}"
+    );
+}
+
+#[test]
+fn v12_database_migrates_like_ts() {
+    let g = golden();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v12.db");
+    let old = Core::open(
+        &path,
+        &OpenOptions {
+            migrations: Some(&MIGRATIONS[..12]),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap()
+    .0;
+    assert_eq!(old.schema_version().unwrap(), 12);
+    drop(old);
+    let conn = Connection::open(&path).unwrap();
+    for sql in g["seed"].as_array().unwrap() {
+        conn.execute_batch(sql.as_str().unwrap()).unwrap();
+    }
+    drop(conn);
+
+    let backups = dir.path().join("backups");
+    let (core, backup) = Core::open(
+        &path,
+        &OpenOptions {
+            backups_dir: Some(backups.clone()),
+            now: Some("2026-12-18T00:00:00.000Z".into()),
+            migrations: None,
+        },
+    )
+    .unwrap();
+    let backup = backup.expect("a premigrate backup");
+    assert_eq!(backup.schema_version, Some(12));
+    assert!(backup.path.starts_with(&backups) && backup.path.exists());
+
+    let tables = Value::Object(
+        core.dump_tables()
+            .unwrap()
+            .into_iter()
+            .map(|(k, rows)| {
+                (
+                    k,
+                    Value::Array(rows.into_iter().map(Value::Object).collect()),
+                )
+            })
+            .collect::<Map<_, _>>(),
+    );
+    assert!(
+        same(&tables, &g["tables"]),
+        "migrated rows differ from TS:\nTS   {}\nRust {tables}",
+        g["tables"]
+    );
+}
+
+#[test]
+fn newer_database_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("future.db");
+    drop(Core::open(&path, &OpenOptions::default()).unwrap());
+    Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", 99)
+        .unwrap();
+    let err = Core::open(&path, &OpenOptions::default()).unwrap_err();
+    assert_eq!(err.body.code.as_str(), "version_mismatch", "{err:?}");
+}
