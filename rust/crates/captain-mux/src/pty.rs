@@ -287,7 +287,7 @@ mod tests {
         let mut p = Pty::spawn(&spec(&[
             "/bin/sh",
             "-c",
-            "echo env=$(env | wc -l | tr -d ' '); ps -o pid=,pgid=,sid= -p $$",
+            "echo env=$(env | wc -l | tr -d ' '); ps -o pid=,pgid=,tpgid= -p $$",
         ]))
         .expect("spawn");
         let out = read_all(&p);
@@ -306,8 +306,10 @@ mod tests {
             .expect("ps line")
             .split_whitespace()
             .collect();
+        // macOS ps has no `sid`; own group plus being the tty's foreground group shows
+        // setsid and TIOCSCTTY both took effect.
         let pid = p.pid().to_string();
-        assert_eq!(ids, vec![pid.as_str(), pid.as_str(), pid.as_str()]);
+        assert_eq!(ids, vec![pid.as_str(), pid.as_str(), pid.as_str()], "{out}");
     }
 
     #[test]
