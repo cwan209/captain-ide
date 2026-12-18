@@ -794,6 +794,10 @@ impl Supervisor {
 /// The pty takes the smallest size among attached clients (tmux's default), or `exact`.
 fn apply_size(m: &Managed, exact: Option<(u16, u16)>) {
     let mut v = lock(&m.view);
+    apply_size_locked(m, &mut v, exact);
+}
+
+fn apply_size_locked(m: &Managed, v: &mut View, exact: Option<(u16, u16)>) {
     let want = exact.or_else(|| {
         v.sinks
             .values()
@@ -891,17 +895,20 @@ impl TerminalHost for Supervisor {
     ) -> Option<Attached> {
         let m = self.get(run_id)?;
         let id = self.next_sink.fetch_add(1, Ordering::SeqCst);
+        // The screen takes the new client's size before the snapshot: a snapshot taller than the
+        // client's terminal scrolls its top rows away there. One lock, so no output slips in
+        // between the snapshot and the sink.
         let snapshot = {
             let mut v = lock(&m.view);
+            let size = (cols > 0 && rows > 0).then_some((cols, rows));
+            v.sinks.insert(id, (Arc::new(SinkArc(sink)), size));
+            if size.is_some() {
+                apply_size_locked(&m, &mut v, None);
+            }
             let (c, r) = v.screen.size();
-            let snap = encode_snapshot(&v.screen.snapshot_ansi(true), c, r);
-            v.sinks.insert(id, (Arc::new(SinkArc(sink)), None));
-            snap
+            encode_snapshot(&v.screen.snapshot_ansi(true), c, r)
         };
         let client = Client { m, id };
-        if cols > 0 && rows > 0 {
-            client.resize(cols, rows);
-        }
         Some(Attached {
             snapshot,
             pending: Vec::new(),
