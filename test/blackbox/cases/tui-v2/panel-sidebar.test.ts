@@ -53,7 +53,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await side.waitFor('归档');
       for (let i = 0; i < 2; i++) side.write(DOWN);
       side.write(ENTER);
-      await side.waitFor((s) => !s.includes('Fix CI'));
+      // The notice names it too ("归档「Fix CI」：好了"); only the list row must go.
+      await side.waitFor((s) =>
+        s.split('\n').every((line) => !line.includes('Fix CI') || line.includes('「Fix CI」')),
+      );
       side.kill();
     });
   },
