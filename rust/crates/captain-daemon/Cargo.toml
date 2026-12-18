@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 captain-protocol.workspace = true
+nix.workspace = true
+regex.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
