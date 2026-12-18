@@ -1,0 +1,17 @@
+//! Tasks (§5.2): the tree, its dependencies, plans' approve and pick, archive and delete.
+
+mod commands;
+pub mod derive;
+mod queries;
+mod rows;
+
+pub use commands::{
+    AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, DeleteParams,
+    DeleteResult, IdParams, LogParams, MoveParams, PickResult, RemoveDepResult, SetLeaderParams,
+    TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams, UpdateResult,
+};
+pub use queries::{
+    BriefResult, HistoryItem, HistoryPage, HistoryParams, TaskGet, TaskTree, TaskTreeParams,
+};
+
+pub(crate) use rows::{COLUMNS, all_tasks, depth_of, find_task, load_task, subtree_ids};

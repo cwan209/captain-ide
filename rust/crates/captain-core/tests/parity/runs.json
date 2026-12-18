@@ -1,0 +1,2175 @@
+{
+  "name": "runs",
+  "steps": [
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:00.000Z" },
+      "params": { "title": "Work" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001000",
+            "parentId": null,
+            "ord": 1,
+            "title": "Work",
+            "brief": "",
+            "acceptance": "",
+            "phase": "approved",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:00.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 1,
+            "ts": "2026-12-18T00:00:00.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001000",
+                "parentId": null,
+                "ord": 1,
+                "title": "Work",
+                "brief": "",
+                "acceptance": "",
+                "phase": "approved",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:00.000Z",
+                "updatedAt": "2026-12-18T00:00:00.000Z"
+              }
+            },
+            "cmdId": "cmd-1"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:01.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "cwd": "/w",
+        "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+        "logPath": "/logs/worker",
+        "sessionRef": "sess-1"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 2,
+            "ts": "2026-12-18T00:00:01.000Z",
+            "actor": "user",
+            "type": "run.created",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": {
+              "run": {
+                "id": "r_00000000000000000000000000001001",
+                "taskId": "t_00000000000000000000000000001000",
+                "role": "worker",
+                "purpose": null,
+                "adapter": "claude-code",
+                "model": "opus",
+                "effort": null,
+                "cwd": "/w",
+                "sessionRef": "sess-1",
+                "resumedFrom": null,
+                "state": "queued",
+                "confidence": "certain",
+                "takenOver": false,
+                "lastSignal": null,
+                "lastSignalAt": null,
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "costIsEstimate": true,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "diffStat": null,
+                "exitCode": null,
+                "createdAt": "2026-12-18T00:00:01.000Z",
+                "startedAt": null,
+                "endedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null,
+                "logPath": "/logs/worker",
+                "lastOutputAt": null,
+                "costBaseUsd": null
+              }
+            },
+            "cmdId": "cmd-2"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.started",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:02.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001001",
+        "pid": 100,
+        "pgid": 100,
+        "sid": 100,
+        "pidStart": "Fri Dec 18 00:00:01 2026",
+        "daemonEpoch": 1
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "starting",
+            "confidence": "guessed",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": "2026-12-18T00:00:02.000Z",
+            "endedAt": null,
+            "pid": 100,
+            "pgid": 100,
+            "sid": 100,
+            "pidStart": "Fri Dec 18 00:00:01 2026",
+            "daemonEpoch": 1,
+            "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 3,
+            "ts": "2026-12-18T00:00:02.000Z",
+            "actor": "user",
+            "type": "run.started",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": {
+              "before": {
+                "state": "queued",
+                "confidence": "certain",
+                "startedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null
+              },
+              "after": {
+                "state": "starting",
+                "confidence": "guessed",
+                "startedAt": "2026-12-18T00:00:02.000Z",
+                "pid": 100,
+                "pgid": 100,
+                "sid": 100,
+                "pidStart": "Fri Dec 18 00:00:01 2026",
+                "daemonEpoch": 1
+              }
+            },
+            "cmdId": "cmd-3"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.transition",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:03.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001001",
+        "to": "working",
+        "confidence": "certain",
+        "signal": "hook:UserPromptSubmit"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "working",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": "hook:UserPromptSubmit",
+            "lastSignalAt": "2026-12-18T00:00:03.000Z",
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": "2026-12-18T00:00:02.000Z",
+            "endedAt": null,
+            "pid": 100,
+            "pgid": 100,
+            "sid": 100,
+            "pidStart": "Fri Dec 18 00:00:01 2026",
+            "daemonEpoch": 1,
+            "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 4,
+            "ts": "2026-12-18T00:00:03.000Z",
+            "actor": "user",
+            "type": "run.state_changed",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": {
+              "before": {
+                "state": "starting",
+                "confidence": "guessed",
+                "lastSignal": null,
+                "lastSignalAt": null
+              },
+              "after": {
+                "state": "working",
+                "confidence": "certain",
+                "lastSignal": "hook:UserPromptSubmit",
+                "lastSignalAt": "2026-12-18T00:00:03.000Z"
+              }
+            },
+            "cmdId": "cmd-4"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.transition",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:04.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001001",
+        "to": "queued",
+        "confidence": "certain"
+      },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "run r_00000000000000000000000000001001 cannot go from working to queued",
+          "data": {
+            "from": "working",
+            "to": "queued",
+            "run": {
+              "id": "r_00000000000000000000000000001001",
+              "taskId": "t_00000000000000000000000000001000",
+              "role": "worker",
+              "purpose": null,
+              "adapter": "claude-code",
+              "model": "opus",
+              "effort": null,
+              "cwd": "/w",
+              "sessionRef": "sess-1",
+              "resumedFrom": null,
+              "state": "working",
+              "confidence": "certain",
+              "takenOver": false,
+              "lastSignal": "hook:UserPromptSubmit",
+              "lastSignalAt": "2026-12-18T00:00:03.000Z",
+              "tokensIn": 0,
+              "tokensOut": 0,
+              "costUsd": null,
+              "costIsEstimate": true,
+              "ctxTokens": null,
+              "ctxWindow": null,
+              "ctxPct": null,
+              "diffStat": null,
+              "exitCode": null,
+              "createdAt": "2026-12-18T00:00:01.000Z",
+              "startedAt": "2026-12-18T00:00:02.000Z",
+              "endedAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "cmd:runs.usage",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:05.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001001",
+        "tokensIn": 10,
+        "tokensOut": 5,
+        "costUsd": 0.25,
+        "ctxTokens": 1000,
+        "ctxWindow": 200000,
+        "ctxPct": 0.5
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "working",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": "hook:UserPromptSubmit",
+            "lastSignalAt": "2026-12-18T00:00:03.000Z",
+            "tokensIn": 10,
+            "tokensOut": 5,
+            "costUsd": 0.25,
+            "costIsEstimate": true,
+            "ctxTokens": 1000,
+            "ctxWindow": 200000,
+            "ctxPct": 0.5,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": "2026-12-18T00:00:02.000Z",
+            "endedAt": null,
+            "pid": 100,
+            "pgid": 100,
+            "sid": 100,
+            "pidStart": "Fri Dec 18 00:00:01 2026",
+            "daemonEpoch": 1,
+            "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": 0
+          }
+        },
+        "events": [
+          {
+            "seq": 5,
+            "ts": "2026-12-18T00:00:05.000Z",
+            "actor": "user",
+            "type": "run.usage",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": {
+              "before": {
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "costBaseUsd": null
+              },
+              "after": {
+                "tokensIn": 10,
+                "tokensOut": 5,
+                "costUsd": 0.25,
+                "ctxTokens": 1000,
+                "ctxWindow": 200000,
+                "ctxPct": 0.5,
+                "costBaseUsd": 0
+              }
+            },
+            "cmdId": "cmd-6"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.usage",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:06.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001001",
+        "costUsd": 0.75,
+        "costIsEstimate": true
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "working",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": "hook:UserPromptSubmit",
+            "lastSignalAt": "2026-12-18T00:00:03.000Z",
+            "tokensIn": 10,
+            "tokensOut": 5,
+            "costUsd": 0.75,
+            "costIsEstimate": true,
+            "ctxTokens": 1000,
+            "ctxWindow": 200000,
+            "ctxPct": 0.5,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": "2026-12-18T00:00:02.000Z",
+            "endedAt": null,
+            "pid": 100,
+            "pgid": 100,
+            "sid": 100,
+            "pidStart": "Fri Dec 18 00:00:01 2026",
+            "daemonEpoch": 1,
+            "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": 0
+          }
+        },
+        "events": [
+          {
+            "seq": 6,
+            "ts": "2026-12-18T00:00:06.000Z",
+            "actor": "user",
+            "type": "run.usage",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": { "before": { "costUsd": 0.25 }, "after": { "costUsd": 0.75 } },
+            "cmdId": "cmd-7"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.touch",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:07.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001001",
+        "signal": "hook:Stop",
+        "outputAt": "2026-12-18T00:00:07.000Z"
+      },
+      "expect": { "ok": { "touched": true }, "events": [], "replayed": false }
+    },
+    {
+      "op": "cmd:runs.update",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:08.000Z" },
+      "params": { "id": "r_00000000000000000000000000001001", "diffStat": "+1 -2" },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "working",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": "hook:Stop",
+            "lastSignalAt": "2026-12-18T00:00:07.000Z",
+            "tokensIn": 10,
+            "tokensOut": 5,
+            "costUsd": 0.75,
+            "costIsEstimate": true,
+            "ctxTokens": 1000,
+            "ctxWindow": 200000,
+            "ctxPct": 0.5,
+            "diffStat": "+1 -2",
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": "2026-12-18T00:00:02.000Z",
+            "endedAt": null,
+            "pid": 100,
+            "pgid": 100,
+            "sid": 100,
+            "pidStart": "Fri Dec 18 00:00:01 2026",
+            "daemonEpoch": 1,
+            "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": "2026-12-18T00:00:07.000Z",
+            "costBaseUsd": 0
+          }
+        },
+        "events": [
+          {
+            "seq": 7,
+            "ts": "2026-12-18T00:00:08.000Z",
+            "actor": "user",
+            "type": "run.updated",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": { "before": { "diffStat": null }, "after": { "diffStat": "+1 -2" } },
+            "cmdId": "cmd-9"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.setLeader",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:09.000Z" },
+      "params": {
+        "id": "t_00000000000000000000000000001000",
+        "runId": "r_00000000000000000000000000001001"
+      },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001000",
+            "parentId": null,
+            "ord": 1,
+            "title": "Work",
+            "brief": "",
+            "acceptance": "",
+            "phase": "approved",
+            "intent": "todo",
+            "archivedAt": null,
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": "r_00000000000000000000000000001001",
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 1,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:09.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 8,
+            "ts": "2026-12-18T00:00:09.000Z",
+            "actor": "user",
+            "type": "task.updated",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "before": {
+                "leaderRunId": null,
+                "version": 0,
+                "updatedAt": "2026-12-18T00:00:00.000Z"
+              },
+              "after": {
+                "leaderRunId": "r_00000000000000000000000000001001",
+                "version": 1,
+                "updatedAt": "2026-12-18T00:00:09.000Z"
+              }
+            },
+            "cmdId": "cmd-10"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.transition",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:10.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001001",
+        "to": "exited",
+        "confidence": "certain",
+        "exitCode": 0
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "exited",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": "hook:Stop",
+            "lastSignalAt": "2026-12-18T00:00:07.000Z",
+            "tokensIn": 10,
+            "tokensOut": 5,
+            "costUsd": 0.75,
+            "costIsEstimate": true,
+            "ctxTokens": 1000,
+            "ctxWindow": 200000,
+            "ctxPct": 0.5,
+            "diffStat": "+1 -2",
+            "exitCode": 0,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": "2026-12-18T00:00:02.000Z",
+            "endedAt": "2026-12-18T00:00:10.000Z",
+            "pid": 100,
+            "pgid": 100,
+            "sid": 100,
+            "pidStart": "Fri Dec 18 00:00:01 2026",
+            "daemonEpoch": 1,
+            "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": "2026-12-18T00:00:07.000Z",
+            "costBaseUsd": 0
+          }
+        },
+        "events": [
+          {
+            "seq": 9,
+            "ts": "2026-12-18T00:00:10.000Z",
+            "actor": "user",
+            "type": "run.ended",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001001",
+            "payload": {
+              "before": { "state": "working", "exitCode": null, "endedAt": null },
+              "after": { "state": "exited", "exitCode": 0, "endedAt": "2026-12-18T00:00:10.000Z" }
+            },
+            "cmdId": "cmd-11"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.update",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:11.000Z" },
+      "params": { "id": "r_00000000000000000000000000001001", "takenOver": true },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "run r_00000000000000000000000000001001 has ended; nothing to take over"
+        }
+      }
+    },
+    {
+      "op": "cmd:runs.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:12.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "cwd": "/w",
+        "runToken": "tok-resumed-0123456789abcdef",
+        "logPath": "/logs/worker",
+        "sessionRef": "sess-1",
+        "resumedFrom": "r_00000000000000000000000000001001"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001002",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": "r_00000000000000000000000000001001",
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:12.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-resumed-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 10,
+            "ts": "2026-12-18T00:00:12.000Z",
+            "actor": "user",
+            "type": "run.created",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001002",
+            "payload": {
+              "run": {
+                "id": "r_00000000000000000000000000001002",
+                "taskId": "t_00000000000000000000000000001000",
+                "role": "worker",
+                "purpose": null,
+                "adapter": "claude-code",
+                "model": "opus",
+                "effort": null,
+                "cwd": "/w",
+                "sessionRef": "sess-1",
+                "resumedFrom": "r_00000000000000000000000000001001",
+                "state": "queued",
+                "confidence": "certain",
+                "takenOver": false,
+                "lastSignal": null,
+                "lastSignalAt": null,
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "costIsEstimate": true,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "diffStat": null,
+                "exitCode": null,
+                "createdAt": "2026-12-18T00:00:12.000Z",
+                "startedAt": null,
+                "endedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null,
+                "logPath": "/logs/worker",
+                "lastOutputAt": null,
+                "costBaseUsd": null
+              }
+            },
+            "cmdId": "cmd-13"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.usage",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:13.000Z" },
+      "params": { "id": "r_00000000000000000000000000001002", "costUsd": 1 },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001002",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": "r_00000000000000000000000000001001",
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": 0.25,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:12.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-resumed-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": 0.75
+          }
+        },
+        "events": [
+          {
+            "seq": 11,
+            "ts": "2026-12-18T00:00:13.000Z",
+            "actor": "user",
+            "type": "run.usage",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001002",
+            "payload": {
+              "before": { "costUsd": null, "costBaseUsd": null },
+              "after": { "costUsd": 0.25, "costBaseUsd": 0.75 }
+            },
+            "cmdId": "cmd-14"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.usage",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:14.000Z" },
+      "params": { "id": "r_00000000000000000000000000001002", "costUsd": 1.5 },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001002",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": "r_00000000000000000000000000001001",
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": 0.75,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:12.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-resumed-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": 0.75
+          }
+        },
+        "events": [
+          {
+            "seq": 12,
+            "ts": "2026-12-18T00:00:14.000Z",
+            "actor": "user",
+            "type": "run.usage",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001002",
+            "payload": { "before": { "costUsd": 0.25 }, "after": { "costUsd": 0.75 } },
+            "cmdId": "cmd-15"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:15.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "role": "verifier",
+        "adapter": "claude-code",
+        "model": "opus",
+        "cwd": "/w",
+        "runToken": "tok-verifier-0123456789abcdef",
+        "logPath": "/logs/verifier",
+        "purpose": "plan_check"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001003",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "verifier",
+            "purpose": "plan_check",
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:15.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-verifier-0123456789abcdef",
+            "logPath": "/logs/verifier",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 13,
+            "ts": "2026-12-18T00:00:15.000Z",
+            "actor": "user",
+            "type": "run.created",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001003",
+            "payload": {
+              "run": {
+                "id": "r_00000000000000000000000000001003",
+                "taskId": "t_00000000000000000000000000001000",
+                "role": "verifier",
+                "purpose": "plan_check",
+                "adapter": "claude-code",
+                "model": "opus",
+                "effort": null,
+                "cwd": "/w",
+                "sessionRef": null,
+                "resumedFrom": null,
+                "state": "queued",
+                "confidence": "certain",
+                "takenOver": false,
+                "lastSignal": null,
+                "lastSignalAt": null,
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "costIsEstimate": true,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "diffStat": null,
+                "exitCode": null,
+                "createdAt": "2026-12-18T00:00:15.000Z",
+                "startedAt": null,
+                "endedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null,
+                "logPath": "/logs/verifier",
+                "lastOutputAt": null,
+                "costBaseUsd": null
+              }
+            },
+            "cmdId": "cmd-16"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:16.000Z" },
+      "params": {
+        "taskId": null,
+        "role": "captain",
+        "adapter": "claude-code",
+        "model": "opus",
+        "cwd": "/w",
+        "runToken": "tok-captain-0123456789abcdef",
+        "logPath": "/l/c"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001004",
+            "taskId": null,
+            "role": "captain",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:16.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-captain-0123456789abcdef",
+            "logPath": "/l/c",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 14,
+            "ts": "2026-12-18T00:00:16.000Z",
+            "actor": "user",
+            "type": "run.created",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001004",
+            "payload": {
+              "run": {
+                "id": "r_00000000000000000000000000001004",
+                "taskId": null,
+                "role": "captain",
+                "purpose": null,
+                "adapter": "claude-code",
+                "model": "opus",
+                "effort": null,
+                "cwd": "/w",
+                "sessionRef": null,
+                "resumedFrom": null,
+                "state": "queued",
+                "confidence": "certain",
+                "takenOver": false,
+                "lastSignal": null,
+                "lastSignalAt": null,
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "costIsEstimate": true,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "diffStat": null,
+                "exitCode": null,
+                "createdAt": "2026-12-18T00:00:16.000Z",
+                "startedAt": null,
+                "endedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null,
+                "logPath": "/l/c",
+                "lastOutputAt": null,
+                "costBaseUsd": null
+              }
+            },
+            "cmdId": "cmd-17"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:runs.usage",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:17.000Z" },
+      "params": { "id": "r_00000000000000000000000000001004", "costUsd": 2 },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001004",
+            "taskId": null,
+            "role": "captain",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": 2,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:16.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-captain-0123456789abcdef",
+            "logPath": "/l/c",
+            "lastOutputAt": null,
+            "costBaseUsd": 0
+          }
+        },
+        "events": [
+          {
+            "seq": 15,
+            "ts": "2026-12-18T00:00:17.000Z",
+            "actor": "user",
+            "type": "run.usage",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001004",
+            "payload": {
+              "before": { "costUsd": null, "costBaseUsd": null },
+              "after": { "costUsd": 2, "costBaseUsd": 0 }
+            },
+            "cmdId": "cmd-18"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:runs.get",
+      "params": [{ "id": "r_00000000000000000000000000001001" }],
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": null,
+            "state": "exited",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": "hook:Stop",
+            "lastSignalAt": "2026-12-18T00:00:07.000Z",
+            "tokensIn": 10,
+            "tokensOut": 5,
+            "costUsd": 0.75,
+            "costIsEstimate": true,
+            "ctxTokens": 1000,
+            "ctxWindow": 200000,
+            "ctxPct": 0.5,
+            "diffStat": "+1 -2",
+            "exitCode": 0,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "startedAt": "2026-12-18T00:00:02.000Z",
+            "endedAt": "2026-12-18T00:00:10.000Z"
+          }
+        }
+      }
+    },
+    {
+      "op": "q:runs.list",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "r_00000000000000000000000000001004",
+              "taskId": null,
+              "role": "captain",
+              "purpose": null,
+              "adapter": "claude-code",
+              "model": "opus",
+              "effort": null,
+              "cwd": "/w",
+              "sessionRef": null,
+              "resumedFrom": null,
+              "state": "queued",
+              "confidence": "certain",
+              "takenOver": false,
+              "lastSignal": null,
+              "lastSignalAt": null,
+              "tokensIn": 0,
+              "tokensOut": 0,
+              "costUsd": 2,
+              "costIsEstimate": true,
+              "ctxTokens": null,
+              "ctxWindow": null,
+              "ctxPct": null,
+              "diffStat": null,
+              "exitCode": null,
+              "createdAt": "2026-12-18T00:00:16.000Z",
+              "startedAt": null,
+              "endedAt": null
+            },
+            {
+              "id": "r_00000000000000000000000000001003",
+              "taskId": "t_00000000000000000000000000001000",
+              "role": "verifier",
+              "purpose": "plan_check",
+              "adapter": "claude-code",
+              "model": "opus",
+              "effort": null,
+              "cwd": "/w",
+              "sessionRef": null,
+              "resumedFrom": null,
+              "state": "queued",
+              "confidence": "certain",
+              "takenOver": false,
+              "lastSignal": null,
+              "lastSignalAt": null,
+              "tokensIn": 0,
+              "tokensOut": 0,
+              "costUsd": null,
+              "costIsEstimate": true,
+              "ctxTokens": null,
+              "ctxWindow": null,
+              "ctxPct": null,
+              "diffStat": null,
+              "exitCode": null,
+              "createdAt": "2026-12-18T00:00:15.000Z",
+              "startedAt": null,
+              "endedAt": null
+            },
+            {
+              "id": "r_00000000000000000000000000001002",
+              "taskId": "t_00000000000000000000000000001000",
+              "role": "worker",
+              "purpose": null,
+              "adapter": "claude-code",
+              "model": "opus",
+              "effort": null,
+              "cwd": "/w",
+              "sessionRef": "sess-1",
+              "resumedFrom": "r_00000000000000000000000000001001",
+              "state": "queued",
+              "confidence": "certain",
+              "takenOver": false,
+              "lastSignal": null,
+              "lastSignalAt": null,
+              "tokensIn": 0,
+              "tokensOut": 0,
+              "costUsd": 0.75,
+              "costIsEstimate": true,
+              "ctxTokens": null,
+              "ctxWindow": null,
+              "ctxPct": null,
+              "diffStat": null,
+              "exitCode": null,
+              "createdAt": "2026-12-18T00:00:12.000Z",
+              "startedAt": null,
+              "endedAt": null
+            },
+            {
+              "id": "r_00000000000000000000000000001001",
+              "taskId": "t_00000000000000000000000000001000",
+              "role": "worker",
+              "purpose": null,
+              "adapter": "claude-code",
+              "model": "opus",
+              "effort": null,
+              "cwd": "/w",
+              "sessionRef": "sess-1",
+              "resumedFrom": null,
+              "state": "exited",
+              "confidence": "certain",
+              "takenOver": false,
+              "lastSignal": "hook:Stop",
+              "lastSignalAt": "2026-12-18T00:00:07.000Z",
+              "tokensIn": 10,
+              "tokensOut": 5,
+              "costUsd": 0.75,
+              "costIsEstimate": true,
+              "ctxTokens": 1000,
+              "ctxWindow": 200000,
+              "ctxPct": 0.5,
+              "diffStat": "+1 -2",
+              "exitCode": 0,
+              "createdAt": "2026-12-18T00:00:01.000Z",
+              "startedAt": "2026-12-18T00:00:02.000Z",
+              "endedAt": "2026-12-18T00:00:10.000Z"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "op": "q:runs.list",
+      "params": [{ "taskId": "t_00000000000000000000000000001000", "live": true }],
+      "expect": { "ok": { "items": [], "nextCursor": null } }
+    },
+    {
+      "op": "q:runs.list",
+      "params": [{ "states": ["exited"], "limit": 1 }],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "r_00000000000000000000000000001001",
+              "taskId": "t_00000000000000000000000000001000",
+              "role": "worker",
+              "purpose": null,
+              "adapter": "claude-code",
+              "model": "opus",
+              "effort": null,
+              "cwd": "/w",
+              "sessionRef": "sess-1",
+              "resumedFrom": null,
+              "state": "exited",
+              "confidence": "certain",
+              "takenOver": false,
+              "lastSignal": "hook:Stop",
+              "lastSignalAt": "2026-12-18T00:00:07.000Z",
+              "tokensIn": 10,
+              "tokensOut": 5,
+              "costUsd": 0.75,
+              "costIsEstimate": true,
+              "ctxTokens": 1000,
+              "ctxWindow": 200000,
+              "ctxPct": 0.5,
+              "diffStat": "+1 -2",
+              "exitCode": 0,
+              "createdAt": "2026-12-18T00:00:01.000Z",
+              "startedAt": "2026-12-18T00:00:02.000Z",
+              "endedAt": "2026-12-18T00:00:10.000Z"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "op": "q:runs.cost",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "tasks": { "usd": 1.5, "isEstimate": true, "sessions": 1 },
+          "captain": { "usd": 2, "isEstimate": true, "sessions": 1 },
+          "byRole": {
+            "captain": { "usd": 2, "isEstimate": true, "sessions": 1 },
+            "leader": { "usd": 0, "isEstimate": false, "sessions": 0 },
+            "worker": { "usd": 1.5, "isEstimate": true, "sessions": 1 },
+            "verifier": { "usd": 0, "isEstimate": false, "sessions": 0 }
+          }
+        }
+      }
+    },
+    {
+      "op": "q:runs.cost",
+      "params": [{ "taskId": "t_00000000000000000000000000001000" }],
+      "expect": {
+        "ok": {
+          "tasks": { "usd": 1.5, "isEstimate": true, "sessions": 1 },
+          "captain": null,
+          "byRole": {
+            "captain": { "usd": 0, "isEstimate": false, "sessions": 0 },
+            "leader": { "usd": 0, "isEstimate": false, "sessions": 0 },
+            "worker": { "usd": 1.5, "isEstimate": true, "sessions": 1 },
+            "verifier": { "usd": 0, "isEstimate": false, "sessions": 0 }
+          }
+        }
+      }
+    },
+    {
+      "op": "q:runs.active",
+      "params": [],
+      "expect": {
+        "ok": [
+          {
+            "id": "r_00000000000000000000000000001002",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "worker",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "sess-1",
+            "resumedFrom": "r_00000000000000000000000000001001",
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": 0.75,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:12.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-resumed-0123456789abcdef",
+            "logPath": "/logs/worker",
+            "lastOutputAt": null,
+            "costBaseUsd": 0.75
+          },
+          {
+            "id": "r_00000000000000000000000000001003",
+            "taskId": "t_00000000000000000000000000001000",
+            "role": "verifier",
+            "purpose": "plan_check",
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:15.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-verifier-0123456789abcdef",
+            "logPath": "/logs/verifier",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          },
+          {
+            "id": "r_00000000000000000000000000001004",
+            "taskId": null,
+            "role": "captain",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": null,
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": 2,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:16.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-captain-0123456789abcdef",
+            "logPath": "/l/c",
+            "lastOutputAt": null,
+            "costBaseUsd": 0
+          }
+        ]
+      }
+    },
+    {
+      "op": "q:runs.byToken",
+      "params": ["tok-resumed-0123456789abcdef"],
+      "expect": {
+        "ok": {
+          "id": "r_00000000000000000000000000001002",
+          "taskId": "t_00000000000000000000000000001000",
+          "role": "worker",
+          "purpose": null,
+          "adapter": "claude-code",
+          "model": "opus",
+          "effort": null,
+          "cwd": "/w",
+          "sessionRef": "sess-1",
+          "resumedFrom": "r_00000000000000000000000000001001",
+          "state": "queued",
+          "confidence": "certain",
+          "takenOver": false,
+          "lastSignal": null,
+          "lastSignalAt": null,
+          "tokensIn": 0,
+          "tokensOut": 0,
+          "costUsd": 0.75,
+          "costIsEstimate": true,
+          "ctxTokens": null,
+          "ctxWindow": null,
+          "ctxPct": null,
+          "diffStat": null,
+          "exitCode": null,
+          "createdAt": "2026-12-18T00:00:12.000Z",
+          "startedAt": null,
+          "endedAt": null,
+          "pid": null,
+          "pgid": null,
+          "sid": null,
+          "pidStart": null,
+          "daemonEpoch": null,
+          "runToken": "tok-resumed-0123456789abcdef",
+          "logPath": "/logs/worker",
+          "lastOutputAt": null,
+          "costBaseUsd": 0.75
+        }
+      }
+    },
+    { "op": "q:runs.byToken", "params": ["nope"], "expect": { "ok": null } },
+    {
+      "op": "q:runs.record",
+      "params": ["r_00000000000000000000000000001001"],
+      "expect": {
+        "ok": {
+          "id": "r_00000000000000000000000000001001",
+          "taskId": "t_00000000000000000000000000001000",
+          "role": "worker",
+          "purpose": null,
+          "adapter": "claude-code",
+          "model": "opus",
+          "effort": null,
+          "cwd": "/w",
+          "sessionRef": "sess-1",
+          "resumedFrom": null,
+          "state": "exited",
+          "confidence": "certain",
+          "takenOver": false,
+          "lastSignal": "hook:Stop",
+          "lastSignalAt": "2026-12-18T00:00:07.000Z",
+          "tokensIn": 10,
+          "tokensOut": 5,
+          "costUsd": 0.75,
+          "costIsEstimate": true,
+          "ctxTokens": 1000,
+          "ctxWindow": 200000,
+          "ctxPct": 0.5,
+          "diffStat": "+1 -2",
+          "exitCode": 0,
+          "createdAt": "2026-12-18T00:00:01.000Z",
+          "startedAt": "2026-12-18T00:00:02.000Z",
+          "endedAt": "2026-12-18T00:00:10.000Z",
+          "pid": 100,
+          "pgid": 100,
+          "sid": 100,
+          "pidStart": "Fri Dec 18 00:00:01 2026",
+          "daemonEpoch": 1,
+          "runToken": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+          "logPath": "/logs/worker",
+          "lastOutputAt": "2026-12-18T00:00:07.000Z",
+          "costBaseUsd": 0
+        }
+      }
+    },
+    {
+      "op": "q:tasks.tree",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "nodes": [
+            {
+              "id": "t_00000000000000000000000000001000",
+              "parentId": null,
+              "ord": 1,
+              "title": "Work",
+              "brief": "",
+              "acceptance": "",
+              "phase": "approved",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": "r_00000000000000000000000000001001",
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 1,
+              "createdAt": "2026-12-18T00:00:00.000Z",
+              "updatedAt": "2026-12-18T00:00:09.000Z",
+              "displayState": "running",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": true,
+              "currentRunId": "r_00000000000000000000000000001002",
+              "childCount": 0,
+              "badges": {
+                "total": 0,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 1.5,
+                "costIsEstimate": true,
+                "ownCostUsd": 1.5
+              },
+              "verdict": null
+            }
+          ],
+          "deps": []
+        }
+      }
+    },
+    {
+      "op": "q:tasks.brief",
+      "params": [{ "id": "t_00000000000000000000000000001000" }],
+      "expect": { "ok": { "brief": "# Work" } }
+    },
+    {
+      "op": "cmd:tasks.archive",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:30.000Z" },
+      "params": { "id": "t_00000000000000000000000000001000" },
+      "expect": {
+        "err": {
+          "code": "forbidden",
+          "message": "2 run(s) in this subtree are still active",
+          "hint": "stop them first (--stop-runs)",
+          "data": {
+            "runs": ["r_00000000000000000000000000001002", "r_00000000000000000000000000001003"]
+          }
+        }
+      }
+    },
+    {
+      "op": "cmd:tasks.archive",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:31.000Z" },
+      "params": { "id": "t_00000000000000000000000000001000", "stopRuns": true },
+      "expect": {
+        "err": {
+          "code": "forbidden",
+          "message": "2 run(s) in this subtree are still active",
+          "hint": "stop them first (--stop-runs)",
+          "data": {
+            "runs": ["r_00000000000000000000000000001002", "r_00000000000000000000000000001003"]
+          }
+        }
+      }
+    },
+    { "op": "q:cleanup.pending", "params": [], "expect": { "ok": [] } },
+    {
+      "op": "cmd:tasks.delete",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:33.000Z" },
+      "params": { "id": "t_00000000000000000000000000001000" },
+      "expect": {
+        "err": {
+          "code": "forbidden",
+          "message": "2 run(s) in this subtree are still active",
+          "hint": "stop them first (--stop-runs)",
+          "data": {
+            "runs": ["r_00000000000000000000000000001002", "r_00000000000000000000000000001003"]
+          }
+        }
+      }
+    },
+    {
+      "op": "cmd:tasks.delete",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:34.000Z" },
+      "params": { "id": "t_00000000000000000000000000001000", "deleteBranches": ["captain/work"] },
+      "expect": {
+        "err": {
+          "code": "forbidden",
+          "message": "2 run(s) in this subtree are still active",
+          "hint": "stop them first (--stop-runs)",
+          "data": {
+            "runs": ["r_00000000000000000000000000001002", "r_00000000000000000000000000001003"]
+          }
+        }
+      }
+    },
+    { "op": "q:cleanup.pending", "params": [], "expect": { "ok": [] } }
+  ],
+  "tables": {
+    "asks": [],
+    "captain_messages": [],
+    "checkpoints": [],
+    "cleanup_jobs": [],
+    "comment_threads": [],
+    "comments": [],
+    "events": [
+      {
+        "seq": 1,
+        "ts": "2026-12-18T00:00:00.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001000\",\"parentId\":null,\"ord\":1,\"title\":\"Work\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"approved\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:00.000Z\",\"updatedAt\":\"2026-12-18T00:00:00.000Z\"}}",
+        "cmd_id": "cmd-1"
+      },
+      {
+        "seq": 2,
+        "ts": "2026-12-18T00:00:01.000Z",
+        "actor": "user",
+        "type": "run.created",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"run\":{\"id\":\"r_00000000000000000000000000001001\",\"taskId\":\"t_00000000000000000000000000001000\",\"role\":\"worker\",\"purpose\":null,\"adapter\":\"claude-code\",\"model\":\"opus\",\"effort\":null,\"cwd\":\"/w\",\"sessionRef\":\"sess-1\",\"resumedFrom\":null,\"state\":\"queued\",\"confidence\":\"certain\",\"takenOver\":false,\"lastSignal\":null,\"lastSignalAt\":null,\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"costIsEstimate\":true,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"diffStat\":null,\"exitCode\":null,\"createdAt\":\"2026-12-18T00:00:01.000Z\",\"startedAt\":null,\"endedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null,\"logPath\":\"/logs/worker\",\"lastOutputAt\":null,\"costBaseUsd\":null}}",
+        "cmd_id": "cmd-2"
+      },
+      {
+        "seq": 3,
+        "ts": "2026-12-18T00:00:02.000Z",
+        "actor": "user",
+        "type": "run.started",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"state\":\"queued\",\"confidence\":\"certain\",\"startedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null},\"after\":{\"state\":\"starting\",\"confidence\":\"guessed\",\"startedAt\":\"2026-12-18T00:00:02.000Z\",\"pid\":100,\"pgid\":100,\"sid\":100,\"pidStart\":\"Fri Dec 18 00:00:01 2026\",\"daemonEpoch\":1}}",
+        "cmd_id": "cmd-3"
+      },
+      {
+        "seq": 4,
+        "ts": "2026-12-18T00:00:03.000Z",
+        "actor": "user",
+        "type": "run.state_changed",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"state\":\"starting\",\"confidence\":\"guessed\",\"lastSignal\":null,\"lastSignalAt\":null},\"after\":{\"state\":\"working\",\"confidence\":\"certain\",\"lastSignal\":\"hook:UserPromptSubmit\",\"lastSignalAt\":\"2026-12-18T00:00:03.000Z\"}}",
+        "cmd_id": "cmd-4"
+      },
+      {
+        "seq": 5,
+        "ts": "2026-12-18T00:00:05.000Z",
+        "actor": "user",
+        "type": "run.usage",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"costBaseUsd\":null},\"after\":{\"tokensIn\":10,\"tokensOut\":5,\"costUsd\":0.25,\"ctxTokens\":1000,\"ctxWindow\":200000,\"ctxPct\":0.5,\"costBaseUsd\":0}}",
+        "cmd_id": "cmd-6"
+      },
+      {
+        "seq": 6,
+        "ts": "2026-12-18T00:00:06.000Z",
+        "actor": "user",
+        "type": "run.usage",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"costUsd\":0.25},\"after\":{\"costUsd\":0.75}}",
+        "cmd_id": "cmd-7"
+      },
+      {
+        "seq": 7,
+        "ts": "2026-12-18T00:00:08.000Z",
+        "actor": "user",
+        "type": "run.updated",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"diffStat\":null},\"after\":{\"diffStat\":\"+1 -2\"}}",
+        "cmd_id": "cmd-9"
+      },
+      {
+        "seq": 8,
+        "ts": "2026-12-18T00:00:09.000Z",
+        "actor": "user",
+        "type": "task.updated",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"before\":{\"leaderRunId\":null,\"version\":0,\"updatedAt\":\"2026-12-18T00:00:00.000Z\"},\"after\":{\"leaderRunId\":\"r_00000000000000000000000000001001\",\"version\":1,\"updatedAt\":\"2026-12-18T00:00:09.000Z\"}}",
+        "cmd_id": "cmd-10"
+      },
+      {
+        "seq": 9,
+        "ts": "2026-12-18T00:00:10.000Z",
+        "actor": "user",
+        "type": "run.ended",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"state\":\"working\",\"exitCode\":null,\"endedAt\":null},\"after\":{\"state\":\"exited\",\"exitCode\":0,\"endedAt\":\"2026-12-18T00:00:10.000Z\"}}",
+        "cmd_id": "cmd-11"
+      },
+      {
+        "seq": 10,
+        "ts": "2026-12-18T00:00:12.000Z",
+        "actor": "user",
+        "type": "run.created",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001002",
+        "payload": "{\"run\":{\"id\":\"r_00000000000000000000000000001002\",\"taskId\":\"t_00000000000000000000000000001000\",\"role\":\"worker\",\"purpose\":null,\"adapter\":\"claude-code\",\"model\":\"opus\",\"effort\":null,\"cwd\":\"/w\",\"sessionRef\":\"sess-1\",\"resumedFrom\":\"r_00000000000000000000000000001001\",\"state\":\"queued\",\"confidence\":\"certain\",\"takenOver\":false,\"lastSignal\":null,\"lastSignalAt\":null,\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"costIsEstimate\":true,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"diffStat\":null,\"exitCode\":null,\"createdAt\":\"2026-12-18T00:00:12.000Z\",\"startedAt\":null,\"endedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null,\"logPath\":\"/logs/worker\",\"lastOutputAt\":null,\"costBaseUsd\":null}}",
+        "cmd_id": "cmd-13"
+      },
+      {
+        "seq": 11,
+        "ts": "2026-12-18T00:00:13.000Z",
+        "actor": "user",
+        "type": "run.usage",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001002",
+        "payload": "{\"before\":{\"costUsd\":null,\"costBaseUsd\":null},\"after\":{\"costUsd\":0.25,\"costBaseUsd\":0.75}}",
+        "cmd_id": "cmd-14"
+      },
+      {
+        "seq": 12,
+        "ts": "2026-12-18T00:00:14.000Z",
+        "actor": "user",
+        "type": "run.usage",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001002",
+        "payload": "{\"before\":{\"costUsd\":0.25},\"after\":{\"costUsd\":0.75}}",
+        "cmd_id": "cmd-15"
+      },
+      {
+        "seq": 13,
+        "ts": "2026-12-18T00:00:15.000Z",
+        "actor": "user",
+        "type": "run.created",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001003",
+        "payload": "{\"run\":{\"id\":\"r_00000000000000000000000000001003\",\"taskId\":\"t_00000000000000000000000000001000\",\"role\":\"verifier\",\"purpose\":\"plan_check\",\"adapter\":\"claude-code\",\"model\":\"opus\",\"effort\":null,\"cwd\":\"/w\",\"sessionRef\":null,\"resumedFrom\":null,\"state\":\"queued\",\"confidence\":\"certain\",\"takenOver\":false,\"lastSignal\":null,\"lastSignalAt\":null,\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"costIsEstimate\":true,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"diffStat\":null,\"exitCode\":null,\"createdAt\":\"2026-12-18T00:00:15.000Z\",\"startedAt\":null,\"endedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null,\"logPath\":\"/logs/verifier\",\"lastOutputAt\":null,\"costBaseUsd\":null}}",
+        "cmd_id": "cmd-16"
+      },
+      {
+        "seq": 14,
+        "ts": "2026-12-18T00:00:16.000Z",
+        "actor": "user",
+        "type": "run.created",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001004",
+        "payload": "{\"run\":{\"id\":\"r_00000000000000000000000000001004\",\"taskId\":null,\"role\":\"captain\",\"purpose\":null,\"adapter\":\"claude-code\",\"model\":\"opus\",\"effort\":null,\"cwd\":\"/w\",\"sessionRef\":null,\"resumedFrom\":null,\"state\":\"queued\",\"confidence\":\"certain\",\"takenOver\":false,\"lastSignal\":null,\"lastSignalAt\":null,\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"costIsEstimate\":true,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"diffStat\":null,\"exitCode\":null,\"createdAt\":\"2026-12-18T00:00:16.000Z\",\"startedAt\":null,\"endedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null,\"logPath\":\"/l/c\",\"lastOutputAt\":null,\"costBaseUsd\":null}}",
+        "cmd_id": "cmd-17"
+      },
+      {
+        "seq": 15,
+        "ts": "2026-12-18T00:00:17.000Z",
+        "actor": "user",
+        "type": "run.usage",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001004",
+        "payload": "{\"before\":{\"costUsd\":null,\"costBaseUsd\":null},\"after\":{\"costUsd\":2,\"costBaseUsd\":0}}",
+        "cmd_id": "cmd-18"
+      }
+    ],
+    "idempotency": [],
+    "meta": [],
+    "plans": [],
+    "runs": [
+      {
+        "id": "r_00000000000000000000000000001001",
+        "task_id": "t_00000000000000000000000000001000",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": "sess-1",
+        "resumed_from": null,
+        "pid": 100,
+        "pgid": 100,
+        "sid": 100,
+        "pid_start": "Fri Dec 18 00:00:01 2026",
+        "daemon_epoch": 1,
+        "state": "exited",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-t_00000000000000000000000000001000-worker-0123456789abcdef",
+        "last_signal": "hook:Stop",
+        "last_signal_at": "2026-12-18T00:00:07.000Z",
+        "last_output_at": "2026-12-18T00:00:07.000Z",
+        "log_path": "/logs/worker",
+        "tokens_in": 10,
+        "tokens_out": 5,
+        "cost_usd": 0.75,
+        "cost_is_estimate": 1,
+        "ctx_tokens": 1000,
+        "ctx_window": 200000,
+        "ctx_pct": 0.5,
+        "diff_stat": "+1 -2",
+        "exit_code": 0,
+        "created_at": "2026-12-18T00:00:01.000Z",
+        "started_at": "2026-12-18T00:00:02.000Z",
+        "ended_at": "2026-12-18T00:00:10.000Z",
+        "cost_base_usd": 0,
+        "purpose": null
+      },
+      {
+        "id": "r_00000000000000000000000000001002",
+        "task_id": "t_00000000000000000000000000001000",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": "sess-1",
+        "resumed_from": "r_00000000000000000000000000001001",
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "queued",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-resumed-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/logs/worker",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.75,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-18T00:00:12.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": 0.75,
+        "purpose": null
+      },
+      {
+        "id": "r_00000000000000000000000000001003",
+        "task_id": "t_00000000000000000000000000001000",
+        "role": "verifier",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": null,
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "queued",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-verifier-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/logs/verifier",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": null,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-18T00:00:15.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": null,
+        "purpose": "plan_check"
+      },
+      {
+        "id": "r_00000000000000000000000000001004",
+        "task_id": null,
+        "role": "captain",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": null,
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "queued",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-captain-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/l/c",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 2,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-18T00:00:16.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": 0,
+        "purpose": null
+      }
+    ],
+    "sources": [],
+    "subscriptions": [],
+    "task_commits": [],
+    "task_deps": [],
+    "tasks": [
+      {
+        "id": "t_00000000000000000000000000001000",
+        "parent_id": null,
+        "ord": 1,
+        "title": "Work",
+        "brief": "",
+        "acceptance": "",
+        "phase": "approved",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": "r_00000000000000000000000000001001",
+        "picked_run_id": null,
+        "version": 1,
+        "created_at": "2026-12-18T00:00:00.000Z",
+        "updated_at": "2026-12-18T00:00:09.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      }
+    ],
+    "verdicts": [],
+    "watch_state": [],
+    "worktrees": []
+  }
+}
