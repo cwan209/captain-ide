@@ -170,3 +170,62 @@ impl Domain for SourcesDomain {
 
 #[cfg(test)]
 mod tests;
+
+/// Sources and subscriptions built over the task domains, in start order: subscriptions (with PR
+/// links) listen before the first poll can report anything.
+#[derive(Debug, Clone)]
+pub struct WatchDomains {
+    pub subscriptions: Arc<crate::domains::subscriptions::SubscriptionsDomain>,
+    pub sources: Arc<SourcesDomain>,
+}
+
+impl WatchDomains {
+    /// `gh`: `None` is the real one.
+    #[must_use]
+    pub fn build(
+        rt: &Arc<Runtime>,
+        store: &Arc<Store>,
+        tasks: &crate::domains::wiring::TaskDomains,
+        gh: Option<GhFn>,
+    ) -> Self {
+        use crate::domains::subscriptions::pr_links::{PrLinks, VerifyFn};
+        use crate::domains::subscriptions::service::{HeadOf, SubsConfig, Subscriptions};
+        let asks = Arc::clone(&tasks.asks);
+        let worktrees = Arc::clone(&tasks.worktrees);
+        let head_of: HeadOf = Arc::new(move |task_id| {
+            let w = Arc::clone(&worktrees);
+            Box::pin(async move { w.head(&task_id).await.ok().flatten() })
+        });
+        let service = Subscriptions::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            SubsConfig::from(&rt.config),
+            Box::new(move |task_id| asks.leader_for(task_id).ok().flatten()),
+            Some(head_of),
+        );
+        // Same switch as an agent's hand-over.
+        let verify: Option<VerifyFn> = tasks.verify.auto().then(|| {
+            let v = Arc::clone(&tasks.verify);
+            let f: VerifyFn = Arc::new(move |task_id| {
+                let v = Arc::clone(&v);
+                Box::pin(async move { v.verify(&task_id, None, None).await.map(|_| ()) })
+            });
+            f
+        });
+        let links = Arc::new(PrLinks::new(Arc::clone(store), verify));
+        Self {
+            subscriptions: crate::domains::subscriptions::SubscriptionsDomain::new(
+                rt, service, links,
+            ),
+            sources: SourcesDomain::new(rt, store, gh),
+        }
+    }
+
+    #[must_use]
+    pub fn domains(&self) -> Vec<Arc<dyn Domain>> {
+        vec![
+            Arc::clone(&self.subscriptions) as Arc<dyn Domain>,
+            Arc::clone(&self.sources) as Arc<dyn Domain>,
+        ]
+    }
+}
