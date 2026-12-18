@@ -152,33 +152,12 @@ mod tests {
     use captain_core::TaskCreateParams;
 
     use super::*;
-    use crate::caller::{Caller, UserKey};
-    use crate::clock::Clock;
-    use crate::config::DaemonConfig;
+    use crate::caller::Caller;
     use crate::domain::CallOptions;
-
-    pub fn runtime() -> Arc<Runtime> {
-        let cfg = DaemonConfig::from_vars(
-            [
-                (
-                    "CAPTAIN_HOME".to_owned(),
-                    "/tmp/captain-store-test".to_owned(),
-                ),
-                ("CAPTAIN_TEST".to_owned(), "1".to_owned()),
-            ],
-            std::path::Path::new("/"),
-        )
-        .unwrap();
-        Runtime::with_key(
-            cfg,
-            Clock::fixed(1_797_000_000_000),
-            UserKey::from_secret("k"),
-        )
-    }
 
     #[test]
     fn commands_publish_in_order_and_dry_runs_do_not() {
-        let rt = runtime();
+        let rt = crate::testkit::runtime();
         let store = Store::new(Core::open_in_memory().unwrap(), Arc::clone(&rt));
         let seen = Arc::new(StdMutex::new(Vec::new()));
         let s2 = Arc::clone(&seen);

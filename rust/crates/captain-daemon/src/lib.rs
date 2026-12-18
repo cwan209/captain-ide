@@ -18,6 +18,8 @@ pub mod runtime;
 pub mod server;
 pub mod store;
 pub mod terminal;
+#[cfg(test)]
+pub(crate) mod testkit;
 
 pub use caller::{Caller, CallerRun};
 pub use config::DaemonConfig;
