@@ -1093,8 +1093,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .map(|r| r.run)
-            .filter(|r| r.role == RunRole::Verifier && r.id != first)
-            .next_back()
+            .rfind(|r| r.role == RunRole::Verifier && r.id != first)
             .unwrap();
         run_state(&h, &second.id, RunState::Exited).await;
         let n = notes(&h, &root);
