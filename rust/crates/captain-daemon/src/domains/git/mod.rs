@@ -3,6 +3,7 @@
 
 pub mod cmd;
 pub mod integration;
+pub mod ship;
 pub mod worktrees;
 
 pub use cmd::{GhOptions, GitError, GitOptions, git, git_ok, run_gh, safe_args};

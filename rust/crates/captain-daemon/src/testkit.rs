@@ -20,17 +20,20 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 pub fn runtime_at(home: &Path) -> Arc<Runtime> {
-    let cfg = DaemonConfig::from_vars(
-        [
-            (
-                "CAPTAIN_HOME".to_owned(),
-                home.to_string_lossy().into_owned(),
-            ),
-            ("CAPTAIN_TEST".to_owned(), "1".to_owned()),
-        ],
-        Path::new("/"),
-    )
-    .unwrap();
+    runtime_with(home, &[])
+}
+
+/// A test-mode runtime with extra environment variables.
+pub fn runtime_with(home: &Path, vars: &[(&str, &str)]) -> Arc<Runtime> {
+    let mut all = vec![
+        (
+            "CAPTAIN_HOME".to_owned(),
+            home.to_string_lossy().into_owned(),
+        ),
+        ("CAPTAIN_TEST".to_owned(), "1".to_owned()),
+    ];
+    all.extend(vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    let cfg = DaemonConfig::from_vars(all, Path::new("/")).unwrap();
     Runtime::with_key(
         cfg,
         Clock::fixed(1_797_000_000_000),

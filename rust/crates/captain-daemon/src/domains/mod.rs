@@ -8,3 +8,4 @@ pub mod policies;
 pub mod proc;
 pub mod system;
 pub mod verify;
+pub mod workspace_config;
