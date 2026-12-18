@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use crossterm::terminal;
 
+use crate::control::LayoutSpec;
 use crate::proto::{self, Hello, Resize};
 
 const ENTER: &str = "\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[H\x1b[2J";
@@ -131,7 +132,8 @@ fn query_colors() -> (Rgb8, Rgb8, Vec<u8>) {
     )
 }
 
-pub fn attach(socket: &Path, argv: Vec<String>) -> Result<String> {
+/// Attaches to the server at `socket`. `argv` / `layout` only matter when the session is new.
+pub fn attach(socket: &Path, argv: Vec<String>, layout: Option<LayoutSpec>) -> Result<String> {
     let stream = crate::server::connect(socket).context("connect")?;
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
     let mut reader = stream;
@@ -151,6 +153,7 @@ pub fn attach(socket: &Path, argv: Vec<String>) -> Result<String> {
         fg,
         bg,
         argv,
+        layout,
         cwd: std::env::current_dir()
             .ok()
             .map(|p| p.to_string_lossy().into_owned()),

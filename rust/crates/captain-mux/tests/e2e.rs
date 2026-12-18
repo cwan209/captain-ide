@@ -334,3 +334,162 @@ fn claude_screen() {
     o.pump();
     println!("{}", o.screen().join("\n"));
 }
+
+mod control {
+    use super::*;
+    use captain_mux::control::{
+        LayoutSpec, PaneSpec, Reply, Request, Size, Target, WindowTarget, request,
+    };
+    use captain_mux::layout::Split;
+
+    fn ok(o: &Outer, r: &Request) -> Reply {
+        match request(&o.socket, r) {
+            Ok(Ok(reply)) => reply,
+            other => panic!("{r:?} failed: {other:?}"),
+        }
+    }
+
+    fn sh(tag: &str, script: &str) -> PaneSpec {
+        PaneSpec {
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            tag: Some(tag.into()),
+            ..PaneSpec::default()
+        }
+    }
+
+    #[test]
+    fn sidebar_split_by_tag_keeps_its_width() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let first = windows[0].panes[0].id;
+        let reply = ok(
+            &o,
+            &Request::Split {
+                target: Target::Id(first),
+                dir: Split::Horizontal,
+                size: Some(Size::Cells(20)),
+                before: true,
+                pane: sh("sidebar", "echo SIDEBAR; exec sleep 600"),
+                focus: Some(false),
+            },
+        );
+        assert!(matches!(reply, Reply::Pane { .. }));
+        o.wait_for("sidebar at col 0..20", |s| {
+            Outer::border_col(s, 0) == Some(20) && s.iter().any(|l| l.starts_with("SIDEBAR"))
+        });
+        // Focus stayed on the shell: typing lands right of the sidebar.
+        o.send("echo typed-here\r");
+        o.wait_for("typed in shell", |s| {
+            s.iter()
+                .any(|l| l.find("typed-here").is_some_and(|i| i > 20))
+        });
+        // Respawn the sidebar by tag: same place, new program.
+        ok(
+            &o,
+            &Request::Respawn {
+                target: Target::Tag("sidebar".into()),
+                pane: sh("sidebar", "echo REBORN; exec sleep 600"),
+            },
+        );
+        o.wait_for("respawned", |s| {
+            s.iter().any(|l| l.starts_with("REBORN")) && Outer::border_col(s, 0) == Some(20)
+        });
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let side = &windows[0].panes[0];
+        assert_eq!(side.tag.as_deref(), Some("sidebar"));
+        assert_eq!(side.cols, 20);
+        assert!(windows[0].panes[1].focused);
+        // Kill by tag: the shell takes the whole width again.
+        ok(
+            &o,
+            &Request::Kill {
+                target: Target::Tag("sidebar".into()),
+            },
+        );
+        o.wait_for("sidebar gone", |s| Outer::border_col(s, 0).is_none());
+        let err = request(
+            &o.socket,
+            &Request::Focus {
+                target: Target::Tag("sidebar".into()),
+            },
+        );
+        assert!(matches!(err, Ok(Err(_))), "{err:?}");
+    }
+
+    #[test]
+    fn windows_switch_by_key_and_request() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        ok(
+            &o,
+            &Request::NewWindow {
+                name: Some("tasks".into()),
+                tag: Some("w-tasks".into()),
+                layout: LayoutSpec::Split {
+                    dir: Split::Vertical,
+                    size: Some(Size::Percent(30)),
+                    first: Box::new(LayoutSpec::Pane(sh("top", "echo TOP-PANE; exec sleep 600"))),
+                    second: Box::new(LayoutSpec::Pane(sh(
+                        "bottom",
+                        "echo BOTTOM-PANE; exec sleep 600",
+                    ))),
+                },
+                select: Some(true),
+            },
+        );
+        let s = o.wait_for("second window", |s| {
+            s.iter().any(|l| l.starts_with("TOP-PANE"))
+                && s.iter().any(|l| l.starts_with("BOTTOM-PANE"))
+        });
+        let border = s.iter().position(|l| l.starts_with("───")).unwrap_or(0);
+        assert!((7..=10).contains(&border), "border row {border}");
+        assert!(s.iter().any(|l| l.contains("1:tasks")));
+        o.send("\x020");
+        o.wait_for("back to window 0", |s| {
+            !s.iter().any(|l| l.starts_with("TOP-PANE"))
+        });
+        ok(
+            &o,
+            &Request::SelectWindow {
+                target: WindowTarget::Tag("w-tasks".into()),
+            },
+        );
+        o.wait_for("window by tag", |s| {
+            s.iter().any(|l| l.starts_with("TOP-PANE"))
+        });
+        // Duplicate tags are refused.
+        let dup = request(
+            &o.socket,
+            &Request::Split {
+                target: Target::Tag("top".into()),
+                dir: Split::Horizontal,
+                size: None,
+                before: false,
+                pane: sh("bottom", "true"),
+                focus: None,
+            },
+        );
+        assert!(matches!(dup, Ok(Err(_))), "{dup:?}");
+        // Closing both panes closes the window; the first window is shown again.
+        ok(
+            &o,
+            &Request::Kill {
+                target: Target::Tag("top".into()),
+            },
+        );
+        ok(
+            &o,
+            &Request::Kill {
+                target: Target::Tag("bottom".into()),
+            },
+        );
+        o.wait_for("window closed", |s| {
+            !s.iter().any(|l| l.contains("1:tasks"))
+        });
+    }
+}

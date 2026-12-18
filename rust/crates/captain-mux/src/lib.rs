@@ -3,6 +3,7 @@
 //! It knows nothing about tasks: the daemon decides what runs in a pane.
 
 pub mod client;
+pub mod control;
 pub mod input;
 pub mod layout;
 pub mod pane;

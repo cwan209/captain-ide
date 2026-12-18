@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 pub const HELLO: u8 = 1;
 pub const INPUT: u8 = 2;
 pub const RESIZE: u8 = 3;
+/// One JSON [`crate::control::Request`]; the server answers with `CONTROL_REPLY` and closes.
+pub const CONTROL: u8 = 4;
 pub const OUTPUT: u8 = 10;
 pub const EXIT: u8 = 11;
+pub const CONTROL_REPLY: u8 = 12;
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 
@@ -22,6 +25,9 @@ pub struct Hello {
     pub bg: Option<(u8, u8, u8)>,
     /// Command for the first pane when the session is new; empty = login shell.
     pub argv: Vec<String>,
+    /// Layout of the first window when the session is new; wins over `argv`.
+    #[serde(default)]
+    pub layout: Option<crate::control::LayoutSpec>,
     pub cwd: Option<String>,
 }
 
