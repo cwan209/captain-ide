@@ -1,0 +1,60 @@
+// `capi panel sidebar` (v2, V2-RUST §4): the Home sidebar of the Rust TUI, in a real pty against a
+// real daemon. Only the Rust capi has panels, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
+import type { TaskNode } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { ptyCapi } from '../../pty.ts';
+
+afterEach(closeAllWorlds);
+
+const ENTER = '\r';
+const DOWN = '\x1b[B';
+const RIGHT = '\x1b[C';
+
+describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
+  'capi panel sidebar',
+  { timeout: 60_000 },
+  () => {
+    test('tasks with progress, live updates, a tree on demand, done and archive from the menu', async () => {
+      const w = await world({});
+      const { task: root } = await w.capJson<{ task: { id: string } }>`task new ${'上线个人博客'}`;
+      await w.capJson`task new ${'写第一篇文章'} --parent ${root.id}`;
+      await w.capJson`task new ${'配域名'} --parent ${root.id}`;
+
+      const side = ptyCapi(w, ['panel', 'sidebar'], { cols: 40, rows: 20 });
+      await side.waitFor('上线个人博客');
+      expect(side.screen()).toContain('0/2');
+      expect(side.screen()).toContain('m 操作');
+      expect(side.screen()).not.toContain('写第一篇文章');
+
+      // Live: a task made elsewhere shows up without a key press.
+      await w.capJson`task new ${'Fix CI'}`;
+      await side.waitFor('Fix CI');
+
+      // → unfolds the tree under the selection.
+      side.write(RIGHT);
+      await side.waitFor('写第一篇文章');
+
+      // m → 标记完成 on the child: the daemon records it.
+      side.write(DOWN);
+      side.write('m');
+      await side.waitFor('标记完成');
+      side.write(DOWN);
+      side.write(ENTER);
+      await side.waitFor('好了');
+      const nodes = async () => (await w.capJson<{ nodes: TaskNode[] }>`task tree --depth 8`).nodes;
+      expect((await nodes()).find((n) => n.title === '写第一篇文章')?.intent).toBe('done');
+      await side.waitFor('1/2');
+
+      // Archive the whole of Fix CI from the menu: it leaves the list.
+      side.write(DOWN);
+      side.write(DOWN);
+      side.write('m');
+      await side.waitFor('归档');
+      for (let i = 0; i < 2; i++) side.write(DOWN);
+      side.write(ENTER);
+      await side.waitFor((s) => !s.includes('Fix CI'));
+      side.kill();
+    });
+  },
+);

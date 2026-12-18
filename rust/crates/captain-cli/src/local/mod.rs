@@ -40,4 +40,10 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         usage: attach::USAGE,
         run: attach::run,
     },
+    LocalCommand {
+        path: &["panel"],
+        summary: "A TUI pane program: the sidebar, Captain's terminal, or a task's agent terminal.",
+        usage: crate::panel::USAGE,
+        run: crate::panel::run,
+    },
 ];
