@@ -281,7 +281,7 @@ struct Conn {
 }
 
 fn usage(message: &str) -> ErrorBody {
-    CaptainError::new(ErrorCode::Usage, message).body
+    *CaptainError::new(ErrorCode::Usage, message).body
 }
 
 impl Conn {
