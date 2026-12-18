@@ -1,0 +1,298 @@
+//! Keeping an install healthy (TECH_DESIGN §7.1, §7.8): `capi daemon install|start|stop|restart|
+//! status|logs|uninstall` (the user `LaunchAgent`), `capi self-update`, `capi uninstall` and
+//! `capi doctor`. They run in the person's terminal and work without a daemon, so none of them is
+//! a protocol method.
+
+pub mod checks;
+pub mod doctor;
+pub mod launchd;
+pub mod layout;
+pub mod self_update;
+pub mod uninstall;
+
+use std::io::Write;
+use std::time::Duration;
+
+use captain_client::{CallOptions, ClientOptions, Connection};
+use captain_protocol::{CaptainError, ErrorCode};
+use serde_json::{Value, json};
+
+pub use captain_client::Env;
+
+use crate::app::Ctx;
+use crate::args::{GlobalOpts, usage};
+use crate::output::print_result;
+
+fn say(out: &mut dyn Write, line: &str) {
+    let _ = writeln!(out, "{line}");
+}
+
+/// Is a daemon answering on this home's socket? Any welcome or reject to a hello means yes.
+#[must_use]
+pub fn probe_daemon(env: &Env) -> bool {
+    let Ok(mut opts) = ClientOptions::from_env(env) else {
+        return false;
+    };
+    opts.connect_timeout = Duration::from_secs(1);
+    match Connection::connect(&opts) {
+        Ok(_) => true,
+        // Refused with a protocol error: something speaks Captain there.
+        Err(e) => !matches!(e.code(), ErrorCode::DaemonUnavailable | ErrorCode::Timeout),
+    }
+}
+
+/// One call to the daemon this environment points at.
+pub fn call_daemon(env: &Env, method: &str) -> Result<Value, CaptainError> {
+    let conn = Connection::connect(&ClientOptions::from_env(env)?)?;
+    conn.call(method, &json!({}), &CallOptions::default())
+}
+
+/// Live runs, 0 when no daemon answers (an update then has nothing to interrupt).
+#[must_use]
+pub fn live_runs(env: &Env) -> usize {
+    if !probe_daemon(env) {
+        return 0;
+    }
+    call_daemon(env, "system.status")
+        .ok()
+        .and_then(|s| s.get("liveRuns").and_then(Value::as_u64))
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0)
+}
+
+pub const DAEMON_USAGE: &str =
+    "capi daemon run | install | uninstall | start | stop | restart | status | logs";
+
+/// `capi daemon <verb>` other than `run`. Exit codes as TS: 0 ok, 1 launchctl failed, 2 usage,
+/// 6 not running.
+#[allow(clippy::too_many_lines)] // one arm per verb, as TS
+pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
+    let l = layout::install_layout(&ctx.env);
+    let sock = l.home.join("captaind.sock");
+    if verb == "status" {
+        let alive = probe_daemon(&ctx.env);
+        say(
+            ctx.out,
+            &format!(
+                "captaind is {}running ({})",
+                if alive { "" } else { "not " },
+                sock.display()
+            ),
+        );
+        return Ok(if alive { 0 } else { 6 });
+    }
+    if verb == "logs" {
+        let f = l.home.join("logs").join("captaind.err.log");
+        let text = std::fs::read_to_string(&f)
+            .map_err(|e| CaptainError::new(ErrorCode::NotFound, format!("{}: {e}", f.display())))?;
+        let lines: Vec<&str> = text.lines().collect();
+        for line in &lines[lines.len().saturating_sub(200)..] {
+            say(ctx.out, line);
+        }
+        return Ok(0);
+    }
+    if !cfg!(target_os = "macos") {
+        say(
+            ctx.out,
+            &format!("capi daemon {verb} manages a launchd LaunchAgent and only works on macOS."),
+        );
+        say(
+            ctx.out,
+            "Run the daemon in the foreground instead: capi daemon run",
+        );
+        return Ok(2);
+    }
+    let label = launchd::label_for(&l.home);
+    let domain = format!("gui/{}", current_uid());
+    let target = format!("{domain}/{label}");
+    let plist = launchd::plist_path(&ctx.env, &label);
+    match verb {
+        "install" => {
+            let logs = l.home.join("logs");
+            for dir in [
+                plist.parent().map(std::path::Path::to_path_buf),
+                Some(logs.clone()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                std::fs::create_dir_all(&dir).map_err(|e| {
+                    CaptainError::new(ErrorCode::Internal, format!("{}: {e}", dir.display()))
+                })?;
+            }
+            // Re-installing without --workspace keeps the workspace (and other daemon settings)
+            // set before. Build hash and capi path always come from this install.
+            let before = std::fs::read_to_string(&plist).unwrap_or_default();
+            let exe = std::env::current_exe()
+                .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("own path: {e}")))?;
+            let content = launchd::build_plist(&launchd::PlistInput {
+                label: label.clone(),
+                program: vec![exe.display().to_string(), "daemon".into(), "run".into()],
+                home: l.home.clone(),
+                logs_dir: logs,
+                // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
+                path: ctx.env.get("PATH").unwrap_or("/usr/bin:/bin").to_owned(),
+                extra_env: launchd::plist_extra_env(&ctx.env, &before),
+            });
+            std::fs::write(&plist, content).map_err(|e| {
+                CaptainError::new(ErrorCode::Internal, format!("{}: {e}", plist.display()))
+            })?;
+            // bootout returns before the old job is gone, and bootstrap meanwhile fails with
+            // "5: Input/output error" (every quick re-install on the Mac mini): wait, then retry.
+            // "not loaded" is expected when nothing was installed.
+            let _ = launchd::launchctl(&["bootout", &target]);
+            launchd::wait_until_unloaded(&target, 50, Duration::from_millis(100));
+            let plist_s = plist.display().to_string();
+            let mut r = launchd::launchctl(&["bootstrap", &domain, &plist_s]);
+            for _ in 0..5 {
+                if r.0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+                r = launchd::launchctl(&["bootstrap", &domain, &plist_s]);
+            }
+            say(
+                ctx.out,
+                &if r.0 {
+                    format!("installed {plist_s} and started {label}")
+                } else {
+                    format!("launchctl bootstrap failed: {}", r.1.trim())
+                },
+            );
+            Ok(i32::from(!r.0))
+        }
+        "uninstall" => {
+            // "not loaded" is expected when nothing was installed.
+            let _ = launchd::launchctl(&["bootout", &target]);
+            // The daemon is still shutting down (stopping agents, writing captain-resume.json);
+            // callers delete its home next, so wait until the job is gone.
+            launchd::wait_until_unloaded(&target, 150, Duration::from_millis(100));
+            let _ = std::fs::remove_file(&plist);
+            say(ctx.out, &format!("removed {label}"));
+            Ok(0)
+        }
+        "start" | "restart" => {
+            let mut args = vec!["kickstart"];
+            if verb == "restart" {
+                args.push("-k");
+            }
+            args.push(&target);
+            let r = launchd::launchctl(&args);
+            say(
+                ctx.out,
+                &if r.0 {
+                    format!(
+                        "{} {label}",
+                        if verb == "start" {
+                            "started"
+                        } else {
+                            "restarted"
+                        }
+                    )
+                } else {
+                    r.1.trim().to_owned()
+                },
+            );
+            Ok(i32::from(!r.0))
+        }
+        "stop" => {
+            // SIGTERM → clean exit 0 → KeepAlive leaves it stopped until the next start or login.
+            let r = launchd::launchctl(&["kill", "SIGTERM", &target]);
+            say(
+                ctx.out,
+                &if r.0 {
+                    format!("stopped {label}")
+                } else {
+                    r.1.trim().to_owned()
+                },
+            );
+            Ok(i32::from(!r.0))
+        }
+        _ => Err(usage(format!("unknown daemon command {verb}")).with_hint(DAEMON_USAGE)),
+    }
+}
+
+/// The uid launchd's `gui/<uid>` domain is named after.
+fn current_uid() -> String {
+    std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "501".into())
+}
+
+/// `capi self-update`.
+pub fn run_self_update(
+    args: &[String],
+    ctx: &mut Ctx<'_>,
+    g: &GlobalOpts,
+) -> Result<i32, CaptainError> {
+    let opts = self_update::parse(args)?;
+    let env = ctx.env.clone();
+    let out = &mut *ctx.out;
+    let mut print = |line: &str| say(out, line);
+    let live = || live_runs(&env);
+    self_update::run(
+        &opts,
+        &mut self_update::Deps {
+            env: &env,
+            fetch: &self_update::Https,
+            live_runs: &live,
+            macos: cfg!(target_os = "macos"),
+            dry_run: g.dry_run,
+            say: &mut print,
+        },
+    )?;
+    Ok(0)
+}
+
+/// `capi uninstall [--purge]`: needs `--yes`; `--dry-run` shows the plan.
+pub fn run_uninstall(
+    args: &[String],
+    ctx: &mut Ctx<'_>,
+    g: &GlobalOpts,
+) -> Result<i32, CaptainError> {
+    layout::refuse_for_agents(&ctx.env, "uninstall")?;
+    let mut purge = false;
+    for a in args {
+        if a == "--purge" {
+            purge = true;
+        } else {
+            return Err(usage(format!("unknown option {a}")).with_hint(uninstall::UNINSTALL_USAGE));
+        }
+    }
+    let plan = uninstall::plan_uninstall(&ctx.env, purge, cfg!(target_os = "macos"));
+    if g.json && (g.dry_run || !g.yes) {
+        if !g.dry_run {
+            return Err(uninstall::confirm_error(&plan, purge));
+        }
+        let data = serde_json::to_value(&plan).unwrap_or_default();
+        print_result(ctx.out, &data, true, None);
+        return Ok(0);
+    }
+    if g.dry_run || !g.yes {
+        for line in uninstall::describe(&plan, purge) {
+            say(ctx.out, &line);
+        }
+        if g.dry_run {
+            return Ok(0);
+        }
+        return Err(uninstall::confirm_error(&plan, purge));
+    }
+    if plan.launchd {
+        // Stops the daemon too: bootout sends SIGTERM and unloads it.
+        daemon_verb("uninstall", ctx)?;
+    }
+    for p in &plan.remove {
+        uninstall::remove_tree(p)
+            .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{}: {e}", p.display())))?;
+        say(ctx.out, &format!("removed {}", p.display()));
+    }
+    for p in &plan.keep {
+        say(ctx.out, &format!("kept    {p}"));
+    }
+    say(ctx.out, "Captain is uninstalled");
+    Ok(0)
+}

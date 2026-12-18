@@ -1,0 +1,315 @@
+//! The user `LaunchAgent` that keeps the daemon running (§7.1), and `capi daemon <verb>`.
+//!
+//! v2's agent runs `<capi> daemon run`; a TS install's ran `<node> <captaind entry> run`. Doctor and
+//! uninstall read both.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::Env;
+
+pub const LAUNCHD_LABEL: &str = "dev.captain.daemon";
+
+#[derive(Debug, Clone)]
+pub struct PlistInput {
+    pub label: String,
+    pub program: Vec<String>,
+    pub home: PathBuf,
+    pub logs_dir: PathBuf,
+    /// PATH for the daemon and every agent it starts: launchd's default lacks claude, brew's git…
+    pub path: String,
+    pub extra_env: BTreeMap<String, String>,
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn unxml(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+}
+
+/// Starts at login, restarted after a crash but not after a clean exit
+/// (`KeepAlive.SuccessfulExit=false`), throttled to one start per 5 s, not App-Napped.
+#[must_use]
+pub fn build_plist(p: &PlistInput) -> String {
+    let mut env: Vec<(String, String)> = vec![
+        ("CAPTAIN_HOME".into(), p.home.display().to_string()),
+        ("PATH".into(), p.path.clone()),
+    ];
+    env.extend(p.extra_env.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let env_xml: Vec<String> = env
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "      <key>{}</key>\n      <string>{}</string>",
+                xml(k),
+                xml(v)
+            )
+        })
+        .collect();
+    let args: Vec<String> = p
+        .program
+        .iter()
+        .map(|a| format!("      <string>{}</string>", xml(a)))
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>{label}</string>
+    <key>ProgramArguments</key>
+    <array>
+{args}
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+{env}
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+      <key>SuccessfulExit</key>
+      <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>StandardOutPath</key>
+    <string>{out}</string>
+    <key>StandardErrorPath</key>
+    <string>{err}</string>
+  </dict>
+</plist>
+"#,
+        label = xml(&p.label),
+        args = args.join("\n"),
+        env = env_xml.join("\n"),
+        out = xml(&p.logs_dir.join("captaind.out.log").display().to_string()),
+        err = xml(&p.logs_dir.join("captaind.err.log").display().to_string()),
+    )
+}
+
+/// The dev daemon (`~/.captain-dev`) and other homes get their own label, beside the real one.
+#[must_use]
+pub fn label_for(home: &Path) -> String {
+    let name = home
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name == ".captain" {
+        return LAUNCHD_LABEL.to_owned();
+    }
+    let clean: String = name
+        .strip_prefix('.')
+        .unwrap_or(&name)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("{LAUNCHD_LABEL}.{clean}")
+}
+
+#[must_use]
+pub fn plist_path(env: &Env, label: &str) -> PathBuf {
+    let home = env
+        .get("HOME")
+        .map_or_else(|| PathBuf::from("/"), PathBuf::from);
+    home.join("Library")
+        .join("LaunchAgents")
+        .join(format!("{label}.plist"))
+}
+
+/// Variables the installed daemon needs from the installer (§7.8), and daemon settings an install
+/// beside the real one keeps across launchd restarts. Only those set are written.
+const PLIST_ENV_KEYS: [&str; 7] = [
+    "CAPTAIN_BUILD_HASH",
+    "CAPTAIN_CAP_PATH",
+    "CAPTAIN_WORKSPACE",
+    "CAPTAIN_WEB_PORT",
+    "CAPTAIN_DEFAULT_MODEL",
+    "CAPTAIN_CAPTAIN_MODEL",
+    "CAPTAIN_GITHUB_WATCH",
+];
+
+/// Kept from the old plist on re-install when the environment doesn't set them; the build hash and
+/// capi path always come from this install.
+const KEPT_PLIST_KEYS: [&str; 5] = [
+    "CAPTAIN_WORKSPACE",
+    "CAPTAIN_WEB_PORT",
+    "CAPTAIN_DEFAULT_MODEL",
+    "CAPTAIN_CAPTAIN_MODEL",
+    "CAPTAIN_GITHUB_WATCH",
+];
+
+#[must_use]
+pub fn plist_extra_env(env: &Env, before: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for key in PLIST_ENV_KEYS {
+        if let Some(v) = env.get(key).filter(|v| !v.is_empty())
+            && !(key == "CAPTAIN_BUILD_HASH" && v == "dev")
+        {
+            out.insert(key.to_owned(), v.to_owned());
+        }
+    }
+    for key in KEPT_PLIST_KEYS {
+        if !out.contains_key(key)
+            && let Some(old) = plist_env_value(before, key)
+        {
+            out.insert(key.to_owned(), old);
+        }
+    }
+    out
+}
+
+/// One `EnvironmentVariables` value from a plist we wrote.
+#[must_use]
+pub fn plist_env_value(plist: &str, key: &str) -> Option<String> {
+    let start = plist.find(&format!("<key>{key}</key>"))? + key.len() + "<key></key>".len();
+    let rest = plist[start..].trim_start();
+    let rest = rest.strip_prefix("<string>")?;
+    let end = rest.find('<')?;
+    rest[end..]
+        .starts_with("</string>")
+        .then(|| unxml(&rest[..end]))
+}
+
+/// `ProgramArguments` of a plist we wrote.
+#[must_use]
+pub fn plist_program(plist: &str) -> Vec<String> {
+    let Some(i) = plist.find("<key>ProgramArguments</key>") else {
+        return Vec::new();
+    };
+    let rest = &plist[i..];
+    let (Some(a), Some(b)) = (rest.find("<array>"), rest.find("</array>")) else {
+        return Vec::new();
+    };
+    if b < a {
+        return Vec::new();
+    }
+    rest[a + "<array>".len()..b]
+        .split("<string>")
+        .skip(1)
+        .filter_map(|s| s.split_once("</string>").map(|(v, _)| unxml(v)))
+        .collect()
+}
+
+/// `launchctl` with its combined output.
+#[must_use]
+pub fn launchctl(args: &[&str]) -> (bool, String) {
+    match std::process::Command::new("launchctl").args(args).output() {
+        Ok(o) => (
+            o.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        ),
+        Err(e) => (false, e.to_string()),
+    }
+}
+
+/// Polls `launchctl print` until the job is gone (bootout returns before it is).
+pub fn wait_until_unloaded(target: &str, tries: u32, every: Duration) {
+    for _ in 0..tries {
+        if !launchctl(&["print", target]).0 {
+            return;
+        }
+        std::thread::sleep(every);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plist_round_trips_env_and_program() {
+        let p = build_plist(&PlistInput {
+            label: "dev.captain.daemon".into(),
+            program: vec![
+                "/u/.captain/daemon/current/bin/capi".into(),
+                "daemon".into(),
+                "run".into(),
+            ],
+            home: "/u/.captain".into(),
+            logs_dir: "/u/.captain/logs".into(),
+            path: "/opt/homebrew/bin:/usr/bin".into(),
+            extra_env: BTreeMap::from([("CAPTAIN_WORKSPACE".into(), "/u/repos/a&b".into())]),
+        });
+        assert_eq!(
+            plist_program(&p),
+            ["/u/.captain/daemon/current/bin/capi", "daemon", "run"]
+        );
+        assert_eq!(
+            plist_env_value(&p, "CAPTAIN_WORKSPACE").as_deref(),
+            Some("/u/repos/a&b")
+        );
+        assert_eq!(
+            plist_env_value(&p, "PATH").as_deref(),
+            Some("/opt/homebrew/bin:/usr/bin")
+        );
+        assert_eq!(plist_env_value(&p, "NOPE"), None);
+        assert!(p.contains("<key>SuccessfulExit</key>\n      <false/>"));
+    }
+
+    #[test]
+    fn ts_plist_is_read_too() {
+        let ts = "<key>ProgramArguments</key>\n    <array>\n      <string>/n/node</string>\n      <string>/e/main.ts</string>\n      <string>run</string>\n    </array>";
+        assert_eq!(plist_program(ts), ["/n/node", "/e/main.ts", "run"]);
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(label_for(Path::new("/u/.captain")), "dev.captain.daemon");
+        assert_eq!(
+            label_for(Path::new("/u/.captain-dev")),
+            "dev.captain.daemon.captain-dev"
+        );
+        assert_eq!(
+            label_for(Path::new("/t/captain demo")),
+            "dev.captain.daemon.captain-demo"
+        );
+    }
+
+    #[test]
+    fn reinstall_keeps_settings_but_not_the_build() {
+        let before = build_plist(&PlistInput {
+            label: "l".into(),
+            program: vec![],
+            home: "/h".into(),
+            logs_dir: "/h/logs".into(),
+            path: "/bin".into(),
+            extra_env: BTreeMap::from([
+                ("CAPTAIN_WORKSPACE".into(), "/ws".into()),
+                ("CAPTAIN_BUILD_HASH".into(), "old".into()),
+            ]),
+        });
+        let env = Env::from_pairs([("CAPTAIN_BUILD_HASH", "dev"), ("CAPTAIN_WEB_PORT", "4800")]);
+        let out = plist_extra_env(&env, &before);
+        assert_eq!(
+            out,
+            BTreeMap::from([
+                ("CAPTAIN_WEB_PORT".into(), "4800".into()),
+                ("CAPTAIN_WORKSPACE".into(), "/ws".into()),
+            ])
+        );
+    }
+}

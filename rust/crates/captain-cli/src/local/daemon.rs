@@ -7,17 +7,14 @@ use captain_protocol::CaptainError;
 use crate::app::Ctx;
 use crate::args::{GlobalOpts, usage};
 
-pub const USAGE: &str = "capi daemon run   (captaind in the foreground; stops on SIGTERM)";
+pub const USAGE: &str = crate::upkeep::DAEMON_USAGE;
 
-pub fn run(args: &[String], _ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
+pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
         Some("run") => captain_daemon::run_foreground(captain_daemon::DaemonConfig::from_env()?),
         Some(
             verb @ ("install" | "start" | "stop" | "restart" | "status" | "logs" | "uninstall"),
-        ) => Err(
-            usage(format!("`capi daemon {verb}` is not in the Rust capi yet"))
-                .with_hint("use the TS capi for the LaunchAgent until the switch"),
-        ),
+        ) => crate::upkeep::daemon_verb(verb, ctx),
         _ => Err(usage("which daemon command?").with_hint(USAGE)),
     }
 }
