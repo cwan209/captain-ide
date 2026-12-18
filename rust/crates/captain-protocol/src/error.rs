@@ -81,21 +81,23 @@ pub struct ErrorBody {
     pub data: Option<Value>,
 }
 
+/// Boxed so `Result<T, CaptainError>` stays one pointer wide: with `serde_json`'s `preserve_order`
+/// the body is large enough to trip `clippy::result_large_err` on every fallible function.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{}: {}", .body.code.as_str(), .body.message)]
 pub struct CaptainError {
-    pub body: ErrorBody,
+    pub body: Box<ErrorBody>,
 }
 
 impl CaptainError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
-            body: ErrorBody {
+            body: Box::new(ErrorBody {
                 code,
                 message: message.into(),
                 hint: None,
                 data: None,
-            },
+            }),
         }
     }
 
@@ -124,6 +126,8 @@ impl CaptainError {
 
 impl From<ErrorBody> for CaptainError {
     fn from(body: ErrorBody) -> Self {
-        Self { body }
+        Self {
+            body: Box::new(body),
+        }
     }
 }
