@@ -254,3 +254,124 @@ pub async fn settle() {
         tokio::task::yield_now().await;
     }
 }
+
+/// The task domains over a real store and a temporary workspace repository, called through the
+/// dispatcher (params, permissions and result checked against the snapshot).
+#[allow(dead_code)] // kept alive for the tempdir and for later tests
+pub struct Harness {
+    pub dir: tempfile::TempDir,
+    pub ws: std::path::PathBuf,
+    pub rt: Arc<Runtime>,
+    pub store: Arc<Store>,
+    pub runs: Arc<FakeRuns>,
+    pub domains: crate::domains::wiring::TaskDomains,
+    pub dispatcher: crate::dispatch::Dispatcher,
+}
+
+impl Harness {
+    /// `repo`: the workspace is a git repository.
+    pub async fn new(repo: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        if repo {
+            init_repo(&ws);
+        } else {
+            std::fs::create_dir_all(&ws).unwrap();
+        }
+        let home = dir.path().join("home");
+        let rt = runtime_with(&home, &[("CAPTAIN_WORKSPACE", ws.to_str().unwrap())]);
+        let store = store(&rt);
+        rt.plug_scope(Arc::clone(&store) as _).unwrap();
+        let runs = FakeRuns::new(&store);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let domains = crate::domains::wiring::TaskDomains::build(
+            &rt,
+            &store,
+            crate::domains::system::AgentLimits::default(),
+        );
+        let mut reg = crate::domain::Registry::default();
+        for d in domains.domains() {
+            reg.begin(d.name());
+            Arc::clone(&d).register(&mut reg).unwrap();
+            d.start().await.unwrap();
+        }
+        rt.set_phase(crate::runtime::Phase::Ready);
+        let dispatcher = crate::dispatch::Dispatcher::new(Arc::clone(&rt), Arc::new(reg));
+        Self {
+            dir,
+            ws,
+            rt,
+            store,
+            runs,
+            domains,
+            dispatcher,
+        }
+    }
+
+    pub async fn call_as(
+        &self,
+        caller: &crate::caller::Caller,
+        method: &str,
+        params: serde_json::Value,
+        opts: crate::domain::CallOptions,
+    ) -> Result<serde_json::Value, captain_protocol::ErrorBody> {
+        self.dispatcher
+            .dispatch(
+                caller,
+                method,
+                params,
+                opts,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+    }
+
+    /// As the user, confirmed.
+    pub async fn user(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, captain_protocol::ErrorBody> {
+        let opts = crate::domain::CallOptions {
+            confirmed: true,
+            ..Default::default()
+        };
+        self.call_as(&crate::caller::Caller::user(), method, params, opts)
+            .await
+    }
+
+    pub async fn ok(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        match self.user(method, params.clone()).await {
+            Ok(v) => v,
+            Err(e) => panic!("{method} {params}: {e:?}"),
+        }
+    }
+
+    /// A caller that is a live run of `role` on `task_id`.
+    pub fn agent(
+        &self,
+        role: captain_core::RunRole,
+        task_id: Option<&str>,
+    ) -> crate::caller::Caller {
+        let run = live_run(&self.store, task_id, role);
+        let kind = match role {
+            captain_core::RunRole::Captain => captain_protocol::Role::Captain,
+            captain_core::RunRole::Leader => captain_protocol::Role::Leader,
+            captain_core::RunRole::Worker => captain_protocol::Role::Worker,
+            captain_core::RunRole::Verifier => captain_protocol::Role::Verifier,
+        };
+        crate::caller::Caller {
+            actor: if kind == captain_protocol::Role::Captain {
+                "captain".into()
+            } else {
+                format!("run:{}", run.id)
+            },
+            kind,
+            run: Some(crate::caller::CallerRun {
+                id: run.id,
+                role: kind,
+                task_id: task_id.map(str::to_owned),
+            }),
+        }
+    }
+}

@@ -1,0 +1,87 @@
+//! The task domains (L4a) built and added to a daemon in one place, so startup and tests share it.
+
+use std::sync::Arc;
+
+use super::asks::Asks;
+use super::git::integration::Integration;
+use super::git::ship::ShipTrees;
+use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
+use super::limits::Limiter;
+use super::system::AgentLimits;
+use super::tasks::Tasks;
+use super::workspace_config;
+use crate::daemon::Daemon;
+use crate::domain::Domain;
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+/// Handles other domains (runs, captain, subscriptions) and startup use.
+#[derive(Debug, Clone)]
+pub struct TaskDomains {
+    pub worktrees: Arc<Worktrees>,
+    pub asks: Arc<Asks>,
+    pub tasks: Arc<Tasks>,
+    pub limits: Arc<Limiter>,
+    pub integration: Arc<Integration>,
+    pub ship: Arc<ShipTrees>,
+}
+
+impl TaskDomains {
+    #[must_use]
+    pub fn build(rt: &Arc<Runtime>, store: &Arc<Store>, limits: AgentLimits) -> Self {
+        let home = rt.config.home.clone();
+        let worktrees = Worktrees::new(WorktreeDeps {
+            store: Arc::clone(store),
+            workspace: workspace_config::workspace(&rt.config),
+            worktrees_dir: rt.config.worktrees_dir.clone(),
+            git_env: None,
+            on_removed: None,
+            integration: Some(Arc::new(move || {
+                workspace_config::load(&home)
+                    .git
+                    .integration
+                    .unwrap_or(IntegrationMode::Tree)
+            })),
+        });
+        let asks = Asks::new(Arc::clone(rt), Arc::clone(store));
+        let limits = Arc::new(Limiter::new(limits, rt.clock.clone()));
+        let tasks = Tasks::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&worktrees),
+            Arc::clone(&limits),
+        );
+        let integration = Integration::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            &worktrees,
+            Arc::clone(&asks),
+        );
+        let ship = ShipTrees::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
+        Self {
+            worktrees,
+            asks,
+            tasks,
+            limits,
+            integration,
+            ship,
+        }
+    }
+
+    /// Every domain of this line, in start order.
+    #[must_use]
+    pub fn domains(&self) -> Vec<Arc<dyn Domain>> {
+        vec![
+            Arc::clone(&self.asks) as Arc<dyn Domain>,
+            Arc::clone(&self.tasks) as Arc<dyn Domain>,
+            Arc::clone(&self.integration) as Arc<dyn Domain>,
+            Arc::clone(&self.ship) as Arc<dyn Domain>,
+        ]
+    }
+
+    pub fn add_to(&self, daemon: &mut Daemon) {
+        for d in self.domains() {
+            daemon.add(d);
+        }
+    }
+}
