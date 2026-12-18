@@ -2,6 +2,7 @@
 //! integration of finished subtasks and the draft PR of a finished tree.
 
 pub mod cmd;
+pub mod integration;
 pub mod worktrees;
 
 pub use cmd::{GhOptions, GitError, GitOptions, git, git_ok, run_gh, safe_args};
