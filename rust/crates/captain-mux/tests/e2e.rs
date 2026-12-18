@@ -142,8 +142,13 @@ impl Outer {
 
     fn send(&mut self, s: &str) {
         self.pump();
-        self.writer.write_all(s.as_bytes()).expect("write");
-        self.writer.flush().expect("flush");
+        if let Err(e) = self
+            .writer
+            .write_all(s.as_bytes())
+            .and_then(|()| self.writer.flush())
+        {
+            panic!("client gone ({e}); {}", self.diag());
+        }
         thread::sleep(Duration::from_millis(60));
     }
 
@@ -178,11 +183,19 @@ impl Outer {
             }
             assert!(
                 Instant::now() <= deadline,
-                "timed out waiting for {what}; screen:\n{}",
-                s.join("\n")
+                "timed out waiting for {what}; {}",
+                self.diag()
             );
             thread::sleep(Duration::from_millis(30));
         }
+    }
+
+    fn diag(&self) -> String {
+        format!(
+            "screen:\n{}\nserver log: {:?}",
+            self.screen().join("\n"),
+            std::fs::read_to_string(self.socket.with_extension("log"))
+        )
     }
 
     fn border_col(screen: &[String], row: usize) -> Option<usize> {
@@ -202,10 +215,11 @@ impl Drop for Outer {
     }
 }
 
+/// Unique per test in this process. A clock is not enough: macOS time has microsecond
+/// resolution, and parallel tests starting in the same microsecond shared one server.
 fn rand_suffix() -> usize {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos() as usize)
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 #[test]
