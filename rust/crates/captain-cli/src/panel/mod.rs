@@ -203,6 +203,9 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
                 .get("run")
                 .and_then(|r| r.get("id"))
                 .and_then(Value::as_str);
+            if let Some(why) = status.get("run").and_then(trust_wait) {
+                return Ok(Err(why));
+            }
             if let (true, Some(id)) = (live, run) {
                 return Ok(Ok(id.to_owned()));
             }
@@ -224,6 +227,20 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
                 .ok_or_else(|| format!("「{title}」现在没有 agent 在跑。")))
         }
     }
+}
+
+/// Claude refuses to start in a folder nobody trusted, and the daemon only trusts folders it
+/// made: Captain then waits, queued, on an ask to the person (L3). Saying so beats a retry loop.
+fn trust_wait(run: &Value) -> Option<String> {
+    let queued = run.get("state").and_then(Value::as_str) == Some("queued");
+    let blocked = run.get("lastSignal").and_then(Value::as_str) == Some("blocked:workspace_trust");
+    (queued && blocked).then(|| {
+        let dir = run
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or("它的工作目录");
+        format!("Captain 在等你确认信任 {dir}（侧边栏 🙋 等你）。")
+    })
 }
 
 /// A pane bound to a place, not a run (V2-RUST §4.3): when the run ends or is replaced (rotation,
@@ -275,4 +292,23 @@ fn takeover(env: &Env, run: &str, on: bool) -> Result<Value, CaptainError> {
         &json!({"id": run, "on": on}),
         &CallOptions::default(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captain_held_on_trust_says_so() {
+        let run = json!({"state": "queued", "lastSignal": "blocked:workspace_trust", "cwd": "/w"});
+        assert_eq!(
+            trust_wait(&run).as_deref(),
+            Some("Captain 在等你确认信任 /w（侧边栏 🙋 等你）。")
+        );
+        assert_eq!(trust_wait(&json!({"state": "queued"})), None);
+        assert_eq!(
+            trust_wait(&json!({"state": "running", "lastSignal": "blocked:workspace_trust"})),
+            None
+        );
+    }
 }
