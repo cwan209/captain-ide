@@ -1,0 +1,413 @@
+//! A finished tree goes out as a pull request (§19.3, #105; Luke 12/17: "open it automatically").
+//! When a top-level task becomes done and its newest verdict is a pass, the daemon pushes the tree's
+//! integration branch `captain/<root>` to `origin` and opens a draft PR from it to the default
+//! branch, with the person's own git and gh logins. Leaders and workers cannot: a leader is locked
+//! read-only, and a worker's branch is only one part of the tree. Anything that fails becomes an ask.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
+use captain_core::domains::tasks::LogParams;
+use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams, VerdictResult};
+use captain_protocol::CaptainError;
+use regex::Regex;
+
+use super::cmd::{GhOptions, git, run_gh};
+use super::integration::finished;
+use super::worktrees::{Worktrees, branch_of};
+use crate::bus::Subscription;
+use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::workspace_config::{self, PullRequestMode};
+use crate::events::Committed;
+use crate::run_control::short_id;
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+static PR_URL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
+
+fn pr_url(text: &str) -> Option<String> {
+    PR_URL
+        .as_ref()
+        .and_then(|r| r.find(text))
+        .map(|m| m.as_str().to_owned())
+}
+
+pub struct ShipTrees {
+    rt: Arc<Runtime>,
+    store: Arc<Store>,
+    worktrees: Arc<Worktrees>,
+    in_flight: Mutex<HashSet<String>>,
+    sub: Mutex<Option<Subscription>>,
+}
+
+impl std::fmt::Debug for ShipTrees {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShipTrees").finish_non_exhaustive()
+    }
+}
+
+impl ShipTrees {
+    #[must_use]
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
+        Arc::new(Self {
+            rt,
+            store,
+            worktrees,
+            in_flight: Mutex::default(),
+            sub: Mutex::new(None),
+        })
+    }
+
+    /// `CAPTAIN_AUTO_PR` (off in test mode unless =1), then config.json `git.pullRequest`.
+    fn mode(&self) -> PullRequestMode {
+        if !self.rt.config.flag("CAPTAIN_AUTO_PR") {
+            return PullRequestMode::Off;
+        }
+        workspace_config::load(&self.rt.config.home)
+            .git
+            .pull_request
+            .unwrap_or_default()
+    }
+
+    pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
+        let mode = self.mode();
+        if mode == PullRequestMode::Off {
+            return Ok(None);
+        }
+        let task = self.store.query(|c| c.task_get(root_id))?.task.task;
+        if task.parent_id.is_some() || task.intent != TaskIntent::Done {
+            return Ok(None);
+        }
+        let passed = self
+            .store
+            .query(|c| c.verdict_list(root_id))?
+            .first()
+            .is_some_and(|v| v.result == VerdictResult::Pass);
+        if !passed {
+            return Ok(None);
+        }
+        let Some(rec) = self.store.query(|c| c.worktree_for_task(root_id))? else {
+            return Ok(None);
+        };
+        if !self
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(task.id.clone())
+        {
+            return Ok(None);
+        }
+        let out = self.push(&task, &rec.repo, mode).await;
+        self.in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&task.id);
+        out
+    }
+
+    async fn push(
+        &self,
+        task: &Task,
+        repo: &str,
+        mode: PullRequestMode,
+    ) -> Result<Option<String>, CaptainError> {
+        let repo_p = Path::new(repo);
+        let opts = self.worktrees.git_options();
+        let branch = branch_of(&task.id);
+        let default = self.worktrees.default_ref(repo_p).await;
+        let base = default.strip_prefix("refs/heads/").unwrap_or(&default);
+        let ahead = Box::pin(git(
+            repo_p,
+            &["rev-list", "--count", &format!("{base}..{branch}")],
+            &opts,
+        ))
+        .await;
+        if ahead.code != 0 || ahead.stdout.trim() == "0" {
+            self.note(
+                &task.id,
+                format!("Nothing to open a PR for: {branch} has no commits beyond {base}."),
+            )?;
+            return Ok(None);
+        }
+        let pushed = Box::pin(git(
+            repo_p,
+            &["push", "origin", &format!("{branch}:{branch}")],
+            &opts,
+        ))
+        .await;
+        if pushed.code != 0 {
+            self.ask(
+                task,
+                &format!(
+                    "Could not push {branch} to origin: {}",
+                    pushed.stderr.trim()
+                ),
+            )?;
+            return Ok(None);
+        }
+        self.open_pr(task, repo_p, &branch, base, mode).await
+    }
+
+    async fn open_pr(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+        base: &str,
+        mode: PullRequestMode,
+    ) -> Result<Option<String>, CaptainError> {
+        let gh = GhOptions {
+            cwd: Some(repo_p),
+            ..GhOptions::default()
+        };
+        let existing = Box::pin(run_gh(
+            &[
+                "pr", "list", "--head", branch, "--state", "all", "--json", "url", "--limit", "1",
+            ],
+            &gh,
+        ))
+        .await;
+        if existing.code == 0
+            && let Some(known) = pr_url(&existing.stdout)
+        {
+            self.note(
+                &task.id,
+                format!("Pushed {branch}; it already has a PR: {known}"),
+            )?;
+            return Ok(Some(known));
+        }
+        let body = self.body(task)?;
+        let mut args = vec![
+            "pr",
+            "create",
+            "--head",
+            &branch,
+            "--base",
+            base,
+            "--title",
+            &task.title,
+            "--body",
+            &body,
+        ];
+        if mode == PullRequestMode::Draft {
+            args.push("--draft");
+        }
+        let created = Box::pin(run_gh(&args, &gh)).await;
+        let url = (created.code == 0)
+            .then(|| pr_url(&created.stdout))
+            .flatten();
+        let Some(url) = url else {
+            // An origin on this disk (a test setup, a bare repo) has no PRs: the push was the
+            // whole job, and an ask about it was noise for the person (Mac mini 12/17).
+            if self.worktrees.local_origin_dir(repo_p).await.is_some() {
+                self.note(
+                    &task.id,
+                    format!("Pushed {branch} to origin, a local repository: no PR to open."),
+                )?;
+                return Ok(None);
+            }
+            self.ask(
+                task,
+                &format!(
+                    "Pushed {branch}, but gh could not open a PR: {}",
+                    created.stderr.trim()
+                ),
+            )?;
+            return Ok(None);
+        };
+        // Same prefix as an attached PR, so the task's Links show it.
+        let draft = if mode == PullRequestMode::Draft {
+            ", draft"
+        } else {
+            ""
+        };
+        self.note(
+            &task.id,
+            format!("PR attached (opened by Captain{draft}): {url}"),
+        )?;
+        tracing::info!(task = task.id, url, "finished tree shipped");
+        Ok(Some(url))
+    }
+
+    fn body(&self, task: &Task) -> Result<String, CaptainError> {
+        let verdict = self
+            .store
+            .query(|c| c.verdict_list(&task.id))?
+            .into_iter()
+            .next();
+        let tree = self.store.query(|c| {
+            c.task_tree(&TaskTreeParams {
+                root_id: Some(task.id.clone()),
+                ..TaskTreeParams::default()
+            })
+        })?;
+        let kids: Vec<String> = tree
+            .nodes
+            .iter()
+            .filter(|n| n.task.id != task.id)
+            .map(|n| format!("- {}", n.task.title))
+            .collect();
+        let parts = [
+            task.brief.clone(),
+            if task.acceptance.is_empty() {
+                String::new()
+            } else {
+                format!("## Acceptance\n\n{}", task.acceptance)
+            },
+            if kids.is_empty() {
+                String::new()
+            } else {
+                format!("## Tasks\n\n{}", kids.join("\n"))
+            },
+            verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary)),
+            format!(
+                "_Opened by Captain for task {} after its tree passed verification._",
+                short_id(&task.id)
+            ),
+        ];
+        Ok(parts
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+
+    fn note(&self, id: &str, text: String) -> Result<(), CaptainError> {
+        let p = LogParams {
+            id: id.to_owned(),
+            kind: "note".into(),
+            text,
+        };
+        self.store
+            .command_as("system", |c, ctx| c.task_log(ctx, &p))?;
+        Ok(())
+    }
+
+    fn ask(&self, task: &Task, text: &str) -> Result<(), CaptainError> {
+        self.note(&task.id, text.to_owned())?;
+        let p = CreateAskParams {
+            kind: Some(AskKind::Event),
+            route_to: Some("user".into()),
+            task_id: Some(task.id.clone()),
+            body: format!(
+                "Task {} \"{}\" passed verification. {text}",
+                short_id(&task.id),
+                task.title
+            ),
+            run_id: None,
+            request_id: None,
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        Ok(())
+    }
+
+    fn on_committed(self: &Arc<Self>, batch: &Committed) {
+        let done = finished(batch);
+        if done.is_empty() {
+            return;
+        }
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            for id in done {
+                if let Err(e) = me.ship(&id).await {
+                    tracing::error!(task = id, error = %e, "shipping a finished tree failed");
+                }
+            }
+        });
+    }
+}
+
+impl Domain for ShipTrees {
+    fn name(&self) -> &'static str {
+        "ship"
+    }
+
+    fn register(self: Arc<Self>, _: &mut Registry) -> Result<(), CaptainError> {
+        Ok(())
+    }
+
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let me = Arc::clone(&self);
+        let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
+        *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        self.sub
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_pr_urls() {
+        assert_eq!(
+            pr_url("Creating pull request\nhttps://github.com/a/b.c/pull/12\n").as_deref(),
+            Some("https://github.com/a/b.c/pull/12")
+        );
+        assert!(pr_url("no").is_none());
+    }
+
+    #[tokio::test]
+    async fn passed_tree_is_pushed_to_a_local_origin_without_an_ask() {
+        use captain_core::RecordVerdictParams;
+        use serde_json::json;
+
+        use crate::domains::git::worktrees::WorktreeDeps;
+        use crate::testkit::{commit_file, create, init_repo, set_intent, sh_git, store};
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        init_repo(&ws);
+        let origin = dir.path().join("origin.git");
+        sh_git(
+            dir.path(),
+            &["init", "-q", "--bare", origin.to_str().unwrap()],
+        );
+        sh_git(&ws, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        let home = dir.path().join("home");
+        let rt = crate::testkit::runtime_with(&home, &[("CAPTAIN_AUTO_PR", "1")]);
+        let st = store(&rt);
+        let wt = Worktrees::new(WorktreeDeps {
+            store: Arc::clone(&st),
+            workspace: ws,
+            worktrees_dir: home.join("worktrees"),
+            git_env: None,
+            on_removed: None,
+            integration: None,
+        });
+        let ship = ShipTrees::new(Arc::clone(&rt), Arc::clone(&st), Arc::clone(&wt));
+        let root = create(&st, json!({"title": "root"}));
+        let w = wt.ensure(&root.id).await.unwrap();
+        commit_file(Path::new(&w.path), "f.txt", "x\n");
+        assert_eq!(ship.ship(&root.id).await.unwrap(), None, "not done yet");
+        set_intent(&st, &root.id, TaskIntent::Done);
+        let v: RecordVerdictParams = serde_json::from_value(json!({
+            "taskId": root.id, "runId": null, "verifierRunId": null, "stage": "verifier",
+            "result": "pass", "summary": "ok"
+        }))
+        .unwrap();
+        st.command_as("system", |c, ctx| c.verdict_record(ctx, &v))
+            .unwrap();
+        assert_eq!(ship.ship(&root.id).await.unwrap(), None);
+        let pushed = sh_git(
+            &origin,
+            &["rev-parse", &format!("refs/heads/captain/{}", root.id)],
+        );
+        assert_eq!(pushed.len(), 40);
+        let asks = st
+            .query(|c| c.ask_list(&captain_core::AskListParams::default()))
+            .unwrap();
+        assert!(asks.items.is_empty(), "{:?}", asks.items);
+    }
+}

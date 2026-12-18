@@ -10,11 +10,14 @@ use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::dispatch::Dispatcher;
 use crate::domain::{Domain, Registry};
-use crate::domains::system::System;
+use crate::domains::system::{AgentLimits, System};
+use crate::domains::wiring::TaskDomains;
 use crate::runtime::{Phase, Runtime};
 use crate::server::socket::{Acquired, acquire_socket, still_owner};
 use crate::server::{ConnectionOptions, serve_connection};
+use crate::store::Store;
 use crate::web::{Web, WebDeps, start_web};
+use captain_core::OpenOptions;
 
 /// How often the daemon checks that its socket file was not replaced by another daemon.
 const OWNER_CHECK: Duration = Duration::from_secs(5);
@@ -31,6 +34,17 @@ pub struct Daemon {
     rt: Arc<Runtime>,
     domains: Vec<Arc<dyn Domain>>,
     web: Arc<Web>,
+    /// Domains whose `start` is skipped in safe mode (their methods still answer).
+    background: Vec<bool>,
+    safe_mode: bool,
+}
+
+/// The control socket, bound and owned: the single-instance lock. Bind before opening the
+/// database, so a second daemon never migrates it or bumps its epoch.
+#[derive(Debug)]
+pub struct Bound {
+    listener: tokio::net::UnixListener,
+    inode: u64,
 }
 
 impl std::fmt::Debug for Daemon {
@@ -53,6 +67,8 @@ impl Daemon {
             rt,
             domains: Vec::new(),
             web: Arc::clone(&web),
+            background: Vec::new(),
+            safe_mode: false,
         };
         d.add(Arc::new(System {
             limits: crate::domains::system::AgentLimits::default(),
@@ -69,7 +85,30 @@ impl Daemon {
     /// Domains start in the order added and stop in reverse.
     pub fn add(&mut self, domain: Arc<dyn Domain>) -> &mut Self {
         self.domains.push(domain);
+        self.background.push(false);
         self
+    }
+
+    /// A domain whose background work (scheduling, watching, handovers) must not start in safe
+    /// mode (§7.5); its methods answer either way.
+    pub fn add_background(&mut self, domain: Arc<dyn Domain>) -> &mut Self {
+        self.domains.push(domain);
+        self.background.push(true);
+        self
+    }
+
+    /// After a crash loop: nothing resumed or scheduled until a clean restart.
+    pub fn set_safe_mode(&mut self, on: bool) -> &mut Self {
+        self.safe_mode = on;
+        self
+    }
+
+    /// Take the socket; `None` when another daemon owns it.
+    pub async fn bind(rt: &Runtime) -> Result<Option<Bound>, CaptainError> {
+        Ok(match acquire_socket(&rt.config.socket_path).await? {
+            Acquired::Bound { listener, inode } => Some(Bound { listener, inode }),
+            Acquired::AnotherDaemon => None,
+        })
     }
 
     /// Every domain's handlers in one table; a duplicate or unknown method is an error.
@@ -82,17 +121,22 @@ impl Daemon {
         Ok(reg)
     }
 
-    /// Serve until `rt.shutdown` is cancelled.
+    /// Bind, then serve until `rt.shutdown` is cancelled.
     pub async fn serve(self) -> Result<Outcome, CaptainError> {
+        match Self::bind(&self.rt).await? {
+            Some(bound) => self.serve_on(bound).await,
+            None => Ok(Outcome::AnotherDaemon),
+        }
+    }
+
+    /// Serve on a socket from [`Daemon::bind`] until `rt.shutdown` is cancelled.
+    pub async fn serve_on(self, bound: Bound) -> Result<Outcome, CaptainError> {
+        let Bound { listener, inode } = bound;
         let mut registry = self.registry()?;
         let http = registry.take_http();
         let registry = Arc::new(registry);
         let rt = Arc::clone(&self.rt);
         let path = rt.config.socket_path.clone();
-        let (listener, inode) = match acquire_socket(&path).await? {
-            Acquired::Bound { listener, inode } => (listener, inode),
-            Acquired::AnotherDaemon => return Ok(Outcome::AnotherDaemon),
-        };
         tracing::info!(socket = %path.display(), missing = registry.missing().len(), "serving");
         let dispatcher = Dispatcher::new(Arc::clone(&rt), registry);
         let web_dispatcher = dispatcher.clone();
@@ -141,9 +185,12 @@ impl Daemon {
         });
 
         let mut started = Vec::new();
-        for d in &self.domains {
+        for (d, background) in self.domains.iter().zip(&self.background) {
             if rt.shutdown.is_cancelled() {
                 break;
+            }
+            if *background && self.safe_mode {
+                continue;
             }
             if let Err(e) = Arc::clone(d).start().await {
                 tracing::error!(domain = d.name(), error = %e, "domain failed to start");
@@ -158,7 +205,14 @@ impl Daemon {
             self.start_web(port, web_dispatcher, http).await;
         }
         if !rt.shutdown.is_cancelled() && rt.phase() == Phase::Starting {
-            rt.set_phase(Phase::Ready);
+            if self.safe_mode {
+                tracing::error!(
+                    "crash loop: safe mode, nothing resumed or scheduled; restart cleanly to leave it"
+                );
+                rt.set_phase(Phase::SafeMode);
+            } else {
+                rt.set_phase(Phase::Ready);
+            }
         }
 
         rt.shutdown.cancelled().await;
@@ -220,13 +274,75 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
             wait_for_signal().await;
             shutdown.cancel();
         });
-        let daemon = Daemon::new(rt);
-        match daemon.serve().await? {
-            Outcome::Stopped => tracing::info!("stopped"),
+        let Some(bound) = Daemon::bind(&rt).await? else {
+            tracing::info!("another daemon is running; exiting");
+            return Ok(0);
+        };
+        let (daemon, store) = assemble(&rt)?;
+        let epoch = i64::try_from(rt.epoch()).unwrap_or(i64::MAX);
+        match daemon.serve_on(bound).await? {
+            Outcome::Stopped => {
+                // Only an orderly stop counts as clean; anything else is a crash next start.
+                let _ = store.command_as("system", |c, ctx| c.daemon_clean_exit(ctx, epoch));
+                tracing::info!("stopped");
+            }
             Outcome::AnotherDaemon => tracing::info!("another daemon is running; exiting"),
         }
         Ok(0)
     })
+}
+
+/// Crash loop (§7.5): this many crashes within the window put the daemon in safe mode.
+const CRASH_LOOP_COUNT: usize = 3;
+const CRASH_LOOP_WINDOW_MS: i64 = 60_000;
+
+/// Open the database (after the socket is ours), bump the epoch, decide safe mode, and build
+/// every domain on the store (TECH_DESIGN §7.2 steps 1–3).
+pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError> {
+    let opts = OpenOptions {
+        backups_dir: Some(rt.config.backups_dir.clone()),
+        ..OpenOptions::default()
+    };
+    let (store, backup) = Store::open(Arc::clone(rt), &rt.config.db_path, &opts)?;
+    if let Some(b) = backup {
+        tracing::info!(path = %b.path.display(), from_version = ?b.schema_version, "database copied before migrating");
+    }
+    rt.plug_events(Arc::clone(&store) as Arc<dyn crate::events::EventLog>)?;
+    rt.plug_scope(Arc::clone(&store) as Arc<dyn crate::permissions::ScopeLookup>)?;
+    let start = store.command_as("system", |c, ctx| {
+        c.daemon_start(ctx, &rt.config.build_hash)
+    })?;
+    rt.set_epoch(u64::try_from(start.epoch).unwrap_or(0));
+    let window = rt
+        .config
+        .test_ms("CAPTAIN_TEST_CRASH_WINDOW_MS")
+        .and_then(|ms| i64::try_from(ms).ok())
+        .unwrap_or(CRASH_LOOP_WINDOW_MS);
+    let since = rt.clock.now_ms() - window;
+    let recent = start
+        .recent_crashes
+        .iter()
+        .filter_map(|t| crate::clock::ms_from_iso(t))
+        .filter(|ms| *ms >= since)
+        .count();
+    let safe_mode = start.after_crash && recent >= CRASH_LOOP_COUNT;
+    if start.after_crash {
+        tracing::warn!(epoch = start.epoch, safe_mode, "previous daemon crashed");
+    }
+
+    let mut daemon = Daemon::new(Arc::clone(rt));
+    daemon.set_safe_mode(safe_mode);
+    let tasks = TaskDomains::build(rt, &store, AgentLimits::default());
+    // Also in safe mode: the person can still read and edit tasks and answer asks.
+    daemon.add(Arc::clone(&tasks.asks) as Arc<dyn Domain>);
+    daemon.add(Arc::clone(&tasks.tasks) as Arc<dyn Domain>);
+    for d in tasks.domains() {
+        let name = d.name();
+        if name != tasks.asks.name() && name != tasks.tasks.name() {
+            daemon.add_background(d);
+        }
+    }
+    Ok((daemon, store))
 }
 
 async fn wait_for_signal() {

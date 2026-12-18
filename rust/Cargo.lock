@@ -240,6 +240,8 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64",
+ "captain-adapters",
+ "captain-core",
  "captain-protocol",
  "futures-util",
  "nix 0.30.1",

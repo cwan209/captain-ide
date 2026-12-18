@@ -1,0 +1,264 @@
+//! Agent process trees (TECH_DESIGN §6.2, §7.3), ported from runs/procTree.ts: list processes with
+//! their start times, collect a run's tree, record it in `<runDir>/proc.json` so a daemon that
+//! crashed can still clean up, and kill recorded processes only while pid and start time match.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
+
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::Pid;
+use serde::{Deserialize, Serialize};
+
+/// A process and its start time; the start time guards against pid reuse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcRef {
+    pub pid: i32,
+    pub start: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcRow {
+    pub pid: i32,
+    pub ppid: i32,
+    pub pgid: i32,
+    pub start: String,
+}
+
+impl ProcRow {
+    #[must_use]
+    pub fn as_ref(&self) -> ProcRef {
+        ProcRef {
+            pid: self.pid,
+            start: self.start.clone(),
+        }
+    }
+}
+
+/// What `<runDir>/proc.json` records: enough to clean up after a daemon crash. Same JSON as TS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcRecord {
+    pub run_id: String,
+    pub root: ProcRef,
+    pub pgid: i32,
+    pub tree: Vec<ProcRef>,
+    pub updated_at: String,
+}
+
+/// Parse `ps -A -o pid=,ppid=,pgid=,lstart=`; lstart has a fixed format on macOS and Linux procps.
+// pid/ppid/pgid are ps's own names.
+#[allow(clippy::similar_names)]
+#[must_use]
+pub fn parse_ps(stdout: &str) -> Vec<ProcRow> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let pid = it.next()?.parse().ok()?;
+            let ppid = it.next()?.parse().ok()?;
+            let pgid = it.next()?.parse().ok()?;
+            let start = it.collect::<Vec<_>>().join(" ");
+            (!start.is_empty()).then_some(ProcRow {
+                pid,
+                ppid,
+                pgid,
+                start,
+            })
+        })
+        .collect()
+}
+
+/// Every process with its start time. Blocking: call it from `spawn_blocking`.
+pub fn list_processes() -> std::io::Result<Vec<ProcRow>> {
+    let out = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,pgid=,lstart="])
+        .env("LC_ALL", "C")
+        .output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!("ps exited {}", out.status)));
+    }
+    Ok(parse_ps(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// The root, its descendants, and anything still in its process group. Descendants that left the
+/// group (nohup, a dev server that setsid'd) are found through ppid while their parent lives,
+/// which is why the record is refreshed every 30 s.
+#[must_use]
+pub fn collect_tree(rows: &[ProcRow], root_pid: i32, pgid: i32) -> Vec<ProcRow> {
+    let mut by_parent: HashMap<i32, Vec<&ProcRow>> = HashMap::new();
+    for r in rows {
+        by_parent.entry(r.ppid).or_default().push(r);
+    }
+    let mut stack: Vec<&ProcRow> = rows.iter().filter(|r| r.pid == root_pid).take(1).collect();
+    if pgid > 1 {
+        stack.extend(rows.iter().filter(|r| r.pgid == pgid));
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    while let Some(r) = stack.pop() {
+        if !seen.insert(r.pid) {
+            continue;
+        }
+        out.push(r.clone());
+        if let Some(children) = by_parent.get(&r.pid) {
+            stack.extend(children.iter().copied());
+        }
+    }
+    out
+}
+
+/// Write then rename: a crash mid-write must not leave a half record the reconciler can't read.
+pub fn write_proc_record(path: &Path, rec: &ProcRecord) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let body = serde_json::to_vec(rec).map_err(std::io::Error::other)?;
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(&body)?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// `None` for a missing or unreadable record.
+#[must_use]
+pub fn read_proc_record(path: &Path) -> Option<ProcRecord> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn signal(pid: i32, sig: Signal) {
+    // Already gone, or not ours: nothing to do either way.
+    let _ = kill(Pid::from_raw(pid), sig);
+}
+
+/// Signal a whole process group (pty children are session and group leaders).
+pub fn signal_group(pgid: i32, sig: Signal) {
+    if pgid > 1 {
+        signal(-pgid, sig);
+    }
+}
+
+/// Kill recorded processes that are still the same processes (pid and start time match):
+/// SIGTERM, wait, then SIGKILL whatever is left. Returns the pids that were still alive.
+pub async fn kill_recorded<F>(refs: &[ProcRef], grace: Duration, list: F) -> Vec<i32>
+where
+    F: Fn() -> std::io::Result<Vec<ProcRow>> + Send + Sync + Clone + 'static,
+{
+    let alive = |list: F| {
+        let refs = refs.to_vec();
+        async move {
+            let rows = tokio::task::spawn_blocking(list)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            let by_pid: HashMap<i32, String> = rows.into_iter().map(|r| (r.pid, r.start)).collect();
+            refs.iter()
+                .filter(|r| by_pid.get(&r.pid) == Some(&r.start))
+                .map(|r| r.pid)
+                .collect::<Vec<_>>()
+        }
+    };
+    let first = alive(list.clone()).await;
+    if first.is_empty() {
+        return first;
+    }
+    for pid in &first {
+        signal(*pid, Signal::SIGTERM);
+    }
+    tokio::time::sleep(grace).await;
+    for pid in alive(list).await {
+        signal(pid, Signal::SIGKILL);
+    }
+    first
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[allow(clippy::similar_names)]
+    fn row(pid: i32, ppid: i32, pgid: i32) -> ProcRow {
+        ProcRow {
+            pid,
+            ppid,
+            pgid,
+            start: format!("s{pid}"),
+        }
+    }
+
+    #[test]
+    fn parses_ps_output() {
+        let out = "    1     0     1 Fri Dec 18 07:00:01 2026\n  420   1  420 Fri Dec 18 08:01:02 2026\ngarbage\n";
+        let rows = parse_ps(out);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].pid, 420);
+        assert_eq!(rows[1].start, "Fri Dec 18 08:01:02 2026");
+    }
+
+    #[test]
+    fn tree_follows_children_and_group() {
+        let rows = vec![
+            row(10, 1, 10),
+            row(11, 10, 10),
+            row(12, 11, 12), // left the group, found via ppid
+            row(13, 1, 10),  // reparented but still in the group
+            row(20, 1, 20),  // unrelated
+        ];
+        let mut pids: Vec<i32> = collect_tree(&rows, 10, 10).iter().map(|r| r.pid).collect();
+        pids.sort_unstable();
+        assert_eq!(pids, vec![10, 11, 12, 13]);
+        assert!(collect_tree(&rows, 99, 0).is_empty());
+    }
+
+    #[test]
+    fn record_roundtrips_with_ts_field_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("proc.json");
+        let rec = ProcRecord {
+            run_id: "r_1".into(),
+            root: ProcRef {
+                pid: 5,
+                start: "x".into(),
+            },
+            pgid: 5,
+            tree: vec![],
+            updated_at: "2026-12-18T00:00:00.000Z".into(),
+        };
+        write_proc_record(&p, &rec).unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("\"runId\"") && raw.contains("\"updatedAt\""));
+        assert_eq!(read_proc_record(&p), Some(rec));
+        assert_eq!(read_proc_record(&dir.path().join("none")), None);
+    }
+
+    #[tokio::test]
+    async fn kills_only_matching_start_times() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let rows = list_processes().unwrap();
+        let me = rows.iter().find(|r| r.pid == pid).unwrap().as_ref();
+        let stale = ProcRef {
+            pid,
+            start: "Thu Jan  1 00:00:00 1970".into(),
+        };
+        assert!(
+            kill_recorded(&[stale], Duration::from_millis(10), list_processes)
+                .await
+                .is_empty()
+        );
+        let killed = kill_recorded(&[me], Duration::from_millis(10), list_processes).await;
+        assert_eq!(killed, vec![pid]);
+        assert!(!child.wait().unwrap().success());
+    }
+}

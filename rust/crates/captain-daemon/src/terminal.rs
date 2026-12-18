@@ -53,3 +53,16 @@ impl TerminalHost for NoTerminals {
         None
     }
 }
+
+/// The `snapshot` terminal frame's payload (packages/protocol/src/wire/terminal.ts
+/// `encodeSnapshot`): u32 BE header length, JSON `{cols, rows, seq}`, then the screen bytes.
+#[must_use]
+pub fn encode_snapshot(data: &str, cols: u16, rows: u16) -> Vec<u8> {
+    let header = serde_json::json!({ "cols": cols, "rows": rows, "seq": 0 }).to_string();
+    let len = u32::try_from(header.len()).unwrap_or(u32::MAX);
+    let mut out = Vec::with_capacity(4 + header.len() + data.len());
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(header.as_bytes());
+    out.extend_from_slice(data.as_bytes());
+    out
+}

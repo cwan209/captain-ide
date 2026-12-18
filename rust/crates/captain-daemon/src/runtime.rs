@@ -15,6 +15,7 @@ use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::events::{EventLog, MemoryEventLog};
 use crate::permissions::{ScopeLookup, TaskRef};
+use crate::run_control::{NoRuns, RunControl};
 use crate::terminal::{NoTerminals, TerminalHost};
 use crate::web::WebPorts;
 
@@ -49,6 +50,7 @@ pub struct Runtime {
     runs: OnceLock<Arc<dyn RunRegistry>>,
     terminals: OnceLock<Arc<dyn TerminalHost>>,
     web: OnceLock<WebPorts>,
+    run_control: OnceLock<Arc<dyn RunControl>>,
 }
 
 impl std::fmt::Debug for dyn EventLog {
@@ -64,6 +66,11 @@ impl std::fmt::Debug for dyn ScopeLookup {
 impl std::fmt::Debug for dyn RunRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RunRegistry")
+    }
+}
+impl std::fmt::Debug for dyn RunControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RunControl")
     }
 }
 impl std::fmt::Debug for dyn TerminalHost {
@@ -108,6 +115,7 @@ impl Runtime {
             runs: OnceLock::new(),
             terminals: OnceLock::new(),
             web: OnceLock::new(),
+            run_control: OnceLock::new(),
         })
     }
 
@@ -164,6 +172,16 @@ impl Runtime {
 
     pub fn plug_runs(&self, runs: Arc<dyn RunRegistry>) -> Result<(), CaptainError> {
         self.runs.set(runs).map_err(|_| twice("run registry"))
+    }
+
+    pub fn plug_run_control(&self, rc: Arc<dyn RunControl>) -> Result<(), CaptainError> {
+        self.run_control.set(rc).map_err(|_| twice("run control"))
+    }
+
+    /// Start, stop and talk to runs; refuses everything until the runs domain is plugged in.
+    pub fn run_control(&self) -> &Arc<dyn RunControl> {
+        self.run_control
+            .get_or_init(|| Arc::new(NoRuns) as Arc<dyn RunControl>)
     }
 
     pub fn plug_terminals(&self, host: Arc<dyn TerminalHost>) -> Result<(), CaptainError> {
