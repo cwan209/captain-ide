@@ -9,3 +9,4 @@ pub mod help;
 pub mod local;
 pub mod meta;
 pub mod output;
+pub mod panel;
