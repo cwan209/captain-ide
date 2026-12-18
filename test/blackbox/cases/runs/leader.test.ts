@@ -296,4 +296,36 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     expect(stopped.outcome).toBe('met');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  test("a finished tree closes its agents' questions, not the person's (#177)", async () => {
+    const w = await world({ agents: { leader: 'leader-asks-approval', worker: 'ask-leader' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;
+    const { task: kid } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    await w.capJson`run start ${kid.id}`;
+    const asks = async () => (await w.capJson<{ items: Ask[] }>`ask list --limit 200`).items;
+    await until("the worker's question", async () =>
+      (await asks()).some((a) => a.taskId === kid.id && a.author.startsWith('run:')),
+    );
+    const { ask: mine } = await w.capJson<{
+      ask: Ask;
+    }>`ask create ${'Keep the old cache?'} --task-id ${kid.id}`;
+
+    const v = (await w.capJson<{ task: Task }>`task get ${root.id}`).task.version;
+    await w.capJson`task set ${root.id} --intent done --expect-version ${v}`;
+    await until("the agents' questions to close", async () =>
+      (await asks()).filter((a) => a.author.startsWith('run:')).every((a) => a.state !== 'open'),
+    );
+    const all = await asks();
+    expect(
+      all
+        .filter((a) => a.author.startsWith('run:'))
+        .map((a) => a.taskId)
+        .sort(),
+    ).toEqual([root.id, kid.id].sort());
+    expect(all.find((a) => a.id === mine.id)?.state).toBe('open');
+  });
 });
