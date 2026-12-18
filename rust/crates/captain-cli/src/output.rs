@@ -199,7 +199,7 @@ mod tests {
                        "items": [{"a": 1}, "s"]});
         assert_eq!(
             human(&v, ""),
-            "items:\n  - a: 1\n  - s\ntask:\n  id: t_1\n  n: 3\n  note: \"a\\nb\"\n  tags: (none)\n  x: -"
+            "task:\n  id: t_1\n  tags: (none)\n  note: \"a\\nb\"\n  n: 3\n  x: -\nitems:\n  - a: 1\n  - s"
         );
     }
 
