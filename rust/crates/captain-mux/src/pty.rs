@@ -56,7 +56,8 @@ impl Pty {
     pub fn spawn(spec: &PtySpec) -> io::Result<Pty> {
         let mut master: libc::c_int = -1;
         let mut slave: libc::c_int = -1;
-        let ws = winsize(spec.cols, spec.rows);
+        // macOS declares the winsize argument `*mut`, Linux `*const`; `*mut` coerces to both.
+        let mut ws = winsize(spec.cols, spec.rows);
         // SAFETY: out-pointers are valid; name and termios may be null per openpty(3).
         let rc = unsafe {
             libc::openpty(
@@ -64,7 +65,7 @@ impl Pty {
                 &raw mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &raw const ws,
+                &raw mut ws,
             )
         };
         if rc != 0 {
