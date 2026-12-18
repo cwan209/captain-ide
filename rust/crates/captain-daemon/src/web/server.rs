@@ -192,14 +192,21 @@ fn percent_decode(s: &str) -> Option<String> {
 /// browser version, not the daemon; the caller logs the error.
 pub async fn start_web(deps: WebDeps, port: u16) -> std::io::Result<WebPorts> {
     // Loopback only, by construction: there is no setting for the address (§22.6).
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
+    let requested = port;
+    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, requested))).await?;
     let port = listener.local_addr()?.port();
     let shutdown = deps.rt.shutdown.clone();
 
     // The next port: a second origin the app's page cannot script (§22.6).
     let confirm_port = match TcpListener::bind(SocketAddr::from((
         Ipv4Addr::LOCALHOST,
-        if port == 0 { 0 } else { port.saturating_add(1) },
+        // Asked for any port (tests): any port for the confirm page too, not bound + 1, which
+        // another process may hold.
+        if requested == 0 {
+            0
+        } else {
+            requested.saturating_add(1)
+        },
     )))
     .await
     {
