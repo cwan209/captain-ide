@@ -9,6 +9,7 @@ use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
 use super::limits::Limiter;
 use super::plans::{CommentRouting, PlanCheck, PlanReviews};
+use super::policies::ReplyStylePolicy;
 use super::scheduler::{
     FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, WorkerHandover,
 };
@@ -39,6 +40,7 @@ pub struct TaskDomains {
     pub leader_questions: Arc<LeaderQuestions>,
     pub worker_handover: Arc<WorkerHandover>,
     pub code: Arc<Code>,
+    pub reply_style: Arc<ReplyStylePolicy>,
 }
 
 impl TaskDomains {
@@ -102,6 +104,7 @@ impl TaskDomains {
         let leader_questions = LeaderQuestions::new(Arc::clone(rt), Arc::clone(store));
         let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
         let code = Code::new(Arc::clone(store), Arc::clone(&worktrees));
+        let reply_style = ReplyStylePolicy::new(Arc::clone(rt), Arc::clone(store));
         Self {
             worktrees,
             asks,
@@ -118,6 +121,7 @@ impl TaskDomains {
             leader_questions,
             worker_handover,
             code,
+            reply_style,
         }
     }
 
@@ -138,6 +142,7 @@ impl TaskDomains {
             Arc::clone(&self.leader_questions) as Arc<dyn Domain>,
             Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
             Arc::clone(&self.code) as Arc<dyn Domain>,
+            Arc::clone(&self.reply_style) as Arc<dyn Domain>,
         ]
     }
 
