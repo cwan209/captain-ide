@@ -1,5 +1,6 @@
 //! Standalone `capi-mux` for milestone A and the R0 spike; the daemon links the library later.
 
+use std::io::Write as _;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
@@ -15,17 +16,18 @@ fn main() -> ExitCode {
     match real_main() {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("capi-mux: {e:#}");
+            let _ = writeln!(std::io::stderr(), "capi-mux: {e:#}");
             ExitCode::FAILURE
         }
     }
 }
 
+#[allow(unsafe_code)]
 fn real_main() -> anyhow::Result<ExitCode> {
     let mut args = std::env::args().skip(1).peekable();
     let mut socket = server::default_socket();
-    let mut cmd = String::from("attach");
-    let mut argv = Vec::new();
+    let mut verb = String::from("attach");
+    let mut first_cmd = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--socket" => {
@@ -35,17 +37,17 @@ fn real_main() -> anyhow::Result<ExitCode> {
                 );
             }
             "--" => {
-                argv.extend(args.by_ref());
+                first_cmd.extend(args.by_ref());
             }
-            "attach" | "server" | "kill-server" => cmd = a,
+            "attach" | "server" | "kill-server" => verb = a,
             "-h" | "--help" => {
-                println!("{USAGE}");
+                let _ = writeln!(std::io::stdout(), "{USAGE}");
                 return Ok(ExitCode::SUCCESS);
             }
             other => anyhow::bail!("unknown argument {other}\n{USAGE}"),
         }
     }
-    match cmd.as_str() {
+    match verb.as_str() {
         "server" => {
             server::run(&socket)?;
             Ok(ExitCode::SUCCESS)
@@ -66,8 +68,8 @@ fn real_main() -> anyhow::Result<ExitCode> {
             if server::connect(&socket).is_err() {
                 start_server(&socket)?;
             }
-            let reason = client::attach(&socket, argv)?;
-            println!("[capi-mux: {reason}]");
+            let reason = client::attach(&socket, first_cmd)?;
+            let _ = writeln!(std::io::stdout(), "[capi-mux: {reason}]");
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -77,6 +79,7 @@ fn pid_path(socket: &std::path::Path) -> PathBuf {
     socket.with_extension("pid")
 }
 
+#[allow(unsafe_code)]
 fn start_server(socket: &std::path::Path) -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
     let log = socket.with_extension("log");

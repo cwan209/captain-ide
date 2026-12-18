@@ -1,6 +1,15 @@
 //! Drives the real `capi-mux` binary inside a pty, with a second emulator standing in for the
 //! user's terminal, and reads the screen the way a person would see it.
 
+// The harness helpers are test code outside #[test] fns; failing loudly is the point.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::large_stack_arrays
+)]
+
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -167,9 +176,11 @@ impl Outer {
             if f(&s) {
                 return s;
             }
-            if Instant::now() > deadline {
-                panic!("timed out waiting for {what}; screen:\n{}", s.join("\n"));
-            }
+            assert!(
+                Instant::now() <= deadline,
+                "timed out waiting for {what}; screen:\n{}",
+                s.join("\n")
+            );
             thread::sleep(Duration::from_millis(30));
         }
     }
@@ -194,8 +205,7 @@ impl Drop for Outer {
 fn rand_suffix() -> usize {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as usize)
-        .unwrap_or(0)
+        .map_or(0, |d| d.subsec_nanos() as usize)
 }
 
 #[test]
@@ -292,7 +302,7 @@ fn detach_and_reattach_keeps_pane() {
 /// Manual check: `cargo test --test e2e claude_screen -- --ignored --nocapture` prints what Claude
 /// Code draws inside a pane next to a shell.
 #[test]
-#[ignore]
+#[ignore = "needs the claude CLI; prints the screen for a person to look at"]
 fn claude_screen() {
     let mut o = Outer::start(&["/bin/sh"]);
     o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));

@@ -17,6 +17,7 @@ use crate::layout::PaneId;
 use crate::server::Ev;
 
 /// What a pane's threads and emulator report back to the server loop.
+#[derive(Debug)]
 pub enum PaneEvent {
     Output(PaneId, Vec<u8>),
     Exited(PaneId),
@@ -47,6 +48,7 @@ impl Default for OuterColors {
 }
 
 #[derive(Clone)]
+#[allow(missing_debug_implementations)] // holds a channel sender only
 pub struct Listener {
     id: PaneId,
     tx: Sender<PaneEvent>,
@@ -109,11 +111,17 @@ fn xterm_color(i: usize) -> Rgb {
         0..=15 => BASE[i],
         16..=231 => {
             let n = i - 16;
-            let level = |v: usize| if v == 0 { 0 } else { (55 + v * 40) as u8 };
+            let level = |v: usize| {
+                if v == 0 {
+                    0
+                } else {
+                    u8::try_from(55 + v * 40).unwrap_or(255)
+                }
+            };
             (level(n / 36), level((n / 6) % 6), level(n % 6))
         }
         232..=255 => {
-            let v = (8 + (i - 232) * 10) as u8;
+            let v = u8::try_from(8 + (i - 232) * 10).unwrap_or(255);
             (v, v, v)
         }
         _ => (0, 0, 0),
@@ -121,6 +129,7 @@ fn xterm_color(i: usize) -> Rgb {
     Rgb { r, g, b }
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct TermSize {
     pub cols: u16,
     pub rows: u16,
@@ -138,6 +147,7 @@ impl Dimensions for TermSize {
     }
 }
 
+#[allow(missing_debug_implementations)] // pty handles and the emulator have no useful Debug
 pub struct Pane {
     pub id: PaneId,
     pub term: Term<Listener>,
@@ -150,6 +160,7 @@ pub struct Pane {
     pub dirty: bool,
 }
 
+#[derive(Debug, Clone)]
 pub struct Spawn {
     pub argv: Vec<String>,
     pub cwd: Option<PathBuf>,
@@ -234,11 +245,10 @@ impl Pane {
             ..Config::default()
         };
         let term = Term::new(config, &TermSize { cols, rows }, listener);
-        let title = spawn
-            .argv
-            .first()
-            .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
-            .unwrap_or_else(|| "shell".to_string());
+        let title = spawn.argv.first().map_or_else(
+            || "shell".to_string(),
+            |p| p.rsplit('/').next().unwrap_or(p).to_string(),
+        );
         Ok(Pane {
             id,
             term,

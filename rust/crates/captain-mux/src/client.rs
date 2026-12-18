@@ -40,7 +40,10 @@ fn parse_rgb(reply: &str, osc: &str) -> Option<(u8, u8, u8)> {
         let p = parts.next()?;
         let v = u32::from_str_radix(p, 16).ok()?;
         // 1–4 hex digits; scale to 8 bits.
-        let max = (1u32 << (4 * p.len() as u32)) - 1;
+        let digits = u32::try_from(p.len())
+            .ok()
+            .filter(|d| (1..=4).contains(d))?;
+        let max = (1u32 << (4 * digits)) - 1;
         u8::try_from(v * 255 / max.max(1)).ok()
     };
     Some((chan()?, chan()?, chan()?))
@@ -80,6 +83,7 @@ fn strip_replies(buf: &[u8]) -> Vec<u8> {
     out
 }
 
+#[allow(unsafe_code)]
 fn query_colors() -> (Rgb8, Rgb8, Vec<u8>) {
     let mut out = io::stdout();
     let _ = out.write_all(b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[c");
@@ -98,7 +102,13 @@ fn query_colors() -> (Rgb8, Rgb8, Vec<u8>) {
             revents: 0,
         };
         // SAFETY: pfd is a valid pollfd for the duration of the call.
-        let n = unsafe { libc::poll(&mut pfd, 1, i32::try_from(left.as_millis()).unwrap_or(500)) };
+        let n = unsafe {
+            libc::poll(
+                &raw mut pfd,
+                1,
+                i32::try_from(left.as_millis()).unwrap_or(500),
+            )
+        };
         if n <= 0 {
             break;
         }
@@ -108,7 +118,7 @@ fn query_colors() -> (Rgb8, Rgb8, Vec<u8>) {
         if r <= 0 {
             break;
         }
-        buf.extend_from_slice(&chunk[..r as usize]);
+        buf.extend_from_slice(&chunk[..r.cast_unsigned()]);
         let s = String::from_utf8_lossy(&buf);
         if s.contains("\x1b[?") && s.ends_with('c') {
             break;

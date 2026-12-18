@@ -65,6 +65,7 @@ pub struct Frame {
 }
 
 impl Frame {
+    #[must_use]
     pub fn new(cols: u16, rows: u16) -> Frame {
         Frame {
             cols,
@@ -99,7 +100,7 @@ impl Frame {
                     ch,
                     zw: None,
                     style,
-                    width: if w == 2 { 1 } else { 0 },
+                    width: u8::from(w == 2),
                 },
             );
             if w == 2 {
@@ -120,6 +121,7 @@ impl Frame {
     }
 
     /// Plain text of a row, for tests and headless screenshots.
+    #[must_use]
     pub fn row_text(&self, y: u16) -> String {
         let mut s = String::new();
         for x in 0..self.cols {
@@ -146,6 +148,15 @@ fn unicode_width(ch: char) -> u16 {
     if wide { 2 } else { 1 }
 }
 
+/// Grid sizes are bounded by the pane rectangle (u16), so saturating never changes a real value.
+pub(crate) fn sat_u16(v: usize) -> u16 {
+    u16::try_from(v).unwrap_or(u16::MAX)
+}
+
+fn sat_u8(v: usize) -> u8 {
+    u8::try_from(v).unwrap_or(u8::MAX)
+}
+
 fn map_color(c: Color, pane: &Pane) -> Col {
     let colors = pane.term.colors();
     let lookup = |i: usize, fallback: Col| match colors[i] {
@@ -159,9 +170,9 @@ fn map_color(c: Color, pane: &Pane) -> Col {
             let n = n as usize;
             match n {
                 // Named colours 0..16 are the same slots as indexed 0..16.
-                0..=15 => lookup(n, Col::Idx(n as u8)),
+                0..=15 => lookup(n, Col::Idx(sat_u8(n))),
                 // Dim variants (259..=266) fall back to their base colour; the DIM attribute is kept.
-                259..=266 => lookup(n, Col::Idx((n - 259) as u8)),
+                259..=266 => lookup(n, Col::Idx(sat_u8(n - 259))),
                 _ => lookup(n, Col::Default),
             }
         }
@@ -193,9 +204,9 @@ fn map_flags(f: Flags) -> u16 {
 /// Copies one pane's visible grid (honouring scrollback offset) into `frame` at `rect`.
 pub fn draw_pane(frame: &mut Frame, pane: &Pane, rect: Rect, focused: bool) {
     let grid = pane.term.grid();
-    let offset = grid.display_offset() as i32;
-    let rows = (grid.screen_lines() as u16).min(rect.h);
-    let cols = (grid.columns() as u16).min(rect.w);
+    let offset = i32::try_from(grid.display_offset()).unwrap_or(i32::MAX);
+    let rows = sat_u16(grid.screen_lines()).min(rect.h);
+    let cols = sat_u16(grid.columns()).min(rect.w);
     for y in 0..rows {
         let line = Line(i32::from(y) - offset);
         let row = &grid[line];
@@ -240,7 +251,7 @@ pub fn draw_pane(frame: &mut Frame, pane: &Pane, rect: Rect, focused: bool) {
     }
     if offset > 0 {
         let tag = format!("[{}/{}]", offset, grid.history_size());
-        let tx = rect.x + rect.w.saturating_sub(tag.len() as u16);
+        let tx = rect.x + rect.w.saturating_sub(sat_u16(tag.len()));
         frame.text(
             tx,
             rect.y,
@@ -254,8 +265,8 @@ pub fn draw_pane(frame: &mut Frame, pane: &Pane, rect: Rect, focused: bool) {
     }
     if focused && offset == 0 && pane.term.mode().contains(TermMode::SHOW_CURSOR) {
         let c = pane.term.grid().cursor.point;
-        let cx = c.column.0 as u16;
-        let cy = c.line.0.max(0) as u16;
+        let cx = sat_u16(c.column.0);
+        let cy = u16::try_from(c.line.0.max(0)).unwrap_or(u16::MAX);
         if cx < rect.w && cy < rect.h {
             let style = pane.term.cursor_style();
             frame.cursor = Some((rect.x + cx, rect.y + cy, style.shape, style.blinking));
@@ -367,6 +378,7 @@ fn sgr(out: &mut String, s: Style) {
 }
 
 /// Bytes that turn what the outer terminal shows (`prev`) into `next`. `None` = full repaint.
+#[must_use]
 pub fn diff(prev: Option<&Frame>, next: &Frame) -> String {
     let mut out = String::with_capacity(4096);
     // Synchronized output (DEC 2026): terminals that know it show the frame atomically, others ignore it.

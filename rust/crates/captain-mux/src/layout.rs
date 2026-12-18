@@ -28,6 +28,7 @@ pub struct Rect {
 }
 
 impl Rect {
+    #[must_use]
     pub fn contains(&self, x: u16, y: u16) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
@@ -62,8 +63,10 @@ fn first_len(total: u16, ratio: f32) -> u16 {
     }
     let avail = f32::from(total - 1);
     let len = (avail * ratio).round();
-    // The float is bounded by `total`, so the cast cannot truncate a meaningful value.
-    len.clamp(1.0, avail - 1.0) as u16
+    // Clamped to 1..total-2 first, so the cast neither truncates nor loses a sign.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let len = len.clamp(1.0, avail - 1.0) as u16;
+    len
 }
 
 fn split_rects(area: Rect, dir: Split, ratio: f32) -> (Rect, Rect, Rect) {
@@ -123,6 +126,7 @@ impl Node {
         }
     }
 
+    #[must_use]
     pub fn border_at(&self, area: Rect, x: u16, y: u16) -> Option<Border> {
         let mut path = Vec::new();
         self.border_at_inner(area, x, y, &mut path)
@@ -186,6 +190,7 @@ impl Node {
         changed
     }
 
+    #[must_use]
     pub fn contains(&self, id: PaneId) -> bool {
         match self {
             Node::Leaf(p) => *p == id,
@@ -262,6 +267,7 @@ impl Node {
 }
 
 /// The pane whose rectangle lies next to `from` in `dir`, preferring the most overlap and then the closest.
+#[must_use]
 pub fn neighbor(panes: &[(PaneId, Rect)], from: PaneId, dir: Direction) -> Option<PaneId> {
     let (_, r) = panes.iter().find(|(id, _)| *id == from)?;
     let overlap = |a0: u16, a1: u16, b0: u16, b1: u16| a1.min(b1).saturating_sub(a0.max(b0));

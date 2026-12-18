@@ -5,6 +5,7 @@
 //! so a flooding program is slowed by backpressure instead of growing memory.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -26,6 +27,7 @@ use crate::render::{Col, Frame, Style, draw_borders, draw_pane};
 
 pub type ClientId = u32;
 
+#[derive(Debug)]
 pub enum Ev {
     Pane(PaneEvent),
     ClientNew(ClientId, UnixStream),
@@ -56,6 +58,7 @@ struct Client {
     paste_target: Option<PaneId>,
 }
 
+#[allow(missing_debug_implementations)] // owns panes, which have no useful Debug
 pub struct Server {
     panes: BTreeMap<PaneId, Pane>,
     layout: Option<Node>,
@@ -77,6 +80,8 @@ pub struct Server {
     bell: Option<(PaneId, Instant)>,
 }
 
+#[must_use]
+#[allow(unsafe_code)]
 pub fn default_socket() -> PathBuf {
     if let Some(p) = std::env::var_os("CAPTAIN_MUX_SOCKET") {
         return PathBuf::from(p);
@@ -168,7 +173,7 @@ impl Server {
             let wait = if self.dirty {
                 FRAME_INTERVAL.saturating_sub(self.last_render.elapsed())
             } else {
-                Duration::from_secs(3600)
+                Duration::from_hours(1)
             };
             match rx.recv_timeout(wait) {
                 Ok(ev) => {
@@ -290,7 +295,7 @@ impl Server {
                         cwd: self.first_spawn.cwd.clone(),
                     };
                     if let Err(e) = self.spawn_pane(None, Split::Horizontal, &spawn) {
-                        eprintln!("first pane: {e:#}");
+                        log(&format!("first pane: {e:#}"));
                         if let Some(c) = self.clients.get_mut(&id) {
                             let _ = proto::write_frame(
                                 &mut c.stream,
@@ -581,7 +586,7 @@ impl Server {
         };
         let target = self.focus;
         if let Err(e) = self.spawn_pane(Some(target), dir, &spawn) {
-            eprintln!("split: {e:#}");
+            log(&format!("split: {e:#}"));
         }
     }
 
@@ -698,8 +703,7 @@ impl Server {
             .rects
             .iter()
             .find(|(p, _)| *p == self.focus)
-            .map(|(_, r)| *r)
-            .unwrap_or(area);
+            .map_or(area, |(_, r)| *r);
         for (id, rect) in &self.rects {
             if let Some(p) = self.panes.get(id) {
                 draw_pane(&mut frame, p, *rect, *id == self.focus);
@@ -775,7 +779,7 @@ impl Server {
             x = frame.text(x + 1, y, &label, style);
         }
         let hint = "^b % \" split  ^b ←→ focus  ^b ^←→ size  drag borders  ^b z zoom  ^b d detach ";
-        let hint_w = hint.chars().count() as u16;
+        let hint_w = crate::render::sat_u16(hint.chars().count());
         if frame.cols > x + hint_w + 1 {
             frame.text(
                 frame.cols - hint_w,
@@ -838,7 +842,7 @@ impl Server {
             // The outer terminal encodes keys; it must encode them the way the focused program
             // asked its own terminal to (kitty protocol for Shift+Enter, cursor-key mode for arrows).
             if c.modes != Some(modes) {
-                out.push_str(&format!("\x1b[={};1u", modes.kitty));
+                let _ = write!(out, "\x1b[={};1u", modes.kitty);
                 out.push_str(if modes.app_cursor {
                     "\x1b[?1h"
                 } else {
@@ -875,6 +879,12 @@ impl Server {
             self.last_render = Instant::now() + Duration::from_millis(500);
         }
     }
+}
+
+/// The server's stderr is its log file (see `capi-mux` start-up); nothing else writes there.
+#[allow(clippy::print_stderr)]
+fn log(msg: &str) {
+    eprintln!("{msg}");
 }
 
 fn encode_mouse(mode: TermMode, button: u16, x: u16, y: u16, press: bool) -> Vec<u8> {

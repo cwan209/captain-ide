@@ -20,7 +20,7 @@ pub enum Token {
     Osc(Vec<u8>),
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct Tokenizer {
     pending: Vec<u8>,
 }
@@ -169,7 +169,7 @@ pub enum PrefixKey {
 }
 
 pub fn prefix_key(raw: &[u8]) -> PrefixKey {
-    use crate::layout::Direction::*;
+    use crate::layout::Direction::{Down, Left, Right, Up};
     let arrow = |c: u8| match c {
         b'A' => Some(Up),
         b'B' => Some(Down),
@@ -178,7 +178,7 @@ pub fn prefix_key(raw: &[u8]) -> PrefixKey {
         _ => None,
     };
     match raw {
-        [b'\x1b', b'[', c] | [b'\x1b', b'O', c] => {
+        [b'\x1b', b'[' | b'O', c] => {
             arrow(*c).map_or(PrefixKey::Other, |d| PrefixKey::Arrow(d, false))
         }
         [b'\x1b', b'[', b'1', b';', m, c] => match arrow(*c) {
