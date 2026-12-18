@@ -1,6 +1,7 @@
 //! The runs domain (§4.6, §6, §7): agent processes, their state, approvals, recovery. Ported from
 //! TS `packages/daemon/src/domains/runs` and the `run.*` handlers of `server/handlers.ts`.
 
+pub mod agent_setup;
 pub mod fake_agent;
 pub mod log_read;
 pub mod policy;
@@ -153,6 +154,12 @@ impl RunsDomain {
         backend: Arc<dyn crate::supervisor::Backend>,
         opts: RunsOptions,
     ) -> Result<Arc<Self>, CaptainError> {
+        for e in agent_setup::AgentConfig::load(&opts.home).errors {
+            tracing::warn!(
+                error = e,
+                "config.json has problems; those sections are ignored"
+            );
+        }
         let runs = Runs::new(
             Arc::clone(rt),
             Arc::clone(store),

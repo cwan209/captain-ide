@@ -225,6 +225,8 @@ pub struct Runs {
     /// mini, two runs 0.4 s apart). The next spawn waits until the previous agent's session has
     /// started and the settle pause has passed, it has exited, or the gate's timeout has passed.
     gate: Arc<Semaphore>,
+    /// The connectors' proxy servers, once the connectors domain plugs them in.
+    mcp_proxy: std::sync::OnceLock<Arc<dyn super::agent_setup::McpServerSource>>,
     me: Weak<Runs>,
 }
 
@@ -359,6 +361,7 @@ impl Runs {
                 opts,
                 st: Mutex::new(State::default()),
                 gate: Arc::new(Semaphore::new(1)),
+                mcp_proxy: std::sync::OnceLock::new(),
                 me: me.clone(),
             }
         })
@@ -705,6 +708,11 @@ impl Runs {
         .unwrap_or(false)
     }
 
+    /// MCP servers that reach agents through the daemon (the connectors domain's proxy).
+    pub fn plug_mcp_servers(&self, source: Arc<dyn super::agent_setup::McpServerSource>) {
+        let _ = self.mcp_proxy.set(source);
+    }
+
     pub async fn start_run(&self, req: StartRunRequest, actor: &str) -> Result<Run, CaptainError> {
         self.start_run_as(req, actor, None).await
     }
@@ -831,7 +839,14 @@ impl Runs {
                 note: r.note.clone(),
             }),
             interactive: req.interactive.then_some(true),
-            policy: with_role_rules(req.role, req.policy.clone()),
+            policy: super::agent_setup::apply(
+                with_role_rules(req.role, req.policy.clone()),
+                &super::agent_setup::AgentConfig::load(&self.opts.home),
+                &self.opts.home,
+                req.role,
+                &token,
+                self.mcp_proxy.get(),
+            ),
             cap_path: self.opts.cap_path.clone(),
             sandbox,
             run_dir: run_dir.display().to_string(),
