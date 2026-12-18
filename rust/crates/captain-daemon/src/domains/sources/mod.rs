@@ -2,11 +2,27 @@
 //! changes. A kind fetches a full list and says how items are keyed and compared; schedule, dedupe
 //! and baseline are the generic layer's. Reacting to changes is the subscriptions domain's.
 
+pub mod defaults;
 pub mod github_pr;
 pub mod pr_status;
+pub mod scheduler;
+pub mod service;
 
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use captain_core::domains::sources::SourceRef;
+use captain_core::{AddSourceParams, AskKind, CreateAskParams, SetSourceParams};
+use captain_protocol::CaptainError;
 use serde::Serialize;
 use serde_json::{Map, Value};
+
+use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::runtime::Runtime;
+use crate::store::Store;
+use scheduler::SourceScheduler;
+use service::{GhFn, ItemParams, PrParams, Sources, real_gh};
 
 /// A typed change one poll found (protocol `ChangeSchema`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -35,3 +51,122 @@ pub struct GhOutput {
     pub stdout: String,
     pub stderr: String,
 }
+
+/// The `source.*` methods, the poll scheduler and the first-start GitHub watch.
+pub struct SourcesDomain {
+    rt: Arc<Runtime>,
+    pub service: Arc<Sources>,
+    scheduler: Arc<SourceScheduler>,
+    /// `Some(marker)`: add `gh-mine` on first start.
+    seed: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for SourcesDomain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SourcesDomain").finish_non_exhaustive()
+    }
+}
+
+impl SourcesDomain {
+    /// `gh`: `None` is the real one. A broken source raises one ask for the person.
+    #[must_use]
+    pub fn new(rt: &Arc<Runtime>, store: &Arc<Store>, gh: Option<GhFn>) -> Arc<Self> {
+        let timeout = Duration::from_secs(60);
+        let service = Sources::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            gh.unwrap_or_else(|| real_gh(timeout)),
+            timeout,
+        );
+        let asks_store = Arc::clone(store);
+        let scheduler = SourceScheduler::new(
+            Arc::clone(&service),
+            Box::new(move |source, error| {
+                let p = CreateAskParams {
+                    body: defaults::broken_source_ask(source, error),
+                    task_id: None,
+                    run_id: None,
+                    kind: Some(AskKind::Event),
+                    route_to: Some("user".into()),
+                    request_id: None,
+                };
+                let actor = format!("source:{}", source.id);
+                if let Err(err) = asks_store.command_as(&actor, |c, ctx| c.ask_create(ctx, &p)) {
+                    tracing::warn!(error = %err, "could not ask about a broken source");
+                }
+            }),
+            Box::new(rand::random::<f64>),
+        );
+        let cfg = &rt.config;
+        let default_home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".captain"));
+        let seed = defaults::github_watch(
+            cfg.test,
+            cfg.var("CAPTAIN_GITHUB_WATCH"),
+            &cfg.home,
+            default_home.as_deref(),
+        )
+        .then(|| cfg.home.join("sources.seeded"));
+        Arc::new(Self {
+            rt: Arc::clone(rt),
+            service,
+            scheduler,
+            seed,
+        })
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Empty {}
+
+impl Domain for SourcesDomain {
+    fn name(&self) -> &'static str {
+        "sources"
+    }
+
+    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+        let s = Arc::clone(&self.service);
+        reg.sync("source.add", move |p: AddSourceParams, call: &Call| {
+            Ok(serde_json::json!({ "source": s.add(call, &p)? }))
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.sync("source.list", move |_: Empty, _: &Call| {
+            Ok(serde_json::json!({ "items": s.list()? }))
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.sync("source.set", move |p: SetSourceParams, call: &Call| {
+            Ok(serde_json::json!({ "source": s.set(call, &p)? }))
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.sync("source.remove", move |p: SourceRef, call: &Call| {
+            s.remove(call, &p)
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.method("source.poll", move |p: SourceRef, call: Call| {
+            s.poll(&p.source, call.opts.dry_run)
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.sync("source.item", move |p: ItemParams, _: &Call| {
+            s.store().query(|c| c.source_item(&p.source, &p.key))
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.sync("source.pr", move |p: PrParams, _: &Call| s.pr(&p.pr))
+    }
+
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        Box::pin(async move {
+            if let Some(marker) = &self.seed {
+                defaults::seed_github_watch(self.service.store(), marker);
+            }
+            self.scheduler.start(&self.rt.bus);
+            Ok(())
+        })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        self.scheduler.stop();
+        Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+mod tests;

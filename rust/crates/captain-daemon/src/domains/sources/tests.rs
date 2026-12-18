@@ -1,0 +1,344 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::needless_pass_by_value
+)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use captain_core::{AskListParams, Core};
+use serde_json::{Value, json};
+
+use super::service::GhFn;
+use super::{GhOutput, SourcesDomain};
+use crate::caller::Caller;
+use crate::dispatch::Dispatcher;
+use crate::domain::{CallOptions, Domain, Registry};
+use crate::runtime::{Phase, Runtime};
+use crate::store::Store;
+use crate::testkit::{runtime, settle, store};
+
+fn pr(extra: Value) -> Value {
+    let mut base = json!({
+        "number": 12, "url": "https://github.com/acme/app/pull/12", "title": "Fix it",
+        "state": "OPEN", "isDraft": false, "headRefName": "feature", "headRefOid": "abcdef1234",
+        "mergeable": "MERGEABLE", "reviewDecision": null, "author": {"login": "luke"},
+        "repository": {"nameWithOwner": "acme/app"},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]},
+        "comments": {"nodes": []}, "reviews": {"nodes": []},
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        base[k] = v.clone();
+    }
+    base
+}
+
+fn answer(prs: Vec<Value>) -> GhOutput {
+    GhOutput {
+        code: 0,
+        stdout: json!({"data": {"viewer": {"login": "luke", "pullRequests": {"nodes": prs}}}})
+            .to_string(),
+        stderr: String::new(),
+    }
+}
+
+/// A gh that answers from a shared, changeable script and counts calls.
+#[derive(Clone)]
+struct FakeGh {
+    next: Arc<std::sync::Mutex<GhOutput>>,
+    calls: Arc<AtomicUsize>,
+    delay: Duration,
+}
+
+impl FakeGh {
+    fn new(first: GhOutput) -> Self {
+        Self {
+            next: Arc::new(std::sync::Mutex::new(first)),
+            calls: Arc::new(AtomicUsize::new(0)),
+            delay: Duration::ZERO,
+        }
+    }
+    fn set(&self, out: GhOutput) {
+        *self.next.lock().unwrap() = out;
+    }
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+    fn gh(&self) -> GhFn {
+        let me = self.clone();
+        Arc::new(move |args, input| {
+            let me = me.clone();
+            Box::pin(async move {
+                assert_eq!(args, ["api", "graphql", "--input", "-"]);
+                assert!(input.contains("query"));
+                me.calls.fetch_add(1, Ordering::SeqCst);
+                if !me.delay.is_zero() {
+                    tokio::time::sleep(me.delay).await;
+                }
+                me.next.lock().unwrap().clone()
+            })
+        })
+    }
+}
+
+struct H {
+    rt: Arc<Runtime>,
+    store: Arc<Store>,
+    domain: Arc<SourcesDomain>,
+    dispatcher: Dispatcher,
+}
+
+impl H {
+    fn new(gh: &FakeGh) -> Self {
+        let rt = runtime();
+        let store = store(&rt);
+        rt.plug_scope(Arc::clone(&store) as _).unwrap();
+        let domain = SourcesDomain::new(&rt, &store, Some(gh.gh()));
+        let mut reg = Registry::default();
+        reg.begin(domain.name());
+        Arc::clone(&domain).register(&mut reg).unwrap();
+        rt.set_phase(Phase::Ready);
+        let dispatcher = Dispatcher::new(Arc::clone(&rt), Arc::new(reg));
+        Self {
+            rt,
+            store,
+            domain,
+            dispatcher,
+        }
+    }
+
+    async fn call(&self, method: &str, params: Value, opts: CallOptions) -> Result<Value, String> {
+        self.dispatcher
+            .dispatch(
+                &Caller::user(),
+                method,
+                params,
+                opts,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .map_err(|e| format!("{}: {}", e.code.as_str(), e.message))
+    }
+
+    async fn ok(&self, method: &str, params: Value) -> Value {
+        let opts = CallOptions {
+            confirmed: true,
+            ..CallOptions::default()
+        };
+        self.call(method, params.clone(), opts)
+            .await
+            .unwrap_or_else(|e| panic!("{method} {params}: {e}"))
+    }
+
+    fn events(&self, kind: &str) -> Vec<Value> {
+        self.store
+            .query(|c: &Core| c.read_events(&captain_core::ReadEventsParams::default()))
+            .unwrap()
+            .into_iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .filter(|e| e["type"] == kind)
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn sources_are_managed_through_the_protocol() {
+    let gh = FakeGh::new(answer(vec![]));
+    let h = H::new(&gh);
+    let s = h
+        .ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    assert_eq!(s["source"]["name"], "mine");
+    assert_eq!(s["source"]["intervalSec"], 300);
+    let bad = h
+        .call(
+            "source.add",
+            json!({"name": "bad", "kind": "github-pr", "config": {"prs": ["acme/app"]}}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad, "validation: invalid github-pr config");
+    let bad = h
+        .call(
+            "source.set",
+            json!({"source": "mine", "config": {"nope": true}}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(bad.starts_with("validation"), "{bad}");
+    let set = h
+        .ok("source.set", json!({"source": "mine", "intervalSec": 600}))
+        .await;
+    assert_eq!(set["source"]["intervalSec"], 600);
+    let list = h.ok("source.list", json!({})).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let unconfirmed = h
+        .call(
+            "source.remove",
+            json!({"source": "mine"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(unconfirmed.starts_with("confirm_required"), "{unconfirmed}");
+    let gone = h.ok("source.remove", json!({"source": "mine"})).await;
+    assert_eq!(gone, json!({"removed": true, "subscriptionsRemoved": 0}));
+}
+
+#[tokio::test]
+async fn a_poll_baselines_then_reports_only_new_facts() {
+    let gh = FakeGh::new(answer(vec![pr(json!({}))]));
+    let h = H::new(&gh);
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let first = h.ok("source.poll", json!({"source": "mine"})).await;
+    assert_eq!(first, json!({"items": 1, "baseline": true, "changes": []}));
+    let failed = pr(
+        json!({"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}}),
+    );
+    gh.set(answer(vec![failed]));
+    // A dry run shows what is new and commits nothing.
+    let dry = h
+        .call(
+            "source.poll",
+            json!({"source": "mine"}),
+            CallOptions {
+                dry_run: true,
+                ..CallOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(dry["changes"][0]["kind"], "pr.ci_failed");
+    assert!(h.events("source.observed").is_empty());
+    let second = h.ok("source.poll", json!({"source": "mine"})).await;
+    let c = &second["changes"][0];
+    assert_eq!(second["baseline"], false);
+    assert_eq!(c["kind"], "pr.ci_failed");
+    assert_eq!(c["itemKey"], "acme/app#12");
+    let keys: Vec<&str> = c.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        ["kind", "observationKey", "summary", "data", "itemKey"]
+    );
+    let observed = h.events("source.observed");
+    assert_eq!(observed.len(), 1);
+    assert_eq!(
+        observed[0]["actor"],
+        format!("source:{}", observed[0]["entityId"].as_str().unwrap())
+    );
+    // Same facts again: nothing new.
+    let third = h.ok("source.poll", json!({"source": "mine"})).await;
+    assert_eq!(third["changes"], json!([]));
+    let item = h
+        .ok(
+            "source.item",
+            json!({"source": "mine", "key": "acme/app#12"}),
+        )
+        .await;
+    assert_eq!(item["snapshot"]["checks"], "FAILURE");
+    let seen = h
+        .ok(
+            "source.pr",
+            json!({"pr": "https://github.com/acme/app/pull/12"}),
+        )
+        .await;
+    assert_eq!(seen["found"], true);
+    assert_eq!(seen["source"], "mine");
+    let bad = h
+        .call("source.pr", json!({"pr": "nope"}), CallOptions::default())
+        .await
+        .unwrap_err();
+    assert!(bad.starts_with("validation: not a PR"), "{bad}");
+}
+
+#[tokio::test]
+async fn gh_failures_fail_the_poll() {
+    let gh = FakeGh::new(GhOutput {
+        code: 1,
+        stdout: String::new(),
+        stderr: "gh: To get started with GitHub CLI, please run:  gh auth login".into(),
+    });
+    let h = H::new(&gh);
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let err = h
+        .call(
+            "source.poll",
+            json!({"source": "mine"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.contains("gh api graphql failed (1)"), "{err}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_polls_of_one_source_share_one_fetch() {
+    let mut gh = FakeGh::new(answer(vec![pr(json!({}))]));
+    gh.delay = Duration::from_secs(1);
+    let h = H::new(&gh);
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let svc = &h.domain.service;
+    let (a, b) = tokio::join!(svc.poll("mine", false), svc.poll("mine", false));
+    assert_eq!(a.unwrap(), b.unwrap());
+    assert_eq!(gh.calls(), 1);
+    svc.poll("mine", false).await.unwrap();
+    assert_eq!(gh.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_scheduler_polls_watched_sources_and_asks_once_when_one_breaks() {
+    let gh = FakeGh::new(answer(vec![]));
+    let h = H::new(&gh);
+    Arc::clone(&h.domain).start().await.unwrap();
+    h.ok(
+        "source.add",
+        json!({"name": "mine", "kind": "github-pr", "intervalSec": 60}),
+    )
+    .await;
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    // Nobody subscribes yet: never polled.
+    assert_eq!(gh.calls(), 0);
+    let w: captain_core::AddWatchParams = serde_json::from_value(
+        json!({"source": "mine", "match": {"kind": {"eq": "pr.ci_failed"}}, "actions": [{"do": "ask_user"}]}),
+    )
+    .unwrap();
+    h.store
+        .command_as("user", |c, ctx| c.watch_add(ctx, &w))
+        .unwrap();
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(gh.calls(), 1, "a never-polled source is polled at once");
+    gh.set(GhOutput {
+        code: 1,
+        stdout: String::new(),
+        stderr: "boom".into(),
+    });
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        settle().await;
+    }
+    assert!(gh.calls() >= 4);
+    let asks = h
+        .store
+        .query(|c| c.ask_list(&AskListParams::default()))
+        .unwrap()
+        .items;
+    assert_eq!(asks.len(), 1, "one ask, not one per failure");
+    assert!(
+        asks[0]
+            .body
+            .starts_with("Source mine keeps failing to poll: gh api graphql failed (1): boom")
+    );
+    let src = h.store.query(|c| c.source_get("mine")).unwrap();
+    assert_eq!(src.state.as_str(), "error");
+    h.domain.clone().stop().await;
+    let _ = &h.rt;
+}

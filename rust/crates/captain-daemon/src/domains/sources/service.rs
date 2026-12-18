@@ -1,0 +1,331 @@
+//! Source use cases (§14.3): manage sources and run one poll: fetch, compare with the last snapshot,
+//! and commit snapshot plus new changes in one core transaction. Scheduling is the scheduler's;
+//! reacting to changes is the subscriptions domain's (it listens to `source.observed` events).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use captain_core::domains::sources::{
+    ObserveParams, ObservedChange, ObservedItem, PollFailedParams, SourceRef,
+};
+use captain_core::{AddSourceParams, ItemState, SetSourceParams, Source, SourceState};
+use captain_protocol::{CaptainError, ErrorCode};
+use futures_util::FutureExt;
+use futures_util::future::Shared;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::GhOutput;
+use super::github_pr::{self, Config, PrItem};
+use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
+use crate::domain::{BoxFuture, Call};
+use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+/// Runs one `gh` call: arguments and stdin.
+pub type GhFn = Arc<dyn Fn(Vec<String>, String) -> BoxFuture<'static, GhOutput> + Send + Sync>;
+
+/// The real `gh`, with the host's environment (its login lives in the keychain).
+#[must_use]
+pub fn real_gh(timeout: Duration) -> GhFn {
+    Arc::new(move |args, input| {
+        Box::pin(async move {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = run_gh(
+                &args,
+                &GhOptions {
+                    input: Some(&input),
+                    timeout: Some(timeout),
+                    ..GhOptions::default()
+                },
+            )
+            .await;
+            GhOutput {
+                code: out.code,
+                stdout: out.stdout,
+                stderr: out.stderr,
+            }
+        })
+    })
+}
+
+/// Published on the bus after every committed poll (`source.polled` in TS).
+#[derive(Debug, Clone)]
+pub struct SourcePolled {
+    pub source_id: String,
+}
+
+/// `source.poll`'s result.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PollOutcome {
+    pub items: usize,
+    pub baseline: bool,
+    /// Each change with its `itemKey` last, as TS spreads it.
+    pub changes: Vec<Value>,
+}
+
+type PollFuture = Shared<BoxFuture<'static, Result<PollOutcome, CaptainError>>>;
+
+pub struct Sources {
+    rt: Arc<Runtime>,
+    store: Arc<Store>,
+    gh: GhFn,
+    poll_timeout: Duration,
+    in_flight: Mutex<HashMap<String, PollFuture>>,
+}
+
+impl std::fmt::Debug for Sources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sources").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemParams {
+    pub source: String,
+    pub key: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PrParams {
+    pub pr: String,
+}
+
+fn invalid_config(kind: &str, why: &str) -> CaptainError {
+    CaptainError::new(ErrorCode::Validation, format!("invalid {kind} config"))
+        .with_data(serde_json::json!([{ "message": why }]))
+}
+
+fn with_item_key(change: &Value, item_key: &str) -> Value {
+    let mut o = change.as_object().cloned().unwrap_or_default();
+    o.insert("itemKey".into(), item_key.into());
+    Value::Object(o)
+}
+
+impl Sources {
+    #[must_use]
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, gh: GhFn, poll_timeout: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            rt,
+            store,
+            gh,
+            poll_timeout,
+            in_flight: Mutex::new(HashMap::new()),
+        })
+    }
+
+    #[must_use]
+    pub fn store(&self) -> &Arc<Store> {
+        &self.store
+    }
+
+    pub fn add(&self, call: &Call, p: &AddSourceParams) -> Result<Source, CaptainError> {
+        let cfg = Value::Object(p.config.clone().unwrap_or_default());
+        Config::parse(&cfg).map_err(|e| invalid_config(p.kind.as_str(), &e))?;
+        Ok(self
+            .store
+            .command(call, |c, ctx| c.source_add(ctx, p))?
+            .source)
+    }
+
+    pub fn set(&self, call: &Call, p: &SetSourceParams) -> Result<Source, CaptainError> {
+        if let Some(cfg) = &p.config {
+            let s = self.store.query(|c| c.source_get(&p.source))?;
+            Config::parse(&Value::Object(cfg.clone()))
+                .map_err(|e| invalid_config(s.kind.as_str(), &e))?;
+        }
+        Ok(self
+            .store
+            .command(call, |c, ctx| c.source_set(ctx, p))?
+            .source)
+    }
+
+    pub fn remove(&self, call: &Call, p: &SourceRef) -> Result<Value, CaptainError> {
+        let out = self.store.command(call, |c, ctx| c.source_remove(ctx, p))?;
+        serde_json::to_value(out).map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))
+    }
+
+    pub fn list(&self) -> Result<Vec<Source>, CaptainError> {
+        self.store.query(captain_core::Core::source_list)
+    }
+
+    /// `source.pr`: what the github-pr sources last saw of one PR. Reads only; never calls GitHub.
+    pub fn pr(&self, input: &str) -> Result<PrResult, CaptainError> {
+        let key = pr_key_of(input).ok_or_else(|| {
+            CaptainError::new(
+                ErrorCode::Validation,
+                format!("not a PR: {input} (want owner/repo#12 or its URL)"),
+            )
+        })?;
+        let seen = self.store.query(|c| {
+            let mut seen = Vec::new();
+            for source in c.source_list()? {
+                if let Some(it) = c.source_items(&source.id)?.remove(&key) {
+                    seen.push(Sighting {
+                        source: source.name.clone(),
+                        source_state: source.state.as_str().to_owned(),
+                        source_error: source.last_error.clone(),
+                        polled_at: it.polled_at,
+                        snapshot: it.snapshot,
+                    });
+                }
+            }
+            Ok(seen)
+        })?;
+        Ok(pr_result(&key, &seen, &self.rt.clock.now_iso()))
+    }
+
+    /// One poll now. Concurrent polls of one source share the same run; a dry run never commits.
+    pub fn poll(
+        self: &Arc<Self>,
+        source_ref: &str,
+        dry_run: bool,
+    ) -> BoxFuture<'static, Result<PollOutcome, CaptainError>> {
+        let source = match self.store.query(|c| c.source_get(source_ref)) {
+            Ok(s) => s,
+            Err(e) => return Box::pin(async move { Err(e) }),
+        };
+        if dry_run {
+            return Box::pin(Arc::clone(self).poll_once(source, true));
+        }
+        let mut flights = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(running) = flights.get(&source.id) {
+            return Box::pin(running.clone());
+        }
+        let me = Arc::clone(self);
+        let id = source.id.clone();
+        let key = id.clone();
+        let fut: BoxFuture<'static, Result<PollOutcome, CaptainError>> = Box::pin(async move {
+            let out = Arc::clone(&me).poll_once(source, false).await;
+            me.in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            out
+        });
+        let shared = fut.shared();
+        flights.insert(key, shared.clone());
+        drop(flights);
+        Box::pin(shared)
+    }
+
+    async fn poll_once(
+        self: Arc<Self>,
+        source: Source,
+        dry_run: bool,
+    ) -> Result<PollOutcome, CaptainError> {
+        let cfg = Config::parse(&Value::Object(source.config.clone()))
+            .map_err(|e| invalid_config(source.kind.as_str(), &e))?;
+        let prev: BTreeMap<String, ItemState> = self.store.query(|c| c.source_items(&source.id))?;
+        let previous: Vec<(String, Value)> = prev
+            .iter()
+            .map(|(k, v)| (k.clone(), v.snapshot.clone()))
+            .collect();
+        let (args, input) = github_pr::gh_request(&cfg, &previous);
+        let out = tokio::time::timeout(self.poll_timeout, (self.gh)(args, input))
+            .await
+            .map_err(|_| CaptainError::new(ErrorCode::Internal, "This operation was aborted"))?;
+        let polled = github_pr::parse_response(&out, &cfg)
+            .map_err(|e| CaptainError::new(ErrorCode::Internal, e))?;
+        let mut changes: Vec<ObservedChange> = Vec::new();
+        for p in &polled {
+            let before = prev.get(&p.key);
+            if let Some(b) = before
+                && p.version.is_some()
+                && b.version == p.version
+            {
+                continue;
+            }
+            let item: PrItem = serde_json::from_value(p.item.clone())
+                .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?;
+            for change in github_pr::diff(before.is_some(), &item) {
+                changes.push(ObservedChange {
+                    item_key: p.key.clone(),
+                    change: serde_json::to_value(change)
+                        .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?,
+                });
+            }
+        }
+        if dry_run {
+            let baseline = source.last_polled_at.is_none();
+            let fresh = if baseline {
+                Vec::new()
+            } else {
+                changes
+                    .iter()
+                    .filter(|c| {
+                        let key = c.change.get("observationKey").and_then(Value::as_str);
+                        !prev.get(&c.item_key).is_some_and(|s| {
+                            key.is_some_and(|k| s.seen_keys.iter().any(|x| x == k))
+                        })
+                    })
+                    .map(|c| with_item_key(&c.change, &c.item_key))
+                    .collect()
+            };
+            return Ok(PollOutcome {
+                items: polled.len(),
+                baseline,
+                changes: fresh,
+            });
+        }
+        let params = ObserveParams {
+            source: source.id.clone(),
+            items: polled
+                .iter()
+                .map(|p| ObservedItem {
+                    key: p.key.clone(),
+                    snapshot: p.item.clone(),
+                    version: p.version.clone(),
+                })
+                .collect(),
+            changes,
+        };
+        let out = self
+            .store
+            .command_as(&format!("source:{}", source.id), |c, ctx| {
+                c.source_observe(ctx, &params)
+            })?;
+        self.rt.bus.emit(&SourcePolled {
+            source_id: source.id.clone(),
+        });
+        Ok(PollOutcome {
+            items: polled.len(),
+            baseline: out.baseline,
+            changes: out
+                .fresh
+                .iter()
+                .map(|c| with_item_key(&c.change, &c.item_key))
+                .collect(),
+        })
+    }
+
+    /// A failed poll: recorded on the source; the scheduler decides on backoff and asks.
+    pub fn failed(
+        &self,
+        source_ref: &str,
+        error: &str,
+        state: SourceState,
+    ) -> Result<Source, CaptainError> {
+        tracing::warn!(
+            source = source_ref,
+            state = state.as_str(),
+            error,
+            "source poll failed"
+        );
+        let p = PollFailedParams {
+            source: source_ref.to_owned(),
+            error: error.to_owned(),
+            state,
+        };
+        Ok(self
+            .store
+            .command_as("system", |c, ctx| c.source_poll_failed(ctx, &p))?
+            .source)
+    }
+}
