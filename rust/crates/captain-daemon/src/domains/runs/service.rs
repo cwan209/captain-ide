@@ -43,6 +43,9 @@ const MAX_TRUST_STARTS: u32 = 3;
 /// new run (`resumedFrom` → this one). Its end is not news: the request carries on.
 pub const RESTARTED_AT_TRUST: &str = "restarted:workspace_trust";
 
+/// `lastSignal` of a run held queued because Claude would stop at its trust dialog.
+pub const BLOCKED_AT_TRUST: &str = "blocked:workspace_trust";
+
 /// Did this run end only because the daemon started its work again in a new run?
 #[must_use]
 pub fn ended_for_restart(run: &Run) -> bool {
@@ -864,7 +867,11 @@ impl Runs {
             }
         }
 
-        self.enter_gate(&id).await;
+        // Captain in its terminal skips the gate (V2-RUST §5): the person waits on it, and its cwd
+        // is the workspace, not a worktree whose trust another start is writing.
+        if !(req.role == RunRole::Captain && req.interactive) {
+            self.enter_gate(&id).await;
+        }
         if let Some(task) = &req.task_id {
             self.trust_tree(task, &plan).await;
         }
@@ -891,7 +898,7 @@ impl Runs {
                 self.started(&id, false);
                 // Never answered by keystroke. Trust is written only for Captain's own worktrees
                 // (Luke, 12/14); any other directory is the person's call (spike §8).
-                self.touch(&id, Some("blocked:workspace_trust".into()), None);
+                self.touch(&id, Some(BLOCKED_AT_TRUST.into()), None);
                 self.needs_user(
                     &rec.run,
                     NeedsUser::WorkspaceTrust,

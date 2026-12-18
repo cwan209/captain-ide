@@ -139,6 +139,11 @@ pub struct CaptainOptions {
     /// The scheduler starts approved trees' leaders and workers.
     pub scheduler_on: bool,
     pub tick: Duration,
+    /// Captain runs as interactive Claude in a pty from the start (V2-RUST §5): messages reach
+    /// its terminal through the inbox, rotation is `/exit` + a primed fresh session. Off: the TS
+    /// behaviour, a headless dock run with a terminal switch. `CAPTAIN_CAPTAIN_TERMINAL`, on
+    /// unless `=0` (off in test mode unless `=1`, so the dock cases keep their spec).
+    pub terminal_default: bool,
 }
 
 impl CaptainOptions {
@@ -164,6 +169,7 @@ impl CaptainOptions {
             ask_ttl_ms: (cfg.seconds("CAPTAIN_ASK_TTL_H", 72.0) * 3_600_000.0) as i64,
             scheduler_on: cfg.flag("CAPTAIN_SCHEDULER"),
             tick: Duration::from_millis(tick),
+            terminal_default: cfg.flag("CAPTAIN_CAPTAIN_TERMINAL"),
         }
     }
 }
@@ -349,6 +355,17 @@ impl Captain {
         self.lock().mode
     }
 
+    /// Captain's own process may be replaced or written to by the daemon: a dock run, or the
+    /// default terminal (not one the person opened in place of the dock).
+    fn daemon_driven(&self) -> bool {
+        self.opts.terminal_default || self.mode() == Mode::Headless
+    }
+
+    /// Input waits for the person to bring Captain back to the dock.
+    fn held_for_person(&self) -> bool {
+        !self.opts.terminal_default && self.mode() == Mode::Terminal && self.live().is_some()
+    }
+
     fn now(&self) -> String {
         self.rt.clock.now_iso()
     }
@@ -530,7 +547,7 @@ impl Captain {
     ) -> Result<Value, CaptainError> {
         let live = self.live();
         let now = self.now();
-        let rotate = rotate.unwrap_or(true) && live.is_some() && self.mode() == Mode::Headless;
+        let rotate = rotate.unwrap_or(true) && live.is_some() && self.daemon_driven();
         let digest = self.store.query(|c| build_digest(c, note, &now))?;
         let p = CheckpointParams {
             run_id: live.as_ref().map(|r| r.id.clone()),
@@ -587,7 +604,7 @@ impl Captain {
             t
         };
         let Some(live) = self.live() else { return };
-        if target.as_deref() != Some(live.id.as_str()) || self.mode() != Mode::Headless {
+        if target.as_deref() != Some(live.id.as_str()) || !self.daemon_driven() {
             return;
         }
         self.stop_for_switch(Some(&live)).await;
@@ -639,7 +656,7 @@ impl Captain {
 
     async fn nudge_check(&self) {
         let Some(live) = self.live() else { return };
-        if self.mode() != Mode::Headless || self.lock().rotate_after.is_some() {
+        if !self.daemon_driven() || self.lock().rotate_after.is_some() {
             return;
         }
         let Ok(last) = self
@@ -751,7 +768,7 @@ impl Captain {
     /// The person typed in the dock.
     pub async fn send(&self, text: &str) -> Result<(String, String, SendOutcome), CaptainError> {
         let _g = self.serial.lock().await;
-        if self.mode() == Mode::Terminal && self.live().is_some() {
+        if self.held_for_person() {
             return Err(
                 CaptainError::new(ErrorCode::Conflict, "Captain is open in a terminal")
                     .with_hint("type there, or press Ctrl+` to bring it back to the dock"),
@@ -773,7 +790,7 @@ impl Captain {
             origin: Origin::System,
             text: text.to_owned(),
         };
-        if self.mode() == Mode::Terminal && self.live().is_some() {
+        if self.held_for_person() {
             self.lock().backlog.push(p);
             return Ok(());
         }
@@ -796,7 +813,7 @@ impl Captain {
             origin,
             text: text.to_owned(),
         };
-        if self.mode() == Mode::Terminal {
+        if self.held_for_person() {
             self.lock().backlog.push(p);
             return;
         }
@@ -807,7 +824,34 @@ impl Captain {
 
     /// Call with the serial lock held.
     async fn deliver(&self, p: Pending) -> Result<(String, String, SendOutcome), CaptainError> {
-        let live = self.live();
+        let mut live = self.live();
+        // Held at Claude's trust dialog (the person must trust the workspace): try again now,
+        // the person may have trusted it since. A queued run never starts by itself.
+        if let Some(l) = live.as_ref().filter(|l| {
+            l.state == RunState::Queued
+                && l.last_signal.as_deref() == Some(crate::domains::runs::service::BLOCKED_AT_TRUST)
+        }) {
+            let l = l.clone();
+            self.stop_for_switch(Some(&l)).await;
+            // Its trust ask goes with it: the new start asks again if trust is still missing.
+            for a in self
+                .store
+                .query(|c| c.ask_open_of_run(&l.id))
+                .unwrap_or_default()
+            {
+                let p = DismissParams {
+                    id: a.id,
+                    reason: Some("Captain is starting again".to_owned()),
+                };
+                if let Err(e) = self
+                    .store
+                    .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))
+                {
+                    tracing::warn!(error = %e, "trust ask not closed");
+                }
+            }
+            live = None;
+        }
         let skill = if p.origin == Origin::User {
             self.skill_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
                 .await
@@ -844,7 +888,7 @@ impl Captain {
             return Ok((turn_id, live.id, outcome));
         }
         // Not running: this message starts it (or resumes its session) as the first input.
-        let run = self.launch(&wire, false).await?;
+        let run = self.launch(&wire, self.opts.terminal_default).await?;
         if let Some((hash, _)) = &skill {
             self.lock().skill_seen = format!("{}|{hash}", run.session_ref.as_deref().unwrap_or(""));
         }
@@ -1099,7 +1143,7 @@ impl Captain {
             return Ok(());
         }
         let _g = self.serial.lock().await;
-        let run = self.launch("", false).await?;
+        let run = self.launch("", self.opts.terminal_default).await?;
         if self.lock().run_id.as_deref() == Some(run.id.as_str()) {
             self.note(&run.id, "Resumed after the daemon restarted");
         }
@@ -1174,7 +1218,7 @@ impl Captain {
         let Some(me) = self.me.upgrade() else { return };
         tokio::spawn(async move {
             let _g = me.serial.lock().await;
-            if let Err(e) = me.launch(&brief, false).await {
+            if let Err(e) = me.launch(&brief, me.opts.terminal_default).await {
                 tracing::error!(error = %e, "captain: fresh start failed");
             }
         });
