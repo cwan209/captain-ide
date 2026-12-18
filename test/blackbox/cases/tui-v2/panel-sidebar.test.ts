@@ -34,6 +34,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // → unfolds the tree under the selection.
       side.write(RIGHT);
       await side.waitFor('写第一篇文章');
+      // An open tree shows `-`, a closed one `+`.
+      expect(side.screen()).toMatch(/▸-\S+ 上线个人博客/);
 
       // m → 标记完成 on the child: the daemon records it.
       side.write(DOWN);
@@ -45,6 +47,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const nodes = async () => (await w.capJson<{ nodes: TaskNode[] }>`task tree --depth 8`).nodes;
       expect((await nodes()).find((n) => n.title === '写第一篇文章')?.intent).toBe('done');
       await side.waitFor('1/2');
+      // Success notices fade by themselves.
+      await side.waitFor((s) => !s.includes('：好了'), 10_000);
 
       // Archive the whole of Fix CI from the menu: it leaves the list.
       side.write(DOWN);
