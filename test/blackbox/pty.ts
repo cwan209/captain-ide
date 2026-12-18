@@ -1,7 +1,7 @@
 import headless from '@xterm/headless';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CAP_BUNDLE, REPO_ROOT, type World } from './harness.ts';
+import { REPO_ROOT, capiCommand, type World } from './harness.ts';
 
 const { Terminal } = headless;
 const RELAY = fileURLToPath(new URL('./pty-relay.py', import.meta.url));
@@ -61,7 +61,7 @@ export function ptyCapi(
   size = { cols: 140, rows: 40 },
   env: Readonly<Record<string, string>> = {},
 ): PtyCapi {
-  return ptyProcess(process.execPath, [CAP_BUNDLE, ...argv], {
+  return ptyProcess(capiCommand()[0], [...capiCommand()[1], ...argv], {
     cwd: w.repo,
     env: {
       ...w.env,

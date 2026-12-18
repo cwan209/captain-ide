@@ -24,6 +24,28 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..
 export const CAP_BUNDLE = join(REPO_ROOT, 'packages/cli/dist/capi.mjs');
 export const DAEMON_ENTRY = join(REPO_ROOT, 'packages/daemon/src/main.ts');
 export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
+
+/**
+ * Which implementation the black-box suite drives (docs/proposals/V2-RUST.md §6): `ts` (default) or
+ * `rust`, so the same cases are the spec for both while v2 is ported. Rust ships one binary: `capi`
+ * is the CLI and `capi daemon run` the daemon.
+ */
+export const IMPL = process.env['CAPTAIN_BLACKBOX_IMPL'] === 'rust' ? 'rust' : 'ts';
+export const RUST_CAPI =
+  process.env['CAPTAIN_BLACKBOX_RUST_CAPI'] ?? join(REPO_ROOT, 'rust/target/debug/capi');
+
+/** The program and leading args that run `capi`. */
+export function capiCommand(): [string, string[]] {
+  return IMPL === 'rust' ? [RUST_CAPI, []] : [process.execPath, [CAP_BUNDLE]];
+}
+
+/** The program and args that run the daemon in the foreground. */
+export function daemonCommand(): [string, string[]] {
+  return IMPL === 'rust' ? [RUST_CAPI, ['daemon', 'run']] : [process.execPath, [DAEMON_ENTRY]];
+}
+
+const daemonBuilt = (): boolean => existsSync(IMPL === 'rust' ? RUST_CAPI : DAEMON_ENTRY);
+const capiBuilt = (): boolean => existsSync(IMPL === 'rust' ? RUST_CAPI : CAP_BUNDLE);
 export const FAKE_AGENT_SCRIPTS = join(REPO_ROOT, 'test/fake-agent/scripts');
 export const FAKE_GH = join(REPO_ROOT, 'test/fake-gh/main.ts');
 
@@ -32,7 +54,7 @@ export const FAKE_GH = join(REPO_ROOT, 'test/fake-gh/main.ts');
  * those cases spawn real processes and take several seconds each.
  */
 export function realDaemonAvailable(): boolean {
-  return process.env['CAPTAIN_BLACKBOX_REAL'] === '1' && existsSync(DAEMON_ENTRY);
+  return process.env['CAPTAIN_BLACKBOX_REAL'] === '1' && daemonBuilt();
 }
 
 const EnvelopeSchema = z.union([
@@ -120,8 +142,12 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       `no daemon at ${DAEMON_ENTRY} yet; use { daemon: 'stub' } or skipIf(!realDaemonAvailable())`,
     );
   }
-  if (!existsSync(CAP_BUNDLE))
-    throw new Error(`capi is not built: run pnpm --filter @captain/cli build`);
+  if (!capiBuilt())
+    throw new Error(
+      IMPL === 'rust'
+        ? `capi is not built: run cargo build in rust/`
+        : `capi is not built: run pnpm --filter @captain/cli build`,
+    );
 
   // macOS's tmpdir() (/var/folders/…) is long enough to push a run's inbox socket over the 104-byte
   // Unix socket path limit; /tmp is short on both platforms.
@@ -135,7 +161,11 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
 
   // A `capi` on PATH, as installed next to the daemon (§10.6): agents and hooks call it by name.
   const capShim = join(bin, 'capi');
-  writeFileSync(capShim, `#!/bin/sh\nexec "${process.execPath}" "${CAP_BUNDLE}" "$@"\n`);
+  const [capProg, capArgs] = capiCommand();
+  writeFileSync(
+    capShim,
+    `#!/bin/sh\nexec ${[capProg, ...capArgs].map((a) => `"${a}"`).join(' ')} "$@"\n`,
+  );
   chmodSync(capShim, 0o755);
 
   let github: FakeGitHub | null = null;
@@ -284,24 +314,18 @@ function runCap(
   cwd: string,
 ): Promise<CapResult> {
   return new Promise((resolvePromise) => {
-    execFile(
-      process.execPath,
-      [CAP_BUNDLE, ...argv],
-      { env, cwd, timeout: 120_000 },
-      (err, stdout, stderr) => {
-        const code = err === null ? 0 : typeof err.code === 'number' ? err.code : 1;
-        let envelope: Envelope | null = null;
-        try {
-          const parsed = EnvelopeSchema.safeParse(
-            JSON.parse(stdout.trim().split('\n').pop() ?? ''),
-          );
-          if (parsed.success) envelope = parsed.data;
-        } catch {
-          envelope = null;
-        }
-        resolvePromise({ code, stdout, stderr, envelope });
-      },
-    );
+    const [prog, lead] = capiCommand();
+    execFile(prog, [...lead, ...argv], { env, cwd, timeout: 120_000 }, (err, stdout, stderr) => {
+      const code = err === null ? 0 : typeof err.code === 'number' ? err.code : 1;
+      let envelope: Envelope | null = null;
+      try {
+        const parsed = EnvelopeSchema.safeParse(JSON.parse(stdout.trim().split('\n').pop() ?? ''));
+        if (parsed.success) envelope = parsed.data;
+      } catch {
+        envelope = null;
+      }
+      resolvePromise({ code, stdout, stderr, envelope });
+    });
   });
 }
 
@@ -342,7 +366,8 @@ function realHandle(env: Readonly<Record<string, string>>, cwd: string): DaemonH
     pid: () => child?.pid ?? null,
     output: () => output,
     async start() {
-      const c = spawn(process.execPath, [DAEMON_ENTRY], {
+      const [prog, args] = daemonCommand();
+      const c = spawn(prog, args, {
         env,
         cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
