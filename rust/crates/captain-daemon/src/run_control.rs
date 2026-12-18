@@ -1,0 +1,170 @@
+//! What the business domains (scheduler, verify, plan check, integration, asks) need from the
+//! runs domain, as a trait the runs domain implements (L3). The domains never hold the supervisor.
+//!
+//! Bus messages the runs domain emits for them are defined here too: [`RunChanged`] whenever a
+//! run's row changes, [`AgentEventMsg`] for every neutral agent event.
+
+use captain_adapters::{AgentEvent, Origin, RunPolicy};
+use captain_core::{Run, RunPurpose, RunRole};
+use captain_protocol::{CaptainError, ErrorCode};
+use serde::{Deserialize, Serialize};
+
+use crate::domain::BoxFuture;
+
+/// Continue an earlier run's session in a new run (§7.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resume {
+    pub from: String,
+    pub note: Option<String>,
+}
+
+/// TS `StartRunRequest` (packages/daemon/src/domains/runs/service.ts).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartRunRequest {
+    pub task_id: Option<String>,
+    pub role: RunRole,
+    /// What the run is for, when its role does not say (a plan check runs as a verifier).
+    pub purpose: Option<RunPurpose>,
+    pub brief: String,
+    pub model: String,
+    pub effort: Option<String>,
+    /// Default: the task's place; required for runs without a task (Captain).
+    pub cwd: Option<String>,
+    pub policy: Option<RunPolicy>,
+    pub adapter: Option<String>,
+    pub resume: Option<Resume>,
+    /// A pty even for a headless role.
+    pub interactive: bool,
+}
+
+impl StartRunRequest {
+    #[must_use]
+    pub fn new(task_id: &str, role: RunRole, brief: String, model: String) -> Self {
+        Self {
+            task_id: Some(task_id.to_owned()),
+            role,
+            purpose: None,
+            brief,
+            model,
+            effort: None,
+            cwd: None,
+            policy: None,
+            adapter: None,
+            resume: None,
+            interactive: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StopOptions {
+    pub force: bool,
+    /// The run's work is finished (not interrupted): its stop is not a failure.
+    pub finished: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendOutcome {
+    Delivered,
+    Queued,
+    AskedUser,
+}
+
+pub trait RunControl: Send + Sync {
+    fn start_run<'a>(
+        &'a self,
+        req: StartRunRequest,
+        actor: &'a str,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>>;
+
+    fn stop_run<'a>(
+        &'a self,
+        run_id: &'a str,
+        opts: StopOptions,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>>;
+
+    fn send_to_run<'a>(
+        &'a self,
+        run_id: &'a str,
+        text: &'a str,
+        origin: Origin,
+    ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>>;
+
+    /// A permission ask whose hook still waits for the person's decision (TS
+    /// `RunsService.isAwaitingApproval`).
+    fn is_awaiting_approval(&self, ask_id: &str) -> bool;
+
+    /// A daemon-written message carrying the person's words to Captain (TS
+    /// `CaptainService.relay`): starts Captain if it is off.
+    fn relay_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
+
+    /// A system note to Captain (TS `CaptainService.notify('system', …)`).
+    fn notify_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
+}
+
+/// Until the runs domain is plugged in nothing can start.
+#[derive(Debug)]
+pub struct NoRuns;
+
+fn unavailable() -> CaptainError {
+    CaptainError::new(
+        ErrorCode::DaemonUnavailable,
+        "the runs domain is not running",
+    )
+}
+
+impl RunControl for NoRuns {
+    fn start_run<'a>(
+        &'a self,
+        _: StartRunRequest,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        Box::pin(async { Err(unavailable()) })
+    }
+    fn stop_run<'a>(
+        &'a self,
+        _: &'a str,
+        _: StopOptions,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        Box::pin(async { Err(unavailable()) })
+    }
+    fn send_to_run<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: Origin,
+    ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
+        Box::pin(async { Err(unavailable()) })
+    }
+    fn is_awaiting_approval(&self, _: &str) -> bool {
+        false
+    }
+    fn relay_to_captain<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn notify_captain<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// A run's row changed (state, session, usage …). Emitted by the runs domain after the commit.
+#[derive(Debug, Clone)]
+pub struct RunChanged(pub Run);
+
+/// A neutral agent event of a run (TS `run.agent_event`).
+#[derive(Debug, Clone)]
+pub struct AgentEventMsg {
+    pub run_id: String,
+    pub ts: String,
+    pub event: AgentEvent,
+}
+
+/// The display form of an id: kind prefix and the last 8 hex digits (`t_1a2b3c4d`).
+#[must_use]
+pub fn short_id(id: &str) -> String {
+    match id.split_once('_') {
+        Some((kind, hex)) => format!("{kind}_{}", &hex[hex.len().saturating_sub(8)..]),
+        None => id.to_owned(),
+    }
+}

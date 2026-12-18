@@ -1,5 +1,10 @@
 //! Fixtures for unit tests of the domains: a runtime, a store over an in-memory core, git repos.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::missing_panics_doc)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::large_enum_variant
+)]
 
 use std::path::Path;
 use std::process::Command;
@@ -103,4 +108,146 @@ pub fn commit_file(dir: &Path, file: &str, content: &str) {
     std::fs::write(dir.join(file), content).unwrap();
     sh_git(dir, &["add", "."]);
     sh_git(dir, &["commit", "-q", "-m", &format!("edit {file}")]);
+}
+
+/// A run row of `role` on `task_id`, started (live).
+pub fn live_run(
+    store: &Store,
+    task_id: Option<&str>,
+    role: captain_core::RunRole,
+) -> captain_core::Run {
+    use captain_core::domains::runs::{CreateRunParams, StartedParams};
+    let p: CreateRunParams = serde_json::from_value(serde_json::json!({
+        "taskId": task_id, "role": role, "adapter": "fake", "model": "haiku",
+        "cwd": "/tmp", "runToken": format!("tok-{:032}", rand_suffix()), "logPath": "/tmp/x.log",
+    }))
+    .unwrap();
+    let run = store
+        .command_as("system", |c, ctx| c.run_create(ctx, &p))
+        .unwrap()
+        .run
+        .run;
+    let s = StartedParams {
+        id: run.id.clone(),
+        pid: 1,
+        pgid: 1,
+        sid: 1,
+        pid_start: "x".into(),
+        daemon_epoch: 1,
+        session_ref: Some(format!("sess-{}", run.id)),
+    };
+    store
+        .command_as("system", |c, ctx| c.run_started(ctx, &s))
+        .unwrap()
+        .run
+        .run
+}
+
+fn rand_suffix() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::Relaxed)
+}
+
+/// What the domains asked of the runs domain.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunCall {
+    Start(crate::run_control::StartRunRequest),
+    Stop(String),
+    Send(String, String),
+    Relay(String),
+    Notify(String),
+}
+
+/// A `RunControl` that records calls; started runs become live rows in the store.
+#[derive(Debug)]
+pub struct FakeRuns {
+    pub store: Arc<Store>,
+    pub calls: std::sync::Mutex<Vec<RunCall>>,
+}
+
+impl FakeRuns {
+    pub fn new(store: &Arc<Store>) -> Arc<Self> {
+        Arc::new(Self {
+            store: Arc::clone(store),
+            calls: std::sync::Mutex::default(),
+        })
+    }
+    pub fn calls(&self) -> Vec<RunCall> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn push(&self, c: RunCall) {
+        self.calls.lock().unwrap().push(c);
+    }
+}
+
+impl crate::run_control::RunControl for FakeRuns {
+    fn start_run<'a>(
+        &'a self,
+        req: crate::run_control::StartRunRequest,
+        _actor: &'a str,
+    ) -> crate::domain::BoxFuture<'a, Result<captain_core::Run, captain_protocol::CaptainError>>
+    {
+        let role = req.role;
+        let task = req.task_id.clone();
+        self.push(RunCall::Start(req));
+        let run = live_run(&self.store, task.as_deref(), role);
+        Box::pin(async move { Ok(run) })
+    }
+    fn stop_run<'a>(
+        &'a self,
+        run_id: &'a str,
+        _: crate::run_control::StopOptions,
+    ) -> crate::domain::BoxFuture<'a, Result<captain_core::Run, captain_protocol::CaptainError>>
+    {
+        self.push(RunCall::Stop(run_id.to_owned()));
+        let run = self.store.query(|c| c.run_get(run_id)).map(|r| r.run);
+        Box::pin(async move { run })
+    }
+    fn send_to_run<'a>(
+        &'a self,
+        run_id: &'a str,
+        text: &'a str,
+        _: captain_adapters::Origin,
+    ) -> crate::domain::BoxFuture<
+        'a,
+        Result<crate::run_control::SendOutcome, captain_protocol::CaptainError>,
+    > {
+        self.push(RunCall::Send(run_id.to_owned(), text.to_owned()));
+        Box::pin(async { Ok(crate::run_control::SendOutcome::Delivered) })
+    }
+    fn is_awaiting_approval(&self, _: &str) -> bool {
+        false
+    }
+    fn relay_to_captain<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> crate::domain::BoxFuture<'a, Result<(), captain_protocol::CaptainError>> {
+        self.push(RunCall::Relay(text.to_owned()));
+        Box::pin(async { Ok(()) })
+    }
+    fn notify_captain<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> crate::domain::BoxFuture<'a, Result<(), captain_protocol::CaptainError>> {
+        self.push(RunCall::Notify(text.to_owned()));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// A call as the user (or another caller) makes it.
+pub fn call(rt: &Arc<Runtime>, caller: crate::caller::Caller) -> crate::domain::Call {
+    crate::domain::Call {
+        caller,
+        opts: crate::domain::CallOptions::default(),
+        cancel: tokio_util::sync::CancellationToken::new(),
+        rt: Arc::clone(rt),
+    }
+}
+
+/// Let spawned tasks run.
+pub async fn settle() {
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
 }

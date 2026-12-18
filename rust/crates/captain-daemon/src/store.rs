@@ -3,6 +3,9 @@
 //!
 //! The lock is held only for the core call itself (synchronous `SQLite`, no await inside), which
 //! keeps commands serial as in the single-threaded TS daemon.
+//!
+//! Bus listeners for [`Committed`] run while the lock is held: a listener must never call back into
+//! the store; it collects what it needs from the events and hands the work to a task.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

@@ -14,6 +14,7 @@ pub mod domain;
 pub mod domains;
 pub mod events;
 pub mod permissions;
+pub mod run_control;
 pub mod runtime;
 pub mod server;
 pub mod store;
