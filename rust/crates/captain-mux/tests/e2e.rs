@@ -25,11 +25,20 @@ use alacritty_terminal::vte::ansi::Processor;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 #[derive(Clone)]
-struct Replies(Sender<String>);
+struct Replies(Sender<String>, Arc<Mutex<Option<String>>>);
 impl EventListener for Replies {
     fn send_event(&self, e: Event) {
-        if let Event::PtyWrite(s) = e {
-            let _ = self.0.send(s);
+        match e {
+            Event::PtyWrite(s) => {
+                let _ = self.0.send(s);
+            }
+            // What the mux put on the "user's" clipboard with OSC 52.
+            Event::ClipboardStore(_, text) => {
+                if let Ok(mut c) = self.1.lock() {
+                    *c = Some(text);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -49,6 +58,7 @@ impl Dimensions for Size {
 
 struct Outer {
     term: Arc<Mutex<Term<Replies>>>,
+    clipboard: Arc<Mutex<Option<String>>>,
     writer: Box<dyn Write + Send>,
     replies: Receiver<String>,
     socket: PathBuf,
@@ -104,13 +114,14 @@ impl Outer {
         let mut reader = pair.master.try_clone_reader().expect("reader");
         let writer = pair.master.take_writer().expect("writer");
         let (rtx, rrx) = mpsc::channel();
+        let clipboard = Arc::new(Mutex::new(None));
         let term = Arc::new(Mutex::new(Term::new(
             Config {
                 kitty_keyboard: true,
                 ..Config::default()
             },
             &Size(usize::from(COLS), usize::from(ROWS)),
-            Replies(rtx),
+            Replies(rtx, Arc::clone(&clipboard)),
         )));
         let t2 = Arc::clone(&term);
         thread::spawn(move || {
@@ -127,6 +138,7 @@ impl Outer {
         });
         Outer {
             term,
+            clipboard,
             writer,
             replies: rrx,
             socket,
@@ -333,4 +345,220 @@ fn claude_screen() {
     thread::sleep(Duration::from_secs(8));
     o.pump();
     println!("{}", o.screen().join("\n"));
+}
+
+mod control {
+    use super::*;
+    use captain_mux::control::{
+        LayoutSpec, PaneSpec, Reply, Request, Size, Target, WindowTarget, request,
+    };
+    use captain_mux::layout::Split;
+
+    fn ok(o: &Outer, r: &Request) -> Reply {
+        match request(&o.socket, r) {
+            Ok(Ok(reply)) => reply,
+            other => panic!("{r:?} failed: {other:?}"),
+        }
+    }
+
+    fn sh(tag: &str, script: &str) -> PaneSpec {
+        PaneSpec {
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            tag: Some(tag.into()),
+            ..PaneSpec::default()
+        }
+    }
+
+    #[test]
+    fn sidebar_split_by_tag_keeps_its_width() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let first = windows[0].panes[0].id;
+        let reply = ok(
+            &o,
+            &Request::Split {
+                target: Target::Id(first),
+                dir: Split::Horizontal,
+                size: Some(Size::Cells(20)),
+                before: true,
+                pane: sh("sidebar", "echo SIDEBAR; exec sleep 600"),
+                focus: Some(false),
+            },
+        );
+        assert!(matches!(reply, Reply::Pane { .. }));
+        o.wait_for("sidebar at col 0..20", |s| {
+            Outer::border_col(s, 0) == Some(20) && s.iter().any(|l| l.starts_with("SIDEBAR"))
+        });
+        // Focus stayed on the shell: typing lands right of the sidebar.
+        o.send("echo typed-here\r");
+        o.wait_for("typed in shell", |s| {
+            s.iter()
+                .any(|l| l.find("typed-here").is_some_and(|i| i > 20))
+        });
+        // Respawn the sidebar by tag: same place, new program.
+        ok(
+            &o,
+            &Request::Respawn {
+                target: Target::Tag("sidebar".into()),
+                pane: sh("sidebar", "echo REBORN; exec sleep 600"),
+            },
+        );
+        o.wait_for("respawned", |s| {
+            s.iter().any(|l| l.starts_with("REBORN")) && Outer::border_col(s, 0) == Some(20)
+        });
+        let Reply::List { windows } = ok(&o, &Request::List) else {
+            panic!("not a list");
+        };
+        let side = &windows[0].panes[0];
+        assert_eq!(side.tag.as_deref(), Some("sidebar"));
+        assert_eq!(side.cols, 20);
+        assert!(windows[0].panes[1].focused);
+        // Kill by tag: the shell takes the whole width again.
+        ok(
+            &o,
+            &Request::Kill {
+                target: Target::Tag("sidebar".into()),
+            },
+        );
+        o.wait_for("sidebar gone", |s| Outer::border_col(s, 0).is_none());
+        let err = request(
+            &o.socket,
+            &Request::Focus {
+                target: Target::Tag("sidebar".into()),
+            },
+        );
+        assert!(matches!(err, Ok(Err(_))), "{err:?}");
+    }
+
+    #[test]
+    fn windows_switch_by_key_and_request() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        ok(
+            &o,
+            &Request::NewWindow {
+                name: Some("tasks".into()),
+                tag: Some("w-tasks".into()),
+                layout: LayoutSpec::Split {
+                    dir: Split::Vertical,
+                    size: Some(Size::Percent(30)),
+                    first: Box::new(LayoutSpec::Pane(sh("top", "echo TOP-PANE; exec sleep 600"))),
+                    second: Box::new(LayoutSpec::Pane(sh(
+                        "bottom",
+                        "echo BOTTOM-PANE; exec sleep 600",
+                    ))),
+                },
+                select: Some(true),
+            },
+        );
+        let s = o.wait_for("second window", |s| {
+            s.iter().any(|l| l.starts_with("TOP-PANE"))
+                && s.iter().any(|l| l.starts_with("BOTTOM-PANE"))
+        });
+        let border = s.iter().position(|l| l.starts_with("───")).unwrap_or(0);
+        assert!((7..=10).contains(&border), "border row {border}");
+        assert!(s.iter().any(|l| l.contains("1:tasks")));
+        o.send("\x020");
+        o.wait_for("back to window 0", |s| {
+            !s.iter().any(|l| l.starts_with("TOP-PANE"))
+        });
+        ok(
+            &o,
+            &Request::SelectWindow {
+                target: WindowTarget::Tag("w-tasks".into()),
+            },
+        );
+        o.wait_for("window by tag", |s| {
+            s.iter().any(|l| l.starts_with("TOP-PANE"))
+        });
+        // Duplicate tags are refused.
+        let dup = request(
+            &o.socket,
+            &Request::Split {
+                target: Target::Tag("top".into()),
+                dir: Split::Horizontal,
+                size: None,
+                before: false,
+                pane: sh("bottom", "true"),
+                focus: None,
+            },
+        );
+        assert!(matches!(dup, Ok(Err(_))), "{dup:?}");
+        // Closing both panes closes the window; the first window is shown again.
+        ok(
+            &o,
+            &Request::Kill {
+                target: Target::Tag("top".into()),
+            },
+        );
+        ok(
+            &o,
+            &Request::Kill {
+                target: Target::Tag("bottom".into()),
+            },
+        );
+        o.wait_for("window closed", |s| {
+            !s.iter().any(|l| l.contains("1:tasks"))
+        });
+    }
+}
+
+#[test]
+fn split_starts_in_the_focused_shells_directory() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    let sub = o.socket.with_file_name("sub-dir");
+    std::fs::create_dir_all(&sub).expect("mkdir");
+    let sub = sub.canonicalize().expect("canonical");
+    o.send(&format!("cd {}\r", sub.display()));
+    o.send("\x02%");
+    o.wait_for("border", |s| Outer::border_col(s, 0).is_some());
+    o.send("pwd\r");
+    let want = sub.display().to_string();
+    // The right pane is narrow; the path may wrap, so compare with whitespace removed.
+    o.wait_for("pwd in new pane", |s| {
+        let col = Outer::border_col(s, 0).unwrap_or(0);
+        let right: String = s
+            .iter()
+            .map(|l| l.chars().skip(col + 1).collect::<String>())
+            .collect();
+        right.contains(&want)
+    });
+}
+
+#[test]
+fn mouse_drag_selects_and_copies() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("clear; echo 'alpha copy-me-please omega'\r");
+    let s = o.wait_for("text", |s| {
+        s.iter().any(|l| l.starts_with("alpha copy-me-please"))
+    });
+    let row = s
+        .iter()
+        .position(|l| l.starts_with("alpha copy-me-please"))
+        .unwrap_or(0)
+        + 1;
+    // Drag from column 7 to 20 (1-based), over "copy-me-please".
+    o.send(&format!("\x1b[<0;7;{row}M"));
+    o.send(&format!("\x1b[<32;14;{row}M"));
+    o.send(&format!("\x1b[<32;20;{row}M"));
+    o.send(&format!("\x1b[<0;20;{row}m"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        o.pump();
+        let got = o.clipboard.lock().ok().and_then(|c| c.clone());
+        if got.as_deref() == Some("copy-me-please") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "clipboard: {got:?}; {}",
+            o.diag()
+        );
+        thread::sleep(Duration::from_millis(30));
+    }
 }

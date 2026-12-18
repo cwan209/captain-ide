@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+captain-adapters.workspace = true
+captain-core.workspace = true
 captain-protocol.workspace = true
 nix.workspace = true
 regex.workspace = true

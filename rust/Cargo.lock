@@ -197,6 +197,8 @@ dependencies = [
 name = "captain-daemon"
 version = "0.1.0"
 dependencies = [
+ "captain-adapters",
+ "captain-core",
  "captain-protocol",
  "nix 0.30.1",
  "rand",

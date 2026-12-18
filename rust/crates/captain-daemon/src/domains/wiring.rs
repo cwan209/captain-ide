@@ -1,0 +1,154 @@
+//! The task domains (L4a) built and added to a daemon in one place, so startup and tests share it.
+
+use std::sync::Arc;
+
+use super::asks::Asks;
+use super::code::Code;
+use super::git::integration::Integration;
+use super::git::ship::ShipTrees;
+use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
+use super::limits::Limiter;
+use super::plans::{CommentRouting, PlanCheck, PlanReviews};
+use super::policies::ReplyStylePolicy;
+use super::scheduler::{
+    FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, WorkerHandover,
+};
+use super::system::AgentLimits;
+use super::tasks::Tasks;
+use super::verify::Verify;
+use super::workspace_config;
+use crate::daemon::Daemon;
+use crate::domain::Domain;
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+/// Handles other domains (runs, captain, subscriptions) and startup use.
+#[derive(Debug, Clone)]
+pub struct TaskDomains {
+    pub worktrees: Arc<Worktrees>,
+    pub asks: Arc<Asks>,
+    pub tasks: Arc<Tasks>,
+    pub limits: Arc<Limiter>,
+    pub integration: Arc<Integration>,
+    pub ship: Arc<ShipTrees>,
+    pub comments: Arc<CommentRouting>,
+    pub reviews: Arc<PlanReviews>,
+    pub check: Arc<PlanCheck>,
+    pub verify: Arc<Verify>,
+    pub scheduler: Arc<Scheduler>,
+    pub finished: Arc<FinishedTasks>,
+    pub leader_questions: Arc<LeaderQuestions>,
+    pub worker_handover: Arc<WorkerHandover>,
+    pub code: Arc<Code>,
+    pub reply_style: Arc<ReplyStylePolicy>,
+}
+
+impl TaskDomains {
+    #[must_use]
+    pub fn build(rt: &Arc<Runtime>, store: &Arc<Store>, limits: AgentLimits) -> Self {
+        let home = rt.config.home.clone();
+        let worktrees = Worktrees::new(WorktreeDeps {
+            store: Arc::clone(store),
+            workspace: workspace_config::workspace(&rt.config),
+            worktrees_dir: rt.config.worktrees_dir.clone(),
+            git_env: None,
+            on_removed: None,
+            integration: Some(Arc::new(move || {
+                workspace_config::load(&home)
+                    .git
+                    .integration
+                    .unwrap_or(IntegrationMode::Tree)
+            })),
+        });
+        let asks = Asks::new(Arc::clone(rt), Arc::clone(store));
+        let limits = Arc::new(Limiter::new(limits, rt.clock.clone()));
+        let tasks = Tasks::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&worktrees),
+            Arc::clone(&limits),
+        );
+        let integration = Integration::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            &worktrees,
+            Arc::clone(&asks),
+        );
+        let ship = ShipTrees::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
+        let comments = CommentRouting::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&asks));
+        let reviews = PlanReviews::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&comments));
+        let check = PlanCheck::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&worktrees),
+            Arc::clone(&reviews),
+        );
+        let verify = Verify::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&worktrees),
+            Arc::clone(&asks),
+        );
+        let leaders = Arc::new(Leaders::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            verify.auto().then(|| Arc::clone(&verify)),
+        ));
+        let scheduler = Scheduler::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            leaders,
+            SchedulerConfig::from(&rt.config),
+        );
+        let finished = FinishedTasks::new(Arc::clone(rt), Arc::clone(store));
+        let leader_questions = LeaderQuestions::new(Arc::clone(rt), Arc::clone(store));
+        let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
+        let code = Code::new(Arc::clone(store), Arc::clone(&worktrees));
+        let reply_style = ReplyStylePolicy::new(Arc::clone(rt), Arc::clone(store));
+        Self {
+            worktrees,
+            asks,
+            tasks,
+            limits,
+            integration,
+            ship,
+            comments,
+            reviews,
+            check,
+            verify,
+            scheduler,
+            finished,
+            leader_questions,
+            worker_handover,
+            code,
+            reply_style,
+        }
+    }
+
+    /// Every domain of this line, in start order.
+    #[must_use]
+    pub fn domains(&self) -> Vec<Arc<dyn Domain>> {
+        vec![
+            Arc::clone(&self.asks) as Arc<dyn Domain>,
+            Arc::clone(&self.tasks) as Arc<dyn Domain>,
+            Arc::clone(&self.integration) as Arc<dyn Domain>,
+            Arc::clone(&self.ship) as Arc<dyn Domain>,
+            Arc::clone(&self.comments) as Arc<dyn Domain>,
+            Arc::clone(&self.reviews) as Arc<dyn Domain>,
+            Arc::clone(&self.check) as Arc<dyn Domain>,
+            Arc::clone(&self.verify) as Arc<dyn Domain>,
+            Arc::clone(&self.scheduler) as Arc<dyn Domain>,
+            Arc::clone(&self.finished) as Arc<dyn Domain>,
+            Arc::clone(&self.leader_questions) as Arc<dyn Domain>,
+            Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
+            Arc::clone(&self.code) as Arc<dyn Domain>,
+            Arc::clone(&self.reply_style) as Arc<dyn Domain>,
+        ]
+    }
+
+    pub fn add_to(&self, daemon: &mut Daemon) {
+        for d in self.domains() {
+            daemon.add(d);
+        }
+    }
+}
