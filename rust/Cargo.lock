@@ -176,6 +176,7 @@ name = "captain-daemon"
 version = "0.1.0"
 dependencies = [
  "captain-adapters",
+ "captain-core",
  "captain-protocol",
  "futures-util",
  "nix 0.30.1",

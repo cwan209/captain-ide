@@ -1,0 +1,425 @@
+//! Needs-you use cases (§5.4): who an ask goes to, and telling the agents involved. A worker's
+//! question goes to the live leader of its tree; a leader that can't answer hands it to the user.
+//! Answers go back to the asking run as a message, because the agent is waiting for them.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use captain_adapters::Origin;
+use captain_core::domains::asks::{AnswerParams, DecideParams, DismissParams, RouteParams};
+use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole};
+use captain_protocol::{CaptainError, ErrorCode, Role};
+use serde::Deserialize;
+
+use crate::bus::Subscription;
+use crate::caller::Caller;
+use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::events::Committed;
+use crate::run_control::short_id;
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+#[derive(Debug)]
+pub struct Asks {
+    rt: Arc<Runtime>,
+    store: Arc<Store>,
+    sub: Mutex<Option<Subscription>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateParams {
+    pub body: String,
+    pub task_id: Option<String>,
+    pub route_to: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreesParams {
+    pub route_to: Option<String>,
+}
+
+impl Asks {
+    #[must_use]
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
+        Arc::new(Self {
+            rt,
+            store,
+            sub: Mutex::new(None),
+        })
+    }
+
+    /// The leader nearest above a task: a live leader run on the task itself or an ancestor.
+    pub fn leader_for(&self, task_id: &str) -> Result<Option<Run>, CaptainError> {
+        self.store.query(|c| {
+            let leaders: Vec<_> = c
+                .runs_active()?
+                .into_iter()
+                .filter(|r| r.run.role == RunRole::Leader && r.run.state.is_live())
+                .collect();
+            if leaders.is_empty() {
+                return Ok(None);
+            }
+            let mut seen = HashSet::new();
+            let mut cur = Some(task_id.to_owned());
+            while let Some(id) = cur {
+                if !seen.insert(id.clone()) {
+                    break;
+                }
+                if let Some(here) = leaders
+                    .iter()
+                    .find(|r| r.run.task_id.as_deref() == Some(id.as_str()))
+                {
+                    return Ok(Some(c.run_get(&here.run.id)?.run));
+                }
+                cur = c.task_get(&id)?.task.task.parent_id;
+            }
+            Ok(None)
+        })
+    }
+
+    /// Who answers for a task: its live leader, else the person.
+    pub fn route_for(&self, task_id: &str) -> Result<String, CaptainError> {
+        Ok(self
+            .leader_for(task_id)?
+            .map_or_else(|| "user".to_owned(), |l| format!("leader:{}", l.id)))
+    }
+
+    /// Default route for an ask the caller did not route: workers and verifiers ask their leader.
+    pub fn default_route(
+        &self,
+        caller: &Caller,
+        task_id: Option<&str>,
+    ) -> Result<String, CaptainError> {
+        let Some(run) = &caller.run else {
+            return Ok("user".into());
+        };
+        if !matches!(caller.kind, Role::Worker | Role::Verifier) {
+            return Ok("user".into());
+        }
+        match task_id.or(run.task_id.as_deref()) {
+            None => Ok("user".into()),
+            Some(t) => self.route_for(t),
+        }
+    }
+
+    pub fn create(&self, call: &Call, p: CreateParams) -> Result<Ask, CaptainError> {
+        let run_task = call.caller.run.as_ref().and_then(|r| r.task_id.clone());
+        let task_id = p.task_id.or(run_task);
+        let route_to = match p.route_to {
+            Some(r) => r,
+            None => self.default_route(&call.caller, task_id.as_deref())?,
+        };
+        let cp = CreateAskParams {
+            body: p.body,
+            task_id,
+            run_id: call.caller.run.as_ref().map(|r| r.id.clone()),
+            kind: None,
+            route_to: Some(route_to),
+            request_id: None,
+        };
+        Ok(self
+            .store
+            .command(call, |c, ctx| c.ask_create(ctx, &cp))?
+            .ask)
+    }
+
+    pub fn answer(&self, call: &Call, p: &AnswerParams) -> Result<Ask, CaptainError> {
+        let ask = self.store.command(call, |c, ctx| c.ask_answer(ctx, p))?.ask;
+        // A plan review's answer is a send back: plan reviews tell Captain, with what to do next.
+        if !call.opts.dry_run && ask.kind != AskKind::PlanReview {
+            // Captain's run changes with every resume and checkpoint; its answer goes to whichever
+            // Captain is running now, not the run that asked.
+            let target = if ask.author == "captain" {
+                self.captain_run()?
+            } else {
+                ask.run_id.clone()
+            };
+            // The person's answer reaches the agent as the person's own words (#132); a leader's
+            // or Captain's stays relayed, so it can't grant what only the person can.
+            if call.caller.actor == "user" {
+                self.tell_run(
+                    target,
+                    format!("Answer to your question {}:\n{}", short_id(&ask.id), p.text),
+                    Origin::User,
+                );
+            } else {
+                self.tell_run(
+                    target,
+                    format!(
+                        "[Captain] Answer to your question {} from {}:\n{}",
+                        short_id(&ask.id),
+                        call.caller.actor,
+                        p.text
+                    ),
+                    Origin::System,
+                );
+            }
+        }
+        Ok(ask)
+    }
+
+    pub fn decide(&self, call: &Call, p: &DecideParams) -> Result<Ask, CaptainError> {
+        let ask = self.store.query(|c| c.ask_get(&p.id))?.ask;
+        if ask.kind == AskKind::Permission
+            && ask.state == AskState::Open
+            && !self.rt.run_control().is_awaiting_approval(&ask.id)
+        {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "the agent is no longer waiting for a decision on {}",
+                    short_id(&ask.id)
+                ),
+            )
+            .with_hint("answer the dialog in the run's terminal (take it over), or stop the run"));
+        }
+        Ok(self.store.command(call, |c, ctx| c.ask_decide(ctx, p))?.ask)
+    }
+
+    fn captain_run(&self) -> Result<Option<String>, CaptainError> {
+        Ok(self
+            .store
+            .query(captain_core::Core::runs_active)?
+            .into_iter()
+            .find(|r| r.run.role == RunRole::Captain)
+            .map(|r| r.run.id))
+    }
+
+    /// An agent an ask is routed to learns about it now, instead of polling the inbox.
+    fn notify_route(&self, ask: &Ask) -> Result<(), CaptainError> {
+        let target = if let Some(run) = ask.route_to.strip_prefix("leader:") {
+            Some(run.to_owned())
+        } else if ask.route_to == "captain" {
+            self.captain_run()?
+        } else {
+            None
+        };
+        let from = ask
+            .run_id
+            .as_ref()
+            .map_or_else(|| ask.author.clone(), |r| format!("run {}", short_id(r)));
+        let task = ask
+            .task_id
+            .as_ref()
+            .map_or_else(String::new, |t| format!(" on task {}", short_id(t)));
+        let id = short_id(&ask.id);
+        self.tell_run(
+            target,
+            [
+                format!("[Captain] Question {id} for you from {from}{task}:"),
+                ask.body.clone(),
+                String::new(),
+                format!("Answer: capi ask answer {id} --text \"...\""),
+                format!("Can't answer it: capi ask route {id} --route-to user"),
+            ]
+            .join("\n"),
+            Origin::System,
+        );
+        Ok(())
+    }
+
+    fn tell_run(&self, run_id: Option<String>, text: String, origin: Origin) {
+        let Some(run_id) = run_id else { return };
+        let Ok(run) = self.store.query(|c| c.run_get(&run_id)) else {
+            return;
+        };
+        let state = run.run.state;
+        if !state.is_live() && state != captain_core::RunState::Queued {
+            return;
+        }
+        let rt = Arc::clone(&self.rt);
+        tokio::spawn(async move {
+            if let Err(e) = rt.run_control().send_to_run(&run_id, &text, origin).await {
+                tracing::warn!(run_id, error = %e, "could not tell a run about an ask");
+            }
+        });
+    }
+
+    /// Bus listener: runs under the store lock, so it only picks the ask ids and hands them to a
+    /// task that reads them once the lock is free.
+    fn on_committed(self: &Arc<Self>, batch: &Committed) {
+        let ids: Vec<String> = batch
+            .0
+            .iter()
+            .filter(|e| {
+                e.entity == "ask"
+                    && matches!(
+                        e.json.get("type").and_then(|v| v.as_str()),
+                        Some("ask.created" | "ask.routed")
+                    )
+            })
+            .map(|e| e.entity_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            for id in ids {
+                let Ok(got) = me.store.query(|c| c.ask_get(&id)) else {
+                    continue;
+                };
+                if got.ask.state == AskState::Open
+                    && let Err(err) = me.notify_route(&got.ask)
+                {
+                    tracing::warn!(ask = got.ask.id, error = %err, "could not route an ask");
+                }
+            }
+        });
+    }
+}
+
+impl Domain for Asks {
+    fn name(&self) -> &'static str {
+        "asks"
+    }
+
+    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+        let me = Arc::clone(&self);
+        reg.sync("ask.create", move |p: CreateParams, call: &Call| {
+            Ok(serde_json::json!({ "ask": me.create(call, p)? }))
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("ask.list", move |p: AskListParams, _: &Call| {
+            me.store.query(|c| c.ask_list(&p))
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("ask.trees", move |p: TreesParams, _: &Call| {
+            me.store.query(|c| c.ask_trees(p.route_to.as_deref()))
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("ask.answer", move |p: AnswerParams, call: &Call| {
+            Ok(serde_json::json!({ "ask": me.answer(call, &p)? }))
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("ask.decide", move |p: DecideParams, call: &Call| {
+            Ok(serde_json::json!({ "ask": me.decide(call, &p)? }))
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("ask.route", move |p: RouteParams, call: &Call| {
+            me.store.command(call, |c, ctx| c.ask_route(ctx, &p))
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("ask.dismiss", move |p: DismissParams, call: &Call| {
+            me.store.command(call, |c, ctx| c.ask_dismiss(ctx, &p))
+        })
+    }
+
+    /// Tell the agent an ask is routed to, whoever made or moved the ask. The daemon's own domains
+    /// write asks straight to core (`verify_fail`, merge problems), so hooking only ask.create and
+    /// ask.route left them unseen (Mac mini 12/17, PR #159).
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let me = Arc::clone(&self);
+        let sub = self.rt.bus.on(move |b: &Committed| me.on_committed(b));
+        *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        self.sub
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::caller::CallerRun;
+    use crate::testkit::{FakeRuns, RunCall, call, create, live_run, runtime, settle, store};
+
+    #[tokio::test]
+    async fn worker_question_goes_to_the_nearest_live_leader_and_is_delivered() {
+        let rt = runtime();
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
+        Arc::clone(&asks).start().await.unwrap();
+        let root = create(&st, json!({"title": "root"}));
+        let mid = create(&st, json!({"title": "mid", "parentId": root.id}));
+        let leaf = create(&st, json!({"title": "leaf", "parentId": mid.id}));
+        let leader = live_run(&st, Some(&root.id), RunRole::Leader);
+        let worker = live_run(&st, Some(&leaf.id), RunRole::Worker);
+        assert_eq!(
+            asks.route_for(&leaf.id).unwrap(),
+            format!("leader:{}", leader.id)
+        );
+        let caller = Caller {
+            actor: format!("run:{}", worker.id),
+            kind: Role::Worker,
+            run: Some(CallerRun {
+                id: worker.id.clone(),
+                role: Role::Worker,
+                task_id: Some(leaf.id.clone()),
+            }),
+        };
+        let ask = asks
+            .create(
+                &call(&rt, caller),
+                CreateParams {
+                    body: "which API?".into(),
+                    task_id: None,
+                    route_to: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(ask.route_to, format!("leader:{}", leader.id));
+        assert_eq!(ask.task_id.as_deref(), Some(leaf.id.as_str()));
+        settle().await;
+        let sent = runs.calls();
+        assert!(
+            matches!(&sent[..], [RunCall::Send(to, text)] if *to == leader.id && text.contains("which API?") && text.contains("capi ask answer")),
+            "{sent:?}"
+        );
+        // The person answers: the worker hears it as the person's words.
+        asks.answer(
+            &call(&rt, Caller::user()),
+            &AnswerParams {
+                id: ask.id.clone(),
+                text: "REST".into(),
+            },
+        )
+        .unwrap();
+        settle().await;
+        let sent = runs.calls();
+        assert!(
+            matches!(sent.last(), Some(RunCall::Send(to, text)) if *to == worker.id && text.starts_with("Answer to your question")),
+            "{sent:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn daemon_written_asks_are_delivered_too() {
+        // PR #159: a verify_fail routed to a leader by the daemon itself reached nobody.
+        let rt = runtime();
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
+        Arc::clone(&asks).start().await.unwrap();
+        let root = create(&st, json!({"title": "root"}));
+        let leader = live_run(&st, Some(&root.id), RunRole::Leader);
+        let p = CreateAskParams {
+            body: "verify failed".into(),
+            task_id: Some(root.id.clone()),
+            run_id: None,
+            kind: Some(AskKind::VerifyFail),
+            route_to: Some(format!("leader:{}", leader.id)),
+            request_id: None,
+        };
+        st.command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap();
+        settle().await;
+        assert!(matches!(&runs.calls()[..], [RunCall::Send(to, _)] if *to == leader.id));
+        // No leader: the person.
+        let other = create(&st, json!({"title": "other"}));
+        assert_eq!(asks.route_for(&other.id).unwrap(), "user");
+    }
+}
