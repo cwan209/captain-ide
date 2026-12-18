@@ -358,6 +358,12 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
         Arc::clone(rt),
         Arc::clone(&store),
     ));
+    // Not in safe mode, as in TS: the daily schedule starts with the other background work.
+    daemon.add_background(crate::domains::backup::Backups::new(
+        Arc::clone(rt),
+        Arc::clone(&store),
+        crate::domains::backup::BackupOptions::from_config(&rt.config),
+    ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
     // and the reply style policy keeps checking (as in TS).
     let always: [Arc<dyn Domain>; 4] = [

@@ -1,6 +1,7 @@
 //! Domains that belong to the runtime itself (`system`) and the business domains plugged into it.
 
 pub mod asks;
+pub mod backup;
 pub mod captain;
 pub mod cleanup;
 pub mod code;
