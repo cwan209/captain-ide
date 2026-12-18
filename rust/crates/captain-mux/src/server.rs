@@ -4,7 +4,7 @@
 //! One thread runs all state; pty readers and client readers feed it through a bounded channel,
 //! so a flooding program is slowed by backpressure instead of growing memory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -26,6 +26,7 @@ use crate::control::{
 use crate::input::{PrefixKey, Token, Tokenizer, prefix_key};
 use crate::layout::{Border, Node, PaneId, Rect, Split, SplitSize, neighbor};
 use crate::pane::{Pane, PaneEvent, Spawn};
+use crate::persist::{self, Saved, SavedPane, SavedWindow};
 use crate::proto::{self, Hello, Resize};
 use crate::render::{Col, Frame, Style, draw_borders, draw_pane};
 use crate::screen::{OuterColors, kitty_flags};
@@ -42,6 +43,8 @@ pub enum Ev {
 
 /// Keeps the frame rate near 120 Hz under floods while a single keystroke still renders at once.
 const FRAME_INTERVAL: Duration = Duration::from_millis(8);
+/// How often the layout (and each shell's directory, which changes without telling us) is saved.
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct OuterModes {
@@ -93,6 +96,23 @@ pub struct Server {
     dirty: bool,
     last_render: Instant,
     bell: Option<(PaneId, Instant)>,
+    /// Where the layout is saved; `None` = not saved.
+    state: Option<PathBuf>,
+    /// What was last written, so an unchanged layout is not rewritten every interval.
+    saved: String,
+    last_save: Instant,
+    /// Set when a program is killed by a signal: at logout or shutdown every pane dies that way,
+    /// and saving the emptied layout would lose the one we want back. Cleared by the next input.
+    hold_save: bool,
+    /// Panes put back from a saved layout that nobody has respawned yet.
+    restored: BTreeSet<PaneId>,
+}
+
+/// Server settings beyond the socket.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Save the layout here and restore it when the server starts.
+    pub state: Option<PathBuf>,
 }
 
 #[must_use]
@@ -109,6 +129,10 @@ pub fn default_socket() -> PathBuf {
 }
 
 pub fn run(socket: &Path) -> Result<()> {
+    run_with(socket, &Options::default())
+}
+
+pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
     if let Some(dir) = socket.parent() {
         std::fs::create_dir_all(dir).context("socket dir")?;
         // Anyone who can open the socket can type into every pane.
@@ -175,8 +199,17 @@ pub fn run(socket: &Path) -> Result<()> {
         dirty: false,
         last_render: Instant::now(),
         bell: None,
+        state: opts.state.clone(),
+        saved: String::new(),
+        last_save: Instant::now(),
+        hold_save: false,
+        restored: BTreeSet::new(),
     };
+    if let Some(saved) = opts.state.as_deref().and_then(persist::load) {
+        server.restore(saved);
+    }
     let result = server.main_loop(&rx);
+    server.save();
     let _ = std::fs::remove_file(socket);
     result
 }
@@ -188,6 +221,8 @@ impl Server {
         loop {
             let wait = if self.dirty {
                 FRAME_INTERVAL.saturating_sub(self.last_render.elapsed())
+            } else if self.state.is_some() {
+                SAVE_INTERVAL.saturating_sub(self.last_save.elapsed())
             } else {
                 Duration::from_hours(1)
             };
@@ -218,6 +253,108 @@ impl Server {
             if self.dirty && self.last_render.elapsed() >= FRAME_INTERVAL {
                 self.render();
             }
+            if self.last_save.elapsed() >= SAVE_INTERVAL {
+                self.save();
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Saved {
+        let windows = self
+            .windows
+            .iter()
+            .map(|w| SavedWindow {
+                name: w.name.clone(),
+                tag: w.tag.clone(),
+                layout: w.layout.clone(),
+                focus: w.focus,
+                zoom: w.zoom,
+                panes: w
+                    .layout
+                    .leaves()
+                    .into_iter()
+                    .filter_map(|id| self.panes.get(&id))
+                    .map(|p| {
+                        let pane = SavedPane {
+                            tag: p.tag.clone(),
+                            cwd: p.cwd().map(|c| c.to_string_lossy().into_owned()),
+                        };
+                        (p.id, pane)
+                    })
+                    .collect(),
+            })
+            .collect();
+        Saved::new(self.active, windows)
+    }
+
+    fn save(&mut self) {
+        self.last_save = Instant::now();
+        let Some(path) = self.state.clone() else {
+            return;
+        };
+        if self.hold_save {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(&self.snapshot()) else {
+            return;
+        };
+        if json == self.saved {
+            return;
+        }
+        match persist::store(&path, &json) {
+            Ok(()) => self.saved = json,
+            Err(e) => log(&format!("save layout to {}: {e}", path.display())),
+        }
+    }
+
+    /// Puts saved windows back, each pane a login shell in its old directory. Panes that will not
+    /// start are dropped; a window with none left is dropped.
+    fn restore(&mut self, saved: Saved) {
+        for sw in saved.windows {
+            let mut layout = sw.layout;
+            let mut started = Vec::new();
+            for id in layout.leaves() {
+                self.next_pane = self.next_pane.max(id.saturating_add(1));
+                let sp = sw.panes.get(&id).cloned().unwrap_or_default();
+                let tag = sp.tag.filter(|t| self.check_tag(Some(t)).is_ok());
+                let spec = PaneSpec {
+                    cwd: sp.cwd.filter(|c| Path::new(c).is_dir()),
+                    tag,
+                    ..PaneSpec::default()
+                };
+                match self.start_pane(id, &spec, &layout) {
+                    Ok(()) => started.push(id),
+                    Err(e) => {
+                        log(&format!("restore pane {id}: {}", e.message));
+                        if layout != Node::Leaf(id) {
+                            layout.remove(id);
+                        }
+                    }
+                }
+            }
+            if started.is_empty() {
+                continue;
+            }
+            let focus = if started.contains(&sw.focus) {
+                sw.focus
+            } else {
+                started[0]
+            };
+            self.restored.extend(started);
+            self.windows.push(Window {
+                name: sw.name,
+                tag: sw
+                    .tag
+                    .filter(|t| self.windows.iter().all(|w| w.tag.as_ref() != Some(t))),
+                layout,
+                focus,
+                zoom: sw.zoom,
+            });
+        }
+        if !self.windows.is_empty() {
+            self.active = saved.active.min(self.windows.len() - 1);
+            self.select_window(self.active);
+            self.relayout();
         }
     }
 
@@ -265,6 +402,14 @@ impl Server {
                     .find(|p| p.serial == serial)
                     .map(|p| p.id)
                 {
+                    let killed = self
+                        .panes
+                        .get_mut(&id)
+                        .and_then(Pane::exit_status)
+                        .is_some_and(|e| e.signal.is_some());
+                    if killed {
+                        self.hold_save = true;
+                    }
                     self.close_pane(id);
                 }
             }
@@ -320,8 +465,12 @@ impl Server {
                 }
                 self.fit_size();
             }
-            proto::INPUT => self.client_input(id, payload),
+            proto::INPUT => {
+                self.hold_save = false;
+                self.client_input(id, payload);
+            }
             proto::CONTROL => {
+                self.hold_save = false;
                 let resp: Response = match serde_json::from_slice::<Request>(payload) {
                     Ok(req) => self.control(req),
                     Err(e) => Err(ControlError {
@@ -770,6 +919,7 @@ impl Server {
                     message: format!("{e:#}"),
                 })?;
                 p.tag = spec.tag;
+                self.restored.remove(&t);
                 self.dirty = true;
                 Ok(Reply::Pane { id: t })
             }
@@ -800,6 +950,7 @@ impl Server {
                             rows,
                             focused: index == self.active && p.id == w.focus,
                             pid: p.pid(),
+                            restored: self.restored.contains(&p.id),
                         }
                     })
                     .collect(),

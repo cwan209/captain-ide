@@ -129,6 +129,10 @@ pub struct PaneInfo {
     pub rows: u16,
     pub focused: bool,
     pub pid: u32,
+    /// Put back from a saved layout and still running the placeholder shell: the pane's owner
+    /// should respawn its program. Cleared by `respawn`.
+    #[serde(default)]
+    pub restored: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
