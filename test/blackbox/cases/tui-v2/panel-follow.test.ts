@@ -1,0 +1,84 @@
+// Panes bound to a place, not a run (V2-RUST §4.3): `capi panel agent <task>` shows whichever run
+// works on the task and moves on to the next one by itself; `capi run attach` relays one run.
+// Only the Rust capi has panels, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
+import type { Run } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { ptyCapi } from '../../pty.ts';
+
+afterEach(closeAllWorlds);
+
+async function until<T>(fn: () => Promise<T | undefined> | T | undefined, ms = 30_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v !== undefined) return v;
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
+  'capi panel agent',
+  { timeout: 90_000 },
+  () => {
+    test('waits for a run, shows it, types into it, and follows a rerun', async () => {
+      const w = await world({ agents: { worker: 'answer' } });
+      const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Say hello'}`;
+
+      const pane = ptyCapi(w, ['panel', 'agent', task.id], { cols: 100, rows: 30 });
+      await pane.waitFor('现在没有 agent 在跑');
+
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      await pane.waitFor((s) => !s.includes('现在没有 agent 在跑'));
+      const first = pane.screen();
+
+      // The first key takes the run over (the TS daemon types only into taken-over runs); the fake
+      // agent does not echo, so the input shows in its log.
+      pane.write('hello from the pane\r');
+      await until(() =>
+        w
+          .agentLog()
+          .some((e) => e.t === 'input' && String(e['text']).includes('hello from the pane'))
+          ? true
+          : undefined,
+      );
+      expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.takenOver).toBe(true);
+
+      await w.capJson`run stop ${run.id} --yes`;
+      await pane.waitFor((s) => s.includes('会话结束') || s.includes('现在没有 agent'));
+      const { run: again } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      expect(again.id).not.toBe(run.id);
+      await w.capJson`wait --any ${again.id}:idle --timeout 60s`;
+      await pane.waitFor((s) => !s.includes('会话结束') && !s.includes('现在没有 agent'));
+      expect(first).toContain('Ready.');
+      pane.kill();
+    });
+
+    test('captain: switches the TS Captain to its terminal, typing reaches it', async () => {
+      const w = await world({ agents: { captain: 'captain' } });
+      await w.capJson`captain send ${'hello'}`;
+      await until(async () => {
+        const s = await w.capJson<{ run: Run | null }>`captain status`;
+        return s.run?.state === 'idle' ? true : undefined;
+      });
+      const pane = ptyCapi(w, ['panel', 'captain'], { cols: 100, rows: 30 });
+      const term = await until(async () => {
+        const s = await w.capJson<{ run: Run | null; mode: string }>`captain status`;
+        return s.mode === 'terminal' && s.run?.state === 'idle' ? s.run : undefined;
+      }, 60_000);
+      expect(term.takenOver).toBe(true);
+      await pane.waitFor((s) => s.trim().length > 0 && !s.includes('连不上'));
+      pane.write('typed into captain\r');
+      await until(() =>
+        w
+          .agentLog()
+          .some((e) => e.t === 'input' && String(e['text']).includes('typed into captain'))
+          ? true
+          : undefined,
+      );
+      pane.kill();
+    });
+  },
+);

@@ -820,15 +820,25 @@ impl Worktrees {
             let mut args = vec!["hash-object", "--no-filters", "--"];
             args.extend(batch.iter().copied());
             let r = self.raw(path, &args).await;
-            // A file gone between status and hashing leaves no hash; it compares by status.
-            if r.code != 0 {
+            if r.code == 0 {
+                for (p, h) in batch
+                    .iter()
+                    .zip(r.stdout.split('\n').filter(|h| !h.is_empty()))
+                {
+                    hashes.insert(p, h.to_owned());
+                }
                 continue;
             }
-            for (p, h) in batch
-                .iter()
-                .zip(r.stdout.split('\n').filter(|h| !h.is_empty()))
-            {
-                hashes.insert(p, h.to_owned());
+            // One path git can't hash (gone since status, or a link to a directory) fails the
+            // whole call; the TS daemon then compared every file by status alone, so an append to
+            // an already modified file slipped past. Hash the rest one by one instead.
+            for p in batch {
+                let r = self
+                    .raw(path, &["hash-object", "--no-filters", "--", p])
+                    .await;
+                if r.code == 0 {
+                    hashes.insert(p, r.stdout.trim().to_owned());
+                }
             }
         }
         let mut out = format!("{}\n", head.stdout.trim());
@@ -1524,6 +1534,20 @@ mod tests {
             wt,
             problems,
         }
+    }
+
+    #[tokio::test]
+    async fn state_sees_an_append_to_a_dirty_file_beside_an_unhashable_path() {
+        let f = fx();
+        let t = create(&f.store, json!({"title": "t"}));
+        let w = f.wt.ensure(&t.id).await.unwrap();
+        let p = Path::new(&w.path);
+        std::fs::write(p.join("README.md"), "hello\nwip\n").unwrap();
+        // git hash-object refuses a link to a directory.
+        std::os::unix::fs::symlink(std::env::temp_dir(), p.join("leak")).unwrap();
+        let before = f.wt.state(p).await;
+        std::fs::write(p.join("README.md"), "hello\nwip\nverifier\n").unwrap();
+        assert_ne!(f.wt.state(p).await, before);
     }
 
     #[tokio::test]

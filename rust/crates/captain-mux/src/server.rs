@@ -4,13 +4,13 @@
 //! One thread runs all state; pty readers and client readers feed it through a bounded channel,
 //! so a flooding program is slowed by backpressure instead of growing memory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,11 +19,17 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::Rgb;
 use anyhow::{Context, Result};
 
+use crate::control::{
+    ControlError, ErrorCode, LayoutSpec, PaneInfo, PaneSpec, Reply, Request, Response, Size,
+    Target, WindowInfo, WindowTarget,
+};
 use crate::input::{PrefixKey, Token, Tokenizer, prefix_key};
-use crate::layout::{Border, Node, PaneId, Rect, Split, neighbor};
-use crate::pane::{OuterColors, Pane, PaneEvent, Spawn};
+use crate::layout::{Border, Node, PaneId, Rect, Split, SplitSize, neighbor};
+use crate::pane::{Pane, PaneEvent, Spawn};
+use crate::persist::{self, Saved, SavedPane, SavedWindow};
 use crate::proto::{self, Hello, Resize};
 use crate::render::{Col, Frame, Style, draw_borders, draw_pane};
+use crate::screen::{OuterColors, kitty_flags};
 
 pub type ClientId = u32;
 
@@ -37,6 +43,8 @@ pub enum Ev {
 
 /// Keeps the frame rate near 120 Hz under floods while a single keystroke still renders at once.
 const FRAME_INTERVAL: Duration = Duration::from_millis(8);
+/// How often the layout (and each shell's directory, which changes without telling us) is saved.
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct OuterModes {
@@ -58,26 +66,53 @@ struct Client {
     paste_target: Option<PaneId>,
 }
 
+/// A full-screen arrangement of panes; clients show one window at a time (`^b 0`–`9`).
+#[derive(Debug)]
+struct Window {
+    name: String,
+    tag: Option<String>,
+    layout: Node,
+    focus: PaneId,
+    zoom: bool,
+}
+
 #[allow(missing_debug_implementations)] // owns panes, which have no useful Debug
 pub struct Server {
     panes: BTreeMap<PaneId, Pane>,
-    layout: Option<Node>,
+    windows: Vec<Window>,
+    active: usize,
     rects: Vec<(PaneId, Rect)>,
-    focus: PaneId,
-    zoom: bool,
     next_pane: PaneId,
     clients: BTreeMap<ClientId, Client>,
     size: (u16, u16),
     colors: OuterColors,
     first_spawn: Spawn,
-    local_tx: Sender<PaneEvent>,
-    local_rx: Receiver<PaneEvent>,
+    socket: PathBuf,
     tx: SyncSender<Ev>,
     drag: Option<Border>,
     mouse_down: Option<PaneId>,
+    /// Pane in which a mouse text selection is being dragged.
+    selecting: Option<PaneId>,
     dirty: bool,
     last_render: Instant,
     bell: Option<(PaneId, Instant)>,
+    /// Where the layout is saved; `None` = not saved.
+    state: Option<PathBuf>,
+    /// What was last written, so an unchanged layout is not rewritten every interval.
+    saved: String,
+    last_save: Instant,
+    /// Set when a program is killed by a signal: at logout or shutdown every pane dies that way,
+    /// and saving the emptied layout would lose the one we want back. Cleared by the next input.
+    hold_save: bool,
+    /// Panes put back from a saved layout that nobody has respawned yet.
+    restored: BTreeSet<PaneId>,
+}
+
+/// Server settings beyond the socket.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Save the layout here and restore it when the server starts.
+    pub state: Option<PathBuf>,
 }
 
 #[must_use]
@@ -94,6 +129,10 @@ pub fn default_socket() -> PathBuf {
 }
 
 pub fn run(socket: &Path) -> Result<()> {
+    run_with(socket, &Options::default())
+}
+
+pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
     if let Some(dir) = socket.parent() {
         std::fs::create_dir_all(dir).context("socket dir")?;
         // Anyone who can open the socket can type into every pane.
@@ -138,31 +177,39 @@ pub fn run(socket: &Path) -> Result<()> {
             }
         })?;
 
-    let (local_tx, local_rx) = mpsc::channel();
     let mut server = Server {
         panes: BTreeMap::new(),
-        layout: None,
+        windows: Vec::new(),
+        active: 0,
         rects: Vec::new(),
-        focus: 0,
-        zoom: false,
         next_pane: 1,
         clients: BTreeMap::new(),
         size: (80, 24),
         colors: OuterColors::default(),
+        socket: socket.to_path_buf(),
         first_spawn: Spawn {
             argv: Vec::new(),
             cwd: None,
+            env: Vec::new(),
         },
-        local_tx,
-        local_rx,
         tx,
         drag: None,
         mouse_down: None,
+        selecting: None,
         dirty: false,
         last_render: Instant::now(),
         bell: None,
+        state: opts.state.clone(),
+        saved: String::new(),
+        last_save: Instant::now(),
+        hold_save: false,
+        restored: BTreeSet::new(),
     };
+    if let Some(saved) = opts.state.as_deref().and_then(persist::load) {
+        server.restore(saved);
+    }
     let result = server.main_loop(&rx);
+    server.save();
     let _ = std::fs::remove_file(socket);
     result
 }
@@ -174,6 +221,8 @@ impl Server {
         loop {
             let wait = if self.dirty {
                 FRAME_INTERVAL.saturating_sub(self.last_render.elapsed())
+            } else if self.state.is_some() {
+                SAVE_INTERVAL.saturating_sub(self.last_save.elapsed())
             } else {
                 Duration::from_hours(1)
             };
@@ -192,11 +241,10 @@ impl Server {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
-            self.drain_local();
-            if !self.panes.is_empty() {
+            if !self.windows.is_empty() {
                 started = true;
             }
-            if started && self.panes.is_empty() {
+            if started && self.windows.is_empty() {
                 for c in self.clients.values_mut() {
                     let _ = proto::write_frame(&mut c.stream, proto::EXIT, b"all panes closed");
                 }
@@ -205,12 +253,108 @@ impl Server {
             if self.dirty && self.last_render.elapsed() >= FRAME_INTERVAL {
                 self.render();
             }
+            if self.last_save.elapsed() >= SAVE_INTERVAL {
+                self.save();
+            }
         }
     }
 
-    fn drain_local(&mut self) {
-        while let Ok(ev) = self.local_rx.try_recv() {
-            self.handle_pane(ev);
+    fn snapshot(&self) -> Saved {
+        let windows = self
+            .windows
+            .iter()
+            .map(|w| SavedWindow {
+                name: w.name.clone(),
+                tag: w.tag.clone(),
+                layout: w.layout.clone(),
+                focus: w.focus,
+                zoom: w.zoom,
+                panes: w
+                    .layout
+                    .leaves()
+                    .into_iter()
+                    .filter_map(|id| self.panes.get(&id))
+                    .map(|p| {
+                        let pane = SavedPane {
+                            tag: p.tag.clone(),
+                            cwd: p.cwd().map(|c| c.to_string_lossy().into_owned()),
+                        };
+                        (p.id, pane)
+                    })
+                    .collect(),
+            })
+            .collect();
+        Saved::new(self.active, windows)
+    }
+
+    fn save(&mut self) {
+        self.last_save = Instant::now();
+        let Some(path) = self.state.clone() else {
+            return;
+        };
+        if self.hold_save {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(&self.snapshot()) else {
+            return;
+        };
+        if json == self.saved {
+            return;
+        }
+        match persist::store(&path, &json) {
+            Ok(()) => self.saved = json,
+            Err(e) => log(&format!("save layout to {}: {e}", path.display())),
+        }
+    }
+
+    /// Puts saved windows back, each pane a login shell in its old directory. Panes that will not
+    /// start are dropped; a window with none left is dropped.
+    fn restore(&mut self, saved: Saved) {
+        for sw in saved.windows {
+            let mut layout = sw.layout;
+            let mut started = Vec::new();
+            for id in layout.leaves() {
+                self.next_pane = self.next_pane.max(id.saturating_add(1));
+                let sp = sw.panes.get(&id).cloned().unwrap_or_default();
+                let tag = sp.tag.filter(|t| self.check_tag(Some(t)).is_ok());
+                let spec = PaneSpec {
+                    cwd: sp.cwd.filter(|c| Path::new(c).is_dir()),
+                    tag,
+                    ..PaneSpec::default()
+                };
+                match self.start_pane(id, &spec, &layout) {
+                    Ok(()) => started.push(id),
+                    Err(e) => {
+                        log(&format!("restore pane {id}: {}", e.message));
+                        if layout != Node::Leaf(id) {
+                            layout.remove(id);
+                        }
+                    }
+                }
+            }
+            if started.is_empty() {
+                continue;
+            }
+            let focus = if started.contains(&sw.focus) {
+                sw.focus
+            } else {
+                started[0]
+            };
+            self.restored.extend(started);
+            self.windows.push(Window {
+                name: sw.name,
+                tag: sw
+                    .tag
+                    .filter(|t| self.windows.iter().all(|w| w.tag.as_ref() != Some(t))),
+                layout,
+                focus,
+                zoom: sw.zoom,
+            });
+        }
+        if !self.windows.is_empty() {
+            self.active = saved.active.min(self.windows.len() - 1);
+            self.select_window(self.active);
+            self.relayout();
         }
     }
 
@@ -242,30 +386,45 @@ impl Server {
 
     fn handle_pane(&mut self, ev: PaneEvent) {
         match ev {
-            PaneEvent::Output(id, bytes) => {
-                if let Some(p) = self.panes.get_mut(&id) {
-                    p.feed(&bytes);
-                    self.dirty = true;
-                }
-            }
-            PaneEvent::Reply(id, bytes) => {
-                if let Some(p) = self.panes.get_mut(&id) {
-                    p.write(&bytes);
-                }
-            }
-            PaneEvent::Title(id, t) => {
-                if let Some(p) = self.panes.get_mut(&id) {
-                    if let Some(t) = t {
-                        p.title = t;
+            PaneEvent::Output(serial, bytes) => {
+                if let Some(p) = self.panes.values_mut().find(|p| p.serial == serial) {
+                    let out = p.feed(&bytes);
+                    if out.bell {
+                        self.bell = Some((p.id, Instant::now()));
                     }
                     self.dirty = true;
+                    // The real terminal raises the notification (Dock bounce, banner), as it
+                    // would for the program without us in between.
+                    let mut pass = out.notify.concat();
+                    if out.bell {
+                        pass.push(0x07);
+                    }
+                    if !pass.is_empty() {
+                        // Only attached terminals: a control connection expects just its reply.
+                        for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
+                            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, &pass);
+                        }
+                    }
                 }
             }
-            PaneEvent::Bell(id) => {
-                self.bell = Some((id, Instant::now()));
-                self.dirty = true;
+            PaneEvent::Exited(serial) => {
+                if let Some(id) = self
+                    .panes
+                    .values()
+                    .find(|p| p.serial == serial)
+                    .map(|p| p.id)
+                {
+                    let killed = self
+                        .panes
+                        .get_mut(&id)
+                        .and_then(Pane::exit_status)
+                        .is_some_and(|e| e.signal.is_some());
+                    if killed {
+                        self.hold_save = true;
+                    }
+                    self.close_pane(id);
+                }
             }
-            PaneEvent::Exited(id) => self.close_pane(id),
         }
     }
 
@@ -284,25 +443,24 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.size = Some((hello.cols, hello.rows));
                 }
-                if self.panes.is_empty() {
-                    self.first_spawn = Spawn {
-                        argv: hello.argv,
-                        cwd: hello.cwd.map(PathBuf::from),
-                    };
+                if self.windows.is_empty() {
+                    self.first_spawn.cwd = hello.cwd.map(PathBuf::from);
                 }
                 self.fit_size();
-                if self.panes.is_empty() {
-                    let spawn = Spawn {
-                        argv: self.first_spawn.argv.clone(),
-                        cwd: self.first_spawn.cwd.clone(),
-                    };
-                    if let Err(e) = self.spawn_pane(None, Split::Horizontal, &spawn) {
-                        log(&format!("first pane: {e:#}"));
+                if self.windows.is_empty() {
+                    let layout = hello.layout.unwrap_or_else(|| {
+                        LayoutSpec::Pane(PaneSpec {
+                            argv: hello.argv,
+                            ..PaneSpec::default()
+                        })
+                    });
+                    if let Err(e) = self.new_window(None, None, &layout, true) {
+                        log(&format!("first window: {e}"));
                         if let Some(c) = self.clients.get_mut(&id) {
                             let _ = proto::write_frame(
                                 &mut c.stream,
                                 proto::EXIT,
-                                format!("could not start: {e:#}").as_bytes(),
+                                format!("could not start: {e}").as_bytes(),
                             );
                         }
                     }
@@ -319,7 +477,26 @@ impl Server {
                 }
                 self.fit_size();
             }
-            proto::INPUT => self.client_input(id, payload),
+            proto::INPUT => {
+                self.hold_save = false;
+                self.client_input(id, payload);
+            }
+            proto::CONTROL => {
+                self.hold_save = false;
+                let resp: Response = match serde_json::from_slice::<Request>(payload) {
+                    Ok(req) => self.control(req),
+                    Err(e) => Err(ControlError {
+                        code: ErrorCode::Invalid,
+                        message: e.to_string(),
+                    }),
+                };
+                // A control connection is one request; dropping it closes the socket.
+                if let Some(mut c) = self.clients.remove(&id)
+                    && let Ok(body) = serde_json::to_vec(&resp)
+                {
+                    let _ = proto::write_frame(&mut c.stream, proto::CONTROL_REPLY, &body);
+                }
+            }
             _ => {}
         }
     }
@@ -354,14 +531,79 @@ impl Server {
         }
     }
 
+    fn win(&self) -> Option<&Window> {
+        self.windows.get(self.active)
+    }
+
+    fn win_mut(&mut self) -> Option<&mut Window> {
+        self.windows.get_mut(self.active)
+    }
+
+    fn layout(&self) -> Option<&Node> {
+        self.win().map(|w| &w.layout)
+    }
+
+    fn layout_mut(&mut self) -> Option<&mut Node> {
+        self.win_mut().map(|w| &mut w.layout)
+    }
+
+    fn focus(&self) -> PaneId {
+        self.win().map_or(0, |w| w.focus)
+    }
+
+    fn zoomed(&self) -> bool {
+        self.win().is_some_and(|w| w.zoom)
+    }
+
+    fn set_zoom(&mut self, on: bool) {
+        if let Some(w) = self.win_mut() {
+            w.zoom = on;
+        }
+        self.relayout();
+    }
+
+    fn window_of(&self, id: PaneId) -> Option<usize> {
+        self.windows.iter().position(|w| w.layout.contains(id))
+    }
+
+    /// Focuses a pane, switching to its window if needed.
+    fn set_focus(&mut self, id: PaneId) {
+        let Some(wi) = self.window_of(id) else { return };
+        if wi != self.active {
+            self.select_window(wi);
+        }
+        if let Some(w) = self.windows.get_mut(wi)
+            && w.focus != id
+        {
+            w.focus = id;
+            w.zoom = false;
+            self.relayout();
+        }
+        self.dirty = true;
+    }
+
+    fn select_window(&mut self, index: usize) {
+        if index < self.windows.len() && index != self.active {
+            self.active = index;
+            self.drag = None;
+            self.mouse_down = None;
+            for c in self.clients.values_mut() {
+                // A different window shares few cells with the old one; repaint from scratch.
+                c.prev = None;
+            }
+            self.relayout();
+        }
+    }
+
     fn relayout(&mut self) {
         let area = self.area();
         let mut rects = Vec::new();
-        if let Some(l) = &self.layout {
-            l.panes(area, &mut rects);
-        }
-        if self.zoom {
-            rects = vec![(self.focus, area)];
+        if let Some(w) = self.win() {
+            if w.zoom {
+                rects.push((w.focus, area));
+            } else {
+                w.layout.panes(area, &mut rects);
+            }
         }
         for (id, r) in &rects {
             if let Some(p) = self.panes.get_mut(id) {
@@ -372,52 +614,248 @@ impl Server {
         self.dirty = true;
     }
 
-    fn spawn_pane(&mut self, target: Option<PaneId>, dir: Split, spawn: &Spawn) -> Result<()> {
-        let id = self.next_pane;
-        self.next_pane += 1;
-        // Start at the size the pane will get so the program's first paint is already right.
-        let mut probe = self.layout.clone().unwrap_or(Node::Leaf(id));
-        if let Some(t) = target {
-            probe.split(t, dir, id);
+    fn resolve(&self, t: &Target) -> Option<PaneId> {
+        match t {
+            Target::Id(id) => self.panes.contains_key(id).then_some(*id),
+            Target::Tag(tag) => self
+                .panes
+                .values()
+                .find(|p| p.tag.as_deref() == Some(tag.as_str()))
+                .map(|p| p.id),
         }
+    }
+
+    fn resolve_window(&self, t: &WindowTarget) -> Option<usize> {
+        match t {
+            WindowTarget::Index(i) => (*i < self.windows.len()).then_some(*i),
+            WindowTarget::Tag(tag) => self
+                .windows
+                .iter()
+                .position(|w| w.tag.as_deref() == Some(tag.as_str())),
+        }
+    }
+
+    fn spawn_of(&self, spec: &PaneSpec) -> Spawn {
+        let mut env: Vec<(String, String)> = spec
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        // Programs in a pane (panels, `capi`) call back into the mux through these.
+        env.push((
+            "CAPTAIN_MUX_SOCKET".to_string(),
+            self.socket.to_string_lossy().into_owned(),
+        ));
+        if let Some(tag) = &spec.tag {
+            env.push(("CAPTAIN_MUX_TAG".to_string(), tag.clone()));
+        }
+        Spawn {
+            argv: spec.argv.clone(),
+            cwd: spec
+                .cwd
+                .as_ref()
+                .map(PathBuf::from)
+                .or_else(|| self.first_spawn.cwd.clone()),
+            env,
+        }
+    }
+
+    /// Starts a pane at the size its rectangle in `layout` will have, so the program's first
+    /// paint is already right. The pane is not placed anywhere yet.
+    fn start_pane(
+        &mut self,
+        id: PaneId,
+        spec: &PaneSpec,
+        layout: &Node,
+    ) -> Result<(), ControlError> {
         let mut rects = Vec::new();
-        probe.panes(self.area(), &mut rects);
+        layout.panes(self.area(), &mut rects);
         let (cols, rows) = rects
             .iter()
             .find(|(p, _)| *p == id)
             .map_or((80, 24), |(_, r)| (r.w, r.h));
-        let pane = Pane::spawn(
-            id,
-            spawn,
-            cols,
-            rows,
-            self.colors,
-            self.local_tx.clone(),
-            self.tx.clone(),
-        )?;
+        let spawn = self.spawn_of(spec);
+        let mut pane =
+            Pane::spawn(id, &spawn, cols, rows, self.colors, self.tx.clone()).map_err(|e| {
+                ControlError {
+                    code: ErrorCode::SpawnFailed,
+                    message: format!("{e:#}"),
+                }
+            })?;
+        pane.tag.clone_from(&spec.tag);
         self.panes.insert(id, pane);
-        self.layout = Some(probe);
-        self.focus = id;
-        self.zoom = false;
-        self.relayout();
         Ok(())
+    }
+
+    fn check_tag(&self, tag: Option<&String>) -> Result<(), ControlError> {
+        if let Some(t) = tag
+            && self.panes.values().any(|p| p.tag.as_ref() == Some(t))
+        {
+            return Err(ControlError {
+                code: ErrorCode::Invalid,
+                message: format!("tag {t} is already used"),
+            });
+        }
+        Ok(())
+    }
+
+    /// Builds a layout tree with fresh pane ids for every leaf.
+    fn plan_layout(&mut self, spec: &LayoutSpec, leaves: &mut Vec<(PaneId, PaneSpec)>) -> Node {
+        match spec {
+            LayoutSpec::Pane(p) => {
+                let id = self.next_pane;
+                self.next_pane += 1;
+                leaves.push((id, p.clone()));
+                Node::Leaf(id)
+            }
+            LayoutSpec::Split {
+                dir,
+                size,
+                first,
+                second,
+            } => Node::Split {
+                dir: *dir,
+                size: size.map_or(SplitSize::HALF, Size::to_split),
+                a: Box::new(self.plan_layout(first, leaves)),
+                b: Box::new(self.plan_layout(second, leaves)),
+            },
+        }
+    }
+
+    fn new_window(
+        &mut self,
+        name: Option<String>,
+        tag: Option<String>,
+        spec: &LayoutSpec,
+        select: bool,
+    ) -> Result<Reply, ControlError> {
+        if let Some(t) = &tag
+            && self.windows.iter().any(|w| w.tag.as_ref() == Some(t))
+        {
+            return Err(ControlError {
+                code: ErrorCode::Invalid,
+                message: format!("window tag {t} is already used"),
+            });
+        }
+        let mut leaves = Vec::new();
+        let layout = self.plan_layout(spec, &mut leaves);
+        let mut seen = std::collections::BTreeSet::new();
+        for (_, p) in &leaves {
+            self.check_tag(p.tag.as_ref())?;
+            if let Some(t) = &p.tag
+                && !seen.insert(t.clone())
+            {
+                return Err(ControlError {
+                    code: ErrorCode::Invalid,
+                    message: format!("tag {t} is used twice"),
+                });
+            }
+        }
+        let mut started = Vec::new();
+        for (id, p) in &leaves {
+            if let Err(e) = self.start_pane(*id, p, &layout) {
+                for id in started {
+                    self.discard_pane(id);
+                }
+                return Err(e);
+            }
+            started.push(*id);
+        }
+        let name = name.unwrap_or_else(|| {
+            leaves
+                .first()
+                .and_then(|(_, p)| p.argv.first())
+                .map_or_else(
+                    || "shell".to_string(),
+                    |a| a.rsplit('/').next().unwrap_or(a).to_string(),
+                )
+        });
+        let focus = leaves.first().map_or(0, |(id, _)| *id);
+        self.windows.push(Window {
+            name,
+            tag,
+            layout,
+            focus,
+            zoom: false,
+        });
+        let index = self.windows.len() - 1;
+        if select || self.windows.len() == 1 {
+            self.select_window(index);
+            self.active = index;
+        }
+        self.relayout();
+        Ok(Reply::Window {
+            index,
+            panes: leaves.iter().map(|(id, _)| *id).collect(),
+        })
+    }
+
+    fn split(
+        &mut self,
+        target: PaneId,
+        dir: Split,
+        size: Option<Size>,
+        before: bool,
+        spec: &PaneSpec,
+        focus: bool,
+    ) -> Result<Reply, ControlError> {
+        self.check_tag(spec.tag.as_ref())?;
+        let wi = self
+            .window_of(target)
+            .ok_or_else(|| ControlError::not_found(format!("pane {target}")))?;
+        let id = self.next_pane;
+        self.next_pane += 1;
+        let mut probe = self.windows[wi].layout.clone();
+        let new_size = size.map_or(SplitSize::HALF, Size::to_split);
+        probe.split_sized(target, dir, new_size, id, before);
+        self.start_pane(id, spec, &probe)?;
+        let w = &mut self.windows[wi];
+        w.layout = probe;
+        w.zoom = false;
+        if focus {
+            w.focus = id;
+        }
+        if focus && wi != self.active {
+            self.select_window(wi);
+        }
+        self.relayout();
+        Ok(Reply::Pane { id })
+    }
+
+    /// Removes a pane that never got a place (a half-built window).
+    fn discard_pane(&mut self, id: PaneId) {
+        if let Some(mut p) = self.panes.remove(&id) {
+            p.kill();
+            p.reap_later();
+        }
     }
 
     fn close_pane(&mut self, id: PaneId) {
         if let Some(mut p) = self.panes.remove(&id) {
             p.kill();
+            p.reap_later();
         }
-        let neighbor_focus = self.rects.iter().map(|(p, _)| *p).rfind(|p| *p != id);
-        match &mut self.layout {
-            Some(Node::Leaf(p)) if *p == id => self.layout = None,
-            Some(l) => {
-                l.remove(id);
+        if let Some(wi) = self.window_of(id) {
+            let w = &mut self.windows[wi];
+            if w.layout == Node::Leaf(id) {
+                self.windows.remove(wi);
+                if self.active > wi || self.active >= self.windows.len() {
+                    self.active = self.active.saturating_sub(1);
+                }
+                for c in self.clients.values_mut() {
+                    c.prev = None;
+                }
+            } else {
+                // Focus moves to the pane that takes the space, as in tmux.
+                let order = w.layout.leaves();
+                let pos = order.iter().position(|p| *p == id).unwrap_or(0);
+                w.layout.remove(id);
+                if w.focus == id {
+                    let rest: Vec<PaneId> = order.into_iter().filter(|p| *p != id).collect();
+                    w.focus = rest.get(pos.saturating_sub(1)).copied().unwrap_or(0);
+                    w.zoom = false;
+                }
             }
-            None => {}
-        }
-        if self.focus == id {
-            self.focus = neighbor_focus.unwrap_or(0);
-            self.zoom = false;
         }
         if self.mouse_down == Some(id) {
             self.mouse_down = None;
@@ -426,8 +864,115 @@ impl Server {
         self.relayout();
     }
 
+    fn control(&mut self, req: Request) -> Response {
+        match req {
+            Request::NewWindow {
+                name,
+                tag,
+                layout,
+                select,
+            } => self.new_window(name, tag, &layout, select.unwrap_or(true)),
+            Request::Split {
+                target,
+                dir,
+                size,
+                before,
+                pane,
+                focus,
+            } => {
+                let t = self
+                    .resolve(&target)
+                    .ok_or_else(|| ControlError::not_found(format!("pane {target:?}")))?;
+                self.split(t, dir, size, before, &pane, focus.unwrap_or(true))
+            }
+            Request::Focus { target } => {
+                let t = self
+                    .resolve(&target)
+                    .ok_or_else(|| ControlError::not_found(format!("pane {target:?}")))?;
+                self.set_focus(t);
+                Ok(Reply::Ok)
+            }
+            Request::SelectWindow { target } => {
+                let i = self
+                    .resolve_window(&target)
+                    .ok_or_else(|| ControlError::not_found(format!("window {target:?}")))?;
+                self.select_window(i);
+                Ok(Reply::Ok)
+            }
+            Request::List => Ok(Reply::List {
+                windows: self.list(),
+            }),
+            Request::Kill { target } => {
+                let t = self
+                    .resolve(&target)
+                    .ok_or_else(|| ControlError::not_found(format!("pane {target:?}")))?;
+                self.close_pane(t);
+                Ok(Reply::Ok)
+            }
+            Request::Respawn { target, pane } => {
+                let t = self
+                    .resolve(&target)
+                    .ok_or_else(|| ControlError::not_found(format!("pane {target:?}")))?;
+                let mut spec = pane;
+                // The pane keeps its tag unless the caller names a new one.
+                if spec.tag.is_none() {
+                    spec.tag = self.panes.get(&t).and_then(|p| p.tag.clone());
+                } else if spec.tag != self.panes.get(&t).and_then(|p| p.tag.clone()) {
+                    self.check_tag(spec.tag.as_ref())?;
+                }
+                let spawn = self.spawn_of(&spec);
+                let colors = self.colors;
+                let tx = self.tx.clone();
+                let Some(p) = self.panes.get_mut(&t) else {
+                    return Err(ControlError::not_found(format!("pane {t}")));
+                };
+                p.respawn(&spawn, colors, tx).map_err(|e| ControlError {
+                    code: ErrorCode::SpawnFailed,
+                    message: format!("{e:#}"),
+                })?;
+                p.tag = spec.tag;
+                self.restored.remove(&t);
+                self.dirty = true;
+                Ok(Reply::Pane { id: t })
+            }
+        }
+    }
+
+    fn list(&self) -> Vec<WindowInfo> {
+        self.windows
+            .iter()
+            .enumerate()
+            .map(|(index, w)| WindowInfo {
+                index,
+                name: w.name.clone(),
+                tag: w.tag.clone(),
+                active: index == self.active,
+                panes: w
+                    .layout
+                    .leaves()
+                    .into_iter()
+                    .filter_map(|id| self.panes.get(&id))
+                    .map(|p| {
+                        let (cols, rows) = p.screen.size();
+                        PaneInfo {
+                            id: p.id,
+                            tag: p.tag.clone(),
+                            title: p.title.clone(),
+                            cols,
+                            rows,
+                            focused: index == self.active && p.id == w.focus,
+                            pid: p.pid(),
+                            restored: self.restored.contains(&p.id),
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     fn focused(&mut self) -> Option<&mut Pane> {
-        self.panes.get_mut(&self.focus)
+        let f = self.focus();
+        self.panes.get_mut(&f)
     }
 
     fn client_input(&mut self, cid: ClientId, data: &[u8]) {
@@ -476,18 +1021,22 @@ impl Server {
                     }
                     return;
                 }
-                if let Some(p) = self.focused()
-                    && p.term.grid().display_offset() > 0
-                {
-                    p.term.scroll_display(Scroll::Bottom);
-                    p.dirty = true;
-                    self.dirty = true;
+                if let Some(p) = self.focused() {
+                    let mut changed = p.screen.clear_selection();
+                    if p.screen.display_offset() > 0 {
+                        p.screen.scroll(Scroll::Bottom);
+                        changed = true;
+                    }
+                    if changed {
+                        p.dirty = true;
+                        self.dirty = true;
+                    }
                 }
                 self.send_focused(&bytes);
             }
             Token::PasteStart | Token::PasteEnd => {
                 let start = matches!(t, Token::PasteStart);
-                let focus = self.focus;
+                let focus = self.focus();
                 if let Some(c) = self.clients.get_mut(&cid) {
                     c.paste = start;
                     c.paste_target = start.then_some(focus);
@@ -495,7 +1044,7 @@ impl Server {
                 let marker: &[u8] = if start { b"\x1b[200~" } else { b"\x1b[201~" };
                 if let Some(p) = self.panes.get_mut(&focus) {
                     // Programs that never asked for bracketed paste would see the markers as typed text.
-                    if p.term.mode().contains(TermMode::BRACKETED_PASTE) {
+                    if p.screen.mode().contains(TermMode::BRACKETED_PASTE) {
                         p.write(marker);
                     }
                 }
@@ -528,22 +1077,38 @@ impl Server {
             PrefixKey::Char('%') => self.split_focused(Split::Horizontal),
             PrefixKey::Char('"') => self.split_focused(Split::Vertical),
             PrefixKey::Char('x') => {
-                let f = self.focus;
+                let f = self.focus();
                 if let Some(p) = self.panes.get_mut(&f) {
                     p.kill();
                 }
             }
             PrefixKey::Char('z') => {
-                self.zoom = !self.zoom;
-                self.relayout();
+                let on = !self.zoomed();
+                self.set_zoom(on);
             }
             PrefixKey::Char('o') => {
-                let ids: Vec<PaneId> = self.panes.keys().copied().collect();
-                if let Some(pos) = ids.iter().position(|p| *p == self.focus) {
-                    self.focus = ids[(pos + 1) % ids.len()];
-                    self.zoom = false;
-                    self.relayout();
+                let ids = self.layout().map(Node::leaves).unwrap_or_default();
+                let f = self.focus();
+                if let Some(pos) = ids.iter().position(|p| *p == f) {
+                    self.set_focus(ids[(pos + 1) % ids.len()]);
                 }
+            }
+            PrefixKey::Char('c') => {
+                let spec = self.here();
+                if let Err(e) = self.new_window(None, None, &LayoutSpec::Pane(spec), true) {
+                    log(&format!("new window: {e}"));
+                }
+            }
+            PrefixKey::Char('n') if !self.windows.is_empty() => {
+                self.select_window((self.active + 1) % self.windows.len());
+            }
+            PrefixKey::Char('p') if !self.windows.is_empty() => {
+                let n = self.windows.len();
+                self.select_window((self.active + n - 1) % n);
+            }
+            PrefixKey::Char(c @ '0'..='9') => {
+                let i = (c as usize) - ('0' as usize);
+                self.select_window(i);
             }
             PrefixKey::Char('d') => {
                 if let Some(mut c) = self.clients.remove(&cid) {
@@ -553,25 +1118,23 @@ impl Server {
             }
             PrefixKey::Char('[') => {
                 if let Some(p) = self.focused() {
-                    p.term.scroll_display(Scroll::PageUp);
+                    p.screen.scroll(Scroll::PageUp);
                     p.dirty = true;
                 }
                 self.dirty = true;
             }
             PrefixKey::Arrow(dir, false) => {
                 let mut all = Vec::new();
-                if let Some(l) = &self.layout {
+                if let Some(l) = self.layout() {
                     l.panes(self.area(), &mut all);
                 }
-                if let Some(n) = neighbor(&all, self.focus, dir) {
-                    self.focus = n;
-                    self.zoom = false;
-                    self.relayout();
+                if let Some(n) = neighbor(&all, self.focus(), dir) {
+                    self.set_focus(n);
                 }
             }
             PrefixKey::Arrow(dir, true) => {
-                let f = self.focus;
-                if let Some(l) = &mut self.layout
+                let f = self.focus();
+                if let Some(l) = self.layout_mut()
                     && l.nudge(f, dir, 0.05)
                 {
                     self.relayout();
@@ -581,14 +1144,23 @@ impl Server {
         }
     }
 
+    /// A login shell in the focused pane's current directory, for `^b %`, `^b "` and `^b c`.
+    fn here(&self) -> PaneSpec {
+        PaneSpec {
+            cwd: self
+                .panes
+                .get(&self.focus())
+                .and_then(Pane::cwd)
+                .map(|p| p.to_string_lossy().into_owned()),
+            ..PaneSpec::default()
+        }
+    }
+
     fn split_focused(&mut self, dir: Split) {
-        let spawn = Spawn {
-            argv: Vec::new(),
-            cwd: self.first_spawn.cwd.clone(),
-        };
-        let target = self.focus;
-        if let Err(e) = self.spawn_pane(Some(target), dir, &spawn) {
-            log(&format!("split: {e:#}"));
+        let target = self.focus();
+        let spec = self.here();
+        if let Err(e) = self.split(target, dir, None, false, &spec, true) {
+            log(&format!("split: {e}"));
         }
     }
 
@@ -596,18 +1168,18 @@ impl Server {
         self.rects.iter().copied().find(|(_, r)| r.contains(x, y))
     }
 
-    fn mouse(&mut self, button: u16, x: u16, y: u16, press: bool) {
+    /// Border drags; true if the event was one.
+    fn mouse_border(&mut self, button: u16, x: u16, y: u16, press: bool) -> bool {
         let wheel = button & 64 != 0;
         let motion = button & 32 != 0;
         let btn = button & 3;
-
         if let Some(border) = self.drag.clone() {
             if motion {
                 let pos = match border.dir {
                     Split::Horizontal => x,
                     Split::Vertical => y,
                 };
-                if let Some(l) = &mut self.layout
+                if let Some(l) = self.layout_mut()
                     && l.drag(&border, pos)
                 {
                     self.relayout();
@@ -615,15 +1187,26 @@ impl Server {
             } else if !press {
                 self.drag = None;
             }
-            return;
+            return true;
         }
 
-        if press && !motion && !wheel && btn == 0 && !self.zoom {
+        if press && !motion && !wheel && btn == 0 && !self.zoomed() {
             let area = self.area();
-            if let Some(b) = self.layout.as_ref().and_then(|l| l.border_at(area, x, y)) {
+            if let Some(b) = self.layout().and_then(|l| l.border_at(area, x, y)) {
                 self.drag = Some(b);
-                return;
+                return true;
             }
+        }
+
+        false
+    }
+
+    fn mouse(&mut self, button: u16, x: u16, y: u16, press: bool) {
+        let wheel = button & 64 != 0;
+        let motion = button & 32 != 0;
+        let btn = button & 3;
+        if self.mouse_border(button, x, y, press) {
+            return;
         }
 
         let target = if motion || !press {
@@ -636,45 +1219,76 @@ impl Server {
         let Some(rect) = self.rects.iter().find(|(p, _)| *p == id).map(|(_, r)| *r) else {
             return;
         };
+        let cur_focus = self.focus();
+        let active = self.active;
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
-        let mode = *pane.term.mode();
+        let mode = pane.screen.mode();
         let wants_mouse = mode.intersects(TermMode::MOUSE_MODE);
         let lx = x.saturating_sub(rect.x).min(rect.w.saturating_sub(1));
         let ly = y.saturating_sub(rect.y).min(rect.h.saturating_sub(1));
 
         if wheel {
-            if wants_mouse {
-                pane.write(&encode_mouse(mode, button, lx, ly, true));
-            } else if mode.contains(TermMode::ALT_SCREEN)
-                && mode.contains(TermMode::ALTERNATE_SCROLL)
-            {
-                let up = btn == 0;
-                let key: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
-                    (true, true) => b"\x1bOA",
-                    (true, false) => b"\x1b[A",
-                    (false, true) => b"\x1bOB",
-                    (false, false) => b"\x1b[B",
-                };
-                for _ in 0..3 {
-                    pane.write(key);
-                }
-            } else {
-                let delta = if btn == 0 { 3 } else { -3 };
-                pane.term.scroll_display(Scroll::Delta(delta));
-                pane.dirty = true;
+            if wheel_event(pane, mode, button, lx, ly) {
                 self.dirty = true;
             }
             return;
         }
 
+        // Text selection: in panes that don't take the mouse, or with Shift held (as in tmux and
+        // most terminals, Shift overrides a program's mouse mode). Alt makes it a block.
+        let shift = button & 4 != 0;
+        if self.selecting == Some(id) {
+            if motion {
+                pane.screen.select_update(lx, ly);
+                pane.dirty = true;
+                self.dirty = true;
+            } else if !press {
+                let text = pane.screen.selection_text();
+                if text.is_none() {
+                    pane.screen.clear_selection();
+                }
+                self.selecting = None;
+                self.mouse_down = None;
+                self.dirty = true;
+                if let Some(t) = text {
+                    self.copy(&t);
+                }
+            }
+            return;
+        }
+        if press && !motion && btn == 0 && (!wants_mouse || shift) {
+            pane.screen.select_start(lx, ly, button & 8 != 0);
+            pane.dirty = true;
+            self.selecting = Some(id);
+            self.mouse_down = Some(id);
+            if cur_focus != id
+                && let Some(w) = self.windows.get_mut(active)
+            {
+                w.focus = id;
+            }
+            // One selection at a time: clear the others.
+            for p in self.panes.values_mut() {
+                if p.id != id && p.screen.clear_selection() {
+                    p.dirty = true;
+                }
+            }
+            self.dirty = true;
+            return;
+        }
+
         if press && !motion {
             self.mouse_down = Some(id);
-            if self.focus != id {
-                self.focus = id;
-                self.dirty = true;
+            if pane.screen.clear_selection() {
+                pane.dirty = true;
             }
+            if cur_focus != id
+                && let Some(w) = self.windows.get_mut(active)
+            {
+                w.focus = id;
+            }
+            self.dirty = true;
             if wants_mouse {
                 pane.write(&encode_mouse(mode, button, lx, ly, true));
             }
@@ -697,23 +1311,49 @@ impl Server {
         self.mouse_down = None;
     }
 
+    /// Puts text on the user's clipboard. OSC 52 reaches the clipboard of whatever terminal the
+    /// client runs in (iTerm2, kitty, `WezTerm`…; Terminal.app ignores it), and on macOS `pbcopy`
+    /// covers the machine the server runs on, which for a local session is the same one.
+    fn copy(&mut self, text: &str) {
+        let osc = format!("\x1b]52;c;{}\x07", base64(text.as_bytes()));
+        for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
+            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, osc.as_bytes());
+        }
+        if cfg!(target_os = "macos") {
+            let text = text.to_string();
+            let _ = thread::Builder::new().name("pbcopy".into()).spawn(move || {
+                use std::io::Write as _;
+                if let Ok(mut child) = std::process::Command::new("pbcopy")
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()
+                {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                    let _ = child.wait();
+                }
+            });
+        }
+    }
+
     fn compose(&mut self) -> Frame {
+        let focus = self.focus();
         let (cols, rows) = self.size;
         let mut frame = Frame::new(cols, rows);
         let area = self.area();
         let focus_rect = self
             .rects
             .iter()
-            .find(|(p, _)| *p == self.focus)
+            .find(|(p, _)| *p == focus)
             .map_or(area, |(_, r)| *r);
         for (id, rect) in &self.rects {
             if let Some(p) = self.panes.get(id) {
-                draw_pane(&mut frame, p, *rect, *id == self.focus);
+                draw_pane(&mut frame, &p.screen, *rect, *id == focus);
             }
         }
-        if !self.zoom {
+        if !self.zoomed() {
             let mut borders = Vec::new();
-            if let Some(l) = &self.layout {
+            if let Some(l) = self.layout() {
                 l.borders(area, &mut borders);
             }
             draw_borders(&mut frame, &borders, focus_rect);
@@ -760,27 +1400,33 @@ impl Server {
             .bell
             .filter(|(_, t)| t.elapsed() < Duration::from_secs(3))
             .map(|(p, _)| p);
-        for (id, p) in &self.panes {
+        let focus = self.focus();
+        for (i, w) in self.windows.iter().enumerate() {
             let mut style = base;
-            if *id == self.focus {
+            if i == self.active {
                 style.bg = Col::Idx(24);
                 style.attrs = 1;
             }
-            if Some(*id) == bell {
+            if bell.is_some_and(|b| w.layout.contains(b)) {
                 style.bg = Col::Idx(1);
             }
-            let title: String = p.title.chars().take(24).collect();
-            let label = format!(
-                " {id}:{title}{} ",
-                if self.zoom && *id == self.focus {
-                    " Z"
-                } else {
-                    ""
-                }
-            );
-            x = frame.text(x + 1, y, &label, style);
+            let name: String = w.name.chars().take(20).collect();
+            let z = if i == self.active && w.zoom { " Z" } else { "" };
+            x = frame.text(x + 1, y, &format!(" {i}:{name}{z} "), style);
         }
-        let hint = "^b % \" split  ^b ←→ focus  ^b ^←→ size  drag borders  ^b z zoom  ^b d detach ";
+        if let Some(p) = self.panes.get(&focus) {
+            let title: String = p.title.chars().take(40).collect();
+            x = frame.text(
+                x + 2,
+                y,
+                &title,
+                Style {
+                    fg: Col::Idx(250),
+                    ..base
+                },
+            );
+        }
+        let hint = "^b % \" split  ^b ←→ focus  ^b c new  ^b 0-9 window  ^b z zoom  ^b d detach ";
         let hint_w = crate::render::sat_u16(hint.chars().count());
         if frame.cols > x + hint_w + 1 {
             frame.text(
@@ -796,22 +1442,11 @@ impl Server {
     }
 
     fn outer_modes(&self) -> OuterModes {
-        let Some(p) = self.panes.get(&self.focus) else {
+        let Some(p) = self.panes.get(&self.focus()) else {
             return OuterModes::default();
         };
-        let m = *p.term.mode();
-        let mut kitty = 0u8;
-        for (flag, bit) in [
-            (TermMode::DISAMBIGUATE_ESC_CODES, 1),
-            (TermMode::REPORT_EVENT_TYPES, 2),
-            (TermMode::REPORT_ALTERNATE_KEYS, 4),
-            (TermMode::REPORT_ALL_KEYS_AS_ESC, 8),
-            (TermMode::REPORT_ASSOCIATED_TEXT, 16),
-        ] {
-            if m.contains(flag) {
-                kitty |= bit;
-            }
-        }
+        let m = p.screen.mode();
+        let kitty = kitty_flags(m);
         OuterModes {
             kitty,
             app_cursor: m.contains(TermMode::APP_CURSOR),
@@ -889,6 +1524,54 @@ fn log(msg: &str) {
     eprintln!("{msg}");
 }
 
+/// A wheel turn: to the program if it takes the mouse, as arrow keys on an alternate screen
+/// that asked for that, else our own scrollback. True if the pane must be repainted.
+fn wheel_event(pane: &mut Pane, mode: TermMode, button: u16, lx: u16, ly: u16) -> bool {
+    // Low two bits are the button: 0 = wheel up, 1 = wheel down.
+    let up = button.is_multiple_of(4);
+    if mode.intersects(TermMode::MOUSE_MODE) {
+        pane.write(&encode_mouse(mode, button, lx, ly, true));
+        false
+    } else if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
+        let key: &[u8] = match (up, mode.contains(TermMode::APP_CURSOR)) {
+            (true, true) => b"\x1bOA",
+            (true, false) => b"\x1b[A",
+            (false, true) => b"\x1bOB",
+            (false, false) => b"\x1b[B",
+        };
+        for _ in 0..3 {
+            pane.write(key);
+        }
+        false
+    } else {
+        pane.screen.scroll(Scroll::Delta(if up { 3 } else { -3 }));
+        pane.dirty = true;
+        true
+    }
+}
+
+/// Standard base64, for OSC 52.
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(T[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn encode_mouse(mode: TermMode, button: u16, x: u16, y: u16, press: bool) -> Vec<u8> {
     if mode.contains(TermMode::SGR_MOUSE) {
         let end = if press { 'M' } else { 'm' };
@@ -913,4 +1596,16 @@ pub fn connect(socket: &Path) -> io::Result<UnixStream> {
         thread::sleep(Duration::from_millis(40));
     }
     Err(last.unwrap_or_else(|| io::Error::other("connect failed")))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_matches_rfc4648() {
+        assert_eq!(super::base64(b""), "");
+        assert_eq!(super::base64(b"f"), "Zg==");
+        assert_eq!(super::base64(b"fo"), "Zm8=");
+        assert_eq!(super::base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(super::base64("中".as_bytes()), "5Lit");
+    }
 }
