@@ -16,6 +16,7 @@ pub mod events;
 pub mod permissions;
 pub mod runtime;
 pub mod server;
+pub mod supervisor;
 pub mod terminal;
 
 pub use caller::{Caller, CallerRun};
