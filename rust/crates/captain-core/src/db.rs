@@ -1,11 +1,13 @@
 //! Opening the database and bringing its schema up to date (§5, §7.2).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
 use crate::backup::{BackupInfo, backup_before_migrate};
 use crate::error::{ErrorExt, OrInternal, err};
+use crate::sql::Obj;
 use crate::{Core, Result};
 use captain_protocol::ErrorCode;
 
@@ -142,5 +144,31 @@ impl Core {
     /// The schema version of the open database (`PRAGMA user_version`).
     pub fn schema_version(&self) -> Result<i64> {
         schema_version(&self.conn)
+    }
+}
+
+impl Core {
+    /// Every row of every table, in insertion order, with columns as stored. For diagnostics
+    /// (`capi db dump`) and the parity tests against the TS core; nothing reads it to decide.
+    pub fn dump_tables(&self) -> Result<BTreeMap<String, Vec<Obj>>> {
+        let names = crate::sql::pluck_strings(
+            &self.conn,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            &[],
+        )?;
+        let mut out = BTreeMap::new();
+        for name in names {
+            let mut stmt = self
+                .conn
+                .prepare(&format!("SELECT * FROM \"{name}\" ORDER BY rowid"))
+                .or_internal()?;
+            let mut rows = stmt.query([]).or_internal()?;
+            let mut list = Vec::new();
+            while let Some(row) = rows.next().or_internal()? {
+                list.push(crate::sql::raw_row(row)?);
+            }
+            out.insert(name, list);
+        }
+        Ok(out)
     }
 }

@@ -205,6 +205,20 @@ pub struct LogParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdParams {
     pub id: String,
+    /// Protocol fields the core does not use (`stopRuns`, `force`: the daemon acts on them). Kept
+    /// so the idempotency hash covers the request as sent, as in TS.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl IdParams {
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            extra: serde_json::Map::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +260,9 @@ pub struct DeleteParams {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_branches: Option<Vec<String>>,
+    /// Protocol fields the core does not use (`force`); see [`IdParams::extra`].
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -154,7 +154,8 @@ pub struct AskTreesResult {
 }
 
 /// An open permission ask with the agent request it stands for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PermissionAsk {
     pub ask: Ask,
     pub request_id: Option<String>,

@@ -292,8 +292,11 @@ fn table_of(kind: IdKind) -> Option<&'static str> {
 }
 
 /// The display form of an id: its last 8 hex digits.
-pub(crate) fn short_id(id: &str) -> &str {
-    id.get(id.len().saturating_sub(8)..).unwrap_or(id)
+/// `t_` plus the last 8 hex digits, as people see ids (protocol `shortId`).
+pub(crate) fn short_id(id: &str) -> String {
+    let kind = id.split_once('_').map_or("", |(k, _)| k);
+    let tail = id.get(id.len().saturating_sub(8)..).unwrap_or(id);
+    format!("{kind}_{tail}")
 }
 
 /// Resolve what a user or agent typed (full id, unique prefix or unique tail of the hex part) to a

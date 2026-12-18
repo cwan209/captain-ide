@@ -1,0 +1,610 @@
+{
+  "name": "captain",
+  "steps": [
+    {
+      "op": "cmd:runs.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:00.000Z" },
+      "params": {
+        "taskId": null,
+        "role": "captain",
+        "adapter": "claude-code",
+        "model": "opus",
+        "cwd": "/w",
+        "sessionRef": "s-c",
+        "runToken": "tok-captain-0123456789abcdef",
+        "logPath": "/l/c"
+      },
+      "expect": {
+        "ok": {
+          "run": {
+            "id": "r_00000000000000000000000000001000",
+            "taskId": null,
+            "role": "captain",
+            "purpose": null,
+            "adapter": "claude-code",
+            "model": "opus",
+            "effort": null,
+            "cwd": "/w",
+            "sessionRef": "s-c",
+            "resumedFrom": null,
+            "state": "queued",
+            "confidence": "certain",
+            "takenOver": false,
+            "lastSignal": null,
+            "lastSignalAt": null,
+            "tokensIn": 0,
+            "tokensOut": 0,
+            "costUsd": null,
+            "costIsEstimate": true,
+            "ctxTokens": null,
+            "ctxWindow": null,
+            "ctxPct": null,
+            "diffStat": null,
+            "exitCode": null,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "startedAt": null,
+            "endedAt": null,
+            "pid": null,
+            "pgid": null,
+            "sid": null,
+            "pidStart": null,
+            "daemonEpoch": null,
+            "runToken": "tok-captain-0123456789abcdef",
+            "logPath": "/l/c",
+            "lastOutputAt": null,
+            "costBaseUsd": null
+          }
+        },
+        "events": [
+          {
+            "seq": 1,
+            "ts": "2026-12-18T00:00:00.000Z",
+            "actor": "user",
+            "type": "run.created",
+            "entity": "run",
+            "entityId": "r_00000000000000000000000000001000",
+            "payload": {
+              "run": {
+                "id": "r_00000000000000000000000000001000",
+                "taskId": null,
+                "role": "captain",
+                "purpose": null,
+                "adapter": "claude-code",
+                "model": "opus",
+                "effort": null,
+                "cwd": "/w",
+                "sessionRef": "s-c",
+                "resumedFrom": null,
+                "state": "queued",
+                "confidence": "certain",
+                "takenOver": false,
+                "lastSignal": null,
+                "lastSignalAt": null,
+                "tokensIn": 0,
+                "tokensOut": 0,
+                "costUsd": null,
+                "costIsEstimate": true,
+                "ctxTokens": null,
+                "ctxWindow": null,
+                "ctxPct": null,
+                "diffStat": null,
+                "exitCode": null,
+                "createdAt": "2026-12-18T00:00:00.000Z",
+                "startedAt": null,
+                "endedAt": null,
+                "pid": null,
+                "pgid": null,
+                "sid": null,
+                "pidStart": null,
+                "daemonEpoch": null,
+                "logPath": "/l/c",
+                "lastOutputAt": null,
+                "costBaseUsd": null
+              }
+            },
+            "cmdId": "cmd-1"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:captain.addMessage",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:01.000Z" },
+      "params": {
+        "runId": "r_00000000000000000000000000001000",
+        "turnId": "turn-1",
+        "origin": "user",
+        "kind": "user_text",
+        "body": "hi"
+      },
+      "expect": {
+        "ok": {
+          "message": {
+            "id": "m_00000000000000000000000000001001",
+            "runId": "r_00000000000000000000000000001000",
+            "turnId": "turn-1",
+            "origin": "user",
+            "kind": "user_text",
+            "body": "hi",
+            "ok": null,
+            "createdAt": "2026-12-18T00:00:01.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 2,
+            "ts": "2026-12-18T00:00:01.000Z",
+            "actor": "user",
+            "type": "captain.message_added",
+            "entity": "captain",
+            "entityId": "m_00000000000000000000000000001001",
+            "payload": {
+              "message": {
+                "id": "m_00000000000000000000000000001001",
+                "runId": "r_00000000000000000000000000001000",
+                "turnId": "turn-1",
+                "origin": "user",
+                "kind": "user_text",
+                "body": "hi",
+                "ok": null,
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              }
+            },
+            "cmdId": "cmd-2"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:captain.addMessage",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:02.000Z" },
+      "params": {
+        "runId": "r_00000000000000000000000000001000",
+        "turnId": "turn-1",
+        "origin": "agent",
+        "kind": "assistant_text",
+        "body": "hello",
+        "ok": true
+      },
+      "expect": {
+        "ok": {
+          "message": {
+            "id": "m_00000000000000000000000000001002",
+            "runId": "r_00000000000000000000000000001000",
+            "turnId": "turn-1",
+            "origin": "agent",
+            "kind": "assistant_text",
+            "body": "hello",
+            "ok": true,
+            "createdAt": "2026-12-18T00:00:02.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 3,
+            "ts": "2026-12-18T00:00:02.000Z",
+            "actor": "user",
+            "type": "captain.message_added",
+            "entity": "captain",
+            "entityId": "m_00000000000000000000000000001002",
+            "payload": {
+              "message": {
+                "id": "m_00000000000000000000000000001002",
+                "runId": "r_00000000000000000000000000001000",
+                "turnId": "turn-1",
+                "origin": "agent",
+                "kind": "assistant_text",
+                "body": "hello",
+                "ok": true,
+                "createdAt": "2026-12-18T00:00:02.000Z"
+              }
+            },
+            "cmdId": "cmd-3"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:captain.checkpoint",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:03.000Z" },
+      "params": {
+        "runId": "r_00000000000000000000000000001000",
+        "note": "n",
+        "digest": "d",
+        "rotate": false
+      },
+      "expect": {
+        "ok": {
+          "checkpoint": {
+            "id": "ck_00000000000000000000000000001003",
+            "createdAt": "2026-12-18T00:00:03.000Z",
+            "runId": "r_00000000000000000000000000001000",
+            "note": "n",
+            "digest": "d",
+            "rotate": false
+          }
+        },
+        "events": [
+          {
+            "seq": 4,
+            "ts": "2026-12-18T00:00:03.000Z",
+            "actor": "user",
+            "type": "captain.checkpointed",
+            "entity": "captain",
+            "entityId": "ck_00000000000000000000000000001003",
+            "payload": {
+              "checkpoint": {
+                "id": "ck_00000000000000000000000000001003",
+                "createdAt": "2026-12-18T00:00:03.000Z",
+                "runId": "r_00000000000000000000000000001000",
+                "note": "n",
+                "digest": "d",
+                "rotate": false
+              }
+            },
+            "cmdId": "cmd-4"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:captain.checkpoint",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:04.000Z" },
+      "params": { "runId": null, "note": "n2", "digest": "d2", "rotate": true },
+      "expect": {
+        "ok": {
+          "checkpoint": {
+            "id": "ck_00000000000000000000000000001004",
+            "createdAt": "2026-12-18T00:00:04.000Z",
+            "runId": null,
+            "note": "n2",
+            "digest": "d2",
+            "rotate": true
+          }
+        },
+        "events": [
+          {
+            "seq": 5,
+            "ts": "2026-12-18T00:00:04.000Z",
+            "actor": "user",
+            "type": "captain.checkpointed",
+            "entity": "captain",
+            "entityId": "ck_00000000000000000000000000001004",
+            "payload": {
+              "checkpoint": {
+                "id": "ck_00000000000000000000000000001004",
+                "createdAt": "2026-12-18T00:00:04.000Z",
+                "runId": null,
+                "note": "n2",
+                "digest": "d2",
+                "rotate": true
+              }
+            },
+            "cmdId": "cmd-5"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:captain.history",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "m_00000000000000000000000000001001",
+              "runId": "r_00000000000000000000000000001000",
+              "turnId": "turn-1",
+              "origin": "user",
+              "kind": "user_text",
+              "body": "hi",
+              "ok": null,
+              "createdAt": "2026-12-18T00:00:01.000Z"
+            },
+            {
+              "id": "m_00000000000000000000000000001002",
+              "runId": "r_00000000000000000000000000001000",
+              "turnId": "turn-1",
+              "origin": "agent",
+              "kind": "assistant_text",
+              "body": "hello",
+              "ok": true,
+              "createdAt": "2026-12-18T00:00:02.000Z"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "op": "q:captain.history",
+      "params": [{ "limit": 1 }],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "m_00000000000000000000000000001002",
+              "runId": "r_00000000000000000000000000001000",
+              "turnId": "turn-1",
+              "origin": "agent",
+              "kind": "assistant_text",
+              "body": "hello",
+              "ok": true,
+              "createdAt": "2026-12-18T00:00:02.000Z"
+            }
+          ],
+          "nextCursor": "m_00000000000000000000000000001002"
+        }
+      }
+    },
+    {
+      "op": "q:captain.latestRun",
+      "params": [],
+      "expect": {
+        "ok": {
+          "id": "r_00000000000000000000000000001000",
+          "taskId": null,
+          "role": "captain",
+          "purpose": null,
+          "adapter": "claude-code",
+          "model": "opus",
+          "effort": null,
+          "cwd": "/w",
+          "sessionRef": "s-c",
+          "resumedFrom": null,
+          "state": "queued",
+          "confidence": "certain",
+          "takenOver": false,
+          "lastSignal": null,
+          "lastSignalAt": null,
+          "tokensIn": 0,
+          "tokensOut": 0,
+          "costUsd": null,
+          "costIsEstimate": true,
+          "ctxTokens": null,
+          "ctxWindow": null,
+          "ctxPct": null,
+          "diffStat": null,
+          "exitCode": null,
+          "createdAt": "2026-12-18T00:00:00.000Z",
+          "startedAt": null,
+          "endedAt": null
+        }
+      }
+    },
+    { "op": "q:captain.resumableRun", "params": [], "expect": { "ok": null } },
+    {
+      "op": "q:captain.latestCheckpoint",
+      "params": [],
+      "expect": {
+        "ok": {
+          "id": "ck_00000000000000000000000000001004",
+          "createdAt": "2026-12-18T00:00:04.000Z",
+          "runId": null,
+          "note": "n2",
+          "digest": "d2",
+          "rotate": true
+        }
+      }
+    },
+    {
+      "op": "cmd:runs.transition",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:10.000Z" },
+      "params": {
+        "id": "r_00000000000000000000000000001000",
+        "to": "exited",
+        "confidence": "certain"
+      },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "run r_00000000000000000000000000001000 cannot go from queued to exited",
+          "data": {
+            "from": "queued",
+            "to": "exited",
+            "run": {
+              "id": "r_00000000000000000000000000001000",
+              "taskId": null,
+              "role": "captain",
+              "purpose": null,
+              "adapter": "claude-code",
+              "model": "opus",
+              "effort": null,
+              "cwd": "/w",
+              "sessionRef": "s-c",
+              "resumedFrom": null,
+              "state": "queued",
+              "confidence": "certain",
+              "takenOver": false,
+              "lastSignal": null,
+              "lastSignalAt": null,
+              "tokensIn": 0,
+              "tokensOut": 0,
+              "costUsd": null,
+              "costIsEstimate": true,
+              "ctxTokens": null,
+              "ctxWindow": null,
+              "ctxPct": null,
+              "diffStat": null,
+              "exitCode": null,
+              "createdAt": "2026-12-18T00:00:00.000Z",
+              "startedAt": null,
+              "endedAt": null
+            }
+          }
+        }
+      }
+    },
+    { "op": "q:captain.resumableRun", "params": [], "expect": { "ok": null } },
+    {
+      "op": "q:runs.cost",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "tasks": { "usd": 0, "isEstimate": false, "sessions": 0 },
+          "captain": { "usd": 0, "isEstimate": false, "sessions": 0 },
+          "byRole": {
+            "captain": { "usd": 0, "isEstimate": false, "sessions": 0 },
+            "leader": { "usd": 0, "isEstimate": false, "sessions": 0 },
+            "worker": { "usd": 0, "isEstimate": false, "sessions": 0 },
+            "verifier": { "usd": 0, "isEstimate": false, "sessions": 0 }
+          }
+        }
+      }
+    }
+  ],
+  "tables": {
+    "asks": [],
+    "captain_messages": [
+      {
+        "id": "m_00000000000000000000000000001001",
+        "run_id": "r_00000000000000000000000000001000",
+        "turn_id": "turn-1",
+        "origin": "user",
+        "kind": "user_text",
+        "body": "hi",
+        "ok": null,
+        "created_at": "2026-12-18T00:00:01.000Z"
+      },
+      {
+        "id": "m_00000000000000000000000000001002",
+        "run_id": "r_00000000000000000000000000001000",
+        "turn_id": "turn-1",
+        "origin": "agent",
+        "kind": "assistant_text",
+        "body": "hello",
+        "ok": 1,
+        "created_at": "2026-12-18T00:00:02.000Z"
+      }
+    ],
+    "checkpoints": [
+      {
+        "id": "ck_00000000000000000000000000001003",
+        "created_at": "2026-12-18T00:00:03.000Z",
+        "run_id": "r_00000000000000000000000000001000",
+        "note": "n",
+        "digest": "d",
+        "rotate": 0
+      },
+      {
+        "id": "ck_00000000000000000000000000001004",
+        "created_at": "2026-12-18T00:00:04.000Z",
+        "run_id": null,
+        "note": "n2",
+        "digest": "d2",
+        "rotate": 1
+      }
+    ],
+    "cleanup_jobs": [],
+    "comment_threads": [],
+    "comments": [],
+    "events": [
+      {
+        "seq": 1,
+        "ts": "2026-12-18T00:00:00.000Z",
+        "actor": "user",
+        "type": "run.created",
+        "entity": "run",
+        "entity_id": "r_00000000000000000000000000001000",
+        "payload": "{\"run\":{\"id\":\"r_00000000000000000000000000001000\",\"taskId\":null,\"role\":\"captain\",\"purpose\":null,\"adapter\":\"claude-code\",\"model\":\"opus\",\"effort\":null,\"cwd\":\"/w\",\"sessionRef\":\"s-c\",\"resumedFrom\":null,\"state\":\"queued\",\"confidence\":\"certain\",\"takenOver\":false,\"lastSignal\":null,\"lastSignalAt\":null,\"tokensIn\":0,\"tokensOut\":0,\"costUsd\":null,\"costIsEstimate\":true,\"ctxTokens\":null,\"ctxWindow\":null,\"ctxPct\":null,\"diffStat\":null,\"exitCode\":null,\"createdAt\":\"2026-12-18T00:00:00.000Z\",\"startedAt\":null,\"endedAt\":null,\"pid\":null,\"pgid\":null,\"sid\":null,\"pidStart\":null,\"daemonEpoch\":null,\"logPath\":\"/l/c\",\"lastOutputAt\":null,\"costBaseUsd\":null}}",
+        "cmd_id": "cmd-1"
+      },
+      {
+        "seq": 2,
+        "ts": "2026-12-18T00:00:01.000Z",
+        "actor": "user",
+        "type": "captain.message_added",
+        "entity": "captain",
+        "entity_id": "m_00000000000000000000000000001001",
+        "payload": "{\"message\":{\"id\":\"m_00000000000000000000000000001001\",\"runId\":\"r_00000000000000000000000000001000\",\"turnId\":\"turn-1\",\"origin\":\"user\",\"kind\":\"user_text\",\"body\":\"hi\",\"ok\":null,\"createdAt\":\"2026-12-18T00:00:01.000Z\"}}",
+        "cmd_id": "cmd-2"
+      },
+      {
+        "seq": 3,
+        "ts": "2026-12-18T00:00:02.000Z",
+        "actor": "user",
+        "type": "captain.message_added",
+        "entity": "captain",
+        "entity_id": "m_00000000000000000000000000001002",
+        "payload": "{\"message\":{\"id\":\"m_00000000000000000000000000001002\",\"runId\":\"r_00000000000000000000000000001000\",\"turnId\":\"turn-1\",\"origin\":\"agent\",\"kind\":\"assistant_text\",\"body\":\"hello\",\"ok\":true,\"createdAt\":\"2026-12-18T00:00:02.000Z\"}}",
+        "cmd_id": "cmd-3"
+      },
+      {
+        "seq": 4,
+        "ts": "2026-12-18T00:00:03.000Z",
+        "actor": "user",
+        "type": "captain.checkpointed",
+        "entity": "captain",
+        "entity_id": "ck_00000000000000000000000000001003",
+        "payload": "{\"checkpoint\":{\"id\":\"ck_00000000000000000000000000001003\",\"createdAt\":\"2026-12-18T00:00:03.000Z\",\"runId\":\"r_00000000000000000000000000001000\",\"note\":\"n\",\"digest\":\"d\",\"rotate\":false}}",
+        "cmd_id": "cmd-4"
+      },
+      {
+        "seq": 5,
+        "ts": "2026-12-18T00:00:04.000Z",
+        "actor": "user",
+        "type": "captain.checkpointed",
+        "entity": "captain",
+        "entity_id": "ck_00000000000000000000000000001004",
+        "payload": "{\"checkpoint\":{\"id\":\"ck_00000000000000000000000000001004\",\"createdAt\":\"2026-12-18T00:00:04.000Z\",\"runId\":null,\"note\":\"n2\",\"digest\":\"d2\",\"rotate\":true}}",
+        "cmd_id": "cmd-5"
+      }
+    ],
+    "idempotency": [],
+    "meta": [],
+    "plans": [],
+    "runs": [
+      {
+        "id": "r_00000000000000000000000000001000",
+        "task_id": null,
+        "role": "captain",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": "s-c",
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "queued",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-captain-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/l/c",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": null,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-18T00:00:00.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": null,
+        "purpose": null
+      }
+    ],
+    "sources": [],
+    "subscriptions": [],
+    "task_commits": [],
+    "task_deps": [],
+    "tasks": [],
+    "verdicts": [],
+    "watch_state": [],
+    "worktrees": []
+  }
+}
