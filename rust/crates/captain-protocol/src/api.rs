@@ -82,13 +82,30 @@ struct Snapshot {
     id_prefixes: BTreeMap<String, String>,
 }
 
-/// The parsed snapshot plus compiled validators. Get it with [`Api::get`].
+type Compiled<T> = OnceLock<Result<T, String>>;
+
+/// The parsed snapshot. Get it with [`Api::get`]. Each schema is compiled the first time it is
+/// used: compiling all ~190 up front cost every `capi` call (hooks run on each tool call) 30 ms
+/// in release and ~200 ms in debug builds; one call needs two or three.
 #[derive(Debug)]
 pub struct Api {
     snapshot: Snapshot,
-    validators: HashMap<String, (Validator, Validator)>,
-    client_frame: Validator,
-    server_frame: Validator,
+    validators: HashMap<String, Compiled<(Validator, Validator)>>,
+    client_frame: Compiled<Validator>,
+    server_frame: Compiled<Validator>,
+}
+
+fn compile(what: &str, schema: &Value) -> Result<Validator, String> {
+    jsonschema::validator_for(schema).map_err(|e| format!("schema of {what}: {e}"))
+}
+
+fn compiled<T>(
+    cell: &Compiled<T>,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<&T, CaptainError> {
+    cell.get_or_init(f)
+        .as_ref()
+        .map_err(|e| CaptainError::new(ErrorCode::Internal, e.clone()))
 }
 
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
@@ -111,22 +128,38 @@ impl Api {
                 snapshot.version
             ));
         }
-        let compile = |what: &str, schema: &Value| {
-            jsonschema::validator_for(schema).map_err(|e| format!("schema of {what}: {e}"))
-        };
-        let mut validators = HashMap::with_capacity(snapshot.methods.len());
-        for (name, m) in &snapshot.methods {
-            let params = compile(&format!("{name} params"), &m.params)?;
-            let result = compile(&format!("{name} result"), &m.result)?;
-            validators.insert(name.clone(), (params, result));
-        }
-        let client_frame = compile("client frame", &snapshot.frames.client)?;
-        let server_frame = compile("server frame", &snapshot.frames.server)?;
+        let validators = snapshot
+            .methods
+            .keys()
+            .map(|name| (name.clone(), OnceLock::new()))
+            .collect();
         Ok(Self {
             snapshot,
             validators,
-            client_frame,
-            server_frame,
+            client_frame: OnceLock::new(),
+            server_frame: OnceLock::new(),
+        })
+    }
+
+    /// Compile every schema now. Tests call it so a broken snapshot fails there, not at run time.
+    pub fn compile_all(&self) -> Result<(), CaptainError> {
+        for name in self.snapshot.methods.keys() {
+            self.validator(name)?;
+        }
+        self.client_frame()?;
+        self.server_frame()?;
+        Ok(())
+    }
+
+    fn client_frame(&self) -> Result<&Validator, CaptainError> {
+        compiled(&self.client_frame, || {
+            compile("client frame", &self.snapshot.frames.client)
+        })
+    }
+
+    fn server_frame(&self) -> Result<&Validator, CaptainError> {
+        compiled(&self.server_frame, || {
+            compile("server frame", &self.snapshot.frames.server)
         })
     }
 
@@ -191,16 +224,26 @@ impl Api {
     }
 
     pub fn check_client_frame(&self, frame: &Value) -> Result<(), CaptainError> {
-        check(&self.client_frame, frame, "client frame")
+        check(self.client_frame()?, frame, "client frame")
     }
 
     pub fn check_server_frame(&self, frame: &Value) -> Result<(), CaptainError> {
-        check(&self.server_frame, frame, "server frame")
+        check(self.server_frame()?, frame, "server frame")
     }
 
     fn validator(&self, method: &str) -> Result<&(Validator, Validator), CaptainError> {
-        self.validators.get(method).ok_or_else(|| {
-            CaptainError::new(ErrorCode::NotFound, format!("unknown method {method}"))
+        let (cell, spec) = self
+            .validators
+            .get(method)
+            .zip(self.snapshot.methods.get(method))
+            .ok_or_else(|| {
+                CaptainError::new(ErrorCode::NotFound, format!("unknown method {method}"))
+            })?;
+        compiled(cell, || {
+            Ok((
+                compile(&format!("{method} params"), &spec.params)?,
+                compile(&format!("{method} result"), &spec.result)?,
+            ))
         })
     }
 }

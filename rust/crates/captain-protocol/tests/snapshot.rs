@@ -7,6 +7,7 @@ use serde_json::json;
 #[test]
 fn snapshot_loads_and_every_schema_compiles() {
     let api = Api::get().unwrap();
+    api.compile_all().unwrap();
     assert_eq!(api.version(), PROTOCOL_VERSION);
     assert!(api.methods().count() > 80);
 }
