@@ -25,6 +25,7 @@ tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 rand = "0.9"
+regex = "1"
 subtle = "2"
 tempfile = "3"
 uuid = { version = "1", features = ["v7"] }
