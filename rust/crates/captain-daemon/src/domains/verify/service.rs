@@ -199,6 +199,12 @@ impl Verify {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Verification starts on its own when an agent hands a task over (`CAPTAIN_AUTO_VERIFY`).
+    #[must_use]
+    pub const fn auto(&self) -> bool {
+        self.auto
+    }
+
     pub async fn verify(
         self: &Arc<Self>,
         id: &str,

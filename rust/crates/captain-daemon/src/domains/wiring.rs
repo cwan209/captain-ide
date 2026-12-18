@@ -8,6 +8,9 @@ use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
 use super::limits::Limiter;
 use super::plans::{CommentRouting, PlanCheck, PlanReviews};
+use super::scheduler::{
+    FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, WorkerHandover,
+};
 use super::system::AgentLimits;
 use super::tasks::Tasks;
 use super::verify::Verify;
@@ -30,6 +33,10 @@ pub struct TaskDomains {
     pub reviews: Arc<PlanReviews>,
     pub check: Arc<PlanCheck>,
     pub verify: Arc<Verify>,
+    pub scheduler: Arc<Scheduler>,
+    pub finished: Arc<FinishedTasks>,
+    pub leader_questions: Arc<LeaderQuestions>,
+    pub worker_handover: Arc<WorkerHandover>,
 }
 
 impl TaskDomains {
@@ -78,6 +85,20 @@ impl TaskDomains {
             Arc::clone(&worktrees),
             Arc::clone(&asks),
         );
+        let leaders = Arc::new(Leaders::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            verify.auto().then(|| Arc::clone(&verify)),
+        ));
+        let scheduler = Scheduler::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            leaders,
+            SchedulerConfig::from(&rt.config),
+        );
+        let finished = FinishedTasks::new(Arc::clone(rt), Arc::clone(store));
+        let leader_questions = LeaderQuestions::new(Arc::clone(rt), Arc::clone(store));
+        let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
         Self {
             worktrees,
             asks,
@@ -89,6 +110,10 @@ impl TaskDomains {
             reviews,
             check,
             verify,
+            scheduler,
+            finished,
+            leader_questions,
+            worker_handover,
         }
     }
 
@@ -104,6 +129,10 @@ impl TaskDomains {
             Arc::clone(&self.reviews) as Arc<dyn Domain>,
             Arc::clone(&self.check) as Arc<dyn Domain>,
             Arc::clone(&self.verify) as Arc<dyn Domain>,
+            Arc::clone(&self.scheduler) as Arc<dyn Domain>,
+            Arc::clone(&self.finished) as Arc<dyn Domain>,
+            Arc::clone(&self.leader_questions) as Arc<dyn Domain>,
+            Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
         ]
     }
 

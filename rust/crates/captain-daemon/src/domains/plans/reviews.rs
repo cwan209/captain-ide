@@ -27,6 +27,7 @@ use super::comments::CommentRouting;
 use super::{PLAN_REVIEW_SEND_BACK, is_live_node, top_of};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::text::utf16_prefix;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
@@ -548,18 +549,6 @@ fn asks_for_approval(body: &str) -> bool {
     body.to_lowercase().contains("approv") || body.contains("批准")
 }
 
-/// The first `n` UTF-16 code units of `s` (JS `slice(0, n)`), cut on a char boundary.
-fn utf16_prefix(s: &str, n: usize) -> &str {
-    let mut units = 0;
-    for (i, ch) in s.char_indices() {
-        units += ch.len_utf16();
-        if units > n {
-            return s.get(..i).unwrap_or(s);
-        }
-    }
-    s
-}
-
 fn review_body(root: &TaskNode, note: Option<&str>, by_person: bool) -> String {
     let id = short_id(&root.task.id);
     let n = note.map(str::trim).unwrap_or_default();
@@ -891,12 +880,9 @@ mod tests {
     }
 
     #[test]
-    fn approval_wording_and_utf16_cut() {
+    fn approval_wording() {
         assert!(asks_for_approval("Please APPROVE the drafts"));
         assert!(asks_for_approval("请批准"));
         assert!(!asks_for_approval("which db?"));
-        assert_eq!(utf16_prefix("ab😀c", 3), "ab");
-        assert_eq!(utf16_prefix("ab😀c", 4), "ab😀");
-        assert_eq!(utf16_prefix("abc", 60), "abc");
     }
 }
