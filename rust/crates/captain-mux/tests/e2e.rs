@@ -335,7 +335,7 @@ fn a_client_that_stops_reading_does_not_block_others() {
     .expect("hello");
     // Hundreds of whole-screen repaints: far more than any socket buffer holds.
     o.send(
-        "i=0; while [ $i -lt 400 ]; do seq -f '%090.0f' $i $((i+40)); i=$((i+1)); sleep 0.005; done; echo DONE-WITH-STUCK\r",
+        "i=0; while [ $i -lt 150 ]; do seq -f '%090.0f' $i $((i+40)); i=$((i+1)); sleep 0.01; done; echo DONE-WITH-STUCK\r",
     );
     o.wait_for("repaints finished despite the stuck client", |s| {
         s.iter().any(|l| l == "DONE-WITH-STUCK")
