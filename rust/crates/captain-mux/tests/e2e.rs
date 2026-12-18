@@ -289,6 +289,15 @@ fn detach_and_reattach_keeps_pane() {
     o.wait_for("detached", |s| {
         s.iter().any(|l| l.contains("[capi-mux: detached]"))
     });
+    // The server must outlive its last client.
+    thread::sleep(Duration::from_millis(300));
+    let alive = std::os::unix::net::UnixStream::connect(&o.socket);
+    assert!(
+        alive.is_ok(),
+        "server gone after detach ({alive:?}); log: {:?}",
+        std::fs::read_to_string(o.socket.with_extension("log"))
+    );
+    drop(alive);
     // A new client on the same socket sees the same pane, still running.
     let dir = std::env::temp_dir().join(format!("capi-mux-e2e-re-{}", rand_suffix()));
     std::fs::create_dir_all(&dir).expect("dir");
