@@ -108,6 +108,9 @@ impl Outer {
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "$ ");
         cmd.env("ENV", "");
+        // As if started from Terminal.app; panes must not see these (see shell_sees_its_own_terminal).
+        cmd.env("TERM_PROGRAM", "Apple_Terminal");
+        cmd.env("TERM_SESSION_ID", "outer-window-1");
         // A UTF-8 locale for the inner shell: macOS /bin/sh (bash) mangles typed CJK
         // into "--------" when LANG is empty (e.g. under a launchd/agent environment).
         cmd.env("LANG", "en_US.UTF-8");
@@ -342,6 +345,14 @@ fn detach_and_reattach_keeps_pane() {
 }
 
 #[test]
+fn shell_sees_its_own_terminal() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("echo \"S=[$TERM_SESSION_ID] P=[$TERM_PROGRAM]\"\r");
+    o.wait_for("env", |s| s.iter().any(|l| l == "S=[] P=[capi-mux]"));
+}
+
+#[test]
 fn notifications_reach_the_real_terminal() {
     let mut o = Outer::start(&["/bin/sh"]);
     o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
@@ -539,6 +550,49 @@ mod control {
         };
         assert!(!windows[0].panes[0].restored);
         assert!(windows[0].panes[1].restored);
+    }
+
+    /// An agent in a window nobody is looking at must still draw at the real width.
+    #[test]
+    fn background_window_has_the_client_size() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        ok(
+            &o,
+            &Request::NewWindow {
+                name: None,
+                tag: Some("bg".into()),
+                layout: LayoutSpec::Pane(sh("bg-pane", "exec sleep 600")),
+                select: Some(false),
+            },
+        );
+        // A smaller second client shrinks the session; the hidden window must follow.
+        let mut small = std::os::unix::net::UnixStream::connect(&o.socket).expect("connect");
+        let hello = captain_mux::proto::Hello {
+            cols: 60,
+            rows: 20,
+            ..captain_mux::proto::Hello::default()
+        };
+        captain_mux::proto::write_frame(
+            &mut small,
+            captain_mux::proto::HELLO,
+            &serde_json::to_vec(&hello).expect("json"),
+        )
+        .expect("hello");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let Reply::List { windows } = ok(&o, &Request::List) else {
+                panic!("not a list");
+            };
+            let fg = &windows[0].panes[0];
+            let bg = &windows[1].panes[0];
+            assert!(!windows[1].active);
+            if fg.cols == 60 && (bg.cols, bg.rows) == (fg.cols, fg.rows) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "fg {fg:?} bg {bg:?}");
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn saved(o: &Outer) -> String {

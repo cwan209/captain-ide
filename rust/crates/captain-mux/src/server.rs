@@ -604,22 +604,28 @@ impl Server {
         }
     }
 
+    /// Sizes every window's panes, not only the shown one: an agent in a background window
+    /// must already draw at the width it will be seen at.
     fn relayout(&mut self) {
         let area = self.area();
-        let mut rects = Vec::new();
-        if let Some(w) = self.win() {
+        let mut active_rects = Vec::new();
+        for (i, w) in self.windows.iter().enumerate() {
+            let mut rects = Vec::new();
             if w.zoom {
                 rects.push((w.focus, area));
             } else {
                 w.layout.panes(area, &mut rects);
             }
-        }
-        for (id, r) in &rects {
-            if let Some(p) = self.panes.get_mut(id) {
-                p.resize(r.w, r.h);
+            for (id, r) in &rects {
+                if let Some(p) = self.panes.get_mut(id) {
+                    p.resize(r.w, r.h);
+                }
+            }
+            if i == self.active {
+                active_rects = rects;
             }
         }
-        self.rects = rects;
+        self.rects = active_rects;
         self.dirty = true;
     }
 

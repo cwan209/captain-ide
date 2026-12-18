@@ -33,6 +33,30 @@ pub struct Spawn {
 
 const SCROLLBACK: usize = 10_000;
 
+/// Variables naming the terminal window the server was started from. A pane is not that window:
+/// with macOS's `TERM_SESSION_ID` every zsh pane saved and restored the same session file, and
+/// they all deleted it from under each other. tmux likewise sets its own `TERM_PROGRAM`.
+const OUTER_TERMINAL_VARS: &[&str] = &[
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "TERM_SESSION_ID",
+    "ITERM_SESSION_ID",
+    "ITERM_PROFILE",
+    "LC_TERMINAL",
+    "LC_TERMINAL_VERSION",
+    "KITTY_WINDOW_ID",
+    "KITTY_PID",
+    "KITTY_LISTEN_ON",
+    "WEZTERM_PANE",
+    "WEZTERM_UNIX_SOCKET",
+    "ALACRITTY_WINDOW_ID",
+    "ALACRITTY_SOCKET",
+    "GHOSTTY_RESOURCES_DIR",
+    "WINDOWID",
+    "TMUX",
+    "TMUX_PANE",
+];
+
 #[derive(Debug)]
 pub struct Pane {
     pub id: PaneId,
@@ -54,16 +78,22 @@ fn start(
     events: SyncSender<Ev>,
 ) -> Result<(Pty, u64)> {
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
-    let mut env = vec![
+    // vars() would panic on a non-UTF-8 value; such a variable is dropped instead.
+    let mut env: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter(|(k, _)| !OUTER_TERMINAL_VARS.contains(&k.as_str()))
+        .collect();
+    env.extend([
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
+        ("TERM_PROGRAM".to_string(), "capi-mux".to_string()),
         ("CAPTAIN_MUX_PANE".to_string(), id.to_string()),
-    ];
+    ]);
     env.extend(spawn.env.iter().cloned());
     let pty = Pty::spawn(&PtySpec {
         argv: spawn.argv.clone(),
         cwd: spawn.cwd.clone(),
-        env: Env::Inherit(env),
+        env: Env::Exact(env),
         cols,
         rows,
     })
