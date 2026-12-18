@@ -9,6 +9,10 @@ pre-commit:
     - name: eslint
       glob: '*.{ts,tsx,js,cjs,mjs}'
       run: pnpm exec eslint --max-warnings 0 {staged_files}
+    - name: rustfmt
+      glob: 'rust/**/*.rs'
+      run: cd rust && cargo fmt --all
+      stage_fixed: true
 
 commit-msg:
   jobs:
@@ -24,3 +28,5 @@ pre-push:
       run: pnpm depcruise
     - name: unit
       run: pnpm test:unit
+    - name: rust
+      run: command -v cargo >/dev/null || exit 0; cd rust && cargo clippy --all-targets --locked -q -- -D warnings && cargo test --locked -q

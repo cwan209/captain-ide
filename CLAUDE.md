@@ -33,3 +33,33 @@ pnpm workspace, seven packages under `packages/`. Dependencies point one way onl
 `packages/protocol` is **frozen at v1** (`docs/PROTOCOL.md`). Additions only: bump the minor
 `PROTOCOL_VERSION` and run `pnpm protocol:api`. A breaking change is a new major version in its own PR,
 for Luke to approve. Never edit a snapshot in `packages/protocol/api/`.
+
+## Captain v2 (Rust, `rust/`)
+
+Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS packages above are frozen: do not change them
+(bug fixes only if Luke asks). New work goes in the Cargo workspace under `rust/`.
+
+| crate              | may depend on                                                     |
+| ------------------ | ----------------------------------------------------------------- |
+| `captain-protocol` | serde, jsonschema, uuid (no IO)                                   |
+| `captain-mux`      | external crates only; knows nothing about tasks                   |
+| `captain-core`     | protocol, rusqlite                                                |
+| `captain-adapters` | protocol                                                          |
+| `captain-daemon`   | core, adapters, mux, protocol                                     |
+| `captain-client`   | protocol                                                          |
+| `captain-cli`      | client, protocol (links the daemon, never calls it from CLI code) |
+
+Rules that are checked (`pnpm verify:rust`, CI job `rust` on Linux and macOS):
+
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings` (workspace lints: no `unwrap`/`expect`/`panic`
+  outside tests, no `unsafe`, no printing from library code), `cargo test`.
+- External data is parsed with serde and checked against the protocol snapshot (`captain_protocol::Api`),
+  never trusted. Errors are `CaptainError` with the snapshot's codes.
+- The protocol is the frozen TS snapshot `packages/protocol/api/1.18.0.json`; `captain-protocol` embeds it.
+  Additions only, and through the L0 thread.
+- `core` commands stay synchronous, as in TS.
+- The black-box suite is the spec: `CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_REAL=1 pnpm test:blackbox`
+  runs it against `rust/target/debug/capi` (`capi daemon run` is the daemon).
+- Before porting a TS domain, read its fix history (git log, project notes) and add black-box cases for
+  what it fixed.
+- Same commit rules as above (Conventional Commits, never `--no-verify`, English).

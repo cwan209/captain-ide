@@ -2,7 +2,7 @@
 // flake; the measured median is printed so a regression shows up before it crosses the line.
 import { execFileSync } from 'node:child_process';
 import { afterEach, expect, test } from 'vitest';
-import { CAP_BUNDLE, closeAllWorlds, world } from '../../harness.ts';
+import { capiCommand, closeAllWorlds, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -21,7 +21,7 @@ test('capi starts fast: help without a daemon, whoami round trip with one', asyn
   const w = await world({ daemon: 'stub' });
   const env = { ...w.env };
   const help = medianMs(() =>
-    execFileSync(process.execPath, [CAP_BUNDLE, 'help', '--json'], { env }),
+    execFileSync(capiCommand()[0], [...capiCommand()[1], 'help', '--json'], { env }),
   );
   // The stub daemon lives in this process, so the round trip must not block its event loop.
   const whoami = await new Promise<number>((resolve) => {
