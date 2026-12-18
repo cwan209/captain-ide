@@ -4,6 +4,7 @@
 
 pub mod backend;
 pub mod inbox;
+pub mod keyframes;
 pub mod proc_tree;
 pub mod trust;
 
@@ -74,6 +75,8 @@ pub struct SupervisorOptions {
     pub initial_size: (u16, u16),
     /// How long a pty send waits for the input prompt to appear.
     pub prompt_wait: Duration,
+    /// Replay keyframe interval per live run (§5.3); zero turns keyframes off.
+    pub keyframe_every: Duration,
 }
 
 impl std::fmt::Debug for SupervisorOptions {
@@ -107,6 +110,7 @@ impl SupervisorOptions {
             proc_refresh: Duration::from_secs(30),
             initial_size: (120, 40),
             prompt_wait: Duration::from_millis(1500),
+            keyframe_every: Duration::from_millis(keyframes::DEFAULT_KEYFRAME_EVERY_MS),
         }
     }
 }
@@ -170,6 +174,13 @@ struct Managed {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where a run's keyframes go and how far its log reaches.
+struct Keyframes {
+    dir: PathBuf,
+    offset: u64,
+    last: u64,
 }
 
 struct State {
@@ -303,6 +314,8 @@ impl Supervisor {
                 }
             });
         }
+        // Keyframe offsets count what an earlier process of this run left in the log.
+        let base = tokio::fs::metadata(&log_path).await.map_or(0, |m| m.len());
         let log = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -310,7 +323,12 @@ impl Supervisor {
             .open(&log_path)
             .await
             .map_err(|e| io_err("open", &log_path, &e))?;
-        tokio::spawn(Arc::clone(self).pump(Arc::clone(&m), out_rx, log));
+        let kf = Keyframes {
+            dir: keyframes::keyframe_dir_of(&log_path),
+            offset: base,
+            last: base,
+        };
+        tokio::spawn(Arc::clone(self).pump(Arc::clone(&m), out_rx, log, kf));
         tokio::spawn(Arc::clone(self).refresh_loop(Arc::clone(&m)));
 
         // The start time is what tells this process apart from a later one with the same pid.
@@ -451,21 +469,30 @@ impl Supervisor {
         Ok((Io::Pipes(tokio::sync::Mutex::new(stdin)), pid))
     }
 
-    /// Output → log, screen, attached clients; then, once the process is gone and its output
-    /// drained, cleanup and the `exited` hook.
+    /// Output → log, screen, attached clients, keyframes; then, once the process is gone and its
+    /// output drained, cleanup and the `exited` hook.
     async fn pump(
         self: Arc<Self>,
         m: Arc<Managed>,
         mut out: mpsc::UnboundedReceiver<Vec<u8>>,
         mut log: tokio::fs::File,
+        mut kf: Keyframes,
     ) {
         let mut exited = m.exited.subscribe();
         let mut out_open = true;
+        let every = self.opts.keyframe_every;
+        let mut tick = tokio::time::interval(if every.is_zero() {
+            Duration::from_secs(3600)
+        } else {
+            every
+        });
+        tick.reset();
         loop {
             tokio::select! {
                 chunk = out.recv(), if out_open => match chunk {
                     Some(bytes) => {
                         let _ = log.write_all(&bytes).await;
+                        kf.offset += bytes.len() as u64;
                         let replies = {
                             let mut v = lock(&m.view);
                             let replies = v.screen.write(&bytes);
@@ -483,14 +510,51 @@ impl Supervisor {
                     }
                     None => out_open = false,
                 },
+                _ = tick.tick(), if !every.is_zero() => {
+                    self.keyframe(&m, &mut kf).await;
+                }
                 () = async { let _ = exited.wait_for(Option::is_some).await; }, if !out_open => break,
             }
+        }
+        if !every.is_zero() {
+            // One last keyframe so the end of a finished run seeks at once.
+            self.keyframe(&m, &mut kf).await;
         }
         let exit = m.exited.borrow().unwrap_or(Exit {
             code: None,
             signal: None,
         });
         self.finish(&m, exit, &mut log).await;
+    }
+
+    /// Only when output arrived since the last one and the screen is not mid escape sequence; a
+    /// failure is logged and skipped, keyframes only speed replay up.
+    async fn keyframe(&self, m: &Managed, kf: &mut Keyframes) {
+        if kf.offset <= kf.last {
+            return;
+        }
+        let shot = {
+            let v = lock(&m.view);
+            if !v.screen.at_ground() {
+                return;
+            }
+            let (cols, rows) = v.screen.size();
+            keyframes::ScreenAtOffset {
+                data: v.screen.snapshot_ansi(true),
+                offset: kf.offset,
+                cols,
+                rows,
+            }
+        };
+        kf.last = kf.offset;
+        let dir = kf.dir.clone();
+        let taken_at = self.opts.clock.now_iso();
+        let written =
+            tokio::task::spawn_blocking(move || keyframes::write_keyframe(&dir, &shot, &taken_at))
+                .await;
+        if !matches!(written, Ok(Ok(_))) {
+            tracing::warn!(run_id = m.run_id, "keyframe write failed");
+        }
     }
 
     async fn finish(&self, m: &Arc<Managed>, exit: Exit, log: &mut tokio::fs::File) {

@@ -135,6 +135,11 @@ async fn headless_run_streams_logs_and_takes_stdin() {
     let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();
     assert!(log.contains("from-plan") && log.contains("\r\n"), "{log}");
     assert!(!dir.path().join("r_1/proc.json").exists());
+    // The final keyframe stands for the whole log.
+    let kfs =
+        captain_daemon::supervisor::keyframes::list_keyframes(&dir.path().join("r_1/output.kf"))
+            .unwrap();
+    assert_eq!(kfs.last().unwrap().offset, log.len() as u64);
     // The session is free again.
     let again = sup.start("r_3", &plan("true", "s1")).await.unwrap();
     assert!(matches!(again, StartResult::Started { .. }));
