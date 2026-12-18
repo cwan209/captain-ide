@@ -58,6 +58,18 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await again.waitFor('现在没有 agent 在跑');
       again.write(`${PREFIX}d`);
       expect(await again.exited).toBe(0);
+
+      // The mux server dies (reboot, crash): the next capi tui restores the windows and puts the
+      // panels back in them, not bare shells. The mux saves its layout every 2 s.
+      await new Promise((r) => setTimeout(r, 2500));
+      execFileSync('pkill', ['-f', '--', `--mux-server ${w.home}/mux/sock`]);
+      await new Promise((r) => setTimeout(r, 300));
+      const restored = ptyCapi(w, ['tui'], { cols: 120, rows: 30 });
+      await restored.waitFor('上线个人博客');
+      restored.write(`${PREFIX}1`);
+      await restored.waitFor('现在没有 agent 在跑');
+      restored.write(`${PREFIX}d`);
+      expect(await restored.exited).toBe(0);
     });
 
     test('refuses to nest inside its own pane', async () => {

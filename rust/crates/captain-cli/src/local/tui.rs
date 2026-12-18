@@ -8,7 +8,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use captain_client::Env;
-use captain_mux::control::{LayoutSpec, PaneSpec, Reply, Request, Size, WindowTarget, request};
+use captain_mux::control::{
+    LayoutSpec, PaneSpec, Reply, Request, Size, Target, WindowTarget, request,
+};
 use captain_mux::layout::Split;
 use captain_protocol::{CaptainError, ErrorCode};
 
@@ -26,7 +28,12 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     let socket = socket_path(&ctx.env);
     match args {
         [flag, path] if flag == SERVER_ARG => {
-            captain_mux::server::run(Path::new(path)).map_err(|e| internal(&format!("{e:#}")))?;
+            let socket = Path::new(path);
+            let opts = captain_mux::server::Options {
+                state: Some(socket.with_file_name("layout.json")),
+            };
+            captain_mux::server::run_with(socket, &opts)
+                .map_err(|e| internal(&format!("{e:#}")))?;
             return Ok(0);
         }
         [] => {}
@@ -42,6 +49,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     if list(&socket).is_err() {
         start_server(&exe, &socket)?;
     }
+    respawn_restored(&exe, &socket);
     let reason = captain_mux::client::attach(&socket, Vec::new(), Some(home_layout(&exe)))
         .map_err(|e| internal(&format!("{e:#}")))?;
     let _ = writeln!(ctx.out, "[capi tui: {reason}]");
@@ -123,6 +131,37 @@ fn start_server(exe: &str, socket: &Path) -> Result<(), CaptainError> {
     )))
 }
 
+/// The program a pane tag stands for: the tags this TUI gives its own panels.
+fn panel_for_tag(exe: &str, tag: &str) -> Option<PaneSpec> {
+    match tag {
+        "sidebar" | "captain" => Some(panel(exe, &[tag], tag)),
+        _ => tag
+            .strip_prefix("agent:")
+            .map(|task| panel(exe, &["agent", task], tag)),
+    }
+}
+
+/// After a restart the mux brings windows back with placeholder shells; put our panels back in
+/// them. Panes the user opened themselves stay shells, which is what they were.
+fn respawn_restored(exe: &str, socket: &Path) {
+    let Ok(Reply::List { windows }) = list(socket) else {
+        return;
+    };
+    for p in windows.iter().flat_map(|w| &w.panes).filter(|p| p.restored) {
+        let Some(spec) = p.tag.as_deref().and_then(|t| panel_for_tag(exe, t)) else {
+            continue;
+        };
+        // Best effort: a pane that cannot respawn keeps its shell, still usable.
+        let _ = request(
+            socket,
+            &Request::Respawn {
+                target: Target::Id(p.id),
+                pane: spec,
+            },
+        );
+    }
+}
+
 /// Shows a task's agent terminal in its own window, opening the window the first time.
 pub fn open_task_window(socket: &Path, task: &str, title: &str) -> Result<(), String> {
     let tag = format!("task:{task}");
@@ -186,6 +225,25 @@ mod tests {
         };
         assert_eq!(p.argv, ["/bin/capi", "panel", "captain"]);
         assert_eq!(p.tag.as_deref(), Some("captain"));
+    }
+
+    #[test]
+    fn restored_tags_map_back_to_panels() {
+        let argv = |t: &str| panel_for_tag("/c", t).map(|p| p.argv);
+        assert_eq!(
+            argv("sidebar"),
+            Some(vec!["/c".into(), "panel".into(), "sidebar".into()])
+        );
+        assert_eq!(
+            argv("agent:t_1"),
+            Some(vec![
+                "/c".into(),
+                "panel".into(),
+                "agent".into(),
+                "t_1".into()
+            ])
+        );
+        assert_eq!(argv("mine"), None);
     }
 
     #[test]
