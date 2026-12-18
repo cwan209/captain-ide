@@ -103,6 +103,44 @@ pub fn iso_from_ms(ms: i64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}.{milli:03}Z")
 }
 
+/// `YYYY-MM-DDTHH:MM:SS(.fff)Z` (what [`iso_from_ms`] and JS `toISOString` write) → epoch ms.
+#[must_use]
+pub fn ms_from_iso(text: &str) -> Option<i64> {
+    let b = text.as_bytes();
+    let num = |from: usize, len: usize| -> Option<i64> {
+        let s = text.get(from..from + len)?;
+        s.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| s.parse().ok())?
+    };
+    if b.get(4) != Some(&b'-') || b.get(10) != Some(&b'T') || !text.ends_with('Z') {
+        return None;
+    }
+    let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
+    let (h, mi, sec) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    let milli = match text.get(19..text.len() - 1) {
+        Some("") => 0,
+        Some(frac) if frac.starts_with('.') && frac.len() >= 2 => {
+            let digits = frac.get(1..)?;
+            let padded: String = digits.chars().chain("000".chars()).take(3).collect();
+            padded.parse::<i64>().ok()?
+        }
+        _ => return None,
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if mo > 2 { mo - 3 } else { mo + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400_000 + h * 3_600_000 + mi * 60_000 + sec * 1000 + milli)
+}
+
 /// "90s", "5m", "1.5h", "200ms" → milliseconds.
 #[must_use]
 pub fn parse_duration(text: &str) -> Option<i64> {
@@ -122,6 +160,24 @@ pub fn parse_duration(text: &str) -> Option<i64> {
     let n: f64 = num.parse().ok()?;
     #[allow(clippy::cast_possible_truncation)]
     Some((n * unit_ms).round() as i64)
+}
+
+#[cfg(test)]
+mod iso_tests {
+    use super::*;
+
+    #[test]
+    fn iso_round_trips() {
+        for ms in [0, 1, 951_782_400_000, 1_797_552_000_123, 4_102_444_799_999] {
+            assert_eq!(ms_from_iso(&iso_from_ms(ms)), Some(ms), "{ms}");
+        }
+        assert_eq!(
+            ms_from_iso("2026-12-18T09:00:00Z"),
+            ms_from_iso("2026-12-18T09:00:00.000Z")
+        );
+        assert_eq!(ms_from_iso("2026-12-18 09:00:00Z"), None);
+        assert_eq!(ms_from_iso("garbage"), None);
+    }
 }
 
 #[cfg(test)]

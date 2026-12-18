@@ -25,6 +25,6 @@ pub(crate) mod testkit;
 
 pub use caller::{Caller, CallerRun};
 pub use config::DaemonConfig;
-pub use daemon::{Daemon, Outcome, run_foreground};
+pub use daemon::{Bound, Daemon, Outcome, assemble, run_foreground};
 pub use domain::{BoxFuture, Call, CallOptions, Domain, Registry};
 pub use runtime::{Phase, RunRegistry, Runtime};
