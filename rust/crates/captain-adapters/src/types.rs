@@ -1,0 +1,532 @@
+//! The adapter interface (TECH_DESIGN §8.1, revised after the M0 spike, docs/spikes/M0.md §11),
+//! ported from packages/adapters/src/types.ts. Adapters only translate: how to launch, how to
+//! encode a message, how to read signals. The daemon's supervisor owns the processes and must
+//! uphold these rules for every adapter:
+//!
+//! - One live process per `session_ref`. Claude lets two processes resume the same session
+//!   silently, and both then write the transcript; the supervisor is the only lock.
+//! - Spawn with exactly `LaunchPlan::env`. Never inherit the daemon's environment: inherited
+//!   `CLAUDE_CODE_*` variables change the agent's behaviour.
+//! - Satisfy every precondition before spawning, or raise an ask instead of spawning.
+//! - A long-lived headless run that exits with code 1 after its stdin was closed ended normally.
+//! - Use the per-run inbox path from the plan; never scan the agent's own socket registry.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// An agent role. The protocol's `Role` adds the non-agent callers (user, external).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRole {
+    Captain,
+    Leader,
+    Worker,
+    Verifier,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Queued,
+    Starting,
+    Working,
+    Idle,
+    WaitingPermission,
+    Errored,
+    Stuck,
+    Exited,
+    Killed,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    User,
+    Agent,
+    System,
+    CaptainSay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PermissionMode {
+    Default,
+    AcceptEdits,
+    DontAsk,
+    Plan,
+}
+
+impl PermissionMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::AcceptEdits => "acceptEdits",
+            Self::DontAsk => "dontAsk",
+            Self::Plan => "plan",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyLanguage {
+    Zh,
+    En,
+}
+
+/// Which tools of an MCP server run without asking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AutoApprove {
+    /// `true`: every tool.
+    All(bool),
+    Tools(Vec<String>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPolicy {
+    /// The tools that exist for the agent at all (`--tools`); `None` = adapter default.
+    pub allowed_tools: Option<Vec<String>>,
+    pub disallowed_tools: Option<Vec<String>>,
+    /// Permission rules that need no approval (`--allowedTools`), e.g. `Read`, `Bash(capi:*)`.
+    pub allow_rules: Option<Vec<String>>,
+    pub deny_rules: Option<Vec<String>>,
+    pub permission_mode: Option<PermissionMode>,
+    /// `Some(false)`: a sandboxed Bash command that fails is never retried outside the sandbox.
+    pub sandbox_escape: Option<bool>,
+    /// `Some(false)`: a sandboxed Bash command still needs an allow rule (a leader's lock).
+    pub sandbox_auto_allow: Option<bool>,
+    /// The cwd and its git directory are read-only (a leader).
+    pub read_only_cwd: Option<bool>,
+    /// Sandboxed commands may listen on localhost ports (workers, verifiers).
+    pub local_binding: Option<bool>,
+    pub append_prompt: Option<String>,
+    pub reply_language: Option<ReplyLanguage>,
+    /// Load none of the person's own MCP servers. Only an explicit `false` lets them in.
+    pub no_user_mcp: Option<bool>,
+    /// MCP servers for this run, secrets filled in. Written to a file only this run reads.
+    pub mcp_servers: Option<serde_json::Map<String, Value>>,
+    pub mcp_auto_approve: Option<BTreeMap<String, AutoApprove>>,
+    /// Load `~/.claude/settings.json` (hooks, plugins). Off by default.
+    pub load_user_settings: Option<bool>,
+    pub max_budget_usd: Option<f64>,
+    pub max_turns: Option<u32>,
+}
+
+/// What the agent sandbox must allow and deny (§22.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSpec {
+    pub captain_home: String,
+    /// The daemon socket: the one Unix socket an agent may connect to.
+    pub socket_path: String,
+    pub user_home: String,
+    /// The repository's common git directory: writable, its hooks and config not.
+    pub git_common_dir: Option<String>,
+    /// Git directories of local origins the run pushes to.
+    pub push_dirs: Option<Vec<String>>,
+    pub allowed_domains: Vec<String>,
+    pub secret_files: Option<Vec<String>>,
+    pub allow_escape: Option<bool>,
+    pub auto_allow: Option<bool>,
+    pub read_only_dirs: Option<Vec<String>>,
+    pub allow_local_binding: Option<bool>,
+    pub ssh_agent_socket: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Git,
+    Plain,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpawnSpec {
+    pub run_id: String,
+    pub role: AgentRole,
+    /// First message. Empty: none, the agent waits for one.
+    pub brief: String,
+    pub model: String,
+    pub effort: Option<String>,
+    pub cwd: String,
+    pub place: Option<Place>,
+    /// Continue `session_ref` instead of starting it.
+    pub resume: Option<Resume>,
+    /// Force an interactive terminal for a role that would otherwise run headless.
+    pub interactive: Option<bool>,
+    pub policy: RunPolicy,
+    /// The `capi` binary hooks call (same build as the daemon).
+    pub cap_path: String,
+    /// `None`: no sandbox (the fake agent in tests, `CAPTAIN_SANDBOX=0`).
+    pub sandbox: Option<SandboxSpec>,
+    /// Where the adapter may write per-run files (settings, inbox socket).
+    pub run_dir: String,
+    pub session_ref: String,
+    /// The daemon's environment; only an allow-list is copied.
+    pub host_env: BTreeMap<String, String>,
+    /// `CAPTAIN_RUN_ID`, `CAPTAIN_RUN_TOKEN`, `CAPTAIN_SOCK`…, added as is.
+    pub captain_env: BTreeMap<String, String>,
+    pub agent_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchKind {
+    /// Interactive TUI in a pty.
+    Pty,
+    /// Pipes + structured stream.
+    Headless,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupFile {
+    pub path: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Precondition {
+    /// Claude shows a trust dialog for every new directory; its default choice exits.
+    WorkspaceTrust { path: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchPlan {
+    pub kind: LaunchKind,
+    pub file: String,
+    pub args: Vec<String>,
+    /// The complete environment. Not merged over the daemon's.
+    pub env: BTreeMap<String, String>,
+    pub cwd: String,
+    pub session_ref: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inbox_path: Option<String>,
+    /// Launched without a first message: its session start means idle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle_at_start: bool,
+    /// Headless only: JSON lines written to stdin right after spawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdin_lines: Option<Vec<Value>>,
+    pub setup_files: Vec<SetupFile>,
+    pub preconditions: Vec<Precondition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageSource {
+    /// The person's own words.
+    User,
+    /// Captain, another agent or the daemon: must never pass as the person.
+    Relay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Now,
+    Next,
+    Later,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxMessage {
+    pub role: String,
+    pub content: String,
+}
+
+/// Claude's cross-session inbox frame, one JSON line on the inbox socket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxFrame {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub session_id: String,
+    pub message: InboxMessage,
+    pub msg_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+}
+
+/// How to deliver text, an interrupt or an exit request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "via", rename_all = "snake_case")]
+pub enum SendAction {
+    Socket {
+        path: String,
+        frame: InboxFrame,
+    },
+    /// One JSON line on a headless run's stdin.
+    Stdin {
+        line: Value,
+    },
+    /// Typed into the terminal; only at an empty input prompt.
+    #[serde(rename_all = "camelCase")]
+    Pty {
+        bytes: String,
+        require_input_prompt: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub row: usize,
+    pub col: usize,
+}
+
+/// Read-only view of a run's screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenProbe {
+    pub lines: Vec<String>,
+    pub cursor: Cursor,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// A raw native signal: a hook payload, one stream-json line, or a look at the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RawSignal {
+    /// Hook event name (`Stop`, `PostToolUse`…) or `statusline`.
+    Hook {
+        name: String,
+        data: Value,
+    },
+    Stream {
+        data: Value,
+    },
+    Screen(ScreenProbe),
+}
+
+/// What the adapter knows about the run it translates for.
+#[derive(Debug, Clone, Copy)]
+pub struct RunContext<'a> {
+    pub run_id: &'a str,
+    pub state: RunState,
+    pub plan: &'a LaunchPlan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalDecision {
+    pub allow: bool,
+    /// Told to the agent with a denial.
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalSource {
+    Hooks,
+    Stream,
+    Heuristic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Approvals {
+    /// An ask is only a reminder to answer in the terminal.
+    Notify,
+    /// The hook stays open until the person decides; its output carries the decision.
+    Decide,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub resume: bool,
+    pub signals: SignalSource,
+    pub tool_allow_list: bool,
+    pub approvals: Approvals,
+    pub headless: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ref {
+    pub kind: RefKind,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefKind {
+    Pr,
+    Url,
+    File,
+    Commit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionSource {
+    Startup,
+    Resume,
+    Fork,
+    Clear,
+    Compact,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedKind {
+    WorkspaceTrust,
+    Network,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    RateLimit,
+    Api,
+    Auth,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageSource {
+    Statusline,
+    Stream,
+}
+
+/// Agent-neutral events (§8.1). Everything else in the daemon consumes only these and never reads
+/// raw agent fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum AgentEvent {
+    #[serde(rename_all = "camelCase")]
+    SessionStarted {
+        session_ref: String,
+        source: SessionSource,
+    },
+    /// Input that starts or joins a turn.
+    #[serde(rename_all = "camelCase")]
+    UserInput {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        msg_id: Option<String>,
+        mid_turn: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        origin: Option<Origin>,
+    },
+    TurnStarted,
+    AssistantText {
+        text: String,
+    },
+    ToolCall {
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answers: Option<Vec<String>>,
+        summary: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ok: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refs: Option<Vec<Ref>>,
+    },
+    #[serde(rename_all = "camelCase")]
+    TurnEnded {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_message: Option<String>,
+        background_work: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    NeedsApproval {
+        request_id: String,
+        tool: String,
+        detail: String,
+    },
+    Blocked {
+        kind: BlockedKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    Error {
+        kind: ErrorKind,
+        message: String,
+        retryable: bool,
+    },
+    Interrupted,
+    SessionEnded {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// Cost and context, cumulative for the session.
+    #[serde(rename_all = "camelCase")]
+    Usage {
+        source: UsageSource,
+        estimate: bool,
+        #[serde(skip_serializing_if = "Option::is_none", serialize_with = "js_number")]
+        cost_usd: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tokens_in: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tokens_out: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ctx_tokens: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ctx_window: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none", serialize_with = "js_number")]
+        ctx_pct: Option<f64>,
+    },
+}
+
+/// The error type of adapters: a plan that cannot be made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanError(pub String);
+
+impl std::fmt::Display for PlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PlanError {}
+
+/// One agent kind. Implementations hold per-run translation state, so they are shared, not copied.
+pub trait Adapter: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn capabilities(&self) -> Capabilities;
+    fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError>;
+    /// Ways to deliver a message, tried in order. `msg_id` lets the daemon match the resulting
+    /// `user_input` to the delivery.
+    fn send(
+        &self,
+        ctx: &RunContext<'_>,
+        text: &str,
+        msg_id: &str,
+        from: MessageSource,
+    ) -> Result<Vec<SendAction>, PlanError>;
+    fn interrupt(&self, ctx: &RunContext<'_>) -> Option<SendAction>;
+    /// Ways to end the session, tried in order before signals.
+    fn exit(&self, ctx: &RunContext<'_>) -> Vec<SendAction>;
+    /// Native signals → neutral events. Never fails on unknown input.
+    fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent>;
+    /// pty delivery only happens at an empty input prompt (§6.2).
+    fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool;
+    /// What the waiting approval hook prints to hand the agent a decision.
+    fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
+    /// Drop per-run translation state once the run is over.
+    fn forget(&self, run_id: &str);
+}
+
+/// Numbers as JavaScript writes them: a whole number has no fraction (`6`, not `6.0`).
+#[allow(clippy::ref_option, clippy::cast_possible_truncation)]
+fn js_number<S: serde::Serializer>(n: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
+    match n {
+        Some(v) if v.fract() == 0.0 && v.abs() < 9e15 => s.serialize_i64(*v as i64),
+        Some(v) => s.serialize_f64(*v),
+        None => s.serialize_none(),
+    }
+}

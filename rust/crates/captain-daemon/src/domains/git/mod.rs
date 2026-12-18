@@ -1,0 +1,6 @@
+//! The git domain (TECH_DESIGN §4.4): the daemon's only way to run git and gh, worktrees per task,
+//! integration of finished subtasks and the draft PR of a finished tree.
+
+pub mod cmd;
+
+pub use cmd::{GhOptions, GitError, GitOptions, git, git_ok, run_gh, safe_args};

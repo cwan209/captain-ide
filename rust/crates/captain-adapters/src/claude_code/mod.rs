@@ -1,0 +1,171 @@
+//! The Claude Code adapter (TECH_DESIGN §8.2), ported from packages/adapters/src/claude-code.
+
+pub mod approval;
+pub mod launch;
+pub mod role_prompt;
+pub mod sandbox;
+pub mod screen;
+pub mod settings;
+pub mod tool_summary;
+pub mod translate;
+
+use serde_json::json;
+
+use crate::types::{
+    Adapter, ApprovalDecision, Approvals, Capabilities, InboxFrame, InboxMessage, LaunchKind,
+    LaunchPlan, MessageSource, PlanError, Priority, RawSignal, RunContext, ScreenProbe, SendAction,
+    SignalSource, SpawnSpec,
+};
+
+/// Strip ESC and other C0/C1 controls: an embedded `ESC[201~` would end a bracketed paste early.
+#[must_use]
+pub fn strip_controls(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            let u = u32::from(*c);
+            !(u <= 0x08 || (0x0b..=0x1f).contains(&u) || (0x7f..=0x9f).contains(&u))
+        })
+        .collect()
+}
+
+/// Typed as one paste, so newlines in the text don't submit early; `\r` then submits it.
+#[must_use]
+pub fn bracketed_paste(text: &str) -> String {
+    format!("\u{1b}[200~{}\u{1b}[201~\r", strip_controls(text))
+}
+
+/// Claude frames an inbox message as a peer's and suggests replying with `SendMessage`, which no
+/// one can receive (Mac mini 12/17, #182).
+pub const INBOX_REPLY_NOTE: &str = "(Delivered by the Captain daemon. Nobody can receive a SendMessage reply to this, and none is needed to acknowledge it. To ask a question, use `capi ask create`; to record something on your task, use `capi task log`.)";
+
+#[derive(Debug, Default)]
+pub struct ClaudeCode {
+    translator: translate::Translator,
+}
+
+impl ClaudeCode {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+fn inbox_path<'a>(ctx: &RunContext<'a>) -> Result<&'a str, PlanError> {
+    ctx.plan
+        .inbox_path
+        .as_deref()
+        .ok_or_else(|| PlanError(format!("run {} has no inbox socket", ctx.run_id)))
+}
+
+impl Adapter for ClaudeCode {
+    fn id(&self) -> &'static str {
+        "claude-code"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            resume: true,
+            signals: SignalSource::Hooks,
+            tool_allow_list: true,
+            approvals: Approvals::Decide,
+            headless: true,
+        }
+    }
+
+    fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
+        launch::plan(spec)
+    }
+
+    fn send(
+        &self,
+        ctx: &RunContext<'_>,
+        text: &str,
+        msg_id: &str,
+        from: MessageSource,
+    ) -> Result<Vec<SendAction>, PlanError> {
+        if ctx.plan.kind == LaunchKind::Headless {
+            return Ok(vec![SendAction::Stdin {
+                line: launch::user_line(text),
+            }]);
+        }
+        // The inbox delivers between tool calls while working and starts a turn when idle, but
+        // Claude frames every inbox message as another session's: right for Captain and agents.
+        let path = inbox_path(ctx)?;
+        let inbox = |content: String| SendAction::Socket {
+            path: path.to_owned(),
+            frame: InboxFrame {
+                kind: "user".into(),
+                session_id: ctx.plan.session_ref.clone(),
+                message: InboxMessage {
+                    role: "user".into(),
+                    content,
+                },
+                msg_id: msg_id.to_owned(),
+                priority: Some(Priority::Next),
+            },
+        };
+        if from == MessageSource::Relay {
+            return Ok(vec![inbox(format!("{text}\n\n{INBOX_REPLY_NOTE}"))]);
+        }
+        // The person's words are typed into the terminal, which Claude records as the human's
+        // turn. With a dialog open it is not at a prompt: the inbox still carries the words.
+        Ok(vec![
+            SendAction::Pty {
+                bytes: bracketed_paste(text),
+                require_input_prompt: true,
+            },
+            inbox(text.to_owned()),
+        ])
+    }
+
+    fn interrupt(&self, ctx: &RunContext<'_>) -> Option<SendAction> {
+        // Esc interrupts a TUI only while working, never at an empty prompt, and pty sends need
+        // one; interactive interrupts stay with the person who took over.
+        (ctx.plan.kind == LaunchKind::Headless).then(|| SendAction::Stdin {
+            line: json!({
+                "type": "control_request",
+                "request_id": format!("int-{}", ctx.run_id),
+                "request": { "subtype": "interrupt" },
+            }),
+        })
+    }
+
+    fn exit(&self, ctx: &RunContext<'_>) -> Vec<SendAction> {
+        // Headless: the supervisor closes stdin (exit code 1 then counts as a normal end).
+        if ctx.plan.kind == LaunchKind::Headless {
+            return Vec::new();
+        }
+        vec![SendAction::Pty {
+            bytes: "/exit\r".into(),
+            require_input_prompt: true,
+        }]
+    }
+
+    fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<crate::types::AgentEvent> {
+        self.translator.translate(raw, ctx)
+    }
+
+    fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
+        screen::is_at_input_prompt(screen)
+    }
+
+    fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
+        // PermissionRequest decision control (code.claude.com/docs/en/hooks).
+        let d = if decision.allow {
+            json!({ "behavior": "allow" })
+        } else {
+            json!({
+                "behavior": "deny",
+                "message": decision.message.clone().unwrap_or_else(|| "Denied by the user in Captain.".into()),
+            })
+        };
+        Some(
+            json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } })
+                .to_string(),
+        )
+    }
+
+    fn forget(&self, run_id: &str) {
+        self.translator.forget(run_id);
+    }
+}
