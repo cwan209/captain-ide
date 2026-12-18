@@ -35,6 +35,8 @@ pub struct SavedWindow {
 pub struct SavedPane {
     pub tag: Option<String>,
     pub cwd: Option<String>,
+    #[serde(default)]
+    pub no_split: bool,
 }
 
 impl Saved {
@@ -90,6 +92,7 @@ mod tests {
             SavedPane {
                 tag: Some("sidebar".into()),
                 cwd: Some("/tmp".into()),
+                no_split: true,
             },
         );
         panes.insert(2, SavedPane::default());
