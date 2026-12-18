@@ -1,0 +1,301 @@
+//! Drives the real `capi-mux` binary inside a pty, with a second emulator standing in for the
+//! user's terminal, and reads the screen the way a person would see it.
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::vte::ansi::Processor;
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+#[derive(Clone)]
+struct Replies(Sender<String>);
+impl EventListener for Replies {
+    fn send_event(&self, e: Event) {
+        if let Event::PtyWrite(s) = e {
+            let _ = self.0.send(s);
+        }
+    }
+}
+
+struct Size(usize, usize);
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.1
+    }
+    fn screen_lines(&self) -> usize {
+        self.1
+    }
+    fn columns(&self) -> usize {
+        self.0
+    }
+}
+
+struct Outer {
+    term: Arc<Mutex<Term<Replies>>>,
+    writer: Box<dyn Write + Send>,
+    replies: Receiver<String>,
+    socket: PathBuf,
+    _dir: TempDir,
+}
+
+struct TempDir(PathBuf);
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const COLS: u16 = 100;
+const ROWS: u16 = 30;
+
+impl Outer {
+    fn start(argv: &[&str]) -> Outer {
+        let dir = std::env::temp_dir().join(format!(
+            "capi-mux-e2e-{}-{}",
+            std::process::id(),
+            rand_suffix()
+        ));
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        let socket = dir.join("s");
+        Outer::start_on(argv, dir, socket)
+    }
+
+    fn start_on(argv: &[&str], dir: PathBuf, socket: PathBuf) -> Outer {
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: ROWS,
+                cols: COLS,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_capi-mux"));
+        cmd.args(["--socket", socket.to_str().expect("utf8")]);
+        cmd.arg("attach");
+        if !argv.is_empty() {
+            cmd.arg("--");
+            cmd.args(argv);
+        }
+        cmd.env("SHELL", "/bin/sh");
+        cmd.env("PS1", "$ ");
+        cmd.env("ENV", "");
+        cmd.cwd(&dir);
+        pair.slave.spawn_command(cmd).expect("spawn");
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        let writer = pair.master.take_writer().expect("writer");
+        let (rtx, rrx) = mpsc::channel();
+        let term = Arc::new(Mutex::new(Term::new(
+            Config {
+                kitty_keyboard: true,
+                ..Config::default()
+            },
+            &Size(usize::from(COLS), usize::from(ROWS)),
+            Replies(rtx),
+        )));
+        let t2 = Arc::clone(&term);
+        thread::spawn(move || {
+            let _keep = pair.master;
+            let mut p: Processor = Processor::new();
+            let mut buf = [0u8; 65536];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let Ok(mut t) = t2.lock() else { return };
+                p.advance(&mut *t, &buf[..n]);
+            }
+        });
+        Outer {
+            term,
+            writer,
+            replies: rrx,
+            socket,
+            _dir: TempDir(dir),
+        }
+    }
+
+    fn pump(&mut self) {
+        while let Ok(r) = self.replies.try_recv() {
+            let _ = self.writer.write_all(r.as_bytes());
+        }
+    }
+
+    fn send(&mut self, s: &str) {
+        self.pump();
+        self.writer.write_all(s.as_bytes()).expect("write");
+        self.writer.flush().expect("flush");
+        thread::sleep(Duration::from_millis(60));
+    }
+
+    fn screen(&self) -> Vec<String> {
+        let t = self.term.lock().expect("lock");
+        let g = t.grid();
+        (0..g.screen_lines())
+            .map(|y| {
+                let row = &g[Line(y as i32)];
+                let mut s = String::new();
+                for x in 0..g.columns() {
+                    let c = &row[Column(x)];
+                    if c.flags
+                        .contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER)
+                    {
+                        continue;
+                    }
+                    s.push(c.c);
+                }
+                s.trim_end().to_string()
+            })
+            .collect()
+    }
+
+    fn wait_for(&mut self, what: &str, f: impl Fn(&[String]) -> bool) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.pump();
+            let s = self.screen();
+            if f(&s) {
+                return s;
+            }
+            if Instant::now() > deadline {
+                panic!("timed out waiting for {what}; screen:\n{}", s.join("\n"));
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    fn border_col(screen: &[String], row: usize) -> Option<usize> {
+        screen.get(row)?.chars().position(|c| c == '│')
+    }
+}
+
+impl Drop for Outer {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new(env!("CARGO_BIN_EXE_capi-mux"))
+            .args([
+                "--socket",
+                self.socket.to_str().unwrap_or_default(),
+                "kill-server",
+            ])
+            .output();
+    }
+}
+
+fn rand_suffix() -> usize {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as usize)
+        .unwrap_or(0)
+}
+
+#[test]
+fn shell_runs_and_shows_cjk() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("echo 'hi 中文 ok'\r");
+    o.wait_for("echo output", |s| s.iter().any(|l| l == "hi 中文 ok"));
+}
+
+#[test]
+fn split_drag_and_close() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("\x02%");
+    let s = o.wait_for("vertical border", |s| Outer::border_col(s, 0).is_some());
+    let col = Outer::border_col(&s, 0).unwrap_or(0);
+    assert!((48..=51).contains(&col), "border at {col}");
+
+    // The new pane has focus; type there and see it right of the border.
+    o.send("echo right-side\r");
+    o.wait_for("text in right pane", |s| {
+        s.iter()
+            .any(|l| l.find("right-side").is_some_and(|i| i > col))
+    });
+
+    // Drag the border with the mouse from its column to column 20.
+    o.send(&format!("\x1b[<0;{};5M", col + 1));
+    o.send("\x1b[<32;30;5M");
+    o.send("\x1b[<32;21;5M");
+    o.send("\x1b[<0;21;5m");
+    o.wait_for("border moved", |s| Outer::border_col(s, 0) == Some(20));
+
+    // Keyboard resize moves it back to the right.
+    o.send("\x02\x1b[1;5C");
+    o.wait_for("border nudged", |s| {
+        Outer::border_col(s, 0).is_some_and(|c| c > 20)
+    });
+
+    // Split the right pane top/bottom, then close it with exit.
+    o.send("\x02\"");
+    o.wait_for("horizontal border", |s| s.iter().any(|l| l.contains("───")));
+    o.send("exit\r");
+    o.wait_for("pane gone", |s| !s.iter().any(|l| l.contains("───")));
+}
+
+#[test]
+fn click_focuses_pane() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("\x02%");
+    o.wait_for("border", |s| Outer::border_col(s, 0).is_some());
+    // Click in the left pane and type there.
+    o.send("\x1b[<0;5;10M\x1b[<0;5;10m");
+    o.send("echo left-side\r");
+    o.wait_for("text in left pane", |s| {
+        s.iter()
+            .any(|l| l.find("left-side").is_some_and(|i| i < 20))
+    });
+}
+
+#[test]
+fn throughput_flood_renders_last_line() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    let start = Instant::now();
+    o.send("seq 1 200000; echo DONE-FLOOD\r");
+    o.wait_for("flood finished", |s| s.iter().any(|l| l == "DONE-FLOOD"));
+    let took = start.elapsed();
+    eprintln!("200k lines through the mux in {took:?}");
+    assert!(took < Duration::from_secs(10));
+}
+
+#[test]
+fn detach_and_reattach_keeps_pane() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("echo before-detach\r");
+    o.wait_for("echo", |s| s.iter().any(|l| l == "before-detach"));
+    o.send("\x02d");
+    o.wait_for("detached", |s| {
+        s.iter().any(|l| l.contains("[capi-mux: detached]"))
+    });
+    // A new client on the same socket sees the same pane, still running.
+    let dir = std::env::temp_dir().join(format!("capi-mux-e2e-re-{}", rand_suffix()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut o2 = Outer::start_on(&[], dir, o.socket.clone());
+    o2.send("echo after-reattach\r");
+    o2.wait_for("same shell", |s| {
+        s.iter().any(|l| l == "before-detach") && s.iter().any(|l| l == "after-reattach")
+    });
+}
+
+/// Manual check: `cargo test --test e2e claude_screen -- --ignored --nocapture` prints what Claude
+/// Code draws inside a pane next to a shell.
+#[test]
+#[ignore]
+fn claude_screen() {
+    let mut o = Outer::start(&["/bin/sh"]);
+    o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+    o.send("\x02%");
+    o.send("claude\r");
+    thread::sleep(Duration::from_secs(8));
+    o.pump();
+    println!("{}", o.screen().join("\n"));
+}
