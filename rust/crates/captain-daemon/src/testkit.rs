@@ -75,7 +75,16 @@ pub fn set_intent(store: &Store, id: &str, intent: TaskIntent) -> Task {
 
 /// `git` in `dir` with a fixed identity, panicking on failure.
 pub fn sh_git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let mut cmd = Command::new("git");
+    // Under a git hook (pre-push runs these tests) GIT_DIR and friends point at the repository
+    // being pushed: without this, `git init`/`commit` here rewrote the real one (core.bare=true,
+    // an "init" commit on HEAD). The product's git runner strips them the same way.
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(k);
+        }
+    }
+    let out = cmd
         .args([
             "-c",
             "user.name=t",
