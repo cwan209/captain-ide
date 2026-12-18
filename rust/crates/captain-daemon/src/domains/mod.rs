@@ -6,6 +6,7 @@ pub mod code;
 pub mod git;
 pub mod limits;
 pub mod nullable;
+pub mod plans;
 pub mod policies;
 pub mod proc;
 pub mod system;

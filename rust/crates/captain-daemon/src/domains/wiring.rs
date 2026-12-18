@@ -7,6 +7,7 @@ use super::git::integration::Integration;
 use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
 use super::limits::Limiter;
+use super::plans::{CommentRouting, PlanReviews};
 use super::system::AgentLimits;
 use super::tasks::Tasks;
 use super::workspace_config;
@@ -24,6 +25,8 @@ pub struct TaskDomains {
     pub limits: Arc<Limiter>,
     pub integration: Arc<Integration>,
     pub ship: Arc<ShipTrees>,
+    pub comments: Arc<CommentRouting>,
+    pub reviews: Arc<PlanReviews>,
 }
 
 impl TaskDomains {
@@ -58,6 +61,8 @@ impl TaskDomains {
             Arc::clone(&asks),
         );
         let ship = ShipTrees::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
+        let comments = CommentRouting::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&asks));
+        let reviews = PlanReviews::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&comments));
         Self {
             worktrees,
             asks,
@@ -65,6 +70,8 @@ impl TaskDomains {
             limits,
             integration,
             ship,
+            comments,
+            reviews,
         }
     }
 
@@ -76,6 +83,8 @@ impl TaskDomains {
             Arc::clone(&self.tasks) as Arc<dyn Domain>,
             Arc::clone(&self.integration) as Arc<dyn Domain>,
             Arc::clone(&self.ship) as Arc<dyn Domain>,
+            Arc::clone(&self.comments) as Arc<dyn Domain>,
+            Arc::clone(&self.reviews) as Arc<dyn Domain>,
         ]
     }
 
