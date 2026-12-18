@@ -1,0 +1,444 @@
+{
+  "schema": [
+    {
+      "type": "table",
+      "name": "asks",
+      "tbl_name": "asks",
+      "sql": "CREATE TABLE asks (\n  id               TEXT PRIMARY KEY,\n  task_id          TEXT REFERENCES tasks(id),\n  run_id           TEXT REFERENCES runs(id),\n  kind             TEXT NOT NULL,\n  route_to         TEXT NOT NULL,\n  author           TEXT NOT NULL,\n  body             TEXT NOT NULL,\n  answer           TEXT,\n  decision_wiki_id TEXT,\n  state            TEXT NOT NULL CHECK (state IN ('open', 'answered', 'dismissed')),\n  created_at       TEXT NOT NULL,\n  answered_at      TEXT\n, request_id TEXT, closed_by TEXT, close_reason TEXT) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "asks_open",
+      "tbl_name": "asks",
+      "sql": "CREATE INDEX asks_open ON asks(state, route_to)"
+    },
+    {
+      "type": "index",
+      "name": "asks_request",
+      "tbl_name": "asks",
+      "sql": "CREATE INDEX asks_request ON asks(run_id, request_id) WHERE request_id IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "asks_task",
+      "tbl_name": "asks",
+      "sql": "CREATE INDEX asks_task ON asks(task_id)"
+    },
+    {
+      "type": "table",
+      "name": "captain_messages",
+      "tbl_name": "captain_messages",
+      "sql": "CREATE TABLE captain_messages (\n  id         TEXT PRIMARY KEY,\n  run_id     TEXT NOT NULL REFERENCES runs(id),\n  turn_id    TEXT NOT NULL,\n  origin     TEXT NOT NULL CHECK (origin IN ('user', 'agent', 'system', 'captain_say')),\n  kind       TEXT NOT NULL CHECK (kind IN ('user_text', 'assistant_text', 'tool_call', 'event')),\n  body       TEXT NOT NULL,\n  ok         INTEGER,\n  created_at TEXT NOT NULL\n) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "captain_messages_turn",
+      "tbl_name": "captain_messages",
+      "sql": "CREATE INDEX captain_messages_turn ON captain_messages(turn_id)"
+    },
+    {
+      "type": "table",
+      "name": "checkpoints",
+      "tbl_name": "checkpoints",
+      "sql": "CREATE TABLE checkpoints (\n  id         TEXT PRIMARY KEY,\n  created_at TEXT NOT NULL,\n  run_id     TEXT,\n  note       TEXT NOT NULL,\n  digest     TEXT NOT NULL,\n  rotate     INTEGER NOT NULL\n) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "cleanup_jobs",
+      "tbl_name": "cleanup_jobs",
+      "sql": "CREATE TABLE cleanup_jobs (\n  id         TEXT PRIMARY KEY,\n  created_at TEXT NOT NULL,\n  items      TEXT NOT NULL,\n  state      TEXT NOT NULL CHECK (state IN ('pending', 'done', 'needs_attention'))\n) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "cleanup_jobs_state",
+      "tbl_name": "cleanup_jobs",
+      "sql": "CREATE INDEX cleanup_jobs_state ON cleanup_jobs(state)"
+    },
+    {
+      "type": "table",
+      "name": "comment_threads",
+      "tbl_name": "comment_threads",
+      "sql": "CREATE TABLE comment_threads (\n  id TEXT PRIMARY KEY,\n  task_id TEXT NOT NULL,\n  root_id TEXT NOT NULL,\n  field TEXT NOT NULL,\n  quote TEXT NOT NULL,\n  prefix TEXT NOT NULL,\n  suffix TEXT NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('open', 'resolved')),\n  label TEXT,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n)"
+    },
+    {
+      "type": "index",
+      "name": "comment_threads_root",
+      "tbl_name": "comment_threads",
+      "sql": "CREATE INDEX comment_threads_root ON comment_threads(root_id)"
+    },
+    {
+      "type": "index",
+      "name": "comment_threads_task",
+      "tbl_name": "comment_threads",
+      "sql": "CREATE INDEX comment_threads_task ON comment_threads(task_id)"
+    },
+    {
+      "type": "table",
+      "name": "comments",
+      "tbl_name": "comments",
+      "sql": "CREATE TABLE comments (\n  id TEXT PRIMARY KEY,\n  thread_id TEXT NOT NULL REFERENCES comment_threads(id),\n  author TEXT NOT NULL,\n  body TEXT NOT NULL,\n  created_at TEXT NOT NULL\n)"
+    },
+    {
+      "type": "index",
+      "name": "comments_thread",
+      "tbl_name": "comments",
+      "sql": "CREATE INDEX comments_thread ON comments(thread_id)"
+    },
+    {
+      "type": "table",
+      "name": "events",
+      "tbl_name": "events",
+      "sql": "CREATE TABLE events (\n  seq        INTEGER PRIMARY KEY AUTOINCREMENT,\n  ts         TEXT NOT NULL,\n  actor      TEXT NOT NULL,\n  type       TEXT NOT NULL,\n  entity     TEXT NOT NULL,\n  entity_id  TEXT NOT NULL,\n  payload    TEXT NOT NULL,\n  cmd_id     TEXT\n) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "events_cmd",
+      "tbl_name": "events",
+      "sql": "CREATE INDEX events_cmd ON events(cmd_id)"
+    },
+    {
+      "type": "index",
+      "name": "events_entity",
+      "tbl_name": "events",
+      "sql": "CREATE INDEX events_entity ON events(entity, entity_id, seq)"
+    },
+    {
+      "type": "table",
+      "name": "idempotency",
+      "tbl_name": "idempotency",
+      "sql": "CREATE TABLE idempotency (\n  actor       TEXT NOT NULL,\n  key         TEXT NOT NULL,\n  method      TEXT NOT NULL,\n  params_hash TEXT NOT NULL,\n  result      TEXT NOT NULL,\n  ts          TEXT NOT NULL,\n  PRIMARY KEY (actor, key)\n) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "meta",
+      "tbl_name": "meta",
+      "sql": "CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "plans",
+      "tbl_name": "plans",
+      "sql": "CREATE TABLE plans (\n  task_id TEXT PRIMARY KEY REFERENCES tasks(id),\n  prose TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  updated_at TEXT NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "runs",
+      "tbl_name": "runs",
+      "sql": "CREATE TABLE runs (\n  id               TEXT PRIMARY KEY,\n  task_id          TEXT REFERENCES tasks(id),\n  role             TEXT NOT NULL CHECK (role IN ('captain', 'leader', 'worker', 'verifier')),\n  adapter          TEXT NOT NULL,\n  model            TEXT NOT NULL,\n  effort           TEXT,\n  cwd              TEXT NOT NULL,\n  session_ref      TEXT,\n  resumed_from     TEXT REFERENCES runs(id),\n  pid              INTEGER,\n  pgid             INTEGER,\n  sid              INTEGER,\n  pid_start        TEXT,\n  daemon_epoch     INTEGER,\n  state            TEXT NOT NULL,\n  confidence       TEXT NOT NULL CHECK (confidence IN ('certain', 'guessed')),\n  taken_over       INTEGER NOT NULL DEFAULT 0,\n  run_token        TEXT NOT NULL,\n  last_signal      TEXT,\n  last_signal_at   TEXT,\n  last_output_at   TEXT,\n  log_path         TEXT NOT NULL,\n  tokens_in        INTEGER NOT NULL DEFAULT 0,\n  tokens_out       INTEGER NOT NULL DEFAULT 0,\n  cost_usd         REAL,\n  cost_is_estimate INTEGER NOT NULL DEFAULT 1,\n  ctx_tokens       INTEGER,\n  ctx_window       INTEGER,\n  ctx_pct          REAL,\n  diff_stat        TEXT,\n  exit_code        INTEGER,\n  created_at       TEXT NOT NULL,\n  started_at       TEXT,\n  ended_at         TEXT\n, cost_base_usd REAL, purpose TEXT CHECK (purpose IN ('plan_check'))) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "runs_state",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX runs_state ON runs(state)"
+    },
+    {
+      "type": "index",
+      "name": "runs_task",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX runs_task ON runs(task_id, id)"
+    },
+    {
+      "type": "index",
+      "name": "runs_token",
+      "tbl_name": "runs",
+      "sql": "CREATE UNIQUE INDEX runs_token ON runs(run_token) WHERE run_token <> ''"
+    },
+    {
+      "type": "table",
+      "name": "sources",
+      "tbl_name": "sources",
+      "sql": "CREATE TABLE sources (\n  id             TEXT PRIMARY KEY,\n  name           TEXT NOT NULL UNIQUE,\n  kind           TEXT NOT NULL,\n  config         TEXT NOT NULL,\n  watch          TEXT,\n  interval_sec   INTEGER NOT NULL CHECK (interval_sec >= 60),\n  enabled        INTEGER NOT NULL DEFAULT 1,\n  state          TEXT NOT NULL DEFAULT 'ok' CHECK (state IN ('ok', 'error', 'backoff')),\n  last_error     TEXT,\n  last_polled_at TEXT,\n  created_at     TEXT NOT NULL\n) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "subscriptions",
+      "tbl_name": "subscriptions",
+      "sql": "CREATE TABLE subscriptions (\n  id         TEXT PRIMARY KEY,\n  task_id    TEXT REFERENCES tasks(id),\n  source_id  TEXT REFERENCES sources(id),\n  match      TEXT NOT NULL,\n  actions    TEXT NOT NULL,\n  created_by TEXT NOT NULL,\n  until      TEXT NOT NULL DEFAULT 'task_closed',\n  paused     INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL\n) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "subscriptions_task",
+      "tbl_name": "subscriptions",
+      "sql": "CREATE INDEX subscriptions_task ON subscriptions(task_id)"
+    },
+    {
+      "type": "table",
+      "name": "task_commits",
+      "tbl_name": "task_commits",
+      "sql": "CREATE TABLE task_commits (\n  task_id    TEXT NOT NULL REFERENCES tasks(id),\n  sha        TEXT NOT NULL,\n  run_id     TEXT REFERENCES runs(id),\n  created_at TEXT NOT NULL,\n  PRIMARY KEY (task_id, sha)\n) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "task_deps",
+      "tbl_name": "task_deps",
+      "sql": "CREATE TABLE task_deps (\n  blocker_id TEXT NOT NULL REFERENCES tasks(id),\n  blocked_id TEXT NOT NULL REFERENCES tasks(id),\n  PRIMARY KEY (blocker_id, blocked_id),\n  CHECK (blocker_id <> blocked_id)\n) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "task_deps_blocked",
+      "tbl_name": "task_deps",
+      "sql": "CREATE INDEX task_deps_blocked ON task_deps(blocked_id)"
+    },
+    {
+      "type": "table",
+      "name": "tasks",
+      "tbl_name": "tasks",
+      "sql": "CREATE TABLE tasks (\n  id            TEXT PRIMARY KEY,\n  parent_id     TEXT REFERENCES tasks(id),\n  ord           REAL NOT NULL,\n  title         TEXT NOT NULL,\n  brief         TEXT NOT NULL DEFAULT '',\n  acceptance    TEXT NOT NULL DEFAULT '',\n  phase         TEXT NOT NULL CHECK (phase IN ('draft', 'approved')),\n  archived_at   TEXT,\n  intent        TEXT NOT NULL CHECK (intent IN ('todo', 'blocked', 'verify', 'done', 'cancelled')),\n  model         TEXT,\n  effort        TEXT,\n  size          TEXT CHECK (size IN ('S', 'M', 'L')),\n  leader_run_id TEXT REFERENCES runs(id),\n  picked_run_id TEXT REFERENCES runs(id),\n  version       INTEGER NOT NULL DEFAULT 0,\n  created_at    TEXT NOT NULL,\n  updated_at    TEXT NOT NULL\n, repo TEXT, is_option INTEGER NOT NULL DEFAULT 0, no_repo INTEGER NOT NULL DEFAULT 0) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "tasks_parent",
+      "tbl_name": "tasks",
+      "sql": "CREATE INDEX tasks_parent ON tasks(parent_id, ord)"
+    },
+    {
+      "type": "table",
+      "name": "verdicts",
+      "tbl_name": "verdicts",
+      "sql": "CREATE TABLE verdicts (\n  id              TEXT PRIMARY KEY,\n  task_id         TEXT NOT NULL REFERENCES tasks(id),\n  run_id          TEXT REFERENCES runs(id),\n  verifier_run_id TEXT REFERENCES runs(id),\n  stage           TEXT NOT NULL CHECK (stage IN ('commands', 'verifier')),\n  result          TEXT NOT NULL CHECK (result IN ('pass', 'partial', 'fail')),\n  passed          INTEGER,\n  total           INTEGER,\n  summary         TEXT NOT NULL,\n  created_at      TEXT NOT NULL\n) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "verdicts_task",
+      "tbl_name": "verdicts",
+      "sql": "CREATE INDEX verdicts_task ON verdicts (task_id, created_at)"
+    },
+    {
+      "type": "table",
+      "name": "watch_state",
+      "tbl_name": "watch_state",
+      "sql": "CREATE TABLE watch_state (\n  source_id TEXT NOT NULL REFERENCES sources(id),\n  item_key  TEXT NOT NULL,\n  snapshot  TEXT NOT NULL,\n  version   TEXT,\n  seen_keys TEXT NOT NULL,\n  polled_at TEXT NOT NULL,\n  PRIMARY KEY (source_id, item_key)\n) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "worktrees",
+      "tbl_name": "worktrees",
+      "sql": "CREATE TABLE worktrees (\n  task_id    TEXT PRIMARY KEY REFERENCES tasks(id),\n  repo       TEXT NOT NULL,\n  path       TEXT NOT NULL UNIQUE,\n  branch     TEXT NOT NULL,\n  base_sha   TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  removed_at TEXT\n, merged_sha TEXT) STRICT"
+    }
+  ],
+  "seed": [
+    "INSERT INTO tasks (id, parent_id, ord, title, phase, intent, version, created_at, updated_at) VALUES ('t_00000000000000000000000000001001', NULL, 1, 'Old task', 'approved', 'todo', 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')",
+    "INSERT INTO runs (id, task_id, role, adapter, model, cwd, session_ref, state, confidence, run_token, log_path, cost_usd, created_at) VALUES ('r_00000000000000000000000000002000', 't_00000000000000000000000000001001', 'worker', 'claude-code', 'opus', '/w', 'sess-1', 'exited', 'certain', 'tok-0-0123456789abcdef', '/l/0', 1.5, '2026-12-01T00:00:00.000Z')",
+    "INSERT INTO runs (id, task_id, role, adapter, model, cwd, session_ref, state, confidence, run_token, log_path, cost_usd, created_at) VALUES ('r_00000000000000000000000000002001', 't_00000000000000000000000000001001', 'worker', 'claude-code', 'opus', '/w', 'sess-1', 'exited', 'certain', 'tok-1-0123456789abcdef', '/l/1', 2.25, '2026-12-01T00:01:00.000Z')",
+    "INSERT INTO runs (id, task_id, role, adapter, model, cwd, session_ref, state, confidence, run_token, log_path, cost_usd, created_at) VALUES ('r_00000000000000000000000000002002', 't_00000000000000000000000000001001', 'worker', 'claude-code', 'opus', '/w', 'sess-1', 'exited', 'certain', 'tok-2-0123456789abcdef', '/l/2', 0.75, '2026-12-01T00:02:00.000Z')",
+    "INSERT INTO runs (id, task_id, role, adapter, model, cwd, session_ref, state, confidence, run_token, log_path, cost_usd, created_at) VALUES ('r_00000000000000000000000000002009', 't_00000000000000000000000000001001', 'worker', 'claude-code', 'opus', '/w', 'sess-2', 'exited', 'certain', 'tok-9-0123456789abcdef', '/l/9', 0.5, '2026-12-01T00:09:00.000Z')",
+    "INSERT INTO asks (id, task_id, kind, route_to, author, body, state, created_at) VALUES ('a_00000000000000000000000000003001', 't_00000000000000000000000000001001', 'question', 'user', 'run:r_00000000000000000000000000002000', 'Which way?', 'open', '2026-12-01T00:10:00.000Z')"
+  ],
+  "fromVersion": 12,
+  "tables": {
+    "asks": [
+      {
+        "id": "a_00000000000000000000000000003001",
+        "task_id": "t_00000000000000000000000000001001",
+        "run_id": null,
+        "kind": "question",
+        "route_to": "user",
+        "author": "run:r_00000000000000000000000000002000",
+        "body": "Which way?",
+        "answer": null,
+        "decision_wiki_id": null,
+        "state": "open",
+        "created_at": "2026-12-01T00:10:00.000Z",
+        "answered_at": null,
+        "request_id": null,
+        "closed_by": null,
+        "close_reason": null
+      }
+    ],
+    "captain_messages": [],
+    "checkpoints": [],
+    "cleanup_jobs": [],
+    "comment_threads": [],
+    "comments": [],
+    "events": [],
+    "idempotency": [],
+    "meta": [],
+    "plans": [],
+    "runs": [
+      {
+        "id": "r_00000000000000000000000000002000",
+        "task_id": "t_00000000000000000000000000001001",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": "sess-1",
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "exited",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-0-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/l/0",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 1.5,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-01T00:00:00.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": null,
+        "purpose": null
+      },
+      {
+        "id": "r_00000000000000000000000000002001",
+        "task_id": "t_00000000000000000000000000001001",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": "sess-1",
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "exited",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-1-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/l/1",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.75,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-01T00:01:00.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": 1.5,
+        "purpose": null
+      },
+      {
+        "id": "r_00000000000000000000000000002002",
+        "task_id": "t_00000000000000000000000000001001",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": "sess-1",
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "exited",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-2-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/l/2",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.75,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-01T00:02:00.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": null,
+        "purpose": null
+      },
+      {
+        "id": "r_00000000000000000000000000002009",
+        "task_id": "t_00000000000000000000000000001001",
+        "role": "worker",
+        "adapter": "claude-code",
+        "model": "opus",
+        "effort": null,
+        "cwd": "/w",
+        "session_ref": "sess-2",
+        "resumed_from": null,
+        "pid": null,
+        "pgid": null,
+        "sid": null,
+        "pid_start": null,
+        "daemon_epoch": null,
+        "state": "exited",
+        "confidence": "certain",
+        "taken_over": 0,
+        "run_token": "tok-9-0123456789abcdef",
+        "last_signal": null,
+        "last_signal_at": null,
+        "last_output_at": null,
+        "log_path": "/l/9",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.5,
+        "cost_is_estimate": 1,
+        "ctx_tokens": null,
+        "ctx_window": null,
+        "ctx_pct": null,
+        "diff_stat": null,
+        "exit_code": null,
+        "created_at": "2026-12-01T00:09:00.000Z",
+        "started_at": null,
+        "ended_at": null,
+        "cost_base_usd": null,
+        "purpose": null
+      }
+    ],
+    "sources": [],
+    "subscriptions": [],
+    "task_commits": [],
+    "task_deps": [],
+    "tasks": [
+      {
+        "id": "t_00000000000000000000000000001001",
+        "parent_id": null,
+        "ord": 1,
+        "title": "Old task",
+        "brief": "",
+        "acceptance": "",
+        "phase": "approved",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-01T00:00:00.000Z",
+        "updated_at": "2026-12-01T00:00:00.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      }
+    ],
+    "verdicts": [],
+    "watch_state": [],
+    "worktrees": []
+  }
+}
