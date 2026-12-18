@@ -310,6 +310,26 @@ pub fn draw_borders(frame: &mut Frame, borders: &[(Rect, Split)], focus: Rect) {
     }
 }
 
+const ZWJ: char = '\u{200d}';
+
+fn is_skin_tone(c: char) -> bool {
+    ('\u{1f3fb}'..='\u{1f3ff}').contains(&c)
+}
+
+/// Columns covered by the emoji sequence starting at wide cell `x`: one wide cell normally,
+/// more when cells are joined by ZWJ or followed by a skin-tone modifier.
+fn cluster_span(row: &[FCell], x: usize, end: usize) -> usize {
+    let mut j = x;
+    while row[j].width == 1 && j + 2 < end && row[j + 2].width == 1 {
+        let joined = row[j].zw.as_ref().is_some_and(|z| z.last() == Some(&ZWJ));
+        if !(joined || is_skin_tone(row[j + 2].ch)) || row[j + 2].style != row[x].style {
+            break;
+        }
+        j += 2;
+    }
+    if row[x].width == 1 { j + 2 - x } else { 1 }
+}
+
 fn sgr(out: &mut String, s: Style) {
     out.push_str("\x1b[0");
     for (bit, code) in [
@@ -398,6 +418,30 @@ pub fn diff(prev: Option<&Frame>, next: &Frame) -> String {
                 sgr(&mut out, c.style);
                 cur_style = Some(c.style);
             }
+            let span = cluster_span(row, x, end);
+            if span > 2 {
+                // alacritty gives every code point of a ZWJ / skin-tone sequence its own wide
+                // cell; the outer terminal may draw it as one glyph. Blank the whole span first,
+                // then write the sequence without cursor moves inside it, so it can join, and
+                // jump past the span: right whether the outer terminal joins it or not.
+                for _ in 0..span {
+                    out.push(' ');
+                }
+                let _ = write!(out, "\x1b[{};{}H", y + 1, x + 1);
+                let mut i = x;
+                while i < x + span {
+                    out.push(row[i].ch);
+                    if let Some(zw) = &row[i].zw {
+                        out.extend(zw.iter());
+                    }
+                    i += 2;
+                }
+                x += span;
+                if x < end {
+                    let _ = write!(out, "\x1b[{};{}H", y + 1, x + 1);
+                }
+                continue;
+            }
             out.push(c.ch);
             if let Some(zw) = &c.zw {
                 out.extend(zw.iter());
@@ -466,6 +510,32 @@ mod tests {
         b.cells[2].ch = 'x';
         let out = diff(Some(&a), &b);
         assert!(out.contains("\x1b[1;3H"));
+    }
+
+    #[test]
+    fn zwj_family_is_written_without_cursor_moves_inside() {
+        let mut f = Frame::new(12, 1);
+        let wide = |ch: char, zw: Option<char>| FCell {
+            ch,
+            zw: zw.map(|z| vec![z].into_boxed_slice()),
+            style: Style::default(),
+            width: 1,
+        };
+        let right = FCell {
+            ch: ' ',
+            width: 2,
+            ..FCell::default()
+        };
+        f.put(0, 0, wide('👨', Some(ZWJ)));
+        f.put(1, 0, right.clone());
+        f.put(2, 0, wide('👩', Some(ZWJ)));
+        f.put(3, 0, right.clone());
+        f.put(4, 0, wide('👧', None));
+        f.put(5, 0, right);
+        f.text(6, 0, "B", Style::default());
+        let out = diff(None, &f);
+        assert!(out.contains("👨\u{200d}👩\u{200d}👧"));
+        assert!(out.contains("\x1b[1;7HB"));
     }
 
     #[test]

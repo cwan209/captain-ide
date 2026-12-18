@@ -139,6 +139,8 @@ mux 按帧合并输出，外层终端几乎不用干活；最后一屏内容和 
 
 ## 视频（只录测试窗口）
 
+截图和视频不进仓库（仓库是公开的，也太大）：放在项目文件 `demos/l1-r0/` 下。
+
 - `videos/T-video1-split-claude-drag-2x.mp4`（1:45，2 倍速）：分屏 → 启动 Claude → 长回答流式输出中反复拖边框、`^b Ctrl+←`
 - `videos/T-video2-cjk-emoji.mp4`（1:08）：显示保真脚本、zoom、往 Claude 里输入中文并得到中文回答
 - `videos/T-video3-detach-close-reattach.mp4`（0:26）：`^b d` 分离 → 关窗口后在新窗口重连，Claude 继续回答
