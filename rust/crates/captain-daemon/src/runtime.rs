@@ -1,0 +1,229 @@
+//! What every domain shares: settings, clock, bus, phase, shutdown, and the plugs other crates fill
+//! (event log and scope lookups from captain-core, run tokens and terminals from the runs domain).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use captain_protocol::{CaptainError, ErrorCode};
+use serde::Serialize;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+use crate::bus::Bus;
+use crate::caller::{CallerRun, RunTokens, UserKey};
+use crate::clock::Clock;
+use crate::config::DaemonConfig;
+use crate::events::{EventLog, MemoryEventLog};
+use crate::permissions::{ScopeLookup, TaskRef};
+use crate::terminal::{NoTerminals, TerminalHost};
+
+/// The startup phase (TECH_DESIGN §7.2), as `system.status` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Starting,
+    Ready,
+    Draining,
+    SafeMode,
+}
+
+/// Live runs: checks run tokens at hello and counts what still holds a process.
+pub trait RunRegistry: RunTokens {
+    fn live_count(&self) -> usize;
+}
+
+#[derive(Debug)]
+pub struct Runtime {
+    pub config: DaemonConfig,
+    pub clock: Clock,
+    pub bus: Bus,
+    pub user_key: UserKey,
+    /// Cancelled when the daemon starts to shut down; long-running domain tasks select on it.
+    pub shutdown: CancellationToken,
+    pub started_at: String,
+    phase: watch::Sender<Phase>,
+    epoch: AtomicU64,
+    events: OnceLock<Arc<dyn EventLog>>,
+    scope: OnceLock<Arc<dyn ScopeLookup>>,
+    runs: OnceLock<Arc<dyn RunRegistry>>,
+    terminals: OnceLock<Arc<dyn TerminalHost>>,
+}
+
+impl std::fmt::Debug for dyn EventLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EventLog")
+    }
+}
+impl std::fmt::Debug for dyn ScopeLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ScopeLookup")
+    }
+}
+impl std::fmt::Debug for dyn RunRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RunRegistry")
+    }
+}
+impl std::fmt::Debug for dyn TerminalHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TerminalHost")
+    }
+}
+
+impl Runtime {
+    /// Creates the home's directories and loads (or creates) the user key.
+    pub fn new(config: DaemonConfig, clock: Clock) -> Result<Arc<Self>, CaptainError> {
+        for dir in [
+            &config.home,
+            &config.runs_dir,
+            &config.spool_dir,
+            &config.logs_dir,
+        ] {
+            std::fs::create_dir_all(dir).map_err(|e| {
+                CaptainError::new(ErrorCode::Internal, format!("mkdir {}: {e}", dir.display()))
+            })?;
+        }
+        let user_key = UserKey::load_or_create(&config.user_key_path)?;
+        Ok(Self::with_key(config, clock, user_key))
+    }
+
+    /// No filesystem access: unit tests.
+    #[must_use]
+    pub fn with_key(config: DaemonConfig, clock: Clock, user_key: UserKey) -> Arc<Self> {
+        let (phase, _) = watch::channel(Phase::Starting);
+        let started_at = clock.now_iso();
+        Arc::new(Self {
+            config,
+            clock,
+            bus: Bus::new(),
+            user_key,
+            shutdown: CancellationToken::new(),
+            started_at,
+            phase,
+            epoch: AtomicU64::new(0),
+            events: OnceLock::new(),
+            scope: OnceLock::new(),
+            runs: OnceLock::new(),
+            terminals: OnceLock::new(),
+        })
+    }
+
+    #[must_use]
+    pub fn phase(&self) -> Phase {
+        *self.phase.borrow()
+    }
+
+    pub fn set_phase(&self, phase: Phase) {
+        self.phase.send_replace(phase);
+    }
+
+    #[must_use]
+    pub fn watch_phase(&self) -> watch::Receiver<Phase> {
+        self.phase.subscribe()
+    }
+
+    /// Bumped by core on every start (TECH_DESIGN §7.2); clients see it in welcome and status.
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::SeqCst)
+    }
+
+    pub fn set_epoch(&self, epoch: u64) {
+        self.epoch.store(epoch, Ordering::SeqCst);
+    }
+
+    // Plugs: each is set once, before the daemon serves. Setting one twice is a wiring bug.
+
+    pub fn plug_events(&self, log: Arc<dyn EventLog>) -> Result<(), CaptainError> {
+        self.events.set(log).map_err(|_| twice("event log"))
+    }
+
+    pub fn plug_scope(&self, scope: Arc<dyn ScopeLookup>) -> Result<(), CaptainError> {
+        self.scope.set(scope).map_err(|_| twice("scope lookup"))
+    }
+
+    pub fn plug_runs(&self, runs: Arc<dyn RunRegistry>) -> Result<(), CaptainError> {
+        self.runs.set(runs).map_err(|_| twice("run registry"))
+    }
+
+    pub fn plug_terminals(&self, host: Arc<dyn TerminalHost>) -> Result<(), CaptainError> {
+        self.terminals.set(host).map_err(|_| twice("terminal host"))
+    }
+
+    /// The event log; an empty in-memory one if nothing was plugged.
+    pub fn events(&self) -> &Arc<dyn EventLog> {
+        self.events
+            .get_or_init(|| Arc::new(MemoryEventLog::default()) as Arc<dyn EventLog>)
+    }
+
+    pub fn scope(&self) -> &Arc<dyn ScopeLookup> {
+        self.scope
+            .get_or_init(|| Arc::new(NoTasks) as Arc<dyn ScopeLookup>)
+    }
+
+    pub fn runs(&self) -> &Arc<dyn RunRegistry> {
+        self.runs
+            .get_or_init(|| Arc::new(NoLiveRuns) as Arc<dyn RunRegistry>)
+    }
+
+    pub fn terminals(&self) -> &Arc<dyn TerminalHost> {
+        self.terminals
+            .get_or_init(|| Arc::new(NoTerminals) as Arc<dyn TerminalHost>)
+    }
+}
+
+fn twice(what: &str) -> CaptainError {
+    CaptainError::new(ErrorCode::Internal, format!("{what} plugged twice"))
+}
+
+/// Until core is plugged in every task ref is unknown.
+#[derive(Debug)]
+struct NoTasks;
+
+impl ScopeLookup for NoTasks {
+    fn task(&self, r: &str) -> Result<TaskRef, CaptainError> {
+        Err(CaptainError::new(
+            ErrorCode::NotFound,
+            format!("no task {r}"),
+        ))
+    }
+    fn task_of_run(&self, r: &str) -> Result<Option<String>, CaptainError> {
+        Err(CaptainError::new(
+            ErrorCode::NotFound,
+            format!("no run {r}"),
+        ))
+    }
+    fn route_of_ask(&self, r: &str) -> Result<String, CaptainError> {
+        Err(CaptainError::new(
+            ErrorCode::NotFound,
+            format!("no ask {r}"),
+        ))
+    }
+    fn task_of_watch(&self, r: &str) -> Result<Option<String>, CaptainError> {
+        Err(CaptainError::new(
+            ErrorCode::NotFound,
+            format!("no subscription {r}"),
+        ))
+    }
+    fn task_of_thread(&self, r: &str) -> Result<Option<String>, CaptainError> {
+        Err(CaptainError::new(
+            ErrorCode::NotFound,
+            format!("no thread {r}"),
+        ))
+    }
+}
+
+#[derive(Debug)]
+struct NoLiveRuns;
+
+impl RunTokens for NoLiveRuns {
+    fn verify(&self, _: &str, _: &str) -> Option<CallerRun> {
+        None
+    }
+}
+
+impl RunRegistry for NoLiveRuns {
+    fn live_count(&self) -> usize {
+        0
+    }
+}
