@@ -1,0 +1,770 @@
+{
+  "name": "sources",
+  "steps": [
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:00.000Z" },
+      "params": { "title": "Watched" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001000",
+            "parentId": null,
+            "ord": 1,
+            "title": "Watched",
+            "brief": "",
+            "acceptance": "",
+            "phase": "approved",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:00.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 1,
+            "ts": "2026-12-18T00:00:00.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001000",
+                "parentId": null,
+                "ord": 1,
+                "title": "Watched",
+                "brief": "",
+                "acceptance": "",
+                "phase": "approved",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:00.000Z",
+                "updatedAt": "2026-12-18T00:00:00.000Z"
+              }
+            },
+            "cmdId": "cmd-1"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.add",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:01.000Z" },
+      "params": {
+        "name": "gh-mine",
+        "kind": "github-pr",
+        "config": { "repo": "a/b" },
+        "watch": ["x"],
+        "intervalSec": 60
+      },
+      "expect": {
+        "ok": {
+          "source": {
+            "id": "s_00000000000000000000000000001001",
+            "name": "gh-mine",
+            "kind": "github-pr",
+            "config": { "repo": "a/b" },
+            "watch": ["x"],
+            "intervalSec": 60,
+            "enabled": true,
+            "state": "ok",
+            "lastError": null,
+            "lastPolledAt": null,
+            "createdAt": "2026-12-18T00:00:01.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 2,
+            "ts": "2026-12-18T00:00:01.000Z",
+            "actor": "user",
+            "type": "source.added",
+            "entity": "source",
+            "entityId": "s_00000000000000000000000000001001",
+            "payload": {
+              "source": {
+                "id": "s_00000000000000000000000000001001",
+                "name": "gh-mine",
+                "kind": "github-pr",
+                "config": { "repo": "a/b" },
+                "watch": ["x"],
+                "intervalSec": 60,
+                "enabled": true,
+                "state": "ok",
+                "lastError": null,
+                "lastPolledAt": null,
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              }
+            },
+            "cmdId": "cmd-2"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.add",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:02.000Z" },
+      "params": { "name": "gh-mine", "kind": "github-pr" },
+      "expect": { "err": { "code": "conflict", "message": "a source named gh-mine exists" } }
+    },
+    {
+      "op": "cmd:sources.set",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:03.000Z" },
+      "params": { "source": "gh-mine", "enabled": false, "intervalSec": 120 },
+      "expect": {
+        "ok": {
+          "source": {
+            "id": "s_00000000000000000000000000001001",
+            "name": "gh-mine",
+            "kind": "github-pr",
+            "config": { "repo": "a/b" },
+            "watch": ["x"],
+            "intervalSec": 120,
+            "enabled": false,
+            "state": "ok",
+            "lastError": null,
+            "lastPolledAt": null,
+            "createdAt": "2026-12-18T00:00:01.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 3,
+            "ts": "2026-12-18T00:00:03.000Z",
+            "actor": "user",
+            "type": "source.updated",
+            "entity": "source",
+            "entityId": "s_00000000000000000000000000001001",
+            "payload": {
+              "before": { "intervalSec": 60, "enabled": true },
+              "after": { "intervalSec": 120, "enabled": false }
+            },
+            "cmdId": "cmd-4"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.observe",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:04.000Z" },
+      "params": {
+        "source": "gh-mine",
+        "items": [{ "key": "pr/1", "snapshot": { "state": "open" }, "version": "v1" }],
+        "changes": [
+          {
+            "itemKey": "pr/1",
+            "change": {
+              "kind": "ci_failed",
+              "observationKey": "ci_failed@a",
+              "summary": "CI failed",
+              "data": { "sha": "a" }
+            }
+          }
+        ]
+      },
+      "expect": { "ok": { "baseline": true, "fresh": [] }, "events": [], "replayed": false }
+    },
+    {
+      "op": "cmd:sources.observe",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:05.000Z" },
+      "params": {
+        "source": "gh-mine",
+        "items": [
+          { "key": "pr/1", "snapshot": { "state": "open", "n": 2 } },
+          { "key": "pr/2", "snapshot": {} }
+        ],
+        "changes": [
+          {
+            "itemKey": "pr/1",
+            "change": {
+              "kind": "ci_failed",
+              "observationKey": "ci_failed@a",
+              "summary": "CI failed",
+              "data": {}
+            }
+          },
+          {
+            "itemKey": "pr/1",
+            "change": {
+              "kind": "comment",
+              "observationKey": "c@1",
+              "summary": "New comment",
+              "data": { "n": 1 }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "ok": {
+          "baseline": false,
+          "fresh": [
+            {
+              "itemKey": "pr/1",
+              "change": {
+                "kind": "comment",
+                "observationKey": "c@1",
+                "summary": "New comment",
+                "data": { "n": 1 }
+              }
+            }
+          ]
+        },
+        "events": [
+          {
+            "seq": 4,
+            "ts": "2026-12-18T00:00:05.000Z",
+            "actor": "user",
+            "type": "source.observed",
+            "entity": "source",
+            "entityId": "s_00000000000000000000000000001001",
+            "payload": {
+              "source": "gh-mine",
+              "itemKey": "pr/1",
+              "change": {
+                "kind": "comment",
+                "observationKey": "c@1",
+                "summary": "New comment",
+                "data": { "n": 1 }
+              },
+              "actor": "source:s_00000000000000000000000000001001"
+            },
+            "cmdId": "cmd-6"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.pollFailed",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:06.000Z" },
+      "params": { "source": "gh-mine", "error": "rate limited", "state": "backoff" },
+      "expect": {
+        "ok": {
+          "source": {
+            "id": "s_00000000000000000000000000001001",
+            "name": "gh-mine",
+            "kind": "github-pr",
+            "config": { "repo": "a/b" },
+            "watch": ["x"],
+            "intervalSec": 120,
+            "enabled": false,
+            "state": "backoff",
+            "lastError": "rate limited",
+            "lastPolledAt": "2026-12-18T00:00:05.000Z",
+            "createdAt": "2026-12-18T00:00:01.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 5,
+            "ts": "2026-12-18T00:00:06.000Z",
+            "actor": "user",
+            "type": "source.updated",
+            "entity": "source",
+            "entityId": "s_00000000000000000000000000001001",
+            "payload": {
+              "before": { "state": "ok", "lastError": null },
+              "after": { "state": "backoff", "lastError": "rate limited" }
+            },
+            "cmdId": "cmd-7"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.addWatch",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:07.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "source": "gh-mine",
+        "match": { "kind": { "eq": "comment" }, "any": [{ "data.n": { "in": [1, 2] } }] },
+        "actions": [{ "do": "ask_user" }, { "do": "notify" }],
+        "until": "task_closed"
+      },
+      "expect": {
+        "ok": {
+          "subscription": {
+            "id": "sb_00000000000000000000000000001002",
+            "taskId": "t_00000000000000000000000000001000",
+            "sourceId": "s_00000000000000000000000000001001",
+            "match": { "kind": { "eq": "comment" }, "any": [{ "data.n": { "in": [1, 2] } }] },
+            "actions": [{ "do": "ask_user" }, { "do": "notify" }],
+            "createdBy": "user",
+            "until": "task_closed",
+            "paused": false,
+            "createdAt": "2026-12-18T00:00:07.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 6,
+            "ts": "2026-12-18T00:00:07.000Z",
+            "actor": "user",
+            "type": "subscription.added",
+            "entity": "subscription",
+            "entityId": "sb_00000000000000000000000000001002",
+            "payload": {
+              "subscription": {
+                "id": "sb_00000000000000000000000000001002",
+                "taskId": "t_00000000000000000000000000001000",
+                "sourceId": "s_00000000000000000000000000001001",
+                "match": { "kind": { "eq": "comment" }, "any": [{ "data.n": { "in": [1, 2] } }] },
+                "actions": [{ "do": "ask_user" }, { "do": "notify" }],
+                "createdBy": "user",
+                "until": "task_closed",
+                "paused": false,
+                "createdAt": "2026-12-18T00:00:07.000Z"
+              }
+            },
+            "cmdId": "cmd-8"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.addWatch",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:08.000Z" },
+      "params": { "match": { "kind": { "glob": "ci_*" } }, "actions": [{ "do": "wake_leader" }] },
+      "expect": {
+        "ok": {
+          "subscription": {
+            "id": "sb_00000000000000000000000000001003",
+            "taskId": null,
+            "sourceId": null,
+            "match": { "kind": { "glob": "ci_*" } },
+            "actions": [{ "do": "wake_leader" }],
+            "createdBy": "user",
+            "until": "forever",
+            "paused": false,
+            "createdAt": "2026-12-18T00:00:08.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 7,
+            "ts": "2026-12-18T00:00:08.000Z",
+            "actor": "user",
+            "type": "subscription.added",
+            "entity": "subscription",
+            "entityId": "sb_00000000000000000000000000001003",
+            "payload": {
+              "subscription": {
+                "id": "sb_00000000000000000000000000001003",
+                "taskId": null,
+                "sourceId": null,
+                "match": { "kind": { "glob": "ci_*" } },
+                "actions": [{ "do": "wake_leader" }],
+                "createdBy": "user",
+                "until": "forever",
+                "paused": false,
+                "createdAt": "2026-12-18T00:00:08.000Z"
+              }
+            },
+            "cmdId": "cmd-9"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.fired",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:09.000Z" },
+      "params": {
+        "id": "sb_00000000000000000000000000001002",
+        "itemKey": "pr/1",
+        "observationKey": "c@1",
+        "actions": ["ask_user"]
+      },
+      "expect": {
+        "ok": { "ok": true },
+        "events": [
+          {
+            "seq": 8,
+            "ts": "2026-12-18T00:00:09.000Z",
+            "actor": "user",
+            "type": "subscription.fired",
+            "entity": "subscription",
+            "entityId": "sb_00000000000000000000000000001002",
+            "payload": { "itemKey": "pr/1", "observationKey": "c@1", "actions": ["ask_user"] },
+            "cmdId": "cmd-10"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:sources.list",
+      "params": [],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "s_00000000000000000000000000001001",
+              "name": "gh-mine",
+              "kind": "github-pr",
+              "config": { "repo": "a/b" },
+              "watch": ["x"],
+              "intervalSec": 120,
+              "enabled": false,
+              "state": "backoff",
+              "lastError": "rate limited",
+              "lastPolledAt": "2026-12-18T00:00:05.000Z",
+              "createdAt": "2026-12-18T00:00:01.000Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "q:sources.get",
+      "params": ["gh-mine"],
+      "expect": {
+        "ok": {
+          "id": "s_00000000000000000000000000001001",
+          "name": "gh-mine",
+          "kind": "github-pr",
+          "config": { "repo": "a/b" },
+          "watch": ["x"],
+          "intervalSec": 120,
+          "enabled": false,
+          "state": "backoff",
+          "lastError": "rate limited",
+          "lastPolledAt": "2026-12-18T00:00:05.000Z",
+          "createdAt": "2026-12-18T00:00:01.000Z"
+        }
+      }
+    },
+    {
+      "op": "q:sources.items",
+      "params": ["gh-mine"],
+      "expect": {
+        "ok": {
+          "pr/1": {
+            "snapshot": { "state": "open", "n": 2 },
+            "version": null,
+            "seenKeys": ["ci_failed@a", "c@1"],
+            "polledAt": "2026-12-18T00:00:05.000Z"
+          },
+          "pr/2": {
+            "snapshot": {},
+            "version": null,
+            "seenKeys": [],
+            "polledAt": "2026-12-18T00:00:05.000Z"
+          }
+        }
+      }
+    },
+    {
+      "op": "q:sources.item",
+      "params": [{ "source": "gh-mine", "key": "pr/1" }],
+      "expect": {
+        "ok": {
+          "source": "gh-mine",
+          "key": "pr/1",
+          "polledAt": "2026-12-18T00:00:05.000Z",
+          "snapshot": { "state": "open", "n": 2 }
+        }
+      }
+    },
+    {
+      "op": "q:sources.item",
+      "params": [{ "source": "gh-mine", "key": "pr/9" }],
+      "expect": { "err": { "code": "not_found", "message": "gh-mine has no item pr/9" } }
+    },
+    {
+      "op": "q:sources.watches",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "sb_00000000000000000000000000001002",
+              "taskId": "t_00000000000000000000000000001000",
+              "sourceId": "s_00000000000000000000000000001001",
+              "match": { "kind": { "eq": "comment" }, "any": [{ "data.n": { "in": [1, 2] } }] },
+              "actions": [{ "do": "ask_user" }, { "do": "notify" }],
+              "createdBy": "user",
+              "until": "task_closed",
+              "paused": false,
+              "createdAt": "2026-12-18T00:00:07.000Z"
+            },
+            {
+              "id": "sb_00000000000000000000000000001003",
+              "taskId": null,
+              "sourceId": null,
+              "match": { "kind": { "glob": "ci_*" } },
+              "actions": [{ "do": "wake_leader" }],
+              "createdBy": "user",
+              "until": "forever",
+              "paused": false,
+              "createdAt": "2026-12-18T00:00:08.000Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "q:sources.watches",
+      "params": [{ "taskId": "t_00000000000000000000000000001000" }],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "id": "sb_00000000000000000000000000001002",
+              "taskId": "t_00000000000000000000000000001000",
+              "sourceId": "s_00000000000000000000000000001001",
+              "match": { "kind": { "eq": "comment" }, "any": [{ "data.n": { "in": [1, 2] } }] },
+              "actions": [{ "do": "ask_user" }, { "do": "notify" }],
+              "createdBy": "user",
+              "until": "task_closed",
+              "paused": false,
+              "createdAt": "2026-12-18T00:00:07.000Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "q:sources.watch",
+      "params": ["sb_00000000000000000000000000001002"],
+      "expect": {
+        "ok": {
+          "id": "sb_00000000000000000000000000001002",
+          "taskId": "t_00000000000000000000000000001000",
+          "sourceId": "s_00000000000000000000000000001001",
+          "match": { "kind": { "eq": "comment" }, "any": [{ "data.n": { "in": [1, 2] } }] },
+          "actions": [{ "do": "ask_user" }, { "do": "notify" }],
+          "createdBy": "user",
+          "until": "task_closed",
+          "paused": false,
+          "createdAt": "2026-12-18T00:00:07.000Z"
+        }
+      }
+    },
+    {
+      "op": "cmd:sources.removeWatch",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:18.000Z" },
+      "params": { "id": "sb_00000000000000000000000000001002" },
+      "expect": {
+        "ok": { "removed": true },
+        "events": [
+          {
+            "seq": 9,
+            "ts": "2026-12-18T00:00:18.000Z",
+            "actor": "user",
+            "type": "subscription.removed",
+            "entity": "subscription",
+            "entityId": "sb_00000000000000000000000000001002",
+            "payload": { "taskId": "t_00000000000000000000000000001000" },
+            "cmdId": "cmd-11"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:sources.remove",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:19.000Z" },
+      "params": { "source": "gh-mine" },
+      "expect": {
+        "ok": { "removed": true, "subscriptionsRemoved": 0 },
+        "events": [
+          {
+            "seq": 10,
+            "ts": "2026-12-18T00:00:19.000Z",
+            "actor": "user",
+            "type": "source.removed",
+            "entity": "source",
+            "entityId": "s_00000000000000000000000000001001",
+            "payload": { "name": "gh-mine", "subscriptionsRemoved": 0 },
+            "cmdId": "cmd-12"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    { "op": "q:sources.list", "params": [], "expect": { "ok": { "items": [] } } }
+  ],
+  "tables": {
+    "asks": [],
+    "captain_messages": [],
+    "checkpoints": [],
+    "cleanup_jobs": [],
+    "comment_threads": [],
+    "comments": [],
+    "events": [
+      {
+        "seq": 1,
+        "ts": "2026-12-18T00:00:00.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001000\",\"parentId\":null,\"ord\":1,\"title\":\"Watched\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"approved\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:00.000Z\",\"updatedAt\":\"2026-12-18T00:00:00.000Z\"}}",
+        "cmd_id": "cmd-1"
+      },
+      {
+        "seq": 2,
+        "ts": "2026-12-18T00:00:01.000Z",
+        "actor": "user",
+        "type": "source.added",
+        "entity": "source",
+        "entity_id": "s_00000000000000000000000000001001",
+        "payload": "{\"source\":{\"id\":\"s_00000000000000000000000000001001\",\"name\":\"gh-mine\",\"kind\":\"github-pr\",\"config\":{\"repo\":\"a/b\"},\"watch\":[\"x\"],\"intervalSec\":60,\"enabled\":true,\"state\":\"ok\",\"lastError\":null,\"lastPolledAt\":null,\"createdAt\":\"2026-12-18T00:00:01.000Z\"}}",
+        "cmd_id": "cmd-2"
+      },
+      {
+        "seq": 3,
+        "ts": "2026-12-18T00:00:03.000Z",
+        "actor": "user",
+        "type": "source.updated",
+        "entity": "source",
+        "entity_id": "s_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"intervalSec\":60,\"enabled\":true},\"after\":{\"intervalSec\":120,\"enabled\":false}}",
+        "cmd_id": "cmd-4"
+      },
+      {
+        "seq": 4,
+        "ts": "2026-12-18T00:00:05.000Z",
+        "actor": "user",
+        "type": "source.observed",
+        "entity": "source",
+        "entity_id": "s_00000000000000000000000000001001",
+        "payload": "{\"source\":\"gh-mine\",\"itemKey\":\"pr/1\",\"change\":{\"kind\":\"comment\",\"observationKey\":\"c@1\",\"summary\":\"New comment\",\"data\":{\"n\":1}},\"actor\":\"source:s_00000000000000000000000000001001\"}",
+        "cmd_id": "cmd-6"
+      },
+      {
+        "seq": 5,
+        "ts": "2026-12-18T00:00:06.000Z",
+        "actor": "user",
+        "type": "source.updated",
+        "entity": "source",
+        "entity_id": "s_00000000000000000000000000001001",
+        "payload": "{\"before\":{\"state\":\"ok\",\"lastError\":null},\"after\":{\"state\":\"backoff\",\"lastError\":\"rate limited\"}}",
+        "cmd_id": "cmd-7"
+      },
+      {
+        "seq": 6,
+        "ts": "2026-12-18T00:00:07.000Z",
+        "actor": "user",
+        "type": "subscription.added",
+        "entity": "subscription",
+        "entity_id": "sb_00000000000000000000000000001002",
+        "payload": "{\"subscription\":{\"id\":\"sb_00000000000000000000000000001002\",\"taskId\":\"t_00000000000000000000000000001000\",\"sourceId\":\"s_00000000000000000000000000001001\",\"match\":{\"kind\":{\"eq\":\"comment\"},\"any\":[{\"data.n\":{\"in\":[1,2]}}]},\"actions\":[{\"do\":\"ask_user\"},{\"do\":\"notify\"}],\"createdBy\":\"user\",\"until\":\"task_closed\",\"paused\":false,\"createdAt\":\"2026-12-18T00:00:07.000Z\"}}",
+        "cmd_id": "cmd-8"
+      },
+      {
+        "seq": 7,
+        "ts": "2026-12-18T00:00:08.000Z",
+        "actor": "user",
+        "type": "subscription.added",
+        "entity": "subscription",
+        "entity_id": "sb_00000000000000000000000000001003",
+        "payload": "{\"subscription\":{\"id\":\"sb_00000000000000000000000000001003\",\"taskId\":null,\"sourceId\":null,\"match\":{\"kind\":{\"glob\":\"ci_*\"}},\"actions\":[{\"do\":\"wake_leader\"}],\"createdBy\":\"user\",\"until\":\"forever\",\"paused\":false,\"createdAt\":\"2026-12-18T00:00:08.000Z\"}}",
+        "cmd_id": "cmd-9"
+      },
+      {
+        "seq": 8,
+        "ts": "2026-12-18T00:00:09.000Z",
+        "actor": "user",
+        "type": "subscription.fired",
+        "entity": "subscription",
+        "entity_id": "sb_00000000000000000000000000001002",
+        "payload": "{\"itemKey\":\"pr/1\",\"observationKey\":\"c@1\",\"actions\":[\"ask_user\"]}",
+        "cmd_id": "cmd-10"
+      },
+      {
+        "seq": 9,
+        "ts": "2026-12-18T00:00:18.000Z",
+        "actor": "user",
+        "type": "subscription.removed",
+        "entity": "subscription",
+        "entity_id": "sb_00000000000000000000000000001002",
+        "payload": "{\"taskId\":\"t_00000000000000000000000000001000\"}",
+        "cmd_id": "cmd-11"
+      },
+      {
+        "seq": 10,
+        "ts": "2026-12-18T00:00:19.000Z",
+        "actor": "user",
+        "type": "source.removed",
+        "entity": "source",
+        "entity_id": "s_00000000000000000000000000001001",
+        "payload": "{\"name\":\"gh-mine\",\"subscriptionsRemoved\":0}",
+        "cmd_id": "cmd-12"
+      }
+    ],
+    "idempotency": [],
+    "meta": [],
+    "plans": [],
+    "runs": [],
+    "sources": [],
+    "subscriptions": [
+      {
+        "id": "sb_00000000000000000000000000001003",
+        "task_id": null,
+        "source_id": null,
+        "match": "{\"kind\":{\"glob\":\"ci_*\"}}",
+        "actions": "[{\"do\":\"wake_leader\"}]",
+        "created_by": "user",
+        "until": "forever",
+        "paused": 0,
+        "created_at": "2026-12-18T00:00:08.000Z"
+      }
+    ],
+    "task_commits": [],
+    "task_deps": [],
+    "tasks": [
+      {
+        "id": "t_00000000000000000000000000001000",
+        "parent_id": null,
+        "ord": 1,
+        "title": "Watched",
+        "brief": "",
+        "acceptance": "",
+        "phase": "approved",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-18T00:00:00.000Z",
+        "updated_at": "2026-12-18T00:00:00.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      }
+    ],
+    "verdicts": [],
+    "watch_state": [],
+    "worktrees": []
+  }
+}

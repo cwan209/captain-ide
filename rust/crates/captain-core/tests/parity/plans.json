@@ -1,0 +1,1897 @@
+{
+  "name": "plans",
+  "steps": [
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:00.000Z" },
+      "params": { "title": "Plan me", "phase": "draft", "brief": "Big job" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001000",
+            "parentId": null,
+            "ord": 1,
+            "title": "Plan me",
+            "brief": "Big job",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:00.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 1,
+            "ts": "2026-12-18T00:00:00.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001000",
+                "parentId": null,
+                "ord": 1,
+                "title": "Plan me",
+                "brief": "Big job",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:00.000Z",
+                "updatedAt": "2026-12-18T00:00:00.000Z"
+              }
+            },
+            "cmdId": "cmd-1"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:01.000Z" },
+      "params": {
+        "title": "Step A",
+        "parentId": "t_00000000000000000000000000001000",
+        "acceptance": "A works"
+      },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001001",
+            "parentId": "t_00000000000000000000000000001000",
+            "ord": 1,
+            "title": "Step A",
+            "brief": "",
+            "acceptance": "A works",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "updatedAt": "2026-12-18T00:00:01.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 2,
+            "ts": "2026-12-18T00:00:01.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001001",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001001",
+                "parentId": "t_00000000000000000000000000001000",
+                "ord": 1,
+                "title": "Step A",
+                "brief": "",
+                "acceptance": "A works",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:01.000Z",
+                "updatedAt": "2026-12-18T00:00:01.000Z"
+              }
+            },
+            "cmdId": "cmd-2"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:02.000Z" },
+      "params": {
+        "title": "Step B",
+        "parentId": "t_00000000000000000000000000001000",
+        "size": "L"
+      },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001002",
+            "parentId": "t_00000000000000000000000000001000",
+            "ord": 2,
+            "title": "Step B",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": "L",
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:02.000Z",
+            "updatedAt": "2026-12-18T00:00:02.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 3,
+            "ts": "2026-12-18T00:00:02.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001002",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001002",
+                "parentId": "t_00000000000000000000000000001000",
+                "ord": 2,
+                "title": "Step B",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": "L",
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:02.000Z",
+                "updatedAt": "2026-12-18T00:00:02.000Z"
+              }
+            },
+            "cmdId": "cmd-3"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.addDep",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:03.000Z" },
+      "params": {
+        "blockerId": "t_00000000000000000000000000001001",
+        "blockedId": "t_00000000000000000000000000001002"
+      },
+      "expect": {
+        "ok": {
+          "dep": {
+            "blockerId": "t_00000000000000000000000000001001",
+            "blockedId": "t_00000000000000000000000000001002"
+          },
+          "added": true
+        },
+        "events": [
+          {
+            "seq": 4,
+            "ts": "2026-12-18T00:00:03.000Z",
+            "actor": "user",
+            "type": "task.deps_changed",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001002",
+            "payload": {
+              "added": {
+                "blockerId": "t_00000000000000000000000000001001",
+                "blockedId": "t_00000000000000000000000000001002"
+              }
+            },
+            "cmdId": "cmd-4"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:plans.setProse",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:04.000Z" },
+      "params": {
+        "id": "t_00000000000000000000000000001000",
+        "prose": "# Why\n\nBecause.",
+        "expectVersion": 0
+      },
+      "expect": {
+        "ok": {
+          "plan": {
+            "rootTaskId": "t_00000000000000000000000000001000",
+            "prose": "# Why\n\nBecause.",
+            "version": 1,
+            "approvedAt": null,
+            "approvedBy": null
+          }
+        },
+        "events": [
+          {
+            "seq": 5,
+            "ts": "2026-12-18T00:00:04.000Z",
+            "actor": "user",
+            "type": "plan.prose_set",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "prose": "# Why\n\nBecause.",
+              "version": 1,
+              "updatedAt": "2026-12-18T00:00:04.000Z"
+            },
+            "cmdId": "cmd-5"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:plans.setProse",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:05.000Z" },
+      "params": {
+        "id": "t_00000000000000000000000000001000",
+        "prose": "stale",
+        "expectVersion": 0
+      },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "plan of t_00000000000000000000000000001000 is at version 1, not 0",
+          "hint": "read it again (capi plan show --json) and retry",
+          "data": { "currentVersion": 1 }
+        }
+      }
+    },
+    {
+      "op": "cmd:plans.setProse",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:06.000Z" },
+      "params": {
+        "id": "t_00000000000000000000000000001000",
+        "prose": "# Why\n\nBecause it is.",
+        "expectVersion": 1
+      },
+      "expect": {
+        "ok": {
+          "plan": {
+            "rootTaskId": "t_00000000000000000000000000001000",
+            "prose": "# Why\n\nBecause it is.",
+            "version": 2,
+            "approvedAt": null,
+            "approvedBy": null
+          }
+        },
+        "events": [
+          {
+            "seq": 6,
+            "ts": "2026-12-18T00:00:06.000Z",
+            "actor": "user",
+            "type": "plan.prose_set",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "prose": "# Why\n\nBecause it is.",
+              "version": 2,
+              "updatedAt": "2026-12-18T00:00:06.000Z"
+            },
+            "cmdId": "cmd-7"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:plans.get",
+      "params": [{ "id": "t_00000000000000000000000000001000" }],
+      "expect": {
+        "ok": {
+          "plan": {
+            "rootTaskId": "t_00000000000000000000000000001000",
+            "prose": "# Why\n\nBecause it is.",
+            "version": 2,
+            "approvedAt": null,
+            "approvedBy": null
+          },
+          "markdown": "# Plan me\n\nBig job\n\n## Plan\n\n# Why\n\nBecause it is.\n\n## Tasks\n\n### 1 Step A\n\n_batch 1 · critical path · draft_\n\n**Done when**\n\nA works\n\n### 2 Step B\n\n_size L · batch 2 · critical path · draft · after: Step A_\n",
+          "sections": [
+            {
+              "taskId": "t_00000000000000000000000000001000",
+              "field": "title",
+              "line": 0,
+              "col": 2
+            },
+            {
+              "taskId": "t_00000000000000000000000000001000",
+              "field": "brief",
+              "line": 2,
+              "col": 0
+            },
+            {
+              "taskId": "t_00000000000000000000000000001000",
+              "field": "plan_prose",
+              "line": 6,
+              "col": 0
+            },
+            {
+              "taskId": "t_00000000000000000000000000001001",
+              "field": "title",
+              "line": 12,
+              "col": 6
+            },
+            {
+              "taskId": "t_00000000000000000000000000001001",
+              "field": "acceptance",
+              "line": 18,
+              "col": 0
+            },
+            {
+              "taskId": "t_00000000000000000000000000001002",
+              "field": "title",
+              "line": 20,
+              "col": 6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "q:tasks.brief",
+      "params": [{ "id": "t_00000000000000000000000000001002" }],
+      "expect": {
+        "ok": {
+          "brief": "# Step B\n\n## Where this sits\n\nPart of: Plan me › Step B\n\nParent's brief:\n\n> Big job\n\n## Waits on\n\n- Step A (t_00000000000000000000000000001001, draft)\n\n## Sibling tasks (others do these)\n\n- Step A (t_00000000000000000000000000001001, draft)"
+        }
+      }
+    },
+    {
+      "op": "cmd:plans.approve",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:09.000Z" },
+      "params": { "id": "t_00000000000000000000000000001000", "expectVersion": 9 },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "task t_00000000000000000000000000001000 is at version 0, not 9",
+          "hint": "re-read the task and apply your change to the current value",
+          "data": {
+            "current": {
+              "id": "t_00000000000000000000000000001000",
+              "parentId": null,
+              "ord": 1,
+              "title": "Plan me",
+              "brief": "Big job",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 0,
+              "createdAt": "2026-12-18T00:00:00.000Z",
+              "updatedAt": "2026-12-18T00:00:00.000Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "cmd:plans.approve",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:10.000Z" },
+      "params": { "id": "t_00000000000000000000000000001000", "expectVersion": 0 },
+      "expect": {
+        "err": {
+          "code": "validation",
+          "message": "the plan has 3 problem(s): \"Step A\" has no brief; \"Step B\" has no brief; \"Step B\" has no acceptance criteria",
+          "hint": "fix them (capi task set / task unblock) and approve again",
+          "data": {
+            "problems": [
+              {
+                "taskId": "t_00000000000000000000000000001001",
+                "problem": "no_brief",
+                "message": "\"Step A\" has no brief"
+              },
+              {
+                "taskId": "t_00000000000000000000000000001002",
+                "problem": "no_brief",
+                "message": "\"Step B\" has no brief"
+              },
+              {
+                "taskId": "t_00000000000000000000000000001002",
+                "problem": "no_acceptance",
+                "message": "\"Step B\" has no acceptance criteria"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "cmd:plans.approve",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:11.000Z" },
+      "params": { "id": "t_00000000000000000000000000001000", "expectVersion": 1 },
+      "expect": {
+        "err": {
+          "code": "conflict",
+          "message": "task t_00000000000000000000000000001000 is at version 0, not 1",
+          "hint": "re-read the task and apply your change to the current value",
+          "data": {
+            "current": {
+              "id": "t_00000000000000000000000000001000",
+              "parentId": null,
+              "ord": 1,
+              "title": "Plan me",
+              "brief": "Big job",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 0,
+              "createdAt": "2026-12-18T00:00:00.000Z",
+              "updatedAt": "2026-12-18T00:00:00.000Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "q:events.approvedFromDraft",
+      "params": ["t_00000000000000000000000000001000"],
+      "expect": { "ok": false }
+    },
+    {
+      "op": "q:events.countApprovedCreatedSince",
+      "params": ["user", "2026-12-17T00:00:00.000Z"],
+      "expect": { "ok": 0 }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:14.000Z" },
+      "params": { "title": "Choose", "phase": "draft" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001003",
+            "parentId": null,
+            "ord": 2,
+            "title": "Choose",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:14.000Z",
+            "updatedAt": "2026-12-18T00:00:14.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 7,
+            "ts": "2026-12-18T00:00:14.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001003",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001003",
+                "parentId": null,
+                "ord": 2,
+                "title": "Choose",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:14.000Z",
+                "updatedAt": "2026-12-18T00:00:14.000Z"
+              }
+            },
+            "cmdId": "cmd-11"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:15.000Z" },
+      "params": {
+        "title": "Option A",
+        "parentId": "t_00000000000000000000000000001003",
+        "option": true
+      },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001004",
+            "parentId": "t_00000000000000000000000000001003",
+            "ord": 1,
+            "title": "Option A",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": true,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:15.000Z",
+            "updatedAt": "2026-12-18T00:00:15.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 8,
+            "ts": "2026-12-18T00:00:15.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001004",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001004",
+                "parentId": "t_00000000000000000000000000001003",
+                "ord": 1,
+                "title": "Option A",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": true,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:15.000Z",
+                "updatedAt": "2026-12-18T00:00:15.000Z"
+              }
+            },
+            "cmdId": "cmd-12"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:16.000Z" },
+      "params": {
+        "title": "Option B",
+        "parentId": "t_00000000000000000000000000001003",
+        "option": true
+      },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001005",
+            "parentId": "t_00000000000000000000000000001003",
+            "ord": 2,
+            "title": "Option B",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": true,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:16.000Z",
+            "updatedAt": "2026-12-18T00:00:16.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 9,
+            "ts": "2026-12-18T00:00:16.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001005",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001005",
+                "parentId": "t_00000000000000000000000000001003",
+                "ord": 2,
+                "title": "Option B",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": true,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:16.000Z",
+                "updatedAt": "2026-12-18T00:00:16.000Z"
+              }
+            },
+            "cmdId": "cmd-13"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:17.000Z" },
+      "params": { "title": "A1", "parentId": "t_00000000000000000000000000001004" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001006",
+            "parentId": "t_00000000000000000000000000001004",
+            "ord": 1,
+            "title": "A1",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:17.000Z",
+            "updatedAt": "2026-12-18T00:00:17.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 10,
+            "ts": "2026-12-18T00:00:17.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001006",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001006",
+                "parentId": "t_00000000000000000000000000001004",
+                "ord": 1,
+                "title": "A1",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:17.000Z",
+                "updatedAt": "2026-12-18T00:00:17.000Z"
+              }
+            },
+            "cmdId": "cmd-14"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:18.000Z" },
+      "params": { "title": "A2", "parentId": "t_00000000000000000000000000001004" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001007",
+            "parentId": "t_00000000000000000000000000001004",
+            "ord": 2,
+            "title": "A2",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:18.000Z",
+            "updatedAt": "2026-12-18T00:00:18.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 11,
+            "ts": "2026-12-18T00:00:18.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001007",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001007",
+                "parentId": "t_00000000000000000000000000001004",
+                "ord": 2,
+                "title": "A2",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:18.000Z",
+                "updatedAt": "2026-12-18T00:00:18.000Z"
+              }
+            },
+            "cmdId": "cmd-15"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:19.000Z" },
+      "params": { "title": "B1", "parentId": "t_00000000000000000000000000001005" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001008",
+            "parentId": "t_00000000000000000000000000001005",
+            "ord": 1,
+            "title": "B1",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:19.000Z",
+            "updatedAt": "2026-12-18T00:00:19.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 12,
+            "ts": "2026-12-18T00:00:19.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001008",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001008",
+                "parentId": "t_00000000000000000000000000001005",
+                "ord": 1,
+                "title": "B1",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:19.000Z",
+                "updatedAt": "2026-12-18T00:00:19.000Z"
+              }
+            },
+            "cmdId": "cmd-16"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:20.000Z" },
+      "params": { "title": "Not an option", "parentId": "t_00000000000000000000000000001003" },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001009",
+            "parentId": "t_00000000000000000000000000001003",
+            "ord": 3,
+            "title": "Not an option",
+            "brief": "",
+            "acceptance": "",
+            "phase": "draft",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:20.000Z",
+            "updatedAt": "2026-12-18T00:00:20.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 13,
+            "ts": "2026-12-18T00:00:20.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001009",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001009",
+                "parentId": "t_00000000000000000000000000001003",
+                "ord": 3,
+                "title": "Not an option",
+                "brief": "",
+                "acceptance": "",
+                "phase": "draft",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:20.000Z",
+                "updatedAt": "2026-12-18T00:00:20.000Z"
+              }
+            },
+            "cmdId": "cmd-17"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:plans.get",
+      "params": [{ "id": "t_00000000000000000000000000001003" }],
+      "expect": {
+        "ok": {
+          "plan": null,
+          "markdown": "# Choose\n\n## Plan\n\n_No plan prose yet._\n\n## Tasks\n\n### 1 Option A\n\n_batch 1 · critical path · option · draft_\n\n#### 1.1 A1\n\n_batch 1 · critical path · draft_\n\n#### 1.2 A2\n\n_batch 1 · draft_\n\n### 2 Option B\n\n_batch 1 · option · draft_\n\n#### 2.1 B1\n\n_batch 1 · draft_\n\n### 3 Not an option\n\n_batch 1 · draft_\n",
+          "sections": [
+            {
+              "taskId": "t_00000000000000000000000000001003",
+              "field": "title",
+              "line": 0,
+              "col": 2
+            },
+            {
+              "taskId": "t_00000000000000000000000000001004",
+              "field": "title",
+              "line": 8,
+              "col": 6
+            },
+            {
+              "taskId": "t_00000000000000000000000000001006",
+              "field": "title",
+              "line": 12,
+              "col": 9
+            },
+            {
+              "taskId": "t_00000000000000000000000000001007",
+              "field": "title",
+              "line": 16,
+              "col": 9
+            },
+            {
+              "taskId": "t_00000000000000000000000000001005",
+              "field": "title",
+              "line": 20,
+              "col": 6
+            },
+            {
+              "taskId": "t_00000000000000000000000000001008",
+              "field": "title",
+              "line": 24,
+              "col": 9
+            },
+            {
+              "taskId": "t_00000000000000000000000000001009",
+              "field": "title",
+              "line": 28,
+              "col": 6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "cmd:plans.pick",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:22.000Z" },
+      "params": { "id": "t_00000000000000000000000000001009", "expectVersion": 0 },
+      "expect": {
+        "err": {
+          "code": "validation",
+          "message": "t_00000000000000000000000000001009 is not a plan option"
+        }
+      }
+    },
+    {
+      "op": "cmd:plans.pick",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:23.000Z" },
+      "params": { "id": "t_00000000000000000000000000001004", "expectVersion": 0 },
+      "expect": {
+        "ok": {
+          "parentId": "t_00000000000000000000000000001003",
+          "kept": ["t_00000000000000000000000000001006", "t_00000000000000000000000000001007"],
+          "dropped": ["t_00000000000000000000000000001005"]
+        },
+        "events": [
+          {
+            "seq": 14,
+            "ts": "2026-12-18T00:00:23.000Z",
+            "actor": "user",
+            "type": "task.moved",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001006",
+            "payload": {
+              "before": {
+                "parentId": "t_00000000000000000000000000001004",
+                "ord": 1,
+                "version": 0,
+                "updatedAt": "2026-12-18T00:00:17.000Z"
+              },
+              "after": {
+                "parentId": "t_00000000000000000000000000001003",
+                "ord": 0,
+                "version": 1,
+                "updatedAt": "2026-12-18T00:00:23.000Z"
+              }
+            },
+            "cmdId": "cmd-19"
+          },
+          {
+            "seq": 15,
+            "ts": "2026-12-18T00:00:23.000Z",
+            "actor": "user",
+            "type": "task.moved",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001007",
+            "payload": {
+              "before": {
+                "parentId": "t_00000000000000000000000000001004",
+                "ord": 2,
+                "version": 0,
+                "updatedAt": "2026-12-18T00:00:18.000Z"
+              },
+              "after": {
+                "parentId": "t_00000000000000000000000000001003",
+                "ord": 0.5,
+                "version": 1,
+                "updatedAt": "2026-12-18T00:00:23.000Z"
+              }
+            },
+            "cmdId": "cmd-19"
+          },
+          {
+            "seq": 16,
+            "ts": "2026-12-18T00:00:23.000Z",
+            "actor": "user",
+            "type": "task.archived",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001004",
+            "payload": {
+              "ids": ["t_00000000000000000000000000001004"],
+              "archivedAt": "2026-12-18T00:00:23.000Z"
+            },
+            "cmdId": "cmd-19"
+          },
+          {
+            "seq": 17,
+            "ts": "2026-12-18T00:00:23.000Z",
+            "actor": "user",
+            "type": "task.archived",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001005",
+            "payload": {
+              "ids": ["t_00000000000000000000000000001005", "t_00000000000000000000000000001008"],
+              "archivedAt": "2026-12-18T00:00:23.000Z"
+            },
+            "cmdId": "cmd-19"
+          },
+          {
+            "seq": 18,
+            "ts": "2026-12-18T00:00:23.000Z",
+            "actor": "user",
+            "type": "plan.picked",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001003",
+            "payload": {
+              "picked": "t_00000000000000000000000000001004",
+              "title": "Option A",
+              "kept": ["t_00000000000000000000000000001006", "t_00000000000000000000000000001007"],
+              "dropped": ["t_00000000000000000000000000001005"]
+            },
+            "cmdId": "cmd-19"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:tasks.tree",
+      "params": [{ "rootId": "t_00000000000000000000000000001003" }],
+      "expect": {
+        "ok": {
+          "nodes": [
+            {
+              "id": "t_00000000000000000000000000001003",
+              "parentId": null,
+              "ord": 2,
+              "title": "Choose",
+              "brief": "",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 0,
+              "createdAt": "2026-12-18T00:00:14.000Z",
+              "updatedAt": "2026-12-18T00:00:14.000Z",
+              "displayState": "draft",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": true,
+              "currentRunId": null,
+              "childCount": 3,
+              "badges": {
+                "total": 3,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            },
+            {
+              "id": "t_00000000000000000000000000001006",
+              "parentId": "t_00000000000000000000000000001003",
+              "ord": 0,
+              "title": "A1",
+              "brief": "",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 1,
+              "createdAt": "2026-12-18T00:00:17.000Z",
+              "updatedAt": "2026-12-18T00:00:23.000Z",
+              "displayState": "draft",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": true,
+              "currentRunId": null,
+              "childCount": 0,
+              "badges": {
+                "total": 0,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            },
+            {
+              "id": "t_00000000000000000000000000001007",
+              "parentId": "t_00000000000000000000000000001003",
+              "ord": 0.5,
+              "title": "A2",
+              "brief": "",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 1,
+              "createdAt": "2026-12-18T00:00:18.000Z",
+              "updatedAt": "2026-12-18T00:00:23.000Z",
+              "displayState": "draft",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": false,
+              "currentRunId": null,
+              "childCount": 0,
+              "badges": {
+                "total": 0,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            },
+            {
+              "id": "t_00000000000000000000000000001009",
+              "parentId": "t_00000000000000000000000000001003",
+              "ord": 3,
+              "title": "Not an option",
+              "brief": "",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 0,
+              "createdAt": "2026-12-18T00:00:20.000Z",
+              "updatedAt": "2026-12-18T00:00:20.000Z",
+              "displayState": "draft",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": false,
+              "currentRunId": null,
+              "childCount": 0,
+              "badges": {
+                "total": 0,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            }
+          ],
+          "deps": []
+        }
+      }
+    },
+    {
+      "op": "cmd:plans.approve",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:25.000Z" },
+      "params": { "id": "t_00000000000000000000000000001003", "expectVersion": 0 },
+      "expect": {
+        "err": {
+          "code": "validation",
+          "message": "the plan has 6 problem(s): \"A1\" has no brief; \"A1\" has no acceptance criteria; \"A2\" has no brief; \"A2\" has no acceptance criteria; \"Not an option\" has no brief; \"Not an option\" has no acceptance criteria",
+          "hint": "fix them (capi task set / task unblock) and approve again",
+          "data": {
+            "problems": [
+              {
+                "taskId": "t_00000000000000000000000000001006",
+                "problem": "no_brief",
+                "message": "\"A1\" has no brief"
+              },
+              {
+                "taskId": "t_00000000000000000000000000001006",
+                "problem": "no_acceptance",
+                "message": "\"A1\" has no acceptance criteria"
+              },
+              {
+                "taskId": "t_00000000000000000000000000001007",
+                "problem": "no_brief",
+                "message": "\"A2\" has no brief"
+              },
+              {
+                "taskId": "t_00000000000000000000000000001007",
+                "problem": "no_acceptance",
+                "message": "\"A2\" has no acceptance criteria"
+              },
+              {
+                "taskId": "t_00000000000000000000000000001009",
+                "problem": "no_brief",
+                "message": "\"Not an option\" has no brief"
+              },
+              {
+                "taskId": "t_00000000000000000000000000001009",
+                "problem": "no_acceptance",
+                "message": "\"Not an option\" has no acceptance criteria"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "q:tasks.tree",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "nodes": [
+            {
+              "id": "t_00000000000000000000000000001000",
+              "parentId": null,
+              "ord": 1,
+              "title": "Plan me",
+              "brief": "Big job",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 0,
+              "createdAt": "2026-12-18T00:00:00.000Z",
+              "updatedAt": "2026-12-18T00:00:00.000Z",
+              "displayState": "draft",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": true,
+              "currentRunId": null,
+              "childCount": 2,
+              "badges": {
+                "total": 2,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            },
+            {
+              "id": "t_00000000000000000000000000001003",
+              "parentId": null,
+              "ord": 2,
+              "title": "Choose",
+              "brief": "",
+              "acceptance": "",
+              "phase": "draft",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 0,
+              "createdAt": "2026-12-18T00:00:14.000Z",
+              "updatedAt": "2026-12-18T00:00:14.000Z",
+              "displayState": "draft",
+              "ready": false,
+              "wave": 0,
+              "onCriticalPath": true,
+              "currentRunId": null,
+              "childCount": 3,
+              "badges": {
+                "total": 3,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            }
+          ],
+          "deps": []
+        }
+      }
+    }
+  ],
+  "tables": {
+    "asks": [],
+    "captain_messages": [],
+    "checkpoints": [],
+    "cleanup_jobs": [],
+    "comment_threads": [],
+    "comments": [],
+    "events": [
+      {
+        "seq": 1,
+        "ts": "2026-12-18T00:00:00.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001000\",\"parentId\":null,\"ord\":1,\"title\":\"Plan me\",\"brief\":\"Big job\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:00.000Z\",\"updatedAt\":\"2026-12-18T00:00:00.000Z\"}}",
+        "cmd_id": "cmd-1"
+      },
+      {
+        "seq": 2,
+        "ts": "2026-12-18T00:00:01.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001001",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001001\",\"parentId\":\"t_00000000000000000000000000001000\",\"ord\":1,\"title\":\"Step A\",\"brief\":\"\",\"acceptance\":\"A works\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:01.000Z\",\"updatedAt\":\"2026-12-18T00:00:01.000Z\"}}",
+        "cmd_id": "cmd-2"
+      },
+      {
+        "seq": 3,
+        "ts": "2026-12-18T00:00:02.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001002",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001002\",\"parentId\":\"t_00000000000000000000000000001000\",\"ord\":2,\"title\":\"Step B\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":\"L\",\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:02.000Z\",\"updatedAt\":\"2026-12-18T00:00:02.000Z\"}}",
+        "cmd_id": "cmd-3"
+      },
+      {
+        "seq": 4,
+        "ts": "2026-12-18T00:00:03.000Z",
+        "actor": "user",
+        "type": "task.deps_changed",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001002",
+        "payload": "{\"added\":{\"blockerId\":\"t_00000000000000000000000000001001\",\"blockedId\":\"t_00000000000000000000000000001002\"}}",
+        "cmd_id": "cmd-4"
+      },
+      {
+        "seq": 5,
+        "ts": "2026-12-18T00:00:04.000Z",
+        "actor": "user",
+        "type": "plan.prose_set",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"prose\":\"# Why\\n\\nBecause.\",\"version\":1,\"updatedAt\":\"2026-12-18T00:00:04.000Z\"}",
+        "cmd_id": "cmd-5"
+      },
+      {
+        "seq": 6,
+        "ts": "2026-12-18T00:00:06.000Z",
+        "actor": "user",
+        "type": "plan.prose_set",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"prose\":\"# Why\\n\\nBecause it is.\",\"version\":2,\"updatedAt\":\"2026-12-18T00:00:06.000Z\"}",
+        "cmd_id": "cmd-7"
+      },
+      {
+        "seq": 7,
+        "ts": "2026-12-18T00:00:14.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001003",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001003\",\"parentId\":null,\"ord\":2,\"title\":\"Choose\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:14.000Z\",\"updatedAt\":\"2026-12-18T00:00:14.000Z\"}}",
+        "cmd_id": "cmd-11"
+      },
+      {
+        "seq": 8,
+        "ts": "2026-12-18T00:00:15.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001004",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001004\",\"parentId\":\"t_00000000000000000000000000001003\",\"ord\":1,\"title\":\"Option A\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":true,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:15.000Z\",\"updatedAt\":\"2026-12-18T00:00:15.000Z\"}}",
+        "cmd_id": "cmd-12"
+      },
+      {
+        "seq": 9,
+        "ts": "2026-12-18T00:00:16.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001005",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001005\",\"parentId\":\"t_00000000000000000000000000001003\",\"ord\":2,\"title\":\"Option B\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":true,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:16.000Z\",\"updatedAt\":\"2026-12-18T00:00:16.000Z\"}}",
+        "cmd_id": "cmd-13"
+      },
+      {
+        "seq": 10,
+        "ts": "2026-12-18T00:00:17.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001006",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001006\",\"parentId\":\"t_00000000000000000000000000001004\",\"ord\":1,\"title\":\"A1\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:17.000Z\",\"updatedAt\":\"2026-12-18T00:00:17.000Z\"}}",
+        "cmd_id": "cmd-14"
+      },
+      {
+        "seq": 11,
+        "ts": "2026-12-18T00:00:18.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001007",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001007\",\"parentId\":\"t_00000000000000000000000000001004\",\"ord\":2,\"title\":\"A2\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:18.000Z\",\"updatedAt\":\"2026-12-18T00:00:18.000Z\"}}",
+        "cmd_id": "cmd-15"
+      },
+      {
+        "seq": 12,
+        "ts": "2026-12-18T00:00:19.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001008",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001008\",\"parentId\":\"t_00000000000000000000000000001005\",\"ord\":1,\"title\":\"B1\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:19.000Z\",\"updatedAt\":\"2026-12-18T00:00:19.000Z\"}}",
+        "cmd_id": "cmd-16"
+      },
+      {
+        "seq": 13,
+        "ts": "2026-12-18T00:00:20.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001009",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001009\",\"parentId\":\"t_00000000000000000000000000001003\",\"ord\":3,\"title\":\"Not an option\",\"brief\":\"\",\"acceptance\":\"\",\"phase\":\"draft\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:20.000Z\",\"updatedAt\":\"2026-12-18T00:00:20.000Z\"}}",
+        "cmd_id": "cmd-17"
+      },
+      {
+        "seq": 14,
+        "ts": "2026-12-18T00:00:23.000Z",
+        "actor": "user",
+        "type": "task.moved",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001006",
+        "payload": "{\"before\":{\"parentId\":\"t_00000000000000000000000000001004\",\"ord\":1,\"version\":0,\"updatedAt\":\"2026-12-18T00:00:17.000Z\"},\"after\":{\"parentId\":\"t_00000000000000000000000000001003\",\"ord\":0,\"version\":1,\"updatedAt\":\"2026-12-18T00:00:23.000Z\"}}",
+        "cmd_id": "cmd-19"
+      },
+      {
+        "seq": 15,
+        "ts": "2026-12-18T00:00:23.000Z",
+        "actor": "user",
+        "type": "task.moved",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001007",
+        "payload": "{\"before\":{\"parentId\":\"t_00000000000000000000000000001004\",\"ord\":2,\"version\":0,\"updatedAt\":\"2026-12-18T00:00:18.000Z\"},\"after\":{\"parentId\":\"t_00000000000000000000000000001003\",\"ord\":0.5,\"version\":1,\"updatedAt\":\"2026-12-18T00:00:23.000Z\"}}",
+        "cmd_id": "cmd-19"
+      },
+      {
+        "seq": 16,
+        "ts": "2026-12-18T00:00:23.000Z",
+        "actor": "user",
+        "type": "task.archived",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001004",
+        "payload": "{\"ids\":[\"t_00000000000000000000000000001004\"],\"archivedAt\":\"2026-12-18T00:00:23.000Z\"}",
+        "cmd_id": "cmd-19"
+      },
+      {
+        "seq": 17,
+        "ts": "2026-12-18T00:00:23.000Z",
+        "actor": "user",
+        "type": "task.archived",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001005",
+        "payload": "{\"ids\":[\"t_00000000000000000000000000001005\",\"t_00000000000000000000000000001008\"],\"archivedAt\":\"2026-12-18T00:00:23.000Z\"}",
+        "cmd_id": "cmd-19"
+      },
+      {
+        "seq": 18,
+        "ts": "2026-12-18T00:00:23.000Z",
+        "actor": "user",
+        "type": "plan.picked",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001003",
+        "payload": "{\"picked\":\"t_00000000000000000000000000001004\",\"title\":\"Option A\",\"kept\":[\"t_00000000000000000000000000001006\",\"t_00000000000000000000000000001007\"],\"dropped\":[\"t_00000000000000000000000000001005\"]}",
+        "cmd_id": "cmd-19"
+      }
+    ],
+    "idempotency": [],
+    "meta": [],
+    "plans": [
+      {
+        "task_id": "t_00000000000000000000000000001000",
+        "prose": "# Why\n\nBecause it is.",
+        "version": 2,
+        "updated_at": "2026-12-18T00:00:06.000Z"
+      }
+    ],
+    "runs": [],
+    "sources": [],
+    "subscriptions": [],
+    "task_commits": [],
+    "task_deps": [
+      {
+        "blocker_id": "t_00000000000000000000000000001001",
+        "blocked_id": "t_00000000000000000000000000001002"
+      }
+    ],
+    "tasks": [
+      {
+        "id": "t_00000000000000000000000000001000",
+        "parent_id": null,
+        "ord": 1,
+        "title": "Plan me",
+        "brief": "Big job",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-18T00:00:00.000Z",
+        "updated_at": "2026-12-18T00:00:00.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001001",
+        "parent_id": "t_00000000000000000000000000001000",
+        "ord": 1,
+        "title": "Step A",
+        "brief": "",
+        "acceptance": "A works",
+        "phase": "draft",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-18T00:00:01.000Z",
+        "updated_at": "2026-12-18T00:00:01.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001002",
+        "parent_id": "t_00000000000000000000000000001000",
+        "ord": 2,
+        "title": "Step B",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": "L",
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-18T00:00:02.000Z",
+        "updated_at": "2026-12-18T00:00:02.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001003",
+        "parent_id": null,
+        "ord": 2,
+        "title": "Choose",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-18T00:00:14.000Z",
+        "updated_at": "2026-12-18T00:00:14.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001004",
+        "parent_id": "t_00000000000000000000000000001003",
+        "ord": 1,
+        "title": "Option A",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": "2026-12-18T00:00:23.000Z",
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 1,
+        "created_at": "2026-12-18T00:00:15.000Z",
+        "updated_at": "2026-12-18T00:00:23.000Z",
+        "repo": null,
+        "is_option": 1,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001005",
+        "parent_id": "t_00000000000000000000000000001003",
+        "ord": 2,
+        "title": "Option B",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": "2026-12-18T00:00:23.000Z",
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 1,
+        "created_at": "2026-12-18T00:00:16.000Z",
+        "updated_at": "2026-12-18T00:00:23.000Z",
+        "repo": null,
+        "is_option": 1,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001006",
+        "parent_id": "t_00000000000000000000000000001003",
+        "ord": 0,
+        "title": "A1",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 1,
+        "created_at": "2026-12-18T00:00:17.000Z",
+        "updated_at": "2026-12-18T00:00:23.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001007",
+        "parent_id": "t_00000000000000000000000000001003",
+        "ord": 0.5,
+        "title": "A2",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 1,
+        "created_at": "2026-12-18T00:00:18.000Z",
+        "updated_at": "2026-12-18T00:00:23.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001008",
+        "parent_id": "t_00000000000000000000000000001005",
+        "ord": 1,
+        "title": "B1",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": "2026-12-18T00:00:23.000Z",
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 1,
+        "created_at": "2026-12-18T00:00:19.000Z",
+        "updated_at": "2026-12-18T00:00:23.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      },
+      {
+        "id": "t_00000000000000000000000000001009",
+        "parent_id": "t_00000000000000000000000000001003",
+        "ord": 3,
+        "title": "Not an option",
+        "brief": "",
+        "acceptance": "",
+        "phase": "draft",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 0,
+        "created_at": "2026-12-18T00:00:20.000Z",
+        "updated_at": "2026-12-18T00:00:20.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      }
+    ],
+    "verdicts": [],
+    "watch_state": [],
+    "worktrees": []
+  }
+}

@@ -1,0 +1,1062 @@
+{
+  "name": "comments",
+  "steps": [
+    {
+      "op": "cmd:tasks.create",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:00.000Z" },
+      "params": {
+        "title": "Commented",
+        "brief": "Use Postgres. Use Postgres twice.",
+        "acceptance": "It runs — fast 🚀 here"
+      },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001000",
+            "parentId": null,
+            "ord": 1,
+            "title": "Commented",
+            "brief": "Use Postgres. Use Postgres twice.",
+            "acceptance": "It runs — fast 🚀 here",
+            "phase": "approved",
+            "archivedAt": null,
+            "intent": "todo",
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 0,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:00.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 1,
+            "ts": "2026-12-18T00:00:00.000Z",
+            "actor": "user",
+            "type": "task.created",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "task": {
+                "id": "t_00000000000000000000000000001000",
+                "parentId": null,
+                "ord": 1,
+                "title": "Commented",
+                "brief": "Use Postgres. Use Postgres twice.",
+                "acceptance": "It runs — fast 🚀 here",
+                "phase": "approved",
+                "archivedAt": null,
+                "intent": "todo",
+                "model": null,
+                "effort": null,
+                "size": null,
+                "leaderRunId": null,
+                "pickedRunId": null,
+                "repo": null,
+                "isOption": false,
+                "noRepo": false,
+                "version": 0,
+                "createdAt": "2026-12-18T00:00:00.000Z",
+                "updatedAt": "2026-12-18T00:00:00.000Z"
+              }
+            },
+            "cmdId": "cmd-1"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:comments.add",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:01.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "field": "acceptance",
+        "quote": "fast 🚀",
+        "body": "how fast?"
+      },
+      "expect": {
+        "ok": {
+          "thread": {
+            "id": "ct_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "acceptance",
+            "quote": "fast 🚀",
+            "prefix": "It runs — ",
+            "suffix": " here",
+            "state": "open",
+            "label": null,
+            "anchor": { "start": 10, "end": 17 },
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001002",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "how fast?",
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "updatedAt": "2026-12-18T00:00:01.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 2,
+            "ts": "2026-12-18T00:00:01.000Z",
+            "actor": "user",
+            "type": "comment.added",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "threadId": "ct_00000000000000000000000000001001",
+              "thread": {
+                "id": "ct_00000000000000000000000000001001",
+                "taskId": "t_00000000000000000000000000001000",
+                "rootId": "t_00000000000000000000000000001000",
+                "field": "acceptance",
+                "quote": "fast 🚀",
+                "prefix": "It runs — ",
+                "suffix": " here",
+                "state": "open",
+                "label": null,
+                "createdAt": "2026-12-18T00:00:01.000Z",
+                "updatedAt": "2026-12-18T00:00:01.000Z"
+              },
+              "comment": {
+                "id": "c_00000000000000000000000000001002",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "how fast?",
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              }
+            },
+            "cmdId": "cmd-2"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:comments.add",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:02.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "field": "brief",
+        "quote": "Use Postgres",
+        "body": "which?"
+      },
+      "expect": {
+        "err": {
+          "code": "validation",
+          "message": "\"Use Postgres\" appears more than once in the brief",
+          "hint": "pass --prefix or --suffix (text just before or after it) to say which"
+        }
+      }
+    },
+    {
+      "op": "cmd:comments.add",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:03.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "field": "brief",
+        "quote": "Use Postgres",
+        "suffix": " twice",
+        "body": "this one"
+      },
+      "expect": {
+        "ok": {
+          "thread": {
+            "id": "ct_00000000000000000000000000001003",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "brief",
+            "quote": "Use Postgres",
+            "prefix": "Use Postgres. ",
+            "suffix": " twice.",
+            "state": "open",
+            "label": null,
+            "anchor": { "start": 14, "end": 26 },
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001004",
+                "threadId": "ct_00000000000000000000000000001003",
+                "author": "user",
+                "body": "this one",
+                "createdAt": "2026-12-18T00:00:03.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:03.000Z",
+            "updatedAt": "2026-12-18T00:00:03.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 3,
+            "ts": "2026-12-18T00:00:03.000Z",
+            "actor": "user",
+            "type": "comment.added",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "threadId": "ct_00000000000000000000000000001003",
+              "thread": {
+                "id": "ct_00000000000000000000000000001003",
+                "taskId": "t_00000000000000000000000000001000",
+                "rootId": "t_00000000000000000000000000001000",
+                "field": "brief",
+                "quote": "Use Postgres",
+                "prefix": "Use Postgres. ",
+                "suffix": " twice.",
+                "state": "open",
+                "label": null,
+                "createdAt": "2026-12-18T00:00:03.000Z",
+                "updatedAt": "2026-12-18T00:00:03.000Z"
+              },
+              "comment": {
+                "id": "c_00000000000000000000000000001004",
+                "threadId": "ct_00000000000000000000000000001003",
+                "author": "user",
+                "body": "this one",
+                "createdAt": "2026-12-18T00:00:03.000Z"
+              }
+            },
+            "cmdId": "cmd-4"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:comments.add",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:04.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "field": "brief",
+        "quote": "MySQL",
+        "body": "nope"
+      },
+      "expect": {
+        "err": {
+          "code": "validation",
+          "message": "\"MySQL\" is not in the task's brief",
+          "hint": "quote the text as it is now (capi plan show)"
+        }
+      }
+    },
+    {
+      "op": "cmd:comments.add",
+      "ctx": { "actor": "captain", "now": "2026-12-18T00:00:05.000Z" },
+      "params": {
+        "taskId": "t_00000000000000000000000000001000",
+        "field": "node",
+        "body": "whole task",
+        "label": "plan-check"
+      },
+      "expect": {
+        "ok": {
+          "thread": {
+            "id": "ct_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "node",
+            "quote": "",
+            "prefix": "",
+            "suffix": "",
+            "state": "open",
+            "label": "plan-check",
+            "anchor": null,
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001006",
+                "threadId": "ct_00000000000000000000000000001005",
+                "author": "captain",
+                "body": "whole task",
+                "createdAt": "2026-12-18T00:00:05.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "updatedAt": "2026-12-18T00:00:05.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 4,
+            "ts": "2026-12-18T00:00:05.000Z",
+            "actor": "captain",
+            "type": "comment.added",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "threadId": "ct_00000000000000000000000000001005",
+              "thread": {
+                "id": "ct_00000000000000000000000000001005",
+                "taskId": "t_00000000000000000000000000001000",
+                "rootId": "t_00000000000000000000000000001000",
+                "field": "node",
+                "quote": "",
+                "prefix": "",
+                "suffix": "",
+                "state": "open",
+                "label": "plan-check",
+                "createdAt": "2026-12-18T00:00:05.000Z",
+                "updatedAt": "2026-12-18T00:00:05.000Z"
+              },
+              "comment": {
+                "id": "c_00000000000000000000000000001006",
+                "threadId": "ct_00000000000000000000000000001005",
+                "author": "captain",
+                "body": "whole task",
+                "createdAt": "2026-12-18T00:00:05.000Z"
+              }
+            },
+            "cmdId": "cmd-6"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:comments.reply",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:06.000Z" },
+      "params": { "threadId": "ct_00000000000000000000000000001001", "body": "sub-second" },
+      "expect": {
+        "ok": {
+          "comment": {
+            "id": "c_00000000000000000000000000001007",
+            "threadId": "ct_00000000000000000000000000001001",
+            "author": "user",
+            "body": "sub-second",
+            "createdAt": "2026-12-18T00:00:06.000Z"
+          },
+          "thread": {
+            "id": "ct_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "acceptance",
+            "quote": "fast 🚀",
+            "prefix": "It runs — ",
+            "suffix": " here",
+            "state": "open",
+            "label": null,
+            "anchor": { "start": 10, "end": 17 },
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001002",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "how fast?",
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              },
+              {
+                "id": "c_00000000000000000000000000001007",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "sub-second",
+                "createdAt": "2026-12-18T00:00:06.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "updatedAt": "2026-12-18T00:00:06.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 5,
+            "ts": "2026-12-18T00:00:06.000Z",
+            "actor": "user",
+            "type": "comment.replied",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "threadId": "ct_00000000000000000000000000001001",
+              "comment": {
+                "id": "c_00000000000000000000000000001007",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "sub-second",
+                "createdAt": "2026-12-18T00:00:06.000Z"
+              }
+            },
+            "cmdId": "cmd-7"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:comments.resolve",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:07.000Z" },
+      "params": { "threadId": "ct_00000000000000000000000000001001" },
+      "expect": {
+        "ok": {
+          "thread": {
+            "id": "ct_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "acceptance",
+            "quote": "fast 🚀",
+            "prefix": "It runs — ",
+            "suffix": " here",
+            "state": "resolved",
+            "label": null,
+            "anchor": { "start": 10, "end": 17 },
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001002",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "how fast?",
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              },
+              {
+                "id": "c_00000000000000000000000000001007",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "sub-second",
+                "createdAt": "2026-12-18T00:00:06.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "updatedAt": "2026-12-18T00:00:07.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 6,
+            "ts": "2026-12-18T00:00:07.000Z",
+            "actor": "user",
+            "type": "comment.resolved",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "threadId": "ct_00000000000000000000000000001001",
+              "state": "resolved",
+              "updatedAt": "2026-12-18T00:00:07.000Z"
+            },
+            "cmdId": "cmd-8"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:comments.reopen",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:08.000Z" },
+      "params": { "threadId": "ct_00000000000000000000000000001001" },
+      "expect": {
+        "ok": {
+          "thread": {
+            "id": "ct_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "acceptance",
+            "quote": "fast 🚀",
+            "prefix": "It runs — ",
+            "suffix": " here",
+            "state": "open",
+            "label": null,
+            "anchor": { "start": 10, "end": 17 },
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001002",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "how fast?",
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              },
+              {
+                "id": "c_00000000000000000000000000001007",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "sub-second",
+                "createdAt": "2026-12-18T00:00:06.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "updatedAt": "2026-12-18T00:00:08.000Z"
+          }
+        },
+        "events": [
+          {
+            "seq": 7,
+            "ts": "2026-12-18T00:00:08.000Z",
+            "actor": "user",
+            "type": "comment.reopened",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "threadId": "ct_00000000000000000000000000001001",
+              "state": "open",
+              "updatedAt": "2026-12-18T00:00:08.000Z"
+            },
+            "cmdId": "cmd-9"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "cmd:tasks.update",
+      "ctx": { "actor": "user", "now": "2026-12-18T00:00:09.000Z" },
+      "params": {
+        "id": "t_00000000000000000000000000001000",
+        "expectVersion": 0,
+        "patch": { "brief": "Use SQLite." }
+      },
+      "expect": {
+        "ok": {
+          "task": {
+            "id": "t_00000000000000000000000000001000",
+            "parentId": null,
+            "ord": 1,
+            "title": "Commented",
+            "brief": "Use SQLite.",
+            "acceptance": "It runs — fast 🚀 here",
+            "phase": "approved",
+            "intent": "todo",
+            "archivedAt": null,
+            "model": null,
+            "effort": null,
+            "size": null,
+            "leaderRunId": null,
+            "pickedRunId": null,
+            "repo": null,
+            "isOption": false,
+            "noRepo": false,
+            "version": 1,
+            "createdAt": "2026-12-18T00:00:00.000Z",
+            "updatedAt": "2026-12-18T00:00:09.000Z"
+          },
+          "changed": true
+        },
+        "events": [
+          {
+            "seq": 8,
+            "ts": "2026-12-18T00:00:09.000Z",
+            "actor": "user",
+            "type": "task.updated",
+            "entity": "task",
+            "entityId": "t_00000000000000000000000000001000",
+            "payload": {
+              "before": {
+                "brief": "Use Postgres. Use Postgres twice.",
+                "version": 0,
+                "updatedAt": "2026-12-18T00:00:00.000Z"
+              },
+              "after": {
+                "brief": "Use SQLite.",
+                "version": 1,
+                "updatedAt": "2026-12-18T00:00:09.000Z"
+              }
+            },
+            "cmdId": "cmd-10"
+          }
+        ],
+        "replayed": false
+      }
+    },
+    {
+      "op": "q:comments.list",
+      "params": [{ "taskId": "t_00000000000000000000000000001000" }],
+      "expect": {
+        "ok": [
+          {
+            "id": "ct_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "acceptance",
+            "quote": "fast 🚀",
+            "prefix": "It runs — ",
+            "suffix": " here",
+            "state": "open",
+            "label": null,
+            "anchor": { "start": 10, "end": 17 },
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001002",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "how fast?",
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              },
+              {
+                "id": "c_00000000000000000000000000001007",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "sub-second",
+                "createdAt": "2026-12-18T00:00:06.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "updatedAt": "2026-12-18T00:00:08.000Z"
+          },
+          {
+            "id": "ct_00000000000000000000000000001003",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "brief",
+            "quote": "Use Postgres",
+            "prefix": "Use Postgres. ",
+            "suffix": " twice.",
+            "state": "orphaned",
+            "label": null,
+            "anchor": null,
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001004",
+                "threadId": "ct_00000000000000000000000000001003",
+                "author": "user",
+                "body": "this one",
+                "createdAt": "2026-12-18T00:00:03.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:03.000Z",
+            "updatedAt": "2026-12-18T00:00:03.000Z"
+          },
+          {
+            "id": "ct_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "node",
+            "quote": "",
+            "prefix": "",
+            "suffix": "",
+            "state": "open",
+            "label": "plan-check",
+            "anchor": null,
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001006",
+                "threadId": "ct_00000000000000000000000000001005",
+                "author": "captain",
+                "body": "whole task",
+                "createdAt": "2026-12-18T00:00:05.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "updatedAt": "2026-12-18T00:00:05.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "op": "q:comments.list",
+      "params": [{ "rootId": "t_00000000000000000000000000001000", "state": "open" }],
+      "expect": {
+        "ok": [
+          {
+            "id": "ct_00000000000000000000000000001001",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "acceptance",
+            "quote": "fast 🚀",
+            "prefix": "It runs — ",
+            "suffix": " here",
+            "state": "open",
+            "label": null,
+            "anchor": { "start": 10, "end": 17 },
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001002",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "how fast?",
+                "createdAt": "2026-12-18T00:00:01.000Z"
+              },
+              {
+                "id": "c_00000000000000000000000000001007",
+                "threadId": "ct_00000000000000000000000000001001",
+                "author": "user",
+                "body": "sub-second",
+                "createdAt": "2026-12-18T00:00:06.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:01.000Z",
+            "updatedAt": "2026-12-18T00:00:08.000Z"
+          },
+          {
+            "id": "ct_00000000000000000000000000001005",
+            "taskId": "t_00000000000000000000000000001000",
+            "rootId": "t_00000000000000000000000000001000",
+            "field": "node",
+            "quote": "",
+            "prefix": "",
+            "suffix": "",
+            "state": "open",
+            "label": "plan-check",
+            "anchor": null,
+            "comments": [
+              {
+                "id": "c_00000000000000000000000000001006",
+                "threadId": "ct_00000000000000000000000000001005",
+                "author": "captain",
+                "body": "whole task",
+                "createdAt": "2026-12-18T00:00:05.000Z"
+              }
+            ],
+            "createdAt": "2026-12-18T00:00:05.000Z",
+            "updatedAt": "2026-12-18T00:00:05.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "op": "q:comments.get",
+      "params": ["ct_00000000000000000000000000001003"],
+      "expect": {
+        "ok": {
+          "id": "ct_00000000000000000000000000001003",
+          "taskId": "t_00000000000000000000000000001000",
+          "rootId": "t_00000000000000000000000000001000",
+          "field": "brief",
+          "quote": "Use Postgres",
+          "prefix": "Use Postgres. ",
+          "suffix": " twice.",
+          "state": "orphaned",
+          "label": null,
+          "anchor": null,
+          "comments": [
+            {
+              "id": "c_00000000000000000000000000001004",
+              "threadId": "ct_00000000000000000000000000001003",
+              "author": "user",
+              "body": "this one",
+              "createdAt": "2026-12-18T00:00:03.000Z"
+            }
+          ],
+          "createdAt": "2026-12-18T00:00:03.000Z",
+          "updatedAt": "2026-12-18T00:00:03.000Z"
+        }
+      }
+    },
+    {
+      "op": "q:comments.get",
+      "params": ["ct_00000000000000000000000000000000"],
+      "expect": { "ok": null }
+    },
+    {
+      "op": "q:comments.taskOfThread",
+      "params": ["ct_00000000000000000000000000001001"],
+      "expect": { "ok": "t_00000000000000000000000000001000" }
+    },
+    {
+      "op": "q:tasks.tree",
+      "params": [{}],
+      "expect": {
+        "ok": {
+          "nodes": [
+            {
+              "id": "t_00000000000000000000000000001000",
+              "parentId": null,
+              "ord": 1,
+              "title": "Commented",
+              "brief": "Use SQLite.",
+              "acceptance": "It runs — fast 🚀 here",
+              "phase": "approved",
+              "intent": "todo",
+              "archivedAt": null,
+              "model": null,
+              "effort": null,
+              "size": null,
+              "leaderRunId": null,
+              "pickedRunId": null,
+              "repo": null,
+              "isOption": false,
+              "noRepo": false,
+              "version": 1,
+              "createdAt": "2026-12-18T00:00:00.000Z",
+              "updatedAt": "2026-12-18T00:00:09.000Z",
+              "displayState": "ready",
+              "ready": true,
+              "wave": 0,
+              "onCriticalPath": true,
+              "currentRunId": null,
+              "childCount": 0,
+              "badges": {
+                "total": 0,
+                "done": 0,
+                "running": 0,
+                "failed": 0,
+                "asksForUser": 0,
+                "costUsd": 0,
+                "costIsEstimate": false,
+                "ownCostUsd": 0
+              },
+              "verdict": null
+            }
+          ],
+          "deps": []
+        }
+      }
+    },
+    {
+      "op": "q:tasks.history",
+      "params": [{ "id": "t_00000000000000000000000000001000" }],
+      "expect": {
+        "ok": {
+          "items": [
+            {
+              "seq": 1,
+              "ts": "2026-12-18T00:00:00.000Z",
+              "actor": "user",
+              "type": "task.created",
+              "text": "created \"Commented\""
+            },
+            {
+              "seq": 2,
+              "ts": "2026-12-18T00:00:01.000Z",
+              "actor": "user",
+              "type": "comment.added",
+              "text": "comment.added"
+            },
+            {
+              "seq": 3,
+              "ts": "2026-12-18T00:00:03.000Z",
+              "actor": "user",
+              "type": "comment.added",
+              "text": "comment.added"
+            },
+            {
+              "seq": 4,
+              "ts": "2026-12-18T00:00:05.000Z",
+              "actor": "captain",
+              "type": "comment.added",
+              "text": "comment.added"
+            },
+            {
+              "seq": 5,
+              "ts": "2026-12-18T00:00:06.000Z",
+              "actor": "user",
+              "type": "comment.replied",
+              "text": "comment.replied"
+            },
+            {
+              "seq": 6,
+              "ts": "2026-12-18T00:00:07.000Z",
+              "actor": "user",
+              "type": "comment.resolved",
+              "text": "comment.resolved"
+            },
+            {
+              "seq": 7,
+              "ts": "2026-12-18T00:00:08.000Z",
+              "actor": "user",
+              "type": "comment.reopened",
+              "text": "comment.reopened"
+            },
+            {
+              "seq": 8,
+              "ts": "2026-12-18T00:00:09.000Z",
+              "actor": "user",
+              "type": "task.updated",
+              "text": "brief: Use Postgres. Use Postgres twice. → Use SQLite."
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    }
+  ],
+  "tables": {
+    "asks": [],
+    "captain_messages": [],
+    "checkpoints": [],
+    "cleanup_jobs": [],
+    "comment_threads": [
+      {
+        "id": "ct_00000000000000000000000000001001",
+        "task_id": "t_00000000000000000000000000001000",
+        "root_id": "t_00000000000000000000000000001000",
+        "field": "acceptance",
+        "quote": "fast 🚀",
+        "prefix": "It runs — ",
+        "suffix": " here",
+        "state": "open",
+        "label": null,
+        "created_at": "2026-12-18T00:00:01.000Z",
+        "updated_at": "2026-12-18T00:00:08.000Z"
+      },
+      {
+        "id": "ct_00000000000000000000000000001003",
+        "task_id": "t_00000000000000000000000000001000",
+        "root_id": "t_00000000000000000000000000001000",
+        "field": "brief",
+        "quote": "Use Postgres",
+        "prefix": "Use Postgres. ",
+        "suffix": " twice.",
+        "state": "open",
+        "label": null,
+        "created_at": "2026-12-18T00:00:03.000Z",
+        "updated_at": "2026-12-18T00:00:03.000Z"
+      },
+      {
+        "id": "ct_00000000000000000000000000001005",
+        "task_id": "t_00000000000000000000000000001000",
+        "root_id": "t_00000000000000000000000000001000",
+        "field": "node",
+        "quote": "",
+        "prefix": "",
+        "suffix": "",
+        "state": "open",
+        "label": "plan-check",
+        "created_at": "2026-12-18T00:00:05.000Z",
+        "updated_at": "2026-12-18T00:00:05.000Z"
+      }
+    ],
+    "comments": [
+      {
+        "id": "c_00000000000000000000000000001002",
+        "thread_id": "ct_00000000000000000000000000001001",
+        "author": "user",
+        "body": "how fast?",
+        "created_at": "2026-12-18T00:00:01.000Z"
+      },
+      {
+        "id": "c_00000000000000000000000000001004",
+        "thread_id": "ct_00000000000000000000000000001003",
+        "author": "user",
+        "body": "this one",
+        "created_at": "2026-12-18T00:00:03.000Z"
+      },
+      {
+        "id": "c_00000000000000000000000000001006",
+        "thread_id": "ct_00000000000000000000000000001005",
+        "author": "captain",
+        "body": "whole task",
+        "created_at": "2026-12-18T00:00:05.000Z"
+      },
+      {
+        "id": "c_00000000000000000000000000001007",
+        "thread_id": "ct_00000000000000000000000000001001",
+        "author": "user",
+        "body": "sub-second",
+        "created_at": "2026-12-18T00:00:06.000Z"
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "ts": "2026-12-18T00:00:00.000Z",
+        "actor": "user",
+        "type": "task.created",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"task\":{\"id\":\"t_00000000000000000000000000001000\",\"parentId\":null,\"ord\":1,\"title\":\"Commented\",\"brief\":\"Use Postgres. Use Postgres twice.\",\"acceptance\":\"It runs — fast 🚀 here\",\"phase\":\"approved\",\"archivedAt\":null,\"intent\":\"todo\",\"model\":null,\"effort\":null,\"size\":null,\"leaderRunId\":null,\"pickedRunId\":null,\"repo\":null,\"isOption\":false,\"noRepo\":false,\"version\":0,\"createdAt\":\"2026-12-18T00:00:00.000Z\",\"updatedAt\":\"2026-12-18T00:00:00.000Z\"}}",
+        "cmd_id": "cmd-1"
+      },
+      {
+        "seq": 2,
+        "ts": "2026-12-18T00:00:01.000Z",
+        "actor": "user",
+        "type": "comment.added",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"threadId\":\"ct_00000000000000000000000000001001\",\"thread\":{\"id\":\"ct_00000000000000000000000000001001\",\"taskId\":\"t_00000000000000000000000000001000\",\"rootId\":\"t_00000000000000000000000000001000\",\"field\":\"acceptance\",\"quote\":\"fast 🚀\",\"prefix\":\"It runs — \",\"suffix\":\" here\",\"state\":\"open\",\"label\":null,\"createdAt\":\"2026-12-18T00:00:01.000Z\",\"updatedAt\":\"2026-12-18T00:00:01.000Z\"},\"comment\":{\"id\":\"c_00000000000000000000000000001002\",\"threadId\":\"ct_00000000000000000000000000001001\",\"author\":\"user\",\"body\":\"how fast?\",\"createdAt\":\"2026-12-18T00:00:01.000Z\"}}",
+        "cmd_id": "cmd-2"
+      },
+      {
+        "seq": 3,
+        "ts": "2026-12-18T00:00:03.000Z",
+        "actor": "user",
+        "type": "comment.added",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"threadId\":\"ct_00000000000000000000000000001003\",\"thread\":{\"id\":\"ct_00000000000000000000000000001003\",\"taskId\":\"t_00000000000000000000000000001000\",\"rootId\":\"t_00000000000000000000000000001000\",\"field\":\"brief\",\"quote\":\"Use Postgres\",\"prefix\":\"Use Postgres. \",\"suffix\":\" twice.\",\"state\":\"open\",\"label\":null,\"createdAt\":\"2026-12-18T00:00:03.000Z\",\"updatedAt\":\"2026-12-18T00:00:03.000Z\"},\"comment\":{\"id\":\"c_00000000000000000000000000001004\",\"threadId\":\"ct_00000000000000000000000000001003\",\"author\":\"user\",\"body\":\"this one\",\"createdAt\":\"2026-12-18T00:00:03.000Z\"}}",
+        "cmd_id": "cmd-4"
+      },
+      {
+        "seq": 4,
+        "ts": "2026-12-18T00:00:05.000Z",
+        "actor": "captain",
+        "type": "comment.added",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"threadId\":\"ct_00000000000000000000000000001005\",\"thread\":{\"id\":\"ct_00000000000000000000000000001005\",\"taskId\":\"t_00000000000000000000000000001000\",\"rootId\":\"t_00000000000000000000000000001000\",\"field\":\"node\",\"quote\":\"\",\"prefix\":\"\",\"suffix\":\"\",\"state\":\"open\",\"label\":\"plan-check\",\"createdAt\":\"2026-12-18T00:00:05.000Z\",\"updatedAt\":\"2026-12-18T00:00:05.000Z\"},\"comment\":{\"id\":\"c_00000000000000000000000000001006\",\"threadId\":\"ct_00000000000000000000000000001005\",\"author\":\"captain\",\"body\":\"whole task\",\"createdAt\":\"2026-12-18T00:00:05.000Z\"}}",
+        "cmd_id": "cmd-6"
+      },
+      {
+        "seq": 5,
+        "ts": "2026-12-18T00:00:06.000Z",
+        "actor": "user",
+        "type": "comment.replied",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"threadId\":\"ct_00000000000000000000000000001001\",\"comment\":{\"id\":\"c_00000000000000000000000000001007\",\"threadId\":\"ct_00000000000000000000000000001001\",\"author\":\"user\",\"body\":\"sub-second\",\"createdAt\":\"2026-12-18T00:00:06.000Z\"}}",
+        "cmd_id": "cmd-7"
+      },
+      {
+        "seq": 6,
+        "ts": "2026-12-18T00:00:07.000Z",
+        "actor": "user",
+        "type": "comment.resolved",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"threadId\":\"ct_00000000000000000000000000001001\",\"state\":\"resolved\",\"updatedAt\":\"2026-12-18T00:00:07.000Z\"}",
+        "cmd_id": "cmd-8"
+      },
+      {
+        "seq": 7,
+        "ts": "2026-12-18T00:00:08.000Z",
+        "actor": "user",
+        "type": "comment.reopened",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"threadId\":\"ct_00000000000000000000000000001001\",\"state\":\"open\",\"updatedAt\":\"2026-12-18T00:00:08.000Z\"}",
+        "cmd_id": "cmd-9"
+      },
+      {
+        "seq": 8,
+        "ts": "2026-12-18T00:00:09.000Z",
+        "actor": "user",
+        "type": "task.updated",
+        "entity": "task",
+        "entity_id": "t_00000000000000000000000000001000",
+        "payload": "{\"before\":{\"brief\":\"Use Postgres. Use Postgres twice.\",\"version\":0,\"updatedAt\":\"2026-12-18T00:00:00.000Z\"},\"after\":{\"brief\":\"Use SQLite.\",\"version\":1,\"updatedAt\":\"2026-12-18T00:00:09.000Z\"}}",
+        "cmd_id": "cmd-10"
+      }
+    ],
+    "idempotency": [],
+    "meta": [],
+    "plans": [],
+    "runs": [],
+    "sources": [],
+    "subscriptions": [],
+    "task_commits": [],
+    "task_deps": [],
+    "tasks": [
+      {
+        "id": "t_00000000000000000000000000001000",
+        "parent_id": null,
+        "ord": 1,
+        "title": "Commented",
+        "brief": "Use SQLite.",
+        "acceptance": "It runs — fast 🚀 here",
+        "phase": "approved",
+        "archived_at": null,
+        "intent": "todo",
+        "model": null,
+        "effort": null,
+        "size": null,
+        "leader_run_id": null,
+        "picked_run_id": null,
+        "version": 1,
+        "created_at": "2026-12-18T00:00:00.000Z",
+        "updated_at": "2026-12-18T00:00:09.000Z",
+        "repo": null,
+        "is_option": 0,
+        "no_repo": 0
+      }
+    ],
+    "verdicts": [],
+    "watch_state": [],
+    "worktrees": []
+  }
+}
