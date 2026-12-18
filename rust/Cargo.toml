@@ -14,16 +14,20 @@ publish = false
 captain-protocol = { path = "crates/captain-protocol" }
 jsonschema = { version = "0.66", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: JSON keys keep insertion order, as in the TS daemon's output.
+serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal", "fs", "process"] }
 tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 rand = "0.9"
+regex = "1"
 subtle = "2"
 tempfile = "3"
 uuid = { version = "1", features = ["v7"] }
+nix = { version = "0.30", features = ["signal", "process"] }
+regex = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
