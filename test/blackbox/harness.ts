@@ -280,12 +280,37 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       worlds.delete(w);
       await daemon.stop();
       await killAgents(readAgentLogs(logs));
-      rmSync(root, { recursive: true, force: true });
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (e) {
+        // Something wrote into the world while it was being deleted (#179 had a hook spooling
+        // here). Name the files and the processes still using the world, so the race can be found.
+        throw new Error(`${String(e)}\n${leftovers(root)}`, { cause: e });
+      }
     },
   };
   worlds.add(w);
   await daemon.start();
   return w;
+}
+
+function leftovers(root: string): string {
+  const run = (cmd: string, args: string[]): string => {
+    try {
+      return execFileSync(cmd, args, { encoding: 'utf8', timeout: 5_000 });
+    } catch (e) {
+      return `(${cmd} failed: ${String(e)})`;
+    }
+  };
+  return [
+    'left in the world:',
+    run('find', [root, '-printf', '%TT %p\\n']),
+    'processes naming it:',
+    run('sh', [
+      '-c',
+      `ps -eo pid,pgid,ppid,etime,args | grep -F ${JSON.stringify(root)} | grep -v grep || true`,
+    ]),
+  ].join('\n');
 }
 
 export async function closeAllWorlds(): Promise<void> {
