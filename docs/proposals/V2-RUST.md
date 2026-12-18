@@ -3,7 +3,8 @@
 > 状态：提案，等 Luke 拍板。2026-12-18。只是方案，不改代码。
 > 起因：Luke 12/18 自己用 `capi tui` 一天后说"这样不行"。他要的效果像 herdr 和 cmux：里面起的 session 就是真 session，
 > 框框能像 tmux 一样分屏、拖动改大小，Captain 默认就是真终端。
-> 12/18 通话里定了：**自己做多路复用器**（不用 tmux）；**用 Rust**；**daemon 一起换**。
+> 12/18 通话里定了：**自己做多路复用器**（不用 tmux）；**用 Rust**；**daemon 一起换**；**现有 TS 版不改，直接重写**（Q3）。
+> 分工见 §12，真机测试并行见 §13；真机测试不放进 CI（Luke 12/18）。等 Luke 看过分工再开工。
 > 这是**设计变更**，覆盖 TECH_DESIGN §2（技术选型）、§4（代码结构）、§6（pty 归谁）、§11（Captain 无界面 + 对话坞），
 > 以及 TUI 提案 PR #88 的界面结构。
 
@@ -99,7 +100,7 @@ captaind（Rust，一个进程）
 **代价**：对话坞的过滤没了，agent 给 Captain 的通知会出现在它终端里（12/17 已砍掉大部分，`news.ts`）。`capi captain say` 只留作系统通知。
 网页版的聊天坞改成终端视图或只读历史。TECH_DESIGN §11 本来写了这条退路，这次变成默认。
 
-**建议先在 TS 里做（3–4 天）**：它是你今天最痛的问题，6–8 周太久；而且真机上跑通以后，它的行为就是 Rust 版的规格。代价是这 3–4 天的代码最终会被替换。
+**Luke 12/18 定：TS 版不改，只在 Rust 版里做。** 所以 Captain 默认真终端要等 Rust daemon（里程碑 B）才有；里程碑 A 里 Captain 那个 pane 用的是 TS 版现有的终端模式（切换慢、消息积压的问题那时还在）。
 
 ## 6. 兼容和规格
 
@@ -128,28 +129,27 @@ captaind（Rust，一个进程）
 | 线 | 内容 | 估算（单线工作量） |
 |---|---|---|
 | **R0 验证** | mux 雏形（shell + 真 Claude 两个 pane、分屏、拖边框、薄客户端）；Mac mini 上测中文输入/显示、emoji、Shift+Enter、真彩色、鼠标、吞吐、两个 Claude 同时刷屏的 CPU；alacritty_terminal vs libghostty-vt；`rusqlite` 打开你数据库的副本；**公司电脑跑我们编的二进制** | 2–3 天 |
-| **R1 Captain 真终端（TS）** | §5 | 3–4 天 |
 | **R2 mux** | 会话/window/分割树、合成和 diff、输入和前缀键、鼠标、回看/复制模式、脱离/接回、多客户端尺寸、布局持久化、通知透传 | 8–10 天 |
-| **R3 面板 + 新 `capi tui`** | 侧边栏、任务树/详情、plan 页（Rust + ratatui），pane 先跑 `capi … attach --follow`；独立 mux 二进制 + 现在的 TS daemon | 5–7 天 |
-| **里程碑 A** | **新 TUI 能日常用**：真 session、分屏、拖动、Captain 默认终端。日历约第 3 周 | |
+| **R3 面板 + 新 `capi tui`** | 侧边栏、任务树/详情、plan 页（Rust + ratatui），Rust 客户端直接说 protocol v1，连现在的 TS daemon（不改它）；agent pane 用现有的终端连接 | 5–7 天 |
+| **里程碑 A** | **新 TUI 能日常用**：真 session、分屏、拖动、开 shell。后台还是没改过的 TS daemon，所以 Captain 默认终端要等里程碑 B。日历约第 3 周 | |
 | **R4 core + protocol（Rust）** | 类型、方法表对快照、SQLite 和迁移、命令层 | 5–7 天 |
 | **R5 daemon（Rust）** | runs/supervisor（直接用 mux 库）、adapters、captain、asks、scheduler、plans、verify、git、sources、connectors（MCP OAuth + 本地代理）、subscriptions、policies、code、网页服务；按 domain 分几条线并行 | 15–20 天 |
 | **R6 CLI + hooks（Rust）** | 方法表生成的 `capi`、hooks 入口、self-update/doctor/uninstall | 4–5 天 |
 | **里程碑 B** | 黑盒 55 个文件对 Rust 全绿 + 真机冒烟通过 | |
 | **R7 切换** | 你的安装迁移演练和切换（§7）、用一周、删 TS 包（留 `ui` 和 `protocol`）、发布流水线编 macOS arm64/x64 + Linux | 5–7 天 |
 
-单线合计约 47–63 天。按这个项目的节奏（3–4 条线并行，R1/R2/R4 可以同时开工），**日历约 6–8 周**。
+单线合计约 44–59 天。按 §12 的分工（最多 5 条线并行），**日历约 6–8 周**。
 
 ## 9. 今天记下的全部问题，放到新方案里
 
 | # | 问题（12/18 你自己用时看到的） | 原因（已知/猜测） | v2 里 |
 |---|---|---|---|
-| 1 | 工作区 `~/repos` 不是 git 仓库，run 起不来；daemon 一直重试，堆了 9 个重复的"卡住"问题，"等你"却显示 0；测试主任务 ⛔ 0/4 | 你的安装可能早于去重修复（PR #155），没升级；计数不一致原因未查 | **和重写无关**，建议单开一条线在 TS 版上修（你在切换前还要用 6 周） |
-| 2 | 想让 Captain 默认是真终端；`^b t` 切换很慢 | 每次切换杀进程 + 冷启动 + 启动闸门 | R1：没有切换了 |
-| 3 | 终端模式下 agent/系统消息积压到切回聊天才送到 | 终端模式只积压不投递 | R1：走 inbox |
+| 1 | 工作区 `~/repos` 不是 git 仓库，run 起不来；daemon 一直重试，堆了 9 个重复的"卡住"问题，"等你"却显示 0；测试主任务 ⛔ 0/4 | 你的安装可能早于去重修复（PR #155），没升级；计数不一致原因未查 | TS 版不改；Rust 版移植时补黑盒测试覆盖（非 git 工作区、卡住问题去重、等你计数） |
+| 2 | 想让 Captain 默认是真终端；`^b t` 切换很慢 | 每次切换杀进程 + 冷启动 + 启动闸门 | Rust daemon（里程碑 B）：没有切换了 |
+| 3 | 终端模式下 agent/系统消息积压到切回聊天才送到 | 终端模式只积压不投递 | Rust daemon（里程碑 B）：走 inbox |
 | 4 | 左栏太窄，Claude 的状态行被截断 | 固定三栏 | R2：拖边框 |
 | 5 | pane 要能像 tmux 一样改大小 | 布局不是分割树 | R2 |
-| 6 | 每个 pane 都要是真 session，能自己分屏 | 同上 + Captain 不是终端 | R1 + R2 + R3 |
+| 6 | 每个 pane 都要是真 session，能自己分屏 | 同上 + Captain 不是终端 | R2 + R3，Captain 部分到里程碑 B |
 | 7 | 在主任务列表/树上想直接操作任务（完成、删除、整棵归档） | `m` 菜单其实有（你确认过），但看不出来 | R3：面板底部常驻键位提示 |
 | 8 | 画面整体上移一行 | 自绘整屏的问题 | R3 后整屏由 mux 合成 |
 | 9 | Captain 终端切换后出现重复、旧帧 | 两份模拟 + 尺寸对不上 | 消失：只有一份模拟 |
@@ -173,10 +173,91 @@ captaind（Rust，一个进程）
 
 - **Q1**：公司电脑上能不能跑一个我们自己编、没签名的二进制？R0 时给你一个小测试程序，你跑一下就知道。
 - **Q2**：重写期间 TS 版只修 bug，M4.5 浏览器和 M5 模型实验顺延 6–8 周，可以吗？
-- **Q3**：Captain 真终端先在 TS 里做（建议，3–4 天，你马上能用），还是等 Rust 版？
+- ~~Q3~~ 已定：TS 版不改，直接重写。
 - **Q4**：网页版保持 React/TS 不换（建议）？
 - **Q5**：先出里程碑 A（新 TUI，后台还是 TS daemon，第 3 周左右能用）再切 daemon（建议），还是 daemon 和 TUI 一起切？
-- 问题 #1（工作区不是 git 仓库、等你计数不一致）建议单开一条线先在 TS 版上修。
+- ~~Q6~~ 已定：真机测试不放进 CI，继续在 Mac mini 上跑（按 §13 并行）。
+- **Q7**：§12 的分工（6 条线、3 个里程碑）可以就开工吗？
+
+## 12. 分工：几条线、谁管什么、什么顺序
+
+### 12.1 crate 划分（依赖只能往一个方向）
+
+Cargo workspace 放在仓库的 `rust/` 下，和 `packages/` 并列（TS 版原样不动，切换完再删）。
+
+| crate | 管什么 | 可以依赖 |
+|---|---|---|
+| `captain-protocol` | 方法表、参数/结果类型、帧格式；测试对照 `packages/protocol/api/1.18.0.json` | serde（不碰 IO） |
+| `captain-mux` | pty、终端模拟、布局、合成、输入路由、脱离/接回。**不知道任务是什么** | 外部库（portable-pty、alacritty_terminal、crossterm） |
+| `captain-core` | SQLite、迁移、命令层（同步） | protocol、rusqlite |
+| `captain-adapters` | Claude Code 的启动参数、settings、hooks 翻译 | protocol |
+| `captain-daemon` | 各 domain、socket/WS 服务、supervisor、调度、Captain | core、adapters、mux、protocol |
+| `captain-client` | socket 客户端（请求、订阅、终端连接） | protocol |
+| `captain-cli` | `capi` 二进制：CLI、hooks 入口、`capi tui` 薄客户端、`capi panel …` 面板 | client、protocol（daemon 也链进同一个二进制，但 CLI 代码不调它） |
+
+依赖方向用 workspace 结构强制：一个 crate 没在 `Cargo.toml` 里声明另一个，就用不了。
+
+### 12.2 六条线
+
+每条线一个对话线程，自己的分支和 PR，PR 合并前过 CI（`cargo fmt`、`clippy -D warnings`、`cargo test`、相关黑盒子集）。
+
+| 线 | 名字 | 负责 | 前置 | 估算 |
+|---|---|---|---|---|
+| **L0** | 地基（本线程） | workspace、CI（Linux + macOS 编译）、Rust 版 CLAUDE.md 规则、`captain-protocol`（对照快照）、黑盒测试双跑开关（harness 用环境变量选 TS 或 Rust）、公司电脑测试小程序（Q1）、整体计划和集成 | 无 | 3–4 天，**第 1–2 天先交 workspace + protocol**，别的线才能开 |
+| **L1** | mux | `captain-mux` + 独立的 `capi-mux` 二进制：R0 保真度测试（中文、emoji、Shift+Enter、鼠标、吞吐、CPU，alacritty vs libghostty），再做 R2 全部 | 无（第 1 天就开） | 10–13 天 |
+| **L2** | core | `captain-core`：所有迁移（能打开你现有的库）、命令层、权限表 | L0 的 protocol | 5–7 天 |
+| **L3** | daemon 运行时 | socket/WS 服务、鉴权、事件总线、订阅续传、supervisor（接 mux）、adapters、runs、恢复/对账、Captain（真终端默认、inbox、轮换） | L2 的库 API；mux 先用桩，L1 的库稳定后换上 | 10–12 天 |
+| **L4** | daemon 业务 | asks、scheduler、plans（含 plan check、评论）、verify、git/worktree、code、policies、sources、connectors（MCP OAuth + 本地代理）、notify、upkeep（self-update/doctor/uninstall） | L2；L3 的 domain 框架（第 2 周初） | 12–15 天，可以再拆成 L4a（任务类）和 L4b（外部类：sources、connectors、upkeep）两条 |
+| **L5** | CLI + TUI | `captain-client`、`capi`（从方法表生成命令）、hooks 入口、`capi tui` 薄客户端、面板（侧边栏、任务树/详情、plan 页） | L0 的 protocol；L1 的 mux 二进制（第 2 周） | 9–12 天 |
+
+**本线程（L0）还管**：各条线的 protocol 改动都经 L0 审；每天看一遍各条线的 PR 有没有冲突、黑盒双跑通过数；里程碑验收和 demo。
+
+### 12.3 时间线（日历，按并行）
+
+```
+周   1        2        3        4        5        6        7        8
+L0  ███▌                       （之后：集成、双跑看板、验收）
+L1  ██████████████▌
+L2     ███████
+L3            ███████████████
+L4               ████████████████████
+L5     ███████████████
+             ▲ 里程碑 A（约第 3 周）        ▲ 里程碑 B（约第 6 周）  ▲ 里程碑 C（7–8 周）
+```
+
+同时开着的线最多 5 条（L0 收尾后，L1–L5 并行）。
+
+### 12.4 里程碑、验收和 demo
+
+| 里程碑 | 是什么 | Mac mini 验收 | demo 视频 |
+|---|---|---|---|
+| **A**（约第 3 周） | Rust 的 `capi tui`（L1 + L5）连**没改过的 TS daemon**：真 session、分屏、拖边框、开 shell、接 agent 终端、侧边栏和任务树面板 | iTerm2 和 Terminal.app 各跑一遍；中文/emoji/鼠标/拖动；两个真 Claude 同时刷屏 | 分屏和改大小、shell 和 agent 并排、脱离再接回 |
+| **B**（约第 6 周） | Rust daemon：55 个黑盒测试文件全绿、真机冒烟（TUI 版）通过；Captain 默认真终端 | 冒烟全套 + Captain 计划 → 批准 → agent 在 pane 里跑完的完整流程 + 连接器（你的测试 Atlassian/Slack） | Captain 真终端、一棵树跑完、崩溃恢复 |
+| **C**（7–8 周） | 你的安装切到 Rust 版 | 先用你数据库的副本在 Mac mini 演练迁移和回退，再切你的 | 迁移演练录屏 |
+
+各条线自己中间的 PR（不是你能看到的东西）只过 CI + 黑盒，不单独上真机；每条线收尾和每个里程碑上真机。
+
+### 12.5 规则
+
+- 各线 PR 出冲突立刻自己合 main 解决，不等（12/17 你定的）。
+- protocol 有改动只能加，不能改；改动先过 L0。
+- 移植一个 domain 前，先把它在 TS 里的修复历史（git log + 项目记忆）过一遍，缺的补成黑盒测试（风险 2）。
+- 每条线收尾的报告写：做了什么、黑盒通过数、真机结果、花费。
+
+## 13. 真机测试并行
+
+**现在不能同时起好几个**：冒烟测试的 launchd 标签（`dev.captain.daemon.captain-smoke`）、端口（4891）、目录（`~/.captain-smoke`）都是写死的，
+两个同时跑会互相踩（12/17 已记下）。其他线程的验收各自挑目录和端口，靠人工避开。
+
+**v2 里改成**：
+1. **每次运行一个编号**，由它派生：`CAPTAIN_HOME=~/.captain-runs/<编号>`、socket、网页端口（从 4900 起找空闲的）、worktree、报告目录。
+2. **测试里不用 launchd**：Rust daemon 直接前台起（`capi daemon run --home …`），测试结束杀掉。只有"安装"那个测试碰 launchd，标签带编号，它单独排队。
+3. **大部分验收不要窗口**：TUI 冒烟已经是 pty + 无界面终端截图（`termshot.ts`），不抢焦点、不用录屏权限，可以并行。
+   只有 mux 的保真度测试（真的 iTerm2/Terminal.app、真鼠标、真中文输入）要窗口，这类拿一把"桌面锁"，**一次只跑一个**，录屏只录自己那个窗口。
+4. **并发上限 4 个**：真 Claude 共用你的订阅额度（测试都用 Haiku）；Mac mini 的 CPU 也有限（两个 Claude 同时刷屏的开销 R0 会量）。
+   用 `~/.captain-runs/slots/` 下 4 个锁文件排队，拿不到就等。
+5. **收尾**：每次运行结束删自己的目录（报告留下）、杀自己的进程、关自己开的窗口，清掉自己在 `~/.claude.json` 里加的信任条目。
+6. 这套工具（`test/runs/`，TS 写，测试代码不算产品）L0 第一周做好，各条线都用它。
 
 参考：[tmux](https://github.com/tmux/tmux)、[herdr](https://github.com/ogulcancelik/herdr)、[cmux](https://github.com/manaflow-ai/cmux)、
 [cmux README](https://raw.githubusercontent.com/manaflow-ai/cmux/main/README.md)、[herdr 深入介绍](https://flaviocopes.com/herdr.md)、
