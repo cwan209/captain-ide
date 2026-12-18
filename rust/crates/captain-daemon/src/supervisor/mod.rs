@@ -5,6 +5,7 @@
 pub mod backend;
 pub mod inbox;
 pub mod proc_tree;
+pub mod trust;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
