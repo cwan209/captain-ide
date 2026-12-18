@@ -10,6 +10,7 @@ use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::dispatch::Dispatcher;
 use crate::domain::{Domain, Registry};
+use crate::domains::connectors::Connectors;
 use crate::domains::system::System;
 use crate::runtime::{Phase, Runtime};
 use crate::server::socket::{Acquired, acquire_socket, still_owner};
@@ -186,7 +187,16 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
             wait_for_signal().await;
             shutdown.cancel();
         });
-        let daemon = Daemon::new(rt);
+        let mut daemon = Daemon::new(Arc::clone(&rt));
+        // The web port and run tokens arrive with the web server and runs domain; until then
+        // connector.login reports that the web port is off and the proxy knows no run.
+        daemon.add(Connectors::new(
+            rt.config.home.clone(),
+            rt.clock.clone(),
+            Connectors::default_http()?,
+            Box::new(|| None),
+            Box::new(|_| None),
+        ));
         match daemon.serve().await? {
             Outcome::Stopped => tracing::info!("stopped"),
             Outcome::AnotherDaemon => tracing::info!("another daemon is running; exiting"),

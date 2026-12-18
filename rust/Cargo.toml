@@ -24,6 +24,14 @@ rand = "0.9"
 subtle = "2"
 tempfile = "3"
 uuid = { version = "1", features = ["v7"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2"] }
+url = "2"
+sha2 = "0.10"
+base64 = "0.22"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tower = { version = "0.5", features = ["util"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
