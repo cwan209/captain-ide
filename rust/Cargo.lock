@@ -213,6 +213,7 @@ version = "0.1.0"
 dependencies = [
  "captain-client",
  "captain-daemon",
+ "captain-mux",
  "captain-protocol",
  "crossterm",
  "ratatui",

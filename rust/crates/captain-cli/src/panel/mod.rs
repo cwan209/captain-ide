@@ -75,7 +75,7 @@ fn key_of(code: KeyCode, mods: KeyModifiers) -> Option<Key> {
 }
 
 fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
-    let in_mux = env.get("CAPTAIN_MUX_SOCKET").is_some();
+    let mux = env.get("CAPTAIN_MUX_SOCKET").map(std::path::PathBuf::from);
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
@@ -126,9 +126,17 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             Effect::None => {}
             Effect::Quit => return Ok(0),
             Effect::OpenTask(id) => {
-                // Without the mux there is no window to open: the tree unfolds here instead.
-                ui.toggle_tree(&id);
-                if !in_mux {
+                if let Some(socket) = &mux {
+                    let title = data.node(&id).map_or(id.as_str(), |n| n.title.as_str());
+                    if let Err(e) = crate::local::tui::open_task_window(socket, &id, title) {
+                        ui.notice = Some(Notice {
+                            lines: vec![format!("打不开任务窗口：{e}")],
+                            error: true,
+                        });
+                    }
+                } else {
+                    // Without the mux there is no window to open: the tree unfolds here instead.
+                    ui.toggle_tree(&id);
                     ui.notice = Some(Notice {
                         lines: vec!["单独运行时 ⏎ 只展开树；在 capi tui 里会打开任务窗口。".into()],
                         error: false,
