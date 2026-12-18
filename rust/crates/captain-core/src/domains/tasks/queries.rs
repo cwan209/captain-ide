@@ -1,0 +1,535 @@
+use std::collections::HashMap;
+
+use captain_protocol::IdKind;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::derive::{DeriveInput, RunBrief, derive_nodes};
+use super::rows::{all_deps, all_tasks};
+use crate::domains::comments;
+use crate::domains::runs::SESSION_COSTS;
+use crate::error::{OrInternal, not_found, validation};
+use crate::events::{ReadEventsParams, read_events};
+use crate::json::{js_len, js_prefix};
+use crate::model::{
+    CommentField, CommentThreadState, RunState, TaskDep, TaskNode, VerdictBrief, VerdictResult,
+    VerdictStage,
+};
+use crate::sql::{query, resolve_id, sql_to_json};
+use crate::tx::Event;
+use crate::{Core, Result};
+
+fn derive_input(conn: &Connection) -> Result<DeriveInput> {
+    let mut current_run = HashMap::new();
+    for (task, id, state) in query(
+        conn,
+        "SELECT r.task_id, r.id, r.state FROM runs r
+         WHERE r.task_id IS NOT NULL AND r.role <> 'verifier'
+           AND r.id = (SELECT max(id) FROM runs x WHERE x.task_id = r.task_id AND x.role <> 'verifier')",
+        &[],
+        |r| {
+            Ok((
+                r.get::<_, String>(0).or_internal()?,
+                r.get::<_, String>(1).or_internal()?,
+                r.get::<_, String>(2).or_internal()?,
+            ))
+        },
+    )? {
+        let state: RunState = serde_json::from_value(Value::String(state)).or_internal()?;
+        current_run.insert(task, RunBrief { id, state });
+    }
+    let user_asks: HashMap<String, i64> = query(
+        conn,
+        "SELECT task_id, count(*) AS n FROM asks
+         WHERE state = 'open' AND route_to = 'user' AND task_id IS NOT NULL GROUP BY task_id",
+        &[],
+        |r| Ok((r.get(0).or_internal()?, r.get(1).or_internal()?)),
+    )?
+    .into_iter()
+    .collect();
+    let mut run_cost = HashMap::new();
+    for (task, usd, est) in query(
+        conn,
+        &format!(
+            "SELECT task_id, sum(usd) AS usd, max(est) AS est FROM ({SESSION_COSTS})
+             WHERE task_id IS NOT NULL GROUP BY task_id"
+        ),
+        &[],
+        |r| {
+            Ok((
+                r.get::<_, String>(0).or_internal()?,
+                sql_to_json(r.get_ref(1).or_internal()?)?,
+                r.get::<_, Option<i64>>(2).or_internal()?,
+            ))
+        },
+    )? {
+        if let Some(usd) = usd.as_f64() {
+            run_cost.insert(task, (usd, est == Some(1)));
+        }
+    }
+    Ok(DeriveInput {
+        tasks: all_tasks(conn)?,
+        deps: all_deps(conn)?,
+        current_run,
+        user_asks,
+        run_cost,
+        verdicts: newest_verdicts(conn)?,
+    })
+}
+
+/// The newest verdict per task (a cross-verify panel's last word, when verifiers disagree).
+fn newest_verdicts(conn: &Connection) -> Result<HashMap<String, VerdictBrief>> {
+    let mut out = HashMap::new();
+    // Oldest first, so the newest write per task wins.
+    for (task, v) in query(
+        conn,
+        "SELECT task_id, stage, result, passed, total, created_at FROM verdicts ORDER BY created_at, id",
+        &[],
+        |r| {
+            let stage: String = r.get(1).or_internal()?;
+            let result: String = r.get(2).or_internal()?;
+            Ok((
+                r.get::<_, String>(0).or_internal()?,
+                VerdictBrief {
+                    stage: serde_json::from_value::<VerdictStage>(Value::String(stage))
+                        .or_internal()?,
+                    result: serde_json::from_value::<VerdictResult>(Value::String(result))
+                        .or_internal()?,
+                    passed: r.get(3).or_internal()?,
+                    total: r.get(4).or_internal()?,
+                    created_at: r.get(5).or_internal()?,
+                },
+            ))
+        },
+    )? {
+        out.insert(task, v);
+    }
+    Ok(out)
+}
+
+/// Personal scale (hundreds of tasks): derive the whole forest per read.
+pub(crate) fn nodes(conn: &Connection) -> Result<HashMap<String, TaskNode>> {
+    Ok(derive_nodes(&derive_input(conn)?))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskGet {
+    pub task: TaskNode,
+    pub blockers: Vec<String>,
+    pub blocks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTreeParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_archived: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskTree {
+    pub nodes: Vec<TaskNode>,
+    pub deps: Vec<TaskDep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefResult {
+    pub brief: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub seq: i64,
+    pub ts: String,
+    pub actor: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPage {
+    pub items: Vec<HistoryItem>,
+    pub next_cursor: Option<String>,
+}
+
+fn by_ord(a: &TaskNode, b: &TaskNode) -> std::cmp::Ordering {
+    a.task
+        .ord
+        .total_cmp(&b.task.ord)
+        .then_with(|| a.task.id.cmp(&b.task.id))
+}
+
+/// Longest stretch of a parent's brief quoted into a child's (UTF-16 units, as JS `slice`).
+const PARENT_BRIEF_MAX: usize = 1500;
+
+impl Core {
+    /// Every task with its derived fields, by id.
+    pub fn task_nodes(&self) -> Result<HashMap<String, TaskNode>> {
+        nodes(&self.conn)
+    }
+
+    /// Levels above a task: 0 for a top-level one.
+    pub fn task_depth(&self, r: &str) -> Result<i64> {
+        super::depth_of(&self.conn, &resolve_id(&self.conn, IdKind::Task, r)?)
+    }
+
+    pub fn task_get(&self, r: &str) -> Result<TaskGet> {
+        let id = resolve_id(&self.conn, IdKind::Task, r)?;
+        let mut all = nodes(&self.conn)?;
+        let task = all
+            .remove(&id)
+            .ok_or_else(|| not_found(format!("no task {id}")))?;
+        let deps = all_deps(&self.conn)?;
+        Ok(TaskGet {
+            blockers: deps
+                .iter()
+                .filter(|d| d.blocked_id == task.task.id)
+                .map(|d| d.blocker_id.clone())
+                .collect(),
+            blocks: deps
+                .iter()
+                .filter(|d| d.blocker_id == task.task.id)
+                .map(|d| d.blocked_id.clone())
+                .collect(),
+            task,
+        })
+    }
+
+    /// Without rootId: top-level tasks only (depth 0) unless depth says otherwise. With rootId:
+    /// that task and its descendants (all unless depth limits it). Pre-order by sibling order.
+    /// Deps are those among the nodes.
+    #[allow(clippy::items_after_statements)]
+    pub fn task_tree(&self, p: &TaskTreeParams) -> Result<TaskTree> {
+        let all = nodes(&self.conn)?;
+        let include_archived = p.include_archived == Some(true);
+        let mut kids: HashMap<Option<&str>, Vec<&TaskNode>> = HashMap::new();
+        for n in all.values() {
+            kids.entry(n.task.parent_id.as_deref()).or_default().push(n);
+        }
+        for list in kids.values_mut() {
+            list.sort_by(|a, b| by_ord(a, b));
+        }
+        let mut out: Vec<TaskNode> = Vec::new();
+        fn walk(
+            n: &TaskNode,
+            depth: i64,
+            max: i64,
+            kids: &HashMap<Option<&str>, Vec<&TaskNode>>,
+            include_archived: bool,
+            out: &mut Vec<TaskNode>,
+        ) {
+            if !include_archived && n.task.archived_at.is_some() {
+                return;
+            }
+            out.push(n.clone());
+            if depth >= max {
+                return;
+            }
+            for c in kids.get(&Some(n.task.id.as_str())).into_iter().flatten() {
+                walk(c, depth + 1, max, kids, include_archived, out);
+            }
+        }
+        match &p.root_id {
+            None => {
+                for top in kids.get(&None).into_iter().flatten() {
+                    walk(
+                        top,
+                        0,
+                        p.depth.unwrap_or(0),
+                        &kids,
+                        include_archived,
+                        &mut out,
+                    );
+                }
+            }
+            Some(r) => {
+                let id = resolve_id(&self.conn, IdKind::Task, r)?;
+                let root = all
+                    .get(&id)
+                    .ok_or_else(|| not_found(format!("no task {r}")))?;
+                // Asking for an archived root by id is an explicit request to see it.
+                out.push(root.clone());
+                let max = p.depth.unwrap_or(i64::MAX);
+                if max > 0 {
+                    for c in kids.get(&Some(root.task.id.as_str())).into_iter().flatten() {
+                        walk(c, 1, max, &kids, include_archived, &mut out);
+                    }
+                }
+            }
+        }
+        let ids: std::collections::HashSet<&str> = out.iter().map(|n| n.task.id.as_str()).collect();
+        let deps = all_deps(&self.conn)?
+            .into_iter()
+            .filter(|d| ids.contains(d.blocker_id.as_str()) && ids.contains(d.blocked_id.as_str()))
+            .collect();
+        Ok(TaskTree { nodes: out, deps })
+    }
+
+    /// The brief an agent starts from (§13): the task itself, then just enough of the tree around
+    /// it to act alone. Markdown, because both people and agents read it.
+    #[allow(clippy::too_many_lines)]
+    pub fn task_brief(&self, r: &str) -> Result<BriefResult> {
+        let conn = &self.conn;
+        let all = nodes(conn)?;
+        let task = all
+            .get(&resolve_id(conn, IdKind::Task, r)?)
+            .ok_or_else(|| not_found(format!("no task {r}")))?;
+        let bullet =
+            |n: &TaskNode| format!("- {} ({}, {})", n.task.title, n.task.id, n.display_state);
+        let live = |n: &&TaskNode| n.task.archived_at.is_none();
+
+        let mut out = vec![format!("# {}", task.task.title)];
+        if !task.task.brief.trim().is_empty() {
+            out.push(task.task.brief.trim().to_owned());
+        }
+        if !task.task.acceptance.trim().is_empty() {
+            out.push(format!("## Done when\n\n{}", task.task.acceptance.trim()));
+        }
+
+        let mut path: Vec<&TaskNode> = Vec::new();
+        let mut at = task.task.parent_id.as_deref();
+        while let Some(id) = at {
+            let Some(n) = all.get(id) else { break };
+            if path.iter().any(|x| x.task.id == n.task.id) {
+                break;
+            }
+            path.insert(0, n);
+            at = n.task.parent_id.as_deref();
+        }
+        let parent = path.last().copied();
+        if let Some(parent) = parent {
+            let titles: Vec<&str> = path
+                .iter()
+                .map(|n| n.task.title.as_str())
+                .chain([task.task.title.as_str()])
+                .collect();
+            let mut place = vec![format!("Part of: {}", titles.join(" › "))];
+            let pb = parent.task.brief.trim();
+            if !pb.is_empty() {
+                let cut = if js_len(pb) > PARENT_BRIEF_MAX {
+                    format!("{}…", js_prefix(pb, PARENT_BRIEF_MAX))
+                } else {
+                    pb.to_owned()
+                };
+                let quoted: Vec<String> = cut.split('\n').map(|l| format!("> {l}")).collect();
+                place.push(format!("Parent's brief:\n\n{}", quoted.join("\n")));
+            }
+            out.push(format!("## Where this sits\n\n{}", place.join("\n\n")));
+        }
+
+        let deps = all_deps(conn)?;
+        let blockers: Vec<String> = deps
+            .iter()
+            .filter(|d| d.blocked_id == task.task.id)
+            .filter_map(|d| all.get(&d.blocker_id))
+            .filter(|n| live(n))
+            .map(bullet)
+            .collect();
+        if !blockers.is_empty() {
+            out.push(format!("## Waits on\n\n{}", blockers.join("\n")));
+        }
+
+        let mut siblings: Vec<&TaskNode> = all
+            .values()
+            .filter(|n| n.task.parent_id == task.task.parent_id && n.task.id != task.task.id)
+            .filter(live)
+            .collect();
+        siblings.sort_by(|a, b| by_ord(a, b));
+        if parent.is_some() && !siblings.is_empty() {
+            let lines: Vec<String> = siblings.into_iter().map(bullet).collect();
+            out.push(format!(
+                "## Sibling tasks (others do these)\n\n{}",
+                lines.join("\n")
+            ));
+        }
+        let mut children: Vec<&TaskNode> = all
+            .values()
+            .filter(|n| n.task.parent_id.as_deref() == Some(task.task.id.as_str()))
+            .filter(live)
+            .collect();
+        children.sort_by(|a, b| by_ord(a, b));
+        if !children.is_empty() {
+            let lines: Vec<String> = children.into_iter().map(bullet).collect();
+            out.push(format!("## Subtasks\n\n{}", lines.join("\n")));
+        }
+
+        // Open review comments travel with the task: approving a plan leaves them for its agent.
+        let open = comments::list(
+            conn,
+            &comments::CommentListParams {
+                task_id: Some(task.task.id.clone()),
+                state: Some(CommentThreadState::Open),
+                root_id: None,
+            },
+        )?;
+        if !open.is_empty() {
+            let threads: Vec<String> = open
+                .iter()
+                .map(|t| {
+                    let on = if t.field == CommentField::Node {
+                        "the task".to_owned()
+                    } else {
+                        format!("{}: \"{}\"", t.field, t.quote)
+                    };
+                    let mut lines = vec![format!("- {} on {on}", t.id)];
+                    lines.extend(
+                        t.comments
+                            .iter()
+                            .map(|c| format!("  - {}: {}", c.author, c.body.replace('\n', " "))),
+                    );
+                    lines.join("\n")
+                })
+                .collect();
+            out.push(format!(
+                "## Open comments\n\nAddress each, then `capi comment reply <id> --body \"...\"` and `capi comment resolve <id>`.\n\n{}",
+                threads.join("\n")
+            ));
+        }
+        Ok(BriefResult {
+            brief: out.join("\n\n"),
+        })
+    }
+
+    pub fn task_history(&self, p: &HistoryParams) -> Result<HistoryPage> {
+        let id = resolve_id(&self.conn, IdKind::Task, &p.id)?;
+        let limit = p.limit.unwrap_or(100);
+        let since = match &p.cursor {
+            None => 0,
+            Some(c) => c
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n >= 0 && c.bytes().all(|b| b.is_ascii_digit()))
+                .ok_or_else(|| validation("bad cursor"))?,
+        };
+        let events = read_events(
+            &self.conn,
+            &ReadEventsParams {
+                since,
+                limit: Some(limit + 1),
+                actor: None,
+                entity: Some("task".into()),
+                entity_id: Some(id),
+            },
+        )?;
+        let page_len = usize::try_from(limit).unwrap_or(0).min(events.len());
+        let page = &events[..page_len];
+        let more = events.len() > page_len;
+        Ok(HistoryPage {
+            items: page
+                .iter()
+                .map(|e| HistoryItem {
+                    seq: e.seq,
+                    ts: e.ts.clone(),
+                    actor: e.actor.clone(),
+                    kind: e.kind.clone(),
+                    text: describe(e),
+                })
+                .collect(),
+            next_cursor: more.then(|| page.last().map_or(since, |e| e.seq).to_string()),
+        })
+    }
+}
+
+/// JS `String(v)` for a JSON value.
+fn js_string(v: Option<&Value>) -> String {
+    match v {
+        None => "undefined".into(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) => "null".into(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| match x {
+                Value::Null => String::new(),
+                other => js_string(Some(other)),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(Value::Object(_)) => "[object Object]".into(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// One line per event for humans and agents; the full payload is in `capi events tail`.
+fn describe(e: &Event) -> String {
+    let p = &e.payload;
+    let get = |k: &str| p.get(k);
+    match e.kind.as_str() {
+        "task.created" => format!(
+            "created \"{}\"",
+            js_string(get("task").and_then(|t| t.get("title")))
+        ),
+        "task.logged" => format!("{}: {}", js_string(get("kind")), js_string(get("text"))),
+        "task.updated" | "task.moved" => {
+            let empty = serde_json::Map::new();
+            let before = get("before").and_then(Value::as_object).unwrap_or(&empty);
+            let after = get("after").and_then(Value::as_object).unwrap_or(&empty);
+            // Maps sort their keys; list the fields in the task's own order, as TS did.
+            let mut fields: Vec<(&String, &Value)> = after.iter().collect();
+            fields.sort_by_key(|(k, _)| {
+                super::COLUMNS
+                    .iter()
+                    .position(|c| crate::sql::camel(c) == **k)
+                    .unwrap_or(usize::MAX)
+            });
+            fields
+                .into_iter()
+                .filter(|(k, _)| *k != "version" && *k != "updatedAt")
+                .map(|(k, v)| format!("{k}: {} → {}", short(before.get(k)), short(Some(v))))
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
+        "task.deps_changed" => {
+            let added = get("added");
+            let dep = added.or_else(|| get("removed"));
+            format!(
+                "{} {}",
+                if added.is_none() {
+                    "unblocked by"
+                } else {
+                    "blocked by"
+                },
+                js_string(dep.and_then(|d| d.get("blockerId")))
+            )
+        }
+        "task.archived" => "archived".into(),
+        "task.unarchived" => "unarchived".into(),
+        "plan.picked" => {
+            let dropped = get("dropped").and_then(Value::as_array).map_or(0, Vec::len);
+            format!(
+                "picked option \"{}\" ({dropped} other option(s) archived)",
+                js_string(get("title"))
+            )
+        }
+        other => other.to_owned(),
+    }
+}
+
+fn short(v: Option<&Value>) -> String {
+    let s = match v {
+        Some(Value::String(s)) => s.clone(),
+        // JSON.stringify(undefined) is undefined, which String() prints as "undefined".
+        None => "undefined".into(),
+        Some(other) => other.to_string(),
+    };
+    if js_len(&s) > 60 {
+        format!("{}…", js_prefix(&s, 57))
+    } else {
+        s
+    }
+}

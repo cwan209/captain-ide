@@ -1,0 +1,174 @@
+//! Opening the database and bringing its schema up to date (§5, §7.2).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+use crate::backup::{BackupInfo, backup_before_migrate};
+use crate::error::{ErrorExt, OrInternal, err};
+use crate::sql::Obj;
+use crate::{Core, Result};
+use captain_protocol::ErrorCode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Migration {
+    pub version: i64,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+macro_rules! migration {
+    ($v:literal, $name:literal, $file:literal) => {
+        Migration {
+            version: $v,
+            name: $name,
+            sql: include_str!(concat!("../migrations/", $file)),
+        }
+    };
+}
+
+/// Append only. Never edit a migration that has shipped: add the next one. 0001–0016 are the TS
+/// daemon's, byte for byte (tests/migrations.rs checks), so both daemons agree on every version.
+pub const MIGRATIONS: &[Migration] = &[
+    migration!(1, "init", "0001_init.sql"),
+    migration!(2, "cleanup_jobs", "0002_cleanup_jobs.sql"),
+    migration!(3, "ask_request_id", "0003_ask_request_id.sql"),
+    migration!(4, "worktrees", "0004_worktrees.sql"),
+    migration!(5, "captain_messages", "0005_captain_messages.sql"),
+    migration!(6, "sources", "0006_sources.sql"),
+    migration!(7, "checkpoints", "0007_checkpoints.sql"),
+    migration!(8, "verdicts", "0008_verdicts.sql"),
+    migration!(9, "task_commits", "0009_task_commits.sql"),
+    migration!(10, "task_repo", "0010_task_repo.sql"),
+    migration!(11, "ask_close", "0011_ask_close.sql"),
+    migration!(12, "plan_options", "0012_plan_options.sql"),
+    migration!(13, "task_no_repo", "0013_task_no_repo.sql"),
+    migration!(14, "plans_comments", "0014_plans_comments.sql"),
+    migration!(15, "run_cost_base", "0015_run_cost_base.sql"),
+    migration!(16, "run_purpose", "0016_run_purpose.sql"),
+];
+
+/// How [`Core::open`] treats an existing file.
+#[derive(Debug, Clone, Default)]
+pub struct OpenOptions {
+    /// Where to copy an existing database before migrations change it (§7.2 step 1). Without it no
+    /// copy is made (tests, `:memory:`).
+    pub backups_dir: Option<PathBuf>,
+    /// The time to stamp that copy with (ISO-8601 UTC); now when absent.
+    pub now: Option<String>,
+    /// The migrations to apply; [`MIGRATIONS`] when absent. Tests pass a prefix.
+    pub migrations: Option<&'static [Migration]>,
+}
+
+pub(crate) fn schema_version(conn: &Connection) -> Result<i64> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .or_internal()
+}
+
+/// Apply pending migrations, each in its own transaction together with the version bump, so a
+/// crash leaves the schema at a whole version. A database newer than this build is refused rather
+/// than guessed at: an old daemon writing to a newer schema could corrupt it.
+pub(crate) fn migrate(conn: &mut Connection, migrations: &[Migration]) -> Result<(i64, i64)> {
+    let from = schema_version(conn)?;
+    let latest = migrations.last().map_or(0, |m| m.version);
+    if from > latest {
+        return Err(err(
+            ErrorCode::VersionMismatch,
+            format!("database schema is v{from}, this build knows up to v{latest}"),
+        )
+        .hint("upgrade captain, or restore a backup made by this version"));
+    }
+    for m in migrations.iter().filter(|m| m.version > from) {
+        let tx = conn.transaction().or_internal()?;
+        tx.execute_batch(m.sql).or_internal()?;
+        tx.pragma_update(None, "user_version", m.version)
+            .or_internal()?;
+        tx.commit().or_internal()?;
+    }
+    Ok((from, from.max(latest)))
+}
+
+impl Core {
+    /// Open (or create) the database and bring its schema up to date. The daemon is the only
+    /// process that opens the file (§3), so WAL plus a short busy timeout is enough; the timeout
+    /// only covers the online backup and external read-only tools.
+    ///
+    /// Returns the copy taken before migrating, if one was.
+    pub fn open(path: &Path, opts: &OpenOptions) -> Result<(Self, Option<BackupInfo>)> {
+        let conn = Connection::open(path).or_internal()?;
+        Self::init(conn, opts)
+    }
+
+    /// A fresh in-memory database with every migration applied. For tests.
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory().or_internal()?;
+        Self::init(conn, &OpenOptions::default()).map(|(c, _)| c)
+    }
+
+    fn init(mut conn: Connection, opts: &OpenOptions) -> Result<(Self, Option<BackupInfo>)> {
+        // journal_mode answers with a row, so it is read rather than set with pragma_update.
+        let _: String = conn
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .or_internal()?;
+        conn.execute_batch(
+            "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;",
+        )
+        .or_internal()?;
+        let migrations = opts.migrations.unwrap_or(MIGRATIONS);
+        let from = schema_version(&conn)?;
+        let latest = migrations.last().map_or(0, |m| m.version);
+        let mut backup = None;
+        // Version 0 is a new file: nothing to lose. A newer schema is refused by migrate below.
+        if let Some(dir) = &opts.backups_dir
+            && from > 0
+            && from < latest
+        {
+            let now = opts.now.clone().unwrap_or_else(crate::now_iso);
+            backup = Some(backup_before_migrate(&conn, dir, from, &now, None)?);
+        }
+        if let Err(e) = migrate(&mut conn, migrations) {
+            if e.code() == ErrorCode::VersionMismatch
+                && let Some(dir) = &opts.backups_dir
+            {
+                return Err(err(ErrorCode::VersionMismatch, e.body.message).hint(format!(
+                        "upgrade captain, or stop it and restore a backup made by this version from {} (docs/TECH_DESIGN.md §5.7)",
+                        dir.display()
+                    )));
+            }
+            return Err(e);
+        }
+        Ok((Self::with_conn(conn), backup))
+    }
+
+    /// The schema version of the open database (`PRAGMA user_version`).
+    pub fn schema_version(&self) -> Result<i64> {
+        schema_version(&self.conn)
+    }
+}
+
+impl Core {
+    /// Every row of every table, in insertion order, with columns as stored. For diagnostics
+    /// (`capi db dump`) and the parity tests against the TS core; nothing reads it to decide.
+    pub fn dump_tables(&self) -> Result<BTreeMap<String, Vec<Obj>>> {
+        let names = crate::sql::pluck_strings(
+            &self.conn,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            &[],
+        )?;
+        let mut out = BTreeMap::new();
+        for name in names {
+            let mut stmt = self
+                .conn
+                .prepare(&format!("SELECT * FROM \"{name}\" ORDER BY rowid"))
+                .or_internal()?;
+            let mut rows = stmt.query([]).or_internal()?;
+            let mut list = Vec::new();
+            while let Some(row) = rows.next().or_internal()? {
+                list.push(crate::sql::raw_row(row)?);
+            }
+            out.insert(name, list);
+        }
+        Ok(out)
+    }
+}

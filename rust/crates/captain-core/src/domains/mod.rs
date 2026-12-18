@@ -1,0 +1,14 @@
+//! One module per domain, as `packages/core/src/domains`.
+
+pub mod asks;
+pub mod captain;
+pub mod cleanup;
+pub mod comments;
+pub mod meta;
+pub mod plans;
+pub mod runs;
+pub mod scope;
+pub mod sources;
+pub mod tasks;
+pub mod verdicts;
+pub mod worktrees;
