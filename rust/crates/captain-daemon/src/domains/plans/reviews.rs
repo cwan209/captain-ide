@@ -589,17 +589,9 @@ impl Domain for PlanReviews {
         "plan-reviews"
     }
 
-    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
-        let me = Arc::clone(&self);
-        reg.sync("plan.submit", move |p: SubmitParams, call: &Call| {
-            if call.opts.dry_run {
-                return Err(CaptainError::new(
-                    ErrorCode::Validation,
-                    "plan.submit has no dry run",
-                ));
-            }
-            Ok(serde_json::json!({ "ask": me.submit(call, &p)? }))
-        })
+    /// plan.submit is registered by the plan check domain, which checks a submitted plan.
+    fn register(self: Arc<Self>, _reg: &mut Registry) -> Result<(), CaptainError> {
+        Ok(())
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {

@@ -168,3 +168,37 @@ pub fn short_id(id: &str) -> String {
         None => id.to_owned(),
     }
 }
+
+/// Git that changes refs, the index or files, as deny rules. A leader's sandbox already closes its
+/// worktree and git directory; these are refused as well, so a gap in the sandbox (Mac mini 12/16:
+/// Claude opened the git directory on its own) still leaves a read-only run unable to commit.
+#[must_use]
+pub fn git_writes() -> Vec<String> {
+    [
+        "add",
+        "am",
+        "apply",
+        "branch",
+        "checkout",
+        "cherry-pick",
+        "clean",
+        "commit",
+        "merge",
+        "mv",
+        "pull",
+        "push",
+        "rebase",
+        "reset",
+        "restore",
+        "revert",
+        "rm",
+        "stash",
+        "switch",
+        "tag",
+        "update-ref",
+        "worktree",
+    ]
+    .iter()
+    .map(|c| format!("Bash(git {c}*)"))
+    .collect()
+}

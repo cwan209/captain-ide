@@ -1,6 +1,7 @@
 //! Plans (§5.5): Needs-you reviews of draft trees, the person's comments routed to whoever acts on
 //! them, and plan checks.
 
+pub mod check;
 pub mod comments;
 pub mod reviews;
 
@@ -8,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use captain_core::{TaskIntent, TaskNode};
 
+pub use check::PlanCheck;
 pub use comments::CommentRouting;
 pub use reviews::PlanReviews;
 

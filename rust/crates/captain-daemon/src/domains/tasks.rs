@@ -434,7 +434,12 @@ impl Domain for Tasks {
             .update(p, &call)
             .await);
         sync_cmd!(reg, self, "task.move", MoveParams, task_move);
-        sync_cmd!(reg, self, "task.addDep", AddDepParams, task_add_dep);
+        let me = Arc::clone(&self);
+        reg.sync("task.addDep", move |p: AddDepParams, call: &Call| {
+            // `added` is core's own; the protocol result is the dep alone (TS strips it).
+            let out = me.store.command(call, |c, ctx| c.task_add_dep(ctx, &p))?;
+            Ok(serde_json::json!({ "dep": out.dep }))
+        })?;
         sync_cmd!(reg, self, "task.removeDep", AddDepParams, task_remove_dep);
         sync_cmd!(reg, self, "task.log", LogParams, task_log);
         let me = Arc::clone(&self);

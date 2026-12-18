@@ -1,3 +1,13 @@
 //! task.verify (§13): the person's verify.commands, then a read-only verifier.
 
 pub mod shell;
+
+use crate::config::DaemonConfig;
+
+/// The verifier's model (`CAPTAIN_VERIFIER_MODEL`, default haiku); plan checkers use it too.
+#[must_use]
+pub fn verifier_model(cfg: &DaemonConfig) -> String {
+    cfg.var("CAPTAIN_VERIFIER_MODEL")
+        .unwrap_or("haiku")
+        .to_owned()
+}
