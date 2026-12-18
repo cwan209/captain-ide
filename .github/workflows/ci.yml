@@ -84,6 +84,31 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:blackbox
 
+  blackbox-rust-cli:
+    # Milestone A (docs/proposals/V2-RUST.md §12.4): the Rust `capi` on the unchanged TS daemon. Agents
+    # and hooks call the Rust `capi` too. The old `capi tui` cases are left out: that TUI is being
+    # replaced, and its cases get rewritten for the new one.
+    runs-on: ubuntu-latest
+    env:
+      CAPTAIN_BLACKBOX_REAL: '1'
+      CAPTAIN_BLACKBOX_CLI: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: rustup show active-toolchain || rustup toolchain install
+        working-directory: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo build --locked -p captain-cli
+        working-directory: rust
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:blackbox -t '^(?!.*(capi tui|TUI)).*$'
+
   rust:
     # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/, on both platforms it ships to.
     strategy:

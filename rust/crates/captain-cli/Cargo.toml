@@ -1,0 +1,24 @@
+[package]
+name = "captain-cli"
+description = "`capi`: the Captain CLI (generated from the protocol method table), hooks entry, TUI."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "capi"
+path = "src/main.rs"
+
+[dependencies]
+captain-client.workspace = true
+captain-daemon.workspace = true
+captain-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+crossterm = "0.29.0"
+signal-hook = "0.4.6"
+
+[lints]
+workspace = true

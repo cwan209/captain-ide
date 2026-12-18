@@ -160,6 +160,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "captain-cli"
+version = "0.1.0"
+dependencies = [
+ "captain-client",
+ "captain-daemon",
+ "captain-protocol",
+ "crossterm",
+ "serde",
+ "serde_json",
+ "signal-hook 0.4.6",
+]
+
+[[package]]
+name = "captain-client"
+version = "0.1.0"
+dependencies = [
+ "captain-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "captain-core"
 version = "0.1.0"
 dependencies = [

@@ -31,12 +31,21 @@ export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
  * is the CLI and `capi daemon run` the daemon.
  */
 export const IMPL = process.env['CAPTAIN_BLACKBOX_IMPL'] === 'rust' ? 'rust' : 'ts';
+/**
+ * Which `capi` drives the daemon: IMPL unless CAPTAIN_BLACKBOX_CLI says otherwise. `rust` with the
+ * TS daemon is milestone A (the Rust CLI and TUI on the unchanged TS daemon): agents and hooks then
+ * call the Rust `capi` too, so every case checks it.
+ */
+export const CLI_IMPL =
+  process.env['CAPTAIN_BLACKBOX_CLI'] === 'rust' || process.env['CAPTAIN_BLACKBOX_CLI'] === 'ts'
+    ? process.env['CAPTAIN_BLACKBOX_CLI']
+    : IMPL;
 export const RUST_CAPI =
   process.env['CAPTAIN_BLACKBOX_RUST_CAPI'] ?? join(REPO_ROOT, 'rust/target/debug/capi');
 
 /** The program and leading args that run `capi`. */
 export function capiCommand(): [string, string[]] {
-  return IMPL === 'rust' ? [RUST_CAPI, []] : [process.execPath, [CAP_BUNDLE]];
+  return CLI_IMPL === 'rust' ? [RUST_CAPI, []] : [process.execPath, [CAP_BUNDLE]];
 }
 
 /** The program and args that run the daemon in the foreground. */
@@ -45,7 +54,7 @@ export function daemonCommand(): [string, string[]] {
 }
 
 const daemonBuilt = (): boolean => existsSync(IMPL === 'rust' ? RUST_CAPI : DAEMON_ENTRY);
-const capiBuilt = (): boolean => existsSync(IMPL === 'rust' ? RUST_CAPI : CAP_BUNDLE);
+const capiBuilt = (): boolean => existsSync(CLI_IMPL === 'rust' ? RUST_CAPI : CAP_BUNDLE);
 export const FAKE_AGENT_SCRIPTS = join(REPO_ROOT, 'test/fake-agent/scripts');
 export const FAKE_GH = join(REPO_ROOT, 'test/fake-gh/main.ts');
 
@@ -144,7 +153,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
   }
   if (!capiBuilt())
     throw new Error(
-      IMPL === 'rust'
+      CLI_IMPL === 'rust'
         ? `capi is not built: run cargo build in rust/`
         : `capi is not built: run pnpm --filter @captain/cli build`,
     );

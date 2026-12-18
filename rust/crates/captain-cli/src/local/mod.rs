@@ -1,0 +1,43 @@
+//! Hand-written commands that must work without the generated table (TECH_DESIGN §4.7): `capi hook`
+//! (spools when captaind is down), `capi daemon run`, `capi run attach`. Everything else is
+//! generated from the method table.
+
+pub mod attach;
+pub mod daemon;
+pub mod hook;
+
+use captain_protocol::CaptainError;
+
+use crate::app::Ctx;
+use crate::args::GlobalOpts;
+
+pub type Run = fn(&[String], &mut Ctx<'_>, &GlobalOpts) -> Result<i32, CaptainError>;
+
+#[derive(Debug)]
+pub struct LocalCommand {
+    pub path: &'static [&'static str],
+    pub summary: &'static str,
+    pub usage: &'static str,
+    pub run: Run,
+}
+
+pub const LOCAL_COMMANDS: &[LocalCommand] = &[
+    LocalCommand {
+        path: &["hook"],
+        summary: "Deliver an agent hook payload (stdin) to the daemon; spools when it is down. Never fails.",
+        usage: "capi hook <event>   (run by agent hooks, not by hand)",
+        run: hook::run,
+    },
+    LocalCommand {
+        path: &["daemon"],
+        summary: "Run captaind in the foreground (`capi daemon run`).",
+        usage: daemon::USAGE,
+        run: daemon::run,
+    },
+    LocalCommand {
+        path: &["run", "attach"],
+        summary: "Put a run's terminal in this one (raw passthrough). Ctrl+] detaches; the agent keeps running.",
+        usage: attach::USAGE,
+        run: attach::run,
+    },
+];
