@@ -1,3 +1,6 @@
+// Test helpers outside #[test] fns are not covered by clippy.toml's allow-*-in-tests.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Replays what the frozen TS core did (recorded by `scripts/core-parity/record.ts`) against the
 //! Rust core and compares every result, error and event, and every table at the end. Ids and
 //! clocks are deterministic on both sides, so the two must agree exactly, apart from the few
@@ -241,33 +244,16 @@ fn first_diff(path: &str, a: &Value, b: &Value) -> Option<String> {
             let mut keys: Vec<&String> = x.keys().chain(y.keys()).collect();
             keys.sort();
             keys.dedup();
+            let absent = json!("<absent>");
             keys.into_iter().find_map(|k| {
                 first_diff(
                     &format!("{path}.{k}"),
-                    x.get(k)
-                        .unwrap_or(&Value::Null)
-                        .clone()
-                        .as_absent(x.contains_key(k)),
-                    y.get(k)
-                        .unwrap_or(&Value::Null)
-                        .clone()
-                        .as_absent(y.contains_key(k)),
+                    x.get(k).unwrap_or(&absent),
+                    y.get(k).unwrap_or(&absent),
                 )
             })
         }
         _ => Some(format!("{path}: TS {a} vs Rust {b}")),
-    }
-}
-
-trait Absent {
-    fn as_absent(self, present: bool) -> &'static Value;
-}
-
-impl Absent for Value {
-    fn as_absent(self, present: bool) -> &'static Value {
-        // Leaked on purpose: test-only, a handful of values per failure message.
-        let v = if present { self } else { json!("<absent>") };
-        Box::leak(Box::new(v))
     }
 }
 
