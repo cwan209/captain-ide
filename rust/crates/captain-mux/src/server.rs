@@ -10,7 +10,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,9 +21,10 @@ use anyhow::{Context, Result};
 
 use crate::input::{PrefixKey, Token, Tokenizer, prefix_key};
 use crate::layout::{Border, Node, PaneId, Rect, Split, neighbor};
-use crate::pane::{OuterColors, Pane, PaneEvent, Spawn};
+use crate::pane::{Pane, PaneEvent, Spawn};
 use crate::proto::{self, Hello, Resize};
 use crate::render::{Col, Frame, Style, draw_borders, draw_pane};
+use crate::screen::{OuterColors, kitty_flags};
 
 pub type ClientId = u32;
 
@@ -70,8 +71,7 @@ pub struct Server {
     size: (u16, u16),
     colors: OuterColors,
     first_spawn: Spawn,
-    local_tx: Sender<PaneEvent>,
-    local_rx: Receiver<PaneEvent>,
+    socket: PathBuf,
     tx: SyncSender<Ev>,
     drag: Option<Border>,
     mouse_down: Option<PaneId>,
@@ -138,7 +138,6 @@ pub fn run(socket: &Path) -> Result<()> {
             }
         })?;
 
-    let (local_tx, local_rx) = mpsc::channel();
     let mut server = Server {
         panes: BTreeMap::new(),
         layout: None,
@@ -149,12 +148,12 @@ pub fn run(socket: &Path) -> Result<()> {
         clients: BTreeMap::new(),
         size: (80, 24),
         colors: OuterColors::default(),
+        socket: socket.to_path_buf(),
         first_spawn: Spawn {
             argv: Vec::new(),
             cwd: None,
+            env: Vec::new(),
         },
-        local_tx,
-        local_rx,
         tx,
         drag: None,
         mouse_down: None,
@@ -192,7 +191,6 @@ impl Server {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
-            self.drain_local();
             if !self.panes.is_empty() {
                 started = true;
             }
@@ -205,12 +203,6 @@ impl Server {
             if self.dirty && self.last_render.elapsed() >= FRAME_INTERVAL {
                 self.render();
             }
-        }
-    }
-
-    fn drain_local(&mut self) {
-        while let Ok(ev) = self.local_rx.try_recv() {
-            self.handle_pane(ev);
         }
     }
 
@@ -244,26 +236,12 @@ impl Server {
         match ev {
             PaneEvent::Output(id, bytes) => {
                 if let Some(p) = self.panes.get_mut(&id) {
-                    p.feed(&bytes);
-                    self.dirty = true;
-                }
-            }
-            PaneEvent::Reply(id, bytes) => {
-                if let Some(p) = self.panes.get_mut(&id) {
-                    p.write(&bytes);
-                }
-            }
-            PaneEvent::Title(id, t) => {
-                if let Some(p) = self.panes.get_mut(&id) {
-                    if let Some(t) = t {
-                        p.title = t;
+                    let out = p.feed(&bytes);
+                    if out.bell {
+                        self.bell = Some((id, Instant::now()));
                     }
                     self.dirty = true;
                 }
-            }
-            PaneEvent::Bell(id) => {
-                self.bell = Some((id, Instant::now()));
-                self.dirty = true;
             }
             PaneEvent::Exited(id) => self.close_pane(id),
         }
@@ -288,6 +266,7 @@ impl Server {
                     self.first_spawn = Spawn {
                         argv: hello.argv,
                         cwd: hello.cwd.map(PathBuf::from),
+                        env: Vec::new(),
                     };
                 }
                 self.fit_size();
@@ -295,6 +274,7 @@ impl Server {
                     let spawn = Spawn {
                         argv: self.first_spawn.argv.clone(),
                         cwd: self.first_spawn.cwd.clone(),
+                        env: Vec::new(),
                     };
                     if let Err(e) = self.spawn_pane(None, Split::Horizontal, &spawn) {
                         log(&format!("first pane: {e:#}"));
@@ -386,15 +366,13 @@ impl Server {
             .iter()
             .find(|(p, _)| *p == id)
             .map_or((80, 24), |(_, r)| (r.w, r.h));
-        let pane = Pane::spawn(
-            id,
-            spawn,
-            cols,
-            rows,
-            self.colors,
-            self.local_tx.clone(),
-            self.tx.clone(),
-        )?;
+        let mut spawn = spawn.clone();
+        // Programs in a pane (panels, `capi`) call back into the mux through this.
+        spawn.env.push((
+            "CAPTAIN_MUX_SOCKET".to_string(),
+            self.socket.to_string_lossy().into_owned(),
+        ));
+        let pane = Pane::spawn(id, &spawn, cols, rows, self.colors, self.tx.clone())?;
         self.panes.insert(id, pane);
         self.layout = Some(probe);
         self.focus = id;
@@ -406,6 +384,7 @@ impl Server {
     fn close_pane(&mut self, id: PaneId) {
         if let Some(mut p) = self.panes.remove(&id) {
             p.kill();
+            p.reap_later();
         }
         let neighbor_focus = self.rects.iter().map(|(p, _)| *p).rfind(|p| *p != id);
         match &mut self.layout {
@@ -477,9 +456,9 @@ impl Server {
                     return;
                 }
                 if let Some(p) = self.focused()
-                    && p.term.grid().display_offset() > 0
+                    && p.screen.display_offset() > 0
                 {
-                    p.term.scroll_display(Scroll::Bottom);
+                    p.screen.scroll(Scroll::Bottom);
                     p.dirty = true;
                     self.dirty = true;
                 }
@@ -495,7 +474,7 @@ impl Server {
                 let marker: &[u8] = if start { b"\x1b[200~" } else { b"\x1b[201~" };
                 if let Some(p) = self.panes.get_mut(&focus) {
                     // Programs that never asked for bracketed paste would see the markers as typed text.
-                    if p.term.mode().contains(TermMode::BRACKETED_PASTE) {
+                    if p.screen.mode().contains(TermMode::BRACKETED_PASTE) {
                         p.write(marker);
                     }
                 }
@@ -553,7 +532,7 @@ impl Server {
             }
             PrefixKey::Char('[') => {
                 if let Some(p) = self.focused() {
-                    p.term.scroll_display(Scroll::PageUp);
+                    p.screen.scroll(Scroll::PageUp);
                     p.dirty = true;
                 }
                 self.dirty = true;
@@ -585,6 +564,7 @@ impl Server {
         let spawn = Spawn {
             argv: Vec::new(),
             cwd: self.first_spawn.cwd.clone(),
+            env: Vec::new(),
         };
         let target = self.focus;
         if let Err(e) = self.spawn_pane(Some(target), dir, &spawn) {
@@ -639,7 +619,7 @@ impl Server {
         let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
-        let mode = *pane.term.mode();
+        let mode = pane.screen.mode();
         let wants_mouse = mode.intersects(TermMode::MOUSE_MODE);
         let lx = x.saturating_sub(rect.x).min(rect.w.saturating_sub(1));
         let ly = y.saturating_sub(rect.y).min(rect.h.saturating_sub(1));
@@ -662,7 +642,7 @@ impl Server {
                 }
             } else {
                 let delta = if btn == 0 { 3 } else { -3 };
-                pane.term.scroll_display(Scroll::Delta(delta));
+                pane.screen.scroll(Scroll::Delta(delta));
                 pane.dirty = true;
                 self.dirty = true;
             }
@@ -708,7 +688,7 @@ impl Server {
             .map_or(area, |(_, r)| *r);
         for (id, rect) in &self.rects {
             if let Some(p) = self.panes.get(id) {
-                draw_pane(&mut frame, p, *rect, *id == self.focus);
+                draw_pane(&mut frame, &p.screen, *rect, *id == self.focus);
             }
         }
         if !self.zoom {
@@ -799,19 +779,8 @@ impl Server {
         let Some(p) = self.panes.get(&self.focus) else {
             return OuterModes::default();
         };
-        let m = *p.term.mode();
-        let mut kitty = 0u8;
-        for (flag, bit) in [
-            (TermMode::DISAMBIGUATE_ESC_CODES, 1),
-            (TermMode::REPORT_EVENT_TYPES, 2),
-            (TermMode::REPORT_ALTERNATE_KEYS, 4),
-            (TermMode::REPORT_ALL_KEYS_AS_ESC, 8),
-            (TermMode::REPORT_ASSOCIATED_TEXT, 16),
-        ] {
-            if m.contains(flag) {
-                kitty |= bit;
-            }
-        }
+        let m = p.screen.mode();
+        let kitty = kitty_flags(m);
         OuterModes {
             kitty,
             app_cursor: m.contains(TermMode::APP_CURSOR),
