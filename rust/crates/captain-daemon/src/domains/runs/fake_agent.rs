@@ -1,0 +1,92 @@
+//! Test mode only (`CAPTAIN_TEST=1` + `CAPTAIN_TEST_FAKE_AGENT`): the black-box harness replaces
+//! `claude` with its scripted fake agent. Everything else, settings and hooks included, is the
+//! real Claude adapter, so the hook path under test is the production one (TS
+//! `domains/runs/fakeAgent.ts`, test/blackbox/README.md).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use captain_adapters::{
+    Adapter, AgentEvent, ApprovalDecision, Capabilities, LaunchPlan, MessageSource, PlanError,
+    RawSignal, RunContext, ScreenProbe, SendAction, SpawnSpec,
+};
+
+pub struct FakeAgent {
+    pub inner: Arc<dyn Adapter>,
+    /// test/fake-agent entry script.
+    pub entry: String,
+    pub node_path: String,
+    pub host_env: BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for FakeAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeAgent")
+            .field("entry", &self.entry)
+            .finish_non_exhaustive()
+    }
+}
+
+const PASSTHROUGH: [&str; 3] = [
+    "FAKE_AGENT_SCRIPTS_DIR",
+    "FAKE_AGENT_LOG_DIR",
+    "FAKE_AGENT_TRUST",
+];
+
+impl Adapter for FakeAgent {
+    fn id(&self) -> &'static str {
+        self.inner.id()
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+    fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
+        let mut plan = self.inner.plan(spec)?;
+        let role = serde_json::to_value(spec.role)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_uppercase))
+            .unwrap_or_default();
+        let script = self
+            .host_env
+            .get(&format!("FAKE_AGENT_SCRIPT_{role}"))
+            .cloned()
+            .unwrap_or_else(|| "default".to_owned());
+        let mut args = vec![self.entry.clone(), "--script".into(), script];
+        args.append(&mut plan.args);
+        plan.args = args;
+        plan.file.clone_from(&self.node_path);
+        for key in PASSTHROUGH {
+            if let Some(v) = self.host_env.get(key) {
+                plan.env.insert(key.to_owned(), v.clone());
+            }
+        }
+        Ok(plan)
+    }
+    fn send(
+        &self,
+        ctx: &RunContext<'_>,
+        text: &str,
+        msg_id: &str,
+        from: MessageSource,
+    ) -> Result<Vec<SendAction>, PlanError> {
+        self.inner.send(ctx, text, msg_id, from)
+    }
+    fn interrupt(&self, ctx: &RunContext<'_>) -> Option<SendAction> {
+        self.inner.interrupt(ctx)
+    }
+    fn exit(&self, ctx: &RunContext<'_>) -> Vec<SendAction> {
+        self.inner.exit(ctx)
+    }
+    fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent> {
+        self.inner.translate(raw, ctx)
+    }
+    fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
+        self.inner.is_at_input_prompt(screen)
+    }
+    fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
+        self.inner.approval_reply(decision)
+    }
+    fn forget(&self, run_id: &str) {
+        self.inner.forget(run_id);
+    }
+}

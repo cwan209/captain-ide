@@ -10,6 +10,7 @@ use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::dispatch::Dispatcher;
 use crate::domain::{Domain, Registry};
+use crate::domains::runs::{RunsDomain, RunsOptions};
 use crate::domains::system::{AgentLimits, System};
 use crate::domains::wiring::TaskDomains;
 use crate::runtime::{Phase, Runtime};
@@ -333,6 +334,22 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     let mut daemon = Daemon::new(Arc::clone(rt));
     daemon.set_safe_mode(safe_mode);
     let tasks = TaskDomains::build(rt, &store, AgentLimits::default());
+    // First to start: spooled hooks, orphans and interrupted runs are dealt with before anything
+    // schedules new work.
+    let mut run_opts = RunsOptions::from_config(&rt.config, rt.config.vars().clone());
+    run_opts.safe_mode = safe_mode;
+    let runs = RunsDomain::build(
+        rt,
+        &store,
+        Some(&tasks),
+        Arc::new(crate::supervisor::MuxBackend),
+        run_opts,
+    )?;
+    daemon.add(runs);
+    daemon.add(crate::domains::events::Events::new(
+        Arc::clone(rt),
+        Arc::clone(&store),
+    ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
     // and the reply style policy keeps checking (as in TS).
     let always: [Arc<dyn Domain>; 4] = [

@@ -97,6 +97,12 @@ impl DaemonConfig {
         })
     }
 
+    /// Every variable the daemon started with (agents get an allowlisted part of it).
+    #[must_use]
+    pub fn vars(&self) -> &BTreeMap<String, String> {
+        &self.env
+    }
+
     #[must_use]
     pub fn var(&self, name: &str) -> Option<&str> {
         self.env.get(name).map(String::as_str)

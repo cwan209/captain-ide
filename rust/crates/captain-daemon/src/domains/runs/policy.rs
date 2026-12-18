@@ -1,0 +1,152 @@
+//! Per-role tool rules every agent run gets (TS `domains/runs/policy.ts`).
+
+use captain_adapters::{PermissionMode, RunPolicy};
+use captain_core::RunRole;
+
+use crate::run_control::git_writes;
+
+/// Bash an agent may never run, whatever else it is allowed (Luke 12/16: allow by default inside
+/// the sandbox, deny only what is dangerous). The sandbox is the real boundary for files and
+/// network; this list covers what it does not: rewriting or deleting shared history, merging,
+/// skipping hooks, the keychain (Seatbelt leaves it open, §22.8), and taking the daemon down.
+/// Claude Code checks each part of a compound command, so `curl … | sh` is stopped at `sh`.
+pub const DANGEROUS_BASH: &[&str] = &[
+    "Bash(*--no-verify*)",
+    "Bash(git commit -n *)",
+    "Bash(git commit * -n *)",
+    "Bash(git commit * -n)",
+    "Bash(git push *--force*)",
+    "Bash(git push -f*)",
+    "Bash(git push * -f*)",
+    "Bash(git push *+*)",
+    "Bash(git push *--delete*)",
+    "Bash(git push * -d *)",
+    "Bash(git push *--mirror*)",
+    "Bash(git push *--all*)",
+    // Any refspec (`:branch` deletes it, `HEAD:main` writes main). Not `*:*`: Claude Code reads a
+    // trailing `:*` as its old prefix form and the rule never matched (#147).
+    "Bash(git push *:**)",
+    "Bash(git push * main)",
+    "Bash(git push * master)",
+    "Bash(gh pr merge*)",
+    "Bash(gh repo delete*)",
+    "Bash(gh repo edit*)",
+    "Bash(gh release delete*)",
+    "Bash(gh secret *)",
+    "Bash(gh auth *)",
+    "Bash(gh api *DELETE*)",
+    "Bash(sudo *)",
+    "Bash(su *)",
+    "Bash(sh)",
+    "Bash(bash)",
+    "Bash(zsh)",
+    "Bash(sh -s*)",
+    "Bash(bash -s*)",
+    "Bash(rm -rf /)",
+    "Bash(rm -rf /*)",
+    "Bash(rm -rf ~*)",
+    "Bash(rm -rf $HOME*)",
+    "Bash(security *)",
+    "Bash(launchctl *)",
+    "Bash(crontab *)",
+    "Bash(osascript *)",
+    "Bash(capi daemon *)",
+    "Bash(capi uninstall*)",
+    "Bash(capi self-update*)",
+];
+
+/// Every role but Captain: Bash runs without asking, except [`DANGEROUS_BASH`].
+const OPEN_BASH_ALLOW: &[&str] = &["Bash", "Read", "Grep", "Glob"];
+
+/// A worker's worktree and branch are the task's: the daemon merges and attaches by that branch.
+/// A worker that followed Luke's global CLAUDE.md made a worktree of its own, out of the task's
+/// sight (Mac mini, PR 120 round 2), so workers and verifiers may not.
+pub const STAY_ON_TASK_BRANCH: &[&str] = &[
+    "Bash(git worktree *)",
+    "Bash(git switch *)",
+    "Bash(git checkout -b*)",
+    "Bash(git checkout -B*)",
+    "Bash(git checkout --orphan*)",
+];
+
+fn owned(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// The role's own rules merged with the run's: a caller's policy adds to a worker's or verifier's,
+/// never drops the deny list. A leader's lock (no Edit or Write, read-only worktree, dontAsk) wins
+/// over whatever the caller passed (Luke 12/16: "lock it").
+#[must_use]
+pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
+    let mut p = policy.unwrap_or_default();
+    match role {
+        RunRole::Leader => {
+            let mut deny = owned(DANGEROUS_BASH);
+            deny.extend(git_writes());
+            deny.extend(p.deny_rules.take().unwrap_or_default());
+            p.allowed_tools = Some(owned(OPEN_BASH_ALLOW));
+            p.allow_rules = Some(owned(OPEN_BASH_ALLOW));
+            p.deny_rules = Some(deny);
+            p.permission_mode = Some(PermissionMode::DontAsk);
+            p.sandbox_escape = Some(false);
+            p.read_only_cwd = Some(true);
+        }
+        RunRole::Worker | RunRole::Verifier => {
+            let mut allow = owned(OPEN_BASH_ALLOW);
+            allow.extend(p.allow_rules.take().unwrap_or_default());
+            let mut deny = owned(DANGEROUS_BASH);
+            deny.extend(owned(STAY_ON_TASK_BRANCH));
+            deny.extend(p.deny_rules.take().unwrap_or_default());
+            p.allow_rules = Some(allow);
+            p.deny_rules = Some(deny);
+            p.sandbox_escape = Some(role == RunRole::Worker);
+            // Tests that start a local server run inside the sandbox (M4 acceptance, 12/17).
+            p.local_binding = Some(true);
+        }
+        RunRole::Captain => {}
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leader_is_locked_whatever_the_caller_passes() {
+        let p = with_role_rules(
+            RunRole::Leader,
+            Some(RunPolicy {
+                allowed_tools: Some(vec!["Edit".into()]),
+                deny_rules: Some(vec!["Bash(x)".into()]),
+                ..RunPolicy::default()
+            }),
+        );
+        assert_eq!(
+            p.allowed_tools.as_deref(),
+            Some(&owned(OPEN_BASH_ALLOW)[..])
+        );
+        let deny = p.deny_rules.unwrap();
+        assert!(deny.contains(&"Bash(git commit*)".to_owned()));
+        assert!(deny.contains(&"Bash(x)".to_owned()));
+        assert_eq!(p.permission_mode, Some(PermissionMode::DontAsk));
+        assert_eq!(p.read_only_cwd, Some(true));
+    }
+
+    #[test]
+    fn worker_keeps_the_deny_list_and_may_escape() {
+        let p = with_role_rules(RunRole::Worker, None);
+        let deny = p.deny_rules.unwrap();
+        assert!(deny.contains(&"Bash(git worktree *)".to_owned()));
+        assert!(deny.contains(&"Bash(*--no-verify*)".to_owned()));
+        assert_eq!(p.sandbox_escape, Some(true));
+        assert_eq!(
+            with_role_rules(RunRole::Verifier, None).sandbox_escape,
+            Some(false)
+        );
+        assert_eq!(
+            with_role_rules(RunRole::Captain, None),
+            RunPolicy::default()
+        );
+    }
+}
