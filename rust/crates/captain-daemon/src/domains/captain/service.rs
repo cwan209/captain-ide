@@ -1059,8 +1059,9 @@ impl Captain {
                 self.launch("", false).await?;
                 return Err(untrusted());
             }
-            let run = self.runs.takeover(&run.id, true, "user")?;
-            return Ok(json!({ "run": run, "mode": self.mode() }));
+            // No take-over: Captain's terminal takes the person's keys directly, so agents'
+            // messages are not held while the cursor sits in its pane (supervisor `direct`).
+            return Ok(json!({ "run": self.runs.get(&run.id)?, "mode": self.mode() }));
         }
         if let Some(l) = &live
             && self.mode() == Mode::Headless
