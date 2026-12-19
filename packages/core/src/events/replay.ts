@@ -76,6 +76,13 @@ function apply(db: Db, e: Event): void {
     case 'trial.picked':
       // A pick is recorded for history; the moves and archives it caused are their own events.
       return;
+    case 'browser.opened':
+    case 'browser.acted':
+    case 'browser.closed':
+    case 'browser.control_changed':
+    case 'browser.hosts_changed':
+      // The shared browser (Rust daemon only) keeps no state in the DB: these are history.
+      return;
     case 'plan.prose_set':
       db.prepare(
         `INSERT INTO plans (task_id, prose, version, updated_at) VALUES (@id, @prose, @version, @updatedAt)

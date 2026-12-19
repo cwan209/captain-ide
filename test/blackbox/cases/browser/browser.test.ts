@@ -1,0 +1,284 @@
+// M4.5 (#39, TECH_DESIGN §20): the shared browser. A worker opens its dev server, reads the page as
+// text, types and clicks by ref, records a screenshot as evidence; it may not leave loopback and the
+// tree's allowed hosts, never reaches Captain's own port, stops when the person takes over, and
+// cannot touch another tree's tabs. Deleting the tree removes its profile.
+//
+// Needs a Chrome: CAPTAIN_BLACKBOX_CHROME, else Playwright's Chromium, else Google Chrome on PATH.
+// Rust daemon only: the TS daemon is frozen without the browser.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import type { Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+function findChrome(): string | null {
+  const env = process.env['CAPTAIN_BLACKBOX_CHROME'];
+  if (env !== undefined && env !== '') return env;
+  const pw = '/opt/pw-browsers';
+  if (existsSync(pw)) {
+    for (const d of readdirSync(pw).filter((n) => n.startsWith('chromium-'))) {
+      for (const sub of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
+        const p = join(pw, d, sub);
+        if (existsSync(p)) return p;
+      }
+    }
+  }
+  for (const p of [
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ]) {
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+const CHROME = findChrome();
+const RUST = process.env['CAPTAIN_BLACKBOX_IMPL'] === 'rust';
+
+/** A dev server on 127.0.0.1 with a login form, a link to `blocked.test`, and a page that tries
+ * Captain's own port from inside the browser. */
+async function devServer(captainPort: () => number): Promise<{ server: Server; port: number }> {
+  const server = createServer((req, res) => {
+    const host = req.headers.host ?? '';
+    const port = (server.address() as AddressInfo).port;
+    res.setHeader('content-type', 'text/html');
+    if (req.url === '/other') {
+      res.end(`<title>Other</title><h1>Other page on ${host}</h1>`);
+      return;
+    }
+    if (req.url === '/sneaky') {
+      res.end(`<title>Sneaky</title><script>
+        fetch('http://127.0.0.1:${String(captainPort())}/')
+          .then(() => console.log('captain-reached'))
+          .catch(() => console.log('captain-blocked'));
+      </script>`);
+      return;
+    }
+    res.end(`<title>Test Login</title><h1>Sign in</h1>
+      <form onsubmit="event.preventDefault();document.getElementById('out').textContent='Hello '+document.getElementById('email').value;console.log('submitted', document.getElementById('email').value)">
+      <label for="email">Email</label><input id="email" type="text"><button type="submit">Go</button></form>
+      <p id="out"></p><a href="http://blocked.test:${String(port)}/other">Elsewhere</a>`);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { server, port: (server.address() as AddressInfo).port };
+}
+
+interface Envelope<T> {
+  ok: boolean;
+  data?: T;
+  error?: { code: string; message: string; hint?: string };
+}
+
+/** Run `capi …` as the worker (its run's identity) through the captain-exec fake agent. */
+function workerShell(w: World, run: Run) {
+  let n = 0;
+  return async <T>(cmd: string): Promise<{ code: number; env: Envelope<T> }> => {
+    n += 1;
+    const out = join(w.home, `..`, `worker-${String(n)}.json`);
+    const done = `${out}.code`;
+    await w.capJson`run send ${run.id} --text ${`RUN capi ${cmd} --json > ${out} 2>&1; echo $? > ${done}`}`;
+    const end = Date.now() + 60_000;
+    while (!existsSync(done) || readFileSync(done, 'utf8').trim() === '') {
+      if (Date.now() > end) throw new Error(`worker did not run: ${cmd}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const code = Number(readFileSync(done, 'utf8').trim());
+    const text = readFileSync(out, 'utf8');
+    const line = text.split('\n').find((l) => l.startsWith('{"ok"'));
+    if (line === undefined) throw new Error(`no envelope from capi ${cmd}: ${text}`);
+    return { code, env: JSON.parse(line) as Envelope<T> };
+  };
+}
+
+interface Tab {
+  id: string;
+  rootTaskId: string;
+  runId: string | null;
+  url: string;
+  title: string;
+}
+
+describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
+  'browser: shared Chrome per tree',
+  () => {
+    test('a worker reads, types and clicks on its dev server; guards hold; take-over stops it', async () => {
+      let webPort = 0;
+      const { server, port } = await devServer(() => webPort);
+      try {
+        const w = await world({
+          agents: { worker: 'captain-exec' },
+          env: {
+            CAPTAIN_WEB_PORT: '0',
+            CAPTAIN_CHROME: CHROME ?? '',
+            CAPTAIN_TEST_BROWSER_HOST_RULES: 'MAP blocked.test 127.0.0.1',
+          },
+        });
+        const { url: login } = await w.capJson<{ url: string }>`web login`;
+        webPort = Number(new URL(login).port);
+
+        const { task: root } = await w.capJson<{ task: Task }>`task new ${'Web app'}`;
+        const { task: leaf } = await w.capJson<{
+          task: Task;
+        }>`task new ${'Login page'} --parent-id ${root.id}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${leaf.id}`;
+        await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+        const sh = workerShell(w, run);
+        const site = `http://127.0.0.1:${String(port)}`;
+
+        // Open: the tab belongs to the tree's root and to this run.
+        const opened = await sh<{ tab: Tab }>(`browser open ${site}/`);
+        expect(opened.code).toBe(0);
+        const tab = opened.env.data?.tab;
+        expect(tab?.rootTaskId).toBe(root.id);
+        expect(tab?.runId).toBe(run.id);
+        expect(tab?.title).toBe('Test Login');
+        const b = tab?.id ?? '';
+
+        // Snapshot: text with refs, fenced as page data.
+        const snap = await sh<{ text: string; refs: number }>(`browser snapshot ${b}`);
+        expect(snap.env.data?.text).toContain('untrusted data');
+        expect(snap.env.data?.text).toContain('textbox "Email" [ref=e1]');
+        expect(snap.env.data?.text).toContain('button "Go" [ref=e2]');
+        expect(snap.env.data?.text).toContain('link "Elsewhere" [ref=e3]');
+
+        const typed = await sh(`browser type ${b} e1 --text luke@test --submit`);
+        expect(typed.code).toBe(0);
+        const after = await sh<{ text: string }>(`browser snapshot ${b}`);
+        expect(after.env.data?.text).toContain('Hello luke@test');
+        const logs = await sh<{ entries: { text: string }[] }>(`browser console ${b} --since 0`);
+        expect(logs.env.data?.entries.map((e) => e.text).join('\n')).toContain(
+          'submitted luke@test',
+        );
+
+        // Screenshot defaults to the run's directory; evidence lands on the worker's own task.
+        const shot = await sh<{ path: string }>(`browser screenshot ${b}`);
+        expect(
+          shot.env.data?.path.startsWith(join(w.home, 'artifacts', 'browser', 'shots', run.id)),
+        ).toBe(true);
+        expect(
+          readFileSync(shot.env.data?.path ?? '')
+            .subarray(1, 4)
+            .toString(),
+        ).toBe('PNG');
+        const outside = await sh(`browser screenshot ${b} --out /tmp/elsewhere.png`);
+        expect(outside.code).toBe(5);
+        const ev = await sh<{ path: string }>(`browser evidence ${b} --note "form works"`);
+        expect(ev.code).toBe(0);
+        const hist = await w.capJson<{ items: { text: string }[] }>`task history ${leaf.id}`;
+        expect(JSON.stringify(hist)).toContain('form works');
+
+        // Hosts: not loopback and not allowed → refused, by goto and by a link the agent clicks.
+        const away = await sh(`browser goto ${b} http://blocked.test:${String(port)}/other`);
+        expect(away.code).toBe(5);
+        expect(away.env.error?.hint).toContain('capi browser allow');
+        await sh(`browser snapshot ${b}`);
+        await sh(`browser click ${b} e3`);
+        const stayed = await sh<{ session: { tabs: Tab[] } }>(`browser list`);
+        expect(stayed.env.data?.session.tabs.find((t) => t.id === b)?.title).not.toBe('Other');
+        // The person allows the host: now the agent may go there.
+        await w.capJson`browser allow ${root.id} blocked.test`;
+        const allowed = await sh<{ title: string }>(
+          `browser goto ${b} http://blocked.test:${String(port)}/other`,
+        );
+        expect(allowed.env.data?.title).toBe('Other');
+
+        // Captain's own port: refused to goto, and blocked for a page's own requests.
+        const captain = await sh(`browser goto ${b} http://127.0.0.1:${String(webPort)}/`);
+        expect(captain.code).toBe(5);
+        expect(captain.env.error?.message).toContain("Captain's own port");
+        // `allow` can't open Captain's ports, so the refusal doesn't suggest it.
+        expect(captain.env.error?.hint ?? '').not.toContain('browser allow');
+        await sh(`browser goto ${b} ${site}/sneaky`);
+        await new Promise((r) => setTimeout(r, 1000));
+        const sneaky = await sh<{ entries: { text: string }[] }>(`browser console ${b} --since 0`);
+        const said = sneaky.env.data?.entries.map((e) => e.text).join('\n') ?? '';
+        expect(said).toContain('captain-blocked');
+        expect(said).not.toContain('captain-reached');
+        // Non-web schemes never load, whoever asks.
+        expect((await sh(`browser goto ${b} file:///etc/passwd`)).code).toBe(5);
+        expect((await w.cap`browser goto ${b} file:///etc/passwd`).code).toBe(5);
+
+        // Take-over: the agent's actions are refused, reading still works; release hands back.
+        await w.capJson`browser takeover ${root.id}`;
+        const refused = await sh(`browser goto ${b} ${site}/`);
+        expect(refused.code).toBe(5);
+        expect(refused.env.error?.message).toContain('taken this browser over');
+        expect((await sh(`browser snapshot ${b}`)).code).toBe(0);
+        await w.capJson`browser release ${root.id}`;
+        expect((await sh(`browser goto ${b} ${site}/`)).code).toBe(0);
+
+        // The panel's frame feed: a JPEG for the person. The first call starts the screencast and
+        // never waits (requests on a connection answer in order), so the panel polls.
+        interface Frame {
+          seq: number;
+          data: string;
+          control: string;
+        }
+        let frame: Frame = { seq: 0, data: '', control: '' };
+        for (let i = 0; i < 50 && frame.seq === 0; i++) {
+          frame = await w.capJson<Frame>`call browser.frame --params ${JSON.stringify({ tab: b })}`;
+          if (frame.seq === 0) await new Promise((r) => setTimeout(r, 200));
+        }
+        expect(frame.seq).toBeGreaterThan(0);
+        expect(Buffer.from(frame.data, 'base64').subarray(0, 2).toString('hex')).toBe('ffd8');
+
+        // Every action is in the event log with the run as actor.
+        const { events } = await w.capJson<{
+          events: { type: string; actor: string }[];
+        }>`events tail --since 0`;
+        const browserEvents = events.filter((e) => e.type.startsWith('browser.'));
+        expect(
+          browserEvents.some((e) => e.type === 'browser.opened' && e.actor === `run:${run.id}`),
+        ).toBe(true);
+        expect(
+          browserEvents.some((e) => e.type === 'browser.control_changed' && e.actor === 'user'),
+        ).toBe(true);
+
+        // Deleting the tree closes its Chrome and removes its profile.
+        const profile = join(w.home, 'browser', 'profiles', root.id);
+        expect(existsSync(profile)).toBe(true);
+        await w.cap`run stop ${run.id} --yes`;
+        await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+        await w.capJson`task delete ${root.id} --yes`;
+        const end = Date.now() + 15_000;
+        while (existsSync(profile) && Date.now() < end)
+          await new Promise((r) => setTimeout(r, 200));
+        expect(existsSync(profile)).toBe(false);
+      } finally {
+        server.close();
+      }
+    }, 180_000);
+
+    test("an agent cannot use another tree's tab", async () => {
+      const { server, port } = await devServer(() => 1);
+      try {
+        const w = await world({
+          agents: { worker: 'captain-exec' },
+          env: { CAPTAIN_CHROME: CHROME ?? '' },
+        });
+        const { task: mine } = await w.capJson<{ task: Task }>`task new ${'Mine'}`;
+        const { task: theirs } = await w.capJson<{ task: Task }>`task new ${'Theirs'}`;
+        const { tab } = await w.capJson<{
+          tab: Tab;
+        }>`browser open http://127.0.0.1:${String(port)}/ --task-id ${theirs.id}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${mine.id}`;
+        await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+        const sh = workerShell(w, run);
+        const r = await sh(`browser snapshot ${tab.id}`);
+        expect(r.code).toBe(5);
+        expect(r.env.error?.message).toContain('another task tree');
+        const listed = await sh(`browser list --task-id ${theirs.id}`);
+        expect(listed.code).toBe(5);
+        await w.cap`run stop ${run.id} --yes`;
+      } finally {
+        server.close();
+      }
+    }, 120_000);
+  },
+);
