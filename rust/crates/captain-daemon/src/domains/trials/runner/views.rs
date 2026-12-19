@@ -103,7 +103,8 @@ impl Trials {
             "dailyBudgetUsd": cfg.daily_budget_usd,
             "agentMaxBudgetUsd": cfg.agent_max_budget_usd,
             "spentTodayUsd": budget::round_mills(spent),
-            "remainingUsd": budget::round_cents(budget::remaining(&cfg, spent)),
+            // Same precision as spentTodayUsd, so the two add up to the daily budget.
+            "remainingUsd": budget::round_mills(budget::remaining(&cfg, spent)),
         }))
     }
 }

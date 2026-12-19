@@ -152,6 +152,11 @@ pub fn human(value: &Value, indent: &str) -> String {
     match value {
         Value::Null => format!("{indent}-"),
         Value::String(s) => format!("{indent}{s}"),
+        // Sums of costs carry float noise (0.0064281600000000005): six decimals are plenty.
+        Value::Number(n) if !n.is_i64() && !n.is_u64() => {
+            let x = n.as_f64().unwrap_or_default();
+            format!("{indent}{}", (x * 1e6).round() / 1e6)
+        }
         Value::Bool(_) | Value::Number(_) => format!("{indent}{value}"),
         Value::Array(a) => {
             if a.is_empty() {
@@ -192,6 +197,12 @@ pub fn human(value: &Value, indent: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn float_noise_is_rounded_away() {
+        let v = json!({"costUsd": 0.006_428_160_000_000_000_5, "n": 3, "cap": 0.5});
+        assert_eq!(human(&v, ""), "costUsd: 0.006428\nn: 3\ncap: 0.5");
+    }
 
     #[test]
     fn human_form_matches_the_ts_cli() {

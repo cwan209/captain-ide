@@ -200,6 +200,23 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       if (refused.envelope?.ok === false) {
         expect(refused.envelope.error.data).toMatchObject({ reason: 'estimate_over_budget' });
       }
+      // A model never tried is estimated at its family's floor, not at haiku's $0.20 ...
+      const opus = await w.capJson<
+        Started & {
+          estimate: { perVariantUsd: (number | null)[] };
+        }
+      >`trial start ${next.id} --variants ${'opus:low'} --budget ${'1'} --dry-run`;
+      expect(opus.estimate.perVariantUsd).toEqual([0.25]);
+      // ... and a cap below one opus turn is refused (12/19: $0.222 on a $0.10 cap).
+      const small =
+        await w.cap`trial start ${next.id} --variants ${'opus:low'} --budget ${'0.2'} --json`;
+      expect(small.code).toBe(7);
+      if (small.envelope?.ok === false) {
+        expect(small.envelope.error.data).toMatchObject({
+          reason: 'cap_below_first_turn',
+          model: 'opus',
+        });
+      }
       expect(
         (await w.capJson<{ items: unknown[] }>`trial list --task-id ${next.id}`).items,
       ).toEqual([]);

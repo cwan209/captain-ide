@@ -144,6 +144,7 @@ fn variants_end_then_trial_is_done_and_recorded() {
     assert_eq!(by(Some("sonnet"), Some("high")), (Some(0.5), 1));
     assert_eq!(by(Some("sonnet"), Some("low")), (None, 0));
     assert_eq!(by(Some("haiku"), None), (None, 0));
+    assert_eq!(core.trial_first_turn_cost("opus").unwrap(), None);
     assert!((core.trial_spent_since("2026-12-19T00:00:00.000Z").unwrap() - 2.0).abs() < 1e-9);
 
     let picked = core
@@ -306,4 +307,33 @@ fn replaying_the_log_rebuilds_trials() {
             .collect::<Vec<_>>()
     };
     assert_eq!(ids(&a), ids(&b));
+}
+
+#[test]
+fn an_overrun_counts_in_estimates_and_sets_the_first_turn_floor() {
+    let mut core = Core::open_in_memory().unwrap();
+    let t = task(&mut core, None);
+    let tr = create(&mut core, &t, 2);
+    run(&mut core, &t, &tr, 1);
+    run(&mut core, &t, &tr, 2);
+    // 12/19: opus spent $0.222 on one turn against a $0.10 cap.
+    core.trial_variant_end(
+        &ctx(),
+        &VariantEndParams {
+            trial_id: tr.clone(),
+            variant: 1,
+            outcome: Some(TrialOutcome::OverBudget),
+            cost_usd: Some(0.222),
+            turns: Some(1),
+            ..VariantEndParams::default()
+        },
+    )
+    .unwrap();
+    end(&mut core, &tr, 2, 0.04);
+    assert_eq!(
+        core.trial_avg_cost_for(Some("opus"), None, None).unwrap(),
+        (Some(0.222), 1)
+    );
+    assert_eq!(core.trial_first_turn_cost("opus").unwrap(), Some(0.222));
+    assert_eq!(core.trial_first_turn_cost("sonnet").unwrap(), None);
 }
