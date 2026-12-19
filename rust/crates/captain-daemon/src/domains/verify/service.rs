@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use captain_adapters::{Origin, PermissionMode, RunPolicy};
@@ -169,6 +169,7 @@ pub struct Verify {
     model: String,
     next_panel: AtomicU64,
     state: Mutex<State>,
+    trials: OnceLock<Arc<crate::domains::trials::Trials>>,
 }
 
 impl Verify {
@@ -192,6 +193,7 @@ impl Verify {
             model,
             next_panel: AtomicU64::new(1),
             state: Mutex::new(State::default()),
+            trials: OnceLock::new(),
         })
     }
 
@@ -405,6 +407,11 @@ impl Verify {
         }
     }
 
+    /// Trial verifiers' verdicts go to their trial, not to the task (§21.2).
+    pub fn plug_trials(&self, trials: Arc<crate::domains::trials::Trials>) {
+        let _ = self.trials.set(trials);
+    }
+
     /// verdict.record by the verifier itself (perm: own run).
     pub fn record_from_verifier(
         &self,
@@ -412,6 +419,19 @@ impl Verify {
         p: &RecordParams,
     ) -> Result<Verdict, CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
+        if run.trial_id.is_some() && run.role == RunRole::Verifier {
+            let Some(trials) = self.trials.get() else {
+                return Err(CaptainError::new(
+                    ErrorCode::DaemonUnavailable,
+                    "trials are not running",
+                ));
+            };
+            let out = trials.record_verdict(&run, p).unwrap_or_else(|| {
+                Err(CaptainError::new(ErrorCode::Internal, "not a trial run"))
+            })?;
+            trials.after_verdict(&run.id);
+            return Ok(out);
+        }
         let Some(task_id) = run
             .task_id
             .clone()
@@ -1147,6 +1167,7 @@ mod tests {
                 id: run_id.to_owned(),
                 role: captain_protocol::Role::Verifier,
                 task_id: Some(task.to_owned()),
+                trial_id: None,
             }),
         }
     }

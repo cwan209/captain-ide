@@ -28,6 +28,7 @@ import { parseArgs, promisify } from 'node:util';
 import { chromium, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { sshsig } from '../../scripts/release/sshsig.ts';
+import { muxProcesses } from '../blackbox/mux.ts';
 import { ptyProcess } from '../blackbox/pty.ts';
 import {
   acquireRun,
@@ -332,6 +333,15 @@ function stopDaemon(child: ChildProcess): Promise<string> {
   });
 }
 
+/**
+ * v2's `capi tui` leaves its mux server running on purpose (detach and come back), detached from
+ * the test's pty. Hand it and its panes to the run, which stops their process groups on release.
+ * Must run while the pid file still exists: `capi uninstall --purge` deletes the home with it.
+ */
+function adoptMux(): void {
+  for (const pid of muxProcesses(join(R().home, 'mux', 'sock'))) R().ownProcess(pid);
+}
+
 async function main(): Promise<number> {
   const startedAt = Date.now();
   await collectGarbage(values.root, log);
@@ -343,11 +353,7 @@ async function main(): Promise<number> {
   });
   const release = async () => {
     if (values.keep) return;
-    // v2's `capi tui` leaves its mux server running on purpose (detach and come back); it is
-    // detached from the test's pty, so stop it by its socket before the run's files go.
-    await run('pkill', ['-f', '--', `--mux-server ${join(R().home, 'mux', 'sock')}`]).catch(
-      () => undefined,
-    );
+    adoptMux();
     await R().release();
   };
   for (const sig of ['SIGINT', 'SIGTERM'] as const)
@@ -496,6 +502,7 @@ async function smoke(startedAt: number): Promise<number> {
       },
       ['install'],
       async (ctx) => {
+        adoptMux();
         try {
           // A foreground daemon is the test's own: stop it the way launchd would, then uninstall.
           if (daemon !== undefined) ctx.note(await stopDaemon(daemon));

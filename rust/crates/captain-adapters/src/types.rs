@@ -164,7 +164,8 @@ pub struct SpawnSpec {
     pub place: Option<Place>,
     /// Continue `session_ref` instead of starting it.
     pub resume: Option<Resume>,
-    /// Force an interactive terminal for a role that would otherwise run headless.
+    /// `Some(true)`: an interactive terminal for a role that would otherwise run headless;
+    /// `Some(false)`: headless for a role that would otherwise get a terminal (trial variants).
     pub interactive: Option<bool>,
     pub policy: RunPolicy,
     /// The `capi` binary hooks call (same build as the daemon).
@@ -391,6 +392,8 @@ pub enum ErrorKind {
     RateLimit,
     Api,
     Auth,
+    /// The run hit its `--max-budget-usd` cap and stopped working (§21.4).
+    Budget,
     Other,
 }
 

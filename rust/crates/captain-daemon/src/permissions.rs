@@ -286,6 +286,7 @@ mod tests {
             id: "r_lead".into(),
             role: Role::Leader,
             task_id: Some("t_root".into()),
+            trial_id: None,
         })
     }
 

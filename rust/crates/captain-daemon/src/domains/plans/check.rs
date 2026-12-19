@@ -966,6 +966,7 @@ mod tests {
                 id: run_id.to_owned(),
                 role: captain_protocol::Role::Verifier,
                 task_id: Some(task.to_owned()),
+                trial_id: None,
             }),
         }
     }
