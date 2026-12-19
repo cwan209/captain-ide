@@ -309,6 +309,9 @@ pub fn pattern_rule(pattern: &str) -> Option<&'static str> {
         "^source:s_[0-9a-f]{32}$" => "source:<full source id>",
         "^[A-Za-z0-9_-]{1,64}$" => "letters, digits, _ or -, at most 64 characters",
         "^[A-Za-z0-9._-]{1,200}$" => "letters, digits, ., _ or -, at most 200 characters",
+        "^[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)?(,[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)?)*$" => {
+            "model or model:effort, comma-separated (opus:high,sonnet)"
+        }
         "^[A-Za-z0-9:._/-]{1,100}$" => "letters, digits, :, ., _, / or -, at most 100 characters",
         p if p.starts_with("^(?:(?:\\d\\d[2468][048]") => "a UTC time such as 2026-12-19T07:00:00Z",
         _ => return None,
