@@ -6,8 +6,11 @@
 //! stats are `pick`, `cleanup` and `stats` (line D2).
 
 pub mod budget;
+pub mod cleanup;
+pub mod pick;
 pub mod runner;
 pub mod start;
+pub mod stats;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
