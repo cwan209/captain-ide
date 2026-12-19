@@ -129,6 +129,7 @@ pub struct Launch<'a> {
     pub profile: &'a Path,
     pub downloads: &'a Path,
     pub headed: bool,
+    pub sandbox: bool,
     pub log: &'a Path,
     /// Test builds only: `--host-resolver-rules`, so a test can name hosts that are not loopback.
     pub host_rules: Option<&'a str>,
@@ -140,6 +141,7 @@ pub fn launch(l: &Launch<'_>) -> Result<Chrome, CaptainError> {
         profile,
         downloads,
         headed,
+        sandbox,
         log,
         host_rules,
     } = *l;
@@ -173,7 +175,7 @@ pub fn launch(l: &Launch<'_>) -> Result<Chrome, CaptainError> {
         "--window-size=1280,800".into(),
     ];
     // Chrome refuses to run as root with its sandbox (containers, CI); never the case on a Mac.
-    if nix::unistd::geteuid().is_root() {
+    if !sandbox || nix::unistd::geteuid().is_root() {
         args.push("--no-sandbox".into());
     }
     if let Some(rules) = host_rules {
@@ -184,7 +186,8 @@ pub fn launch(l: &Launch<'_>) -> Result<Chrome, CaptainError> {
         args.push("--hide-scrollbars".into());
         args.push("--mute-audio".into());
     }
-    args.push("about:blank".into());
+    // No first tab: its attach raced the first `open` and showed up as a stray about:blank tab.
+    args.push("--no-startup-window".into());
     let log_file = std::fs::File::create(log).map_err(|e| io_err("log", &e))?;
     let log_err = log_file.try_clone().map_err(|e| io_err("log", &e))?;
     let mut cmd = Command::new(exe);

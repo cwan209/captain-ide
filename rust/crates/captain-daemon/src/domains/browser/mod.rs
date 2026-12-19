@@ -47,6 +47,9 @@ pub struct BrowserConfig {
     pub max_running: Option<usize>,
     /// Close a tree's Chrome after this many idle minutes (default 10).
     pub idle_minutes: Option<f64>,
+    /// Chrome's own sandbox (default on). Off only where the OS refuses it, as Ubuntu 24.04 does
+    /// for a Chrome outside `/opt/google` (unprivileged user namespaces blocked by `AppArmor`).
+    pub sandbox: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +61,8 @@ pub struct BrowserOptions {
     /// Overrides config.json (tests): `CAPTAIN_CHROME`, `CAPTAIN_BROWSER_HEADED`.
     pub chrome_env: Option<String>,
     pub headed_env: Option<bool>,
+    /// `CAPTAIN_BROWSER_SANDBOX=0` turns Chrome's sandbox off (CI runners).
+    pub sandbox_env: Option<bool>,
     pub idle: Option<Duration>,
     pub tick: Duration,
     pub path_var: Option<String>,
@@ -81,6 +86,9 @@ impl BrowserOptions {
             headed_env: cfg
                 .var("CAPTAIN_BROWSER_HEADED")
                 .map(|v| v == "1" || v == "true"),
+            sandbox_env: cfg
+                .var("CAPTAIN_BROWSER_SANDBOX")
+                .map(|v| !(v == "0" || v == "false")),
             idle,
             tick: if idle.is_some() {
                 Duration::from_millis(200)
@@ -433,6 +441,7 @@ impl Browser {
             exe: &exe,
             dirs: &dirs,
             headed: self.opts.headed_env.unwrap_or(cfg.headed),
+            sandbox: self.opts.sandbox_env.unwrap_or(cfg.sandbox.unwrap_or(true)),
             allow: self.load_allow(root),
             ports: self.ports(),
             now_iso: Arc::new(move || clock.now_iso()),

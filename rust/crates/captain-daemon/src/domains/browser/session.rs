@@ -4,7 +4,7 @@
 //! Every target (tab, popup, out-of-process iframe, worker) is attached paused, gets request
 //! interception, and only then runs: nothing loads before the guard is in place.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -94,8 +94,9 @@ struct State {
     agent_acted: Option<Instant>,
     /// Target ids `open` waits for, with the run that asked.
     claims: HashMap<String, Option<String>>,
-    /// Until the first `new_tab`: the blank tab Chrome starts with is closed then.
-    fresh: bool,
+    /// The blank page(s) Chrome starts with: never listed as tabs (their attach races the first
+    /// `open`), closed once the first tab of ours exists so the window never has none.
+    startup: HashSet<String>,
 }
 
 pub struct Session {
@@ -157,6 +158,7 @@ pub struct StartSpec<'a> {
     pub exe: &'a Path,
     pub dirs: &'a SessionDirs,
     pub headed: bool,
+    pub sandbox: bool,
     pub allow: Vec<String>,
     pub ports: Vec<u16>,
     pub now_iso: Arc<dyn Fn() -> String + Send + Sync>,
@@ -169,6 +171,7 @@ impl Session {
             profile: &spec.dirs.chrome,
             downloads: &spec.dirs.downloads,
             headed: spec.headed,
+            sandbox: spec.sandbox,
             log: &spec.dirs.log,
             host_rules: spec.host_rules,
         })?;
@@ -185,7 +188,7 @@ impl Session {
                 last_used: Instant::now(),
                 agent_acted: None,
                 claims: HashMap::new(),
-                fresh: true,
+                startup: HashSet::new(),
             }),
             ports: spec.ports,
             changed: Notify::new(),
@@ -211,7 +214,20 @@ impl Session {
                 json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
                 None,
             )
-            .await
+            .await?;
+            let targets = cdp.call("Target.getTargets", json!({}), None).await?;
+            let startup: HashSet<String> = targets
+                .get("targetInfos")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
+                .filter_map(|t| t.get("targetId").and_then(Value::as_str).map(str::to_owned))
+                .collect();
+            let mut st = me.lock();
+            st.tabs.retain(|_, t| !startup.contains(&t.target_id));
+            st.startup = startup;
+            Ok::<(), CaptainError>(())
         };
         if let Err(e) = tokio::time::timeout(Duration::from_secs(20), setup)
             .await
@@ -224,11 +240,27 @@ impl Session {
         {
             me.stop().await;
             let log = std::fs::read_to_string(&spec.dirs.log).unwrap_or_default();
-            let tail: String = log.lines().rev().take(5).collect::<Vec<_>>().join(" | ");
-            return Err(err(
+            // A crash ends the log in a register dump: the FATAL line says why.
+            let fatal: Vec<&str> = log
+                .lines()
+                .filter(|l| l.contains("FATAL"))
+                .take(2)
+                .collect();
+            let why = if fatal.is_empty() {
+                log.lines().rev().take(5).collect::<Vec<_>>().join(" | ")
+            } else {
+                fatal.join(" | ")
+            };
+            let mut ce = err(
                 ErrorCode::Internal,
-                format!("starting the browser: {e} ({tail})"),
-            ));
+                format!("starting the browser: {e} ({why})"),
+            );
+            if why.contains("sandbox") {
+                ce = ce.with_hint(
+                    "this system refuses Chrome's sandbox: set \"browser\": {\"sandbox\": false} in config.json",
+                );
+            }
+            return Err(ce);
         }
         Ok(me)
     }
@@ -360,19 +392,7 @@ impl Session {
                     t.run_id.clone_from(&run_id);
                     let out = info(t);
                     s.claims.remove(&target);
-                    let startup: Vec<String> = if std::mem::take(&mut s.fresh) {
-                        s.tabs
-                            .values()
-                            .filter(|t| {
-                                t.target_id != target
-                                    && t.url == "about:blank"
-                                    && t.run_id.is_none()
-                            })
-                            .map(|t| t.target_id.clone())
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
+                    let startup = std::mem::take(&mut s.startup);
                     drop(s);
                     for t in startup {
                         self.cdp
@@ -906,40 +926,47 @@ impl Session {
                 let _ = cdp.call("Runtime.enable", json!({}), s).await;
                 let _ = cdp.call("Log.enable", json!({}), s).await;
             }
-            if kind == "page" {
+            // One lock for the check and the insert: `start` removes startup pages that got in first.
+            let added = {
                 let mut st = me.lock();
-                let run_id = st.claims.get(&target).cloned().flatten();
-                let id = new_tab_id();
-                st.tabs.insert(
-                    id.clone(),
-                    Tab {
-                        id,
-                        target_id: target.clone(),
-                        session: session.clone(),
-                        run_id,
-                        url: ti
-                            .get("url")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned(),
-                        title: ti
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned(),
-                        opened_at: (me.now_iso)(),
-                        refs: HashMap::new(),
-                        console: VecDeque::new(),
-                        console_seq: 0,
-                        frame: None,
-                        frame_seq: 0,
-                        screencast: false,
-                        viewed_at: Instant::now()
-                            .checked_sub(Duration::from_secs(3600))
-                            .unwrap_or_else(Instant::now),
-                    },
-                );
-                drop(st);
+                if kind == "page" && !st.startup.contains(&target) {
+                    let run_id = st.claims.get(&target).cloned().flatten();
+                    let id = new_tab_id();
+                    st.tabs.insert(
+                        id.clone(),
+                        Tab {
+                            id,
+                            target_id: target.clone(),
+                            session: session.clone(),
+                            run_id,
+                            url: ti
+                                .get("url")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                            title: ti
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                            opened_at: (me.now_iso)(),
+                            refs: HashMap::new(),
+                            console: VecDeque::new(),
+                            console_seq: 0,
+                            frame: None,
+                            frame_seq: 0,
+                            screencast: false,
+                            viewed_at: Instant::now()
+                                .checked_sub(Duration::from_secs(3600))
+                                .unwrap_or_else(Instant::now),
+                        },
+                    );
+                    true
+                } else {
+                    false
+                }
+            };
+            if added {
                 me.changed.notify_waiters();
             }
             let _ = cdp
