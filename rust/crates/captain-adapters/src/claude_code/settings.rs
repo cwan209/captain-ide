@@ -88,6 +88,9 @@ pub fn build_settings(
     );
     // Default is `hold` (ask a person): without this, Captain's messages wait forever.
     out.insert("crossSessionInbound".into(), json!("accept"));
+    // After a few auto-mode blocks Claude offers /auto-mode-setup in a dialog at the end of a
+    // turn: in an agent's pane nobody answers it, and its draft would write ~/.claude.
+    out.insert("skillOverrides".into(), json!({ "auto-mode-setup": "off" }));
     // The person's claude.ai connectors are not for agents (158 tool definitions, ~160k tokens on
     // the Mac mini, 12/16). Captain keeps them: it talks to the person.
     if !claude_ai_connectors {

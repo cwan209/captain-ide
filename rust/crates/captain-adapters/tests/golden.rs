@@ -32,7 +32,8 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
 }
 
 /// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
-/// are closed to agents. Taken out of the Rust plan so the rest still matches TS byte for byte.
+/// are closed to agents, and `/auto-mode-setup` is off (auto mode, 12/20). Taken out of the Rust
+/// plan so the rest still matches TS byte for byte.
 fn without_rust_only(mut plan: Value) -> Value {
     let is_browser = |v: &Value| {
         v.as_str()
@@ -45,8 +46,8 @@ fn without_rust_only(mut plan: Value) -> Value {
         let Ok(mut settings) = serde_json::from_str::<Value>(text) else {
             continue;
         };
-        if settings.get("sandbox").is_none() {
-            continue;
+        if let Some(obj) = settings.as_object_mut() {
+            obj.shift_remove("skillOverrides");
         }
         for path in [
             "/sandbox/filesystem/denyRead",
