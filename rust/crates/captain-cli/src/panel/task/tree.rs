@@ -174,6 +174,8 @@ pub struct TreeView {
     queue: VecDeque<(String, Field)>,
     /// Run stops still to come back before a subtree can be deleted: task id → count.
     stopping: HashMap<String, usize>,
+    /// The plan review card (T2) on the reviewed node.
+    card: super::review::ReviewCard,
 }
 
 /// Dollars as the TUI shows them: `~` marks an estimate; small amounts keep a third decimal.
@@ -1095,10 +1097,27 @@ impl View for TreeView {
             );
         }
         if let Some(n) = cx.sel_node() {
-            f.render_widget(
-                Paragraph::new(detail_lines(cx.data, n)).wrap(Wrap { trim: false }),
-                detail_r,
-            );
+            let mut lines = detail_lines(cx.data, n);
+            // The review card goes under the title and meta, above the brief it is about.
+            if let Some(c) = self.card.view(cx) {
+                let at = lines.len().min(2);
+                let mut card = vec![
+                    Line::raw(""),
+                    Line::styled(
+                        format!("┌ {}", c.title),
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ];
+                card.extend(c.lines.into_iter().map(|l| Line::raw(format!("│ {l}"))));
+                card.push(Line::styled(
+                    format!("└ {}", c.keys),
+                    Style::default().fg(Color::Yellow),
+                ));
+                lines.splice(at..at, card);
+            }
+            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), detail_r);
         }
         if let Some(menu) = &mut self.menu {
             // Items follow the node as it changes (a run starts, a task is marked done) while
@@ -1126,6 +1145,9 @@ impl View for TreeView {
     fn key(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Effect {
         if self.menu.is_some() {
             return self.menu_key(k, cx);
+        }
+        if let Some(e) = self.card.key(k, cx) {
+            return e;
         }
         self.node_key(k, cx)
     }
@@ -1186,11 +1208,21 @@ impl View for TreeView {
         }
     }
 
+    fn changed(&mut self, cx: &Cx<'_>) -> Effect {
+        self.card.changed(cx)
+    }
+
     fn reply(&mut self, tag: &str, r: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
+        if let Some(e) = self.card.reply(tag, r.clone()) {
+            return e;
+        }
         self.answer(tag, r, cx)
     }
 
     fn prompted(&mut self, tag: &str, text: String, cx: &Cx<'_>) -> Effect {
+        if let Some(e) = self.card.prompted(tag, &text) {
+            return e;
+        }
         self.answer_prompt(tag, &text, cx)
     }
 }
