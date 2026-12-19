@@ -388,13 +388,19 @@ impl View for CodeView {
         if self.is_plain(cx.sel) {
             return vec!["↑↓ 选文件".into(), "⏎ 看内容".into(), "u 刷新".into()];
         }
-        vec![
-            "↑↓ 选文件".into(),
-            "⏎ 看 diff".into(),
-            "u 刷新".into(),
-            "⚠ 多个子任务改过".into(),
-            "⏳ 未合并".into(),
-        ]
+        let mut h = vec!["↑↓ 选文件".into(), "⏎ 看 diff".into(), "u 刷新".into()];
+        // The legend only for marks on screen: always shown, it read like a live warning (#264).
+        let rows = self.rows_for(cx.sel);
+        if rows
+            .iter()
+            .any(|r| matches!(r, Row::File { status, .. } if status.contains('⚠')))
+        {
+            h.push("⚠ = 多个子任务改过".into());
+        }
+        if rows.iter().any(|r| matches!(r, Row::Pending { .. })) {
+            h.push("⏳ = 子任务未合并".into());
+        }
+        h
     }
 
     fn buttons(&self, cx: &Cx<'_>) -> Vec<Button> {

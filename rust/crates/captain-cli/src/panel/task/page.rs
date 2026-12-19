@@ -14,9 +14,10 @@ use super::super::buttons::{Bar, Button};
 use super::super::model::{Data, icon_of};
 use super::super::sidebar::fit;
 use super::{
-    Cx, Effect, Mouse, Out, Overlay, Page, Prompt, View, default_views, dim, draw_overlay,
-    notice_paragraph, progress_text, tail,
+    Cx, Effect, Mouse, Out, Overlay, PROMPT_ROWS, Page, Prompt, View, default_views, dim,
+    draw_overlay, notice_paragraph, progress_text,
 };
+use crate::panel::edit;
 
 impl Page {
     #[must_use]
@@ -56,6 +57,9 @@ impl Page {
 
     /// Lets the current view act on new state (and every view, so each tab is ready when shown).
     pub fn changed(&mut self, d: &Data) -> Vec<Out> {
+        if crate::panel::sidebar::stale_offline(self.notice.as_ref(), d) {
+            self.notice = None;
+        }
         let sel = self.sel(d).to_owned();
         let cx = Cx {
             data: d,
@@ -84,11 +88,12 @@ impl Page {
             match k.code {
                 KeyCode::Esc => self.prompt = None,
                 // ⌥⏎ (or ^J) keeps a line break in multi-line fields; it is saved as one.
-                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => p.text.push_str(" ⏎ "),
-                KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    p.text.push_str(" ⏎ ");
+                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => {
+                    edit::insert(&mut p.text, &mut p.cur, " ⏎ ");
                 }
-                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => p.text.clear(),
+                KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    edit::insert(&mut p.text, &mut p.cur, " ⏎ ");
+                }
                 KeyCode::Enter => {
                     if let Some(p) = self.prompt.take() {
                         let sel = self.sel(d).to_owned();
@@ -104,13 +109,9 @@ impl Page {
                         self.apply(p.view, e, d, &mut out);
                     }
                 }
-                KeyCode::Backspace => {
-                    p.text.pop();
+                _ => {
+                    edit::key(&mut p.text, &mut p.cur, k);
                 }
-                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    p.text.push(c);
-                }
-                _ => {}
             }
             return out;
         }
@@ -330,6 +331,7 @@ impl Page {
                 self.prompt = Some(Prompt {
                     label,
                     tag,
+                    cur: initial.len(),
                     text: initial,
                     view,
                 });
@@ -373,7 +375,18 @@ impl Page {
                 .unwrap_or(area.height / 2)
                 .min(area.height / 2)
         });
-        let prompt_h = u16::from(self.prompt.is_some());
+        // A long input wraps onto more rows (up to a few), so its start stays in sight (#307).
+        let prompt_rows = self.prompt.as_ref().map(|p| {
+            edit::rows(
+                &format!("{}：", p.label),
+                &p.text,
+                p.cur,
+                usize::from(area.width.max(2)),
+            )
+        });
+        let prompt_h = prompt_rows.as_ref().map_or(0, |(r, _, _)| {
+            u16::try_from(r.len().min(PROMPT_ROWS)).unwrap_or(1)
+        });
         let buttons = self.buttons(d);
         // A page too short for the tree keeps its rows; the keys still work.
         let bar_h = u16::from(!buttons.is_empty() && area.height >= 8);
@@ -418,23 +431,8 @@ impl Page {
         if let Some(n) = &self.notice {
             f.render_widget(notice_paragraph(n), notice_r);
         }
-        if let Some(p) = &self.prompt {
-            let lead = format!("{}：", p.label);
-            let room = (prompt_r.width as usize).saturating_sub(lead.width() + 1);
-            // Long input scrolls: the end, where the cursor is, stays visible.
-            let shown = tail(&p.text, room);
-            let x = prompt_r.x + u16::try_from(lead.width() + shown.width()).unwrap_or(0);
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(lead, Style::default().add_modifier(Modifier::BOLD)),
-                    Span::raw(shown),
-                ])),
-                prompt_r,
-            );
-            f.set_cursor_position(Position::new(
-                x.min(prompt_r.right().saturating_sub(1)),
-                prompt_r.y,
-            ));
+        if let Some(rows) = prompt_rows {
+            draw_prompt(f, rows, prompt_r);
         }
         let keys = if self.prompt.is_some() {
             "⏎ 确定  Esc 取消".to_owned()
@@ -518,7 +516,8 @@ impl Page {
         spans.extend(tabs);
         if let Some(root) = d.node(&self.root) {
             let right = progress_text(root);
-            let room = (r.width as usize).saturating_sub(col + 1 + right.width());
+            let offline = if d.loaded && !d.connected { 18 } else { 0 };
+            let room = (r.width as usize).saturating_sub(col + 1 + right.width() + offline);
             let title = fit(&format!("{} {}", icon_of(d, root), root.title), room);
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
@@ -527,8 +526,55 @@ impl Page {
             ));
             spans.push(Span::styled(right, dim()));
         }
+        if d.loaded && !d.connected {
+            // Without this, data from before the daemon went away reads as live (#264).
+            spans.push(Span::styled(
+                " · 未连接 captaind",
+                Style::default().fg(Color::Red),
+            ));
+        }
         f.render_widget(Paragraph::new(Line::from(spans)), r);
     }
+}
+
+/// The prompt's rows, the label bold, the cursor where the typing goes.
+fn draw_prompt(
+    f: &mut Frame<'_>,
+    (rows, lead, (crow, ccol)): (Vec<String>, Vec<usize>, (usize, usize)),
+    prompt_r: Rect,
+) {
+    // The rows around the cursor, when there are more than fit.
+    let first = (crow + 1).saturating_sub(PROMPT_ROWS);
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let lines: Vec<Line<'_>> = rows
+        .iter()
+        .zip(&lead)
+        .skip(first)
+        .take(PROMPT_ROWS)
+        .map(|(r, l)| {
+            let cut = r
+                .char_indices()
+                .scan(0usize, |w, (i, c)| {
+                    let at = *w;
+                    *w += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                    Some((i, at))
+                })
+                .find(|(_, at)| at >= l)
+                .map_or(r.len(), |(i, _)| i);
+            let (head, tail) = r.split_at(cut);
+            Line::from(vec![
+                Span::styled(head.to_owned(), bold),
+                Span::raw(tail.to_owned()),
+            ])
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), prompt_r);
+    let y = prompt_r.y + u16::try_from(crow - first).unwrap_or(0);
+    let x = prompt_r.x + u16::try_from(ccol).unwrap_or(0);
+    f.set_cursor_position(Position::new(
+        x.min(prompt_r.right().saturating_sub(1)),
+        y.min(prompt_r.bottom().saturating_sub(1)),
+    ));
 }
 
 /// Tabs read as buttons: an emoji before the number (the number stays next to the name, which
