@@ -184,6 +184,8 @@ pub struct RunChanged(pub Run);
 pub struct PersonTyped {
     pub run_id: String,
     pub text: String,
+    /// Sent with `run.send` (the TUI message box) rather than typed in a taken-over terminal.
+    pub sent: bool,
 }
 
 /// A neutral agent event of a run (TS `run.agent_event`).

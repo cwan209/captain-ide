@@ -20,8 +20,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use serde_json::{Value, json};
-use unicode_width::UnicodeWidthStr;
 
+use super::edit;
 use super::sidebar::error_lines;
 use super::{enter, io_err};
 use crate::app::connect;
@@ -69,6 +69,8 @@ pub struct NewTask {
 pub struct Form {
     pub step: Step,
     pub text: String,
+    /// Cursor, a byte offset into `text`.
+    pub cur: usize,
     pub error: Option<String>,
 }
 
@@ -87,6 +89,7 @@ impl Default for Form {
         Self {
             step: Step::Title,
             text: String::new(),
+            cur: 0,
             error: None,
         }
     }
@@ -109,6 +112,7 @@ impl Form {
                         run: *run,
                     };
                     self.text.clear();
+                    self.cur = 0;
                 }
                 _ => {}
             }
@@ -117,18 +121,6 @@ impl Form {
         match k.code {
             KeyCode::Char('c') if ctrl => Next::Quit,
             KeyCode::Esc => Next::Quit,
-            KeyCode::Char('u') if ctrl => {
-                self.text.clear();
-                Next::Stay
-            }
-            KeyCode::Backspace => {
-                self.text.pop();
-                Next::Stay
-            }
-            KeyCode::Char(c) if !ctrl => {
-                self.text.push(c);
-                Next::Stay
-            }
             KeyCode::Enter => {
                 let text = self.text.trim().to_owned();
                 match self.step.clone() {
@@ -153,6 +145,7 @@ impl Form {
                             brief: text,
                         };
                         self.text.clear();
+                        self.cur = 0;
                         self.error = None;
                         Next::Stay
                     }
@@ -170,7 +163,10 @@ impl Form {
                     }),
                 }
             }
-            _ => Next::Stay,
+            _ => {
+                edit::key(&mut self.text, &mut self.cur, k);
+                Next::Stay
+            }
         }
     }
 
@@ -182,6 +178,7 @@ impl Form {
             run: false,
         };
         self.text.clear();
+        self.cur = 0;
     }
 
     pub fn draw(&self, f: &mut Frame<'_>) {
@@ -212,9 +209,11 @@ impl Form {
                 title, run: true, ..
             } => format!("「{title}」怎样算完成（验收标准；直接跑必须写）"),
         };
+        let room = usize::from(area.width.saturating_sub(4 + 2));
+        let (shown, at) = edit::view(&self.text, self.cur, room);
         let input = match &self.step {
             Step::Mode { run, .. } => mode_line(*run),
-            _ => Line::from(vec![Span::raw("> "), Span::raw(self.text.clone())]),
+            _ => Line::from(vec![Span::raw("> "), Span::raw(shown)]),
         };
         let mut lines = vec![
             Line::styled(label, Style::default().add_modifier(Modifier::BOLD)),
@@ -227,7 +226,7 @@ impl Form {
         let keys = if matches!(self.step, Step::Mode { .. }) {
             "1 / 2 或 ←→ 选  ⏎ 确定  Esc 取消"
         } else {
-            "⏎ 确定  Esc 取消"
+            "⏎ 确定  ←→ 移动光标  ^u 清空  Esc 取消"
         };
         lines.push(Line::styled(keys, Style::default().fg(Color::DarkGray)));
         let block = Block::default().borders(Borders::ALL).title(" 新主任务 ");
@@ -241,7 +240,7 @@ impl Form {
         if matches!(self.step, Step::Mode { .. }) {
             return;
         }
-        let x = inner.x + 2 + u16::try_from(self.text.width()).unwrap_or(0);
+        let x = inner.x + 2 + u16::try_from(at).unwrap_or(0);
         f.set_cursor_position(Position::new(
             x.min(inner.right().saturating_sub(1)),
             inner.y + 1,

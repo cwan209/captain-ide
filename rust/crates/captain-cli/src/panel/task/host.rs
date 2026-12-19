@@ -70,7 +70,12 @@ impl Clicks {
                 };
                 if double { Mouse::Double } else { Mouse::Click }
             }
-            MouseEventKind::Down(MouseButton::Right) => Mouse::Right,
+            MouseEventKind::Down(MouseButton::Right) => {
+                // Anything between two clicks makes them two clicks: a click, a right-click menu
+                // and one more click was a double click, racing the mux's own click-to-focus.
+                self.last = None;
+                Mouse::Right
+            }
             MouseEventKind::ScrollDown => Mouse::WheelDown,
             MouseEventKind::ScrollUp => Mouse::WheelUp,
             _ => return None,
@@ -149,7 +154,10 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
         while event::poll(wait).map_err(|e| io_err(&e))? {
             wait = Duration::ZERO;
             let new = match event::read().map_err(|e| io_err(&e))? {
-                Event::Key(k) if k.kind != KeyEventKind::Release => page.key(&k, &data),
+                Event::Key(k) if k.kind != KeyEventKind::Release => {
+                    clicks.last = None;
+                    page.key(&k, &data)
+                }
                 Event::Mouse(m) => clicks
                     .sort(m)
                     .map(|kind| page.mouse(kind, m.column, m.row, &data))
@@ -247,7 +255,8 @@ impl Host {
                     self.waiting.push((label, reply, page.notice.clone(), rx));
                     None
                 }
-                Err(e) => Some(error_lines(label.as_deref().unwrap_or(method), &e)),
+                // A fetch has no label; its method name means nothing to the person (#264).
+                Err(e) => Some(error_lines(label.as_deref().unwrap_or("读取"), &e)),
             },
             Out::OpenElsewhere { root, select } => match &self.mux {
                 Some(sock) => {

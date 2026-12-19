@@ -186,6 +186,34 @@ impl PlanData {
         self.nodes.iter().filter(|n| n.archived_at.is_none())
     }
 
+    /// Live nodes as the plan tree lists them: each parent then its children, siblings in batch
+    /// order (unbatched last), the daemon's order within a batch (#308).
+    #[must_use]
+    pub fn ordered(&self) -> Vec<&PlanNode> {
+        let live: Vec<&PlanNode> = self.live().collect();
+        let has = |id: &str| live.iter().any(|n| n.id == id);
+        let kids = |parent: Option<&str>| {
+            let mut k: Vec<(usize, &PlanNode)> = live
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| match parent {
+                    Some(p) => n.parent_id.as_deref() == Some(p),
+                    None => n.parent_id.as_deref().is_none_or(|p| !has(p)),
+                })
+                .map(|(i, n)| (i, *n))
+                .collect();
+            k.sort_by_key(|(i, n)| (n.wave.unwrap_or(u32::MAX), *i));
+            k.into_iter().map(|(_, n)| n).collect::<Vec<_>>()
+        };
+        let mut out = Vec::with_capacity(live.len());
+        let mut stack: Vec<&PlanNode> = kids(None).into_iter().rev().collect();
+        while let Some(n) = stack.pop() {
+            out.push(n);
+            stack.extend(kids(Some(n.id.as_str())).into_iter().rev());
+        }
+        out
+    }
+
     #[must_use]
     pub fn depth(&self, id: &str) -> usize {
         let mut d = 0;
@@ -356,6 +384,26 @@ mod tests {
         let s = d.summary();
         assert_eq!(s.options, 1);
         assert_eq!(s.missing, vec!["B".to_owned()]);
+    }
+
+    #[test]
+    fn the_tree_lists_children_in_batch_order() {
+        let mut d = PlanData {
+            root_id: "t_r".into(),
+            nodes: vec![
+                node("t_r", None, "root"),
+                node("t_z", Some("t_r"), "整合与最终验证"),
+                node("t_a", Some("t_r"), "A"),
+                node("t_a1", Some("t_a"), "A1"),
+                node("t_b", Some("t_r"), "B"),
+            ],
+            ..PlanData::default()
+        };
+        for (i, w) in [(1, 2), (2, 0), (4, 1)] {
+            d.nodes[i].wave = Some(w);
+        }
+        let order: Vec<&str> = d.ordered().iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(order, ["root", "A", "A1", "B", "整合与最终验证"]);
     }
 
     #[test]

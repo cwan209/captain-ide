@@ -201,6 +201,8 @@ pub struct TreeView {
     asks: NeedsYou,
     /// The plan review card (T2) on the reviewed node.
     card: super::review::ReviewCard,
+    /// What shipping the finished tree did, from the root's history (#266).
+    shipped: super::ship::Shipped,
 }
 
 mod buttons;

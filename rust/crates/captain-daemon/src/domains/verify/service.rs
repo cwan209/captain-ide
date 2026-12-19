@@ -23,6 +23,8 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod rework;
+
 use super::in_flight::{InFlightFile, Saved};
 use super::language::language_section;
 use super::shell::{CommandResult, shell_command};
@@ -310,6 +312,14 @@ impl Verify {
                     verifier_run_ids: Vec::new(),
                 });
             }
+        }
+        // Dropped while the commands ran: the person spoke to the worker (#343).
+        if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands)) {
+            return Ok(VerifyOut {
+                verdict: None,
+                verifier_run_id: None,
+                verifier_run_ids: Vec::new(),
+            });
         }
         let mut brief = self.brief(task, base_sha.as_deref(), &commands)?;
         if let Some(b) = &base_sha {
@@ -779,6 +789,9 @@ impl Verify {
     async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
         if self.worktrees.state_of(&place).await != flight.before {
+            if self.worker_still_working(task_id).await? {
+                return Ok(());
+            }
             // Undo it and check once more; a second offence, or a change that can't be undone
             // safely, goes to the person (#175).
             let restored = !flight.retried && self.worktrees.restore(&place, &flight.before).await;
@@ -897,7 +910,7 @@ impl Verify {
         self.stuck(
             task_id,
             format!(
-                "A verifier changed the worktree of {id} (its HEAD or files differ from when it started), so its verdict is void. Look at `git status` there, undo what it did, and verify again (`capi task verify {id}`)."
+                "The worktree of {id} changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at `git status` and `git log` there, undo what should not be there, and verify again (`capi task verify {id}`)."
             ),
         )
     }

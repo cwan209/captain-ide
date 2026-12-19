@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::verify::Verify;
 use crate::run_control::PersonTyped;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -34,15 +35,17 @@ struct State {
 pub struct TypedInputNotes {
     rt: Arc<Runtime>,
     store: Arc<Store>,
+    verify: Arc<Verify>,
     state: Mutex<State>,
 }
 
 impl TypedInputNotes {
     #[must_use]
-    pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, verify: Arc<Verify>) -> Arc<Self> {
         Arc::new(Self {
             rt,
             store,
+            verify,
             state: Mutex::new(State::default()),
         })
     }
@@ -51,14 +54,21 @@ impl TypedInputNotes {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn on_typed(&self, run_id: &str, text: &str) {
-        if !worth_noting(text) {
+    async fn on_typed(&self, m: &PersonTyped) {
+        if !m.sent && !worth_noting(&m.text) {
             return;
         }
-        let Ok(run) = self.store.query(|c| c.run_get(run_id)).map(|r| r.run) else {
+        let Ok(run) = self.store.query(|c| c.run_get(&m.run_id)).map(|r| r.run) else {
             return;
         };
-        note_person_words(&self.store, &run, text, "take-over");
+        let how = if m.sent { "message" } else { "take-over" };
+        note_person_words(&self.store, &run, &m.text, how);
+        // A worker the person is still directing is not ready to be judged (#343).
+        if let (RunRole::Worker, Some(task)) = (run.role, run.task_id.as_deref())
+            && let Err(err) = self.verify.person_spoke_to_worker(task).await
+        {
+            tracing::warn!(task, error = %err, "could not drop a check the person overtook");
+        }
     }
 }
 
@@ -117,7 +127,7 @@ impl Domain for TypedInputNotes {
         let me = Arc::clone(&self);
         tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
-                me.on_typed(&m.run_id, &m.text);
+                me.on_typed(&m).await;
             }
         });
         self.lock().sub = Some(sub);
@@ -133,7 +143,7 @@ impl Domain for TypedInputNotes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::{Harness, settle};
+    use crate::testkit::{Harness, RunCall, settle};
     use captain_core::domains::tasks::HistoryParams;
     use serde_json::json;
 
@@ -154,6 +164,7 @@ mod tests {
         h.rt.bus.emit(&PersonTyped {
             run_id: run.to_owned(),
             text: text.to_owned(),
+            sent: false,
         });
         settle().await;
     }
@@ -207,6 +218,47 @@ mod tests {
                 "note: {TYPED_MARK} worker {} (message): use one example",
                 run.id
             )]
+        );
+    }
+
+    #[tokio::test]
+    async fn speaking_to_a_worker_under_verification_drops_the_check_and_reopens_the_task() {
+        let h = Harness::new(true).await;
+        let t = h
+            .ok(
+                "task.create",
+                json!({"title": "t", "brief": "b", "acceptance": "1. ok"}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let worker = h.agent(RunRole::Worker, Some(&t));
+        let v = h.ok("task.get", json!({"id": t})).await["task"]["version"].clone();
+        h.call_as(
+            &worker,
+            "task.update",
+            json!({"id": t, "expectVersion": v, "patch": {"intent": "verify"}}),
+            crate::domain::CallOptions::default(),
+        )
+        .await
+        .unwrap();
+        let out = h.ok("task.verify", json!({"id": t})).await;
+        let verifier = out["verifierRunId"].as_str().unwrap().to_owned();
+        let worker_run = worker.run.unwrap().id;
+        typed(&h, &worker_run, "also rename the helper").await;
+        let task = h.store.query(|c| c.task_get(&t)).unwrap().task.task;
+        assert_eq!(task.intent, captain_core::TaskIntent::Todo);
+        let calls = h.runs.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, RunCall::Stop(id) if *id == verifier)),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|c| matches!(c, RunCall::Send(id, text) if *id == worker_run && text.contains("hand it over again"))),
+            "{calls:?}"
         );
     }
 }

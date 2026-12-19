@@ -74,6 +74,11 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
 impl Archived {
     pub fn key(&mut self, k: &KeyEvent) -> Act {
         let cur = self.entries.get(self.sel).map(|e| e.root.id.clone());
+        // Esc after the first D only takes the D back; it closes the window only when nothing is
+        // armed (#264).
+        if k.code == KeyCode::Esc && self.armed.take().is_some() {
+            return Act::None;
+        }
         if k.code != KeyCode::Char('D') {
             self.armed = None;
         }
@@ -145,7 +150,7 @@ impl Archived {
                 Style::default().fg(if *error { Color::Red } else { Color::Green }),
             ));
         }
-        lines.push(Line::styled("↑↓ 选  r 恢复  D D 彻底删除  q 关", dim()));
+        lines.push(Line::styled("↑↓ 选  r 恢复  D D 彻底删除  q/Esc 关", dim()));
         f.render_widget(
             Paragraph::new(lines).wrap(Wrap { trim: false }).block(
                 Block::default()
@@ -309,6 +314,9 @@ mod tests {
         );
         assert!(screen(120, 10, |f| a.draw(f)).contains("再按一次 D 彻底删除"));
         assert_eq!(a.key(&key('D')), Act::Delete("t_2".into()));
+        a.armed_with("t_2".into(), "x".into());
+        assert_eq!(a.key(&code(KeyCode::Esc)), Act::None);
+        assert_eq!(a.key(&code(KeyCode::Esc)), Act::Quit);
         a.armed_with("t_2".into(), "x".into());
         a.key(&code(KeyCode::Down));
         assert_eq!(a.key(&key('D')), Act::Preview("t_2".into()));

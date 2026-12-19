@@ -194,5 +194,24 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
     });
+
+    test("a run starting under the agent pane is not taken over by the terminal's answers (#345)", async () => {
+      // The pane follows the selected task, so it attaches to a run as it starts; the mux answers
+      // the run's startup queries on the pane's input while the person is on the page.
+      const w = await world({ agents: { worker: 'queries-terminal' } });
+      servers.push(`${w.home}/mux/sock`);
+      const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Query task'}`;
+      const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
+      await tui.waitFor('Query task');
+      tui.write('\r');
+      await tui.waitFor('m 操作');
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      await tui.waitFor('Ready.');
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(await takenOver(w, run.id)).toBe(false);
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
   },
 );
