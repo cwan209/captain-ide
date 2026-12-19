@@ -481,7 +481,11 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
   if (!existsSync(dir)) return [];
   const entries: AgentLogEntry[] = [];
   for (const f of readdirSync(dir)) {
-    for (const line of readFileSync(join(dir, f), 'utf8').split('\n')) {
+    // An agent may be appending while this reads: the text after the last newline can be half a
+    // line. Complete lines only; the rest is there on the next read.
+    const lines = readFileSync(join(dir, f), 'utf8').split('\n');
+    lines.pop();
+    for (const line of lines) {
       if (line.trim()) entries.push(JSON.parse(line) as AgentLogEntry);
     }
   }
