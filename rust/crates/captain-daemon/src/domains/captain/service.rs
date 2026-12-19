@@ -1299,6 +1299,7 @@ impl Captain {
                 }
             }
             "ask.created" => self.ask_news(&e.entity_id),
+            "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
         };
         if let Some(t) = text {
@@ -1309,7 +1310,8 @@ impl Captain {
     fn run_ended_news(&self, run_id: &str) -> Option<String> {
         let run = self.runs.get(run_id).ok()?;
         // Stopped at the trust dialog and started again by the daemon: nothing for Captain to do.
-        if run.role == RunRole::Captain || ended_for_restart(&run) {
+        // A trial's variants and verifiers end in bulk; only the trial's end is news (§21.2).
+        if run.role == RunRole::Captain || ended_for_restart(&run) || run.trial_id.is_some() {
             return None;
         }
         let task = run
@@ -1340,6 +1342,18 @@ impl Captain {
             "Run {} ({job}{on}) ended: {}{exit}.",
             short_id(&run.id),
             run.state
+        ))
+    }
+
+    fn trial_news(&self, task_id: &str, j: &Value) -> Option<String> {
+        let trial = j.get("payload")?.get("trialId")?.as_str()?;
+        let task = self.store.query(|c| c.task_get(task_id)).ok()?.task;
+        if self.quiet_tree(&task.task.id) {
+            return None;
+        }
+        Some(format!(
+            "Trial {trial} on task {} is done: compare with `capi trial show {trial}`.",
+            self.task_ref(&task.task.id, &task.task.title)
         ))
     }
 

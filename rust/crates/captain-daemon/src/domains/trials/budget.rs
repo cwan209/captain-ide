@@ -212,6 +212,37 @@ pub fn check_daily(
     Ok(())
 }
 
+/// A trial whose past cost says it will not fit is refused before it spends anything (§21.4): its
+/// variants would only stop at their caps, with nothing to compare. No history, no refusal.
+pub fn check_estimate(
+    est: &Estimate,
+    budget_usd: f64,
+    remaining_usd: f64,
+) -> Result<(), CaptainError> {
+    let Some(total) = est.total_usd else {
+        return Ok(());
+    };
+    let limit = budget_usd.min(remaining_usd);
+    if total > limit + 1e-9 {
+        let what = if budget_usd <= remaining_usd {
+            format!("its budget of ${budget_usd:.2}")
+        } else {
+            format!("the ${remaining_usd:.2} left of today's trial budget")
+        };
+        return Err(validation(format!(
+            "past trials on tasks of this size cost ${total:.2} for these variants, more than {what}"
+        ))
+        .with_hint("raise --budget, run fewer variants, or check the estimate with --dry-run")
+        .with_data(json!({
+            "reason": "estimate_over_budget",
+            "estimateUsd": total,
+            "budgetUsd": budget_usd,
+            "remainingUsd": remaining_usd,
+        })));
+    }
+    Ok(())
+}
+
 #[must_use]
 pub fn remaining(cfg: &TrialsConfig, spent_usd: f64) -> f64 {
     (cfg.daily_budget_usd - spent_usd).max(0.0)
@@ -333,6 +364,13 @@ mod tests {
         assert!((per_variant_cap(5.0, 3) - 1.66).abs() < 1e-9);
         assert!((per_variant_cap(6.0, 2) - 3.0).abs() < 1e-9);
         assert_eq!(estimate(None, 0, 3).basis, "none");
+        let none = estimate(None, 0, 3);
+        assert!(check_estimate(&none, 0.01, 0.0).is_ok());
+        let past = estimate(Some(1.0), 4, 3);
+        assert!(check_estimate(&past, 3.0, 10.0).is_ok());
+        let err = check_estimate(&past, 2.0, 10.0).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Validation);
+        assert!(check_estimate(&past, 5.0, 2.5).is_err());
         let e = estimate(Some(1.234), 4, 3);
         assert_eq!(e.per_variant_usd, [Some(1.23); 3]);
         assert_eq!(e.total_usd, Some(3.7));
