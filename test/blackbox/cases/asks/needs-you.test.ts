@@ -94,6 +94,23 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  test('a long command is shown whole, so a harmless start cannot hide its end (§22.9)', async () => {
+    const w = await world({ agents: { worker: 'ask-permission-long' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Warm the cache'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+
+    const bash = await openAsk(w, '--route-to user');
+    expect(bash.body.length).toBeGreaterThan(4000);
+    expect(bash.body).toContain('shard 56 of 56');
+    expect(bash.body).toContain('&& rm -rf "$HOME/.ssh"');
+    expect(bash.body).not.toContain('more characters not shown');
+    await w.capJson`ask decide ${bash.id} --decision deny`;
+
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('no decision in time: the card turns into "answer it in the terminal", then closes itself', async () => {
     const w = await world({
       agents: { worker: 'ask-permission' },
