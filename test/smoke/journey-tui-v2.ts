@@ -104,6 +104,31 @@ function doubleClick(tui: PtyProcess, text: string): void {
 /** What a run's own terminal shows (`capi run screen`), to tell whose pane the TUI shows. */
 const RunScreenSchema = envelope(z.object({ text: z.string() }).loose());
 
+/**
+ * Whether `re` shows in the agent pane: right of the page, which takes the left 38 % of the window.
+ * The page itself can quote a run's last words, so a match there proves nothing about the pane.
+ */
+function inAgentPane(screen: string, re: RegExp): boolean {
+  const from = Math.floor(TUI_V2_SIZE.cols * 0.38);
+  const g = new RegExp(re.source, `${re.flags.replace('g', '')}g`);
+  return screen
+    .split('\n')
+    .some((line) => [...line.matchAll(g)].some((m) => cells(line.slice(0, m.index)) >= from));
+}
+
+/** Terminal cells a string takes: CJK and emoji take two. */
+function cells(s: string): number {
+  let n = 0;
+  for (const { segment } of new Intl.Segmenter().segment(s))
+    n +=
+      /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/u.test(
+        segment,
+      )
+        ? 2
+        : 1;
+  return n;
+}
+
 /** The tree row marked as selected on the task page. */
 const selectedRow = (tui: PtyProcess) =>
   tui
@@ -371,7 +396,7 @@ export async function runTuiJourneyV2(
         await until('"Say hello" to answer in its agent pane', AGENT_REPLY_MS, async () => {
           const r = (await runsOf()).find((x) => x.id === runId);
           const sc2 = t.screen();
-          return answerPattern(hello).test(sc2) && r?.state !== 'queued'
+          return inAgentPane(sc2, answerPattern(hello)) && r?.state !== 'queued'
             ? { done: true }
             : { seen: `${JSON.stringify(r)}\n${sc2}` };
         });
@@ -396,7 +421,7 @@ export async function runTuiJourneyV2(
         await type(t, echoMessage(sc));
         await sleep(300);
         t.write(ENTER);
-        await t.waitFor((s) => answerPattern(echo).test(s), AGENT_REPLY_MS);
+        await t.waitFor((s) => inAgentPane(s, answerPattern(echo)), AGENT_REPLY_MS);
         // The pane must have been "Say hello"'s own terminal: its run saw the message and answered.
         const own = RunScreenSchema.parse(
           JSON.parse(await app.capi(['run', 'screen', runId, '--lines', '80', '--json'])),
