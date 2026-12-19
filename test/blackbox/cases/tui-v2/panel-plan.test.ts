@@ -126,6 +126,26 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       p.kill();
     });
 
+    test('a long Chinese comment wraps in the input and keeps its first characters', async () => {
+      // #307 (v2 dogfood r2): the one-row input scrolled its start out of sight.
+      const w = await world({ agents: { captain: 'idle' } });
+      const { root } = await draftTree(w);
+      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 120, rows: 40 }));
+      await p.waitFor('重试三次再报错');
+      click(p, '重试三次再报错');
+      p.write('c');
+      await p.waitFor('评论「重试三次再报错」');
+      const long = `请改树：${'文档和示例不用等实现做完'.repeat(6)}`;
+      p.write(long);
+      const s = await p.waitFor((t) => t.includes('请改树：') && t.includes('实现做完'));
+      expect(s).toContain('评论「重试三次再报错」：请改树：');
+      p.write('\r');
+      await until(async () =>
+        (await threads(w, root.id)).some((t) => t.comments[0]?.body === long) ? true : undefined,
+      );
+      p.kill();
+    });
+
     test('line and node comments, reply, resolve/reopen, orphaned, approve warns', async () => {
       const w = await world({ agents: { captain: 'idle' } });
       const { root, a, b } = await draftTree(w);

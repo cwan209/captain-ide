@@ -239,6 +239,15 @@ fn call_method(
     cmd: &Command,
     rest: &[String],
 ) -> Result<i32, CaptainError> {
+    // `capi wiki edit <page>` and nothing else: edit the body in $EDITOR (§9.5).
+    if cmd.method == "wiki.edit" && rest.len() == 1 && !rest[0].starts_with('-') && !globals.json {
+        if let Some(r) = crate::wiki::edit_in_editor(&ctx.env, &connect(&ctx.env)?, &rest[0])? {
+            print_result(ctx.out, &r, false, None);
+        } else {
+            let _ = ctx.err.write_all(b"no change; nothing saved\n");
+        }
+        return Ok(0);
+    }
     let api = Api::get()?;
     let params = parse_params(cmd, rest, globals, ctx.files)?;
     validate_params(api, cmd, &params)?;
@@ -286,6 +295,12 @@ fn call_method(
         && let Ok(r) = crate::report::Report::parse(&result)
     {
         let _ = writeln!(ctx.out, "{}", report_text(&ctx.env, &r));
+    } else if let (false, None, Some(text)) = (
+        globals.json,
+        &globals.fields,
+        crate::wiki::render(&cmd.method, &result),
+    ) {
+        let _ = writeln!(ctx.out, "{text}");
     } else {
         print_result(ctx.out, &result, globals.json, globals.fields.as_deref());
     }

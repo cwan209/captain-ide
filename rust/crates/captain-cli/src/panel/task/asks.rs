@@ -12,9 +12,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::json;
 
-use super::{Cx, Effect};
+use super::{Cx, Effect, askview};
+use crate::panel::edit;
 use crate::panel::model::{Ask, Data, Node};
 use crate::panel::wrap::{wrap_line, wrap_lines};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
@@ -40,6 +42,19 @@ pub struct Input {
     /// The ask answered, or the node messaged.
     pub target: String,
     pub text: String,
+    /// Cursor, a byte offset into `text`.
+    pub cur: usize,
+}
+
+impl Input {
+    fn new(kind: InputKind, target: String) -> Self {
+        Self {
+            kind,
+            target,
+            text: String::new(),
+            cur: 0,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -139,6 +154,7 @@ pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
         // A note, not a question: the run was resumed already (S 12/19, a bare answer box left
         // the person guessing what to type).
         "interrupted" => "x 知道了  a 给它留话".into(),
+        _ if askview::is_void(a) => "t 重验  a 回答  x 不处理".into(),
         _ => "a 回答  x 不处理".into(),
     }
 }
@@ -250,11 +266,7 @@ impl NeedsYou {
             ('}', _) => self.step_tree(d, here_root, true),
             ('{', _) => self.step_tree(d, here_root, false),
             ('i', _) => {
-                self.input = Some(Input {
-                    kind: InputKind::Message,
-                    target: sel.id.clone(),
-                    text: String::new(),
-                });
+                self.input = Some(Input::new(InputKind::Message, sel.id.clone()));
                 Effect::None
             }
             ('t', _) => {
@@ -292,11 +304,7 @@ impl NeedsYou {
                 }
             }
             ('n', Some(a)) if a.kind == "permission" => {
-                self.input = Some(Input {
-                    kind: InputKind::Deny,
-                    target: a.id,
-                    text: String::new(),
-                });
+                self.input = Some(Input::new(InputKind::Deny, a.id));
                 Effect::None
             }
             ('r', Some(a)) => match leader_for(d, sel) {
@@ -309,11 +317,7 @@ impl NeedsYou {
                 None => Effect::None,
             },
             ('a', Some(a)) if a.kind != "permission" && a.kind != "plan_review" => {
-                self.input = Some(Input {
-                    kind: InputKind::Answer,
-                    target: a.id,
-                    text: String::new(),
-                });
+                self.input = Some(Input::new(InputKind::Answer, a.id));
                 Effect::None
             }
             ('x', Some(a)) if a.kind != "permission" => dismiss(&a),
@@ -335,25 +339,20 @@ impl NeedsYou {
         };
         match k.code {
             KeyCode::Esc => self.input = None,
-            KeyCode::Backspace => {
-                input.text.pop();
-            }
             // Alt/Shift+Enter or Ctrl+J add a line; Enter sends.
             KeyCode::Enter
                 if k.modifiers
                     .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
             {
-                input.text.push('\n');
+                edit::insert(&mut input.text, &mut input.cur, "\n");
             }
             KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                input.text.push('\n');
-            }
-            KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                input.text.clear();
+                edit::insert(&mut input.text, &mut input.cur, "\n");
             }
             KeyCode::Enter => return self.submit(d),
-            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => input.text.push(c),
-            _ => {}
+            _ => {
+                edit::key(&mut input.text, &mut input.cur, k);
+            }
         }
         Effect::None
     }
@@ -595,17 +594,26 @@ fn body_of(d: &Data, a: &Ask) -> Vec<String> {
         .then(|| a.task_id.as_deref().and_then(|t| d.node(t)))
         .flatten()
         .and_then(verdict_text);
+    let body = askview::person_text(a).unwrap_or_else(|| a.body.clone());
     match verdict {
-        Some(v) => vec![format!("verdict {v}"), a.body.clone()],
-        None => vec![a.body.clone()],
+        Some(v) => vec![format!("verdict {v}"), body],
+        None => vec![body],
     }
 }
 
 /// The typed text, or while empty the hint as a placeholder in the input line: on the line above
 /// it covered the question being answered (#177).
 fn input_line(input: &Input) -> Line<'static> {
-    let text = input.text.replace('\n', " ⏎ ");
-    let mut spans = vec![Span::raw(format!("> {text}"))];
+    // The cursor is drawn as a reversed cell: this line has no terminal cursor of its own.
+    let cur = input.cur.min(input.text.len());
+    let (before, after) = input.text.split_at(cur);
+    let mut rest = after.graphemes(true);
+    let at = rest.next().unwrap_or(" ").replace('\n', "⏎");
+    let mut spans = vec![
+        Span::raw(format!("> {}", before.replace('\n', " ⏎ "))),
+        Span::styled(at, Style::default().add_modifier(Modifier::REVERSED)),
+        Span::raw(rest.collect::<String>().replace('\n', " ⏎ ")),
+    ];
     if input.text.is_empty() {
         let hint = match input.kind {
             InputKind::Deny => "拒绝的理由（可空）· enter 发送 · esc 取消",
@@ -893,7 +901,7 @@ mod tests {
         ny.key(&d, &t2, "t_1", &key('a'));
         let out = screen(&ny, &d, &t2, 50, 6);
         assert!(
-            out.contains("lint broke") && out.contains("> enter 发送"),
+            out.contains("lint broke") && out.contains(">  enter 发送"),
             "{out}"
         );
     }

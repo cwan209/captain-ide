@@ -13,6 +13,7 @@ pub mod archived;
 pub mod brief;
 pub mod buttons;
 pub mod connectors;
+pub mod edit;
 pub mod follow;
 pub mod model;
 pub mod newtask;

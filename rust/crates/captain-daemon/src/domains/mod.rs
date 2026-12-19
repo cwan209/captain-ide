@@ -24,5 +24,6 @@ pub mod tasks;
 pub mod text;
 pub mod trials;
 pub mod verify;
+pub mod wiki;
 pub mod wiring;
 pub mod workspace_config;
