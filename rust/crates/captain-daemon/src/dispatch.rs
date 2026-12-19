@@ -17,6 +17,25 @@ use crate::runtime::{Phase, Runtime};
 const SERVED_WHILE_STARTING: [&str; 2] = ["system.status", "run.signal"];
 
 /// Only core commands can preview a write; run.* methods act on processes.
+/// What a trial variant's run may still change: its own signals, a question, its verdict.
+const TRIAL_RUN_WRITES: [&str; 3] = ["run.signal", "ask.create", "verdict.record"];
+
+/// A trial variant works only in its own worktree (§21.2): setting its task's state, logging to
+/// it or starting runs would act on the real task, which the variants only compete for.
+fn refuse_trial_writes(caller: &Caller, method: &str, mutates: bool) -> Result<(), CaptainError> {
+    let Some(trial) = caller.run.as_ref().and_then(|r| r.trial_id.as_deref()) else {
+        return Ok(());
+    };
+    if !mutates || TRIAL_RUN_WRITES.contains(&method) {
+        return Ok(());
+    }
+    Err(CaptainError::new(
+        ErrorCode::Forbidden,
+        format!("{method}: this run is a variant of trial {trial} and may not change its task"),
+    )
+    .with_hint("do the work in this directory, commit it, and end your turn"))
+}
+
 #[derive(Debug, Clone)]
 pub struct Dispatcher {
     rt: Arc<Runtime>,
@@ -93,6 +112,7 @@ impl Dispatcher {
         if let Some(spec) = spec {
             api.check_params(method, &params)?;
             authorize(caller, method, spec, &params, self.rt.scope().as_ref())?;
+            refuse_trial_writes(caller, method, spec.mutates)?;
             if opts.dry_run && spec.mutates && !captain_protocol::api::has_dry_run(method) {
                 return Err(CaptainError::new(
                     ErrorCode::Validation,
@@ -307,5 +327,34 @@ mod strip_tests {
         let mut n = json!({"u": null});
         strip_unknown(&schema, &schema, &mut n);
         assert_eq!(n, json!({"u": null}));
+    }
+}
+
+#[cfg(test)]
+mod trial_guard_tests {
+    use super::*;
+    use crate::caller::CallerRun;
+
+    fn run(trial: Option<&str>) -> Caller {
+        Caller::of_run(CallerRun {
+            id: "r_1".into(),
+            role: Role::Worker,
+            task_id: Some("t_1".into()),
+            trial_id: trial.map(str::to_owned),
+        })
+    }
+
+    #[test]
+    fn a_trial_run_reads_and_reports_but_never_changes_its_task() {
+        let variant = run(Some("tr_1"));
+        assert!(refuse_trial_writes(&variant, "task.get", false).is_ok());
+        for m in TRIAL_RUN_WRITES {
+            assert!(refuse_trial_writes(&variant, m, true).is_ok(), "{m}");
+        }
+        for m in ["task.update", "task.log", "run.start", "task.verify"] {
+            let err = refuse_trial_writes(&variant, m, true).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Forbidden, "{m}");
+        }
+        assert!(refuse_trial_writes(&run(None), "task.update", true).is_ok());
     }
 }

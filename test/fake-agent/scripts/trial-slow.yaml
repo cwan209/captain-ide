@@ -1,0 +1,4 @@
+# A trial variant still working when the trial is stopped.
+- spend: 0.1
+- sleep: 60s
+- stop: 'Finally done.'

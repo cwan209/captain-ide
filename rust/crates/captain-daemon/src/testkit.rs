@@ -380,6 +380,7 @@ impl Harness {
                 id: run.id,
                 role: kind,
                 task_id: task_id.map(str::to_owned),
+                trial_id: None,
             }),
         }
     }

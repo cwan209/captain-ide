@@ -603,10 +603,13 @@ class FakeAgent {
     if (this.headless) {
       // Cumulative for the session, as Claude reports it (spike §3).
       this.addCost(this.script.turn_cost_usd);
+      // `--max-budget-usd`: Claude ends the turn with this subtype once the session spent it.
+      const cap = Number(this.args.other['--max-budget-usd'] ?? Number.NaN);
+      const over = Number.isFinite(cap) && this.costUsd >= cap;
       this.emit({
         type: 'result',
-        subtype: 'success',
-        is_error: false,
+        subtype: over ? 'error_max_budget_usd' : 'success',
+        is_error: over,
         result: message,
         num_turns: 1,
         total_cost_usd: this.costUsd,
