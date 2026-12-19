@@ -362,6 +362,15 @@ fn cluster_span(row: &[FCell], x: usize, end: usize) -> usize {
     if row[x].width == 1 { j + 2 - x } else { 1 }
 }
 
+/// Emoji (unlike CJK, whose width every terminal agrees on) are where an outer terminal and the
+/// emulator may disagree on width: symbols and pictographs, or anything with VS16.
+fn is_emoji(c: &FCell) -> bool {
+    let cp = u32::from(c.ch);
+    cp >= 0x1_f000
+        || (0x2000..0x2c00).contains(&cp)
+        || c.zw.as_ref().is_some_and(|z| z.contains(&'\u{fe0f}'))
+}
+
 pub(crate) fn sgr(out: &mut String, s: Style) {
     out.push_str("\x1b[0");
     for (bit, code) in [
@@ -475,6 +484,11 @@ pub fn diff(prev: Option<&Frame>, next: &Frame) -> String {
                 }
                 continue;
             }
+            if c.width == 1 && is_emoji(c) {
+                // A terminal that draws this emoji one cell wide would leave the right half as
+                // it was, a stale letter beside the icon (#268): clear both cells first.
+                let _ = write!(out, "  \x1b[{};{}H", y + 1, x + 1);
+            }
             out.push(c.ch);
             if let Some(zw) = &c.zw {
                 out.extend(zw.iter());
@@ -569,6 +583,20 @@ mod tests {
         let out = diff(None, &f);
         assert!(out.contains("👨\u{200d}👩\u{200d}👧"));
         assert!(out.contains("\x1b[1;7HB"));
+    }
+
+    #[test]
+    fn emoji_clears_both_cells_first_but_cjk_does_not() {
+        let mut a = Frame::new(8, 1);
+        a.text(0, 0, "xU 在", Style::default());
+        let mut b = Frame::new(8, 1);
+        b.text(0, 0, "🙋 在", Style::default());
+        let out = diff(Some(&a), &b);
+        // Two spaces over cols 1-2, back to col 1, then the emoji.
+        assert!(out.contains("  \x1b[1;1H🙋"), "{out:?}");
+        let mut c = Frame::new(8, 1);
+        c.text(0, 0, "中 在", Style::default());
+        assert!(!diff(Some(&a), &c).contains("  "));
     }
 
     #[test]

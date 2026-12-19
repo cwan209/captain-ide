@@ -492,11 +492,13 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
  * agent alone left its children running: a `capi hook` it had just started found the daemon gone
  * and spooled the event into the world's home while the world was being deleted (ENOTEMPTY, #179).
  * Agents lead their own group: pty children are session leaders, headless ones are detached.
+ * Hooks lead their own group too (as under Claude), so their groups are logged and killed as well.
  */
 async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
   const groups = new Set<number>();
   for (const e of log) {
-    const pid = e.t === 'start' ? e.pid : e.t === 'spawned' ? e.pid : null;
+    const pid =
+      e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
     if (typeof pid === 'number' && pid !== process.pid) groups.add(pid);
   }
   const alive = (pid: number): boolean => {
