@@ -1,14 +1,14 @@
 // Parallel real-machine runs on one Mac (docs/proposals/V2-RUST.md §13). Every run gets an id, and
 // everything it touches derives from that id: its Captain home, socket, web ports, worktrees,
-// launchd label and report directory. At most four runs hold a slot at once (lock files in
-// <root>/slots/); a run that needs the desktop (a real terminal window) or launchd also takes that
+// launchd label and report directory. At most six runs hold a slot at once (lock files in
+// <root>/slots/; four until Luke raised it on 12/19); a run that needs the desktop (a real terminal window) or launchd also takes that
 // exclusive lock, so those run one at a time. Test code, not product: TS is fine here.
 //
 // Layout under <root> (default ~/.captain-runs):
 //   <id>/               CAPTAIN_HOME (so the launchd label, derived from its name, carries the id)
 //   <id>.x/             the run's own HOME, workspace repo and build output
 //   reports/<id>/       kept after the run
-//   slots/slot-N.lock   {pid, id, port, …}; a lock whose pid is gone is stale and gets taken over
+//   slots/slot-N.lock   (N = 1..6) {pid, id, port, …}; a lock whose pid is gone is stale and gets taken over
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
@@ -31,7 +31,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 
-export const MAX_SLOTS = 4;
+export const MAX_SLOTS = 6;
 /** Web ports start here (§13); each slot owns ten, the daemon uses two (shell + confirm page). */
 export const PORT_BASE = 4900;
 const PORTS_PER_SLOT = 10;

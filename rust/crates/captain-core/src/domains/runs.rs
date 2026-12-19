@@ -52,6 +52,8 @@ pub(crate) const COLUMNS: &[&str] = &[
     "created_at",
     "started_at",
     "ended_at",
+    "trial_id",
+    "variant",
 ];
 
 fn select_sql() -> String {
@@ -124,6 +126,17 @@ pub struct CreateRunParams {
     /// A fresh run id from the daemon; generated here when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Set for a trial variant (§21): the trial and the variant's number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<RunTrial>,
+}
+
+/// Which trial variant a run is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTrial {
+    pub trial_id: String,
+    pub variant: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -374,6 +387,14 @@ impl Core {
                 Some(id) => crate::sql::check_id(id, IdKind::Run)?,
                 None => tx.new_id(IdKind::Run)?,
             };
+            let trial = match &p.trial {
+                None => None,
+                Some(t) => Some(crate::domains::trials::check_run_trial(
+                    conn,
+                    t,
+                    task_id.as_deref(),
+                )?),
+            };
             let run = RunRecord {
                 run: Run {
                     id,
@@ -403,6 +424,8 @@ impl Core {
                     created_at: tx.now().to_owned(),
                     started_at: None,
                     ended_at: None,
+                    trial_id: trial.as_ref().map(|t| t.trial_id.clone()),
+                    variant: trial.as_ref().map(|t| t.variant),
                 },
                 pid: None,
                 pgid: None,

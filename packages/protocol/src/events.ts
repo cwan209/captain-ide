@@ -56,6 +56,18 @@ export const EVENT_TYPES = [
   /** A subscription matched a change and its actions ran (or were held for coalescing). */
   'subscription.fired',
   'daemon.started',
+  /**
+   * Model trials (§21), since 1.19. Entity: the trial's task, so `task` subscribers see them; payload
+   * { trialId, row, variants } (the trial's whole state, so a replay rebuilds it) plus { variant,
+   * outcome } for variant_ended and updated, { variant, reason } for picked. `updated`: a variant got
+   * its run or new numbers without ending.
+   */
+  'trial.started',
+  'trial.updated',
+  'trial.variant_ended',
+  'trial.done',
+  'trial.stopped',
+  'trial.picked',
 ] as const;
 
 export const EventTypeSchema = z.enum(EVENT_TYPES);

@@ -1,5 +1,5 @@
 {
-  "protocol": "1.19.0",
+  "protocol": "1.20.0",
   "methods": {
     "ask.answer": {
       "summary": "Answer an ask. Answering a question also records a decision in the wiki.",
@@ -614,6 +614,64 @@
       "examples": [
         "capi task verify t_9c1d",
         "capi task verify t_9c1d --verifiers haiku,sonnet"
+      ],
+      "hidden": false
+    },
+    "trial.diff": {
+      "summary": "Compare two variants' changes (b omitted: variant a against the trial's base commit).",
+      "examples": [
+        "capi trial diff tr_4a1b --a 1 --b 2",
+        "capi trial diff tr_4a1b --a 2 src/cache.ts"
+      ],
+      "hidden": false
+    },
+    "trial.list": {
+      "summary": "Trials, newest first.",
+      "examples": [
+        "capi trial list --task-id t_9c1d --json"
+      ],
+      "hidden": false
+    },
+    "trial.pick": {
+      "summary": "Choose one variant: its branch becomes the task's branch, the other worktrees are removed and their branches kept 7 days.",
+      "examples": [
+        "capi trial pick tr_4a1b --variant 2 --reason \"all criteria pass, cheapest\""
+      ],
+      "hidden": false
+    },
+    "trial.presets": {
+      "summary": "Trial presets from config, and today's trial spend against the daily cap.",
+      "examples": [
+        "capi trial presets --json"
+      ],
+      "hidden": false
+    },
+    "trial.show": {
+      "summary": "One trial with its variants side by side: outcome, verdict, cost, time, diff size.",
+      "examples": [
+        "capi trial show tr_4a1b --json"
+      ],
+      "hidden": false
+    },
+    "trial.start": {
+      "summary": "Run one leaf task with several models / efforts side by side, each in its own worktree, all verified the same way.",
+      "examples": [
+        "capi trial start t_9c1d --variants opus:high,sonnet:medium --budget 6 --json",
+        "capi trial start t_9c1d --preset quick --dry-run"
+      ],
+      "hidden": false
+    },
+    "trial.stats": {
+      "summary": "Past trials summed up by model × effort × task size. Small samples are a hint only.",
+      "examples": [
+        "capi trial stats --size M --since 30d --json"
+      ],
+      "hidden": false
+    },
+    "trial.stop": {
+      "summary": "Stop a trial's running variants. What already ended is kept.",
+      "examples": [
+        "capi trial stop tr_4a1b"
       ],
       "hidden": false
     },

@@ -277,15 +277,24 @@ fn replay(file: &Path) -> Vec<String> {
             fails.push(format!("step {i} {full} {}: {d}", step["params"]));
         }
     }
+    // v17+ is Rust only (trials): the TS goldens have neither those tables nor those run columns.
     let tables = Value::Object(
         c.dump_tables()
             .unwrap()
             .into_iter()
+            .filter(|(k, _)| !k.starts_with("trial"))
             .map(|(k, rows)| {
-                (
-                    k,
-                    Value::Array(rows.into_iter().map(Value::Object).collect()),
-                )
+                let rows = rows
+                    .into_iter()
+                    .map(|mut r| {
+                        if k == "runs" {
+                            r.remove("trial_id");
+                            r.remove("variant");
+                        }
+                        Value::Object(r)
+                    })
+                    .collect();
+                (k, Value::Array(rows))
             })
             .collect::<Map<_, _>>(),
     );
