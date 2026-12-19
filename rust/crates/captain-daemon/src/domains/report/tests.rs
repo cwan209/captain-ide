@@ -116,9 +116,13 @@ fn a_run_gets_start_up_steps_in_its_window_asks_for_the_person_and_shared_cost()
             SegmentKind::Llm,
             SegmentKind::Tool,
             SegmentKind::WaitPerson,
-            SegmentKind::Llm
+            SegmentKind::Llm,
+            SegmentKind::Idle
         ]
     );
+    // The tail nothing covers is a line of its own, so the rows add up to the span.
+    let tail = segs.last().map(|s| (s.ms(), s.label.as_str()));
+    assert_eq!(tail, Some((20_000, "做完了，等结束（验收、下一条消息）")));
     assert_eq!(r.totals.captain_ms, 5_000);
     assert_eq!(r.totals.wait_person_ms, 30_000);
     assert_eq!(
@@ -292,4 +296,52 @@ async fn the_method_reports_a_tree_depth_first_with_every_descendant() {
     assert_eq!(r["rootId"], root);
     assert_eq!(r["runs"], json!([]));
     assert_eq!(r["tasks"][0]["subtree"]["runs"], json!(0));
+}
+
+#[test]
+fn a_task_with_a_second_worker_run_is_flagged_as_rework() {
+    let first = run("r_1", "t_a", 0, 1, Some(60), 0.10);
+    let second = run("r_2", "t_a", 70, 71, Some(100), 0.04);
+    let built: Vec<_> = [first, second]
+        .into_iter()
+        .map(|r| {
+            build_run(
+                &RunInput {
+                    run: r,
+                    steps: Some(vec![]),
+                    asks: vec![],
+                },
+                0,
+                400,
+            )
+        })
+        .collect();
+    let t = task("t_a", None);
+    let views: Vec<_> = built
+        .iter()
+        .map(|(r, segs)| RunView {
+            run: r,
+            segs,
+            task: Some(&t),
+        })
+        .collect();
+    let hs = hints(&views, None);
+    let h = hs.iter().find(|h| h.rule == "rework");
+    assert_eq!(h.and_then(|h| h.run_id.as_deref()), Some("r_2"));
+    assert_eq!(h.and_then(|h| h.saving_ms), Some(30_000));
+    assert!(h.is_some_and(|h| h.message.contains("2 个 worker")));
+}
+
+#[test]
+fn a_leader_between_turns_waits_for_its_subtasks() {
+    let mut r = run("r_1", "t_a", 0, 0, Some(10), 0.0);
+    r.role = captain_core::RunRole::Leader;
+    let input = RunInput {
+        run: r,
+        steps: Some(vec![step(StepKind::Idle, 1, 9, "waiting for input", None)]),
+        asks: vec![],
+    };
+    let (out, _) = build_run(&input, 0, 400);
+    let idle: Vec<_> = out.segments.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(idle, ["waiting for subtasks"]);
 }
