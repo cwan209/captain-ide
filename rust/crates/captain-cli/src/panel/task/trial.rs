@@ -484,12 +484,17 @@ impl TrialTab {
         }
     }
 
+    /// The default preset first, so ⏎ right away runs it; the others; then variants typed by hand.
     fn chooser_rows(&self) -> Vec<String> {
-        let mut rows: Vec<String> = self
-            .presets
-            .as_ref()
-            .map(|p| p.presets.keys().cloned().collect())
-            .unwrap_or_default();
+        let default = self.presets.as_ref().and_then(Presets::default_name);
+        let mut rows: Vec<String> = default.iter().cloned().collect();
+        rows.extend(
+            self.presets
+                .iter()
+                .flat_map(|p| p.presets.keys())
+                .filter(|k| Some(*k) != default.as_ref())
+                .cloned(),
+        );
         rows.push("自定义…".into());
         rows
     }
@@ -1516,7 +1521,8 @@ mod tests {
         let s = screen(80, 12, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("quick（默认）"), "{s}");
         assert!(s.contains("cheap  sonnet:medium haiku:high  $2.00"), "{s}");
-        // Names sort: cheap, quick, then custom.
+        // The default first, then the others, then custom.
+        v.key(&key('j'), &ctx);
         let Effect::Preview { params, .. } = v.key(&code(KeyCode::Enter), &ctx) else {
             panic!("cheap")
         };

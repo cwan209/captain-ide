@@ -106,8 +106,6 @@ enum Item {
     Blocked,
     Verify,
     Eval,
-    EvalPreset,
-    EvalCustom,
     Child,
     Rename,
     Brief,
@@ -130,9 +128,7 @@ impl Item {
             Self::Cancel => "取消任务",
             Self::Blocked => "标为卡住",
             Self::Verify => "验收（跑 verifier）",
-            Self::Eval => "Eval（默认预设）",
-            Self::EvalPreset => "Eval：选预设…",
-            Self::EvalCustom => "Eval…（改变体 / 预算）",
+            Self::Eval => "Eval（模型试验）…",
             Self::Child => "加子任务…",
             Self::Rename => "改名…",
             Self::Brief => "改 brief…",
@@ -156,14 +152,12 @@ impl Item {
                 | Self::Cancel
                 | Self::Blocked
                 | Self::Eval
-                | Self::EvalPreset
-                | Self::EvalCustom
         )
     }
 
     /// Model trials (§21.4) are for leaves only: on a task with children they show greyed.
     const fn eval(self) -> bool {
-        matches!(self, Self::Eval | Self::EvalPreset | Self::EvalCustom)
+        matches!(self, Self::Eval)
     }
 }
 
@@ -422,8 +416,6 @@ impl TreeView {
         out.extend([
             Item::Verify,
             Item::Eval,
-            Item::EvalPreset,
-            Item::EvalCustom,
             Item::Child,
             Item::Rename,
             Item::Brief,
@@ -701,7 +693,7 @@ impl TreeView {
             return Effect::None;
         };
         if item.eval() {
-            return eval_item(item, &n.id, self.menu.take().is_some_and(|m| m.parent));
+            return eval_item(&n.id, self.menu.take().is_some_and(|m| m.parent));
         }
         if matches!(item, Item::Archive | Item::Delete) && menu.armed != Some(item) {
             menu.armed = Some(item);
@@ -759,7 +751,7 @@ impl TreeView {
                 "task.verify",
                 json!({"id": n.id}),
             ),
-            Item::Eval | Item::EvalPreset | Item::EvalCustom => Effect::None,
+            Item::Eval => Effect::None,
             Item::Child => prompt(format!("「{title}」下加子任务"), "child", String::new()),
             Item::Rename => prompt("改名".into(), &format!("title:{version}"), title.clone()),
             Item::Brief => prompt(
@@ -1465,23 +1457,20 @@ fn meta_of(d: &Data, n: &Node) -> String {
     parts.join(" · ")
 }
 
-/// The menu's Eval items open the trial tab's launcher on the task (greyed on a parent).
-fn eval_item(item: Item, task: &str, parent: bool) -> Effect {
+/// Eval opens the trial tab's preset chooser on the task, default preset first (§21.3's
+/// "Eval（quick）" + other presets + "Eval…" as one list: a page under the agent's terminal is
+/// short, and three items pushed the menu's last ones off it). Greyed on a parent.
+fn eval_item(task: &str, parent: bool) -> Effect {
     if parent {
         return Effect::error(vec![
             "Eval 只对叶子任务：有子任务的任务组合太多（§21.4）".into(),
         ]);
     }
-    let cmd = match item {
-        Item::EvalPreset => "presets",
-        Item::EvalCustom => "custom",
-        _ => "eval",
-    };
     Effect::Many(vec![
         Effect::Select(task.to_owned()),
         Effect::Open {
             tab: super::trial::TITLE,
-            cmd: cmd.into(),
+            cmd: "presets".into(),
         },
     ])
 }
@@ -1815,7 +1804,7 @@ mod tests {
         // The root has children: Eval says why it can't.
         p.key(&key('m'), &d);
         let s = screen(60, 30, |f| p.draw(f, &d));
-        for _ in row_of(&s, "启动 run")..row_of(&s, "Eval（默认预设）") {
+        for _ in row_of(&s, "启动 run")..row_of(&s, "Eval（模型试验）…") {
             p.key(&code(KeyCode::Down), &d);
         }
         p.key(&code(KeyCode::Enter), &d);
@@ -1827,7 +1816,7 @@ mod tests {
         p.key(&key('j'), &d);
         p.key(&key('m'), &d);
         let s = screen(60, 30, |f| p.draw(f, &d));
-        for _ in row_of(&s, "启动 run")..row_of(&s, "Eval：选预设…") {
+        for _ in row_of(&s, "启动 run")..row_of(&s, "Eval（模型试验）…") {
             p.key(&code(KeyCode::Down), &d);
         }
         let out = p.key(&code(KeyCode::Enter), &d);
