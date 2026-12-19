@@ -83,6 +83,15 @@ function apply(db: Db, e: Event): void {
     case 'browser.hosts_changed':
       // The shared browser (Rust daemon only) keeps no state in the DB: these are history.
       return;
+    // The wiki and artifacts (protocol 1.22) are Rust only: this daemon refuses the schema.
+    case 'wiki.created':
+    case 'wiki.edited':
+    case 'wiki.superseded':
+    case 'wiki.linked':
+    case 'wiki.unlinked':
+    case 'artifact.added':
+    case 'artifact.updated':
+      return;
     case 'plan.prose_set':
       db.prepare(
         `INSERT INTO plans (task_id, prose, version, updated_at) VALUES (@id, @prose, @version, @updatedAt)
