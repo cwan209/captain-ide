@@ -262,8 +262,22 @@ jobs:
           save-if: false
       - run: cargo build --locked -p captain-cli
         working-directory: rust
+      # install.test.ts builds the real release tarball (scripts/release/build-rust.ts) into its own
+      # target dir. From scratch that took ~4 of the shard's 5 minutes; with the dependencies cached
+      # only the workspace crates build again. Keyed on what decides the dependencies' objects.
+      - uses: actions/cache/restore@v4
+        id: release-tarball
+        with:
+          path: rust/target/release-tarball
+          key: release-tarball-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3
+      # Only the shard that ran install.test.ts has the build; a hit is never saved again.
+      - if: always() && steps.release-tarball.outputs.cache-hit != 'true' && hashFiles('rust/target/release-tarball/x86_64-unknown-linux-gnu/release/capi') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: rust/target/release-tarball
+          key: ${{ steps.release-tarball.outputs.cache-primary-key }}
 
   blackbox-rust:
     # One status for the shards above, to add to main's required checks.
