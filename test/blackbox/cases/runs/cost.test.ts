@@ -3,7 +3,7 @@
 import type { Run, Task, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
 
 afterEach(closeAllWorlds);
@@ -110,28 +110,32 @@ describe.skipIf(!realDaemonAvailable())('cost per task and tree', { timeout: 90_
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  test('capi tui: the main list and the task page show the tree cost, Captain its own', async () => {
-    const w = await world({ agents: { captain: 'captain', worker: 'spend' } });
-    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Cost tree'}`;
-    const { task: kid } = await w.capJson<{
-      task: Task;
-    }>`task new ${'Spender'} --parent ${root.id} --phase approved`;
-    const { run } = await w.capJson<{ run: Run }>`run start ${kid.id}`;
-    await until('the run to report its cost', async () => (await runCost(w, run.id)) === 0.25);
-    await w.capJson`captain send ${'hello'}`;
-    await until('Captain to report its cost', async () => {
-      const c = await w.capJson<Costs>`run cost`;
-      return (c.captain?.usd ?? 0) > 0;
-    });
-    const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
-    const home = await tui.waitFor('~$0.25');
-    expect(home).toMatch(/Cost tree.*0\/1.*~\$0\.25/);
-    // Captain's spend (fake headless turn: $0.002) is in the chat title, not in the tree's.
-    expect(home).toMatch(/captain .*\$0\.002/);
-    tui.write('\x02' + '1');
-    const page = await tui.waitFor('home › ');
-    expect(page).toMatch(/home › .*Cost tree.*0\/1 · ~\$0\.25/);
-    tui.write('\x02' + 'd');
-    expect(await tui.exited).toBe(0);
-  });
+  // The v2 TUI (Rust capi) is covered by tui-v2/task-page.test.ts.
+  test.skipIf(CLI_IMPL === 'rust')(
+    'capi tui: the main list and the task page show the tree cost, Captain its own',
+    async () => {
+      const w = await world({ agents: { captain: 'captain', worker: 'spend' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Cost tree'}`;
+      const { task: kid } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Spender'} --parent ${root.id} --phase approved`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${kid.id}`;
+      await until('the run to report its cost', async () => (await runCost(w, run.id)) === 0.25);
+      await w.capJson`captain send ${'hello'}`;
+      await until('Captain to report its cost', async () => {
+        const c = await w.capJson<Costs>`run cost`;
+        return (c.captain?.usd ?? 0) > 0;
+      });
+      const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
+      const home = await tui.waitFor('~$0.25');
+      expect(home).toMatch(/Cost tree.*0\/1.*~\$0\.25/);
+      // Captain's spend (fake headless turn: $0.002) is in the chat title, not in the tree's.
+      expect(home).toMatch(/captain .*\$0\.002/);
+      tui.write('\x02' + '1');
+      const page = await tui.waitFor('home › ');
+      expect(page).toMatch(/home › .*Cost tree.*0\/1 · ~\$0\.25/);
+      tui.write('\x02' + 'd');
+      expect(await tui.exited).toBe(0);
+    },
+  );
 });

@@ -64,7 +64,13 @@ fn real_main() -> anyhow::Result<ExitCode> {
     let state = state.unwrap_or_else(|| default_state(&socket, custom_socket));
     match verb.as_str() {
         "server" => {
-            server::run_with(&socket, &server::Options { state })?;
+            server::run_with(
+                &socket,
+                &server::Options {
+                    state,
+                    ..server::Options::default()
+                },
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         "kill-server" => {

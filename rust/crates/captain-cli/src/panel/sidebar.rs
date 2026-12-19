@@ -80,6 +80,48 @@ pub struct Sidebar {
     pub notice: Option<Notice>,
     /// Row y → task id, from the last draw (mouse hits).
     hits: Vec<(u16, String)>,
+    watch: Watch,
+}
+
+/// What the person has already been told about: new asks and finished main tasks ring the
+/// terminal once (BEL + OSC 9 desktop notification), and a finished task shows 🔵 until selected.
+#[derive(Debug, Default)]
+struct Watch {
+    seeded: bool,
+    asks: HashSet<String>,
+    done: HashSet<String>,
+    unseen: HashSet<String>,
+}
+
+impl Watch {
+    /// Messages for what is new since the last update; the first load only takes stock.
+    fn update(&mut self, d: &Data) -> Vec<String> {
+        if !d.loaded {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for a in d.asks() {
+            if self.asks.insert(a.id.clone()) && self.seeded {
+                let title = a
+                    .task_id
+                    .as_deref()
+                    .and_then(|t| d.node(t))
+                    .map_or("Captain", |n| n.title.as_str());
+                out.push(format!("🙋 {title} 等你"));
+            }
+        }
+        for n in d.top_level() {
+            let done = n.display_state == "done";
+            if done && self.done.insert(n.id.clone()) && self.seeded {
+                out.push(format!("✅ {} 完成", n.title));
+                self.unseen.insert(n.id.clone());
+            } else if !done && self.done.remove(&n.id) {
+                self.unseen.remove(&n.id);
+            }
+        }
+        self.seeded = true;
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +199,11 @@ pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
 }
 
 impl Sidebar {
+    /// Desktop notifications for what changed in `d` (the host writes them to the terminal).
+    pub fn notifications(&mut self, d: &Data) -> Vec<String> {
+        self.watch.update(d)
+    }
+
     fn selected<'a>(&self, d: &'a Data) -> Option<&'a Node> {
         let rs = rows(d, &self.expanded);
         self.sel
@@ -431,7 +478,12 @@ impl Sidebar {
             self.hits.push((y, n.id.clone()));
             let is_sel = sel.as_deref() == Some(n.id.as_str());
             let open = self.expanded.contains(&n.id);
-            let line = task_line(d, n, *depth, is_sel, open, inner.width as usize);
+            // Selecting a finished task counts as seeing it.
+            if is_sel {
+                self.watch.unseen.remove(&n.id);
+            }
+            let unseen = self.watch.unseen.contains(&n.id);
+            let line = task_line(d, n, *depth, (is_sel, open, unseen), inner.width as usize);
             let style = if is_sel {
                 Style::default().add_modifier(Modifier::REVERSED)
             } else {
@@ -450,7 +502,13 @@ fn dim() -> Style {
 }
 
 /// `▸ 🔄 Title ……… 3/4`, cut to `w` cells with the count kept.
-fn task_line(d: &Data, n: &Node, depth: usize, sel: bool, open: bool, w: usize) -> Line<'static> {
+fn task_line(
+    d: &Data,
+    n: &Node,
+    depth: usize,
+    (sel, open, unseen): (bool, bool, bool),
+    w: usize,
+) -> Line<'static> {
     let fold = if d.children(&n.id).next().is_none() {
         " "
     } else if open {
@@ -462,13 +520,21 @@ fn task_line(d: &Data, n: &Node, depth: usize, sel: bool, open: bool, w: usize) 
         "{}{}{fold}{} ",
         if sel { "▸" } else { " " },
         "  ".repeat(depth),
-        icon_of(d, n)
+        if unseen { "🔵" } else { icon_of(d, n) }
     );
-    let right = if n.badges.total > 0 {
+    let mut right = if n.badges.total > 0 {
         format!(" {}/{}", n.badges.done, n.badges.total)
     } else {
         String::new()
     };
+    // The tree's spend, on main tasks: the list is where a runaway cost is seen first.
+    if depth == 0 && n.badges.cost_usd > 0.0 {
+        right.push(' ');
+        right.push_str(&super::task::tree::usd(
+            n.badges.cost_usd,
+            n.badges.cost_is_estimate,
+        ));
+    }
     let room = w.saturating_sub(lead.width() + right.width());
     let title = fit(&n.title, room);
     let pad = room.saturating_sub(title.width());

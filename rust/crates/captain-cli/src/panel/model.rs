@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Badges {
     pub done: u32,
@@ -13,9 +13,30 @@ pub struct Badges {
     pub running: u32,
     pub failed: u32,
     pub asks_for_user: u32,
+    /// The whole subtree's spend; `own_cost_usd` is this node's runs alone.
+    pub cost_usd: f64,
+    pub own_cost_usd: f64,
+    pub cost_is_estimate: bool,
+}
+
+/// A node's newest verdict, as `task.tree` gives it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Verdict {
+    pub stage: String,
+    pub result: String,
+    pub passed: Option<u32>,
+    pub total: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dep {
+    pub blocker_id: String,
+    pub blocked_id: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Node {
     pub id: String,
@@ -31,6 +52,17 @@ pub struct Node {
     pub archived_at: Option<String>,
     pub is_option: bool,
     pub version: u64,
+    pub phase: String,
+    pub brief: String,
+    pub acceptance: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub size: Option<String>,
+    pub verdict: Option<Verdict>,
+    pub wave: Option<u32>,
+    pub on_critical_path: bool,
+    pub repo: Option<String>,
+    pub no_repo: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -60,12 +92,16 @@ pub struct Run {
     pub state: String,
     pub role: String,
     pub model: String,
+    /// `plan_check` for a verifier that reads a split rather than finished work.
+    pub purpose: Option<String>,
+    pub ended_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Data {
     /// Depth-first, as `task.tree` returns them.
     pub nodes: Vec<Node>,
+    pub deps: Vec<Dep>,
     pub ask_trees: Vec<AskTree>,
     pub loose_asks: Vec<Ask>,
     pub runs: HashMap<String, Run>,

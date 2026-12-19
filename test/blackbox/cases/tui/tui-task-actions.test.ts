@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Run, Task, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { type PtyCapi, ptyCapi } from '../../pty.ts';
 
 afterEach(closeAllWorlds);
@@ -52,121 +52,133 @@ async function pick(tui: PtyCapi, label: string): Promise<void> {
   click(tui, label);
 }
 
-describe.skipIf(!realDaemonAvailable())('capi tui: task actions', { timeout: 150_000 }, () => {
-  test('run, state, edit and structure actions from the menu', async () => {
-    const w = await world({ agents: { worker: 'answer', verifier: 'verify-pass' } });
-    writeFileSync(join(w.home, 'config.json'), JSON.stringify({ verify: { commands: ['true'] } }));
-    const { task } = await w.capJson<{
-      task: Task;
-    }>`task new ${'Ops A'} --brief ${'do it'} --acceptance ${'it works'}`;
-    const tui = ptyCapi(w, ['tui']);
-    await tui.waitFor('▸ ⚪ Ops A');
+// The Rust capi has the v2 TUI instead: tui-v2/task-page.test.ts covers this there.
+describe.skipIf(!realDaemonAvailable() || CLI_IMPL === 'rust')(
+  'capi tui: task actions',
+  { timeout: 150_000 },
+  () => {
+    test('run, state, edit and structure actions from the menu', async () => {
+      const w = await world({ agents: { worker: 'answer', verifier: 'verify-pass' } });
+      writeFileSync(
+        join(w.home, 'config.json'),
+        JSON.stringify({ verify: { commands: ['true'] } }),
+      );
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Ops A'} --brief ${'do it'} --acceptance ${'it works'}`;
+      const tui = ptyCapi(w, ['tui']);
+      await tui.waitFor('▸ ⚪ Ops A');
 
-    // Start, stop.
-    await pick(tui, '启动 run');
-    const run = await until(async () => (await runsOf(w, task.id)).find((r) => r.endedAt === null));
-    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
-    await pick(tui, '停止 run');
-    await until(async () =>
-      (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
-    );
+      // Start, stop.
+      await pick(tui, '启动 run');
+      const run = await until(async () =>
+        (await runsOf(w, task.id)).find((r) => r.endedAt === null),
+      );
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      await pick(tui, '停止 run');
+      await until(async () =>
+        (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
+      );
 
-    // Rerun on another model.
-    await pick(tui, '换模型重跑…');
-    await tui.waitFor('用这个模型重跑');
-    tui.write(`${CTRL_U}sonnet\r`);
-    const rerun = await until(async () =>
-      (await runsOf(w, task.id)).find((r) => r.endedAt === null && r.model === 'sonnet'),
-    );
-    await w.capJson`wait --any ${rerun.id}:idle --timeout 30s`;
-    await pick(tui, '停止 run');
-    await until(async () =>
-      (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
-    );
+      // Rerun on another model.
+      await pick(tui, '换模型重跑…');
+      await tui.waitFor('用这个模型重跑');
+      tui.write(`${CTRL_U}sonnet\r`);
+      const rerun = await until(async () =>
+        (await runsOf(w, task.id)).find((r) => r.endedAt === null && r.model === 'sonnet'),
+      );
+      await w.capJson`wait --any ${rerun.id}:idle --timeout 30s`;
+      await pick(tui, '停止 run');
+      await until(async () =>
+        (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
+      );
 
-    // Done, reopen, blocked.
-    await pick(tui, '标为完成');
-    await until(async () => ((await getTask(w, task.id)).intent === 'done' ? true : undefined));
-    await pick(tui, '重新打开');
-    await until(async () => ((await getTask(w, task.id)).intent === 'todo' ? true : undefined));
-    await pick(tui, '标为卡住');
-    await until(async () => ((await getTask(w, task.id)).intent === 'blocked' ? true : undefined));
+      // Done, reopen, blocked.
+      await pick(tui, '标为完成');
+      await until(async () => ((await getTask(w, task.id)).intent === 'done' ? true : undefined));
+      await pick(tui, '重新打开');
+      await until(async () => ((await getTask(w, task.id)).intent === 'todo' ? true : undefined));
+      await pick(tui, '标为卡住');
+      await until(async () =>
+        (await getTask(w, task.id)).intent === 'blocked' ? true : undefined,
+      );
 
-    // Edits: brief keeps its line breaks through the one-line prompt.
-    await pick(tui, '改 brief…');
-    await tui.waitFor('改 brief（');
-    tui.write(`${CTRL_U}line one\x1b\rline two\r`);
-    await until(async () =>
-      (await getTask(w, task.id)).brief === 'line one\nline two' ? true : undefined,
-    );
-    await pick(tui, '改验收标准…');
-    await tui.waitFor('改验收标准（');
-    tui.write(`${CTRL_U}tests pass\r`);
-    await until(async () =>
-      (await getTask(w, task.id)).acceptance === 'tests pass' ? true : undefined,
-    );
-    await pick(tui, '改模型…');
-    await tui.waitFor('改模型（');
-    tui.write(`${CTRL_U}opus\r`);
-    await until(async () => ((await getTask(w, task.id)).model === 'opus' ? true : undefined));
-    await pick(tui, '改名…');
-    await tui.waitFor('改名：');
-    tui.write(`${CTRL_U}Ops Renamed\r`);
-    await until(async () =>
-      (await getTask(w, task.id)).title === 'Ops Renamed' ? true : undefined,
-    );
+      // Edits: brief keeps its line breaks through the one-line prompt.
+      await pick(tui, '改 brief…');
+      await tui.waitFor('改 brief（');
+      tui.write(`${CTRL_U}line one\x1b\rline two\r`);
+      await until(async () =>
+        (await getTask(w, task.id)).brief === 'line one\nline two' ? true : undefined,
+      );
+      await pick(tui, '改验收标准…');
+      await tui.waitFor('改验收标准（');
+      tui.write(`${CTRL_U}tests pass\r`);
+      await until(async () =>
+        (await getTask(w, task.id)).acceptance === 'tests pass' ? true : undefined,
+      );
+      await pick(tui, '改模型…');
+      await tui.waitFor('改模型（');
+      tui.write(`${CTRL_U}opus\r`);
+      await until(async () => ((await getTask(w, task.id)).model === 'opus' ? true : undefined));
+      await pick(tui, '改名…');
+      await tui.waitFor('改名：');
+      tui.write(`${CTRL_U}Ops Renamed\r`);
+      await until(async () =>
+        (await getTask(w, task.id)).title === 'Ops Renamed' ? true : undefined,
+      );
 
-    // Child task.
-    await pick(tui, '加子任务…');
-    await tui.waitFor('下加子任务');
-    tui.write('Child B\r');
-    const child = await until(async () =>
-      (await nodes(w)).find((n) => n.title === 'Child B' && n.parentId === task.id),
-    );
-    expect(child.parentId).toBe(task.id);
+      // Child task.
+      await pick(tui, '加子任务…');
+      await tui.waitFor('下加子任务');
+      tui.write('Child B\r');
+      const child = await until(async () =>
+        (await nodes(w)).find((n) => n.title === 'Child B' && n.parentId === task.id),
+      );
+      expect(child.parentId).toBe(task.id);
 
-    // Verify: the verify commands run, then the verifier.
-    await pick(tui, '验收（跑 verifier）');
-    await until(async () => {
-      const v = await w.capJson<{ items: { stage: string }[] }>`verdict list ${task.id}`;
-      return v.items.some((x) => x.stage === 'commands') ? true : undefined;
+      // Verify: the verify commands run, then the verifier.
+      await pick(tui, '验收（跑 verifier）');
+      await until(async () => {
+        const v = await w.capJson<{ items: { stage: string }[] }>`verdict list ${task.id}`;
+        return v.items.some((x) => x.stage === 'commands') ? true : undefined;
+      });
+
+      // Cancel, then archive (asks twice).
+      await tui.waitFor('▸ ');
+      await pick(tui, '取消任务');
+      await until(async () =>
+        (await getTask(w, task.id)).intent === 'cancelled' ? true : undefined,
+      );
+      await pick(tui, '归档…');
+      await tui.waitFor('再按 enter 确认归档');
+      expect((await getTask(w, task.id)).archivedAt).toBeNull();
+      tui.write('\r');
+      await until(async () => ((await getTask(w, task.id)).archivedAt !== null ? true : undefined));
+      tui.write('\x02d');
+      expect(await tui.exited).toBe(0);
     });
 
-    // Cancel, then archive (asks twice).
-    await tui.waitFor('▸ ');
-    await pick(tui, '取消任务');
-    await until(async () =>
-      (await getTask(w, task.id)).intent === 'cancelled' ? true : undefined,
-    );
-    await pick(tui, '归档…');
-    await tui.waitFor('再按 enter 确认归档');
-    expect((await getTask(w, task.id)).archivedAt).toBeNull();
-    tui.write('\r');
-    await until(async () => ((await getTask(w, task.id)).archivedAt !== null ? true : undefined));
-    tui.write('\x02d');
-    expect(await tui.exited).toBe(0);
-  });
-
-  test('right-click → 删除 asks twice, stops the live run, then deletes for good', async () => {
-    const w = await world({ agents: { worker: 'answer' } });
-    const { task } = await w.capJson<{ task: Task }>`task new ${'Doomed'}`;
-    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
-    const tui = ptyCapi(w, ['tui']);
-    await tui.waitFor('Doomed 的树');
-    click(tui, 'Doomed', 2);
-    await tui.waitFor('删除…');
-    click(tui, '删除…');
-    // First pick only arms it and says what would go.
-    await tui.waitFor('再按 enter 确认彻底删除');
-    await tui.waitFor('不能恢复');
-    expect((await nodes(w)).some((n) => n.id === task.id)).toBe(true);
-    click(tui, '再按 enter 确认彻底删除');
-    await until(async () =>
-      (await nodes(w, true)).some((n) => n.id === task.id) ? undefined : true,
-    );
-    await tui.waitFor('已彻底删除');
-    tui.write('\x02d');
-    expect(await tui.exited).toBe(0);
-  });
-});
+    test('right-click → 删除 asks twice, stops the live run, then deletes for good', async () => {
+      const w = await world({ agents: { worker: 'answer' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Doomed'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      const tui = ptyCapi(w, ['tui']);
+      await tui.waitFor('Doomed 的树');
+      click(tui, 'Doomed', 2);
+      await tui.waitFor('删除…');
+      click(tui, '删除…');
+      // First pick only arms it and says what would go.
+      await tui.waitFor('再按 enter 确认彻底删除');
+      await tui.waitFor('不能恢复');
+      expect((await nodes(w)).some((n) => n.id === task.id)).toBe(true);
+      click(tui, '再按 enter 确认彻底删除');
+      await until(async () =>
+        (await nodes(w, true)).some((n) => n.id === task.id) ? undefined : true,
+      );
+      await tui.waitFor('已彻底删除');
+      tui.write('\x02d');
+      expect(await tui.exited).toBe(0);
+    });
+  },
+);
