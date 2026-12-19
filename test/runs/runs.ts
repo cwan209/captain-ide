@@ -18,6 +18,7 @@ import {
   closeSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   unlinkSync,
@@ -194,6 +195,32 @@ export function forgetTrust(prefix: string, claudeJson = join(homedir(), '.claud
   writeFileSync(tmp, JSON.stringify({ ...parsed.data, projects }, null, 2), { mode: 0o600 });
   renameSync(tmp, claudeJson);
   return `removed ${String(gone.length)} entries under ${prefix} from ~/.claude.json`;
+}
+
+/**
+ * Accept Claude Code's trust dialog for `dir`, as the person would for their own repository. The
+ * daemon only trusts directories it made (its worktrees, §8.2), so a run's workspace (Captain's own
+ * working directory) needs this; the run's release removes the entry with the rest of its prefix.
+ */
+export function grantTrust(dir: string, claudeJson = join(homedir(), '.claude.json')): string {
+  const key = realpathSync(dir);
+  const raw: unknown = existsSync(claudeJson) ? JSON.parse(readFileSync(claudeJson, 'utf8')) : {};
+  const parsed = z
+    .object({ projects: z.record(z.string(), z.record(z.string(), z.unknown())).optional() })
+    .loose()
+    .safeParse(raw);
+  if (!parsed.success) throw new Error(`${claudeJson} is not shaped as expected; not touching it`);
+  const projects = parsed.data.projects ?? {};
+  const projectsNext = {
+    ...projects,
+    [key]: { ...(projects[key] ?? {}), hasTrustDialogAccepted: true },
+  };
+  const tmp = `${claudeJson}.captain-runs.${String(process.pid)}`;
+  writeFileSync(tmp, JSON.stringify({ ...parsed.data, projects: projectsNext }, null, 2), {
+    mode: 0o600,
+  });
+  renameSync(tmp, claudeJson);
+  return `trusted ${key} in ~/.claude.json`;
 }
 
 async function bootout(label: string): Promise<void> {

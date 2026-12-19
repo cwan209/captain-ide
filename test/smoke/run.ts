@@ -29,7 +29,14 @@ import { chromium, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { sshsig } from '../../scripts/release/sshsig.ts';
 import { ptyProcess } from '../blackbox/pty.ts';
-import { acquireRun, collectGarbage, defaultRoot, forgetTrust, type Run } from '../runs/runs.ts';
+import {
+  acquireRun,
+  collectGarbage,
+  defaultRoot,
+  forgetTrust,
+  grantTrust,
+  type Run,
+} from '../runs/runs.ts';
 import { runWebCheck } from './journey.ts';
 import { runTuiJourney } from './journey-tui.ts';
 import { runCliJourney } from './journey-cli.ts';
@@ -157,6 +164,8 @@ async function prepare(): Promise<void> {
     '-qm',
     'init',
   );
+  // Captain works in this repo; a person would have accepted Claude's trust dialog for it.
+  log(`smoke: ${grantTrust(workspace)}`);
 }
 
 /**
