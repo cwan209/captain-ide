@@ -209,7 +209,7 @@ fn margin_mark(frame: &mut Frame<'_>, x: u16, y: u16, cursor: bool) {
     );
 }
 
-fn md_style(s: MdStyle) -> Style {
+pub(crate) fn md_style(s: MdStyle) -> Style {
     let st = Style::default();
     match s {
         MdStyle::H1 => st.fg(ACCENT).add_modifier(Modifier::BOLD),
