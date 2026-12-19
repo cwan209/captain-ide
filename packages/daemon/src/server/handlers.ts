@@ -57,7 +57,10 @@ export type Handlers = { [M in MethodName]?: Handler<M> };
  * Methods with no handler yet. The handler-table test keeps this list exact, so a method can't
  * silently stay unimplemented or be implemented twice.
  */
-export const PENDING: readonly MethodName[] = [];
+export const PENDING: readonly MethodName[] = [
+  // Rust-only (TS is frozen at v2, CLAUDE.md): the TS daemon answers `unknown method`.
+  'task.report',
+];
 
 export interface HandlerDeps {
   core(): Core;
