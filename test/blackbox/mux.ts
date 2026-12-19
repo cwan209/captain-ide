@@ -29,14 +29,37 @@ export function muxServerPid(socket: string): number | undefined {
   return cmd.includes(`--mux-server ${socket}`) ? pid : undefined;
 }
 
-/** Sends SIGTERM to the mux server on `socket`, if one runs. Returns whether it found one. */
-export function stopMuxServer(socket: string): boolean {
-  const pid = muxServerPid(socket);
-  if (pid === undefined) return false;
+/**
+ * The mux server on `socket` and its direct children (the panes' programs), server first. Each
+ * pane runs in its own process group, so stopping the server's group alone leaves them running.
+ * Children are found by parent pid, which names only processes this server started.
+ */
+export function muxProcesses(socket: string): number[] {
+  const server = muxServerPid(socket);
+  if (server === undefined) return [];
+  let table: string;
   try {
-    process.kill(pid, 'SIGTERM');
-    return true;
+    table = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' });
   } catch {
-    return false;
+    return [server];
   }
+  const children = table
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .filter(([pid, ppid]) => ppid === server && pid !== undefined && pid > 1)
+    .map(([pid]) => pid ?? 0);
+  return [server, ...children];
+}
+
+/** Sends SIGTERM to the mux server on `socket` and its panes. Returns whether it found one. */
+export function stopMuxServer(socket: string): boolean {
+  const pids = muxProcesses(socket);
+  for (const pid of pids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // already gone
+    }
+  }
+  return pids.length > 0;
 }

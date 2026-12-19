@@ -15,6 +15,7 @@ import {
   newScenario,
   pickChildren,
   planMessage,
+  type Answer,
   type Scenario,
 } from './scenario.ts';
 import type { InstalledTui } from './journey-tui.ts';
@@ -103,6 +104,14 @@ function doubleClick(tui: PtyProcess, text: string): void {
 
 /** What a run's own terminal shows (`capi run screen`), to tell whose pane the TUI shows. */
 const RunScreenSchema = envelope(z.object({ text: z.string() }).loose());
+
+/**
+ * The agent's own reply in Claude Code: its answer bullet, then the words. The bare answer is not
+ * enough: the task's acceptance ("The reply is exactly OTTER-7132") is on screen before it answers.
+ */
+function replyPattern(a: Answer): RegExp {
+  return new RegExp(`⏺\\s*${answerPattern(a).source}`, 'i');
+}
 
 /**
  * Whether `re` shows in the agent pane: right of the page, which takes the left 38 % of the window.
@@ -396,7 +405,7 @@ export async function runTuiJourneyV2(
         await until('"Say hello" to answer in its agent pane', AGENT_REPLY_MS, async () => {
           const r = (await runsOf()).find((x) => x.id === runId);
           const sc2 = t.screen();
-          return inAgentPane(sc2, answerPattern(hello)) && r?.state !== 'queued'
+          return inAgentPane(sc2, replyPattern(hello)) && r?.state !== 'queued'
             ? { done: true }
             : { seen: `${JSON.stringify(r)}\n${sc2}` };
         });
@@ -421,7 +430,7 @@ export async function runTuiJourneyV2(
         await type(t, echoMessage(sc));
         await sleep(300);
         t.write(ENTER);
-        await t.waitFor((s) => inAgentPane(s, answerPattern(echo)), AGENT_REPLY_MS);
+        await t.waitFor((s) => inAgentPane(s, replyPattern(echo)), AGENT_REPLY_MS);
         // The pane must have been "Say hello"'s own terminal: its run saw the message and answered.
         const own = RunScreenSchema.parse(
           JSON.parse(await app.capi(['run', 'screen', runId, '--lines', '80', '--json'])),
