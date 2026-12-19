@@ -42,7 +42,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const w = await world({ agents: { captain: 'captain-exec' } });
       await asCaptain(
         w,
-        'J="node $FAKE_AGENT_DIR/jget.ts"; R=$(capi task new "登录改版" --json | $J data.task.id) && capi task new "后端接口" --parent "$R" --brief "加 /login" --acceptance "测试通过" --json && capi task new "登录页面" --parent "$R" --brief "做表单" --json && capi plan submit "$R" --json',
+        'J="node $FAKE_AGENT_DIR/jget.ts"; R=$(capi task new "登录改版" --json | $J data.task.id) && capi task new "后端接口" --parent "$R" --brief "加 /login" --acceptance "测试通过" --json && capi task new "登录页面" --parent "$R" --brief "做表单" --json && capi plan prose "$R" --prose "先接口后页面。" --expect-version 0 --json && capi plan submit "$R" --json',
       );
       const built = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
       const [root, api, page] = ['登录改版', '后端接口', '登录页面'].map((t) => {
