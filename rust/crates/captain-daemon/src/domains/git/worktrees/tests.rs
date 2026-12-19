@@ -92,6 +92,21 @@ async fn ensure_creates_once_and_records() {
     assert_ne!(x.unwrap().created, y.unwrap().created);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tasks_started_together_each_get_a_worktree() {
+    // A batch the scheduler dispatches at once: each task's `worktree add` must not trip over the
+    // admin directory another one is still writing (CI: `failed to read …/commondir`).
+    let f = fx();
+    let tasks: Vec<Task> = (0..12)
+        .map(|i| create(&f.store, json!({"title": format!("t{i}")})))
+        .collect();
+    let all = futures_util::future::join_all(tasks.iter().map(|t| f.wt.ensure(&t.id))).await;
+    for (t, r) in tasks.iter().zip(all) {
+        let w = r.unwrap_or_else(|e| panic!("{}: {}", t.id, e.body.message));
+        assert!(Path::new(&w.path).join("README.md").exists());
+    }
+}
+
 #[tokio::test]
 async fn subtask_starts_with_finished_siblings_merged() {
     let f = fx();
