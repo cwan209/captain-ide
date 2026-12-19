@@ -128,9 +128,9 @@ export const browserMethods = defineMethods('browser', {
 
   screenshot: method({
     summary:
-      "Save a PNG of the tab. Without --out it goes in the run's directory; the path is returned (read it with your image tool).",
+      'Save a PNG of the tab. Without --out it goes under <home>/artifacts/browser/shots; the path is returned (read it with your image tool).',
     params: TabParams.extend({
-      /** An absolute path; agents may write only in their worktree or run directory. */
+      /** An absolute path; agents may write only in their worktree. Default: <home>/artifacts/browser/shots/<run>/. */
       out: z.string().min(1).max(4096).optional(),
       fullPage: z.boolean().optional(),
     }),

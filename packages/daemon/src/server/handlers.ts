@@ -55,7 +55,7 @@ export type Handlers = { [M in MethodName]?: Handler<M> };
 
 /**
  * Methods with no handler. The handler-table test keeps this list exact, so a method can't
- * silently stay unimplemented or be implemented twice. Trials (protocol 1.19) are Rust only: this
+ * silently stay unimplemented or be implemented twice. Trials (protocol 1.19) and the task report (1.20) are Rust only: this
  * daemon is frozen (CLAUDE.md).
  */
 export const PENDING: readonly MethodName[] = [
@@ -67,6 +67,7 @@ export const PENDING: readonly MethodName[] = [
   'trial.diff',
   'trial.presets',
   'trial.stats',
+  'task.report',
   // The shared browser (§20) is built only in the Rust daemon (docs/proposals/V2-RUST.md): the TS
   // daemon is frozen and answers these as not implemented.
   'browser.open',

@@ -54,7 +54,6 @@ pub struct BrowserOptions {
     pub home: PathBuf,
     pub profiles_dir: PathBuf,
     pub artifacts_dir: PathBuf,
-    pub runs_dir: PathBuf,
     pub worktrees_dir: PathBuf,
     /// Overrides config.json (tests): `CAPTAIN_CHROME`, `CAPTAIN_BROWSER_HEADED`.
     pub chrome_env: Option<String>,
@@ -77,7 +76,6 @@ impl BrowserOptions {
         Self {
             profiles_dir: home.join("browser").join("profiles"),
             artifacts_dir: home.join("artifacts").join("browser"),
-            runs_dir: cfg.runs_dir.clone(),
             worktrees_dir: cfg.worktrees_dir.clone(),
             chrome_env: cfg.var("CAPTAIN_CHROME").map(str::to_owned),
             headed_env: cfg
@@ -621,16 +619,11 @@ impl Browser {
         out: Option<&str>,
     ) -> Result<PathBuf, CaptainError> {
         let stamp = self.rt.clock.now_iso().replace([':', '.'], "-");
-        let run_dir = call
-            .caller
-            .run
-            .as_ref()
-            .map(|r| self.opts.runs_dir.join(&r.id));
         let Some(out) = out else {
-            let dir = run_dir.map_or_else(
-                || self.opts.home.join("browser").join("shots"),
-                |d| d.join("browser"),
-            );
+            // Not the run directory: agents may not read `<home>/runs` (sandbox), and they must be
+            // able to look at what they shot.
+            let who = call.caller.run.as_ref().map_or("user", |r| r.id.as_str());
+            let dir = self.opts.artifacts_dir.join("shots").join(who);
             return Ok(dir.join(format!("{tab}-{stamp}.png")));
         };
         let path = PathBuf::from(out);
@@ -648,14 +641,13 @@ impl Browser {
         }
         if is_agent(call) {
             // The daemon writes the file, so an agent names only places it could write itself.
-            let ok = run_dir.as_deref().is_some_and(|d| path.starts_with(d))
-                || path.starts_with(&self.opts.worktrees_dir);
+            let ok = path.starts_with(&self.opts.worktrees_dir);
             if !ok {
                 return Err(err(
                     ErrorCode::Forbidden,
-                    "agents save screenshots in their worktree or run directory",
+                    "agents save screenshots in their worktree (or leave out --out)",
                 )
-                .with_hint("leave out --out to use the run directory"));
+                .with_hint("leave out --out to save under the Captain home's artifacts"));
             }
         }
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {

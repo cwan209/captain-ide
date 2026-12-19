@@ -17,12 +17,6 @@ use crate::runtime::{Phase, Runtime};
 const SERVED_WHILE_STARTING: [&str; 2] = ["system.status", "run.signal"];
 
 /// Only core commands can preview a write; run.* methods act on processes.
-fn has_dry_run(method: &str) -> bool {
-    ["task.", "ask.", "source.", "watch."]
-        .iter()
-        .any(|p| method.starts_with(p))
-}
-
 #[derive(Debug, Clone)]
 pub struct Dispatcher {
     rt: Arc<Runtime>,
@@ -99,7 +93,7 @@ impl Dispatcher {
         if let Some(spec) = spec {
             api.check_params(method, &params)?;
             authorize(caller, method, spec, &params, self.rt.scope().as_ref())?;
-            if opts.dry_run && spec.mutates && !has_dry_run(method) {
+            if opts.dry_run && spec.mutates && !captain_protocol::api::has_dry_run(method) {
                 return Err(CaptainError::new(
                     ErrorCode::Validation,
                     format!("{method} has no dry run"),

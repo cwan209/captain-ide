@@ -146,7 +146,7 @@
       "hidden": false
     },
     "browser.screenshot": {
-      "summary": "Save a PNG of the tab. Without --out it goes in the run's directory; the path is returned (read it with your image tool).",
+      "summary": "Save a PNG of the tab. Without --out it goes under <home>/artifacts/browser/shots; the path is returned (read it with your image tool).",
       "examples": [
         "capi browser screenshot b_3f2a",
         "capi browser screenshot b_3f2a --out /tmp/shot.png"
@@ -705,6 +705,14 @@
       "summary": "Remove a dependency.",
       "examples": [
         "capi task unblock t_1111 t_2222"
+      ],
+      "hidden": false
+    },
+    "task.report": {
+      "summary": "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Captain's own steps, totals per task, and hints on what to make faster or cheaper.",
+      "examples": [
+        "capi task report t_9c1d",
+        "capi task report t_9c1d --json"
       ],
       "hidden": false
     },

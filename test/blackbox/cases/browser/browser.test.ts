@@ -158,7 +158,9 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
 
         // Screenshot defaults to the run's directory; evidence lands on the worker's own task.
         const shot = await sh<{ path: string }>(`browser screenshot ${b}`);
-        expect(shot.env.data?.path.startsWith(join(w.home, 'runs', run.id))).toBe(true);
+        expect(
+          shot.env.data?.path.startsWith(join(w.home, 'artifacts', 'browser', 'shots', run.id)),
+        ).toBe(true);
         expect(
           readFileSync(shot.env.data?.path ?? '')
             .subarray(1, 4)

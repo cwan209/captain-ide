@@ -622,7 +622,7 @@ impl Subscriptions {
                 );
                 lines.push(fence(&who, &item, 1200));
             }
-            if d.get("trusted") == Some(&Value::Bool(false)) && task_id.is_some() {
+            if d.get("trusted") != Some(&Value::Bool(true)) && task_id.is_some() {
                 lines.push(
                     "The author is not trusted, so no agent was woken. Forward it if it matters."
                         .into(),
@@ -1052,7 +1052,9 @@ impl Subscriptions {
 /// The actions after the rules that don't depend on who is alive: a global subscription can't
 /// wake a task's agents, and an untrusted or storm change never wakes anyone.
 fn plan(sub: &Watch, o: &Observed, storm: bool) -> Vec<Planned> {
-    let trusted = o.change.data.get("trusted") != Some(&Value::Bool(false));
+    // Fails closed: a change that doesn't say it is trusted (a new source, a missed field) asks
+    // the person rather than waking an agent on text nobody vouched for.
+    let trusted = o.change.data.get("trusted") == Some(&Value::Bool(true));
     let mut out = Vec::new();
     for a in &sub.actions {
         let p = match a.get("do").and_then(Value::as_str) {

@@ -368,11 +368,12 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
     // and the reply style policy keeps checking (as in TS).
-    let always: [Arc<dyn Domain>; 4] = [
+    let always: [Arc<dyn Domain>; 5] = [
         Arc::clone(&tasks.asks) as Arc<dyn Domain>,
         Arc::clone(&tasks.tasks) as Arc<dyn Domain>,
         Arc::clone(&tasks.code) as Arc<dyn Domain>,
         Arc::clone(&tasks.reply_style) as Arc<dyn Domain>,
+        Arc::clone(&tasks.report) as Arc<dyn Domain>,
     ];
     let names: Vec<&str> = always.iter().map(|d| d.name()).collect();
     for d in tasks.domains() {
@@ -410,6 +411,7 @@ fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, 
         rt.config.home.clone(),
         rt.clock.clone(),
         Connectors::default_http()?,
+        Connectors::default_oauth()?,
         Box::new(move || weak.upgrade().and_then(|rt| rt.web_port())),
         Box::new(move |token| {
             use subtle::ConstantTimeEq;

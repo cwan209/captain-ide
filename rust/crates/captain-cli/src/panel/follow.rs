@@ -245,6 +245,34 @@ impl Holder {
     }
 }
 
+/// Carries out what the holder wants about `run` after the person did `h`.
+fn hold(env: &Env, holder: &mut Holder, run: &str, h: Heard) {
+    match holder.heard(run, h) {
+        Hold::Take => {
+            if let Some(old) = holder.taken.clone().filter(|o| o != run) {
+                let _ = takeover(env, &old, false);
+            }
+            if takeover(env, run, true).is_ok() {
+                holder.took(run);
+            }
+        }
+        Hold::Release => {
+            if let Some(old) = holder.taken.clone() {
+                let _ = takeover(env, &old, false);
+            }
+            holder.released();
+        }
+        Hold::Check => {
+            let ours = taken_over(env, run).unwrap_or(true);
+            holder.checked(ours);
+            if !ours && takeover(env, run, true).is_ok() {
+                holder.took(run);
+            }
+        }
+        Hold::Nothing => {}
+    }
+}
+
 /// Sets `flag` on every run event, on a connection of its own, for as long as the pane lives.
 fn watch_runs(env: &Env, flag: &Arc<AtomicBool>) {
     let (env, flag) = (env.clone(), Arc::clone(flag));
@@ -307,36 +335,25 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
                     if run_events.swap(false, Ordering::SeqCst) {
                         holder.run_changed();
                     }
-                    match holder.heard(&run, h) {
-                        Hold::Take => {
-                            if let Some(old) = holder.taken.clone().filter(|o| o != &run) {
-                                let _ = takeover(env, &old, false);
-                            }
-                            if takeover(env, &run, true).is_ok() {
-                                holder.took(&run);
-                            }
-                        }
-                        Hold::Release => {
-                            if let Some(old) = holder.taken.clone() {
-                                let _ = takeover(env, &old, false);
-                            }
-                            holder.released();
-                        }
-                        Hold::Check => {
-                            let ours = taken_over(env, &run).unwrap_or(true);
-                            holder.checked(ours);
-                            if !ours && takeover(env, &run, true).is_ok() {
-                                holder.took(&run);
-                            }
-                        }
-                        Hold::Nothing => {}
-                    }
+                    hold(env, &mut holder, &run, h);
                 };
                 match tty.relay(&opts, &run, None, agent, &mut keys) {
                     Ok(End::Eof) => break Ok(0),
-                    Ok(End::Ended { state, .. }) => format!("会话结束（{state}），等下一个…"),
+                    Ok(End::Ended { state, .. }) => {
+                        // An ended run is nobody's to hold: say so rather than leave it marked.
+                        if holder.taken.as_deref() == Some(run.as_str()) {
+                            let _ = takeover(env, &run, false);
+                            holder.released();
+                        }
+                        format!("会话结束（{state}），等下一个…")
+                    }
                     Ok(End::Error(m)) => format!("终端断了：{m}，重连中…"),
                     Ok(End::Detached | End::Retarget) => String::new(),
+                    // The run ended between the lookup and the attach: its socket is gone. Look
+                    // again at once rather than show a connection error for a run that is over.
+                    Err(_) if !connect(env).and_then(|c| alive(&c, &run)).unwrap_or(true) => {
+                        String::new()
+                    }
                     Err(e) => format!("连不上终端：{}，重试中…", e.body.message),
                 }
             }

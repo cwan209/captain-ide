@@ -23,6 +23,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::in_flight::{InFlightFile, Saved};
 use super::shell::{CommandResult, shell_command};
 use super::verifier_model;
 use crate::bus::Subscription;
@@ -169,6 +170,7 @@ pub struct Verify {
     model: String,
     next_panel: AtomicU64,
     state: Mutex<State>,
+    saved: InFlightFile,
 }
 
 impl Verify {
@@ -182,6 +184,7 @@ impl Verify {
         let auto = rt.config.flag("CAPTAIN_AUTO_VERIFY");
         let timeout = Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let model = verifier_model(&rt.config);
+        let saved = InFlightFile::new(&rt.config.home);
         Arc::new(Self {
             rt,
             store,
@@ -192,6 +195,7 @@ impl Verify {
             model,
             next_panel: AtomicU64::new(1),
             state: Mutex::new(State::default()),
+            saved,
         })
     }
 
@@ -223,12 +227,21 @@ impl Verify {
             }
             st.in_flight.insert(task.id.clone(), Flight::Commands);
         }
+        self.saved.set(
+            &task.id,
+            Saved {
+                models: models.clone(),
+                ..Saved::default()
+            },
+        );
         let out = self.verify_inner(&task, models).await;
         if out.is_err() || out.as_ref().is_ok_and(|o| o.verdict.is_some()) {
             let mut st = self.lock();
             if matches!(st.in_flight.get(&task.id), Some(Flight::Commands)) {
                 st.in_flight.remove(&task.id);
             }
+            drop(st);
+            self.saved.done(&task.id, 0);
         }
         out
     }
@@ -342,6 +355,15 @@ impl Verify {
             let place = me.worktrees.place(&task_id).await?;
             let before = me.worktrees.state_of(&place).await;
             let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
+            me.saved.set(
+                &task_id,
+                Saved {
+                    panel: id,
+                    models: models.clone(),
+                    runs: Vec::new(),
+                    before: Some(before.clone()),
+                },
+            );
             me.lock().in_flight.insert(
                 task_id.clone(),
                 Flight::Panel(Box::new(Panel {
@@ -364,12 +386,14 @@ impl Verify {
                 match me.rt.run_control().start_run(req, "system").await {
                     Ok(run) => {
                         started.push(run.id.clone());
+                        me.saved.add_run(&task_id, id, &run.id);
                         if let Some(p) = me.panel_mut(&mut me.lock(), &task_id, id) {
                             p.runs.push(run.id);
                         }
                     }
                     Err(err) if started.is_empty() => {
                         me.lock().in_flight.remove(&task_id);
+                        me.saved.done(&task_id, id);
                         return Err(err);
                     }
                     // Verifiers already started still count; the panel is just smaller.
@@ -702,6 +726,14 @@ impl Verify {
                 _ => return Ok(()),
             }
         };
+        let out = self.act_on(task_id, flight).await;
+        // A new panel started in its place has its own entry; that one stays.
+        self.saved.done(task_id, panel);
+        out
+    }
+
+    /// The whole panel has answered: check the worktree, retry once if needed, else judge.
+    async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
         if self.worktrees.state_of(&place).await != flight.before {
             // Undo it and check once more; a second offence, or a change that can't be undone
@@ -729,6 +761,91 @@ impl Verify {
             return Ok(());
         }
         self.judged(task_id, &flight).await
+    }
+
+    /// Verifications the last daemon left unfinished (#245). Its verifiers are gone: the runs
+    /// reconciler marks them interrupted and does not resume them. A panel that had all answered
+    /// is judged on those verdicts; anything less starts over.
+    async fn recover(self: Arc<Self>, pending: HashMap<String, Saved>) {
+        for (task_id, saved) in pending {
+            if let Err(err) = self.recover_one(&task_id, saved).await {
+                tracing::warn!(task = task_id, error = %err, "could not finish a verification cut short by a restart");
+                let id = short_id(&task_id);
+                let _ = self.stuck(
+                    &task_id,
+                    format!(
+                        "Verification of {id} was cut short by a daemon restart and could not be finished or started again ({}). Verify it again: `capi task verify {id}`.",
+                        err.body.message
+                    ),
+                );
+            }
+        }
+    }
+
+    async fn recover_one(
+        self: &Arc<Self>,
+        task_id: &str,
+        saved: Saved,
+    ) -> Result<(), CaptainError> {
+        let Ok(got) = self.store.query(|c| c.task_get(task_id)) else {
+            self.saved.forget(task_id);
+            return Ok(());
+        };
+        let task = got.task.task;
+        if task.archived_at.is_some()
+            || matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled)
+            || self.lock().in_flight.contains_key(task_id)
+        {
+            self.saved.forget(task_id);
+            return Ok(());
+        }
+        let verdicts: HashMap<String, Verdict> = self
+            .store
+            .query(|c| c.verdict_list(task_id))?
+            .into_iter()
+            .filter_map(|v| {
+                let r = v.verifier_run_id.clone()?;
+                saved.runs.contains(&r).then_some((r, v))
+            })
+            .collect();
+        let answered =
+            !saved.runs.is_empty() && saved.runs.iter().all(|r| verdicts.contains_key(r));
+        if answered {
+            let place = self.worktrees.place(task_id).await?;
+            let unchanged = match &saved.before {
+                Some(b) => self.worktrees.state_of(&place).await == *b,
+                None => true,
+            };
+            if unchanged {
+                tracing::info!(
+                    task = task_id,
+                    "judging a verification a daemon restart cut short"
+                );
+                let panel = Panel {
+                    id: 0,
+                    runs: saved.runs,
+                    verdicts,
+                    silent: HashSet::new(),
+                    models: saved.models,
+                    brief: String::new(),
+                    before: saved.before.unwrap_or_default(),
+                    retried: true,
+                    starting: false,
+                };
+                let out = self.judged(task_id, &panel).await;
+                self.saved.forget(task_id);
+                return out;
+            }
+        }
+        tracing::info!(
+            task = task_id,
+            "verifying again after a daemon restart cut it short"
+        );
+        self.saved.forget(task_id);
+        let models = (!saved.models.is_empty()).then_some(saved.models);
+        self.verify(task_id, None, models.as_deref())
+            .await
+            .map(|_| ())
     }
 
     /// A verifier changed the worktree it was judging: its verdict counts for nothing.
@@ -1094,6 +1211,10 @@ impl Domain for Verify {
             .bus
             .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
         self.lock().subs.extend([on_commit, on_run]);
+        let pending = self.saved.load();
+        if !pending.is_empty() {
+            tokio::spawn(Arc::clone(&self).recover(pending));
+        }
         Box::pin(async { Ok(()) })
     }
 

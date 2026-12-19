@@ -1,8 +1,37 @@
 // Golden data for the Rust port of the Claude Code adapter: the frozen TS adapter's own output for
-// a set of inputs. Regenerate with
+// a set of inputs, plus the deliberate differences in rustOnly below. Regenerate with
 //   node rust/crates/captain-adapters/tests/golden/gen.ts > rust/crates/captain-adapters/tests/golden/claude-code.json
 // The Rust tests (tests/golden.rs) must reproduce every value exactly.
 import { claudeCodeAdapter } from '../../../../../packages/adapters/src/index.ts';
+
+// Where Rust deliberately differs from the frozen TS adapter, applied on top of its output.
+// The sandbox also closes the database, every run's directory (other runs' mcp.json hold their
+// run tokens), the spool, logs and backups, and denies edits to connectors.json.
+function rustOnly(plan: any): any {
+  const home = '/Users/l/.captain';
+  const files = ['captain.db', 'captain.db-wal', 'captain.db-shm'].map((f) => `${home}/${f}`);
+  const dirs = ['secrets', 'runs', 'spool', 'logs', 'backups'].map((d) => `${home}/${d}`);
+  for (const f of plan.setupFiles ?? []) {
+    if (!String(f.path).endsWith('/claude-settings.json')) continue;
+    const s = JSON.parse(f.content);
+    const fsys = s.sandbox?.filesystem;
+    if (fsys === undefined) continue;
+    const secrets = fsys.denyRead.filter((p: string) => !dirs.includes(p));
+    secrets.splice(2, 0, ...files);
+    fsys.denyRead = [...secrets, ...dirs];
+    const deny: string[] = s.permissions.deny;
+    const tail = deny.slice(deny.indexOf(`Edit(/${home}/config.json)`) + 1);
+    s.permissions.deny = [
+      ...secrets.flatMap((p: string) => [`Read(/${p})`, `Edit(/${p})`]),
+      ...dirs.flatMap((p) => [`Read(/${p}/**)`, `Edit(/${p}/**)`]),
+      `Edit(/${home}/config.json)`,
+      `Edit(/${home}/connectors.json)`,
+      ...tail,
+    ];
+    f.content = JSON.stringify(s, null, 2) + '\n';
+  }
+  return plan;
+}
 
 const long = 'x'.repeat(3990) + '中文内容'.repeat(10);
 const sandbox = {
@@ -83,7 +112,7 @@ const specs: Record<string, any> = {
   plainLeader: { ...base, role: 'leader', place: 'plain', brief: 'Lead.', agentPath: '/opt/claude', policy: {} },
 };
 const plans: Record<string, unknown> = {};
-for (const [name, spec] of Object.entries(specs)) plans[name] = claudeCodeAdapter.plan(spec);
+for (const [name, spec] of Object.entries(specs)) plans[name] = rustOnly(claudeCodeAdapter.plan(spec));
 
 const tooLong = (() => {
   try {
