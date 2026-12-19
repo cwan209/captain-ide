@@ -22,7 +22,7 @@ export const test = base.extend<{ worldOptions: WorldOptions; w: World; app: Pag
       await w.close();
     }
   },
-  app: async ({ page, w }, use) => {
+  app: async ({ page, w }, use, testInfo) => {
     const problems: string[] = [];
     page.on('console', (m) => {
       if (m.type() === 'error') problems.push(`${m.text()} ${m.location().url}`);
@@ -35,6 +35,10 @@ export const test = base.extend<{ worldOptions: WorldOptions; w: World; app: Pag
     await page.goto(url);
     await expect(page.getByText(/daemon · epoch/)).toBeVisible();
     await use(page);
+    // CI keeps the error context only as an artifact; the page's own words in the log are quicker.
+    if (testInfo.status !== testInfo.expectedStatus) {
+      process.stdout.write(`page text at failure:\n${await page.locator('body').innerText()}\n`);
+    }
     expect(problems, 'console errors or CSP violations').toEqual([]);
   },
 });
