@@ -49,6 +49,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(16, "run_purpose", "0016_run_purpose.sql"),
     // Rust only from here: the TS daemon refuses v17+ (rollback = restore the pre-switch backup).
     migration!(17, "trials", "0017_trials.sql"),
+    migration!(18, "wiki", "0018_wiki.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.
@@ -173,7 +174,9 @@ impl Core {
     pub fn dump_tables(&self) -> Result<BTreeMap<String, Vec<Obj>>> {
         let names = crate::sql::pluck_strings(
             &self.conn,
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            // Plain tables only: the wiki's FTS index and its shadow tables are derived data.
+            "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'
+             AND name NOT LIKE 'sqlite_%' ORDER BY name",
             &[],
         )?;
         let mut out = BTreeMap::new();

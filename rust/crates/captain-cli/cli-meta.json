@@ -1,6 +1,27 @@
 {
-  "protocol": "1.21.0",
+  "protocol": "1.22.0",
   "methods": {
+    "artifact.add": {
+      "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
+      "examples": [
+        "capi artifact add docs/bench.md --task-id t_9c1d --kind report --title \"Load test\""
+      ],
+      "hidden": false
+    },
+    "artifact.list": {
+      "summary": "A task's artifacts, or a whole tree's with --root-id, newest first.",
+      "examples": [
+        "capi artifact list --root-id t_9c1d --json"
+      ],
+      "hidden": false
+    },
+    "artifact.set": {
+      "summary": "Change an artifact's state (draft → final) or title.",
+      "examples": [
+        "capi artifact set af_3e2f --state final"
+      ],
+      "hidden": false
+    },
     "ask.answer": {
       "summary": "Answer an ask. Answering a question also records a decision in the wiki.",
       "examples": [
@@ -688,7 +709,7 @@
       "hidden": false
     },
     "task.log": {
-      "summary": "Append a progress note or a piece of evidence to a task. To read them: capi task history.",
+      "summary": "Append a progress note or a piece of evidence to a task.",
       "examples": [
         "capi task log t_9c1d --kind evidence --text \"all 42 tests pass\""
       ],
@@ -878,6 +899,64 @@
       "summary": "Browser sessions that are signed in.",
       "examples": [
         "capi web sessions"
+      ],
+      "hidden": false
+    },
+    "wiki.create": {
+      "summary": "Write a new page. With --task-id it is linked as made from that task and listed among its artifacts.",
+      "examples": [
+        "capi wiki create \"Cache: SQLite, not Redis\" --kind design --body-file notes.md --task-id t_9c1d"
+      ],
+      "hidden": false
+    },
+    "wiki.edit": {
+      "summary": "Change a page. Name the version you read; a newer one is a conflict.",
+      "examples": [
+        "capi wiki edit w_4a1b --expect-version 3 --body-file page.md"
+      ],
+      "hidden": false
+    },
+    "wiki.link": {
+      "summary": "Link a page to a task. `uses`: the task relies on the page (it goes into its brief). `source`: the page came from the task.",
+      "examples": [
+        "capi wiki link w_4a1b --task-id t_9c1d --role uses"
+      ],
+      "hidden": false
+    },
+    "wiki.list": {
+      "summary": "Wiki pages, newest change first. Superseded pages are listed too, marked.",
+      "examples": [
+        "capi wiki list --kind decision --json",
+        "capi wiki list --task-id t_9c1d"
+      ],
+      "hidden": false
+    },
+    "wiki.search": {
+      "summary": "Full-text search over titles and bodies, superseded pages included (marked). Any language.",
+      "examples": [
+        "capi wiki search \"postgres cache\""
+      ],
+      "hidden": false
+    },
+    "wiki.show": {
+      "summary": "One page with its links to tasks, artifacts and other pages, both ways.",
+      "examples": [
+        "capi wiki show w_4a1b",
+        "capi wiki show cache-choice"
+      ],
+      "hidden": false
+    },
+    "wiki.supersede": {
+      "summary": "Mark a page replaced by another, and why. It stays readable and searchable.",
+      "examples": [
+        "capi wiki supersede w_4a1b --by w_7c2d --reason \"moved to Postgres after load test\""
+      ],
+      "hidden": false
+    },
+    "wiki.unlink": {
+      "summary": "Remove a link between a page and a task.",
+      "examples": [
+        "capi wiki unlink w_4a1b --task-id t_9c1d"
       ],
       "hidden": false
     }
