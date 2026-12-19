@@ -140,10 +140,17 @@ impl std::fmt::Debug for Connectors {
 pub struct AddParams {
     pub name: String,
     pub url: String,
+    /// TS (zod) defaults this to the Captain alone: a connector logs in as the person, so no other
+    /// role gets its tools unless asked for (#249: `connector add` without --roles failed).
+    #[serde(default = "default_roles")]
     pub roles: Vec<AgentRole>,
     pub auto_approve: Option<Vec<String>>,
     pub client_id: Option<String>,
     pub scopes: Option<Vec<String>>,
+}
+
+fn default_roles() -> Vec<AgentRole> {
+    vec![AgentRole::Captain]
 }
 
 #[derive(Debug, Deserialize)]
