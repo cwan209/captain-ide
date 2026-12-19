@@ -12,6 +12,7 @@ pub mod asks;
 pub mod askview;
 pub mod code;
 pub mod comments;
+pub mod editor;
 pub mod markdown;
 pub mod plan;
 pub mod plandata;
@@ -109,6 +110,12 @@ pub enum Effect {
     Open {
         tab: &'static str,
         cmd: String,
+    },
+    /// Open `text` in the person's `$VISUAL`/`$EDITOR`; [`View::reply`] gets what was saved, as
+    /// a JSON string, under `tag`.
+    Edit {
+        tag: String,
+        text: String,
     },
     Many(Vec<Effect>),
     Quit,
@@ -285,6 +292,10 @@ pub enum Out {
         select: Option<String>,
     },
     FocusAgent,
+    Edit {
+        reply: (usize, String),
+        text: String,
+    },
     Quit,
 }
 

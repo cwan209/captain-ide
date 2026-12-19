@@ -88,6 +88,7 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
     // Comments, plans and verdicts are published as `task` events: the store's own topics carry
     // them, and Data::bumps counts every event for views that fetch their own data.
     let sel_env = env.clone();
+    let editor = super::editor::command(env.get("VISUAL"), env.get("EDITOR"));
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
@@ -107,6 +108,8 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
         store,
         mux,
         waiting: Vec::new(),
+        editor,
+        redraw: false,
     };
     let mut clicks = Clicks::default();
     // The agent pane next to the page shows the selected node's terminal (T3).
@@ -154,8 +157,9 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             page.sel(&data).clone_into(&mut pointed);
             super::super::follow::point_at(&sel_env, &page.root, &pointed);
         }
-        if dirty {
-            term.draw(|f| page.draw(f, &data)).map_err(|e| io_err(&e))?;
+        let repaint = std::mem::take(&mut host.redraw);
+        if repaint || dirty {
+            draw(&mut term, &mut page, &data, repaint)?;
             dirty = false;
         }
         // Everything already typed is handled before the next draw: under load a draw can take
@@ -184,12 +188,32 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
     }
 }
 
+/// Draws the page; after an editor had the terminal, a blank frame first, so the next one
+/// writes every cell it left behind (`Terminal::clear` asks the terminal for the cursor, which can
+/// time out).
+fn draw(
+    term: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    page: &mut Page,
+    data: &Data,
+    repaint: bool,
+) -> Result<(), CaptainError> {
+    if repaint {
+        term.draw(|f| f.render_widget(ratatui::widgets::Clear, f.area()))
+            .map_err(|e| io_err(&e))?;
+    }
+    term.draw(|f| page.draw(f, data)).map_err(|e| io_err(&e))?;
+    Ok(())
+}
+
 /// Carries out what the page asks: calls to the daemon, windows and focus through the mux.
 #[derive(Debug)]
 struct Host {
     store: Store,
     mux: Option<PathBuf>,
     waiting: Vec<Waiting>,
+    editor: Vec<String>,
+    /// The terminal was lent to an editor: draw every cell again.
+    redraw: bool,
 }
 
 impl Host {
@@ -279,6 +303,17 @@ impl Host {
                     "单独运行时没有别的窗口可开（在 capi tui 里才行）。".into(),
                 ]),
             },
+            Out::Edit { reply, text } => {
+                let r = super::editor::edit(&self.editor, &text)
+                    .map(Value::String)
+                    .map_err(|e| CaptainError::new(ErrorCode::Usage, e));
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(r);
+                self.waiting
+                    .push((None, Some(reply), page.notice.clone(), rx));
+                self.redraw = true;
+                None
+            }
             Out::FocusAgent => match &self.mux {
                 Some(sock) => crate::local::tui::focus_agent(sock, &page.root)
                     .err()

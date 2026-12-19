@@ -15,6 +15,7 @@ pub mod buttons;
 pub mod connectors;
 pub mod edit;
 pub mod follow;
+pub mod loose;
 pub mod model;
 pub mod newtask;
 pub mod sidebar;
@@ -145,6 +146,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
     let mut dirty = true;
     let mut shown: Option<Notice> = None;
     let mut shown_at = Instant::now();
+    let mut answering: Option<loose::Answer> = None;
     loop {
         while let Ok(d) = store.updates.try_recv() {
             data = d;
@@ -165,13 +167,22 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             dirty = true;
         }
         if dirty {
-            term.draw(|f| ui.draw(f, &data)).map_err(|e| io_err(&e))?;
+            term.draw(|f| {
+                ui.draw(f, &data);
+                if let Some(a) = &answering {
+                    a.draw(f, f.area());
+                }
+            })
+            .map_err(|e| io_err(&e))?;
             dirty = false;
         }
         if !event::poll(Duration::from_millis(50)).map_err(|e| io_err(&e))? {
             continue;
         }
         let effect = match event::read().map_err(|e| io_err(&e))? {
+            Event::Key(k) if k.kind != KeyEventKind::Release && answering.is_some() => {
+                answer_key(&mut answering, &k)
+            }
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 key_of(k.code, k.modifiers).map_or(Effect::None, |key| ui.key(&data, &key))
             }
@@ -194,6 +205,9 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             Effect::None => {}
             Effect::Quit => return Ok(0),
             Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id),
+            Effect::Answer(id) => {
+                answering = data.asks().find(|a| a.id == id).map(loose::Answer::new);
+            }
             Effect::Call {
                 label,
                 method,
@@ -208,6 +222,29 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
                     });
                 }
             },
+        }
+    }
+}
+
+/// A key while the answer box is open: it takes every key; ⏎ sends through the sidebar's calls.
+fn answer_key(answering: &mut Option<loose::Answer>, k: &crossterm::event::KeyEvent) -> Effect {
+    let Some(a) = answering else {
+        return Effect::None;
+    };
+    match a.key(k) {
+        loose::Step::Stay => Effect::None,
+        loose::Step::Cancel => {
+            *answering = None;
+            Effect::None
+        }
+        loose::Step::Send { ask, text } => {
+            *answering = None;
+            Effect::Call {
+                label: "回答".into(),
+                method: "ask.answer",
+                params: serde_json::json!({"id": ask, "text": text}),
+                confirmed: false,
+            }
         }
     }
 }
