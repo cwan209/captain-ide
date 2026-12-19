@@ -45,10 +45,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('按钮导航');
 
       await press(tui, '[🆕 新任务 n]');
-      await tui.waitFor('新主任务（草稿');
+      await tui.waitFor((s) => s.includes('┌ 新主任务') && s.includes('Esc 取消'));
       // Esc leaves the form; its window closes.
       tui.write(ESC);
-      await tui.waitFor((s) => !s.includes('新主任务（草稿') && s.includes('[📂 打开 ⏎]'));
+      await tui.waitFor((s) => !s.includes('┌ 新主任务') && s.includes('[📂 打开 ⏎]'));
 
       await press(tui, '[📂 打开 ⏎]');
       await tui.waitFor('🌳1 任务');
