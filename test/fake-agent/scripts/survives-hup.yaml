@@ -1,0 +1,6 @@
+# Works quietly and outlives a closed terminal (a daemon that died): the process a copied home's
+# daemon must not kill and the original's daemon must reap.
+on_sighup: ignore
+steps:
+  - print: 'Working…'
+  - sleep: 1h
