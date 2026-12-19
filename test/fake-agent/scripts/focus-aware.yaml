@@ -1,0 +1,3 @@
+# Asks its terminal for focus reports, as Claude Code does (DECSET 1004), then idles (#250).
+- print: "\e[?1004h"
+- stop: 'Ready.'

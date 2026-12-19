@@ -432,6 +432,24 @@ async fn watch_methods_through_the_protocol() {
         hits,
         json!({"hits": [{"subscriptionId": id, "taskId": t.id, "actions": ["ask_user", "notify"]}]})
     );
+    // Trust is opt-in: a change that doesn't say it is trusted wakes no one either.
+    for (data, first) in [
+        (json!({}), "ask_user"),
+        (json!({"trusted": "yes"}), "ask_user"),
+        (json!({"trusted": true}), "wake_run"),
+    ] {
+        let hits = h
+            .ok(
+                "watch.test",
+                json!({"source": "gh", "event": {"kind": "pr.ci_failed", "data": data}}),
+            )
+            .await;
+        assert_eq!(
+            hits["hits"][0]["actions"],
+            json!([first, "notify"]),
+            "{data}"
+        );
+    }
     let list = h.ok("watch.list", json!({"taskId": t.id})).await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     assert_eq!(

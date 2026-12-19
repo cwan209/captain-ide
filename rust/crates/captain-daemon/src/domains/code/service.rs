@@ -241,17 +241,17 @@ impl Code {
         Arc::new(Self { store, worktrees })
     }
 
-    fn opts(&self, timeout: Option<Duration>) -> GitOptions {
+    fn opts(&self, cwd: &str, timeout: Option<Duration>) -> GitOptions {
         GitOptions {
             timeout,
-            ..self.worktrees.git_options()
+            ..self.worktrees.git_options(Path::new(cwd))
         }
     }
 
     async fn g(&self, cwd: &str, args: &[&str]) -> Result<String, CaptainError> {
         let mut all = vec!["--literal-pathspecs"];
         all.extend_from_slice(args);
-        git_ok(Path::new(cwd), &all, &self.opts(None))
+        git_ok(Path::new(cwd), &all, &self.opts(cwd, None))
             .await
             .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))
     }
@@ -264,42 +264,13 @@ impl Code {
     ) -> crate::domains::proc::Output {
         let mut all = vec!["--literal-pathspecs"];
         all.extend_from_slice(args);
-        git(Path::new(cwd), &all, &self.opts(timeout)).await
+        git(Path::new(cwd), &all, &self.opts(cwd, timeout)).await
     }
 
-    /// `-c` overrides that switch off every filter driver the repository configures. Reading a
-    /// working tree may run a clean filter, and the agent can write the repository's config.
+    /// `-c` overrides that switch off every filter driver configured: reading a working tree may
+    /// run a clean filter.
     async fn no_filters(&self, cwd: &str) -> Vec<String> {
-        let r = git(
-            Path::new(cwd),
-            &["config", "--name-only", "--get-regexp", "^filter\\."],
-            &self.opts(None),
-        )
-        .await;
-        let mut names = BTreeSet::new();
-        for key in r.stdout.split('\n') {
-            let key = key.trim();
-            if let Some(rest) = key.strip_prefix("filter.")
-                && let Some((name, last)) = rest.rsplit_once('.')
-                && !name.is_empty()
-                && !last.is_empty()
-            {
-                names.insert(name.to_owned());
-            }
-        }
-        names
-            .into_iter()
-            .flat_map(|n| {
-                let mut out = Vec::new();
-                for k in ["clean", "smudge", "process"] {
-                    out.push("-c".to_owned());
-                    out.push(format!("filter.{n}.{k}="));
-                }
-                out.push("-c".to_owned());
-                out.push(format!("filter.{n}.required=false"));
-                out
-            })
-            .collect()
+        self.worktrees.no_filters(Path::new(cwd)).await
     }
 
     // --- code.diff -------------------------------------------------------------------------------
@@ -674,7 +645,7 @@ impl Code {
             args.push(fmt);
             args.push("-z");
             args.extend_from_slice(range);
-            let opts = self.opts(None);
+            let opts = self.opts(cwd, None);
             async move {
                 git_ok(Path::new(cwd), &args, &opts)
                     .await
@@ -775,7 +746,7 @@ impl Code {
                 &f.path,
             ]);
             // --no-index exits 1 when the files differ, which is the point here.
-            let r = git(Path::new(&c.cwd), &args, &self.opts(None)).await;
+            let r = git(Path::new(&c.cwd), &args, &self.opts(&c.cwd, None)).await;
             if r.code > 1 {
                 return Err(CaptainError::new(
                     ErrorCode::Internal,
@@ -802,7 +773,7 @@ impl Code {
                 args.push(old);
             }
             args.push(&f.path);
-            git_ok(Path::new(&c.cwd), &args, &self.opts(None))
+            git_ok(Path::new(&c.cwd), &args, &self.opts(&c.cwd, None))
                 .await
                 .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?
         };

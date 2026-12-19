@@ -351,9 +351,11 @@ impl Tasks {
         let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
         if !dry {
             // Before the job: git refuses to delete a branch a worktree still has checked out.
+            // Their rows are gone now, so these are found through the repository, not pinned by
+            // row (`remove` does that).
             for (path, _) in &trials {
                 let path = Path::new(path);
-                if self.worktrees.is_worktree(path).await
+                if path.exists()
                     && let Err(e) = self.worktrees.remove(path, true).await
                 {
                     tracing::warn!(path = %path.display(), error = %e, "trial worktree not removed");

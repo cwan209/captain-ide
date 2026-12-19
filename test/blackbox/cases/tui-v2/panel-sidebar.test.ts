@@ -63,5 +63,21 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       );
       side.kill();
     });
+
+    test('a stopped daemon reads as 未连接 with the whole reason, then reconnects (#261)', async () => {
+      const w = await world({});
+      await w.capJson`task new ${'上线个人博客'}`;
+      const side = ptyCapi(w, ['panel', 'sidebar'], { cols: 32, rows: 16 });
+      await side.waitFor('上线个人博客');
+      await w.daemon.stop();
+      // The 32-column title used to hold the raw English error, cut: "未连接 captaind is not".
+      await side.waitFor('未连接，重试中');
+      expect(side.screen().split('\n')[0]).not.toMatch(/[a-z]{3}/);
+      await side.waitFor('每秒自动重试');
+      await side.waitFor('is not running');
+      await w.daemon.start();
+      await side.waitFor((s) => !s.includes('未连接'), 15_000);
+      side.kill();
+    });
   },
 );

@@ -33,6 +33,7 @@ async function until<T>(fn: () => Promise<T | undefined> | T | undefined, ms = 3
 
 const PREFIX = '\x02';
 const DOWN = '\x1b[B';
+const UP = '\x1b[A';
 
 const takenOver = async (w: World, id: string): Promise<boolean> =>
   (await w.capJson<{ run: Run }>`run get ${id}`).run.takenOver;
@@ -69,6 +70,23 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // The fake agent does not echo; its answer shows in the pane.
       await tui.waitFor('ok');
 
+      // Up to the page in the same window hands it back (#250).
+      tui.write(`${PREFIX}${UP}`);
+      await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
+      // ⏎ on the page goes into the terminal, as the dogfood did it; up again hands it back.
+      tui.write('\r');
+      await until(async () => ((await takenOver(w, run.id)) ? true : undefined));
+      tui.write('typed after enter\r');
+      await until(() =>
+        w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes('typed after enter'))
+          ? true
+          : undefined,
+      );
+      tui.write(`${PREFIX}${UP}`);
+      await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
+      tui.write(`${PREFIX}${DOWN}`);
+      await until(async () => ((await takenOver(w, run.id)) ? true : undefined));
+
       // Back to Home: the agent pane loses focus and hands the run back.
       tui.write(`${PREFIX}0`);
       await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
@@ -81,6 +99,35 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
       // The agent carries on through all of it.
       expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.endedAt).toBeNull();
+    });
+
+    test('a run that asks for focus reports is still handed back when focus leaves (#250)', async () => {
+      // Claude Code turns focus reports on itself: leaving the pane then sends the run a focus
+      // report too, which must not read as typing and take the run straight back.
+      const w = await world({ agents: { worker: 'focus-aware' } });
+      servers.push(`${w.home}/mux/sock`);
+      const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Focus task'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
+      await tui.waitFor('Focus task');
+      tui.write('\r');
+      await tui.waitFor('Ready.');
+      tui.write(`${PREFIX}${DOWN}`);
+      await until(async () => ((await takenOver(w, run.id)) ? true : undefined));
+      tui.write('hi\r');
+      await until(() =>
+        w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes('hi'))
+          ? true
+          : undefined,
+      );
+      tui.write(`${PREFIX}${UP}`);
+      await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
+      // And it stays handed back.
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(await takenOver(w, run.id)).toBe(false);
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
     });
   },
 );

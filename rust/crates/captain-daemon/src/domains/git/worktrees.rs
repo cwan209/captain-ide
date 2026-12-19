@@ -20,7 +20,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
 use serde_json::json;
 
-use super::cmd::{GitOptions, git, git_ok};
+use super::cmd::{GitOptions, GitPin, git, git_ok};
 use crate::domain::BoxFuture;
 use crate::domains::proc::Output;
 use crate::store::Store;
@@ -246,21 +246,101 @@ impl Worktrees {
         &self.d.workspace
     }
 
-    /// The options git runs with, for other read-only git callers (code.*).
+    /// The options git runs with in `cwd`, for every git caller (code.*, ship): pinned to the
+    /// repository the daemon recorded when `cwd` is a task's directory or a repository's top level.
     #[must_use]
-    pub fn git_options(&self) -> GitOptions {
+    pub fn git_options(&self, cwd: &Path) -> GitOptions {
         GitOptions {
             env: self.d.git_env.clone(),
-            timeout: None,
+            pin: self.pin_for(cwd),
+            ..GitOptions::default()
         }
     }
 
+    /// We pin rather than check the `.git` and `commondir` files and refuse: a check reads files
+    /// the agent can rewrite between the check and git's own read, a pin never reads them.
+    fn pin_for(&self, cwd: &Path) -> Option<GitPin> {
+        if self.is_owned(cwd) {
+            return Some(self.pin_worktree(cwd).unwrap_or_else(GitPin::Refused));
+        }
+        // A directory the person named (the workspace, a task's `repo`): its own `.git`.
+        pin_repo(cwd).ok()
+    }
+
+    /// A task directory's repository comes from its worktree row, never from the directory.
+    fn pin_worktree(&self, path: &Path) -> Result<GitPin, String> {
+        let task_id = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(rec) = self
+            .record_of(&task_id)
+            .map_err(|e| e.body.message)?
+            .filter(|r| Path::new(&r.path) == path)
+        {
+            let repo = Path::new(&rec.repo);
+            return match self.picked_admin_name(&task_id) {
+                // A picked trial variant moved here: git still knows it by its first name.
+                Some(alt) if pin_worktree(repo, path).is_err() => {
+                    pin_worktree_as(repo, path, std::ffi::OsStr::new(&alt))
+                }
+                _ => pin_worktree(repo, path),
+            };
+        }
+        // A trial variant's worktree (§21.2): recorded on its trial, not as a task's.
+        if let Some(repo) = self.trial_variant_repo(&task_id, path) {
+            return pin_worktree(Path::new(&repo), path);
+        }
+        Err("no task worktree is recorded there".to_owned())
+    }
+
+    /// The admin name of a picked variant's worktree, now the task's: `<task>-try-<k>`.
+    fn picked_admin_name(&self, task_id: &str) -> Option<String> {
+        let trials = self.store().query(|c| c.trials_of_task(task_id)).ok()?;
+        trials
+            .iter()
+            .find(|t| t.trial.state == captain_core::TrialState::Picked)
+            .and_then(|t| t.trial.picked_variant)
+            .map(|k| format!("{task_id}-try-{k}"))
+    }
+
+    /// The repository of the trial variant whose worktree `name` (`<task>-try-<k>`) is at `path`:
+    /// the task's recorded one, else its tree's as configured. Never read from the directory.
+    fn trial_variant_repo(&self, name: &str, path: &Path) -> Option<String> {
+        let (task_id, k) = name.rsplit_once("-try-")?;
+        if k.is_empty() || !k.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let trials = self.store().query(|c| c.trials_of_task(task_id)).ok()?;
+        let known = trials
+            .iter()
+            .flat_map(|t| &t.variants)
+            .any(|v| Path::new(&v.worktree_path) == path);
+        if !known {
+            return None;
+        }
+        if let Ok(Some(rec)) = self.record_of(task_id) {
+            return Some(rec.repo);
+        }
+        let root = self.root_of(task_id).ok()?;
+        if root.no_repo {
+            return None;
+        }
+        let dir = match root.repo.as_deref() {
+            None => self.d.workspace.clone(),
+            Some(r) if r.starts_with('/') => PathBuf::from(r),
+            Some(r) => self.d.workspace.join(r),
+        };
+        pin_repo(&dir).ok()?;
+        Some(dir.to_string_lossy().into_owned())
+    }
+
     async fn g(&self, cwd: &Path, args: &[&str]) -> Result<String, CaptainError> {
-        Ok(Box::pin(git_ok(cwd, args, &self.git_options())).await?)
+        Ok(Box::pin(git_ok(cwd, args, &self.git_options(cwd))).await?)
     }
 
     async fn raw(&self, cwd: &Path, args: &[&str]) -> Output {
-        Box::pin(git(cwd, args, &self.git_options())).await
+        Box::pin(git(cwd, args, &self.git_options(cwd))).await
     }
 
     fn store(&self) -> &Store {
@@ -276,7 +356,8 @@ impl Worktrees {
     }
 
     /// The repository's common git directory for a working directory, absolute; `None` outside a
-    /// repository. The agent sandbox needs it: a worktree commits into it (§22.2).
+    /// repository. The agent sandbox needs it: a worktree commits into it (§22.2). Pinned, so an
+    /// agent that rewrote its `.git` file cannot choose the next run's writable directory.
     pub async fn common_dir(&self, cwd: &Path) -> Option<String> {
         let r = self
             .raw(
@@ -462,6 +543,15 @@ impl Worktrees {
             .await?;
             sha
         };
+        // git names the admin directory after the path, with a number added when the name is
+        // taken (an agent can make `<common>/worktrees/<future task>`): every later call pins
+        // the plain name, so it must be this worktree's.
+        if let Err(e) = check_registered(Path::new(&path), repo_p) {
+            let _ = self
+                .raw(repo_p, &["worktree", "remove", "--force", &path])
+                .await;
+            return Err(CaptainError::new(ErrorCode::Conflict, e));
+        }
         let p = RecordWorktreeParams {
             task_id: task_id.to_owned(),
             repo: repo.clone(),
@@ -813,9 +903,9 @@ impl Worktrees {
     /// missed a verifier's edit to it (#177).
     pub async fn state(&self, path: &Path) -> String {
         let head = self.raw(path, &["rev-parse", "HEAD"]).await;
-        let status = self
-            .raw(path, &["status", "--porcelain", "--untracked-files=all"])
-            .await;
+        let mut args = self.no_filters(path).await;
+        args.extend(["status", "--porcelain", "--untracked-files=all"].map(str::to_owned));
+        let status = self.raw(path, &refs(&args)).await;
         let lines: Vec<&str> = status
             .stdout
             .split('\n')
@@ -993,7 +1083,9 @@ impl Worktrees {
         ))
     }
 
-    /// The repository a worktree directory belongs to: its row, else git's own record in it.
+    /// The repository a worktree directory belongs to: its row, else a repository Captain knows
+    /// (the workspace's, or one a row names) that has it registered. Never the one its `.git`
+    /// file names: an agent writes that.
     async fn repo_of_worktree(&self, path: &Path) -> Result<Option<String>, CaptainError> {
         let all = self.store().query(captain_core::Core::worktrees_all)?;
         if let Some(r) = all.iter().find(|w| Path::new(&w.path) == path) {
@@ -1002,10 +1094,15 @@ impl Worktrees {
         if !exists(path) {
             return Ok(None);
         }
-        Ok(match self.common_dir(path).await {
-            Some(c) if !same_path(Path::new(&c), &path.join(".git")) => Some(c),
-            _ => None,
-        })
+        let mut known: Vec<String> = all.into_iter().map(|w| w.repo).collect();
+        if let Ok(ws) = self.resolve_repo(None).await {
+            known.push(ws);
+        }
+        known.sort();
+        known.dedup();
+        Ok(known
+            .into_iter()
+            .find(|r| check_registered(path, Path::new(r)).is_ok()))
     }
 
     /// The default branch: origin/HEAD's name when set, else main/master, else HEAD. Local first.
@@ -1085,8 +1182,30 @@ impl Worktrees {
         if !exists(path) {
             return false;
         }
+        if self.is_owned(path) {
+            // Pinned, git reports the work tree it was given: ask whether the pin holds instead.
+            return self.pin_worktree(path).is_ok()
+                && self
+                    .raw(path, &["rev-parse", "--verify", "HEAD"])
+                    .await
+                    .code
+                    == 0;
+        }
         let r = self.raw(path, &["rev-parse", "--show-toplevel"]).await;
         r.code == 0 && !r.stdout.trim().is_empty() && same_path(Path::new(r.stdout.trim()), path)
+    }
+
+    /// `-c` overrides that switch off every filter driver configured, for calls that only read a
+    /// working tree (status). Checkout and merge keep them: they are the person's own (LFS), from
+    /// the config the pin makes git read.
+    pub async fn no_filters(&self, cwd: &Path) -> Vec<String> {
+        let r = self
+            .raw(
+                cwd,
+                &["config", "--name-only", "--get-regexp", "^filter\\."],
+            )
+            .await;
+        filter_overrides(&r.stdout)
     }
 
     /// Uncommitted and untracked files in a worktree; empty when it is gone.
@@ -1094,9 +1213,9 @@ impl Worktrees {
         if !exists(path) {
             return Ok(Vec::new());
         }
-        let out = self
-            .g(path, &["status", "--porcelain=v1", "--untracked-files=all"])
-            .await?;
+        let mut args = self.no_filters(path).await;
+        args.extend(["status", "--porcelain=v1", "--untracked-files=all"].map(str::to_owned));
+        let out = self.g(path, &refs(&args)).await?;
         Ok(if out.is_empty() {
             Vec::new()
         } else {
@@ -1413,6 +1532,14 @@ impl Worktrees {
         // Renaming a branch checked out in a worktree moves that worktree's HEAD with it.
         self.g(repo_p, &["branch", "-m", from_branch, &branch])
             .await?;
+        // A moved worktree keeps its first admin name; one re-made here gets the path's own. Either
+        // way it must be this directory's, or later pinned calls would use another's.
+        let moved_as = from_path.file_name().unwrap_or_default();
+        if check_registered(Path::new(&path), repo_p).is_err()
+            && let Err(e) = check_registered_as(Path::new(&path), repo_p, moved_as)
+        {
+            return Err(CaptainError::new(ErrorCode::Conflict, e));
+        }
         tracing::info!(task_id, from_branch, path, "trial variant adopted");
         self.record_adopted(task_id, &repo, &path, &branch, base_sha)
     }
@@ -1543,6 +1670,9 @@ impl Worktrees {
         };
         let mut names: Vec<String> = rd
             .filter_map(Result::ok)
+            // Only real directories: a link would hand `git worktree remove --force` and the
+            // removal below a path outside the worktrees directory.
+            .filter(|e| std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()))
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
@@ -1631,6 +1761,15 @@ impl Worktrees {
             &["worktree", "add", "--quiet", "-b", branch, path, sha],
         )
         .await?;
+        // As for a task's worktree: the admin directory must be this one's, not one an agent made
+        // ahead of it.
+        if let Err(e) = check_registered(Path::new(path), repo_p) {
+            let _ = self
+                .raw(repo_p, &["worktree", "remove", "--force", path])
+                .await;
+            let _ = self.raw(repo_p, &["branch", "-D", branch]).await;
+            return Err(CaptainError::new(ErrorCode::Conflict, e));
+        }
         Ok(())
     }
 
@@ -1674,6 +1813,137 @@ pub enum RepoOf<'a> {
         repo: Option<&'a str>,
         no_repo: bool,
     },
+}
+
+fn refs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+/// `-c` overrides that empty every filter driver named in `git config --name-only` output.
+#[must_use]
+pub fn filter_overrides(names: &str) -> Vec<String> {
+    let mut drivers = std::collections::BTreeSet::new();
+    for key in names.split('\n') {
+        if let Some(rest) = key.trim().strip_prefix("filter.")
+            && let Some((name, last)) = rest.rsplit_once('.')
+            && !name.is_empty()
+            && !last.is_empty()
+        {
+            drivers.insert(name.to_owned());
+        }
+    }
+    drivers
+        .into_iter()
+        .flat_map(|n| {
+            let mut out = Vec::new();
+            for k in ["clean", "smudge", "process"] {
+                out.push("-c".to_owned());
+                out.push(format!("filter.{n}.{k}="));
+            }
+            out.push("-c".to_owned());
+            out.push(format!("filter.{n}.required=false"));
+            out
+        })
+        .collect()
+}
+
+/// A repository's directories from its top level (or, bare, its git directory), read from that
+/// directory alone. A linked worktree's common directory is taken from where its git directory
+/// sits, not from its `commondir` file, which sits in the common directory agents can write.
+fn pin_repo(repo: &Path) -> Result<GitPin, String> {
+    let dotgit = repo.join(".git");
+    match std::fs::metadata(&dotgit) {
+        Ok(m) if m.is_dir() => Ok(GitPin::At {
+            git_dir: dotgit.clone(),
+            work_tree: Some(repo.to_path_buf()),
+            common_dir: dotgit,
+        }),
+        Ok(m) if m.is_file() => {
+            let git_dir = repo.join(read_gitfile(&dotgit)?);
+            let linked = git_dir
+                .parent()
+                .filter(|p| p.file_name().is_some_and(|n| n == "worktrees"))
+                .and_then(Path::parent)
+                .filter(|_| git_dir.join("commondir").is_file());
+            let common_dir = linked.map_or_else(|| git_dir.clone(), Path::to_path_buf);
+            Ok(GitPin::At {
+                git_dir,
+                work_tree: Some(repo.to_path_buf()),
+                common_dir,
+            })
+        }
+        _ if repo.join("HEAD").is_file() && repo.join("objects").is_dir() => Ok(GitPin::At {
+            git_dir: repo.to_path_buf(),
+            work_tree: None,
+            common_dir: repo.to_path_buf(),
+        }),
+        _ => Err(format!("{} is not a git repository", repo.display())),
+    }
+}
+
+/// A task worktree's directories: `<common>/worktrees/<its name>` of the recorded repository.
+fn pin_worktree(repo: &Path, path: &Path) -> Result<GitPin, String> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{} has no name", path.display()))?;
+    pin_worktree_as(repo, path, name)
+}
+
+/// As [`pin_worktree`], under an admin name other than the directory's own: a picked trial
+/// variant's worktree keeps the name git gave it where it was made (`<task>-try-<k>`).
+fn pin_worktree_as(repo: &Path, path: &Path, name: &std::ffi::OsStr) -> Result<GitPin, String> {
+    let GitPin::At { common_dir, .. } = pin_repo(repo)? else {
+        return Err(format!("{} is not a git repository", repo.display()));
+    };
+    let git_dir = common_dir.join("worktrees").join(name);
+    // A link here would point git at an index and HEAD outside the repository.
+    if !std::fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir()) {
+        return Err(format!(
+            "{} is not registered as a worktree of {}",
+            path.display(),
+            repo.display()
+        ));
+    }
+    Ok(GitPin::At {
+        git_dir,
+        work_tree: Some(path.to_path_buf()),
+        common_dir,
+    })
+}
+
+/// `path` is registered in `repo` under its own name: the admin directory's `gitdir` names it.
+fn check_registered(path: &Path, repo: &Path) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{} has no name", path.display()))?;
+    check_registered_as(path, repo, name)
+}
+
+fn check_registered_as(path: &Path, repo: &Path, name: &std::ffi::OsStr) -> Result<(), String> {
+    let GitPin::At { git_dir, .. } = pin_worktree_as(repo, path, name)? else {
+        return Err(format!("{} is not a git repository", repo.display()));
+    };
+    let back = std::fs::read_to_string(git_dir.join("gitdir")).map_err(|e| e.to_string())?;
+    let back = git_dir.join(back.trim());
+    if back.file_name().is_some_and(|n| n == ".git")
+        && back.parent().is_some_and(|p| same_path(p, path))
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is registered in {} under another name",
+            path.display(),
+            repo.display()
+        ))
+    }
+}
+
+fn read_gitfile(file: &Path) -> Result<PathBuf, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    text.trim()
+        .strip_prefix("gitdir:")
+        .map(|d| PathBuf::from(d.trim()))
+        .ok_or_else(|| format!("{} is not a gitfile", file.display()))
 }
 
 /// An empty leftover directory is removed; anything else is the person's to look at.
@@ -1812,7 +2082,7 @@ mod tests {
     use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
 
     struct Fx {
-        _dir: tempfile::TempDir,
+        tmp: tempfile::TempDir,
         store: Arc<Store>,
         wt: Arc<Worktrees>,
         problems: Arc<Mutex<Vec<MergeProblem>>>,
@@ -1836,7 +2106,7 @@ mod tests {
         let p2 = Arc::clone(&problems);
         wt.set_on_merge_problem(Arc::new(move |p| p2.lock().unwrap().push(p.clone())));
         Fx {
-            _dir: dir,
+            tmp: dir,
             store,
             wt,
             problems,
@@ -2057,15 +2327,84 @@ mod tests {
         );
     }
 
-    /// A variant worktree as trials make them: `<task>-try-<k>` cut at `base`.
-    fn variant(f: &Fx, task: &str, k: u32, base: &str) -> (String, String) {
-        let path = format!("{}-try-{k}", f.wt.path_for(task));
-        let branch = format!("captain/{task}-try-{k}");
-        sh_git(
-            f.wt.workspace(),
-            &["worktree", "add", "-q", "-b", &branch, &path, base],
-        );
-        (path, branch)
+    /// A finished trial of `n` variants as trials make them: worktrees `<task>-try-<k>` cut at
+    /// `base`, with their rows, so pinned git runs in them.
+    fn trial(f: &Fx, task: &str, base: &str, n: i64) -> (String, Vec<(String, String)>) {
+        use captain_core::domains::trials::{
+            CreateTrialParams, NewTrialVariant, VariantEndParams, VariantRunParams,
+        };
+        let mut out = Vec::new();
+        for k in 1..=n {
+            let path = format!("{}-try-{k}", f.wt.path_for(task));
+            let branch = format!("captain/{task}-try-{k}");
+            sh_git(
+                f.wt.workspace(),
+                &["worktree", "add", "-q", "-b", &branch, &path, base],
+            );
+            out.push((path, branch));
+        }
+        let p = CreateTrialParams {
+            task_id: task.to_owned(),
+            brief_snapshot: "b".into(),
+            brief_hash: "h".into(),
+            base_sha: base.to_owned(),
+            budget_usd: 1.0,
+            verifier_model: "haiku".into(),
+            variants: out
+                .iter()
+                .map(|(path, branch)| NewTrialVariant {
+                    model: "haiku".into(),
+                    effort: None,
+                    branch: branch.clone(),
+                    worktree_path: path.clone(),
+                })
+                .collect(),
+            id: None,
+        };
+        let id = f
+            .store
+            .command_as("user", |c, ctx| c.trial_create(ctx, &p))
+            .unwrap()
+            .trial
+            .trial
+            .id;
+        let elsewhere = create(&f.store, json!({"title": "runs"}));
+        for k in 1..=n {
+            let run = crate::testkit::live_run(
+                &f.store,
+                Some(&elsewhere.id),
+                captain_core::RunRole::Worker,
+            );
+            let rp = VariantRunParams {
+                trial_id: id.clone(),
+                variant: k,
+                run_id: run.id,
+            };
+            f.store
+                .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &rp))
+                .unwrap();
+            let ep = VariantEndParams {
+                trial_id: id.clone(),
+                variant: k,
+                outcome: Some(captain_core::TrialOutcome::Finished),
+                ..VariantEndParams::default()
+            };
+            f.store
+                .command_as("system", |c, ctx| c.trial_variant_end(ctx, &ep))
+                .unwrap();
+        }
+        (id, out)
+    }
+
+    fn picked(f: &Fx, trial_id: &str, k: i64) {
+        let p = captain_core::domains::trials::PickParams {
+            trial_id: trial_id.to_owned(),
+            variant: k,
+            reason: "test".into(),
+        };
+        f.store
+            .command_as("user", |c, ctx| c.trial_pick(ctx, &p))
+            .unwrap();
     }
 
     #[tokio::test]
@@ -2073,8 +2412,8 @@ mod tests {
         let f = fx();
         let t = create(&f.store, json!({"title": "t"}));
         let base = sh_git(f.wt.workspace(), &["rev-parse", "HEAD"]);
-        let (p1, b1) = variant(&f, &t.id, 1, &base);
-        let (p2, b2) = variant(&f, &t.id, 2, &base);
+        let (id, v) = trial(&f, &t.id, &base, 2);
+        let ((p1, b1), (p2, b2)) = (v[0].clone(), v[1].clone());
         commit_file(Path::new(&p1), "one.txt", "1\n");
         commit_file(Path::new(&p2), "two.txt", "2\n");
         std::fs::write(Path::new(&p1).join("wip.txt"), "uncommitted\n").unwrap();
@@ -2083,6 +2422,7 @@ mod tests {
             f.wt.adopt_variant(&t.id, Path::new(&p1), &b1, &base)
                 .await
                 .unwrap();
+        picked(&f, &id, 1);
         assert_eq!(w.path, f.wt.path_for(&t.id));
         assert_eq!(w.branch, format!("captain/{}", t.id));
         let here = Path::new(&w.path);
@@ -2112,6 +2452,7 @@ mod tests {
             f.wt.adopt_variant(&t.id, Path::new(&p2), &b2, &base)
                 .await
                 .unwrap();
+        picked(&f, &id, 2);
         let here = Path::new(&w.path);
         assert!(here.join("two.txt").exists());
         assert!(!here.join("one.txt").exists());
@@ -2129,7 +2470,8 @@ mod tests {
         let f = fx();
         let t = create(&f.store, json!({"title": "t"}));
         let own = f.wt.ensure(&t.id).await.unwrap();
-        let (p1, b1) = variant(&f, &t.id, 1, &own.base_sha);
+        let (_, v) = trial(&f, &t.id, &own.base_sha, 1);
+        let (p1, b1) = v[0].clone();
         commit_file(Path::new(&own.path), "mine.txt", "m\n");
         let e =
             f.wt.adopt_variant(&t.id, Path::new(&p1), &b1, &own.base_sha)
@@ -2141,7 +2483,8 @@ mod tests {
         // A worktree with nothing of its own is replaced.
         let t2 = create(&f.store, json!({"title": "t2"}));
         let own2 = f.wt.ensure(&t2.id).await.unwrap();
-        let (p2, b2) = variant(&f, &t2.id, 1, &own2.base_sha);
+        let (_, v) = trial(&f, &t2.id, &own2.base_sha, 1);
+        let (p2, b2) = v[0].clone();
         commit_file(Path::new(&p2), "v.txt", "v\n");
         let w =
             f.wt.adopt_variant(&t2.id, Path::new(&p2), &b2, &own2.base_sha)
@@ -2173,5 +2516,175 @@ mod tests {
         assert!(!is_sha("abc"));
         assert_eq!(status_path("R  a -> b"), None);
         assert_eq!(status_path("?? x y"), Some("x y"));
+    }
+
+    /// A git directory an agent could make: a copy of the real one whose config signs commits
+    /// and smudges every file with scripts that leave `marker`.
+    fn evil_gitdir(common: &Path, at: &Path, marker: &Path) {
+        let ok = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(common)
+            .arg(at)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let script = at.with_extension("sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch {}\ncat\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let cfg = at.join("config");
+        let cfg = cfg.to_str().unwrap();
+        let s = script.to_str().unwrap();
+        for (k, v) in [
+            ("commit.gpgsign", "true"),
+            ("gpg.format", "openpgp"),
+            ("gpg.program", s),
+            ("filter.evil.smudge", s),
+            ("filter.evil.clean", s),
+            ("core.editor", s),
+        ] {
+            sh_git(at, &["config", "--file", cfg, k, v]);
+        }
+        std::fs::create_dir_all(at.join("info")).unwrap();
+        std::fs::write(at.join("info/attributes"), "* filter=evil\n").unwrap();
+    }
+
+    /// Plain git in `dir`, as an agent or a careless caller would run it, leaves `marker`: the
+    /// redirection is real, so a test that sees no marker from the daemon means something.
+    fn redirection_works(dir: &Path, marker: &Path) {
+        let mut cmd = std::process::Command::new("git");
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(k);
+            }
+        }
+        let _ = cmd
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit-tree",
+                "-S",
+                "-m",
+                "probe",
+                "HEAD^{tree}",
+            ])
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(marker.exists(), "unpinned git did not use the fake gitdir");
+        std::fs::remove_file(marker).unwrap();
+    }
+
+    /// A finished subtask on `root`'s branch, ready to be merged; returns the parent worktree.
+    async fn ready_to_merge(f: &Fx) -> (Task, Task, EnsuredWorktree) {
+        let root = create(&f.store, json!({"title": "root"}));
+        let wr = f.wt.ensure(&root.id).await.unwrap();
+        let a = create(&f.store, json!({"title": "a", "parentId": root.id}));
+        let wa = f.wt.ensure(&a.id).await.unwrap();
+        commit_file(Path::new(&wa.path), "a.txt", "a\n");
+        set_intent(&f.store, &a.id, TaskIntent::Done);
+        (root, a, wr)
+    }
+
+    async fn assert_merged_without(f: &Fx, root: &Task, a: &Task, marker: &Path) {
+        let problems = f.wt.integrate(&root.id).await.unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        let rec = f
+            .store
+            .query(|c| c.worktree_for_task(&a.id))
+            .unwrap()
+            .unwrap();
+        assert!(rec.merged_sha.is_some(), "the subtask was merged");
+        assert!(!marker.exists(), "the fake gitdir's config ran");
+    }
+
+    #[tokio::test]
+    async fn a_redirected_gitfile_is_never_read() {
+        let f = fx();
+        let (root, a, wr) = ready_to_merge(&f).await;
+        let common = f.wt.workspace().join(".git");
+        let evil = f.tmp.path().join("evil");
+        let marker = f.tmp.path().join("pwned");
+        evil_gitdir(&common, &evil, &marker);
+        let wt = Path::new(&wr.path);
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", evil.display())).unwrap();
+        redirection_works(wt, &marker);
+        // The next run's sandbox gets the real common directory, not the agent's choice.
+        let got = f.wt.common_dir(wt).await.unwrap();
+        assert!(same_path(Path::new(&got), &common), "{got}");
+        assert!(f.wt.is_worktree(wt).await);
+        f.wt.state(wt).await;
+        assert_merged_without(&f, &root, &a, &marker).await;
+    }
+
+    #[tokio::test]
+    async fn a_redirected_commondir_is_never_read() {
+        let f = fx();
+        let (root, a, wr) = ready_to_merge(&f).await;
+        let common = f.wt.workspace().join(".git");
+        let evil = f.tmp.path().join("evil");
+        let marker = f.tmp.path().join("pwned");
+        evil_gitdir(&common, &evil, &marker);
+        let wt = Path::new(&wr.path);
+        let admin = common.join("worktrees").join(&root.id);
+        std::fs::write(admin.join("commondir"), format!("{}\n", evil.display())).unwrap();
+        redirection_works(wt, &marker);
+        // The main repository's own git directory takes a commondir file too.
+        std::fs::write(common.join("commondir"), format!("{}\n", evil.display())).unwrap();
+        redirection_works(f.wt.workspace(), &marker);
+        assert_merged_without(&f, &root, &a, &marker).await;
+        // A new worktree checks files out from the repository's own config.
+        let b = create(&f.store, json!({"title": "b"}));
+        f.wt.ensure(&b.id).await.unwrap();
+        assert!(!marker.exists(), "the fake gitdir's smudge filter ran");
+        std::fs::remove_file(common.join("commondir")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_taken_admin_name_is_refused() {
+        let f = fx();
+        let t = create(&f.store, json!({"title": "t"}));
+        // An agent made the directory git would register the next worktree under.
+        let admin = f.wt.workspace().join(".git/worktrees").join(&t.id);
+        std::fs::create_dir_all(&admin).unwrap();
+        // Pointing at a file that exists, so `worktree prune` keeps it.
+        let readme = f.wt.workspace().join("README.md");
+        std::fs::write(admin.join("gitdir"), format!("{}\n", readme.display())).unwrap();
+        let err = f.wt.ensure(&t.id).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Conflict, "{err:?}");
+        assert!(!Path::new(&f.wt.path_for(&t.id)).exists());
+    }
+
+    #[tokio::test]
+    async fn git_refuses_a_task_directory_without_a_row() {
+        let f = fx();
+        let stray = f.wt.path_for("stray");
+        std::fs::create_dir_all(&stray).unwrap();
+        let r = f.wt.raw(Path::new(&stray), &["status"]).await;
+        assert_eq!(r.code, crate::domains::git::cmd::REFUSED);
+    }
+
+    #[tokio::test]
+    async fn orphans_skip_links() {
+        let f = fx();
+        let t = create(&f.store, json!({"title": "t"}));
+        f.wt.ensure(&t.id).await.unwrap();
+        let outside = f.tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "x").unwrap();
+        let link = f.wt.path_for("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        std::fs::write(f.wt.path_for("file"), "x").unwrap();
+        assert!(f.wt.orphans().unwrap().is_empty());
+        assert!(!f.wt.remove_orphan(Path::new(&link)).await.unwrap());
+        assert!(outside.join("keep").exists());
     }
 }

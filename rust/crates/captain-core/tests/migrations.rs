@@ -148,6 +148,23 @@ fn newer_database_is_refused() {
 }
 
 #[test]
+fn database_files_are_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    fs::write(&path, b"").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let (_core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
+    for name in ["captain.db", "captain.db-wal", "captain.db-shm"] {
+        let mode = fs::metadata(dir.path().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+}
+
+#[test]
 fn v17_adds_only_the_trial_tables() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("captain.db");
