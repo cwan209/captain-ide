@@ -7,6 +7,9 @@ export function CaptainStatus() {
   const runs = useQuery('run.list', { live: true, limit: 50 }, ['run']);
   const captain = runs.data?.items.find((r) => r.role === 'captain') ?? null;
   const status = useQuery('captain.status', {}, ['captain']);
+  // Captain's spend across all its runs: a restart or checkpoint starts a new run (#349).
+  const spent = useQuery('run.cost', {}, ['run']);
+  const total = spent.data?.captain ?? null;
   const lastCheckpointAt = status.data?.lastCheckpointAt ?? null;
   return (
     <section className="home-card captain-status" aria-label="Captain status">
@@ -25,7 +28,12 @@ export function CaptainStatus() {
             )}
           </dd>
           <dt>cost</dt>
-          <dd className="mono">{cost(captain)}</dd>
+          <dd className="mono">
+            {total === null
+              ? cost(captain)
+              : cost({ costUsd: total.usd, costIsEstimate: total.isEstimate })}
+            {total === null ? null : <span className="muted"> · this run {cost(captain)}</span>}
+          </dd>
           <dt>checkpoint</dt>
           <dd className="mono">{checkpointAge(lastCheckpointAt)}</dd>
         </dl>

@@ -79,7 +79,7 @@ fn internal(msg: &str) -> CaptainError {
 
 /// Captain's own prefix keys, on top of the mux's tmux-like ones: `^b c` makes a new main task
 /// (a draft, as in the TS TUI; a plain shell is one `^b %` away), `^b h` lists archived tasks,
-/// `^b k` manages connectors (#260).
+/// `^b k` manages connectors (#260), `^b B` opens the browser version at the current page (§9.5).
 #[must_use]
 pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::server::Binding> {
     let bind = |name: &str, word: &str| captain_mux::server::Binding {
@@ -93,6 +93,7 @@ pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::serv
         ('c', bind("新主任务", "new")),
         ('h', bind("已归档", "archived")),
         ('k', bind("连接器", "connectors")),
+        ('B', bind("网页版", "web")),
     ]
     .into_iter()
     .collect()
@@ -409,6 +410,7 @@ mod tests {
         assert_eq!(b[&'c'].pane.argv, ["/c", "panel", "new"]);
         assert_eq!(b[&'h'].pane.argv, ["/c", "panel", "archived"]);
         assert_eq!(b[&'k'].pane.argv, ["/c", "panel", "connectors"]);
+        assert_eq!(b[&'B'].pane.argv, ["/c", "panel", "web"]);
     }
 
     #[test]
