@@ -17,7 +17,7 @@ use super::model::{Ask, AskTree, Data, Dep, Node, Run};
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
 const RECONNECT: Duration = Duration::from_secs(1);
-const TOPICS: [&str; 3] = ["task", "run", "ask"];
+const TOPICS: [&str; 4] = ["task", "run", "ask", "captain"];
 
 /// The live connection, shared with the panel so actions go out on it.
 pub type Shared = Arc<Mutex<Option<Arc<Connection>>>>;
@@ -35,6 +35,7 @@ struct Dirty {
     tree: bool,
     runs: bool,
     asks: bool,
+    captain: bool,
     /// An event only counted in `bumps`: send, nothing to fetch.
     other: bool,
 }
@@ -44,11 +45,12 @@ impl Dirty {
         tree: true,
         runs: true,
         asks: true,
+        captain: true,
         other: false,
     };
 
     const fn any(self) -> bool {
-        self.tree || self.runs || self.asks || self.other
+        self.tree || self.runs || self.asks || self.captain || self.other
     }
 }
 
@@ -139,10 +141,13 @@ fn session(
                 match ev.get("entity").and_then(Value::as_str) {
                     Some("task") => dirty.tree = true,
                     // A run's state shows in its node's display state and icon.
+                    // Captain's own run moves its status line too.
                     Some("run") => {
                         dirty.runs = true;
                         dirty.tree = true;
+                        dirty.captain = true;
                     }
+                    Some("captain") => dirty.captain = true,
                     Some("ask") => {
                         dirty.asks = true;
                         dirty.tree = true;
@@ -206,6 +211,9 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
     if dirty.runs {
         let runs: Runs = call(conn, "run.list", &json!({"limit": 500}))?;
         data.runs = runs.items.into_iter().map(|r| (r.id.clone(), r)).collect();
+    }
+    if dirty.captain {
+        data.captain = Some(call(conn, "captain.status", &json!({}))?);
     }
     if dirty.asks {
         let asks: Asks = call(conn, "ask.trees", &json!({"routeTo": "user"}))?;

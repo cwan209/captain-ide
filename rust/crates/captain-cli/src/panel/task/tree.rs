@@ -153,7 +153,8 @@ struct Menu {
     task: String,
     items: Vec<Item>,
     sel: usize,
-    /// Archive and delete ask twice: the first ⏎ arms the item and says what would go.
+    /// Archive, delete, stopping a run and cancelling ask twice: the first ⏎ arms the item and
+    /// says what would happen.
     armed: Option<Item>,
     /// Row y → item index, from the last draw.
     hits: Vec<(u16, usize)>,
@@ -215,7 +216,8 @@ pub fn cost_line(n: &Node) -> Option<String> {
 }
 
 fn live(r: &Run) -> bool {
-    r.ended_at.is_none() && !matches!(r.state.as_str(), "exited" | "killed")
+    // The protocol's terminal states (transitions.ts): an interrupted run has ended too.
+    r.ended_at.is_none() && !matches!(r.state.as_str(), "exited" | "killed" | "interrupted")
 }
 
 fn is_plan_check(r: &Run) -> bool {
@@ -643,6 +645,25 @@ impl TreeView {
         }
     }
 
+    /// What the first ⏎ on an item that stops work says; None for the other items.
+    fn interrupt_text(d: &Data, n: &Node, item: Item) -> Option<String> {
+        let live = live_run(d, n).is_some();
+        let t = &n.title;
+        match item {
+            Item::Stop => Some(format!(
+                "再按 enter 停掉「{t}」的 run（agent 会被打断），Esc 不停"
+            )),
+            Item::Cancel if live => Some(format!(
+                "再按 enter 取消「{t}」，正在跑的 run 会被停掉；Esc 不取消"
+            )),
+            Item::Cancel => Some(format!("再按 enter 取消「{t}」，Esc 不取消")),
+            Item::Done if live => Some(format!(
+                "再按 enter 把「{t}」标为完成，正在跑的 run 会被停掉；Esc 不改"
+            )),
+            _ => None,
+        }
+    }
+
     fn choose(&mut self, cx: &Cx<'_>) -> Effect {
         let Some(menu) = &mut self.menu else {
             return Effect::None;
@@ -657,6 +678,14 @@ impl TreeView {
         if matches!(item, Item::Archive | Item::Delete) && menu.armed != Some(item) {
             menu.armed = Some(item);
             return Self::arm(cx, &n, item);
+        }
+        // Stray typing that reaches the page (text meant for the agent) must not stop work.
+        let interrupts = Self::interrupt_text(cx.data, &n, item);
+        if let Some(text) = interrupts
+            && menu.armed != Some(item)
+        {
+            menu.armed = Some(item);
+            return Effect::error(vec![text]);
         }
         let title = n.title.clone();
         let version = self.latest(&n).version;
@@ -824,9 +853,10 @@ impl TreeView {
                 menu.sel = (menu.sel + 1).min(menu.items.len().saturating_sub(1));
                 menu.armed = None;
             }
-            KeyCode::Esc | KeyCode::Char('q' | 'm') | KeyCode::Left => self.menu = None,
             KeyCode::Enter | KeyCode::Right => return self.choose(cx),
-            _ => {}
+            // Any other letter is typing that was meant for somewhere else: leave the menu
+            // rather than let a later ⏎ pick an item. The letter itself is dropped.
+            _ => self.menu = None,
         }
         Effect::None
     }
@@ -834,8 +864,8 @@ impl TreeView {
     /// The plan-editing keys on the selected node: `s` `o` `E` `+` `d` `M` `b` `t` and Esc (drops a
     /// mark). None when the key is not one of them. The plan tab calls this for its own tree.
     pub fn edit_key(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Option<Effect> {
-        // A second d confirms only when nothing else was pressed in between.
-        if k.code != KeyCode::Char('d') {
+        // A second d (or t) confirms only when nothing else was pressed in between.
+        if !matches!(k.code, KeyCode::Char('d' | 't')) {
             self.armed = None;
         }
         let n = cx.sel_node()?.clone();
@@ -858,11 +888,22 @@ impl TreeView {
             KeyCode::Char('t') if n.phase == "draft" => {
                 Effect::error(vec!["草稿还没批准，先按 y 批准（或去 plan 页）".into()])
             }
-            KeyCode::Char('t') => Effect::call(
-                format!("验收「{}」", n.title),
-                "task.verify",
-                json!({"id": n.id}),
-            ),
+            // A verifier is a run that costs money: a stray `t` only asks.
+            KeyCode::Char('t') if self.armed.as_deref() != Some(&format!("verify:{}", n.id)) => {
+                self.armed = Some(format!("verify:{}", n.id));
+                Effect::info(format!(
+                    "再按一次 t 让 verifier 验收「{}」（会起一个 run）",
+                    n.title
+                ))
+            }
+            KeyCode::Char('t') => {
+                self.armed = None;
+                Effect::call(
+                    format!("验收「{}」", n.title),
+                    "task.verify",
+                    json!({"id": n.id}),
+                )
+            }
             _ => return None,
         })
     }
@@ -883,7 +924,7 @@ impl TreeView {
                 self.folded.remove(cx.sel);
                 Effect::None
             }
-            KeyCode::Char('m' | ' ') => {
+            KeyCode::Char('m') => {
                 self.armed = None;
                 self.open_menu(cx.data, cx.sel);
                 Effect::None
@@ -1801,6 +1842,97 @@ mod tests {
         let s = screen(80, 30, |f| p.draw(f, &d));
         assert!(s.contains("🔍 检查中…"), "{s}");
         assert!(!s.contains("PASS 2/2"), "old verdict hidden: {s}");
+    }
+
+    fn with_run(state: &str) -> Data {
+        let mut d = data();
+        d.nodes[1].current_run_id = Some("r_1".into());
+        d.runs.insert(
+            "r_1".into(),
+            Run {
+                id: "r_1".into(),
+                task_id: Some("t_2".into()),
+                state: state.into(),
+                model: "opus".into(),
+                ..Run::default()
+            },
+        );
+        d
+    }
+
+    /// m on 写文章, then Down to the item whose label contains `label`.
+    fn menu_on(p: &mut Page, d: &Data, label: &str) {
+        p.key(&key('j'), d);
+        p.key(&key('m'), d);
+        let s = screen(60, 30, |f| p.draw(f, d));
+        let first = row_of(&s, "┐").saturating_add(1);
+        for _ in first..row_of(&s, label) {
+            p.key(&code(KeyCode::Down), d);
+        }
+    }
+
+    #[test]
+    fn rerun_does_not_offer_to_stop_an_interrupted_run() {
+        for (state, stops) in [("working", true), ("interrupted", false), ("exited", false)] {
+            let d = with_run(state);
+            let mut p = page();
+            menu_on(&mut p, &d, "换模型重跑…");
+            p.key(&code(KeyCode::Enter), &d);
+            let s = screen(60, 30, |f| p.draw(f, &d));
+            assert!(s.contains("用这个模型重跑"), "{state}: {s}");
+            assert_eq!(s.contains("停掉现在的 run"), stops, "{state}: {s}");
+            let o = p.key(&code(KeyCode::Enter), &d);
+            let want = if stops { "run.stop" } else { "run.start" };
+            assert_eq!(calls(&o)[0].0, want, "{state}");
+        }
+    }
+
+    #[test]
+    fn stopping_and_cancelling_from_the_menu_ask_twice() {
+        let d = with_run("working");
+        for (label, method) in [("停止 run", "run.stop"), ("取消任务", "task.update")] {
+            let mut p = page();
+            menu_on(&mut p, &d, label);
+            let o = p.key(&code(KeyCode::Enter), &d);
+            assert!(calls(&o).is_empty(), "{label}");
+            let s = screen(60, 30, |f| p.draw(f, &d));
+            assert!(s.contains("再按 enter"), "{label}: {s}");
+            let o = p.key(&code(KeyCode::Enter), &d);
+            assert_eq!(calls(&o)[0].0, method, "{label}");
+        }
+    }
+
+    #[test]
+    fn stray_typing_on_the_page_starts_and_stops_nothing() {
+        let d = with_run("working");
+        let mut p = page();
+        p.key(&key('j'), &d);
+        // Text meant for the agent: a space no longer opens the menu, a stray letter closes it,
+        // and t only asks.
+        let mut out = Vec::new();
+        for c in "make it so then test ".chars() {
+            out.extend(p.key(&key(c), &d));
+        }
+        out.extend(p.key(&code(KeyCode::Enter), &d));
+        let methods: Vec<&str> = calls(&out).iter().map(|c| c.0).collect();
+        assert!(
+            methods.iter().all(|m| !matches!(
+                *m,
+                "run.stop" | "run.start" | "task.verify" | "task.delete" | "task.archive"
+            )),
+            "{methods:?}"
+        );
+        assert!(!screen(60, 30, |f| p.draw(f, &d)).contains("停止 run"));
+    }
+
+    #[test]
+    fn t_twice_starts_the_verifier() {
+        let d = data();
+        let mut p = page();
+        p.key(&key('j'), &d);
+        assert!(calls(&p.key(&key('t'), &d)).is_empty());
+        assert!(screen(60, 30, |f| p.draw(f, &d)).contains("再按一次 t"));
+        assert_eq!(calls(&p.key(&key('t'), &d))[0].0, "task.verify");
     }
 
     #[test]

@@ -9,12 +9,45 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A new push to a PR cancels its older run. Every push to main runs to the end (grouped by sha), so a
+  # broken merge is never hidden behind the next one.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Required checks on main are `checks`, `e2e` and `blackbox`. The slow ones are split into parallel jobs,
+# and a small job with the required name passes only when every part passed (or was skipped because
+# the change cannot affect it), so branch protection keeps working without a change.
 
 jobs:
-  checks:
-    # Linux: format, lint, types, dependency rules, unit tests (docs/TECH_DESIGN.md §17.6).
+  changes:
+    # Whether the TS jobs can be affected. A PR that touches only rust/, docs/ or design/ cannot change
+    # their result: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read none of it
+    # (.prettierignore, eslint.config.js). Pushes to main always run everything.
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      ts: ${{ steps.filter.outputs.ts }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo ts=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          other=$(printf '%s\n' "$files" | grep -vE '^(rust|docs|design)/' | grep -c . || true)
+          # The files API stops at 3000; past that, assume everything is affected.
+          if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ] || [ "$other" -gt 0 ]; then ts=true; else ts=false; fi
+          echo "$count changed files, $other outside rust/ docs/ design/ -> ts=$ts"
+          echo "ts=$ts" >> "$GITHUB_OUTPUT"
+
+  lint:
+    # Type-aware lint is the slowest static check; it runs beside the others.
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,10 +57,38 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # A frozen protocol snapshot never changes; a new version adds a new file (docs/PROTOCOL.md).
-      - name: Protocol snapshots are append-only
-        if: github.event_name == 'pull_request'
+      # Type-aware lint of the whole workspace outgrew Node's default 2 GB heap on the runner.
+      - run: pnpm lint
         env:
+          NODE_OPTIONS: --max-old-space-size=6144
+
+  static-unit:
+    # Linux: format, types, dependency rules, unit tests (docs/TECH_DESIGN.md §17.6).
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm depcruise
+      # Coverage floors per package live in vitest.config.js; a drop fails this step (§17.8).
+      - run: pnpm test:unit
+
+  protocol-snapshots:
+    # A frozen protocol snapshot never changes; a new version adds a new file (docs/PROTOCOL.md). Runs
+    # on every PR, Rust-only ones too, since captain-protocol embeds the snapshot.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_REF"
@@ -37,18 +98,30 @@ jobs:
             echo "Bump PROTOCOL_VERSION and run pnpm protocol:api instead (docs/PROTOCOL.md)."
             exit 1
           fi
-      - run: pnpm format:check
-      # Type-aware lint of the whole workspace outgrew Node's default 2 GB heap on the runner.
-      - run: pnpm lint
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-      - run: pnpm typecheck
-      - run: pnpm depcruise
-      # Coverage floors per package live in vitest.config.js; a drop fails this step (§17.8).
-      - run: pnpm test:unit
+
+  checks:
+    # The required check: every static and unit job above passed or was skipped as unaffected.
+    needs: [changes, lint, static-unit, protocol-snapshots]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node -e "$GATE"
+    env:
+      GATE: |
+        const needs = JSON.parse(process.env.NEEDS);
+        let ok = needs.changes.result === 'success';
+        for (const [job, { result }] of Object.entries(needs)) {
+          console.log(`${job}: ${result}`);
+          if (result !== 'success' && result !== 'skipped') ok = false;
+        }
+        if (!ok) process.exit(1);
 
   e2e:
     # Playwright: the ui against the mock Transport in Chromium, with the production CSP (§17.6).
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,9 +140,18 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  blackbox:
+  blackbox-shard:
     # Black-box layer (§17.2): real capi CLI processes, fake agent, isolated worlds. Linux for now; moves
-    # to macOS (or gains a macOS twin) once pty, launchd and keychain cases exist (§17.6).
+    # to macOS (or gains a macOS twin) once pty, launchd and keychain cases exist (§17.6). Split by file
+    # over three runners: one run took ~6.5 min, and its two slowest files take ~2 min each on their own,
+    # so more shards would not get much below three.
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: blackbox (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     env:
       # Real captaind + fake agent (#18, #21); without it the run cases skip.
@@ -82,12 +164,37 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:blackbox
+      - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3
 
-  blackbox-rust-cli:
+  blackbox:
+    # The required check: every black-box shard passed, or the change cannot affect the TS run.
+    needs: [changes, blackbox-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node -e "$GATE"
+    env:
+      GATE: |
+        const needs = JSON.parse(process.env.NEEDS);
+        let ok = needs.changes.result === 'success';
+        for (const [job, { result }] of Object.entries(needs)) {
+          console.log(`${job}: ${result}`);
+          if (result !== 'success' && result !== 'skipped') ok = false;
+        }
+        if (!ok) process.exit(1);
+
+  blackbox-rust-cli-shard:
     # Milestone A (docs/proposals/V2-RUST.md §12.4): the Rust `capi` on the unchanged TS daemon. Agents
     # and hooks call the Rust `capi` too. The old `capi tui` cases are left out: that TUI is being
-    # replaced, and its cases get rewritten for the new one.
+    # replaced, and its cases get rewritten for the new one. Sharded like blackbox; always runs, since
+    # it tests the Rust code.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: blackbox-rust-cli (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     env:
       CAPTAIN_BLACKBOX_REAL: '1'
@@ -104,10 +211,25 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # The three shards build the same thing; one cache entry for all of them.
+          shared-key: blackbox-rust-cli
+          save-if: ${{ matrix.shard == 1 }}
       - run: cargo build --locked -p captain-cli
         working-directory: rust
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:blackbox -t '^(?!.*(capi tui|TUI)).*$'
+      - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3 -t '^(?!.*(capi tui|TUI)).*$'
+
+  blackbox-rust-cli:
+    # One status for the shards above, under the job name earlier runs reported.
+    needs: blackbox-rust-cli-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.blackbox-rust-cli-shard.result }}
+        run: |
+          echo "shards: $RESULT"
+          [ "$RESULT" = success ]
 
   rust:
     # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/, on both platforms it ships to.
