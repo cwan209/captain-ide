@@ -665,7 +665,7 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
     for s in &x.segments {
         let kind = Kind::parse(&s.kind);
         let (icon, tone) = kind.map_or(("❔", Tone::Plain), |k| (k.icon(), k.tone()));
-        let mut label = s.label.clone();
+        let mut label = local_label(&s.label);
         if let Some(tool) = &s.tool
             && !label.starts_with(tool.as_str())
         {
@@ -721,6 +721,23 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
             Tone::Dim,
         )]);
     }
+}
+
+/// The session-log parser labels in English; the few fixed forms read better in the UI's words.
+fn local_label(label: &str) -> String {
+    if label == "waiting for input" {
+        return "等输入".into();
+    }
+    if let Some(text) = label.strip_prefix("reply: ") {
+        return format!("回复：{text}");
+    }
+    if let Some(why) = label.strip_prefix("API error: ") {
+        return format!("API 出错：{why}");
+    }
+    if let Some(tools) = label.strip_prefix("→ ") {
+        return format!("调用 {tools}");
+    }
+    label.to_owned()
 }
 
 fn state_name(s: &str) -> &str {
@@ -1052,6 +1069,14 @@ mod tests {
         assert_eq!(mini_bar(50, 100, 8), "████");
         assert_eq!(mini_bar(1, 100, 8), "▏");
         assert_eq!(short("r_000000000000000000000000aaaa1111"), "r_aaaa1111");
+    }
+
+    #[test]
+    fn parser_labels_read_in_the_ui_language() {
+        assert_eq!(local_label("waiting for input"), "等输入");
+        assert_eq!(local_label("reply: Built it."), "回复：Built it.");
+        assert_eq!(local_label("→ Bash ×2"), "调用 Bash ×2");
+        assert_eq!(local_label("sleep 0.3"), "sleep 0.3");
     }
 
     #[test]
