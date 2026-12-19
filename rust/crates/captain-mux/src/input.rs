@@ -18,7 +18,12 @@ pub enum Token {
     PasteEnd,
     /// Reply to the colour queries the client sends at attach (OSC 10/11).
     Osc(Vec<u8>),
+    /// Alt+H as the terminal sent it: `ESC h` (Option as Meta), kitty `CSI 104;3u`, or `˙`, what
+    /// a Mac types for Option+H when Option is not Meta (iTerm2's and Terminal's default).
+    Home(Vec<u8>),
 }
+
+const DOT_ABOVE: [u8; 2] = [0xcb, 0x99];
 
 #[derive(Default, Debug)]
 pub struct Tokenizer {
@@ -103,6 +108,12 @@ impl Tokenizer {
                 i += 1;
                 continue;
             }
+            if buf[i..].starts_with(&DOT_ABOVE) {
+                flush(&mut raw, &mut out);
+                out.push(Token::Home(DOT_ABOVE.to_vec()));
+                i += 2;
+                continue;
+            }
             if b != 0x1b {
                 raw.push(b);
                 i += 1;
@@ -149,6 +160,9 @@ impl Tokenizer {
             } else if seq == b"\x1b[98;5u" {
                 flush(&mut raw, &mut out);
                 out.push(Token::Prefix);
+            } else if seq == b"\x1bh" || seq == b"\x1b[104;3u" {
+                flush(&mut raw, &mut out);
+                out.push(Token::Home(seq.to_vec()));
             } else {
                 raw.extend_from_slice(seq);
             }
@@ -243,6 +257,22 @@ mod tests {
                 press: false
             }]
         );
+    }
+
+    #[test]
+    fn alt_h_is_home_in_each_spelling_and_other_text_is_not() {
+        let mut t = Tokenizer::default();
+        assert_eq!(
+            t.feed("a\x1bh˙\x1b[104;3u中".as_bytes()),
+            vec![
+                Token::Raw(b"a".to_vec()),
+                Token::Home(b"\x1bh".to_vec()),
+                Token::Home("˙".as_bytes().to_vec()),
+                Token::Home(b"\x1b[104;3u".to_vec()),
+                Token::Raw("中".as_bytes().to_vec()),
+            ]
+        );
+        assert_eq!(t.feed(b"\x1bj"), vec![Token::Raw(b"\x1bj".to_vec())]);
     }
 
     #[test]

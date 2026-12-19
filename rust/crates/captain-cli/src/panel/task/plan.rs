@@ -984,6 +984,11 @@ impl View for PlanTab {
         self.edits.disarm();
     }
 
+    /// Esc here goes back to the tree tab (or clears a selection) first.
+    fn idle(&self) -> bool {
+        false
+    }
+
     fn draw(&mut self, f: &mut Frame<'_>, area: Rect, _cx: &Cx<'_>) {
         self.view.draw(f, area, &self.feed.data);
     }

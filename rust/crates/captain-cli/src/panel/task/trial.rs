@@ -155,6 +155,10 @@ impl View for TrialTab {
         TITLE
     }
 
+    fn idle(&self) -> bool {
+        self.launch.is_none() && self.chooser.is_none()
+    }
+
     fn draw(&mut self, f: &mut Frame<'_>, area: Rect, cx: &Cx<'_>) {
         let title = cx.sel_node().map_or(String::new(), |n| n.title.clone());
         let block = Block::default()

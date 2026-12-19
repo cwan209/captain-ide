@@ -192,6 +192,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
                 MouseEventKind::Down(MouseButton::Left) => {
                     ui.click_at(&data, m.column, m.row, Instant::now())
                 }
+                MouseEventKind::Down(MouseButton::Right) => ui.right_click_at(&data, m.row),
                 MouseEventKind::ScrollDown => {
                     ui.wheel(&data, true);
                     Effect::None
