@@ -290,7 +290,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     async close() {
       worlds.delete(w);
       await daemon.stop();
-      await killAgents(readAgentLogs(logs), logs);
+      await killAgents(() => readAgentLogs(logs), logs);
       try {
         rmSync(root, { recursive: true, force: true });
       } catch (e) {
@@ -508,21 +508,26 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
  * those killed other cases' agents at random. A process is this world's when its environment names
  * the world's agent log directory, which every fake agent and everything it starts inherits.
  */
-async function killAgents(log: readonly AgentLogEntry[], logDir: string): Promise<void> {
+async function killAgents(readLog: () => readonly AgentLogEntry[], logDir: string): Promise<void> {
   const groups = new Set<number>();
-  for (const e of log) {
-    const pid =
-      e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
-    if (typeof pid === 'number' && pid > 1 && pid !== process.pid) groups.add(pid);
-  }
-  if (groups.size === 0) return;
+  const readGroups = (): void => {
+    for (const e of readLog()) {
+      const pid =
+        e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
+      if (typeof pid === 'number' && pid > 1 && pid !== process.pid) groups.add(pid);
+    }
+  };
   const mine = (): number[] =>
     listProcesses()
       .filter((p) => (groups.has(p.pid) || groups.has(p.pgid)) && p.pid !== process.pid)
       .filter((p) => environOf(p.pid).includes(`FAKE_AGENT_LOG_DIR=${logDir}`))
       .map((p) => p.pid);
+  // An agent read as alive can start a hook (SessionEnd after the daemon stopped) before it is
+  // killed; that hook leads a group the first read did not see. So read the log again each round
+  // and stop once nothing of this world is left.
   const end = Date.now() + 5_000;
   for (;;) {
+    readGroups();
     const left = mine();
     if (left.length === 0 || Date.now() > end) return;
     for (const pid of left) {

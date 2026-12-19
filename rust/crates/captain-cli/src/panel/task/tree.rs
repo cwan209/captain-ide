@@ -106,6 +106,7 @@ enum Item {
     Dep,
     Archive,
     Delete,
+    ArchiveForce,
 }
 
 impl Item {
@@ -128,6 +129,7 @@ impl Item {
             Self::Dep => "设依赖：它先做（b）",
             Self::Archive => "归档…",
             Self::Delete => "删除…",
+            Self::ArchiveForce => "归档，丢弃没提交的改动…",
         }
     }
 
@@ -242,6 +244,7 @@ impl TreeView {
             Item::Move,
             Item::Dep,
             Item::Archive,
+            Item::ArchiveForce,
             Item::Delete,
         ]);
         if n.phase == "draft" {
@@ -292,7 +295,9 @@ impl TreeView {
             self.menu = None;
             return Effect::None;
         };
-        if matches!(item, Item::Archive | Item::Delete) && menu.armed != Some(item) {
+        if matches!(item, Item::Archive | Item::Delete | Item::ArchiveForce)
+            && menu.armed != Some(item)
+        {
             menu.armed = Some(item);
             return Self::arm(cx, &n, item);
         }
@@ -332,7 +337,9 @@ impl TreeView {
                     .map(|r| r.model.clone())
                     .or_else(|| n.model.clone())
                     .unwrap_or_default();
-                let label = if live_run(cx.data, &n).is_some() {
+                let label = if matches!(n.intent.as_str(), "done" | "cancelled") {
+                    "重新打开，用这个模型重跑"
+                } else if live_run(cx.data, &n).is_some() {
                     "停掉现在的 run，用这个模型重跑"
                 } else {
                     "用这个模型重跑"
@@ -367,13 +374,8 @@ impl TreeView {
             ),
             Item::Move => self.mark_or_move(cx, &n),
             Item::Dep => self.mark_or_block(cx, &n),
-            Item::Archive => Effect::Call {
-                label: format!("归档「{title}」"),
-                method: "task.archive",
-                params: json!({"id": n.id, "stopRuns": true}),
-                confirmed: false,
-                then: Some(format!("done:已归档「{title}」（侧边栏 h 能恢复）")),
-            },
+            Item::Archive => Self::archive_call(&n, false),
+            Item::ArchiveForce => Self::archive_call(&n, true),
             Item::Delete => self.delete_subtree(cx, &n),
         };
         self.menu = None;
@@ -397,6 +399,15 @@ impl TreeView {
         } else {
             String::new()
         };
+        if item == Item::ArchiveForce {
+            return Effect::error(vec![
+                format!(
+                    "归档 {} 个任务{stops}：工作区里没提交的改动会删掉，不能恢复（任务能恢复）。",
+                    ids.len()
+                ),
+                "再按 enter 确认，Esc 取消".to_owned(),
+            ]);
+        }
         if item == Item::Archive {
             return Effect::error(vec![format!(
                 "归档 {} 个任务{stops}（可以恢复）。再按 enter 确认归档，Esc 取消",
