@@ -281,10 +281,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       await daemon.stop();
       await killAgents(readAgentLogs(logs));
       try {
-        // When the daemon stops, a fake agent's SessionEnd hook can still be running in its own
-        // process group (not in the agent log, so killAgents misses it); with the daemon gone it
-        // spools into h/spool as designed, mid-delete. It ends within ms, so retry before blaming.
-        rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+        rmSync(root, { recursive: true, force: true });
       } catch (e) {
         // Something wrote into the world while it was being deleted (#179 had a hook spooling
         // here). Name the files and the processes still using the world, so the race can be found.
