@@ -812,6 +812,8 @@ pub struct PlanTab {
     view: PlanView,
     feed: super::planfetch::Feed,
     tags: Tags,
+    /// T1's tree edits (o/E/s/+/d/M/b), run on the plan tree's selection.
+    edits: super::tree::TreeView,
 }
 
 impl Default for PlanTab {
@@ -820,6 +822,7 @@ impl Default for PlanTab {
             view: PlanView::default(),
             feed: super::planfetch::Feed::new("tab:"),
             tags: Tags::new("plan:"),
+            edits: super::tree::TreeView::default(),
         }
     }
 }
@@ -849,6 +852,16 @@ impl View for PlanTab {
     fn key(&mut self, key: &KeyEvent, cx: &Cx<'_>) -> Effect {
         self.view.follow(cx.sel);
         let e = self.view.key(&self.feed.data, key.code);
+        if let PlanEffect::Unhandled {
+            node: Some(node), ..
+        } = &e
+        {
+            let on = Cx { sel: node, ..*cx };
+            if let Some(edit) = self.edits.edit_key(key, &on) {
+                let sel = self.effect(PlanEffect::None, cx.sel);
+                return Effect::Many(vec![sel, edit]);
+            }
+        }
         self.effect(e, cx.sel)
     }
 
@@ -874,16 +887,21 @@ impl View for PlanTab {
         self.feed.changed(cx)
     }
 
-    fn reply(&mut self, tag: &str, result: Result<Value, CaptainError>, _cx: &Cx<'_>) -> Effect {
+    fn reply(&mut self, tag: &str, result: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
         if let Some(e) = self.tags.reply(tag, &result) {
             return e;
         }
-        self.feed.reply(tag, result);
-        Effect::None
+        if self.feed.reply(tag, result.clone()) {
+            return Effect::None;
+        }
+        self.edits.answer(tag, result, cx)
     }
 
-    fn prompted(&mut self, tag: &str, text: String, _cx: &Cx<'_>) -> Effect {
-        self.tags.prompted(tag, &text).unwrap_or(Effect::None)
+    fn prompted(&mut self, tag: &str, text: String, cx: &Cx<'_>) -> Effect {
+        match self.tags.prompted(tag, &text) {
+            Some(e) => e,
+            None => self.edits.answer_prompt(tag, &text, cx),
+        }
     }
 }
 

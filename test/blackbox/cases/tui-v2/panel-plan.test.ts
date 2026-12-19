@@ -89,6 +89,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // The tree takes the plan editing keys (the frame's); the hint says which.
       p.write('\t');
       await p.waitFor('o 模型 · E effort');
+      // The plan tree's edit keys are the task page's own: o steps the model, PLAN.md follows.
+      p.write('j');
+      p.write('o');
+      await until(async () => ((await getTask(w, a.id)).model === 'opus' ? true : undefined));
+      await p.waitFor('size L · model opus');
 
       // y twice approves the draft part.
       p.write('y');

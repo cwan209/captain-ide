@@ -12,7 +12,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::model::{Ask, AskTree, Data, Node, Run};
+use super::model::{Ask, AskTree, Data, Dep, Node, Run};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
@@ -131,6 +131,10 @@ fn session(
                 let entity = ev.get("entity").and_then(Value::as_str).unwrap_or("");
                 // Views that fetch their own data (plan docs, comments, diffs) refetch on this.
                 *data.bumps.entry(entity.to_owned()).or_default() += 1;
+                // By type too: comments, plans and verdicts all arrive as `task` events.
+                if let Some(t) = ev.get("type").and_then(Value::as_str) {
+                    *data.bumps.entry(t.to_owned()).or_default() += 1;
+                }
                 dirty.other = true;
                 match ev.get("entity").and_then(Value::as_str) {
                     Some("task") => dirty.tree = true,
@@ -182,6 +186,8 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
     #[derive(serde::Deserialize)]
     struct Tree {
         nodes: Vec<Node>,
+        #[serde(default)]
+        deps: Vec<Dep>,
     }
     #[derive(serde::Deserialize)]
     struct Runs {
@@ -193,7 +199,9 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         loose: Vec<Ask>,
     }
     if dirty.tree {
-        data.nodes = call::<Tree>(conn, "task.tree", &json!({"depth": 32}))?.nodes;
+        let tree = call::<Tree>(conn, "task.tree", &json!({"depth": 32}))?;
+        data.nodes = tree.nodes;
+        data.deps = tree.deps;
     }
     if dirty.runs {
         let runs: Runs = call(conn, "run.list", &json!({"limit": 500}))?;
