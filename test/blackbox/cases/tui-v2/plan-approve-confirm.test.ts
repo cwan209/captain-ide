@@ -118,6 +118,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const p = ptyCapi(w, ['panel', 'task', root.id], { cols: 160, rows: 40 });
       await p.waitFor('1 任务');
       p.write('2');
+      // Tab 1's tree shows 📝 格式 too: wait for the plan tab itself.
+      await p.waitFor('PLAN.md');
       await p.waitFor('📝 格式');
       p.write('y');
       const s = await p.waitFor('「格式」缺完成条件');
