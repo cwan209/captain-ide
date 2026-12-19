@@ -1,7 +1,12 @@
 //! Panes bound to a place, not a run (V2-RUST §4.3): `capi panel captain` and
 //! `capi panel agent <task>` show whichever run works there now, and move on by themselves when it
 //! ends or is replaced (rotation, resume, rerun).
+//!
+//! In a main task's window the agent pane shows the node selected on the task page, not only the
+//! root: the page names it with [`point_at`] and the pane switches within a moment (TS TUI showed
+//! the selected node's terminal; a subtask's permission dialog is answered there).
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use captain_client::{CallOptions, ClientOptions, Env};
@@ -43,17 +48,58 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
                 .map(str::to_owned)
                 .ok_or_else(|| "Captain 还没起来".to_owned()))
         }
-        Place::Agent(task) => {
+        Place::Agent(root) => {
+            let task = pointed(env, root);
             let t = conn.call("task.get", &json!({"id": task}), &none)?;
             let t = t.get("task").cloned().unwrap_or(Value::Null);
-            let title = t.get("title").and_then(Value::as_str).unwrap_or(task);
-            Ok(t.get("currentRunId")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| format!("「{title}」现在没有 agent 在跑。")))
+            let title = t.get("title").and_then(Value::as_str).unwrap_or(&task);
+            if let Some(run) = t.get("currentRunId").and_then(Value::as_str) {
+                return Ok(Ok(run.to_owned()));
+            }
+            // A parent's leader works while its children do; it has the terminal then.
+            if let Some(leader) = t.get("leaderRunId").and_then(Value::as_str) {
+                let r = conn.call("run.get", &json!({"id": leader}), &none)?;
+                let ended = r
+                    .get("run")
+                    .and_then(|r| r.get("endedAt"))
+                    .is_some_and(|e| !e.is_null());
+                if !ended {
+                    return Ok(Ok(leader.to_owned()));
+                }
+            }
+            Ok(Err(format!("「{title}」现在没有 agent 在跑。")))
         }
     }
 }
+
+fn pointer(env: &Env, root: &str) -> PathBuf {
+    env.captain_home().join("mux").join("sel").join(root)
+}
+
+/// Point the agent pane of `root`'s window at `node` (the page's selection).
+pub fn point_at(env: &Env, root: &str, node: &str) {
+    let path = pointer(env, root);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    // Write then rename: the pane never reads half an id.
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, node).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// The node the agent pane of `root` shows: the page's selection, else the root.
+fn pointed(env: &Env, root: &str) -> String {
+    std::fs::read_to_string(pointer(env, root))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| root.to_owned())
+}
+
+/// How often the agent pane looks at where the page points it.
+const POINTER_POLL: Duration = Duration::from_millis(200);
 
 /// Claude refuses to start in a folder nobody trusted, and the daemon only trusts folders it
 /// made: Captain then waits, queued, on an ask to the person (L3). Saying so beats a retry loop.
@@ -138,6 +184,24 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
     let opts = ClientOptions::from_env(env)?;
     let mut tty = Tty::open()?;
     let agent = matches!(place, Place::Agent(_));
+    if let Place::Agent(root) = place {
+        let (env, root, tx) = (env.clone(), root.clone(), tty.sender());
+        let _ = std::thread::Builder::new()
+            .name("pointer".into())
+            .spawn(move || {
+                let mut last = pointed(&env, &root);
+                loop {
+                    std::thread::sleep(POINTER_POLL);
+                    let now = pointed(&env, &root);
+                    if now != last {
+                        last = now;
+                        if tx.send(crate::local::attach::Input::Retarget).is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+    }
     let mut holder = Holder::default();
     let result = loop {
         let waiting = match current_run(env, place) {
@@ -176,13 +240,17 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
                     Ok(End::Eof) => break Ok(0),
                     Ok(End::Ended { state, .. }) => format!("会话结束（{state}），等下一个…"),
                     Ok(End::Error(m)) => format!("终端断了：{m}，重连中…"),
-                    Ok(End::Detached) => String::new(),
+                    Ok(End::Detached | End::Retarget) => String::new(),
                     Err(e) => format!("连不上终端：{}，重试中…", e.body.message),
                 }
             }
             Ok(Err(why)) => why,
             Err(e) => format!("连不上 captaind：{}，重试中…", e.body.message),
         };
+        if waiting.is_empty() {
+            // Pointed elsewhere: attach to the new place at once.
+            continue;
+        }
         Tty::message(&waiting);
         if !tty.idle(Duration::from_secs(2)) {
             break Ok(0);

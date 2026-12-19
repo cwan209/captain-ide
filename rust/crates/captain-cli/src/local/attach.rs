@@ -33,6 +33,8 @@ pub enum Input {
     Eof,
     /// Tagged with the attach it came from, so a late frame of an old run is dropped.
     Term(u64, TermEvent),
+    /// What the pane should show changed (another node was selected): stop relaying this run.
+    Retarget,
 }
 
 /// How one attach ended.
@@ -45,6 +47,8 @@ pub enum End {
     },
     Eof,
     Error(String),
+    /// The pane was pointed somewhere else.
+    Retarget,
 }
 
 /// This process's terminal in raw mode, with keys, size changes and terminal frames merged into one
@@ -101,6 +105,12 @@ impl Tty {
             rx,
             attach_seq: 0,
         })
+    }
+
+    /// Lets another thread send [`Input::Retarget`].
+    #[must_use]
+    pub fn sender(&self) -> Sender<Input> {
+        self.tx.clone()
     }
 
     /// Show a line of text in place of a terminal (between runs, while waiting).
@@ -204,6 +214,7 @@ impl Tty {
                     }
                 }
                 Input::Eof => break End::Eof,
+                Input::Retarget => break End::Retarget,
             }
         };
         term.close();
@@ -312,6 +323,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             (0, format!("run {reference} ended ({state}{exit})"))
         }
         End::Error(m) => (1, format!("capi run attach: {m}")),
+        End::Retarget => (0, String::new()),
     };
     let _ = writeln!(ctx.err, "{message}");
     Ok(code)

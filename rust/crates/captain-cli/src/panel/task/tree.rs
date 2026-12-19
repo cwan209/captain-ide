@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
+use super::asks::NeedsYou;
 use super::{Cx, Effect, Mouse, View, dim};
 use crate::panel::model::{Node, icon_of};
 use crate::panel::sidebar::fit;
@@ -20,6 +21,8 @@ pub struct TreeView {
     folded: HashSet<String>,
     /// Row y → node id, from the last draw.
     hits: Vec<(u16, String)>,
+    /// What the selected node waits on, as a card under the tree (T3).
+    asks: NeedsYou,
 }
 
 impl TreeView {
@@ -88,6 +91,12 @@ impl View for TreeView {
                 Rect::new(inner.x, y, inner.width, 1),
             );
         }
+        let card = self.asks.draw_cx(f, detail_r, cx);
+        let detail_r = Rect {
+            y: detail_r.y + card,
+            height: detail_r.height.saturating_sub(card),
+            ..detail_r
+        };
         if let Some(n) = cx.sel_node() {
             let lines = vec![
                 Line::styled(
@@ -101,6 +110,9 @@ impl View for TreeView {
     }
 
     fn key(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Effect {
+        if let Some(e) = self.asks.key_cx(k, cx) {
+            return e;
+        }
         match k.code {
             KeyCode::Up | KeyCode::Char('k') => self.step(cx, -1),
             KeyCode::Down | KeyCode::Char('j') => self.step(cx, 1),
@@ -121,7 +133,19 @@ impl View for TreeView {
     }
 
     fn hints(&self, _cx: &Cx<'_>) -> Vec<String> {
-        vec!["↑↓ 选".into(), "←→ 折叠".into()]
+        vec![
+            "↑↓ 选".into(),
+            "←→ 折叠".into(),
+            "⏎ 终端".into(),
+            "i 发消息".into(),
+            "t 重验".into(),
+            "] 下一件".into(),
+            "} 下一棵树".into(),
+        ]
+    }
+
+    fn typing(&self) -> bool {
+        self.asks.typing()
     }
 
     fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {

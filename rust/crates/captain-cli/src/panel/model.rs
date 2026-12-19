@@ -31,6 +31,9 @@ pub struct Node {
     pub archived_at: Option<String>,
     pub is_option: bool,
     pub version: u64,
+    pub phase: String,
+    /// The latest verdict, as `task.tree` gives it (`result`, `stage`, `passed`, `total`).
+    pub verdict: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -42,6 +45,7 @@ pub struct Ask {
     pub kind: String,
     pub body: String,
     pub state: String,
+    pub author: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -60,6 +64,8 @@ pub struct Run {
     pub state: String,
     pub role: String,
     pub model: String,
+    pub ended_at: Option<String>,
+    pub taken_over: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

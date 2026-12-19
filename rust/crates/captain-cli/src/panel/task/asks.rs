@@ -1,0 +1,891 @@
+//! Needs you on the task page: the card for what the selected node waits on, and the keys that
+//! answer it (TS TUI views.ts drawDetail / app.ts taskKey). `]` steps to the next ask anywhere
+//! (another ask on the same node first, #175), `}` / `{` to the next tree with something open
+//! (review tree by tree, #103). A permission only the terminal can answer takes the agent's
+//! terminal over instead of deciding here.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use serde_json::json;
+use unicode_width::UnicodeWidthStr;
+
+use super::{Cx, Effect};
+use crate::panel::model::{Ask, Data, Node};
+
+/// The daemon ends a permission it can no longer decide in Captain with this line
+/// (protocol `ANSWER_IN_TERMINAL`).
+pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";
+/// A plan review Captain submitted can be sent back to it (protocol `PLAN_REVIEW_SEND_BACK`).
+pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Captain";
+
+#[must_use]
+pub fn decidable_in_captain(a: &Ask) -> bool {
+    a.kind == "permission" && !a.body.ends_with(ANSWER_IN_TERMINAL)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    /// Deny a permission, with the reason typed.
+    Deny,
+    Answer,
+    /// Send Captain's plan back with a note.
+    SendBack,
+    /// `i`: a message about the node, to its live agent or else to Captain.
+    Message,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub kind: InputKind,
+    /// The ask answered, or the node messaged.
+    pub target: String,
+    pub text: String,
+}
+
+#[derive(Debug, Default)]
+pub struct NeedsYou {
+    /// The ask `]` stepped to; the card shows it while its node is selected.
+    pub stepped: Option<String>,
+    /// The ask whose card is unfolded (`e`).
+    pub expanded: Option<String>,
+    pub input: Option<Input>,
+}
+
+/// Where an ask sits in the review: `2/3` of its tree, and which tree of how many.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewPos {
+    pub in_tree: usize,
+    pub of_tree: usize,
+    pub tree: usize,
+    pub trees: usize,
+}
+
+#[must_use]
+pub fn review_pos(d: &Data, ask_id: &str) -> Option<ReviewPos> {
+    let t = d
+        .ask_trees
+        .iter()
+        .position(|t| t.asks.iter().any(|a| a.id == ask_id))?;
+    let tree = &d.ask_trees[t];
+    Some(ReviewPos {
+        in_tree: tree.asks.iter().position(|a| a.id == ask_id)? + 1,
+        of_tree: tree.asks.len(),
+        tree: t + 1,
+        trees: d.ask_trees.len(),
+    })
+}
+
+/// The nearest live leader on or above a node: where `r` sends a permission ask (#194).
+#[must_use]
+pub fn leader_for(d: &Data, n: &Node) -> Option<String> {
+    let mut cur = Some(n);
+    while let Some(node) = cur {
+        if let Some(run) = node.leader_run_id.as_ref().and_then(|r| d.runs.get(r))
+            && run.ended_at.is_none()
+        {
+            return Some(run.id.clone());
+        }
+        cur = node.parent_id.as_deref().and_then(|p| d.node(p));
+    }
+    None
+}
+
+/// `PASS`, `PARTIAL 10/12`, `FAIL`; a failed verify command reads `FAIL 检查`.
+#[must_use]
+pub fn verdict_text(n: &Node) -> Option<String> {
+    let v = n.verdict.as_ref().filter(|v| !v.is_null())?;
+    let result = v.get("result").and_then(|r| r.as_str()).unwrap_or("?");
+    let score = match (
+        v.get("passed").and_then(serde_json::Value::as_u64),
+        v.get("total").and_then(serde_json::Value::as_u64),
+    ) {
+        (Some(p), Some(t)) => format!(" {p}/{t}"),
+        _ => String::new(),
+    };
+    let stage = if v.get("stage").and_then(|s| s.as_str()) == Some("commands") && result != "pass" {
+        " 检查"
+    } else {
+        ""
+    };
+    Some(format!("{}{score}{stage}", result.to_uppercase()))
+}
+
+/// A permission only the terminal can answer ends with why and where; collapsed, the card cut
+/// exactly that off behind "…" (Mac mini 12/17), so it goes first.
+#[must_use]
+pub fn terminal_first(body: &str) -> Vec<String> {
+    match body.rfind("\n\n") {
+        Some(cut) => vec![body[cut + 2..].to_owned(), body[..cut].to_owned()],
+        None => vec![body.to_owned()],
+    }
+}
+
+/// The key hints under a card.
+#[must_use]
+pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
+    match a.kind.as_str() {
+        "permission" if !decidable_in_captain(a) => "y 接管终端，在对话框里答".into(),
+        "permission" => {
+            let route = if leader_for(d, n).is_some() {
+                "  r 转给 leader"
+            } else {
+                ""
+            };
+            format!("y 允许  n 拒绝并说明{route}")
+        }
+        "plan_review" if a.body.contains(PLAN_REVIEW_SEND_BACK) => {
+            "y 批准  n 打回给 captain  x 不处理".into()
+        }
+        "plan_review" => "y 批准  2 去 plan 页评论  x 不处理".into(),
+        "verify_fail" => "t 重验  a 回答  x 不处理".into(),
+        _ => "a 回答  x 不处理".into(),
+    }
+}
+
+fn first_of_root(d: &Data, root: &str) -> Option<usize> {
+    let asks: Vec<&Ask> = d.asks().collect();
+    asks.iter()
+        .position(|a| a.task_id.as_deref().is_some_and(|t| d.root_of(t) == root))
+}
+
+impl NeedsYou {
+    /// The ask a node's card shows: the one `]` stepped to when it is this node's (a node can hold
+    /// several, #175), else its first, else its tree's plan review, so the plan can be approved or
+    /// sent back from whichever node is being read.
+    #[must_use]
+    pub fn card_ask<'a>(&self, d: &'a Data, n: &Node) -> Option<&'a Ask> {
+        let mine = |a: &&Ask| a.task_id.as_deref() == Some(n.id.as_str());
+        if let Some(a) = self
+            .stepped
+            .as_deref()
+            .and_then(|id| d.asks().find(|a| a.id == id))
+            .filter(mine)
+        {
+            return Some(a);
+        }
+        let root = d.root_of(&n.id).to_owned();
+        d.asks().find(mine).or_else(|| {
+            d.asks()
+                .find(|a| a.kind == "plan_review" && a.task_id.as_deref() == Some(root.as_str()))
+        })
+    }
+
+    /// Go to `a`: select its node here, or show its tree's window.
+    fn go(&mut self, d: &Data, here_root: &str, a: &Ask) -> Effect {
+        self.stepped = Some(a.id.clone());
+        self.input = None;
+        let Some(task) = a.task_id.clone() else {
+            return Effect::info("这件事不属于哪个任务：在 Captain 那里答");
+        };
+        let root = d.root_of(&task).to_owned();
+        if root == here_root {
+            Effect::Select(task)
+        } else {
+            Effect::OpenElsewhere {
+                root,
+                select: Some(task),
+            }
+        }
+    }
+
+    /// `]`: the next open ask after the one on screen, wrapping.
+    pub fn next(&mut self, d: &Data, sel: Option<&Node>, here_root: &str) -> Effect {
+        let asks: Vec<&Ask> = d.asks().collect();
+        if asks.is_empty() {
+            return Effect::info("没有等你的事");
+        }
+        let cur = sel.and_then(|n| {
+            let on_card = self.card_ask(d, n).map(|a| a.id.clone());
+            asks.iter().position(|a| Some(&a.id) == on_card.as_ref())
+        });
+        let next = cur.map_or(0, |i| (i + 1) % asks.len());
+        let a = asks[next].clone();
+        self.go(d, here_root, &a)
+    }
+
+    /// `}` / `{`: the first ask of the next or previous tree with something open, wrapping.
+    pub fn step_tree(&mut self, d: &Data, here_root: &str, forward: bool) -> Effect {
+        let trees = &d.ask_trees;
+        if trees.is_empty() {
+            return Effect::info("没有哪棵树在等你");
+        }
+        let n = trees.len();
+        let i = trees.iter().position(|t| t.root_id == here_root);
+        let next = match (i, forward) {
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+            (None, true) => 0,
+            (None, false) => n - 1,
+        };
+        let Some(first) = trees[next].asks.first().cloned() else {
+            return Effect::None;
+        };
+        // Stay on this tree's first ask when it is the only one with asks.
+        let _ = first_of_root(d, here_root);
+        self.go(d, here_root, &first)
+    }
+
+    /// Keys on the task page's tree with `sel` selected. `None` = not a Needs-you key.
+    pub fn key(&mut self, d: &Data, sel: &Node, here_root: &str, k: &KeyEvent) -> Option<Effect> {
+        if self.input.is_some() {
+            return Some(self.input_key(d, k));
+        }
+        if k.modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return None;
+        }
+        let KeyCode::Char(c) = k.code else {
+            return (k.code == KeyCode::Enter).then_some(Effect::FocusAgent);
+        };
+        let ask = self.card_ask(d, sel).cloned();
+        let title = sel.title.clone();
+        Some(match (c, ask) {
+            (']', _) => self.next(d, Some(sel), here_root),
+            ('}', _) => self.step_tree(d, here_root, true),
+            ('{', _) => self.step_tree(d, here_root, false),
+            ('i', _) => {
+                self.input = Some(Input {
+                    kind: InputKind::Message,
+                    target: sel.id.clone(),
+                    text: String::new(),
+                });
+                Effect::None
+            }
+            ('t', _) => {
+                if sel.phase == "draft" {
+                    Effect::error(vec!["草稿还没批准，先按 y 批准".into()])
+                } else {
+                    Effect::call(
+                        format!("重验「{title}」"),
+                        "task.verify",
+                        json!({"id": sel.id}),
+                    )
+                }
+            }
+            ('y' | 'n', Some(a)) if a.kind == "permission" && !decidable_in_captain(&a) => {
+                match a.run_id {
+                    Some(run) => take_over(&run),
+                    None => Effect::error(vec!["这个 ask 没有可接管的终端".into()]),
+                }
+            }
+            ('y', Some(a)) if a.kind == "permission" => Effect::call(
+                "允许",
+                "ask.decide",
+                json!({"id": a.id, "decision": "allow"}),
+            ),
+            ('n', Some(a)) if a.kind == "permission" => {
+                self.input = Some(Input {
+                    kind: InputKind::Deny,
+                    target: a.id,
+                    text: String::new(),
+                });
+                Effect::None
+            }
+            // Plan reviews: approve and pick are the plan tab's (T2); send back is here.
+            ('n', Some(a)) if a.kind == "plan_review" => {
+                if a.body.contains(PLAN_REVIEW_SEND_BACK) {
+                    self.input = Some(Input {
+                        kind: InputKind::SendBack,
+                        target: a.id,
+                        text: String::new(),
+                    });
+                    Effect::None
+                } else {
+                    Effect::info("这是你自己拆的计划：y 批准，或按 2 去 plan 页评论")
+                }
+            }
+            ('r', Some(a)) => match leader_for(d, sel) {
+                Some(leader) => Effect::call(
+                    "转给 leader",
+                    "ask.route",
+                    json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
+                ),
+                // No leader above: the card offers no r, so the key does nothing (#194).
+                None => Effect::None,
+            },
+            ('a', Some(a)) if a.kind != "permission" && a.kind != "plan_review" => {
+                self.input = Some(Input {
+                    kind: InputKind::Answer,
+                    target: a.id,
+                    text: String::new(),
+                });
+                Effect::None
+            }
+            ('x', Some(a)) if a.kind != "permission" => {
+                Effect::call("不处理", "ask.dismiss", json!({"id": a.id}))
+            }
+            ('e', Some(a)) => {
+                self.expanded = if self.expanded.as_deref() == Some(a.id.as_str()) {
+                    None
+                } else {
+                    Some(a.id)
+                };
+                Effect::None
+            }
+            _ => return None,
+        })
+    }
+
+    fn input_key(&mut self, d: &Data, k: &KeyEvent) -> Effect {
+        let Some(input) = &mut self.input else {
+            return Effect::None;
+        };
+        match k.code {
+            KeyCode::Esc => self.input = None,
+            KeyCode::Backspace => {
+                input.text.pop();
+            }
+            // Alt/Shift+Enter or Ctrl+J add a line; Enter sends.
+            KeyCode::Enter
+                if k.modifiers
+                    .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
+            {
+                input.text.push('\n');
+            }
+            KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                input.text.push('\n');
+            }
+            KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                input.text.clear();
+            }
+            KeyCode::Enter => return self.submit(d),
+            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => input.text.push(c),
+            _ => {}
+        }
+        Effect::None
+    }
+
+    fn submit(&mut self, d: &Data) -> Effect {
+        let Some(input) = self.input.take() else {
+            return Effect::None;
+        };
+        let text = input.text.trim().to_owned();
+        match input.kind {
+            InputKind::Deny => {
+                let mut params = json!({"id": input.target, "decision": "deny"});
+                if !text.is_empty() {
+                    params["message"] = json!(text);
+                }
+                Effect::call("拒绝", "ask.decide", params)
+            }
+            InputKind::Answer | InputKind::SendBack if text.is_empty() => {
+                if input.kind == InputKind::SendBack {
+                    Effect::error(vec!["打回要写一句为什么".into()])
+                } else {
+                    Effect::None
+                }
+            }
+            InputKind::Answer | InputKind::SendBack => Effect::call(
+                if input.kind == InputKind::SendBack {
+                    "打回（备注发给 captain）"
+                } else {
+                    "回答"
+                },
+                "ask.answer",
+                json!({"id": input.target, "text": text}),
+            ),
+            InputKind::Message if text.is_empty() => Effect::None,
+            InputKind::Message => {
+                let Some(node) = d.node(&input.target) else {
+                    return Effect::None;
+                };
+                // A node with a live agent gets the message straight from you, so the agent reads
+                // it as your own words (#132): relayed by Captain it reads as another session's,
+                // and the agent rightly refuses what only you can allow.
+                if let Some(run) = node
+                    .current_run_id
+                    .as_ref()
+                    .and_then(|r| d.runs.get(r))
+                    .filter(|r| r.ended_at.is_none())
+                {
+                    return Effect::call(
+                        "直接发给 agent（以你的身份）",
+                        "run.send",
+                        json!({"id": run.id, "text": text}),
+                    );
+                }
+                // No agent yet: Captain routes it, with the task's id to find the work.
+                let short = &node.id[node.id.len().saturating_sub(8)..];
+                Effect::call(
+                    "发给 captain",
+                    "captain.send",
+                    json!({"text": format!("[关于任务「{}」({short})] {text}", node.title)}),
+                )
+            }
+        }
+    }
+
+    /// Keys on the task tab, before the tree's own: `None` = not a Needs-you key.
+    pub fn key_cx(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Option<Effect> {
+        let sel = cx.sel_node()?;
+        self.key(cx.data, sel, cx.root, k)
+    }
+
+    /// While a reply or message is being typed, every key is the line's.
+    #[must_use]
+    pub fn typing(&self) -> bool {
+        self.input.is_some()
+    }
+
+    /// Draws the card for the selected node at the top of `area`; returns the rows it took.
+    pub fn draw_cx(&self, f: &mut Frame<'_>, area: Rect, cx: &Cx<'_>) -> u16 {
+        let Some(sel) = cx.sel_node() else {
+            return 0;
+        };
+        let h = self.height(cx.data, sel, area.width, area.height);
+        if h < 3 {
+            return 0;
+        }
+        self.draw(f, cx.data, sel, Rect { height: h, ..area });
+        h
+    }
+
+    /// Rows the card wants at `width`, so the frame can leave room for it under the node detail.
+    #[must_use]
+    pub fn height(&self, d: &Data, n: &Node, width: u16, room: u16) -> u16 {
+        let Some(a) = self.card_ask(d, n) else {
+            return self.message_height();
+        };
+        let inner = usize::from(width.saturating_sub(2)).max(1);
+        let lines: usize = body_of(a)
+            .iter()
+            .flat_map(|b| b.split('\n'))
+            .map(|l| l.width().div_ceil(inner).max(1))
+            .sum();
+        let want = u16::try_from(lines + 3).unwrap_or(u16::MAX);
+        let expanded = self.expanded.as_deref() == Some(a.id.as_str());
+        // Collapsed, it still takes what the panel can spare beyond a few lines for the node's
+        // brief: a plan note or a short command then reads whole without `e` (#184).
+        let h = if expanded {
+            want
+        } else {
+            want.min(room.saturating_sub(8).max(9))
+        };
+        h.min(room)
+    }
+
+    fn message_height(&self) -> u16 {
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|i| i.kind == InputKind::Message)
+        {
+            3
+        } else {
+            0
+        }
+    }
+
+    /// The card (or the `i` message line) for `n`, in `area`.
+    pub fn draw(&self, f: &mut Frame<'_>, data: &Data, node: &Node, area: Rect) {
+        if area.height < 3 {
+            return;
+        }
+        f.render_widget(Clear, area);
+        let Some(a) = self.card_ask(data, node) else {
+            if let Some(input) = self.input.as_ref().filter(|i| i.kind == InputKind::Message) {
+                let block = Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(accent())
+                    .title(format!(" 发消息 · 关于「{}」 ", node.title));
+                let inner = block.inner(area);
+                f.render_widget(block, area);
+                f.render_widget(Paragraph::new(input_line(input)), inner);
+            }
+            return;
+        };
+        let pos = review_pos(data, &a.id).map_or_else(
+            || {
+                let all: Vec<&Ask> = data.asks().collect();
+                let i = all.iter().position(|x| x.id == a.id).map_or(0, |i| i + 1);
+                format!("{i}/{}", all.len())
+            },
+            |p| {
+                let trees = if p.trees > 1 {
+                    format!(" · 树 {}/{}", p.tree, p.trees)
+                } else {
+                    String::new()
+                };
+                format!("这棵树 {}/{}{trees}", p.in_tree, p.of_tree)
+            },
+        );
+        let body: Vec<String> = body_of(a)
+            .iter()
+            .flat_map(|b| b.split('\n').map(str::to_owned).collect::<Vec<_>>())
+            .collect();
+        let inner_h = usize::from(area.height.saturating_sub(3)).max(1);
+        let width = usize::from(area.width.saturating_sub(2)).max(1);
+        let wrapped: usize = body.iter().map(|l| l.width().div_ceil(width).max(1)).sum();
+        let expanded = self.expanded.as_deref() == Some(a.id.as_str());
+        let fold = if wrapped > inner_h {
+            " · e 展开"
+        } else if expanded {
+            " · e 收起"
+        } else {
+            ""
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(accent())
+            .title(Span::styled(
+                format!(" needs you · {pos}{fold} "),
+                accent().add_modifier(Modifier::BOLD),
+            ));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let body_r = Rect {
+            height: inner.height.saturating_sub(1),
+            ..inner
+        };
+        let lines: Vec<Line<'_>> = body
+            .iter()
+            .map(|l| Line::styled(l.clone(), line_style(a, l)))
+            .collect();
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body_r);
+        let last = Rect {
+            y: inner.y + inner.height.saturating_sub(1),
+            height: 1,
+            ..inner
+        };
+        let foot = match self.input.as_ref().filter(|i| i.target == a.id) {
+            Some(input) => input_line(input),
+            None => Line::styled(hints(data, node, a), keys()),
+        };
+        f.render_widget(Paragraph::new(foot), last);
+    }
+}
+
+/// Take the run over, then move the keyboard to the agent pane, where its dialog waits.
+fn take_over(run: &str) -> Effect {
+    Effect::Many(vec![
+        Effect::call(
+            "接管终端（在对话框里选 Yes 或 No）",
+            "run.takeover",
+            json!({"id": run, "on": true}),
+        ),
+        Effect::FocusAgent,
+    ])
+}
+
+fn body_of(a: &Ask) -> Vec<String> {
+    if a.kind == "permission" && !decidable_in_captain(a) {
+        terminal_first(&a.body)
+    } else {
+        vec![a.body.clone()]
+    }
+}
+
+/// The typed text, or while empty the hint as a placeholder in the input line: on the line above
+/// it covered the question being answered (#177).
+fn input_line(input: &Input) -> Line<'static> {
+    let text = input.text.replace('\n', " ⏎ ");
+    let mut spans = vec![Span::raw(format!("> {text}"))];
+    if input.text.is_empty() {
+        let hint = match input.kind {
+            InputKind::SendBack => "写打回的理由（发给 captain）· enter 发送 · esc 取消",
+            InputKind::Deny => "拒绝的理由（可空）· enter 发送 · esc 取消",
+            _ => "enter 发送 · esc 取消",
+        };
+        spans.push(Span::styled(hint, Style::default().fg(Color::DarkGray)));
+    }
+    Line::from(spans)
+}
+
+fn line_style(a: &Ask, l: &str) -> Style {
+    if a.kind == "permission" && l.ends_with(ANSWER_IN_TERMINAL) {
+        Style::default().fg(Color::Yellow)
+    } else {
+        Style::default()
+    }
+}
+
+fn accent() -> Style {
+    Style::default().fg(Color::Cyan)
+}
+
+fn keys() -> Style {
+    Style::default().fg(Color::Yellow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panel::model::{AskTree, Run};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn node(id: &str, parent: Option<&str>, title: &str) -> Node {
+        Node {
+            id: id.into(),
+            title: title.into(),
+            parent_id: parent.map(Into::into),
+            display_state: "running".into(),
+            phase: "active".into(),
+            ..Node::default()
+        }
+    }
+
+    fn ask(id: &str, task: &str, kind: &str, body: &str) -> Ask {
+        Ask {
+            id: id.into(),
+            task_id: Some(task.into()),
+            run_id: Some("r_1".into()),
+            kind: kind.into(),
+            body: body.into(),
+            state: "open".into(),
+            ..Ask::default()
+        }
+    }
+
+    /// Two trees: 修登录 (`t_1`) with children `t_2`, `t_3`; Wiki (`t_4`).
+    fn data(asks: Vec<(&str, Vec<Ask>)>) -> Data {
+        let mut d = Data {
+            nodes: vec![
+                node("t_1", None, "修登录"),
+                node("t_2", Some("t_1"), "复现 bug"),
+                node("t_3", Some("t_1"), "改重试"),
+                node("t_4", None, "Wiki"),
+            ],
+            loaded: true,
+            connected: true,
+            ..Data::default()
+        };
+        d.ask_trees = asks
+            .into_iter()
+            .map(|(root, asks)| AskTree {
+                root_id: root.into(),
+                title: root.into(),
+                asks,
+            })
+            .collect();
+        d
+    }
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    fn code(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    fn screen(ny: &NeedsYou, data: &Data, node: &Node, w: u16, h: u16) -> String {
+        let (d, n) = (data, node);
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| ny.draw(f, d, n, f.area())).unwrap();
+        let buf = term.backend().buffer().clone();
+        (0..h)
+            .map(|y| {
+                let mut line = String::new();
+                let mut col = 0;
+                while col < w {
+                    let sym = buf[(col, y)].symbol();
+                    line.push_str(sym);
+                    col += u16::try_from(sym.width().max(1)).unwrap();
+                }
+                line.trim_end().to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn bracket_steps_through_a_node_then_the_tree_then_the_next_tree() {
+        let d = data(vec![
+            (
+                "t_1",
+                vec![
+                    ask("a_1", "t_2", "question", "第一个问题"),
+                    ask("a_2", "t_2", "question", "第二个问题"),
+                    ask("a_3", "t_3", "verify_fail", "lint broke"),
+                ],
+            ),
+            ("t_4", vec![ask("a_4", "t_4", "question", "wiki?")]),
+        ]);
+        let mut ny = NeedsYou::default();
+        let t2 = d.node("t_2").unwrap().clone();
+        // From nothing: the first ask, on this page.
+        assert_eq!(ny.next(&d, None, "t_1"), Effect::Select("t_2".into()));
+        assert_eq!(ny.card_ask(&d, &t2).unwrap().id, "a_1");
+        // A second ask on the same node is reached (#175).
+        assert_eq!(
+            ny.key(&d, &t2, "t_1", &key(']')),
+            Some(Effect::Select("t_2".into()))
+        );
+        assert_eq!(ny.card_ask(&d, &t2).unwrap().id, "a_2");
+        assert_eq!(
+            ny.key(&d, &t2, "t_1", &key(']')),
+            Some(Effect::Select("t_3".into()))
+        );
+        let t3 = d.node("t_3").unwrap().clone();
+        // The next is in another tree: its window opens on the node.
+        assert_eq!(
+            ny.key(&d, &t3, "t_1", &key(']')),
+            Some(Effect::OpenElsewhere {
+                root: "t_4".into(),
+                select: Some("t_4".into())
+            })
+        );
+        // } / { walk trees.
+        assert_eq!(
+            ny.key(&d, &t3, "t_1", &key('}')),
+            Some(Effect::OpenElsewhere {
+                root: "t_4".into(),
+                select: Some("t_4".into())
+            })
+        );
+        assert_eq!(
+            ny.step_tree(&d, "t_4", true),
+            Effect::OpenElsewhere {
+                root: "t_1".into(),
+                select: Some("t_2".into())
+            }
+        );
+        let pos = review_pos(&d, "a_2").unwrap();
+        assert_eq!(
+            (pos.in_tree, pos.of_tree, pos.tree, pos.trees),
+            (2, 3, 1, 2)
+        );
+    }
+
+    #[test]
+    fn permission_allow_or_deny_with_a_reason() {
+        let d = data(vec![(
+            "t_1",
+            vec![ask("a_1", "t_2", "permission", "Bash: touch approved.txt")],
+        )]);
+        let t2 = d.node("t_2").unwrap().clone();
+        let mut ny = NeedsYou::default();
+        let out = screen(&ny, &d, &t2, 50, 6);
+        assert!(out.contains("needs you · 这棵树 1/1"), "{out}");
+        assert!(out.contains("touch approved.txt"), "{out}");
+        assert!(out.contains("y 允许  n 拒绝并说明"), "{out}");
+        assert!(!out.contains("r 转给"), "no leader, no r: {out}");
+        let Some(Effect::Call { method, params, .. }) = ny.key(&d, &t2, "t_1", &key('y')) else {
+            panic!("allow")
+        };
+        assert_eq!(
+            (method, &params["decision"]),
+            ("ask.decide", &json!("allow"))
+        );
+        assert_eq!(ny.key(&d, &t2, "t_1", &key('n')), Some(Effect::None));
+        // While typing, y is a letter, not allow.
+        for c in "不许 y".chars() {
+            assert_eq!(ny.key(&d, &t2, "t_1", &key(c)), Some(Effect::None));
+        }
+        ny.key(&d, &t2, "t_1", &code(KeyCode::Backspace));
+        ny.key(&d, &t2, "t_1", &code(KeyCode::Backspace));
+        let Some(Effect::Call { params, .. }) = ny.key(&d, &t2, "t_1", &code(KeyCode::Enter))
+        else {
+            panic!("deny")
+        };
+        assert_eq!(
+            params,
+            json!({"id": "a_1", "decision": "deny", "message": "不许"})
+        );
+        assert!(ny.input.is_none());
+    }
+
+    #[test]
+    fn a_permission_only_the_terminal_can_answer_takes_it_over() {
+        let body =
+            format!("Bash: touch approved.txt\n\nCaptain waited too long. {ANSWER_IN_TERMINAL}");
+        let d = data(vec![("t_1", vec![ask("a_1", "t_2", "permission", &body)])]);
+        let t2 = d.node("t_2").unwrap().clone();
+        let mut ny = NeedsYou::default();
+        let out = screen(&ny, &d, &t2, 80, 7);
+        assert!(out.contains("y 接管终端"), "{out}");
+        assert!(!out.contains("y 允许"), "{out}");
+        // Why and where lead the card.
+        let why = out.find("Answer it in").unwrap();
+        assert!(why < out.find("touch approved").unwrap(), "{out}");
+        assert_eq!(ny.key(&d, &t2, "t_1", &key('y')), Some(take_over("r_1")));
+    }
+
+    #[test]
+    fn verify_fail_re_verifies_answers_and_dismisses() {
+        let d = data(vec![(
+            "t_1",
+            vec![ask("a_1", "t_2", "verify_fail", "lint broke")],
+        )]);
+        let mut t2 = d.node("t_2").unwrap().clone();
+        let mut ny = NeedsYou::default();
+        assert!(screen(&ny, &d, &t2, 50, 6).contains("t 重验  a 回答  x 不处理"));
+        let Some(Effect::Call { method, label, .. }) = ny.key(&d, &t2, "t_1", &key('t')) else {
+            panic!("verify")
+        };
+        assert_eq!(
+            (method, label.as_str()),
+            ("task.verify", "重验「复现 bug」")
+        );
+        let Some(Effect::Call { method, .. }) = ny.key(&d, &t2, "t_1", &key('x')) else {
+            panic!("dismiss")
+        };
+        assert_eq!(method, "ask.dismiss");
+        t2.phase = "draft".into();
+        assert!(matches!(
+            ny.key(&d, &t2, "t_1", &key('t')),
+            Some(Effect::Notice(n)) if n.error
+        ));
+        // Answering keeps the question in view; the hint is a placeholder (#177).
+        t2.phase = "active".into();
+        ny.key(&d, &t2, "t_1", &key('a'));
+        let out = screen(&ny, &d, &t2, 50, 6);
+        assert!(
+            out.contains("lint broke") && out.contains("> enter 发送"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn i_messages_the_live_agent_or_else_captain() {
+        let mut d = data(vec![]);
+        let t4 = d.node("t_4").unwrap().clone();
+        let mut ny = NeedsYou::default();
+        assert_eq!(ny.key(&d, &t4, "t_4", &key('i')), Some(Effect::None));
+        for c in "先导入".chars() {
+            ny.key(&d, &t4, "t_4", &key(c));
+        }
+        assert!(screen(&ny, &d, &t4, 40, 3).contains("> 先导入"));
+        let Some(Effect::Call { method, params, .. }) =
+            ny.key(&d, &t4, "t_4", &code(KeyCode::Enter))
+        else {
+            panic!("send")
+        };
+        assert_eq!(method, "captain.send");
+        assert_eq!(params["text"], "[关于任务「Wiki」(t_4)] 先导入");
+        d.nodes[3].current_run_id = Some("r_9".into());
+        d.runs.insert(
+            "r_9".into(),
+            Run {
+                id: "r_9".into(),
+                ..Run::default()
+            },
+        );
+        let t4 = d.node("t_4").unwrap().clone();
+        ny.key(&d, &t4, "t_4", &key('i'));
+        ny.key(&d, &t4, "t_4", &key('x'));
+        let Some(Effect::Call { method, .. }) = ny.key(&d, &t4, "t_4", &code(KeyCode::Enter))
+        else {
+            panic!("send")
+        };
+        assert_eq!(method, "run.send");
+    }
+
+    #[test]
+    fn verdicts_read_like_the_tree() {
+        let mut n = node("t_1", None, "x");
+        n.verdict = Some(json!({"result": "fail", "stage": "commands"}));
+        assert_eq!(verdict_text(&n).as_deref(), Some("FAIL 检查"));
+        n.verdict =
+            Some(json!({"result": "partial", "passed": 10, "total": 12, "stage": "review"}));
+        assert_eq!(verdict_text(&n).as_deref(), Some("PARTIAL 10/12"));
+        n.verdict = Some(serde_json::Value::Null);
+        assert_eq!(verdict_text(&n), None);
+    }
+}
