@@ -1,0 +1,265 @@
+//! Which repository a tree works in, and git queries about repositories and branches.
+
+use std::path::{Path, PathBuf};
+
+use captain_protocol::{CaptainError, ErrorCode};
+
+use super::pin::check_registered;
+use super::{Repos, Worktrees, exists, same_path, validation};
+
+impl Worktrees {
+    /// The repository a task's tree works in (§15.1): where its worktree was made, else its
+    /// top-level task's `repo` resolved against the workspace. `None`: the workspace itself.
+    pub async fn repo_for(&self, task_id: Option<&str>) -> Result<String, CaptainError> {
+        let Some(task_id) = task_id else {
+            return self.resolve_repo(None).await;
+        };
+        if let Some(rec) = self.record_of(task_id)? {
+            return Ok(rec.repo);
+        }
+        let root = self.root_of(task_id)?;
+        if root.no_repo {
+            return Err(
+                validation(format!("task {task_id}'s tree works in no repository")).with_hint(
+                    "it has no branch, diff or commits; its files are in its plain directory",
+                ),
+            );
+        }
+        // The person reads this error in a stuck ask: it names the command that fixes it.
+        self.require_repo(RepoOf::Task(task_id)).await?;
+        self.resolve_repo(root.repo.as_deref()).await
+    }
+
+    /// A tree's repository must be settled before its work can run (§15.2; Luke 12/17: a tree
+    /// approved in a workspace of repositories failed only when its first subtask started).
+    pub async fn require_repo(&self, of: RepoOf<'_>) -> Result<(), CaptainError> {
+        let (root, title, repo, no_repo) = match of {
+            RepoOf::Task(id) => {
+                let r = self.root_of(id)?;
+                let (t, repo, nr) = (r.title.clone(), r.repo.clone(), r.no_repo);
+                (Some(r), t, repo, nr)
+            }
+            RepoOf::New {
+                title,
+                repo,
+                no_repo,
+            } => (None, title.to_owned(), repo.map(str::to_owned), no_repo),
+        };
+        if no_repo {
+            return Ok(());
+        }
+        match self.resolve_repo(repo.as_deref()).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.code() == ErrorCode::Validation => {
+                let name = root.as_ref().map_or_else(
+                    || format!("\"{title}\""),
+                    |r| format!("\"{}\" ({})", r.title, r.id),
+                );
+                let hint = root.as_ref().map_or_else(
+                    || "give it --repo <directory under the workspace>, or --no-repo when the work is not code in a repository (`capi repos` lists them)".to_owned(),
+                    |r| format!("capi task set {} --repo <directory under the workspace> --expect-version {}, or --no-repo when the work is not code in a repository (`capi repos` lists them)", r.id, r.version),
+                );
+                Err(validation(format!(
+                    "{name} has no repository to run in: {}",
+                    e.body.message
+                ))
+                .with_hint(hint))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The workspace and the repositories directly under it (system.repos).
+    pub async fn repos(&self) -> Repos {
+        let ws = &self.d.workspace;
+        let mut names: Vec<String> = std::fs::read_dir(ws)
+            .map(|rd| {
+                rd.filter_map(Result::ok)
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| !n.starts_with('.'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        let mut repos = Vec::new();
+        for name in names {
+            if self.is_repo(&ws.join(&name)).await {
+                repos.push(name);
+            }
+        }
+        Repos {
+            workspace: ws.to_string_lossy().into_owned(),
+            workspace_is_repo: self.is_repo(ws).await,
+            repos,
+        }
+    }
+
+    async fn is_repo(&self, dir: &Path) -> bool {
+        if self.raw(dir, &["rev-parse", "--git-dir"]).await.code != 0 {
+            return false;
+        }
+        // A directory inside the workspace's own repository is not a repository of its own.
+        let top = self.raw(dir, &["rev-parse", "--show-toplevel"]).await;
+        if top.code == 0 && !top.stdout.trim().is_empty() {
+            return same_path(Path::new(top.stdout.trim()), dir);
+        }
+        let bare = self.raw(dir, &["rev-parse", "--is-bare-repository"]).await;
+        bare.code == 0 && bare.stdout.trim() == "true"
+    }
+
+    /// A repository's top level, or its git directory when it is bare. A name is a directory under
+    /// the workspace.
+    pub async fn resolve_repo(&self, repo: Option<&str>) -> Result<String, CaptainError> {
+        let dir = match repo {
+            None => self.d.workspace.clone(),
+            Some(r) if r.starts_with('/') => PathBuf::from(r),
+            Some(r) => self.d.workspace.join(r),
+        };
+        let top = self.raw(&dir, &["rev-parse", "--show-toplevel"]).await;
+        if top.code == 0 && !top.stdout.trim().is_empty() {
+            return Ok(top.stdout.trim().to_owned());
+        }
+        let bare = self.raw(&dir, &["rev-parse", "--is-bare-repository"]).await;
+        if bare.code == 0 && bare.stdout.trim() == "true" {
+            return self.g(&dir, &["rev-parse", "--absolute-git-dir"]).await;
+        }
+        if repo.is_none() {
+            return Err(validation(format!(
+                "workspace {} is not a git repository",
+                self.d.workspace.display()
+            ))
+            .with_hint("give the top-level task the repository to work in: capi task set <id> --repo <directory under the workspace>"));
+        }
+        Err(validation(format!("{} is not a git repository", dir.display())).with_hint(
+            "repo is a directory under the workspace, or an absolute path, holding a git repository",
+        ))
+    }
+
+    /// The repository a worktree directory belongs to: its row, else a repository Captain knows
+    /// (the workspace's, or one a row names) that has it registered. Never the one its `.git`
+    /// file names: an agent writes that.
+    pub(super) async fn repo_of_worktree(
+        &self,
+        path: &Path,
+    ) -> Result<Option<String>, CaptainError> {
+        let all = self.store().query(captain_core::Core::worktrees_all)?;
+        if let Some(r) = all.iter().find(|w| Path::new(&w.path) == path) {
+            return Ok(Some(r.repo.clone()));
+        }
+        if !exists(path) {
+            return Ok(None);
+        }
+        let mut known: Vec<String> = all.into_iter().map(|w| w.repo).collect();
+        if let Ok(ws) = self.resolve_repo(None).await {
+            known.push(ws);
+        }
+        known.sort();
+        known.dedup();
+        Ok(known
+            .into_iter()
+            .find(|r| check_registered(path, Path::new(r)).is_ok()))
+    }
+
+    /// The default branch: origin/HEAD's name when set, else main/master, else HEAD. Local first.
+    pub async fn default_ref(&self, repo: &Path) -> String {
+        let head = self
+            .raw(
+                repo,
+                &[
+                    "symbolic-ref",
+                    "--quiet",
+                    "--short",
+                    "refs/remotes/origin/HEAD",
+                ],
+            )
+            .await;
+        let origin_head = head.stdout.trim();
+        let mut names = Vec::new();
+        if head.code == 0 {
+            names.push(
+                origin_head
+                    .strip_prefix("origin/")
+                    .unwrap_or(origin_head)
+                    .to_owned(),
+            );
+        }
+        names.extend(["main".to_owned(), "master".to_owned()]);
+        for name in names {
+            if self.branch_exists(repo, &name).await {
+                return format!("refs/heads/{name}");
+            }
+        }
+        if head.code == 0 {
+            return origin_head.to_owned();
+        }
+        "HEAD".to_owned()
+    }
+
+    pub(super) async fn default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
+        let r#ref = self.default_ref(repo).await;
+        let r = self
+            .raw(
+                repo,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{ref}^{{commit}}"),
+                ],
+            )
+            .await;
+        if r.code != 0 {
+            return Err(validation(format!(
+                "{} has no commit on its default branch to start a worktree from",
+                repo.display()
+            )));
+        }
+        Ok(r.stdout.trim().to_owned())
+    }
+
+    pub async fn branch_exists(&self, repo: &Path, name: &str) -> bool {
+        self.raw(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{name}"),
+            ],
+        )
+        .await
+        .code
+            == 0
+    }
+
+    /// The directory exists and is the top level of a git worktree (not a leftover folder).
+    pub async fn is_worktree(&self, path: &Path) -> bool {
+        if !exists(path) {
+            return false;
+        }
+        if self.is_owned(path) {
+            // Pinned, git reports the work tree it was given: ask whether the pin holds instead.
+            return self.pin_worktree(path).is_ok()
+                && self
+                    .raw(path, &["rev-parse", "--verify", "HEAD"])
+                    .await
+                    .code
+                    == 0;
+        }
+        let r = self.raw(path, &["rev-parse", "--show-toplevel"]).await;
+        r.code == 0 && !r.stdout.trim().is_empty() && same_path(Path::new(r.stdout.trim()), path)
+    }
+}
+
+/// What a tree's repository is checked for: an existing task's tree, or a top-level task about
+/// to be created.
+#[derive(Debug, Clone, Copy)]
+pub enum RepoOf<'a> {
+    Task(&'a str),
+    New {
+        title: &'a str,
+        repo: Option<&'a str>,
+        no_repo: bool,
+    },
+}

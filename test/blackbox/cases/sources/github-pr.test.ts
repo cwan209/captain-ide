@@ -104,8 +104,8 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
       }>`task new ${'Search API'} --parent ${parent.id}`;
       const { run: leader } = await w.capJson<{ run: Run }>`run start ${parent.id} --role leader`;
       const { run: worker } = await w.capJson<{ run: Run }>`run start ${child.id}`;
-      await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
-      await w.capJson`wait --any ${worker.id}:idle --timeout 30s`;
+      await w.capJson`wait --any ${leader.id}:working,idle --timeout 30s`;
+      await w.capJson`wait --any ${worker.id}:working,idle --timeout 30s`;
 
       await w.capJson`source add gh-mine --kind github-pr`;
       await w.cap`watch add --task-id ${child.id} --source gh-mine --match ${{ 'data.number': { eq: 7 }, kind: { in: ['pr.commented', 'pr.ci_failed'] } }} --actions ${[{ do: 'wake_run' }, { do: 'wake_leader' }]}`;
