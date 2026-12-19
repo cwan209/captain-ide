@@ -200,7 +200,9 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         } else {
             Style::default()
         };
-        lines.push(Line::styled(format!(" {} ", a.label()), style));
+        // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
+        let mark = if i == menu.sel { '▸' } else { ' ' };
+        lines.push(Line::styled(format!("{mark}{} ", a.label()), style));
     }
     f.render_widget(Clear, r);
     f.render_widget(

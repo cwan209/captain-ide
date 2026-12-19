@@ -1,8 +1,10 @@
 use super::testing::{code, key, screen};
 use super::*;
+use crate::panel::buttons::Button;
 use crate::panel::model::{Badges, Node};
 use crossterm::event::KeyCode;
 use serde_json::json;
+use unicode_width::UnicodeWidthStr;
 
 pub fn data() -> Data {
     let n = |id: &str, parent: Option<&str>, title: &str| Node {
@@ -73,6 +75,9 @@ impl View for Probe {
     fn hints(&self, _cx: &Cx<'_>) -> Vec<String> {
         vec![format!("r 改名({})", self.name)]
     }
+    fn buttons(&self, _cx: &Cx<'_>) -> Vec<Button> {
+        vec![Button::ch("🔤", "改名", "r", 'r')]
+    }
     fn changed(&mut self, _cx: &Cx<'_>) -> Effect {
         self.changed += 1;
         Effect::None
@@ -110,7 +115,7 @@ fn top_bar_shows_tabs_title_and_progress_and_digits_switch() {
     let mut p = probe_page();
     let out = screen(60, 6, |f| p.draw(f, &d));
     let top = out.lines().next().unwrap_or("");
-    assert!(top.starts_with(" 1 任务  2 plan "), "{top}");
+    assert!(top.starts_with(" 🌳1 任务  📝2 plan "), "{top}");
     assert!(top.contains("上线个人博客"), "{top}");
     assert!(top.contains("1/3"), "{top}");
     assert!(out.contains("任务 sel=t_1"), "{out}");
@@ -206,4 +211,27 @@ fn progress_bar_rounds_up() {
     let d = data();
     assert_eq!(progress_text(&d.nodes[0]), " · ██░░░ 1/3");
     assert_eq!(progress_text(&d.nodes[1]), "");
+}
+
+#[test]
+fn buttons_send_their_key_and_a_prompt_brings_its_own() {
+    let d = data();
+    let mut p = probe_page();
+    let out = screen(60, 10, |f| p.draw(f, &d));
+    let bar = out.lines().nth(8).unwrap_or("");
+    assert!(bar.starts_with("[🔤 改名 r]"), "{out}");
+    // A page too short for a bar keeps its rows; the keys still work.
+    assert!(!screen(60, 6, |f| p.draw(f, &d)).contains("[🔤"));
+    screen(60, 10, |f| p.draw(f, &d));
+    p.mouse(Mouse::Click, 1, 8, &d);
+    let out = screen(60, 10, |f| p.draw(f, &d));
+    assert!(out.contains("改名：旧"), "{out}");
+    assert!(out.contains("[✅ 确定 ⏎] [❌ 取消 Esc]"), "{out}");
+    // ❌ cancels the prompt like Esc.
+    let col = u16::try_from("[✅ 确定 ⏎] ".width()).unwrap_or(0) + 1;
+    p.mouse(Mouse::Click, col, 8, &d);
+    assert!(!screen(60, 10, |f| p.draw(f, &d)).contains("改名："));
+    // Off the buttons, nothing happens.
+    p.mouse(Mouse::Click, 40, 8, &d);
+    assert!(!screen(60, 10, |f| p.draw(f, &d)).contains("改名："));
 }

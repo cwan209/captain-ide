@@ -2,7 +2,7 @@
 // person's answer goes back to the leader, and a plain status turn files nothing.
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -46,6 +46,22 @@ describe.skipIf(!realDaemonAvailable())('leader questions', { timeout: 60_000 },
     await new Promise((r) => setTimeout(r, 1_000));
     expect((await questions()).map((a) => a.state)).toEqual(['answered']);
   });
+
+  // The TS daemon is frozen and files this one (its detector has no offer or quote rule).
+  test.skipIf(IMPL !== 'rust')(
+    'a relayed worker status ending on an offer to go on files nothing',
+    async () => {
+      const w = await world({ agents: { leader: 'leader-relays-status' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'发布 greet'}`;
+      await w.capJson`task new ${'参数解析'} --parent ${root.id}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 20s`;
+      // The turn ended (idle) before this looks: a filed question would already be there.
+      await new Promise((r) => setTimeout(r, 1_500));
+      const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id}`;
+      expect(items.filter((a) => a.kind === 'question')).toEqual([]);
+    },
+  );
 
   test('a question the leader handed to the person is not filed a second time (#183)', async () => {
     const w = await world({ agents: { leader: 'leader-routes', verifier: 'verify-partial' } });
