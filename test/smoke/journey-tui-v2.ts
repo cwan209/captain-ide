@@ -453,19 +453,29 @@ export async function runTuiJourneyV2(
         journey: 'Run a task node and talk to its agent',
         title: 'Back to the page (`^b ↑`), `m` → 停止 run',
         expect:
-          'The task page: "Say hello" is no longer running (not 🔄), and the agent pane shows the run ended or that no agent is running.',
+          'The task page: "Say hello" is no longer running (not 🔄), and the agent pane below shows the run ended (killed) or that no agent is running.',
       },
       ['run-node'],
       async (ctx) => {
         const t = need();
         await mux(t, UP);
         await select(t, 'Say hello');
+        // The run must still be live, or this step would pass on someone else's ending (2fsd62:
+        // the lead handed "Say hello" over while the stop sat unconfirmed).
+        const before = (await runsOf()).find((x) => x.id === runId);
+        if (before?.endedAt) throw new Error(`the run ended before the stop: ${before.state}`);
         await menu(t, ctx, '停止 run');
-        // A live run asks to confirm the stop.
-        if (/enter.*确认|确认.*enter/i.test(t.screen())) t.write(ENTER);
-        await until('the run to end', 60_000, async () => {
+        // Stopping a live run takes a second ⏎ ("再按 enter 停掉…").
+        await t.waitFor('再按 enter', 5000);
+        ctx.note(`confirm:\n${t.screen()}`);
+        t.write(ENTER);
+        await until('the run to be killed', 30_000, async () => {
           const r = (await runsOf()).find((x) => x.id === runId);
-          return r?.endedAt ? { done: true } : { seen: `${JSON.stringify(r)}\n${screen()}` };
+          if (r?.endedAt && r.state !== 'killed')
+            throw new Error(`the run ended as ${r.state}, not by the stop`);
+          return r?.state === 'killed'
+            ? { done: true }
+            : { seen: `${JSON.stringify(r)}\n${screen()}` };
         });
         await sleep(1500);
       },
