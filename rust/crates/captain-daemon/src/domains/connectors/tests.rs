@@ -692,6 +692,30 @@ async fn without_a_web_port_login_says_why() {
 }
 
 #[tokio::test]
+async fn a_sign_in_that_cannot_start_is_remembered() {
+    let t = setup().await;
+    t.svc
+        .add(AddParams {
+            name: "gone".into(),
+            url: "http://127.0.0.1:1/v2/mcp".into(),
+            roles: vec![AgentRole::Captain],
+            auto_approve: None,
+            client_id: None,
+            scopes: None,
+        })
+        .unwrap();
+    let e = t.svc.login("gone").await.unwrap_err();
+    assert!(
+        e.body.message.contains("cannot find how"),
+        "{}",
+        e.body.message
+    );
+    let c = first(&t);
+    assert_eq!(c.state, "error");
+    assert_eq!(c.last_error.as_deref(), Some(e.body.message.as_str()));
+}
+
+#[tokio::test]
 async fn remove_forgets_the_tokens() {
     let t = setup().await;
     sign_in(&t).await;
