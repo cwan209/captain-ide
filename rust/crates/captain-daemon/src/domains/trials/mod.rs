@@ -2,4 +2,7 @@
 
 pub mod cleanup;
 pub mod pick;
+pub mod service;
 pub mod stats;
+
+pub use service::TrialPicks;

@@ -31,6 +31,13 @@ pub trait ScopeLookup: Send + Sync {
     fn task_of_watch(&self, watch_ref: &str) -> Result<Option<String>, CaptainError>;
     /// `None`: the thread's task was deleted.
     fn task_of_thread(&self, thread_ref: &str) -> Result<Option<String>, CaptainError>;
+    /// The task a trial (§21) runs on. Unknown by default: refusing is the safe direction.
+    fn task_of_trial(&self, trial_ref: &str) -> Result<String, CaptainError> {
+        Err(CaptainError::new(
+            ErrorCode::NotFound,
+            format!("no trial {trial_ref}"),
+        ))
+    }
 }
 
 /// Params that name a task, per method family. Run methods name a run by `id`.
@@ -169,6 +176,12 @@ fn targets_of(
             None => Err(forbidden(format!("{method}: {r} is a global subscription"))),
         };
     }
+    // trial.pick and trial.stop name a trial; its task is what a leader's subtree must hold.
+    if method.starts_with("trial.")
+        && let Some(trial) = s("trialId")
+    {
+        return Ok(vec![lookup.task_of_trial(trial)?]);
+    }
     if method.starts_with("comment.")
         && let Some(thread) = s("threadId")
     {
@@ -263,6 +276,9 @@ mod tests {
         fn task_of_thread(&self, _: &str) -> Result<Option<String>, CaptainError> {
             Ok(Some("t_other".into()))
         }
+        fn task_of_trial(&self, r: &str) -> Result<String, CaptainError> {
+            Ok(if r == "tr_0001" { "t_grand" } else { "t_other" }.into())
+        }
     }
 
     fn leader() -> Caller {
@@ -291,6 +307,16 @@ mod tests {
     #[test]
     fn user_reaches_everything_it_is_listed_for() {
         assert!(check(&Caller::user(), "system.status", &json!({})).is_ok());
+    }
+
+    #[test]
+    fn a_trial_is_checked_by_its_task() {
+        assert_eq!(scope_of(Role::Leader, "trial.pick"), Some(Perm::Subtree));
+        assert_eq!(scope_of(Role::Worker, "trial.pick"), None);
+        let p = |t: &str| json!({"trialId": t, "variant": 1, "reason": "cheapest pass"});
+        assert!(check(&leader(), "trial.pick", &p("tr_0001")).is_ok());
+        let err = check(&leader(), "trial.pick", &p("tr_0002")).unwrap_err();
+        assert!(err.body.message.contains("outside this run's subtree"));
     }
 
     #[test]

@@ -146,6 +146,9 @@ impl ScopeLookup for Store {
     fn task_of_thread(&self, thread_ref: &str) -> Result<Option<String>, CaptainError> {
         self.query(|c| c.scope_task_of_thread(thread_ref))
     }
+    fn task_of_trial(&self, trial_ref: &str) -> Result<String, CaptainError> {
+        Ok(self.query(|c| c.trial_get(trial_ref))?.trial.task_id)
+    }
 }
 
 #[cfg(test)]

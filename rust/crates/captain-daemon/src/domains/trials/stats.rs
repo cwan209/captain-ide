@@ -17,8 +17,8 @@ pub struct Sample {
     pub size: Option<String>,
     /// Commands passed and the verifier said pass.
     pub passed: bool,
-    pub cost_usd: f64,
-    pub duration_sec: f64,
+    pub cost_usd: Option<f64>,
+    pub duration_sec: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -29,8 +29,9 @@ pub struct Group {
     pub size: Option<String>,
     pub samples: usize,
     pub pass_rate: f64,
-    pub avg_cost_usd: f64,
-    pub avg_duration_sec: f64,
+    /// `None` when no sample of the group reported it.
+    pub avg_cost_usd: Option<f64>,
+    pub avg_duration_sec: Option<f64>,
     pub low_sample: bool,
 }
 
@@ -39,11 +40,17 @@ pub struct Stats {
     pub groups: Vec<Group>,
 }
 
-/// Round to cents (cost) or tenths (the rest): the stats are read by agents, whose comparisons
+/// Round to a few places: the stats are read by agents, whose comparisons
 /// should not hinge on float noise.
 fn round(x: f64, places: i32) -> f64 {
     let f = 10f64.powi(places);
     (x * f).round() / f
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn mean(xs: impl Iterator<Item = Option<f64>>) -> Option<f64> {
+    let v: Vec<f64> = xs.flatten().collect();
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -67,8 +74,8 @@ pub fn aggregate(samples: &[Sample]) -> Stats {
                 size,
                 samples: v.len(),
                 pass_rate: round(passed / n, 3),
-                avg_cost_usd: round(v.iter().map(|s| s.cost_usd).sum::<f64>() / n, 4),
-                avg_duration_sec: round(v.iter().map(|s| s.duration_sec).sum::<f64>() / n, 1),
+                avg_cost_usd: mean(v.iter().map(|s| s.cost_usd)).map(|x| round(x, 4)),
+                avg_duration_sec: mean(v.iter().map(|s| s.duration_sec)).map(|x| round(x, 1)),
                 low_sample: v.len() < LOW_SAMPLE,
             }
         })
@@ -95,8 +102,8 @@ mod tests {
             effort: Some(effort.into()),
             size: Some(size.into()),
             passed,
-            cost_usd: cost,
-            duration_sec: 60.0,
+            cost_usd: Some(cost),
+            duration_sec: Some(60.0),
         }
     }
 
@@ -116,7 +123,7 @@ mod tests {
         assert!(!g.low_sample);
         let o = &st.groups[1];
         assert_eq!((o.model.as_str(), o.size.as_deref()), ("opus", Some("M")));
-        assert!((o.avg_cost_usd - 2.5).abs() < 1e-9);
+        assert_eq!(o.avg_cost_usd, Some(2.5));
         assert!(o.low_sample);
         assert!(aggregate(&[]).groups.is_empty());
     }
