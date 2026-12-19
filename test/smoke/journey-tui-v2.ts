@@ -373,9 +373,26 @@ export async function runTuiJourneyV2(
       ['approve-plan'],
       async (ctx) => {
         const t = need();
-        await select(t, await titleOf(otherId));
+        const title = await titleOf(otherId);
+        await select(t, title);
         await menu(t, ctx, '标为完成');
-        await t.waitFor('1/3', 15_000);
+        // "1/3" alone is no proof (b4j84r passed on it with the menu still open and the row ⚪):
+        // wait for the row itself to turn ✅ on the page, the menu gone.
+        const done = (sc: string) =>
+          sc.split('\n').some((l) => l.includes(`✅ ${title.slice(0, 20)}`)) &&
+          !sc.includes('取消任务');
+        if (
+          !(await t.waitFor(done, 5000).then(
+            () => true,
+            () => false,
+          ))
+        ) {
+          ctx.note(`after the first click:\n${t.screen()}`);
+          if (t.screen().includes('标为完成')) await click(t, '标为完成');
+          else await menu(t, ctx, '标为完成');
+          await t.waitFor(done, 15_000);
+        }
+        ctx.note(`screen:\n${t.screen()}`);
       },
     );
 
