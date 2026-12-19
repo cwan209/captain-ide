@@ -1413,14 +1413,14 @@ mod tests {
     #[test]
     fn eval_shows_the_estimate_first_then_starts() {
         let d = data();
-        let c = cx(&d, "t_2");
+        let ctx = cx(&d, "t_2");
         let mut v = TrialTab::default();
-        v.reply("presets", Ok(presets()), &c);
+        v.reply("presets", Ok(presets()), &ctx);
         let Effect::Fetch {
             tag,
             method,
             params,
-        } = v.key(&key('e'), &c)
+        } = v.key(&key('e'), &ctx)
         else {
             panic!("estimate")
         };
@@ -1430,14 +1430,14 @@ mod tests {
             json!({"taskId": "t_2", "preset": "quick", "dryRun": true})
         );
         // Nothing starts before the estimate is in.
-        assert_eq!(v.key(&code(KeyCode::Enter), &c), Effect::None);
+        assert_eq!(v.key(&code(KeyCode::Enter), &ctx), Effect::None);
         v.reply(
             "estimate",
             Ok(json!({"trial": null, "ask": null, "estimate":
                 {"perVariantUsd": 1.2, "totalUsd": 3.6, "samples": 7, "basis": "history"}})),
-            &c,
+            &ctx,
         );
-        let s = screen(80, 16, |f| v.draw(f, f.area(), &c));
+        let s = screen(80, 16, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("预设 quick"), "{s}");
         assert!(s.contains("预估  ~$3.60"), "{s}");
         assert!(s.contains("按历史 7 次"), "{s}");
@@ -1448,7 +1448,7 @@ mod tests {
             params,
             then,
             ..
-        } = v.key(&code(KeyCode::Enter), &c)
+        } = v.key(&code(KeyCode::Enter), &ctx)
         else {
             panic!("start")
         };
@@ -1460,87 +1460,88 @@ mod tests {
     #[test]
     fn over_budget_or_over_today_is_refused_before_the_daemon() {
         let d = data();
-        let c = cx(&d, "t_2");
+        let ctx = cx(&d, "t_2");
         let mut v = TrialTab::default();
         let mut p = presets();
         p["remainingUsd"] = json!(1.5);
-        v.reply("presets", Ok(p), &c);
-        v.key(&key('e'), &c);
+        v.reply("presets", Ok(p), &ctx);
+        v.key(&key('e'), &ctx);
         v.reply(
             "estimate",
             Ok(
                 json!({"estimate": {"perVariantUsd": 0.4, "totalUsd": 1.2, "samples": 0,
                                    "basis": "none"}}),
             ),
-            &c,
+            &ctx,
         );
-        let s = screen(80, 16, |f| v.draw(f, f.area(), &c));
+        let s = screen(80, 16, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("只剩 $1.50，这次要 $5.00，不跑"), "{s}");
         assert!(!s.contains("⏎ 开始"), "{s}");
-        assert_eq!(v.key(&code(KeyCode::Enter), &c), Effect::None);
-        v.key(&code(KeyCode::Esc), &c);
+        assert_eq!(v.key(&code(KeyCode::Enter), &ctx), Effect::None);
+        v.key(&code(KeyCode::Esc), &ctx);
 
         // The estimate itself over the preset's budget.
-        v.reply("presets", Ok(presets()), &c);
-        v.key(&key('e'), &c);
+        v.reply("presets", Ok(presets()), &ctx);
+        v.key(&key('e'), &ctx);
         v.reply(
             "estimate",
             Ok(
                 json!({"estimate": {"perVariantUsd": 2.5, "totalUsd": 7.5, "samples": 3,
                                    "basis": "history"}}),
             ),
-            &c,
+            &ctx,
         );
-        let s = screen(80, 16, |f| v.draw(f, f.area(), &c));
+        let s = screen(80, 16, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("超过预算 $5.00"), "{s}");
 
         // The daemon's daily cap (§21.4, exit 7) says what is left.
-        v.key(&code(KeyCode::Esc), &c);
-        v.key(&key('e'), &c);
-        let mut e = CaptainError::new(ErrorCode::Validation, "daily trial budget spent");
-        e.body.data = Some(json!({"reason": "daily_budget", "remainingUsd": 0.2}));
-        v.reply("estimate", Err(e), &c);
-        let s = screen(80, 16, |f| v.draw(f, f.area(), &c));
+        v.key(&code(KeyCode::Esc), &ctx);
+        v.key(&key('e'), &ctx);
+        let mut err = CaptainError::new(ErrorCode::Validation, "daily trial budget spent");
+        err.body.data = Some(json!({"reason": "daily_budget", "remainingUsd": 0.2}));
+        v.reply("estimate", Err(err), &ctx);
+        let s = screen(80, 16, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("今天的实验额度用完了（还剩 $0.20）"), "{s}");
     }
 
     #[test]
     fn other_preset_and_custom_variants() {
         let d = data();
-        let c = cx(&d, "t_2");
+        let ctx = cx(&d, "t_2");
         let mut v = TrialTab::default();
-        v.reply("presets", Ok(presets()), &c);
-        v.key(&key('p'), &c);
-        let s = screen(80, 12, |f| v.draw(f, f.area(), &c));
+        v.reply("presets", Ok(presets()), &ctx);
+        v.key(&key('p'), &ctx);
+        let s = screen(80, 12, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("quick（默认）"), "{s}");
         assert!(s.contains("cheap  sonnet:medium haiku:high  $2.00"), "{s}");
         // Names sort: cheap, quick, then custom.
-        let Effect::Fetch { params, .. } = v.key(&code(KeyCode::Enter), &c) else {
+        let Effect::Fetch { params, .. } = v.key(&code(KeyCode::Enter), &ctx) else {
             panic!("cheap")
         };
         assert_eq!(params["preset"], json!("cheap"));
-        v.key(&code(KeyCode::Esc), &c);
+        v.key(&code(KeyCode::Esc), &ctx);
 
-        let Effect::Prompt { tag, initial, .. } = v.key(&key('E'), &c) else {
+        let Effect::Prompt { tag, initial, .. } = v.key(&key('E'), &ctx) else {
             panic!("variants")
         };
         assert_eq!(initial, "opus:high,sonnet:high,sonnet:medium");
         assert!(matches!(
-            v.prompted(&tag, "a,b,c,d,e".into(), &c),
+            v.prompted(&tag, "a,b,c,d,e".into(), &ctx),
             Effect::Notice(Notice { error: true, .. })
         ));
-        v.key(&key('E'), &c);
+        v.key(&key('E'), &ctx);
         let Effect::Prompt { tag, initial, .. } =
-            v.prompted("variants", "opus:high, sonnet:medium".into(), &c)
+            v.prompted("variants", "opus:high, sonnet:medium".into(), &ctx)
         else {
             panic!("verifier")
         };
         assert_eq!((tag.as_str(), initial.as_str()), ("verifier", "sonnet"));
-        let Effect::Prompt { tag, initial, .. } = v.prompted("verifier", "haiku".into(), &c) else {
+        let Effect::Prompt { tag, initial, .. } = v.prompted("verifier", "haiku".into(), &ctx)
+        else {
             panic!("budget")
         };
         assert_eq!((tag.as_str(), initial.as_str()), ("budget", "5"));
-        let Effect::Fetch { params, .. } = v.prompted("budget", "$3".into(), &c) else {
+        let Effect::Fetch { params, .. } = v.prompted("budget", "$3".into(), &ctx) else {
             panic!("estimate")
         };
         assert_eq!(
@@ -1553,10 +1554,10 @@ mod tests {
     #[test]
     fn variants_side_by_side_pick_with_a_reason_and_diff_two() {
         let d = data();
-        let c = cx(&d, "t_2");
+        let ctx = cx(&d, "t_2");
         let mut v = TrialTab::default();
-        loaded(&mut v, &c);
-        let s = screen(90, 20, |f| v.draw(f, f.area(), &c));
+        loaded(&mut v, &ctx);
+        let s = screen(90, 20, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("tr_0000beef · 跑完了，待选"), "{s}");
         assert!(s.contains("花了 $4.12 / 预算 $6.00"), "{s}");
         assert!(s.contains("opus:high"), "{s}");
@@ -1572,7 +1573,7 @@ mod tests {
             method,
             params,
             tag,
-        } = v.key(&code(KeyCode::Enter), &c)
+        } = v.key(&code(KeyCode::Enter), &ctx)
         else {
             panic!("diff")
         };
@@ -1581,31 +1582,33 @@ mod tests {
             params,
             json!({"trialId": "tr_0193aaaa00007000800000000000beef", "a": 1})
         );
-        let Effect::Overlay { title, diff, .. } =
-            v.reply(&tag, Ok(json!({"patch": "+x\n-y", "truncated": false})), &c)
-        else {
+        let Effect::Overlay { title, diff, .. } = v.reply(
+            &tag,
+            Ok(json!({"patch": "+x\n-y", "truncated": false})),
+            &ctx,
+        ) else {
             panic!("overlay")
         };
         assert_eq!((title.as_str(), diff), ("diff #1", true));
 
         // v on 1, v on 2: the two against each other.
-        v.key(&key('v'), &c);
-        v.key(&key('j'), &c);
-        let Effect::Fetch { params, .. } = v.key(&key('v'), &c) else {
+        v.key(&key('v'), &ctx);
+        v.key(&key('j'), &ctx);
+        let Effect::Fetch { params, .. } = v.key(&key('v'), &ctx) else {
             panic!("diff two")
         };
         assert_eq!(params["a"], json!(1));
         assert_eq!(params["b"], json!(2));
 
         // Variant 2 is the cheapest that passed: the reason is offered.
-        let s = screen(90, 20, |f| v.draw(f, f.area(), &c));
+        let s = screen(90, 20, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("验收全过里最便宜的"), "{s}");
-        let Effect::Prompt { tag, initial, .. } = v.key(&key('*'), &c) else {
+        let Effect::Prompt { tag, initial, .. } = v.key(&key('*'), &ctx) else {
             panic!("reason")
         };
         assert_eq!(initial, "验收全过里最便宜的");
         assert!(matches!(
-            v.prompted(&tag, "  ".into(), &c),
+            v.prompted(&tag, "  ".into(), &ctx),
             Effect::Notice(Notice { error: true, .. })
         ));
         let Effect::Call {
@@ -1613,7 +1616,7 @@ mod tests {
             params,
             confirmed,
             ..
-        } = v.prompted(&tag, "测试全过、成本最低".into(), &c)
+        } = v.prompted(&tag, "测试全过、成本最低".into(), &ctx)
         else {
             panic!("pick")
         };
@@ -1629,42 +1632,42 @@ mod tests {
     #[test]
     fn a_running_trial_stops_on_the_second_s_and_cannot_be_picked() {
         let d = data();
-        let c = cx(&d, "t_2");
+        let ctx = cx(&d, "t_2");
         let mut v = TrialTab::default();
-        loaded(&mut v, &c);
+        loaded(&mut v, &ctx);
         let mut t = shown();
         t["state"] = json!("running");
-        v.reply("show:x", Ok(t), &c);
+        v.reply("show:x", Ok(t), &ctx);
         assert!(matches!(
-            v.key(&key('*'), &c),
+            v.key(&key('*'), &ctx),
             Effect::Notice(Notice { error: true, .. })
         ));
         assert!(matches!(
-            v.key(&key('s'), &c),
+            v.key(&key('s'), &ctx),
             Effect::Notice(Notice { error: true, .. })
         ));
-        let Effect::Call { method, .. } = v.key(&key('s'), &c) else {
+        let Effect::Call { method, .. } = v.key(&key('s'), &ctx) else {
             panic!("stop")
         };
         assert_eq!(method, "trial.stop");
         // Any other key in between disarms it.
-        v.key(&key('s'), &c);
-        v.key(&key('j'), &c);
-        assert!(matches!(v.key(&key('s'), &c), Effect::Notice(_)));
+        v.key(&key('s'), &ctx);
+        v.key(&key('j'), &ctx);
+        assert!(matches!(v.key(&key('s'), &ctx), Effect::Notice(_)));
     }
 
     #[test]
     fn a_picked_trial_shows_why() {
         let d = data();
-        let c = cx(&d, "t_2");
+        let ctx = cx(&d, "t_2");
         let mut v = TrialTab::default();
-        loaded(&mut v, &c);
+        loaded(&mut v, &ctx);
         let mut t = shown();
         t["state"] = json!("picked");
         t["pickedVariant"] = json!(2);
         t["pickReason"] = json!("测试全过、成本最低");
-        v.reply("show:x", Ok(t), &c);
-        let s = screen(90, 20, |f| v.draw(f, f.area(), &c));
+        v.reply("show:x", Ok(t), &ctx);
+        let s = screen(90, 20, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("★ 选了 #2：测试全过、成本最低"), "{s}");
         assert!(s.contains("已选"), "{s}");
     }
