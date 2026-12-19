@@ -408,12 +408,14 @@ impl Runs {
             self.ingest_hook(&l.run_id, &l.event, l.payload, Some(l.at));
         }
         let (orphans, killed_children) = self.reap_orphans().await;
-        let interrupted: Vec<InterruptedRun> = self
+        let (captain, interrupted): (Vec<InterruptedRun>, Vec<InterruptedRun>) = self
             .interrupt_previous_runs()
             .await
             .into_iter()
-            .filter(|i| i.run.run.role != RunRole::Captain)
-            .collect();
+            .partition(|i| i.run.run.role == RunRole::Captain);
+        // Captain's run is resumed by the Captain domain right after this report: name it here so
+        // a reader checking that Captain survived a restart is not misled by its absence (S 12/19).
+        let captain: Vec<String> = captain.into_iter().map(|i| i.run.run.id).collect();
         let n = interrupted.len();
         let recovery = if self.opts.safe_mode {
             let mut report = RecoveryReport::default();
@@ -436,6 +438,7 @@ impl Runs {
             "orphanedProcs": orphans,
             "interruptedRuns": n,
             "recovery": recovery,
+            "captainInterrupted": captain,
         });
         tracing::info!(report = %out, "reconciled");
         out

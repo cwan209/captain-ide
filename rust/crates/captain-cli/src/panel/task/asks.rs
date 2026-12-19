@@ -558,16 +558,22 @@ impl NeedsYou {
 }
 
 /// Take the run over, then move the keyboard to the agent pane, where its dialog waits.
+///
+/// The focus waits for the daemon's answer ([`TAKEN_OVER`]): sent at once, the agent pane's own
+/// take and its hand-back on leaving could reach the daemon before this call, which then left the
+/// run taken over with nobody in its terminal (flaky under load, T1 12/19).
 fn take_over(run: &str) -> Effect {
-    Effect::Many(vec![
-        Effect::call(
-            "接管终端（在对话框里选 Yes 或 No）",
-            "run.takeover",
-            json!({"id": run, "on": true}),
-        ),
-        Effect::FocusAgent,
-    ])
+    Effect::Call {
+        label: "接管终端（在对话框里选 Yes 或 No）".into(),
+        method: "run.takeover",
+        params: json!({"id": run, "on": true}),
+        confirmed: false,
+        then: Some(TAKEN_OVER.into()),
+    }
 }
+
+/// The reply tag of [`take_over`]: on success the page moves the keyboard to the agent pane.
+pub const TAKEN_OVER: &str = "taken-over";
 
 fn body_of(d: &Data, a: &Ask) -> Vec<String> {
     if a.kind == "permission" && !decidable_in_captain(a) {
