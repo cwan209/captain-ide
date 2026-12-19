@@ -187,6 +187,14 @@ impl Daemon {
             }
         });
 
+        // Before the domains: their start resumes runs (and Captain), and an agent's MCP config
+        // names the connector proxy on this port. Started after, the first agents of every
+        // restart launched without their connectors (Luke's install, 12/19).
+        if let Some(port) = rt.config.web_port
+            && !rt.shutdown.is_cancelled()
+        {
+            self.start_web(port, web_dispatcher, http).await;
+        }
         let mut started = Vec::new();
         for (d, background) in self.domains.iter().zip(&self.background) {
             if rt.shutdown.is_cancelled() {
@@ -201,11 +209,6 @@ impl Daemon {
                 break;
             }
             started.push(Arc::clone(d));
-        }
-        if let Some(port) = rt.config.web_port
-            && !rt.shutdown.is_cancelled()
-        {
-            self.start_web(port, web_dispatcher, http).await;
         }
         if !rt.shutdown.is_cancelled() && rt.phase() == Phase::Starting {
             if self.safe_mode {
