@@ -1691,7 +1691,7 @@ mod tests {
     use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
 
     struct Fx {
-        _dir: tempfile::TempDir,
+        tmp: tempfile::TempDir,
         store: Arc<Store>,
         wt: Arc<Worktrees>,
         problems: Arc<Mutex<Vec<MergeProblem>>>,
@@ -1715,7 +1715,7 @@ mod tests {
         let p2 = Arc::clone(&problems);
         wt.set_on_merge_problem(Arc::new(move |p| p2.lock().unwrap().push(p.clone())));
         Fx {
-            _dir: dir,
+            tmp: dir,
             store,
             wt,
             problems,
@@ -2039,8 +2039,8 @@ mod tests {
         let f = fx();
         let (root, a, wr) = ready_to_merge(&f).await;
         let common = f.wt.workspace().join(".git");
-        let evil = f._dir.path().join("evil");
-        let marker = f._dir.path().join("pwned");
+        let evil = f.tmp.path().join("evil");
+        let marker = f.tmp.path().join("pwned");
         evil_gitdir(&common, &evil, &marker);
         let wt = Path::new(&wr.path);
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", evil.display())).unwrap();
@@ -2058,8 +2058,8 @@ mod tests {
         let f = fx();
         let (root, a, wr) = ready_to_merge(&f).await;
         let common = f.wt.workspace().join(".git");
-        let evil = f._dir.path().join("evil");
-        let marker = f._dir.path().join("pwned");
+        let evil = f.tmp.path().join("evil");
+        let marker = f.tmp.path().join("pwned");
         evil_gitdir(&common, &evil, &marker);
         let wt = Path::new(&wr.path);
         let admin = common.join("worktrees").join(&root.id);
@@ -2105,7 +2105,7 @@ mod tests {
         let f = fx();
         let t = create(&f.store, json!({"title": "t"}));
         f.wt.ensure(&t.id).await.unwrap();
-        let outside = f._dir.path().join("outside");
+        let outside = f.tmp.path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("keep"), "x").unwrap();
         let link = f.wt.path_for("link");
