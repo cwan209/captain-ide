@@ -1,0 +1,232 @@
+//! The accessibility tree (CDP `Accessibility.getFullAXTree`) as indented text, one line per
+//! meaningful node, with a ref (`e12`) on every element an agent can act on (§20.3). Text is cheap
+//! for a model to read and a ref clicks exactly the node it names.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use serde_json::Value;
+
+/// Roles an agent clicks or types into.
+const ACTIONABLE: [&str; 17] = [
+    "button",
+    "link",
+    "textbox",
+    "searchbox",
+    "checkbox",
+    "radio",
+    "combobox",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "tab",
+    "switch",
+    "slider",
+    "option",
+    "listbox",
+    "spinbutton",
+    "treeitem",
+];
+
+/// Wrappers that add a line but no meaning; their children are kept.
+const SKIP: [&str; 8] = [
+    "generic",
+    "none",
+    "presentation",
+    "InlineTextBox",
+    "LineBreak",
+    "ignored",
+    "LayoutTableCell",
+    "paragraph",
+];
+
+/// The snapshot text and what each ref points at (a `backendDOMNodeId`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub text: String,
+    pub refs: HashMap<u32, i64>,
+}
+
+const MAX_LINES: usize = 3000;
+const MAX_TEXT: usize = 200;
+
+fn value_str<'a>(node: &'a Value, key: &str) -> &'a str {
+    node.get(key)
+        .and_then(|v| v.get("value"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+fn clip(s: &str) -> String {
+    let one_line: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() > MAX_TEXT {
+        let cut: String = one_line.chars().take(MAX_TEXT).collect();
+        format!("{cut}…")
+    } else {
+        one_line
+    }
+}
+
+fn props(node: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in node
+        .get("properties")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+        let v = p.get("value").and_then(|v| v.get("value"));
+        match (name, v) {
+            ("checked" | "pressed" | "selected" | "expanded", Some(Value::String(s)))
+                if s != "false" =>
+            {
+                out.push(format!("{name}={s}"));
+            }
+            (
+                "checked" | "pressed" | "selected" | "expanded" | "disabled" | "required",
+                Some(Value::Bool(true)),
+            ) => {
+                out.push(name.to_owned());
+            }
+            ("level", Some(Value::Number(n))) => out.push(format!("level={n}")),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Build the text from the CDP answer's `nodes`.
+#[must_use]
+pub fn render(nodes: &[Value]) -> Snapshot {
+    let mut by_id: HashMap<&str, &Value> = HashMap::new();
+    for n in nodes {
+        if let Some(id) = n.get("nodeId").and_then(Value::as_str) {
+            by_id.insert(id, n);
+        }
+    }
+    let mut snap = Snapshot::default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut next_ref: u32 = 1;
+    let Some(root) = nodes.first() else {
+        return snap;
+    };
+    // Depth-first, children in order; an explicit stack keeps deep pages off the call stack.
+    // Each entry carries the name of the nearest shown ancestor: a text that only repeats it
+    // (a link's own label) adds nothing.
+    let mut stack: Vec<(&Value, usize, String)> = vec![(root, 0, String::new())];
+    while let Some((node, depth, parent_name)) = stack.pop() {
+        if lines.len() >= MAX_LINES {
+            lines.push("… (snapshot cut: page too large)".into());
+            break;
+        }
+        let ignored = node
+            .get("ignored")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let role = value_str(node, "role");
+        let name = clip(value_str(node, "name"));
+        let skipped = ignored || SKIP.contains(&role) || role == "RootWebArea";
+        let empty_text = role == "StaticText" && (name.is_empty() || name == parent_name);
+        let shown = !skipped && !empty_text;
+        let child_depth = if shown { depth + 1 } else { depth };
+        if shown {
+            let mut line = format!("{}- ", "  ".repeat(depth));
+            if role == "StaticText" {
+                let _ = write!(line, "text \"{name}\"");
+            } else {
+                line.push_str(role);
+                if !name.is_empty() {
+                    let _ = write!(line, " \"{name}\"");
+                }
+                let value = clip(value_str(node, "value"));
+                if !value.is_empty() {
+                    let _ = write!(line, " value=\"{value}\"");
+                }
+                for p in props(node) {
+                    let _ = write!(line, " [{p}]");
+                }
+                if ACTIONABLE.contains(&role)
+                    && let Some(backend) = node.get("backendDOMNodeId").and_then(Value::as_i64)
+                {
+                    snap.refs.insert(next_ref, backend);
+                    let _ = write!(line, " [ref=e{next_ref}]");
+                    next_ref += 1;
+                }
+            }
+            lines.push(line);
+        }
+        // A static text's children are its inline boxes: the name already says it all.
+        if role == "StaticText" {
+            continue;
+        }
+        let children: Vec<&Value> = node
+            .get("childIds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|id| by_id.get(id).copied())
+            .collect();
+        let pass_name = if shown { name } else { parent_name };
+        for c in children.into_iter().rev() {
+            stack.push((c, child_depth, pass_name.clone()));
+        }
+    }
+    snap.text = lines.join("\n");
+    snap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn node(id: &str, role: &str, name: &str, children: &[&str], backend: i64) -> Value {
+        json!({
+            "nodeId": id, "ignored": false,
+            "role": { "type": "role", "value": role },
+            "name": { "type": "computedString", "value": name },
+            "childIds": children, "backendDOMNodeId": backend,
+        })
+    }
+
+    #[test]
+    fn actionable_nodes_get_refs_and_wrappers_vanish() {
+        let nodes = vec![
+            node("1", "RootWebArea", "Login", &["2"], 1),
+            node("2", "generic", "", &["3", "4", "6"], 2),
+            node("3", "heading", "Sign in", &[], 3),
+            node("4", "textbox", "Email", &["5"], 4),
+            node("5", "StaticText", "", &[], 5),
+            node("6", "button", "Go   now", &[], 6),
+        ];
+        let s = render(&nodes);
+        assert_eq!(
+            s.text,
+            "- heading \"Sign in\"\n- textbox \"Email\" [ref=e1]\n- button \"Go now\" [ref=e2]"
+        );
+        assert_eq!(s.refs.get(&1), Some(&4));
+        assert_eq!(s.refs.get(&2), Some(&6));
+    }
+
+    #[test]
+    fn nesting_is_indented_and_ignored_nodes_pass_children_through() {
+        let mut ign = node("2", "generic", "", &["3"], 2);
+        ign["ignored"] = json!(true);
+        let nodes = vec![
+            node("1", "RootWebArea", "", &["2"], 1),
+            ign,
+            node("3", "list", "", &["4"], 3),
+            node("4", "listitem", "", &["5"], 4),
+            node("5", "link", "Docs", &[], 5),
+        ];
+        let s = render(&nodes);
+        assert_eq!(s.text, "- list\n  - listitem\n    - link \"Docs\" [ref=e1]");
+    }
+
+    #[test]
+    fn empty_tree_is_empty() {
+        assert_eq!(render(&[]), Snapshot::default());
+    }
+}
