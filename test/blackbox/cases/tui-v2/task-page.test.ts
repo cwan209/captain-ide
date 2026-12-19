@@ -493,10 +493,19 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // Double-click: the keyboard goes to the agent pane; the page shows the selection.
       click(tui, 'Beta 子任务');
       click(tui, 'Beta 子任务');
-      await sleep(500);
+      // The focus moves through the mux, which under load took longer than the fixed 500 ms this
+      // waited before. `z` means nothing to the page, so type it until the agent pane echoes it.
+      const typed = (s: string) => /^> *z+ *$/m.test(s);
+      const end = Date.now() + 15_000;
+      while (!typed(tui.screen())) {
+        if (Date.now() > end)
+          throw new Error(`keys never reached the agent pane:\n${tui.screen()}`);
+        tui.write('z');
+        await sleep(300);
+      }
       // Keys now reach the agent pane, not the page: m opens no menu.
       tui.write('m');
-      await sleep(500);
+      await tui.waitFor((s) => /^> *z+m *$/m.test(s));
       expect(tui.screen()).not.toContain('换模型重跑…');
       await detach(tui);
     });
