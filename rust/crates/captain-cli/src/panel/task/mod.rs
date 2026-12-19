@@ -46,7 +46,7 @@ use super::sidebar::Notice;
 /// How long a success notice stays; errors stay until Esc.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 /// Two clicks on the same cell within this are a double click.
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+pub(in crate::panel) const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// What a view asks the frame to do.
 #[derive(Debug, Clone, PartialEq)]

@@ -1,0 +1,5 @@
+# A leader that passes a worker's progress on and ends its turn on an offer to go on, quoting the
+# worker's own question (Mac mini 12/19: filed as a Needs-you question though it decided nothing).
+reply: 'Leader: {input}'
+steps:
+  - stop: "worker 汇报：参数解析写完了，测试在跑。它问过「用 clap 还是手写？」，我让它用 clap。\n\n要我继续盯着吗？"
