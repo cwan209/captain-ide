@@ -228,7 +228,7 @@ export async function runTuiJourneyV2(
       {
         id: 'create-task',
         journey: 'Create a main task',
-        title: `\`^b c\`, type "${parentTitle}", Enter: a draft main task opens in its own window`,
+        title: `\`^b c\`, type "${parentTitle}", Enter, pick the repo, leave brief and acceptance empty: a draft main task opens in its own window`,
         expect: `The task's own window: the task page on the left with its tree showing "${parentTitle}" (it may be cut short with …) selected and marked 📝 as a draft, and the agent terminal below it saying no agent is running.`,
       },
       ['open-tui'],
@@ -237,6 +237,20 @@ export async function runTuiJourneyV2(
         await mux(t, 'c');
         await t.waitFor('新主任务', 10_000);
         await type(t, parentTitle);
+        t.write(ENTER);
+        // Since #285 the form goes on: repo (only when the workspace has repos), brief, acceptance.
+        // Brief and acceptance may stay empty: Captain splits the task.
+        await t.waitFor((s) => s.includes('在哪个仓库') || s.includes('要做什么'), 10_000);
+        const repoAsk = /在哪个仓库（([^；）]+)/.exec(t.screen());
+        if (repoAsk) {
+          const repo = (repoAsk[1] ?? '').split(' / ')[0]?.trim() ?? '-';
+          ctx.note(`repo step: picked "${repo}"`);
+          await type(t, repo === '工作区下没有仓库' ? '-' : repo);
+          t.write(ENTER);
+          await t.waitFor('要做什么', 10_000);
+        }
+        t.write(ENTER);
+        await t.waitFor('怎样算完成', 10_000);
         t.write(ENTER);
         await t.waitFor((s) => s.includes('▸ 📝 Smoke') && s.includes('1 任务'), 15_000);
         const tree = TreeNodesSchema.parse(JSON.parse(await app.capi(['task', 'tree', '--json'])));
@@ -327,8 +341,7 @@ export async function runTuiJourneyV2(
       {
         id: 'approve-plan',
         journey: 'Interact with the task tree',
-        title:
-          'Select the main task and press `y` (again if the page asks to confirm): approve the draft plan',
+        title: 'Select the main task and press `y` twice: approve the draft plan',
         expect:
           'The task page: a notice says the plan was approved (已批准), and the tree no longer shows draft (📝) markers.',
       },
@@ -339,10 +352,14 @@ export async function runTuiJourneyV2(
         const phase = async () =>
           TaskSchema.parse(JSON.parse(await app.capi(['task', 'get', helloId, '--json']))).data.task
             .phase;
+        // y twice in a row approves (#285); the second press only counts within a few seconds.
         for (let i = 0; i < 3 && (await phase()) === 'draft'; i++) {
           t.write('y');
+          await sleep(500);
+          ctx.note(`after the first y (try ${String(i + 1)}):\n${screen()}`);
+          t.write('y');
           await sleep(1500);
-          ctx.note(`after y #${String(i + 1)}:\n${screen()}`);
+          ctx.note(`after the second y (try ${String(i + 1)}):\n${screen()}`);
         }
         await until('the plan to be approved', 15_000, async () =>
           (await phase()) === 'approved' ? { done: true } : { seen: screen() },
