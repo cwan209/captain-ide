@@ -506,7 +506,11 @@ async function killAgents(readLog: () => readonly AgentLogEntry[]): Promise<void
   const groupsIn = (log: readonly AgentLogEntry[]): number[] =>
     log.flatMap((e) => {
       const pid =
-        e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
+        e.t === 'start' || e.t === 'spawned'
+          ? e.pid
+          : e.t === 'hook_start' || e.t === 'hook_group'
+            ? e['group']
+            : null;
       return typeof pid === 'number' && pid !== process.pid ? [pid] : [];
     });
   const alive = (pid: number): boolean => {
@@ -525,25 +529,34 @@ async function killAgents(readLog: () => readonly AgentLogEntry[]): Promise<void
   const groups = new Set<number>();
   // An agent read as alive can start a hook (SessionEnd after the daemon stopped) before its
   // group is killed; that hook leads a group the first read did not see. So kill, read the log
-  // again, and repeat until a read finds no new group.
-  for (let round = 0; round < 10; round++) {
-    const fresh = groupsIn(readLog()).filter((g) => !groups.has(g));
-    if (fresh.length === 0 && round > 0) break;
-    for (const pid of fresh) {
-      groups.add(pid);
-      for (const target of [-pid, pid]) {
-        try {
-          process.kill(target, 'SIGKILL');
-        } catch {
-          // already gone
+  // again, and repeat until a read finds no new group. A hook's shell logs its own group
+  // (`hook_group`) as it starts, which on a loaded machine can come after every agent is gone:
+  // read once more a moment after the last known group died.
+  for (let pass = 0; pass < 3; pass++) {
+    let found = false;
+    for (let round = 0; round < 10; round++) {
+      const fresh = groupsIn(readLog()).filter((g) => !groups.has(g));
+      if (fresh.length === 0 && round > 0) break;
+      found ||= fresh.length > 0;
+      for (const pid of fresh) {
+        groups.add(pid);
+        for (const target of [-pid, pid]) {
+          try {
+            process.kill(target, 'SIGKILL');
+          } catch {
+            // already gone
+          }
         }
       }
+      await new Promise((r) => setTimeout(r, 20));
     }
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  const end = Date.now() + 5_000;
-  while ([...groups].some(alive) && Date.now() < end) {
-    await new Promise((r) => setTimeout(r, 20));
+    const end = Date.now() + 5_000;
+    while ([...groups].some(alive) && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    // No agent ever ran: nothing could have forked a hook.
+    if (groups.size === 0 || (!found && pass > 0)) break;
+    await new Promise((r) => setTimeout(r, 100));
   }
 }
 

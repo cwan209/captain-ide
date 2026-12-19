@@ -260,6 +260,7 @@ class FakeAgent {
       onStart: (group) => {
         this.log({ t: 'hook_start', event: 'statusLine', group });
       },
+      logTo: this.logPath,
     });
     this.log({ t: 'statusline', costUsd: this.costUsd, exitCode: r.exitCode });
   }
@@ -290,6 +291,7 @@ class FakeAgent {
         onStart: (group) => {
           this.log({ t: 'hook_start', event, group });
         },
+        logTo: this.logPath,
       });
       this.log({ t: 'hook', event, command, exitCode: r.exitCode, timedOut: r.timedOut, payload });
       outs.push(r.stdout);
