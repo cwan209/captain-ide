@@ -1,0 +1,4 @@
+# A worker whose output carries 24-bit colours, as Claude Code's does: xterm's DOM renderer writes
+# those as inline style attributes, which the page's CSP refuses.
+steps:
+  - print: "\e[38;2;215;119;87mtruecolor fg\e[0m \e[48;2;30;60;90mtruecolor bg\e[0m plain"
