@@ -1,0 +1,402 @@
+use std::path::Path;
+
+use captain_core::RunRole;
+use captain_protocol::ErrorCode;
+use serde_json::json;
+
+use crate::domain::CallOptions;
+use crate::testkit::{Harness, commit_file};
+
+#[tokio::test]
+async fn create_needs_a_place_to_run() {
+    // §15.2 / PR #155: a workspace that is not a repository needs --repo or --no-repo.
+    let h = Harness::new(false).await;
+    let e = h
+        .user("task.create", json!({"title": "x"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert!(e.hint.unwrap().contains("--no-repo"));
+    let t = h
+        .ok("task.create", json!({"title": "x", "noRepo": true}))
+        .await;
+    assert_eq!(t["task"]["noRepo"], true);
+    // A draft may settle it later; approving it then names the fix.
+    let d = h
+        .ok("task.create", json!({"title": "d", "phase": "draft"}))
+        .await;
+    let id = d["task"]["id"].as_str().unwrap();
+    let v = d["task"]["version"].as_i64().unwrap();
+    let e = h
+        .user("plan.approve", json!({"id": id, "expectVersion": v}))
+        .await
+        .unwrap_err();
+    assert!(e.hint.unwrap().contains(&format!("capi task set {id}")));
+    let e = h
+        .user("task.create", json!({"title": "y", "repo": "nope"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+}
+
+#[tokio::test]
+async fn captain_plans_drafts_and_leaders_cannot_approve_their_own() {
+    let h = Harness::new(true).await;
+    let captain = h.agent(RunRole::Captain, None);
+    let t = h
+        .call_as(
+            &captain,
+            "task.create",
+            json!({"title": "plan", "brief": "do it", "acceptance": "it is done"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        t["task"]["phase"], "draft",
+        "Luke 12/16: Captain's tree is a plan"
+    );
+    let root = t["task"]["id"].as_str().unwrap().to_owned();
+    let v = t["task"]["version"].as_i64().unwrap();
+    let leader = h.agent(RunRole::Leader, Some(&root));
+    let e = h
+        .call_as(
+            &leader,
+            "plan.approve",
+            json!({"id": root, "expectVersion": v}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    let ok = h
+        .ok("plan.approve", json!({"id": root, "expectVersion": v}))
+        .await;
+    assert_eq!(ok["task"]["phase"], "approved");
+}
+
+#[tokio::test]
+async fn agents_are_limited_in_depth() {
+    let h = Harness::new(true).await;
+    let mut parent = h.ok("task.create", json!({"title": "0"})).await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for i in 1..5 {
+        parent = h
+            .ok(
+                "task.create",
+                json!({"title": format!("{i}"), "parentId": parent}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    }
+    let leader = h.agent(RunRole::Leader, Some(&parent));
+    let e = h
+        .call_as(
+            &leader,
+            "task.create",
+            json!({"title": "deep", "parentId": parent}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert_eq!(e.data.unwrap()["limit"], "maxTreeDepth");
+}
+
+#[tokio::test]
+async fn archive_refuses_dirty_worktrees_and_delete_cleans_up() {
+    let h = Harness::new(true).await;
+    let t = h.ok("task.create", json!({"title": "root"})).await;
+    let id = t["task"]["id"].as_str().unwrap().to_owned();
+    let w = h.domains.worktrees.ensure(&id).await.unwrap();
+    std::fs::write(Path::new(&w.path).join("wip.txt"), "x").unwrap();
+    let e = h.user("task.archive", json!({"id": id})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert_eq!(e.data.unwrap()["dirtyWorktrees"][0]["files"][0], "wip.txt");
+    commit_file(Path::new(&w.path), "wip.txt", "x");
+    let a = h.ok("task.archive", json!({"id": id})).await;
+    assert_eq!(a, json!({"archived": 1, "worktreesRemoved": 1}));
+    assert!(!Path::new(&w.path).exists());
+    h.ok("task.unarchive", json!({"id": id})).await;
+    // Unmerged branch: kept unless asked.
+    let dry = h
+        .call_as(
+            &crate::caller::Caller::user(),
+            "task.delete",
+            json!({"id": id}),
+            CallOptions {
+                dry_run: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(dry["unmergedBranches"], json!([format!("captain/{id}")]));
+    let d = h
+        .ok("task.delete", json!({"id": id, "deleteBranches": true}))
+        .await;
+    assert_eq!(d["tasks"], 1);
+    assert!(h.store.query(|c| c.task_get(&id)).is_err());
+    let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "captain/*"]);
+    assert!(branches.is_empty(), "{branches}");
+}
+
+#[tokio::test]
+async fn comments_plan_and_commits_answer_in_protocol_shape() {
+    let h = Harness::new(true).await;
+    let t = h
+        .ok(
+            "task.create",
+            json!({"title": "root", "brief": "do the thing"}),
+        )
+        .await;
+    let id = t["task"]["id"].as_str().unwrap().to_owned();
+    let c = h
+        .ok(
+            "comment.add",
+            json!({"taskId": id, "field": "brief", "quote": "the thing", "body": "which thing?"}),
+        )
+        .await;
+    let thread = c["thread"]["id"].as_str().unwrap().to_owned();
+    h.ok(
+        "comment.reply",
+        json!({"threadId": thread, "body": "this one"}),
+    )
+    .await;
+    h.ok("comment.resolve", json!({"threadId": thread})).await;
+    let l = h.ok("comment.list", json!({"rootId": id})).await;
+    assert_eq!(l["threads"][0]["state"], "resolved");
+    h.ok("plan.get", json!({"id": id})).await;
+    let commits = h.ok("task.commits", json!({"id": id})).await;
+    assert_eq!(commits["items"], json!([]));
+    h.ok("verdict.list", json!({"taskId": id})).await;
+    let repos = h.ok("system.repos", json!({})).await;
+    assert_eq!(repos["workspaceIsRepo"], true);
+    let o = h.ok("system.orphans", json!({})).await;
+    assert_eq!(o, json!({"runDirs": [], "worktrees": []}));
+}
+
+#[tokio::test]
+async fn startup_asks_once_about_orphans_and_deletes_nothing() {
+    let h = Harness::new(true).await;
+    let stray =
+        h.rt.config
+            .runs_dir
+            .join("r_0123456789abcdef0123456789abcdef");
+    std::fs::create_dir_all(&stray).unwrap();
+    h.domains.tasks.run_pending_cleanups().await.unwrap();
+    h.domains.tasks.run_pending_cleanups().await.unwrap();
+    let asks = h
+        .store
+        .query(|c| c.ask_list(&captain_core::AskListParams::default()))
+        .unwrap()
+        .items;
+    assert_eq!(asks.len(), 1);
+    assert!(asks[0].body.starts_with(super::ORPHAN_ASK));
+    assert!(asks[0].body.contains(stray.to_str().unwrap()));
+    assert!(stray.exists());
+}
+
+/// Luke 12/19: an agent points a tree only at repositories under the workspace.
+mod repo_outside_the_workspace {
+    use std::path::{Path, PathBuf};
+
+    use captain_core::{AskKind, RunRole};
+    use captain_protocol::ErrorCode;
+    use serde_json::{Value, json};
+
+    use crate::caller::Caller;
+    use crate::domain::CallOptions;
+    use crate::testkit::{Harness, RunCall, init_repo, settle};
+
+    async fn setup() -> (Harness, PathBuf, String, i64) {
+        let h = Harness::new(false).await;
+        init_repo(&h.ws.join("app"));
+        let outside = h.dir.path().join("outside");
+        init_repo(&outside);
+        let t = h
+            .ok(
+                "task.create",
+                json!({"title": "t", "phase": "draft", "brief": "b", "acceptance": "a"}),
+            )
+            .await;
+        let id = t["task"]["id"].as_str().unwrap().to_owned();
+        let v = t["task"]["version"].as_i64().unwrap();
+        (h, outside, id, v)
+    }
+
+    async fn set(
+        h: &Harness,
+        who: &Caller,
+        id: &str,
+        v: i64,
+        repo: &str,
+    ) -> Result<Value, captain_protocol::ErrorBody> {
+        h.call_as(
+            who,
+            "task.update",
+            json!({"id": id, "expectVersion": v, "patch": {"repo": repo}}),
+            CallOptions::default(),
+        )
+        .await
+    }
+
+    fn task(h: &Harness, id: &str) -> captain_core::Task {
+        h.store.query(|c| c.task_get(id)).unwrap().task.task
+    }
+
+    fn open_asks(h: &Harness) -> Vec<captain_core::Ask> {
+        h.store
+            .query(|c| c.ask_list(&captain_core::AskListParams::default()))
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|a| a.state == captain_core::AskState::Open)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn captain_outside_asks_the_user_and_allow_applies_it() {
+        let (h, outside, id, v) = setup().await;
+        let captain = h.agent(RunRole::Captain, None);
+        let e = set(&h, &captain, &id, v, outside.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Forbidden);
+        assert!(e.hint.clone().unwrap().contains("Needs you"), "{e:?}");
+        assert_eq!(task(&h, &id).repo, None, "not applied");
+        // A retry does not stack asks.
+        set(&h, &captain, &id, v, outside.to_str().unwrap())
+            .await
+            .unwrap_err();
+        let asks = open_asks(&h);
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        let ask = &asks[0];
+        assert_eq!(ask.kind, AskKind::Permission);
+        assert_eq!(ask.route_to, "user");
+        assert_eq!(ask.task_id.as_deref(), Some(id.as_str()));
+        let real = std::fs::canonicalize(&outside).unwrap();
+        assert!(ask.body.contains(real.to_str().unwrap()), "{}", ask.body);
+        // Only the person decides, and their Allow sets it as them.
+        h.ok("ask.decide", json!({"id": ask.id, "decision": "allow"}))
+            .await;
+        // Applied in the background (git checks the repository first).
+        for _ in 0..200 {
+            if task(&h, &id).repo.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        settle().await;
+        let t = task(&h, &id);
+        assert_eq!(t.repo.as_deref(), real.to_str());
+        let told = h.runs.calls();
+        assert!(
+            told.iter()
+                .any(|c| matches!(c, RunCall::Notify(t) if t.contains("allowed"))),
+            "{told:?}"
+        );
+        // Set by the person: the tree may run there.
+        h.ok(
+            "plan.approve",
+            json!({"id": id, "expectVersion": t.version}),
+        )
+        .await;
+        h.domains.worktrees.ensure(&id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn deny_changes_nothing() {
+        let (h, outside, id, v) = setup().await;
+        let captain = h.agent(RunRole::Captain, None);
+        set(&h, &captain, &id, v, outside.to_str().unwrap())
+            .await
+            .unwrap_err();
+        let ask = open_asks(&h).remove(0);
+        h.ok("ask.decide", json!({"id": ask.id, "decision": "deny"}))
+            .await;
+        settle().await;
+        settle().await;
+        assert_eq!(task(&h, &id).repo, None);
+        assert_eq!(task(&h, &id).version, v);
+    }
+
+    #[tokio::test]
+    async fn inside_the_workspace_and_the_user_are_applied() {
+        let (h, outside, id, v) = setup().await;
+        let leader = h.agent(RunRole::Leader, Some(&id));
+        let ok = set(&h, &leader, &id, v, "app").await.unwrap();
+        assert_eq!(ok["task"]["repo"], "app");
+        let abs = h.ws.join("app");
+        let ok = set(&h, &leader, &id, v + 1, abs.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(ok["task"]["repo"], abs.to_str().unwrap());
+        let ok = set(&h, &Caller::user(), &id, v + 2, outside.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(ok["task"]["repo"], outside.to_str().unwrap());
+        assert!(open_asks(&h).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_symlink_or_dotdot_out_of_the_workspace_is_outside() {
+        let (h, outside, id, v) = setup().await;
+        std::os::unix::fs::symlink(&outside, h.ws.join("link")).unwrap();
+        let worker = h.agent(RunRole::Worker, Some(&id));
+        for repo in ["link", "../outside"] {
+            let e = set(&h, &worker, &id, v, repo).await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::Forbidden, "{repo}");
+        }
+        assert_eq!(task(&h, &id).repo, None);
+        // Both name the same place: one ask.
+        assert_eq!(open_asks(&h).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn captain_cannot_create_a_tree_outside() {
+        let (h, outside, _, _) = setup().await;
+        let captain = h.agent(RunRole::Captain, None);
+        let e = h
+            .call_as(
+                &captain,
+                "task.create",
+                json!({"title": "x", "repo": outside.to_str().unwrap()}),
+                CallOptions::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Forbidden);
+    }
+
+    #[tokio::test]
+    async fn a_worktree_is_not_made_in_an_agent_set_repo_outside() {
+        // A database written before this check (or by another path): the daemon checks again
+        // before `git worktree add` runs the repository's filters.
+        let (h, outside, id, v) = setup().await;
+        let p = captain_core::domains::tasks::UpdateParams {
+            id: id.clone(),
+            expect_version: v,
+            patch: captain_core::TaskPatch {
+                repo: Some(Some(outside.to_str().unwrap().to_owned())),
+                ..captain_core::TaskPatch::default()
+            },
+        };
+        h.store
+            .command_as("captain", |c, ctx| c.task_update(ctx, &p))
+            .unwrap();
+        let e = h.domains.worktrees.ensure(&id).await.unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Forbidden);
+        // Captain's home is never a repository, whoever names it.
+        let home: &Path = &h.rt.config.worktrees_dir;
+        std::fs::create_dir_all(home).unwrap();
+        let e = set(&h, &Caller::user(), &id, v + 1, home.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation);
+    }
+}
