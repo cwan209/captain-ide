@@ -14,7 +14,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
@@ -22,6 +22,7 @@ use super::asks::NeedsYou;
 use super::{Cx, Effect, Mouse, View, dim};
 use crate::panel::model::{Data, Node, Run, icon_of};
 use crate::panel::sidebar::{error_lines, fit};
+use crate::panel::wrap::{wrap_line, wrap_lines};
 
 /// Plan-time fields edited in place: each key steps to the next value; past the last comes back
 /// to null, the default (config or the parent's).
@@ -1212,14 +1213,20 @@ impl View for TreeView {
                             .add_modifier(Modifier::BOLD),
                     ),
                 ];
-                card.extend(c.lines.into_iter().map(|l| Line::raw(format!("│ {l}"))));
+                let w = usize::from(detail_r.width);
+                card.extend(
+                    c.lines
+                        .into_iter()
+                        .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
+                );
                 card.push(Line::styled(
                     format!("└ {}", c.keys),
                     Style::default().fg(Color::Yellow),
                 ));
                 lines.splice(at..at, card);
             }
-            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), detail_r);
+            let lines = wrap_lines(&lines, usize::from(detail_r.width));
+            f.render_widget(Paragraph::new(lines), detail_r);
         }
         if let Some(menu) = &mut self.menu {
             // Items follow the node as it changes (a run starts, a task is marked done) while
