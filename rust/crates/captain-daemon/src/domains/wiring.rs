@@ -50,34 +50,41 @@ pub struct TaskDomains {
     pub report: Arc<Report>,
 }
 
+/// The worktrees domain with its hooks: trust cleanup on removal, the integration mode and the
+/// per-repo setup, all read from config.json at each use.
+fn build_worktrees(rt: &Arc<Runtime>, store: &Arc<Store>) -> Arc<Worktrees> {
+    let home = rt.config.home.clone();
+    let worktrees = Worktrees::new(WorktreeDeps {
+        store: Arc::clone(store),
+        workspace: workspace_config::workspace(&rt.config),
+        worktrees_dir: rt.config.worktrees_dir.clone(),
+        git_env: None,
+        on_removed: crate::supervisor::trust::trust_revoker(
+            rt.config.var("HOME").map(std::path::PathBuf::from),
+            rt.config.worktrees_dir.clone(),
+            rt.config.backups_dir.clone(),
+        ),
+        integration: Some(Arc::new(move || {
+            workspace_config::load(&home)
+                .git
+                .integration
+                .unwrap_or(IntegrationMode::Tree)
+        })),
+    });
+    {
+        let home = rt.config.home.clone();
+        let ws = workspace_config::workspace(&rt.config);
+        worktrees.set_setup(Arc::new(move |repo| {
+            workspace_config::setup_for(&workspace_config::load(&home).setup, &ws, repo)
+        }));
+    }
+    worktrees
+}
+
 impl TaskDomains {
     #[must_use]
     pub fn build(rt: &Arc<Runtime>, store: &Arc<Store>, limits: AgentLimits) -> Self {
-        let home = rt.config.home.clone();
-        let worktrees = Worktrees::new(WorktreeDeps {
-            store: Arc::clone(store),
-            workspace: workspace_config::workspace(&rt.config),
-            worktrees_dir: rt.config.worktrees_dir.clone(),
-            git_env: None,
-            on_removed: crate::supervisor::trust::trust_revoker(
-                rt.config.var("HOME").map(std::path::PathBuf::from),
-                rt.config.worktrees_dir.clone(),
-                rt.config.backups_dir.clone(),
-            ),
-            integration: Some(Arc::new(move || {
-                workspace_config::load(&home)
-                    .git
-                    .integration
-                    .unwrap_or(IntegrationMode::Tree)
-            })),
-        });
-        {
-            let home = rt.config.home.clone();
-            let ws = workspace_config::workspace(&rt.config);
-            worktrees.set_setup(Arc::new(move |repo| {
-                workspace_config::setup_for(&workspace_config::load(&home).setup, &ws, repo)
-            }));
-        }
+        let worktrees = build_worktrees(rt, store);
         let asks = Asks::new(Arc::clone(rt), Arc::clone(store));
         let limits = Arc::new(Limiter::new(limits, rt.clock.clone()));
         let tasks = Tasks::new(
