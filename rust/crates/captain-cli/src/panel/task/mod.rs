@@ -9,6 +9,7 @@
 //! diffs) fetches it from [`View::changed`], which runs whenever the daemon's state moved.
 
 pub mod asks;
+pub mod askview;
 pub mod code;
 pub mod comments;
 pub mod markdown;

@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::json;
 
-use super::{Cx, Effect};
+use super::{Cx, Effect, askview};
 use crate::panel::edit;
 use crate::panel::model::{Ask, Data, Node};
 use crate::panel::wrap::{wrap_line, wrap_lines};
@@ -154,6 +154,7 @@ pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
         // A note, not a question: the run was resumed already (S 12/19, a bare answer box left
         // the person guessing what to type).
         "interrupted" => "x 知道了  a 给它留话".into(),
+        _ if askview::is_void(a) => "t 重验  a 回答  x 不处理".into(),
         _ => "a 回答  x 不处理".into(),
     }
 }
@@ -593,9 +594,10 @@ fn body_of(d: &Data, a: &Ask) -> Vec<String> {
         .then(|| a.task_id.as_deref().and_then(|t| d.node(t)))
         .flatten()
         .and_then(verdict_text);
+    let body = askview::person_text(a).unwrap_or_else(|| a.body.clone());
     match verdict {
-        Some(v) => vec![format!("verdict {v}"), a.body.clone()],
-        None => vec![a.body.clone()],
+        Some(v) => vec![format!("verdict {v}"), body],
+        None => vec![body],
     }
 }
 

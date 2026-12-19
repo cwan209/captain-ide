@@ -818,7 +818,13 @@ fn draw_asks(
             .as_deref()
             .and_then(|t| data.node(t))
             .map_or(String::new(), |n| format!("{}：", n.title));
-        let body = a.body.lines().next().unwrap_or("");
+        let said = super::task::askview::person_text(a);
+        let body = said
+            .as_deref()
+            .unwrap_or(&a.body)
+            .lines()
+            .next()
+            .unwrap_or("");
         let style = if sel == Some(a.id.as_str()) {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
