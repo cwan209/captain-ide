@@ -2,10 +2,10 @@
 // "enter takes the terminal over, ^b o hands it back": the agent pane takes the run over when the
 // person comes into it and hands it back when they leave it (focus moves away, or they detach).
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import type { Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { stopMuxServer } from '../../mux.ts';
 import { ptyCapi } from '../../pty.ts';
 
 const servers: string[] = [];
@@ -13,7 +13,7 @@ const servers: string[] = [];
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
     try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+      stopMuxServer(sock);
     } catch {
       // already gone
     }
@@ -32,7 +32,7 @@ async function until<T>(fn: () => Promise<T | undefined> | T | undefined, ms = 3
 }
 
 const PREFIX = '\x02';
-const RIGHT = '\x1b[C';
+const DOWN = '\x1b[B';
 
 const takenOver = async (w: World, id: string): Promise<boolean> =>
   (await w.capJson<{ run: Run }>`run get ${id}`).run.takenOver;
@@ -55,7 +55,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write('\r');
       await tui.waitFor('Ready.');
       // The agent pane is focused in the task window: focus in takes the run over.
-      tui.write(`${PREFIX}${RIGHT}`);
+      tui.write(`${PREFIX}${DOWN}`);
       await until(async () => ((await takenOver(w, run.id)) ? true : undefined));
 
       tui.write('hello from the pane\r');
