@@ -177,11 +177,28 @@ struct Custom {
     verifier: Option<String>,
 }
 
+/// The most files a variant diff reads one by one; the rest are listed by name.
+const DIFF_FILES: usize = 20;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Parts {
+    title: String,
+    /// `M path  +3 −0` per file, the overlay's head.
+    head: Vec<String>,
+    want: usize,
+    got: BTreeMap<usize, Vec<String>>,
+}
+
 #[derive(Debug, Default)]
 pub struct TrialTab {
     /// Trials per task, oldest first (ids are uuidv7: they sort by time).
     lists: BTreeMap<String, Vec<TrialItem>>,
     shown: BTreeMap<String, TrialView>,
+    /// A diff being read file by file (trial.diff, like code.diff, gives a whole patch only
+    /// per path): the overlay opens once every file is in.
+    parts: Option<Parts>,
+    /// The params of the last trial.diff asked for, which each file's read repeats with a path.
+    diff_params: Value,
     /// The trial shown per task, when the person moved off the newest one.
     chosen: BTreeMap<String, String>,
     asked: BTreeMap<String, Instant>,
@@ -524,16 +541,109 @@ impl TrialTab {
         Effect::None
     }
 
-    fn diff(&self, t: &TrialView, a: u32, b: Option<u32>) -> Effect {
+    fn diff(&mut self, t: &TrialView, a: u32, b: Option<u32>) -> Effect {
         let mut params = json!({"trialId": t.trial, "a": a});
         if let (Some(b), Some(o)) = (b, params.as_object_mut()) {
             o.insert("b".into(), json!(b));
         }
-        let _ = self;
+        self.parts = None;
+        self.diff_params = params.clone();
         Effect::Fetch {
             tag: b.map_or_else(|| format!("diff:#{a}"), |b| format!("diff:#{a} ↔ #{b}")),
             method: "trial.diff",
             params,
+        }
+    }
+
+    /// A trial.diff answer: the patch when it came whole, else one read per file.
+    fn diff_answer(&mut self, which: &str, v: &Value) -> Effect {
+        let title = format!("diff {which}");
+        let cut = v.get("truncated").and_then(Value::as_bool) == Some(true);
+        if let Some(patch) = v.get("patch").and_then(Value::as_str) {
+            return Effect::Overlay {
+                title: format!("{title}{}", if cut { " · 太长，已截断" } else { "" }),
+                lines: patch.lines().map(str::to_owned).collect(),
+                diff: true,
+            };
+        }
+        let files: Vec<&Value> = v
+            .get("files")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().collect())
+            .unwrap_or_default();
+        if files.is_empty() {
+            return Effect::Overlay {
+                title,
+                lines: vec!["（没有改动）".into()],
+                diff: false,
+            };
+        }
+        let path = |f: &Value| {
+            f.get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let head: Vec<String> = files
+            .iter()
+            .map(|f| {
+                let n = |k: &str| f.get(k).and_then(Value::as_u64).unwrap_or(0);
+                format!("{}  +{} −{}", path(f), n("additions"), n("deletions"))
+            })
+            .collect();
+        let base = self.diff_params.clone();
+        let fetches: Vec<Effect> = files
+            .iter()
+            .take(DIFF_FILES)
+            .enumerate()
+            .map(|(i, f)| {
+                let mut q = base.clone();
+                if let Some(o) = q.as_object_mut() {
+                    o.insert("path".into(), json!(path(f)));
+                }
+                Effect::Fetch {
+                    tag: format!("part:{i}"),
+                    method: "trial.diff",
+                    params: q,
+                }
+            })
+            .collect();
+        self.parts = Some(Parts {
+            title,
+            head,
+            want: fetches.len(),
+            got: BTreeMap::new(),
+        });
+        Effect::Many(fetches)
+    }
+
+    fn part_answer(&mut self, i: usize, result: Result<Value, CaptainError>) -> Effect {
+        let Some(p) = &mut self.parts else {
+            return Effect::None;
+        };
+        let lines = match result {
+            Ok(v) => v.get("patch").and_then(Value::as_str).map_or_else(
+                || vec!["（二进制文件）".to_owned()],
+                |t| t.lines().map(str::to_owned).collect(),
+            ),
+            Err(e) => vec![format!("（读不了：{}）", e.body.message)],
+        };
+        p.got.insert(i, lines);
+        if p.got.len() < p.want {
+            return Effect::None;
+        }
+        let Some(p) = self.parts.take() else {
+            return Effect::None;
+        };
+        let mut lines = p.head;
+        lines.push(String::new());
+        for part in p.got.into_values() {
+            lines.extend(part);
+        }
+        Effect::Overlay {
+            title: p.title,
+            lines,
+            diff: true,
         }
     }
 
@@ -1193,21 +1303,15 @@ impl View for TrialTab {
         }
         if let Some(which) = tag.strip_prefix("diff:") {
             return match result {
-                Ok(v) => {
-                    let patch = v
-                        .get("patch")
-                        .and_then(Value::as_str)
-                        .unwrap_or("（没有改动）")
-                        .to_owned();
-                    let cut = v.get("truncated").and_then(Value::as_bool) == Some(true);
-                    Effect::Overlay {
-                        title: format!("diff {which}{}", if cut { " · 太长，已截断" } else { "" }),
-                        lines: patch.lines().map(str::to_owned).collect(),
-                        diff: true,
-                    }
-                }
+                Ok(v) => self.diff_answer(which, &v),
                 Err(e) => Effect::error(vec![format!("看不了 diff：{}", e.body.message)]),
             };
+        }
+        if let Some(i) = tag
+            .strip_prefix("part:")
+            .and_then(|i| i.parse::<usize>().ok())
+        {
+            return self.part_answer(i, result);
         }
         Effect::None
     }
@@ -1678,6 +1782,52 @@ mod tests {
         let s = screen(90, 20, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("★ 选了 #2：测试全过、成本最低"), "{s}");
         assert!(s.contains("已选"), "{s}");
+    }
+
+    #[test]
+    fn a_diff_without_a_whole_patch_is_read_file_by_file() {
+        let d = data();
+        let ctx = cx(&d, "t_2");
+        let mut v = TrialTab::default();
+        loaded(&mut v, &ctx);
+        let Effect::Fetch { tag, .. } = v.key(&code(KeyCode::Enter), &ctx) else {
+            panic!("diff")
+        };
+        let files = json!({"patch": null, "truncated": false, "files": [
+            {"path": "work.txt", "status": "added", "additions": 1, "deletions": 0},
+            {"path": "guard.txt", "status": "added", "additions": 2, "deletions": 0}]});
+        let Effect::Many(reads) = v.reply(&tag, Ok(files), &ctx) else {
+            panic!("reads")
+        };
+        let paths: Vec<Value> = reads
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Fetch { params, .. } => Some(params["path"].clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paths, [json!("work.txt"), json!("guard.txt")]);
+        // Answers come in any order; the overlay waits for both, in file order.
+        assert_eq!(
+            v.reply("part:1", Ok(json!({"patch": "+guard"})), &ctx),
+            Effect::None
+        );
+        let Effect::Overlay { title, lines, .. } =
+            v.reply("part:0", Ok(json!({"patch": "+hello"})), &ctx)
+        else {
+            panic!("overlay")
+        };
+        assert_eq!(title, "diff #1");
+        assert_eq!(
+            lines,
+            [
+                "work.txt  +1 −0",
+                "guard.txt  +2 −0",
+                "",
+                "+hello",
+                "+guard"
+            ]
+        );
     }
 
     #[test]
