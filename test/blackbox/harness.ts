@@ -513,7 +513,11 @@ async function killAgents(readLog: () => readonly AgentLogEntry[], logDir: strin
   const readGroups = (): void => {
     for (const e of readLog()) {
       const pid =
-        e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
+        e.t === 'start' || e.t === 'spawned'
+          ? e.pid
+          : e.t === 'hook_start' || e.t === 'hook_group'
+            ? e['group']
+            : null;
       if (typeof pid === 'number' && pid > 1 && pid !== process.pid) groups.add(pid);
     }
   };
@@ -525,11 +529,21 @@ async function killAgents(readLog: () => readonly AgentLogEntry[], logDir: strin
   // An agent read as alive can start a hook (SessionEnd after the daemon stopped) before it is
   // killed; that hook leads a group the first read did not see. So read the log again each round
   // and stop once nothing of this world is left.
+  // A hook's shell logs its own group (`hook_group`) as it starts, which on a loaded machine can
+  // come after its agent is gone: look once more a moment after nothing seemed left.
   const end = Date.now() + 5_000;
+  let settled = false;
   for (;;) {
     readGroups();
     const left = mine();
-    if (left.length === 0 || Date.now() > end) return;
+    if (Date.now() > end) return;
+    if (left.length === 0) {
+      if (settled || groups.size === 0) return;
+      settled = true;
+      await new Promise((r) => setTimeout(r, 100));
+      continue;
+    }
+    settled = false;
     for (const pid of left) {
       try {
         process.kill(pid, 'SIGKILL');

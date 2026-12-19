@@ -39,13 +39,14 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use serde_json::Value;
 
+use super::buttons::{Bar, Button};
 use super::model::{Data, Node};
 use super::sidebar::Notice;
 
 /// How long a success notice stays; errors stay until Esc.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 /// Two clicks on the same cell within this are a double click.
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+pub(in crate::panel) const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// What a view asks the frame to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -184,6 +185,10 @@ pub trait View: std::fmt::Debug {
     fn key(&mut self, key: &KeyEvent, cx: &Cx<'_>) -> Effect;
     /// Key hints for the bottom line, like `m 操作`.
     fn hints(&self, cx: &Cx<'_>) -> Vec<String>;
+    /// Clickable buttons for the bar above the hints; a click sends the button's key to [`View::key`].
+    fn buttons(&self, _cx: &Cx<'_>) -> Vec<Button> {
+        Vec::new()
+    }
     /// `x`, `y` are absolute; the view keeps the hit areas of its last draw.
     fn mouse(&mut self, _m: Mouse, _x: u16, _y: u16, _cx: &Cx<'_>) -> Effect {
         Effect::None
@@ -240,6 +245,8 @@ pub struct Page {
     /// Tab label x ranges in the top bar, from the last draw.
     tab_hits: Vec<(u16, u16)>,
     body: Rect,
+    /// The button bar of the last draw.
+    bar: Bar,
 }
 
 /// What the page wants from its host after a key or a click.

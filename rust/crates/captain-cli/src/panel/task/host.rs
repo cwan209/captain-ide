@@ -41,9 +41,11 @@ fn io_err(e: &std::io::Error) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("terminal: {e}"))
 }
 
+/// A call in flight: its label, who wants the answer, the notice shown when it was made, the reply.
 type Waiting = (
     Option<String>,
     Option<(usize, String)>,
+    Option<Notice>,
     Receiver<Result<Value, CaptainError>>,
 );
 
@@ -141,21 +143,24 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             term.draw(|f| page.draw(f, &data)).map_err(|e| io_err(&e))?;
             dirty = false;
         }
-        if !event::poll(Duration::from_millis(50)).map_err(|e| io_err(&e))? {
-            continue;
-        }
-        let new = match event::read().map_err(|e| io_err(&e))? {
-            Event::Key(k) if k.kind != KeyEventKind::Release => page.key(&k, &data),
-            Event::Mouse(m) => clicks
-                .sort(m)
-                .map(|kind| page.mouse(kind, m.column, m.row, &data))
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        dirty = true;
-        for o in new {
-            if host.exec(o, &mut page, &data) {
-                return Ok(0);
+        // Everything already typed is handled before the next draw: under load a draw can take
+        // longer than a double click, which is timed as the page reads the clicks.
+        let mut wait = Duration::from_millis(50);
+        while event::poll(wait).map_err(|e| io_err(&e))? {
+            wait = Duration::ZERO;
+            let new = match event::read().map_err(|e| io_err(&e))? {
+                Event::Key(k) if k.kind != KeyEventKind::Release => page.key(&k, &data),
+                Event::Mouse(m) => clicks
+                    .sort(m)
+                    .map(|kind| page.mouse(kind, m.column, m.row, &data))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            dirty = true;
+            for o in new {
+                if host.exec(o, &mut page, &data) {
+                    return Ok(0);
+                }
             }
         }
     }
@@ -174,19 +179,24 @@ impl Host {
     fn poll(&mut self, page: &mut Page, d: &Data, outs: &mut Vec<Out>) -> bool {
         let mut done = Vec::new();
         self.waiting
-            .retain(|(label, reply, rx)| match rx.try_recv() {
+            .retain(|(label, reply, before, rx)| match rx.try_recv() {
                 Ok(r) => {
-                    done.push((label.clone(), reply.clone(), r));
+                    done.push((label.clone(), reply.clone(), before.clone(), r));
                     false
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => true,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
             });
         let any = !done.is_empty();
-        for (label, reply, r) in done {
+        for (label, reply, before, r) in done {
             match (&label, &r) {
                 // The view that asked for the answer says what happened.
                 _ if reply.is_some() => {}
+                // A late "好了" must not wipe an error or a question ("再按 enter 取消…") that came
+                // up after the call was made; the one the call answered (its own confirmation)
+                // gives way.
+                (Some(_), Ok(_))
+                    if page.notice.as_ref().is_some_and(|n| n.error) && page.notice != before => {}
                 (Some(l), Ok(_)) => {
                     page.notice = Some(Notice {
                         lines: vec![format!("{l}：好了")],
@@ -234,7 +244,7 @@ impl Host {
                 },
             ) {
                 Ok(rx) => {
-                    self.waiting.push((label, reply, rx));
+                    self.waiting.push((label, reply, page.notice.clone(), rx));
                     None
                 }
                 Err(e) => Some(error_lines(label.as_deref().unwrap_or(method), &e)),
