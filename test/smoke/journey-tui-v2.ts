@@ -43,6 +43,42 @@ const TaskSchema = envelope(
     task: z.object({ version: z.int(), phase: z.string(), title: z.string() }).loose(),
   }),
 );
+/** Only what the smoke checks of `task.report` (protocol 1.20.0); the rest stays loose. */
+const ReportSchema = envelope(
+  z.object({
+    tasks: z.array(
+      z
+        .object({
+          id: z.string(),
+          runIds: z.array(z.string()),
+          subtree: z.object({ runs: z.int(), costUsd: z.number() }).loose(),
+        })
+        .loose(),
+    ),
+    runs: z.array(
+      z
+        .object({
+          runId: z.string(),
+          source: z.string(),
+          totals: z.object({ costUsd: z.number(), wallMs: z.int() }).loose(),
+          segments: z.array(
+            z
+              .object({
+                kind: z.string(),
+                ms: z.int(),
+                label: z.string(),
+                model: z.string().nullable(),
+                tokens: z.object({ input: z.int(), output: z.int() }).loose().nullable(),
+                costUsd: z.number().nullable(),
+              })
+              .loose(),
+          ),
+        })
+        .loose(),
+    ),
+    hints: z.array(z.object({ rule: z.string(), message: z.string() }).loose()),
+  }),
+);
 const RunsSchema = envelope(
   z.object({
     items: z.array(
@@ -504,6 +540,51 @@ export async function runTuiJourneyV2(
           `"Say hello" run ${runId}: state ${String(ended?.state)}, ended ${String(ended?.endedAt)}`,
         );
         await sleep(1500);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'task-report',
+        journey: 'Run a task node and talk to its agent',
+        title: "`capi task report <main task>`: where the tree's time and tokens went",
+        expect:
+          'The evidence: the report read the real Claude session logs (source transcript), has model turns with tokens and tool calls, costs that add up per run, and the main task\'s totals include "Say hello"\'s run.',
+        textOnly: true,
+      },
+      ['stop-run'],
+      async (ctx) => {
+        const rep = ReportSchema.parse(
+          JSON.parse(await app.capi(['task', 'report', parentId, '--json'])),
+        ).data;
+        ctx.note(`$ capi task report ${parentId}\n${await app.capi(['task', 'report', parentId])}`);
+        const hello = rep.runs.find((r) => r.runId === runId);
+        if (hello === undefined) throw new Error(`"Say hello"'s run ${runId} is not in the report`);
+        if (hello.source !== 'transcript')
+          throw new Error(`"Say hello"'s run was not read from Claude's session log`);
+        const segs = rep.runs.flatMap((r) => r.segments);
+        const turns = segs.filter(
+          (s) => s.kind === 'llm' && s.tokens !== null && s.tokens.input + s.tokens.output > 0,
+        );
+        if (turns.length === 0) throw new Error('no model turn with tokens in the report');
+        if (!turns.every((s) => s.model !== null)) throw new Error('a model turn has no model');
+        if (!segs.some((s) => s.kind === 'tool')) throw new Error('no tool call in the report');
+        for (const r of rep.runs.filter((x) => x.source === 'transcript' && x.totals.costUsd > 0)) {
+          const shared = r.segments.reduce((a, s) => a + (s.costUsd ?? 0), 0);
+          if (Math.abs(shared - r.totals.costUsd) > 1e-4)
+            throw new Error(`run ${r.runId}: segments cost ${shared}, run ${r.totals.costUsd}`);
+        }
+        const root = rep.tasks[0];
+        const helloTask = rep.tasks.find((t) => t.runIds.includes(runId));
+        if (root?.id !== parentId || helloTask === undefined)
+          throw new Error('the main task does not come first, or "Say hello" is missing');
+        if (root.subtree.runs < helloTask.subtree.runs + 1 || root.subtree.costUsd <= 0)
+          throw new Error(
+            `the main task's totals leave out its subtasks: ${JSON.stringify(root.subtree)}`,
+          );
+        ctx.note(
+          `${String(rep.runs.length)} runs, ${String(turns.length)} model turns, ${String(segs.filter((s) => s.kind === 'tool').length)} tool calls; main task subtree ${JSON.stringify(root.subtree)}; hints: ${rep.hints.map((h) => h.rule).join(', ') || 'none'}`,
+        );
       },
     );
 
