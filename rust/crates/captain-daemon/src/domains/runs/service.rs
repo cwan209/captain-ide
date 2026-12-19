@@ -26,7 +26,7 @@ use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::policy::with_role_rules;
+use super::policy::{with_role_rules, with_trial_rules};
 use super::reaper::{ReaperLimits, stuck_runs};
 use super::reduce::state_after;
 use crate::domains::git::worktrees::Worktrees;
@@ -642,7 +642,9 @@ impl Runs {
 
     // ---- start -------------------------------------------------------------------------------
 
-    async fn sandbox_for(&self, cwd: &str, role: RunRole) -> Option<SandboxSpec> {
+    /// `trial`: a trial variant (§21.2) reaches nothing outside its worktree, so it gets no
+    /// push directory and no SSH agent even as a worker.
+    async fn sandbox_for(&self, cwd: &str, role: RunRole, trial: bool) -> Option<SandboxSpec> {
         let sb = self.opts.sandbox.as_ref()?;
         let wt = self.worktrees.as_ref();
         let plain = wt.is_some_and(|w| w.is_plain_path(Path::new(cwd)));
@@ -651,7 +653,7 @@ impl Runs {
             _ => None,
         };
         // Only workers push and fetch (Luke 12/17: a worker fixing a conflict could not fetch).
-        let worker = role == RunRole::Worker;
+        let worker = role == RunRole::Worker && !trial;
         let ssh = worker
             .then(|| self.opts.host_env.get("SSH_AUTH_SOCK").cloned())
             .flatten()
@@ -765,7 +767,7 @@ impl Runs {
         }
         let cwd = cwd.ok_or_else(|| validation("a run without a task needs a cwd"))?;
 
-        let sandbox = self.sandbox_for(&cwd, req.role).await;
+        let sandbox = self.sandbox_for(&cwd, req.role, req.trial.is_some()).await;
         let token = run_token();
         let id = Id::new(IdKind::Run).as_str().to_owned();
         let run_dir = self.sup.run_dir(&id);
@@ -841,7 +843,14 @@ impl Runs {
             }),
             interactive: req.interactive.then_some(true),
             policy: super::agent_setup::apply(
-                with_role_rules(req.role, req.policy.clone()),
+                {
+                    let p = with_role_rules(req.role, req.policy.clone());
+                    if req.trial.is_some() {
+                        with_trial_rules(p)
+                    } else {
+                        p
+                    }
+                },
                 &super::agent_setup::AgentConfig::load(&self.opts.home),
                 &self.opts.home,
                 req.role,
