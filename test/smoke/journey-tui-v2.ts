@@ -240,6 +240,9 @@ export async function runTuiJourneyV2(
         t.write(ENTER);
         try {
           const turn = await captainReplied(app, `PLAN-DONE-${nonce}`, CAPTAIN_PLAN_MS);
+          ctx.note(
+            `The request typed into Captain's terminal:\n${planMessage(sc, parentId, app.workerModel)}`,
+          );
           ctx.note(`Captain's turn:\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`);
           // Captain's answer on screen (the request may have scrolled out of the pane).
           await t.waitFor(`PLAN-DONE-${nonce}`, 30_000);
@@ -265,9 +268,11 @@ export async function runTuiJourneyV2(
           await app.capi(['task', 'tree', parentId, '--json']),
           parentId,
         ));
-        // Approving lets the scheduler start every ready subtask: the third waits on "Say hello",
-        // which is stopped rather than finished, so only "Say hello" runs.
+        // Approving lets the scheduler start every ready subtask. The other two wait on "Say hello",
+        // which is stopped rather than finished, so only "Say hello" runs. (The v2 page offers
+        // 标为完成 only once a plan is approved, so the done step comes after the approval.)
         ctx.note(await app.capi(['task', 'block', helloId, lastId]));
+        ctx.note(await app.capi(['task', 'block', helloId, otherId]));
       },
     );
 
@@ -289,22 +294,6 @@ export async function runTuiJourneyV2(
 
     await rec.step(
       {
-        id: 'node-done',
-        journey: 'Interact with the task tree',
-        title: 'Select another subtask, `m` → 标为完成 (mark done)',
-        expect: 'The task page: that subtask now shows as done (✅) and the progress reads 1/3.',
-      },
-      ['tree-tui'],
-      async (ctx) => {
-        const t = need();
-        await select(t, await titleOf(otherId));
-        await menu(t, ctx, '标为完成');
-        await t.waitFor('1/3', 15_000);
-      },
-    );
-
-    await rec.step(
-      {
         id: 'approve-plan',
         journey: 'Interact with the task tree',
         title:
@@ -312,7 +301,7 @@ export async function runTuiJourneyV2(
         expect:
           'The task page: a notice says the plan was approved (已批准), and the tree no longer shows draft (📝) markers.',
       },
-      ['node-done'],
+      ['tree-tui'],
       async (ctx) => {
         const t = need();
         await select(t, parentTitle.slice(0, 20));
@@ -332,13 +321,29 @@ export async function runTuiJourneyV2(
 
     await rec.step(
       {
+        id: 'node-done',
+        journey: 'Interact with the task tree',
+        title: 'Select another (waiting) subtask, `m` → 标为完成 (mark done)',
+        expect: 'The task page: that subtask now shows as done (✅) and the progress reads 1/3.',
+      },
+      ['approve-plan'],
+      async (ctx) => {
+        const t = need();
+        await select(t, await titleOf(otherId));
+        await menu(t, ctx, '标为完成');
+        await t.waitFor('1/3', 15_000);
+      },
+    );
+
+    await rec.step(
+      {
         id: 'run-node',
         journey: 'Run a task node and talk to its agent',
         title:
           'Select "Say hello"; its run starts (the scheduler starts it after the approval, else `m` → 启动 run): a real Claude Code fills the agent pane',
         expect: `The task window with "Say hello" selected on the page and the agent pane on the right running Claude Code; the agent has answered ${hello.want}.`,
       },
-      ['approve-plan'],
+      ['node-done'],
       async (ctx) => {
         const t = need();
         await select(t, 'Say hello');
