@@ -112,8 +112,15 @@ fn load(
     size: (u16, u16),
 ) -> Result<Screen, CaptainError> {
     let Some((i, &offset)) = at.and_then(|i| offsets.get(i).map(|o| (i, o))) else {
+        let log = log_from(conn, run, 0)?;
+        if super::stream::looks_like_stream(&log) {
+            // A headless run: its log is stream-json, shown as text (the tail may start mid-line).
+            let cut = log.first() != Some(&b'{');
+            let lines = super::stream::to_text(&log, cut);
+            return Ok(super::stream::screen_of(&lines, size.0, size.1));
+        }
         let mut s = Screen::new(size.0.max(1), size.1.max(1), 0);
-        let _ = s.write(&log_from(conn, run, 0)?);
+        let _ = s.write(&log);
         return Ok(s);
     };
     let r = conn.call(
@@ -181,7 +188,13 @@ fn step_key(mut b: &[u8]) -> Option<isize> {
 /// Header on the first row, the run's screen below it, the prompt on the last. A screen taller than
 /// the room shows its bottom-most text: where an agent's last words are. Returns the frame and the
 /// prompt's end column, for the cursor.
-fn render(screen: &Screen, head: &str, prompt: &str, cols: u16, rows: u16) -> (Frame, u16) {
+pub(super) fn render(
+    screen: &Screen,
+    head: &str,
+    prompt: &str,
+    cols: u16,
+    rows: u16,
+) -> (Frame, u16) {
     let mut f = Frame::new(cols, rows);
     let bar = Style {
         fg: Col::Idx(0),
@@ -254,7 +267,12 @@ pub fn show(
             return tty.idle(POLL).then_some(false);
         }
     };
-    let offsets = keyframe_offsets(&conn, &run.id);
+    // A headless run's keyframes are screens of raw JSON: its log, as text, says more.
+    let offsets = if super::stream::is_stream(&conn, &run.id) {
+        Vec::new()
+    } else {
+        keyframe_offsets(&conn, &run.id)
+    };
     let mut at = offsets.len().checked_sub(1);
     let size = || terminal::size().unwrap_or((80, 24));
     let fetch = |at: Option<usize>| {

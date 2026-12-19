@@ -275,10 +275,13 @@ pub struct Estimate {
 pub fn estimate(avg: Option<f64>, samples: i64, variants: usize) -> Estimate {
     match avg {
         Some(a) if samples > 0 => {
+            // The total is the sum of the per-variant figures as shown, so the card's numbers
+            // add up (1.23 × 3 is 3.69, not round(3.702) = 3.70).
+            let each = round_cents(a);
             #[allow(clippy::cast_precision_loss)]
-            let total = a * variants as f64;
+            let total = each * variants as f64;
             Estimate {
-                per_variant_usd: vec![Some(round_cents(a)); variants],
+                per_variant_usd: vec![Some(each); variants],
                 total_usd: Some(round_cents(total)),
                 samples,
                 basis: "history",
@@ -395,7 +398,7 @@ mod tests {
         assert!(check_estimate(&past, 5.0, 2.5).is_err());
         let e = estimate(Some(1.234), 4, 3);
         assert_eq!(e.per_variant_usd, [Some(1.23); 3]);
-        assert_eq!(e.total_usd, Some(3.7));
+        assert_eq!(e.total_usd, Some(3.69));
     }
 
     #[test]

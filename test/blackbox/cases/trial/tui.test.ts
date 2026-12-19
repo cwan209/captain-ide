@@ -135,6 +135,12 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust' || CLI_IMPL !== 'rust'
         items: { id: string; state: string }[];
       }>`trial list --task-id ${task.id}`;
       expect(items.map((t) => t.state)).toEqual(['picked']);
+      // The picked variant's work is on the task's branch now, and the detail says so.
+      s = await tui.waitFor('（已选，原 captain/');
+      expect(s).toContain(`分支  captain/${task.id}（已选，原 captain/${task.id}-try-1）`);
+      // The agent pane under the page replays the last (headless) run as text, never raw JSON.
+      s = await tui.waitFor((x) => x.includes('回放（只读）') && x.includes('── 开始'), 20_000);
+      expect(s).not.toContain('{"type"');
 
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
