@@ -291,7 +291,7 @@ fn page_lines(shown: &Value, width: usize, height: usize, scroll: usize) -> Vec<
         ));
     }
     head.push(Line::raw(""));
-    let body: Vec<Line<'static>> = render_markdown(&s("body"), width)
+    let body: Vec<Line<'static>> = render_markdown(&without_title(&s("body"), &s("title")), width)
         .into_iter()
         .map(|r| {
             Line::from(
@@ -310,3 +310,14 @@ fn page_lines(shown: &Value, width: usize, height: usize, scroll: usize) -> Vec<
 
 #[cfg(test)]
 mod tests;
+
+/// The body without a leading `# <title>` line: agents often repeat the title as a heading, and
+/// the header already shows it.
+pub(crate) fn without_title(body: &str, title: &str) -> String {
+    let trimmed = body.trim_start();
+    match trimmed.split_once('\n') {
+        Some((first, rest)) if first.trim() == format!("# {}", title.trim()) => rest.to_owned(),
+        None if trimmed.trim() == format!("# {}", title.trim()) => String::new(),
+        _ => body.to_owned(),
+    }
+}
