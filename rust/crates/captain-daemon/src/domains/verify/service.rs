@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::in_flight::{InFlightFile, Saved};
+use super::language::language_section;
 use super::shell::{CommandResult, shell_command};
 use super::verifier_model;
 use crate::bus::Subscription;
@@ -309,7 +310,13 @@ impl Verify {
                 });
             }
         }
-        let brief = self.brief(task, base_sha.as_deref(), &commands)?;
+        let mut brief = self.brief(task, base_sha.as_deref(), &commands)?;
+        if let Some(b) = &base_sha {
+            let lang = language_section(&self.worktrees, &task.id, place.path(), b).await;
+            if !lang.is_empty() {
+                brief = format!("{brief}\n\n{lang}");
+            }
+        }
         let runs = self.start_panel(&task.id, models, brief, false).await?;
         Ok(VerifyOut {
             verdict: None,

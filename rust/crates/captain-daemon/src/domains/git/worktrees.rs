@@ -593,12 +593,14 @@ fn percent_decode(s: &str) -> String {
 
 mod artifacts;
 mod cleanup;
+mod language;
 mod merge;
 mod pin;
 mod repos;
 mod state;
 
 pub use artifacts::ARTIFACTS;
+pub use language::{NOT_CHINESE_REPO, has_han};
 pub use pin::filter_overrides;
 pub use repos::RepoOf;
 pub use state::is_build_junk;
