@@ -143,7 +143,13 @@ impl Asks {
             };
             // The person's answer reaches the agent as the person's own words (#132); a leader's
             // or Captain's stays relayed, so it can't grant what only the person can.
-            if call.caller.actor == "user" {
+            if call.caller.actor == "user" && ask.kind == AskKind::Stuck {
+                // Answering "Claude is not trusted here" means "go again" (#342).
+                self.start_or_tell(
+                    target,
+                    format!("Answer to your question {}:\n{}", short_id(&ask.id), p.text),
+                );
+            } else if call.caller.actor == "user" {
                 self.tell_run(
                     target,
                     format!("Answer to your question {}:\n{}", short_id(&ask.id), p.text),
@@ -223,6 +229,24 @@ impl Asks {
             Origin::System,
         );
         Ok(())
+    }
+
+    /// A run held at the trust check starts again; any other run hears the person's answer.
+    fn start_or_tell(&self, run_id: Option<String>, text: String) {
+        let Some(run_id) = run_id else { return };
+        let rt = Arc::clone(&self.rt);
+        tokio::spawn(async move {
+            let rc = rt.run_control();
+            if rc.start_again_after_trust(&run_id).await {
+                return;
+            }
+            // An ended run has nobody to tell; that is not worth a warning.
+            if let Err(e) = rc.send_to_run(&run_id, &text, Origin::User).await
+                && e.body.code != ErrorCode::Conflict
+            {
+                tracing::warn!(run_id, error = %e, "could not tell a run about an ask");
+            }
+        });
     }
 
     fn tell_run(&self, run_id: Option<String>, text: String, origin: Origin) {

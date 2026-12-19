@@ -90,6 +90,28 @@ pub fn is_captain_owned(dir: &Path, owned_root: &Path) -> bool {
     })
 }
 
+/// The directories Captain made itself, whose trust it may write (Luke 12/14): anything under its
+/// worktrees root, and the folders it makes directly in `<workspace>/Artifacts` for trees without
+/// a repository (#252, #342). Artifacts itself and anything deeper are the person's.
+#[derive(Debug, Clone, Default)]
+pub struct OwnedDirs {
+    pub worktrees: PathBuf,
+    pub artifacts: Option<PathBuf>,
+}
+
+impl OwnedDirs {
+    #[must_use]
+    pub fn contains(&self, dir: &Path) -> bool {
+        is_captain_owned(dir, &self.worktrees)
+            || self.artifacts.as_deref().is_some_and(|a| {
+                is_captain_owned(dir, a)
+                    && dir
+                        .strip_prefix(a)
+                        .is_ok_and(|r| r.components().count() == 1)
+            })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrantResult {
     /// `backup` is `None` when nothing needed writing.
@@ -298,8 +320,8 @@ fn write_backup(raw: &str, dir: &Path) -> std::io::Result<PathBuf> {
 #[derive(Debug, Clone)]
 pub struct ClaudeTrustGate {
     pub grant: GrantOptions,
-    /// Captain's worktrees root: only directories under it may be trusted for the person.
-    pub owned_root: PathBuf,
+    /// Only these may be trusted for the person.
+    pub owned: OwnedDirs,
 }
 
 impl TrustGate for ClaudeTrustGate {
@@ -311,7 +333,7 @@ impl TrustGate for ClaudeTrustGate {
                 if claude_trust(&dir, &this.grant.home) != TrustState::Untrusted {
                     return false;
                 }
-                if !is_captain_owned(Path::new(&dir), &this.owned_root) {
+                if !this.owned.contains(Path::new(&dir)) {
                     return true;
                 }
                 matches!(
@@ -422,6 +444,16 @@ mod tests {
             root
         ));
         assert!(!is_captain_owned(Path::new("/h/repos/x"), root));
+        let owned = OwnedDirs {
+            worktrees: root.to_path_buf(),
+            artifacts: Some(PathBuf::from("/ws/Artifacts")),
+        };
+        assert!(owned.contains(Path::new("/h/.captain/worktrees/t1")));
+        assert!(owned.contains(Path::new("/ws/Artifacts/note-1a2b3c4d")));
+        assert!(!owned.contains(Path::new("/ws/Artifacts")));
+        assert!(!owned.contains(Path::new("/ws/Artifacts/note/deeper")));
+        assert!(!owned.contains(Path::new("/ws/Artifacts/..")));
+        assert!(!owned.contains(Path::new("/ws")));
     }
 
     #[tokio::test]
@@ -429,7 +461,10 @@ mod tests {
         let (dir, opts) = setup(&json!({"projects": {}}));
         let gate = ClaudeTrustGate {
             grant: opts.clone(),
-            owned_root: dir.path().join("worktrees"),
+            owned: OwnedDirs {
+                worktrees: dir.path().join("worktrees"),
+                artifacts: Some(dir.path().join("ws/Artifacts")),
+            },
         };
         let own = dir
             .path()
@@ -439,6 +474,11 @@ mod tests {
         assert!(!gate.blocked(&own).await);
         assert_eq!(claude_trust(&own, &opts.home), TrustState::Trusted);
         assert!(gate.blocked("/somewhere/else").await);
+        // A no-repo tree's folder in Artifacts is Captain's too (#342).
+        let art = dir.path().join("ws/Artifacts/note-1a2b3c4d");
+        let art = art.to_string_lossy().into_owned();
+        assert!(!gate.blocked(&art).await);
+        assert_eq!(claude_trust(&art, &opts.home), TrustState::Trusted);
         // Unknown never blocks: the screen probe decides.
         std::fs::remove_file(opts.home.join(FILE)).unwrap();
         assert!(!gate.blocked("/somewhere/else").await);
