@@ -57,23 +57,29 @@ impl Runs {
         })
     }
 
+    /// The directories whose trust the daemon may write: the ones it made.
+    pub(super) fn owned_dirs(&self) -> supervisor::trust::OwnedDirs {
+        supervisor::trust::OwnedDirs {
+            worktrees: self.opts.worktrees_dir.clone(),
+            artifacts: self.worktrees.as_ref().map(|w| w.artifacts_dir()),
+        }
+    }
+
     /// Claude would stop at its trust dialog in `dir` (TS `Supervisor.trustBlocked`): untrusted,
     /// and not a directory Captain made itself, whose trust the daemon may write.
     pub async fn trust_blocked(&self, dir: &str) -> bool {
-        use supervisor::trust::{
-            GrantOptions, TrustState, claude_trust, grant_claude_trust, is_captain_owned,
-        };
+        use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
         let Some(home) = self.opts.host_env.get("HOME").map(PathBuf::from) else {
             return false;
         };
         let dir = dir.to_owned();
-        let root = self.opts.worktrees_dir.clone();
+        let owned = self.owned_dirs();
         let backup_dir = self.opts.backups_dir.clone();
         tokio::task::spawn_blocking(move || {
             if claude_trust(&dir, &home) != TrustState::Untrusted {
                 return false;
             }
-            if !is_captain_owned(Path::new(&dir), &root) {
+            if !owned.contains(Path::new(&dir)) {
                 return true;
             }
             grant_claude_trust(
@@ -404,16 +410,14 @@ impl Runs {
             }
         };
         let home = PathBuf::from(home);
-        let root = self.opts.worktrees_dir.clone();
+        let owned = self.owned_dirs();
         let backup_dir = self.opts.backups_dir.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            use supervisor::trust::{
-                GrantOptions, TrustState, claude_trust, grant_claude_trust, is_captain_owned,
-            };
+            use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
             // As the precondition: only a definite "untrusted" is written.
             let missing: Vec<String> = dirs
                 .into_iter()
-                .filter(|d| is_captain_owned(Path::new(d), &root))
+                .filter(|d| owned.contains(Path::new(d)))
                 .filter(|d| claude_trust(d, &home) == TrustState::Untrusted)
                 .collect();
             if !missing.is_empty() {
