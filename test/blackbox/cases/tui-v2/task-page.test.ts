@@ -348,6 +348,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       );
       // The page has seen it too: otherwise its next menu still warns about a live run.
       await tui.waitFor('· 已结束');
+      // The question the second ⏎ answered gives way to its result.
+      await tui.waitFor((s) => !s.includes('再按 enter 停掉'));
 
       // Done, reopen, blocked.
       await pick(tui, '标为完成');
