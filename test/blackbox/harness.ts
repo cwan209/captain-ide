@@ -290,7 +290,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     async close() {
       worlds.delete(w);
       await daemon.stop();
-      await killAgents(readAgentLogs(logs));
+      await killAgents(() => readAgentLogs(logs));
       try {
         rmSync(root, { recursive: true, force: true });
       } catch (e) {
@@ -502,13 +502,13 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
  * Agents lead their own group: pty children are session leaders, headless ones are detached.
  * Hooks lead their own group too (as under Claude), so their groups are logged and killed as well.
  */
-async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
-  const groups = new Set<number>();
-  for (const e of log) {
-    const pid =
-      e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
-    if (typeof pid === 'number' && pid !== process.pid) groups.add(pid);
-  }
+async function killAgents(readLog: () => readonly AgentLogEntry[]): Promise<void> {
+  const groupsIn = (log: readonly AgentLogEntry[]): number[] =>
+    log.flatMap((e) => {
+      const pid =
+        e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
+      return typeof pid === 'number' && pid !== process.pid ? [pid] : [];
+    });
   const alive = (pid: number): boolean => {
     try {
       process.kill(-pid, 0);
@@ -522,14 +522,24 @@ async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
       }
     }
   };
-  for (const pid of groups) {
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, 'SIGKILL');
-      } catch {
-        // already gone
+  const groups = new Set<number>();
+  // An agent read as alive can start a hook (SessionEnd after the daemon stopped) before its
+  // group is killed; that hook leads a group the first read did not see. So kill, read the log
+  // again, and repeat until a read finds no new group.
+  for (let round = 0; round < 10; round++) {
+    const fresh = groupsIn(readLog()).filter((g) => !groups.has(g));
+    if (fresh.length === 0 && round > 0) break;
+    for (const pid of fresh) {
+      groups.add(pid);
+      for (const target of [-pid, pid]) {
+        try {
+          process.kill(target, 'SIGKILL');
+        } catch {
+          // already gone
+        }
       }
     }
+    await new Promise((r) => setTimeout(r, 20));
   }
   const end = Date.now() + 5_000;
   while ([...groups].some(alive) && Date.now() < end) {

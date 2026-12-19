@@ -8,7 +8,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::json;
 
 use super::pin::refs;
-use super::state::plain_files;
+use super::state::{is_build_junk, plain_files};
 use super::{
     DirtyDir, PurgeResult, SubtreeWorktrees, Worktrees, exists, filter_overrides, internal,
 };
@@ -27,7 +27,9 @@ impl Worktrees {
         filter_overrides(&r.stdout)
     }
 
-    /// Uncommitted and untracked files in a worktree; empty when it is gone.
+    /// Uncommitted and untracked files in a worktree; empty when it is gone. Untracked build
+    /// output ([`is_build_junk`]) is left out: agents that run tests leave `__pycache__/` in every
+    /// Python worktree, and it must not block archiving (#253).
     pub async fn dirty_files(&self, path: &Path) -> Result<Vec<String>, CaptainError> {
         if !exists(path) {
             return Ok(Vec::new());
@@ -35,20 +37,22 @@ impl Worktrees {
         let mut args = self.no_filters(path).await;
         args.extend(["status", "--porcelain=v1", "--untracked-files=all"].map(str::to_owned));
         let out = self.g(path, &refs(&args)).await?;
-        Ok(if out.is_empty() {
-            Vec::new()
-        } else {
-            out.lines()
-                .map(|l| l.get(3..).unwrap_or("").to_owned())
-                .collect()
-        })
+        Ok(out
+            .lines()
+            .filter(|l| !(l.starts_with("?? ") && is_build_junk(l.get(3..).unwrap_or(""))))
+            .map(|l| l.get(3..).unwrap_or("").to_owned())
+            .collect())
     }
 
     pub async fn inspect(&self, task_ref: &str) -> Result<SubtreeWorktrees, CaptainError> {
         let recs = self.store().query(|c| c.worktrees_in_subtree(task_ref))?;
         let mut out = SubtreeWorktrees::default();
         let task = self.task(task_ref)?;
-        let own = self.path_for(&task.id);
+        let own = if task.no_repo {
+            self.plain_dir(&task)
+        } else {
+            self.path_for(&task.id)
+        };
         if task.parent_id.is_none() && task.no_repo && exists(Path::new(&own)) {
             out.plain = Some(DirtyDir {
                 files: plain_files(Path::new(&own), 20),
@@ -174,7 +178,7 @@ impl Worktrees {
     /// A task's tree's plain directory, when the tree works in no repository; not made here.
     pub fn plain_path_of(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
         let root = self.root_of(task_id)?;
-        Ok(root.no_repo.then(|| self.path_for(&root.id)))
+        Ok(root.no_repo.then(|| self.plain_dir(&root)))
     }
 
     /// Files under a plain directory, relative and sorted, at most `limit` (code.tree).
@@ -186,10 +190,11 @@ impl Worktrees {
     /// `path` is the plain directory of a tree without a repository (§15.2).
     #[must_use]
     pub fn is_plain_path(&self, path: &Path) -> bool {
-        self.is_owned(path)
+        (self.is_owned(path)
             && path
                 .file_name()
-                .is_some_and(|n| self.is_plain_dir_of(&n.to_string_lossy()))
+                .is_some_and(|n| self.is_plain_dir_of(&n.to_string_lossy())))
+            || self.is_persons(path)
     }
 
     /// Remove one worktree directory (archive or a delete's cleanup). The branch stays.
@@ -230,7 +235,10 @@ impl Worktrees {
         force: bool,
     ) -> Result<usize, CaptainError> {
         for w in &state.live {
-            self.remove(Path::new(&w.path), force).await?;
+            // Checked by refuse_dirty: what is left in a worktree not listed as dirty is build junk
+            // (`is_build_junk`), which `git worktree remove` would still refuse without --force.
+            let clean = !state.dirty.iter().any(|d| d.path == w.path);
+            self.remove(Path::new(&w.path), force || clean).await?;
             self.store()
                 .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;
         }
