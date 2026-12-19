@@ -261,7 +261,7 @@ impl Trials {
                 .to_string();
             if let Err(e) = self
                 .worktrees
-                .add_trial_worktree(&repo, &path, &branch, &base_sha)
+                .add_trial_worktree(task_id, &repo, &path, &branch, &base_sha)
                 .await
             {
                 self.undo_worktrees(&repo, &made).await;

@@ -3,6 +3,7 @@ import { useMutation } from '../../api/useMutation.ts';
 import { useQuery } from '../../api/useQuery.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Markdown } from '../../shared/ui/Markdown.tsx';
+import { Emoji } from '../../shared/ui/Emoji.tsx';
 
 const Problems = PlanProblemSchema.array();
 
@@ -58,6 +59,7 @@ export function PlanPanel(props: { task: TaskNode }) {
             disabled={approve.pending}
             onClick={() => void approve.mutate({ id: task.id, expectVersion: task.version })}
           >
+            <Emoji e="✅" />
             {open > 0 ? `Approve with ${String(open)} open` : 'Approve plan'}
           </button>
         ) : null}

@@ -125,8 +125,9 @@ struct Window {
     layout: Node,
     focus: PaneId,
     zoom: bool,
-    /// For a window a bound key opened: the pane it was opened from, shown again when the
-    /// window closes (`^b h` then `q` goes back where `^b h` was pressed, #264).
+    /// The pane that had focus when this window was opened and shown (a bound key or a
+    /// `NewWindow` that selects it): shown again when the window closes (#264; a form opened
+    /// from Home returns Home).
     opener: Option<PaneId>,
 }
 
@@ -427,7 +428,6 @@ impl Server {
             };
             self.restored.extend(started);
             self.windows.push(Window {
-                opener: None,
                 name: sw.name,
                 tag: sw
                     .tag
@@ -435,6 +435,7 @@ impl Server {
                 layout,
                 focus,
                 zoom: sw.zoom,
+                opener: None,
             });
         }
         if !self.windows.is_empty() {
@@ -901,13 +902,14 @@ impl Server {
                 )
         });
         let focus = leaves.first().map_or(0, |(id, _)| *id);
+        let opener = select.then(|| self.win().map(|w| w.focus)).flatten();
         self.windows.push(Window {
-            opener: None,
             name,
             tag,
             layout,
             focus,
             zoom: false,
+            opener,
         });
         let index = self.windows.len() - 1;
         if select || self.windows.len() == 1 {

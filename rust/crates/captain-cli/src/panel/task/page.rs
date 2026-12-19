@@ -41,6 +41,7 @@ impl Page {
             prompt: None,
             overlay: None,
             tab_hits: Vec::new(),
+            home_hit: (0, 0),
             body: Rect::default(),
             bar: Bar::default(),
         }
@@ -53,6 +54,21 @@ impl Page {
             Some(s) if d.node(s).is_some() && d.root_of(s) == self.root => s,
             _ => &self.root,
         }
+    }
+
+    /// What the agent pane shows: the shown tab's run if it names one, else the selected node.
+    #[must_use]
+    pub fn pointer(&self, d: &Data) -> String {
+        let sel = self.sel(d);
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel,
+        };
+        self.views
+            .get(self.tab)
+            .and_then(|v| v.agent_run(&cx))
+            .unwrap_or_else(|| sel.to_owned())
     }
 
     /// Lets the current view act on new state (and every view, so each tab is ready when shown).
@@ -181,6 +197,8 @@ impl Page {
                 .position(|(a, b)| col >= *a && col < *b)
             {
                 self.switch(i, d, &mut out);
+            } else if col >= self.home_hit.0 && col < self.home_hit.1 {
+                out.push(Out::Home);
             }
             return out;
         }
@@ -518,6 +536,12 @@ impl Page {
             col += w;
         }
         spans.extend(tabs);
+        // Home is one click away, wherever the page is.
+        let home = " 🏠主页 ";
+        let at = r.x + u16::try_from(col).unwrap_or(u16::MAX);
+        self.home_hit = (at, at + u16::try_from(home.width()).unwrap_or(0));
+        col += home.width();
+        spans.push(Span::styled(home, Style::default().fg(Color::Cyan)));
         if let Some(root) = d.node(&self.root) {
             let right = progress_text(root);
             let offline = if d.loaded && !d.connected { 18 } else { 0 };

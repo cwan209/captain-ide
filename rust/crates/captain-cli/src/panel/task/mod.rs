@@ -229,6 +229,11 @@ pub trait View: std::fmt::Debug {
     fn typing(&self) -> bool {
         false
     }
+    /// A run the agent pane under the page should show instead of the selected node's (the
+    /// trial tab's cursor variant). Asked of the shown tab only.
+    fn agent_run(&self, _cx: &Cx<'_>) -> Option<String> {
+        None
+    }
     /// A command sent by another tab through [`Effect::Open`].
     fn command(&mut self, _cmd: &str, _cx: &Cx<'_>) -> Effect {
         Effect::None
@@ -269,6 +274,8 @@ pub struct Page {
     overlay: Option<Overlay>,
     /// Tab label x ranges in the top bar, from the last draw.
     tab_hits: Vec<(u16, u16)>,
+    /// The top bar's 🏠 button, from the last draw.
+    home_hit: (u16, u16),
     body: Rect,
     /// The button bar of the last draw.
     bar: Bar,
@@ -292,6 +299,8 @@ pub enum Out {
         select: Option<String>,
     },
     FocusAgent,
+    /// Show Home (the sidebar and Captain).
+    Home,
     Edit {
         reply: (usize, String),
         text: String,

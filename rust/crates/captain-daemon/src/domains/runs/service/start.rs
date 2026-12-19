@@ -97,6 +97,27 @@ impl Runs {
         .unwrap_or(false)
     }
 
+    /// The person said yes to trusting `dir` for Claude (Captain's workspace card, #393): write
+    /// it, whoever owns the directory. True once Claude's config has it.
+    pub async fn grant_person_trust(&self, dir: &str) -> bool {
+        use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
+        let Some(home) = self.opts.host_env.get("HOME").map(PathBuf::from) else {
+            return false;
+        };
+        let dir = dir.to_owned();
+        let backup_dir = self.opts.backups_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let opts = GrantOptions {
+                home: home.clone(),
+                backup_dir,
+            };
+            grant_claude_trust(std::slice::from_ref(&dir), &opts);
+            claude_trust(&dir, &home) != TrustState::Untrusted
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     /// MCP servers that reach agents through the daemon (the connectors domain's proxy).
     pub fn plug_mcp_servers(&self, source: Arc<dyn super::agent_setup::McpServerSource>) {
         let _ = self.mcp_proxy.set(source);

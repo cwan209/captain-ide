@@ -46,6 +46,21 @@ pub fn last_ended(conn: &Connection, task: &str) -> Result<Option<Past>, Captain
     Ok(pick_ended(&r))
 }
 
+/// `run` if it ended, with its task: what a pane pinned to that run replays.
+pub fn ended_run(conn: &Connection, run: &str) -> Result<Option<(String, Past)>, CaptainError> {
+    let r = conn.call("run.get", &json!({"id": run}), &CallOptions::default())?;
+    let Some(r) = r.get("run") else {
+        return Ok(None);
+    };
+    let task = r
+        .get("taskId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let list = json!({"items": [r]});
+    Ok(pick_ended(&list).map(|p| (task, p)))
+}
+
 /// `run.list` comes newest first; the first item with an end is the one to replay.
 fn pick_ended(list: &Value) -> Option<Past> {
     let items = list.get("items").and_then(Value::as_array)?;
@@ -257,6 +272,7 @@ pub fn show(
     tty: &Tty,
     task: &str,
     run: &Past,
+    pinned: bool,
     line: &mut String,
     nothing_live: &dyn Fn() -> bool,
 ) -> Option<bool> {
@@ -310,10 +326,12 @@ pub fn show(
         prev = Some(frame);
         match tty.next(POLL) {
             None => {
-                let newer = last_ended(&conn, task)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|r| r.id != run.id);
+                // A pane pinned to this run stays on it whatever ends later.
+                let newer = !pinned
+                    && last_ended(&conn, task)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|r| r.id != run.id);
                 if newer || !nothing_live() {
                     return Some(true);
                 }

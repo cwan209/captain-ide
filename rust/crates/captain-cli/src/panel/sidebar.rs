@@ -17,8 +17,11 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
+use super::buttons::Bar;
 use super::model::{Data, Node, icon_of};
 use std::fmt::Write as _;
+
+mod buttons;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -73,6 +76,8 @@ pub enum Effect {
     },
     /// Show the task's window (the mux does it; without one, the tree expands here).
     OpenTask(String),
+    /// Open the new-main-task form in a window of its own (what `^b c` does).
+    NewTask,
     /// Answer this ask here: it belongs to no task, so no window has it.
     Answer(String),
     Quit,
@@ -93,6 +98,10 @@ pub struct Sidebar {
     /// The last left click: row, time, and whether it folded or unfolded a tree.
     last_click: Option<(u16, Instant, bool)>,
     watch: Watch,
+    /// The button rows of the last draw.
+    bars: [Bar; 2],
+    /// The menu's top border row, from the last draw.
+    menu_y: u16,
 }
 
 /// What the person has already been told about: new asks and finished main tasks ring the
@@ -354,7 +363,13 @@ impl Sidebar {
             match key {
                 Key::Up => menu.sel = menu.sel.saturating_sub(1),
                 Key::Down => menu.sel = (menu.sel + 1).min(menu.items.len().saturating_sub(1)),
-                Key::Esc | Key::Menu | Key::Left => self.menu = None,
+                Key::Esc | Key::Menu | Key::Left => {
+                    // An armed delete's warning goes with the menu (Mac mini 12/19: it stayed).
+                    if menu.armed {
+                        self.notice = None;
+                    }
+                    self.menu = None;
+                }
                 Key::Enter | Key::Right => return self.choose(d),
                 Key::Quit => return Effect::Quit,
                 Key::Char(_) => {}
@@ -423,6 +438,7 @@ impl Sidebar {
                     error: false,
                 });
             }
+            Key::Char('n') => return Effect::NewTask,
             Key::Esc => self.notice = None,
             Key::Quit => return Effect::Quit,
             Key::Char(_) => {}
@@ -582,14 +598,17 @@ impl Sidebar {
         let captain_h = captain
             .as_ref()
             .map_or(0, |c| u16::try_from(c.len().min(3)).unwrap_or(1));
-        let [list_r, asks_r, notice_r, captain_r, keys_r] = Layout::vertical([
+        let buttons_h = self.buttons_height(area);
+        let [list_r, asks_r, notice_r, captain_r, buttons_r, keys_r] = Layout::vertical([
             Constraint::Min(3),
             Constraint::Length(asks_h),
             Constraint::Length(notice_h),
             Constraint::Length(captain_h),
+            Constraint::Length(buttons_h),
             Constraint::Length(2),
         ])
         .areas(area);
+        self.draw_buttons(f, buttons_r);
         if let Some(c) = captain {
             let lines: Vec<Line<'_>> = c.into_iter().map(Line::raw).collect();
             f.render_widget(Paragraph::new(lines), captain_r);
@@ -623,7 +642,7 @@ impl Sidebar {
         } else if ask_sel.is_some() {
             "↑↓ 选  ⏎ 去处理（在它的任务窗口）  ↑ 回到任务"
         } else {
-            "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你"
+            "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你  n 新"
         };
         // The keys here move in the list; talking to Captain is in the pane to the right.
         let keys = format!("{keys}\n^b → Captain（跟它说话）");
@@ -632,6 +651,7 @@ impl Sidebar {
             keys_r,
         );
         if let Some(menu) = &self.menu {
+            self.menu_y = list_r.y + 1;
             draw_menu(f, menu, list_r);
         }
     }
@@ -851,9 +871,11 @@ fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
     let w = menu
         .items
         .iter()
-        .map(|a| a.label().width() + 4)
+        .map(|a| a.label().width() + 7)
         .max()
         .unwrap_or(10)
+        // As wide as the list: a narrower box left the selected row's highlight showing at its right.
+        .max(within.width as usize)
         .min(within.width as usize);
     let h = menu.items.len() + 2;
     let r = Rect::new(
@@ -878,7 +900,7 @@ fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
             } else {
                 Style::default()
             };
-            Line::styled(format!(" {} ", a.label()), style)
+            Line::styled(format!(" {} {} ", a.emoji(), a.label()), style)
         })
         .collect();
     f.render_widget(Clear, r);

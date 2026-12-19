@@ -275,6 +275,7 @@ impl Worktrees {
     /// the picked variant becomes that.
     pub async fn add_trial_worktree(
         &self,
+        task_id: &str,
         repo: &str,
         path: &str,
         branch: &str,
@@ -305,6 +306,10 @@ impl Worktrees {
             let _ = self.raw(repo_p, &["branch", "-D", branch]).await;
             return Err(CaptainError::new(ErrorCode::Conflict, e));
         }
+        // Like a task's worktree (#346): hooks and dependencies, so a variant does not install
+        // them itself from inside its sandbox (dogfood r4: pnpm then put a 160 MB `.pnpm-store`
+        // in the worktree, and the trial counted its 8k files as the variant's changes).
+        self.prepare(task_id, Path::new(path), repo_p, sha).await;
         Ok(())
     }
 
