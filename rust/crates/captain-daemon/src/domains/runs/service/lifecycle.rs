@@ -127,8 +127,14 @@ impl Runs {
             && self
                 .plan_of(&run.id)
                 .is_some_and(|p| p.kind == LaunchKind::Headless);
-        if matches!(run.state, RunState::Queued | RunState::Starting) && !headless_starting {
-            // No session yet, so no inbox; delivered once SessionStart arrives.
+        // While the person has the terminal, automatic messages wait for the hand-back (§6.2);
+        // the person's own still go, as anything they type there would.
+        let held = held_for_takeover(run.taken_over, origin);
+        if held
+            || (matches!(run.state, RunState::Queued | RunState::Starting) && !headless_starting)
+        {
+            // Before the session there is no inbox: SessionStart flushes. A held message waits for
+            // the hand-back, which flushes too.
             lock(&self.st)
                 .queued
                 .entry(run.id.clone())
@@ -201,7 +207,12 @@ impl Runs {
             if typed && now.state == RunState::Starting {
                 return;
             }
-            st.queued.remove(run_id).unwrap_or_default()
+            let all = st.queued.remove(run_id).unwrap_or_default();
+            let (go, wait) = split_held(all, now.taken_over);
+            if !wait.is_empty() {
+                st.queued.insert(run_id.to_owned(), wait);
+            }
+            go
         };
         for m in q {
             let Ok(run) = self.get(run_id) else { return };
@@ -273,5 +284,54 @@ impl Runs {
             )
             .await;
         self.get(&run.id)
+    }
+}
+
+/// An automatic message (anything the person did not send) waits while the run is taken over.
+fn held_for_takeover(taken_over: bool, origin: Origin) -> bool {
+    taken_over && origin != Origin::User
+}
+
+/// Queued messages to deliver now, and those that keep waiting for the hand-back, each in order.
+fn split_held(all: Vec<Queued>, taken_over: bool) -> (Vec<Queued>, Vec<Queued>) {
+    all.into_iter()
+        .partition(|m| !held_for_takeover(taken_over, m.origin))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(text: &str, origin: Origin) -> Queued {
+        Queued {
+            text: text.to_owned(),
+            msg_id: text.to_owned(),
+            origin,
+        }
+    }
+
+    fn texts(v: &[Queued]) -> Vec<&str> {
+        v.iter().map(|m| m.text.as_str()).collect()
+    }
+
+    #[test]
+    fn only_the_persons_messages_go_while_taken_over() {
+        assert!(!held_for_takeover(true, Origin::User));
+        for o in [Origin::Agent, Origin::System, Origin::CaptainSay] {
+            assert!(held_for_takeover(true, o));
+            assert!(!held_for_takeover(false, o));
+        }
+        let all = vec![
+            q("relay 1", Origin::Agent),
+            q("mine", Origin::User),
+            q("wake", Origin::System),
+            q("relay 2", Origin::CaptainSay),
+        ];
+        let (go, wait) = split_held(all.clone(), true);
+        assert_eq!(texts(&go), ["mine"]);
+        assert_eq!(texts(&wait), ["relay 1", "wake", "relay 2"]);
+        let (go, wait) = split_held(all, false);
+        assert_eq!(texts(&go), ["relay 1", "mine", "wake", "relay 2"]);
+        assert!(wait.is_empty());
     }
 }

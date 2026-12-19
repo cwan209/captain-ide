@@ -121,10 +121,13 @@ pub struct CaptainRun {
     pub state: String,
     pub model: String,
     pub ctx_pct: Option<f64>,
+    /// What Captain has spent (§8.3: "Captain 的花费在聊天标题"); its pane has no title of its own.
+    pub cost_usd: Option<f64>,
+    pub cost_is_estimate: bool,
 }
 
 impl Captain {
-    /// `captain 💤 · opus · ctx 40% · checkpoint 3 分钟前`, as the TS TUI's header had it.
+    /// `captain 💤 · opus · ctx 40% · $1.25 · checkpoint 3 分钟前`, as the TS TUI's header had it.
     #[must_use]
     pub fn label(&self, now_s: i64) -> String {
         self.parts(now_s).join(" · ")
@@ -145,6 +148,9 @@ impl Captain {
             }
             if let Some(p) = r.ctx_pct {
                 parts.push(format!("ctx {}%", p.round()));
+            }
+            if let Some(c) = r.cost_usd.filter(|c| *c > 0.0) {
+                parts.push(super::task::tree::usd(c, r.cost_is_estimate));
             }
         }
         if let Some(at) = self.last_checkpoint_at.as_deref().and_then(unix_seconds) {
@@ -300,6 +306,7 @@ mod tests {
                 state: "idle".into(),
                 model: "opus".into(),
                 ctx_pct: Some(41.6),
+                ..CaptainRun::default()
             }),
             trial_spent_usd: None,
         };
@@ -318,6 +325,27 @@ mod tests {
         assert!(spent.label(now - 180).ends_with(" · 实验 24h $4.12"));
         spent.trial_spent_usd = Some(0.0);
         assert!(!spent.label(now - 180).contains("实验"));
+        // §8.3: Captain's cost shows in its status line, from captain.status's run.
+        let status: Captain = serde_json::from_value(serde_json::json!({
+            "mode": "headless",
+            "pendingTurns": 1,
+            "lastCheckpointAt": null,
+            "run": {"state": "working", "model": "opus", "ctxPct": null,
+                    "costUsd": 1.254, "costIsEstimate": false},
+        }))
+        .unwrap();
+        assert_eq!(status.label(now), "captain 🔄 · opus · $1.25");
+        let mut est = status.clone();
+        if let Some(r) = est.run.as_mut() {
+            r.cost_usd = Some(0.0421);
+            r.cost_is_estimate = true;
+        }
+        assert_eq!(est.label(now), "captain 🔄 · opus · ~$0.042");
+        let mut none = status;
+        if let Some(r) = none.run.as_mut() {
+            r.cost_usd = Some(0.0);
+        }
+        assert_eq!(none.label(now), "captain 🔄 · opus");
         let off = Captain {
             mode: "off".into(),
             ..Captain::default()

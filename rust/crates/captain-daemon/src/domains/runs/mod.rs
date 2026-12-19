@@ -537,6 +537,10 @@ impl RunControl for RunsDomain {
         self.runs.is_awaiting_approval(ask_id)
     }
 
+    fn start_again_after_trust<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(self.runs.start_again_after_trust(run_id))
+    }
+
     fn interrupt_run<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
         Box::pin(self.runs.interrupt_run(run_id))
     }
