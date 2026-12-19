@@ -2,6 +2,7 @@
 //! these are the views it shows.
 
 pub mod comments;
+pub mod host;
 pub mod markdown;
 pub mod plan;
 pub mod plandata;

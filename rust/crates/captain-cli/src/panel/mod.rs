@@ -35,11 +35,18 @@ use crate::local::attach::{End, Tty};
 use sidebar::{Effect, Key, Notice, Pending, Sidebar, call_options, error_lines};
 use store::Store;
 
-pub const USAGE: &str = "capi panel sidebar | captain | agent <task>   (run inside capi tui panes)";
+pub const USAGE: &str =
+    "capi panel sidebar | captain | agent <task> | plan <task>   (run inside capi tui panes)";
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
         Some("sidebar") => run_sidebar(ctx.env.clone()),
+        Some("plan") => {
+            let root = args
+                .get(1)
+                .ok_or_else(|| usage("which task?").with_hint(USAGE))?;
+            task::host::run(ctx.env.clone(), root.clone())
+        }
         Some("captain") => follow(&ctx.env, &Place::Captain),
         Some("agent") => {
             let task = args
