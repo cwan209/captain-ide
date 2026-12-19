@@ -71,6 +71,9 @@ export async function runWebCheck(
       ).data.ask.id;
       const card = page.locator(`[data-ask-id="${askId}"]`);
       await expect(card).toBeVisible({ timeout: 15_000 });
+      // The screenshot comes after the answer, when the card is gone: show the verifier the card
+      // that was there, or it cannot tell this question from others in the box (run 4u2riq).
+      ctx.note(`the card before answering (data-ask-id ${askId}):\n${await card.innerText()}`);
       await card.getByLabel('Answer').fill('CONTRIBUTING.md');
       await card.getByRole('button', { name: 'Answer' }).click();
       await expect(card).toHaveCount(0, { timeout: 15_000 });
@@ -78,7 +81,7 @@ export async function runWebCheck(
         JSON.parse(await app.capi(['ask', 'list', '--task-id', parent.id, '--json'])),
       ).data.items;
       const state = all.find((a) => a.id === askId)?.state ?? '(not listed)';
-      ctx.note(`ask ${askId} state: ${state}`);
+      ctx.note(`ask ${askId} state: ${state}; the card with that id is no longer on the page`);
       if (state === 'open') throw new Error('the ask is still open');
     },
   );
