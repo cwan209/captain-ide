@@ -17,6 +17,8 @@ pub struct CallerRun {
     pub role: Role,
     /// `None` for Captain's own runs, which belong to no task.
     pub task_id: Option<String>,
+    /// A trial variant's run (§21.2): it may only read and report, never change its task.
+    pub trial_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +189,7 @@ mod tests {
                 id: run_id.to_owned(),
                 role: Role::Worker,
                 task_id: Some("t_1".into()),
+                trial_id: None,
             })
         }
     }

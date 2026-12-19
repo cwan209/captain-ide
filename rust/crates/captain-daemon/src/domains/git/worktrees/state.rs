@@ -57,7 +57,10 @@ impl Worktrees {
             .added)
     }
 
-    async fn live_record(&self, task_id: &str) -> Result<Option<WorktreeRecord>, CaptainError> {
+    pub(super) async fn live_record(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<WorktreeRecord>, CaptainError> {
         Ok(match self.record_of(task_id)? {
             Some(r) if r.removed_at.is_none() && self.is_worktree(Path::new(&r.path)).await => {
                 Some(r)

@@ -73,12 +73,22 @@ pub(super) fn pin_repo(repo: &Path) -> Result<GitPin, String> {
 
 /// A task worktree's directories: `<common>/worktrees/<its name>` of the recorded repository.
 pub(super) fn pin_worktree(repo: &Path, path: &Path) -> Result<GitPin, String> {
-    let GitPin::At { common_dir, .. } = pin_repo(repo)? else {
-        return Err(format!("{} is not a git repository", repo.display()));
-    };
     let name = path
         .file_name()
         .ok_or_else(|| format!("{} has no name", path.display()))?;
+    pin_worktree_as(repo, path, name)
+}
+
+/// As [`pin_worktree`], under an admin name other than the directory's own: a picked trial
+/// variant's worktree keeps the name git gave it where it was made (`<task>-try-<k>`).
+pub(super) fn pin_worktree_as(
+    repo: &Path,
+    path: &Path,
+    name: &std::ffi::OsStr,
+) -> Result<GitPin, String> {
+    let GitPin::At { common_dir, .. } = pin_repo(repo)? else {
+        return Err(format!("{} is not a git repository", repo.display()));
+    };
     let git_dir = common_dir.join("worktrees").join(name);
     // A link here would point git at an index and HEAD outside the repository.
     if !std::fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir()) {
@@ -97,7 +107,18 @@ pub(super) fn pin_worktree(repo: &Path, path: &Path) -> Result<GitPin, String> {
 
 /// `path` is registered in `repo` under its own name: the admin directory's `gitdir` names it.
 pub(super) fn check_registered(path: &Path, repo: &Path) -> Result<(), String> {
-    let GitPin::At { git_dir, .. } = pin_worktree(repo, path)? else {
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{} has no name", path.display()))?;
+    check_registered_as(path, repo, name)
+}
+
+pub(super) fn check_registered_as(
+    path: &Path,
+    repo: &Path,
+    name: &std::ffi::OsStr,
+) -> Result<(), String> {
+    let GitPin::At { git_dir, .. } = pin_worktree_as(repo, path, name)? else {
         return Err(format!("{} is not a git repository", repo.display()));
     };
     let back = std::fs::read_to_string(git_dir.join("gitdir")).map_err(|e| e.to_string())?;
