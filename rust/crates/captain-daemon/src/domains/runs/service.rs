@@ -2009,13 +2009,29 @@ impl Runs {
             if let (Some(pid), Some(start)) = (rec.pid, rec.pid_start.clone()) {
                 let pid = i32::try_from(pid).unwrap_or(0);
                 let pgid = rec.pgid.and_then(|g| i32::try_from(g).ok()).unwrap_or(pid);
-                supervisor::proc_tree::signal_group(pgid, nix::sys::signal::Signal::SIGTERM);
-                supervisor::proc_tree::kill_recorded(
-                    &[supervisor::proc_tree::ProcRef { pid, start }],
-                    self.opts.grace,
-                    supervisor::proc_tree::list_processes,
-                )
-                .await;
+                let proc = supervisor::proc_tree::ProcRef { pid, start };
+                match self.ownership(&id, &proc).await {
+                    supervisor::proc_tree::Ownership::Ours => {
+                        supervisor::proc_tree::signal_group(
+                            pgid,
+                            nix::sys::signal::Signal::SIGTERM,
+                        );
+                        supervisor::proc_tree::kill_recorded(
+                            &[proc],
+                            self.opts.grace,
+                            supervisor::proc_tree::list_processes,
+                        )
+                        .await;
+                    }
+                    supervisor::proc_tree::Ownership::Foreign => {
+                        tracing::warn!(
+                            run_id = id,
+                            pid,
+                            "recorded process is not this home's run (a copied database?); left alone"
+                        );
+                    }
+                    supervisor::proc_tree::Ownership::Gone => {}
+                }
             }
             if let Some(after) = self.transition(
                 &id,
@@ -2034,6 +2050,27 @@ impl Runs {
         out
     }
 
+    /// Whether a recorded process is this home's run `run_id` (see `owned_by_run_dir`).
+    async fn ownership(
+        &self,
+        run_id: &str,
+        proc: &supervisor::proc_tree::ProcRef,
+    ) -> supervisor::proc_tree::Ownership {
+        let proc = proc.clone();
+        let run_dir = self.opts.runs_dir.join(run_id);
+        tokio::task::spawn_blocking(move || {
+            let rows = supervisor::proc_tree::list_processes().unwrap_or_default();
+            supervisor::proc_tree::owned_by_run_dir(
+                &proc,
+                &run_dir,
+                &rows,
+                supervisor::proc_tree::command_line,
+            )
+        })
+        .await
+        .unwrap_or(supervisor::proc_tree::Ownership::Foreign)
+    }
+
     /// Startup cleanup without the DB (§7.3 step 3): a proc.json left in a run directory belongs
     /// to a previous daemon. Whatever of it is still alive is killed. Returns the runs whose
     /// recorded children (not only the root) were still running.
@@ -2048,6 +2085,22 @@ impl Runs {
             let Some(rec) = supervisor::proc_tree::read_proc_record(&path) else {
                 continue;
             };
+            // A live root that is not this run's means runs/ was copied from another home: its
+            // whole tree belongs to that install. A dead root leaves only true orphans behind.
+            let owner = self.ownership(&rec.run_id, &rec.root).await;
+            if owner == supervisor::proc_tree::Ownership::Foreign {
+                tracing::warn!(
+                    run_id = rec.run_id,
+                    pid = rec.root.pid,
+                    "proc.json names another home's live run (a copied runs directory?); left alone"
+                );
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            if owner == supervisor::proc_tree::Ownership::Ours {
+                // The record's tree is up to 30 s old: the group catches what started since.
+                supervisor::proc_tree::signal_group(rec.pgid, nix::sys::signal::Signal::SIGTERM);
+            }
             let mut refs = vec![rec.root.clone()];
             refs.extend(rec.tree.iter().cloned());
             let killed = supervisor::proc_tree::kill_recorded(

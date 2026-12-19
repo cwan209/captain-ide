@@ -3,7 +3,7 @@
 // batch / critical path on the tree, through `capi tui` in a real pty against a real daemon.
 import type { CodeDiff, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
 
 afterEach(closeAllWorlds);
@@ -21,7 +21,9 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 60_000): Pro
 const getTask = async (w: World, id: string) =>
   (await w.capJson<{ task: Task }>`task get ${id}`).task;
 
-describe.skipIf(!realDaemonAvailable())(
+// The Rust capi's v2 TUI: tui-v2/code.test.ts (files, diff, pending subtask); batches and
+// evidence on the node are the task tab's (T1).
+describe.skipIf(!realDaemonAvailable() || CLI_IMPL === 'rust')(
   'capi tui: code panels (#107)',
   { timeout: 120_000 },
   () => {

@@ -8,6 +8,8 @@
 //! [`View::reply`] and [`View::prompted`]. A view that keeps its own data (plan docs, comments,
 //! diffs) fetches it from [`View::changed`], which runs whenever the daemon's state moved.
 
+pub mod asks;
+pub mod code;
 pub mod comments;
 pub mod markdown;
 pub mod plan;
@@ -775,6 +777,7 @@ pub fn default_views() -> Vec<Box<dyn View>> {
     vec![
         Box::new(tree::TreeView::default()),
         Box::new(plan::PlanTab::default()),
+        Box::new(code::CodeView::default()),
     ]
 }
 
@@ -837,6 +840,7 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
     let mux = env.get("CAPTAIN_MUX_SOCKET").map(PathBuf::from);
     // Comments, plans and verdicts are published as `task` events: the store's own topics carry
     // them, and Data::bumps counts every event for views that fetch their own data.
+    let sel_env = env.clone();
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
@@ -858,6 +862,8 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
         waiting: Vec::new(),
     };
     let mut clicks = Clicks::default();
+    // The agent pane next to the page shows the selected node's terminal (T3).
+    let mut pointed = String::new();
     let mut dirty = true;
     let mut shown: Option<Notice> = None;
     let mut shown_at = Instant::now();
@@ -886,6 +892,10 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             if host.exec(o, &mut page, &data) {
                 return Ok(0);
             }
+        }
+        if page.sel(&data) != pointed {
+            page.sel(&data).clone_into(&mut pointed);
+            super::follow::point_at(&sel_env, &page.root, &pointed);
         }
         if dirty {
             term.draw(|f| page.draw(f, &data)).map_err(|e| io_err(&e))?;

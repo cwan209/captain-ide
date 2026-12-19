@@ -293,6 +293,16 @@ impl Sidebar {
                     });
                 }
             }
+            // The first thing waiting on the person, in its tree's window (Needs you, T3).
+            Key::Char(']') => {
+                if let Some(t) = d.asks().find_map(|a| a.task_id.clone()) {
+                    return Effect::OpenTask(t);
+                }
+                self.notice = Some(Notice {
+                    lines: vec!["没有等你的事".into()],
+                    error: false,
+                });
+            }
             Key::Esc => self.notice = None,
             Key::Quit => return Effect::Quit,
             Key::Char(_) => {}
@@ -428,7 +438,7 @@ impl Sidebar {
         let keys = if self.menu.is_some() {
             "↑↓ 选  ⏎ 执行  Esc 关"
         } else {
-            "↑↓ 选  ⏎ 打开  →← 展开  m 操作"
+            "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你"
         };
         f.render_widget(
             Paragraph::new(keys).style(Style::default().fg(Color::DarkGray)),

@@ -59,6 +59,9 @@ function click(tui: PtyCapi, text: string, button = 0): void {
 /** Select a node by clicking its row in the tree (its title must be on screen once, there). */
 async function select(tui: PtyCapi, title: string): Promise<void> {
   await tui.waitFor(title);
+  // A second click on the same row within 400 ms is a double click, which focuses the agent pane:
+  // never click a row that is already selected.
+  if (selectedRow(tui).includes(title)) return;
   click(tui, title);
   await until(() => (selectedRow(tui).includes(title) ? true : undefined), 5_000);
 }
@@ -166,6 +169,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // Moving a node under its own child is refused before it reaches the daemon.
       await select(tui, '甲任务');
       tui.write('M');
+      await tui.waitFor('📌 已标记「甲任务」');
       await select(tui, '甲一任务');
       tui.write('M');
       await tui.waitFor('不能把「甲任务」移到它自己下面');
@@ -190,6 +194,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('⇠ 等 甲任务');
       await select(tui, '甲任务');
       tui.write('b');
+      await tui.waitFor('选要等它的任务再按 b');
       await select(tui, '乙任务');
       tui.write('b');
       await until(async () => ((await tree(w)).deps.length === 0 ? true : undefined));
@@ -197,6 +202,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // A parent waiting on its own child deadlocks: the daemon refuses, the page says why.
       await select(tui, '甲任务');
       tui.write('b');
+      await tui.waitFor('选要等它的任务再按 b');
       await select(tui, '甲一任务');
       tui.write('b');
       await tui.waitFor('加不了：会卡死');
@@ -385,7 +391,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const { task } = await w.capJson<{ task: Task }>`task new ${title}`;
       const tui = await openPage(w, 'Write the migration');
       // The detail wraps the title instead of cutting it.
-      await tui.waitFor('to the new layout');
+      await tui.waitFor('the new layout');
 
       await w.capJson`task verify ${task.id}`;
       await tui.waitFor('🔍 检查中…');
