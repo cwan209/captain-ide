@@ -230,19 +230,25 @@ impl Tty {
                 }
                 Input::Term(_, TermEvent::Error(m)) => break End::Error(m),
                 Input::Bytes(b) => {
-                    let b = if focus {
+                    // Only keys count as typing: a focus report the run also asked for is
+                    // passed on, but leaving the pane must not read as coming back (#250).
+                    let (b, typed) = if focus {
                         let (rest, heard) = split_focus(&b);
                         for h in heard {
                             keys(h);
                         }
-                        if run_wants_focus { b } else { rest }
+                        let typed = !rest.is_empty();
+                        (if run_wants_focus { b } else { rest }, typed)
                     } else {
-                        b
+                        let typed = !b.is_empty();
+                        (b, typed)
                     };
                     if b.is_empty() {
                         continue;
                     }
-                    keys(Heard::Typed);
+                    if typed {
+                        keys(Heard::Typed);
+                    }
                     if let Some(at) = detach.and_then(|d| b.iter().position(|x| *x == d)) {
                         if at > 0 {
                             term.input(&b[..at]);
