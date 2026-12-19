@@ -8,7 +8,7 @@ import {
   type Run,
   type RunState,
 } from '@captain/protocol';
-import type { AgentLogEntry, World } from './harness.ts';
+import { CLI_IMPL, IMPL, type AgentLogEntry, type World } from './harness.ts';
 
 export interface InvariantReport {
   violations: string[];
@@ -82,8 +82,24 @@ export async function checkInvariants(w: World): Promise<InvariantReport> {
 
   unchecked.push('deliveries settled: subscriptions arrive in M2');
   unchecked.push('one lease holder per branch: leases arrive in M2');
-  unchecked.push('integrity_check and replay = tables: needs a test-only daemon method (#21)');
+  // 4. The database file is sound and its event log rebuilds its state tables (§5.1, §17.5).
+  if (IMPL === 'rust' && CLI_IMPL === 'rust') {
+    const s = await w.capJson<StateCheck>`call system.checkState`;
+    for (const line of s.integrity) violations.push(`integrity_check: ${line}`);
+    for (const line of s.replay) violations.push(`replay ≠ tables: ${line}`);
+    for (const line of s.known) unchecked.push(`replay ≠ tables, known gap: ${line}`);
+  } else {
+    // The frozen TS daemon and CLI have no system.checkState (a Rust test-build method).
+    unchecked.push('integrity_check and replay = tables: only the Rust daemon and capi check them');
+  }
   return { violations, unchecked };
+}
+
+/** `system.checkState` (test builds of the Rust daemon). */
+interface StateCheck {
+  integrity: string[];
+  replay: string[];
+  known: string[];
 }
 
 async function allEvents(w: World): Promise<Event[]> {
