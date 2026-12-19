@@ -56,6 +56,26 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
   'task page plan tab',
   { timeout: 120_000 },
   () => {
+    test('Chinese plan: generated headings in Chinese, CJK wraps between characters', async () => {
+      // #267 and #269 (v2 dogfood): `Done when` / `Plan` in a Chinese plan, and a row that broke at
+      // the last ASCII space so 「OLD_NOTES.txt。规则…」 went to the next row, leaving it half empty.
+      const w = await world({ agents: { captain: 'idle' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'清理笔记'} --phase draft`;
+      await w.capJson<{
+        task: Task;
+      }>`task new ${'删旧笔记'} --parent ${root.id} --brief ${'删除仓库里的 OLD_NOTES.txt。规则：删之前必须先用 capi ask 问用户'} --acceptance ${'文件不在了'}`;
+      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 120, rows: 40 }));
+      const s = await p.waitFor('完成条件');
+      expect(s).toContain('计划');
+      expect(s).toContain('还没有计划说明。');
+      expect(s).not.toContain('Done when');
+      expect(s).not.toContain('No plan prose yet.');
+      const row = s.split('\n').find((l) => l.includes('删除仓库里的'));
+      expect(row).toContain('OLD_NOTES.txt。');
+      p.write('s');
+      await p.waitFor('**Done when**');
+    });
+
     test('PLAN.md rendered and as source, plan tree facts, y y approves', async () => {
       const w = await world({ agents: { captain: 'idle' } });
       const { root, a } = await draftTree(w);

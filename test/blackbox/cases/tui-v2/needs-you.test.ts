@@ -62,7 +62,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(']');
       // The card's hint line is drawn last: a screen read between its rows misses it.
       const page = await tui.waitFor(
-        (s) => s.includes('needs you · 这棵树 1/1') && s.includes('y 允许'),
+        (s) => s.includes('等你 · 这棵树 1/1') && s.includes('y 允许'),
       );
       expect(page).toContain('touch approved.txt');
       expect(page).toContain('y 允许');
@@ -151,11 +151,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       const tui = tuiIn(w);
       await tui.waitFor('🙋 等你 2');
-      const card = (screen: string): string => screen.slice(screen.indexOf('needs you · 这棵树'));
+      const card = (screen: string): string => screen.slice(screen.indexOf('等你 · 这棵树'));
       tui.write(']');
-      const first = card(await tui.waitFor('needs you · 这棵树 1/2'));
+      const first = card(await tui.waitFor('等你 · 这棵树 1/2'));
       tui.write(']');
-      const second = card(await tui.waitFor('needs you · 这棵树 2/2'));
+      const second = card(await tui.waitFor('等你 · 这棵树 2/2'));
       // Each card shows its own question, so both are reachable from the one node.
       const shown = [first, second].map((c) =>
         c.includes('第一个问题') ? 1 : c.includes('第二个问题') ? 2 : 0,
@@ -163,7 +163,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(shown.sort()).toEqual([1, 2]);
       // And round again to the first.
       tui.write(']');
-      await tui.waitFor('needs you · 这棵树 1/2');
+      await tui.waitFor('等你 · 这棵树 1/2');
       // Answering keeps the question in view; the hint is a placeholder in the input line (#177).
       tui.write('a');
       const answering = card(await tui.waitFor('enter 发送 · esc 取消'));
