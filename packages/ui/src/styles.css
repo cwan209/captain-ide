@@ -1280,3 +1280,15 @@ table.grid {
   color: #f0d6ad;
   margin: 8px 0;
 }
+/* The TUI's task menu as buttons (TaskActions), under the title row. */
+.task-actions {
+  margin: 8px 0;
+}
+.task-actions .add-child {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.task-actions .add-child input {
+  flex: 1;
+}

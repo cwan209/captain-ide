@@ -5,6 +5,7 @@ import { useQuery } from '../../api/useQuery.ts';
 import { age, shortId } from '../../shared/format.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { navigate } from '../../routes.ts';
+import { Emoji } from '../../shared/ui/Emoji.tsx';
 
 const KIND_LABEL: Record<Ask['kind'], string> = {
   question: 'Question',
@@ -69,6 +70,7 @@ function EventCard(props: { ask: Ask }) {
             void dismiss.mutate({ id: ask.id, reason: 'seen' });
           }}
         >
+          <Emoji e="🙅" />
           Dismiss
         </button>
       </div>
@@ -156,6 +158,7 @@ function PermissionCard(props: { ask: Ask }) {
             }}
           />
           <button className="btn small danger" disabled={decide.pending}>
+            <Emoji e="🚫" />
             Deny
           </button>
         </form>
@@ -168,6 +171,7 @@ function PermissionCard(props: { ask: Ask }) {
               void decide.mutate({ id: ask.id, decision: 'allow' });
             }}
           >
+            <Emoji e="✅" />
             Allow
           </button>
           <button
@@ -177,6 +181,7 @@ function PermissionCard(props: { ask: Ask }) {
               setDenying(true);
             }}
           >
+            <Emoji e="🚫" />
             Deny…
           </button>
         </div>
@@ -210,6 +215,7 @@ function TerminalPermissionCard(props: { ask: Ask }) {
               });
             }}
           >
+            <Emoji e="💻" />
             Take over terminal
           </button>
         </div>
@@ -250,6 +256,7 @@ function QuestionCard(props: { ask: Ask }) {
           }}
         />
         <button className="btn small" disabled={answer.pending || text.trim() === ''}>
+          <Emoji e="💬" />
           Answer
         </button>
       </form>
