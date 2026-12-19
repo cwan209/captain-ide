@@ -137,3 +137,20 @@ fn newer_database_is_refused() {
     let err = Core::open(&path, &OpenOptions::default()).unwrap_err();
     assert_eq!(err.body.code.as_str(), "version_mismatch", "{err:?}");
 }
+
+#[test]
+fn database_files_are_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    fs::write(&path, b"").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let (_core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
+    for name in ["captain.db", "captain.db-wal", "captain.db-shm"] {
+        let mode = fs::metadata(dir.path().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+}

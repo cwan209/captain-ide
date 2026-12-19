@@ -109,17 +109,12 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
     match verb {
         "install" => {
             let logs = l.home.join("logs");
-            for dir in [
-                plist.parent().map(std::path::Path::to_path_buf),
-                Some(logs.clone()),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                std::fs::create_dir_all(&dir).map_err(|e| {
+            if let Some(dir) = plist.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| {
                     CaptainError::new(ErrorCode::Internal, format!("{}: {e}", dir.display()))
                 })?;
             }
+            private_dir(&logs)?;
             // Re-installing without --workspace keeps the workspace (and other daemon settings)
             // set before. Build hash and capi path always come from this install.
             let before = std::fs::read_to_string(&plist).unwrap_or_default();
@@ -213,6 +208,17 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
 }
 
 /// The uid launchd's `gui/<uid>` domain is named after.
+/// The daemon's logs hold what agents printed: 0700 as TS made them, and as the daemon makes
+/// its home.
+fn private_dir(dir: &std::path::Path) -> Result<(), CaptainError> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{}: {e}", dir.display())))
+}
+
 fn current_uid() -> String {
     std::process::Command::new("id")
         .arg("-u")
@@ -295,4 +301,19 @@ pub fn run_uninstall(
     }
     say(ctx.out, "Captain is uninstalled");
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn logs_dir_is_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("home/logs");
+        private_dir(&logs).unwrap();
+        let mode = std::fs::metadata(&logs).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
 }
