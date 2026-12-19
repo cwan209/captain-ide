@@ -357,6 +357,10 @@ impl Page {
             }
             Effect::FocusAgent => out.push(Out::FocusAgent),
             Effect::Open { tab, cmd } => self.open(tab, &cmd, d, out),
+            Effect::Edit { tag, text } => out.push(Out::Edit {
+                reply: (view, tag),
+                text,
+            }),
             Effect::Many(es) => {
                 for e in es {
                     self.apply(view, e, d, out);

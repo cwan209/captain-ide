@@ -77,6 +77,27 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await p.waitFor('**Done when**');
     });
 
+    test('w opens the prose in $EDITOR and saves what it wrote', async () => {
+      // Audit 12/19 (TUI.md §3): plan.setProse had no way in from the TUI.
+      const w = await world({ agents: { captain: 'idle' } });
+      const { root } = await draftTree(w);
+      const editor = join(w.home, 'editor.sh');
+      writeFileSync(editor, '#!/bin/sh\nprintf "先做接口，再做页面。\\n" > "$1"\n', {
+        mode: 0o755,
+      });
+      const p = await openPlan(
+        ptyCapi(w, ['panel', 'task', root.id], { cols: 120, rows: 40 }, { EDITOR: editor }),
+      );
+      await p.waitFor('还没有计划说明。');
+      p.write('w');
+      await p.waitFor('先做接口，再做页面。');
+      const plan = await until(async () => {
+        const g = await w.capJson<{ plan: { prose: string } | null }>`plan get ${root.id}`;
+        return g.plan?.prose.includes('先做接口') ? g.plan : undefined;
+      });
+      expect(plan.prose.trim()).toBe('先做接口，再做页面。');
+    });
+
     test('PLAN.md rendered and as source, plan tree facts, y y approves', async () => {
       const w = await world({ agents: { captain: 'idle' } });
       const { root, a } = await draftTree(w);

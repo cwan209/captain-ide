@@ -88,6 +88,10 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
     // Comments, plans and verdicts are published as `task` events: the store's own topics carry
     // them, and Data::bumps counts every event for views that fetch their own data.
     let sel_env = env.clone();
+    let (env_visual, env_editor) = (
+        env.get("VISUAL").map(str::to_owned),
+        env.get("EDITOR").map(str::to_owned),
+    );
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
@@ -107,6 +111,8 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
         store,
         mux,
         waiting: Vec::new(),
+        editor: super::editor::command(env_visual.as_deref(), env_editor.as_deref()),
+        redraw: false,
     };
     let mut clicks = Clicks::default();
     // The agent pane next to the page shows the selected node's terminal (T3).
@@ -154,6 +160,14 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             page.sel(&data).clone_into(&mut pointed);
             super::super::follow::point_at(&sel_env, &page.root, &pointed);
         }
+        if host.redraw {
+            host.redraw = false;
+            // A blank frame first: the next one then writes every cell the editor may have left
+            // behind (Terminal::clear asks the terminal for the cursor, which can time out).
+            term.draw(|f| f.render_widget(ratatui::widgets::Clear, f.area()))
+                .map_err(|e| io_err(&e))?;
+            dirty = true;
+        }
         if dirty {
             term.draw(|f| page.draw(f, &data)).map_err(|e| io_err(&e))?;
             dirty = false;
@@ -190,6 +204,9 @@ struct Host {
     store: Store,
     mux: Option<PathBuf>,
     waiting: Vec<Waiting>,
+    editor: Vec<String>,
+    /// The terminal was lent to an editor: draw every cell again.
+    redraw: bool,
 }
 
 impl Host {
@@ -279,6 +296,17 @@ impl Host {
                     "单独运行时没有别的窗口可开（在 capi tui 里才行）。".into(),
                 ]),
             },
+            Out::Edit { reply, text } => {
+                let r = super::editor::edit(&self.editor, &text)
+                    .map(Value::String)
+                    .map_err(|e| CaptainError::new(ErrorCode::Usage, e));
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(r);
+                self.waiting
+                    .push((None, Some(reply), page.notice.clone(), rx));
+                self.redraw = true;
+                None
+            }
             Out::FocusAgent => match &self.mux {
                 Some(sock) => crate::local::tui::focus_agent(sock, &page.root)
                     .err()
