@@ -2,18 +2,18 @@
 // panels. `]` in the sidebar opens the first ask's tree in its window with the node selected; the
 // task page's card answers it; the agent pane next to the page shows that node's terminal.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
     try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+      stopMuxServer(sock);
     } catch {
       // already gone
     }

@@ -2,7 +2,6 @@
 // tree. `]` walks the first tree before the second, `}` / `{` jump trees (each tree in its own
 // window), `t` verifies a node again, which closes its old verify_fail ask, and `x` dismisses.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
@@ -10,13 +9,14 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
     try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+      stopMuxServer(sock);
     } catch {
       // already gone
     }

@@ -6,13 +6,13 @@
 // Dropped with v2 (the mux owns the terminal now): the chat dock and its scrolling/multi-line
 // input (Captain is a real terminal), ^b , / ^b & / ^b : (rename and archive are in the menus; a
 // shell pane is one ^b % away), and the TUI-drawn Home tree (the sidebar unfolds trees instead).
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task, TaskDep, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { type PtyCapi, ptyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
@@ -20,7 +20,7 @@ afterEach(async () => {
   // The mux server is detached from the test's pty on purpose; stop it by its socket.
   for (const sock of servers.splice(0)) {
     try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+      stopMuxServer(sock);
     } catch {
       // already gone
     }

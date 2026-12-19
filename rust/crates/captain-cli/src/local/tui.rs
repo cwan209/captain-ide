@@ -29,12 +29,16 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     match args {
         [flag, path] if flag == SERVER_ARG => {
             let socket = Path::new(path);
+            // Who to stop, by pid: tests and tools must not find the server by matching names.
+            let pid_file = socket.with_file_name("server.pid");
+            let _ = std::fs::write(&pid_file, std::process::id().to_string());
             let opts = captain_mux::server::Options {
                 state: Some(socket.with_file_name("layout.json")),
                 bindings: bindings(&current_exe()?),
             };
-            captain_mux::server::run_with(socket, &opts)
-                .map_err(|e| internal(&format!("{e:#}")))?;
+            let served = captain_mux::server::run_with(socket, &opts);
+            let _ = std::fs::remove_file(&pid_file);
+            served.map_err(|e| internal(&format!("{e:#}")))?;
             return Ok(0);
         }
         [] => {}
