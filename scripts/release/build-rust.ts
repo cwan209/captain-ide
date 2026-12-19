@@ -3,10 +3,16 @@
 // install.sh, and BUILD_HASH. No Node and no native modules: the tarball runs on its own.
 //
 //   node scripts/release/build-rust.ts [--out dist/release] [--target <rust triple>] [--no-ui]
+//                                      [--version <tag>]
 //
 // Output: <out>/captain-<hash>-<os>-<arch>.tar.gz and its .sha256. Sign it separately with
 // scripts/release/sign.ts on the machine that holds the offline key. The build hash is compiled
 // into the binary (CAPTAIN_BUILD_HASH at build time), so the CLI, the daemon and the tarball agree.
+//
+// With --version (release.ts passes the release tag) the tarball carries VERSION; it always carries
+// PLATFORM (`darwin-arm64`). Both sit inside the signed bytes, so `capi self-update` trusts them over
+// the unsigned release list: it refuses a build older than the installed one, or for another
+// platform.
 //
 // `scripts/release/build.ts` still builds the frozen TS tarball.
 import { execFileSync } from 'node:child_process';
@@ -30,8 +36,13 @@ const { values } = parseArgs({
     target: { type: 'string' },
     // The black-box install test does not need the UI and should not wait for a Vite build.
     'no-ui': { type: 'boolean', default: false },
+    version: { type: 'string' },
   },
 });
+// Semver with a `v`: what `capi self-update` compares (its tags pass install.sh's [A-Za-z0-9._-]).
+const VERSION_TAG = /^v\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+if (values.version !== undefined && !VERSION_TAG.test(values.version))
+  throw new Error(`--version ${values.version}: expected vX.Y.Z or vX.Y.Z-pre.N`);
 const outDir = resolve(values.out);
 
 /** Rust target triple → the os/arch in asset names (captain-darwin-arm64.tar.gz). */
@@ -85,6 +96,8 @@ if (!values['no-ui']) {
 }
 
 writeFileSync(join(stage, 'BUILD_HASH'), `${hash}\n`);
+writeFileSync(join(stage, 'PLATFORM'), `${plat.os}-${plat.arch}\n`);
+if (values.version !== undefined) writeFileSync(join(stage, 'VERSION'), `${values.version}\n`);
 // `self-update` runs the install.sh inside the tarball it has just verified, so an update and a
 // fresh install take the same steps, and the script is covered by the signature.
 cpSync(join(root, 'scripts', 'install.sh'), join(stage, 'install.sh'));

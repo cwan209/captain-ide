@@ -4,7 +4,10 @@
 //! send requests here, so every request is checked:
 //! - Host must name this server (DNS rebinding);
 //! - the WebSocket handshake's Origin must be this server's own origin (cross-site WebSocket);
-//! - a session cookie from a one-time login link is required for everything but /auth.
+//! - a session cookie from a one-time login link is required for everything but /auth;
+//! - the WebSocket also needs the session's WebSocket token (subprotocol `captain-token.<token>`).
+//!   Cookies ignore ports, so any server on 127.0.0.1 that the browser visits receives the cookie;
+//!   the token reaches only this origin, in the login redirect's fragment, and lives in its storage.
 //!
 //! No CORS headers are ever sent, and GET changes no state except redeeming a login code. Routes
 //! that domains add ([`crate::Registry::http`]) sit behind the same Host check, and a request
@@ -43,6 +46,12 @@ const SESSION_MAX_AGE_S: u64 = 30 * 24 * 3600;
 const CLOSE_SIGNED_OUT: u16 = 4401;
 const CLOSE_UNSUPPORTED: u16 = 1003;
 const CLOSE_NORMAL: u16 = 1000;
+/// The one subprotocol the server speaks; the UI offers it beside its token.
+pub(crate) const WS_PROTOCOL: &str = "captain.v1";
+/// Prefix of the subprotocol that carries the session's WebSocket token.
+pub(crate) const WS_TOKEN_PREFIX: &str = "captain-token.";
+/// Fragment key of the login redirect; packages/ui/src/transport/websocket.ts reads it.
+pub(crate) const WS_TOKEN_FRAGMENT: &str = "captain-ws-token";
 pub(crate) const CSP_NONCE_PLACEHOLDER: &str = "__CAPTAIN_CSP_NONCE__";
 
 pub(crate) const BASE_HEADERS: [(&str, &str); 5] = [
@@ -112,6 +121,28 @@ pub(crate) fn host_allowed(headers: &HeaderMap, port: u16) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
     (host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"))
         .then(|| host.to_owned())
+}
+
+/// The token offered as `captain-token.<token>` beside `captain.v1`. `None` unless the client
+/// offers both and exactly one token.
+pub(crate) fn ws_token(headers: &HeaderMap) -> Option<&str> {
+    let offered: Vec<&str> = headers
+        .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .collect();
+    if !offered.contains(&WS_PROTOCOL) {
+        return None;
+    }
+    let mut tokens = offered
+        .iter()
+        .filter_map(|p| p.strip_prefix(WS_TOKEN_PREFIX));
+    match (tokens.next(), tokens.next()) {
+        (Some(t), None) => Some(t),
+        _ => None,
+    }
 }
 
 pub(crate) fn origin(headers: &HeaderMap) -> Option<&str> {
@@ -271,20 +302,22 @@ struct AuthQuery {
 }
 
 async fn auth(State(st): State<AppState>, Query(q): Query<AuthQuery>) -> Response {
-    let Some(session) = st.deps.auth.redeem(q.code.as_deref().unwrap_or("")) else {
+    let Some((session, ws_token)) = st.deps.auth.redeem(q.code.as_deref().unwrap_or("")) else {
         return text(
             StatusCode::UNAUTHORIZED,
             "This login link is used or expired. Run `capi open` again.\n",
         );
     };
-    // Redirect drops the code from the address bar and history.
+    // Redirect drops the code from the address bar and history. The fragment is never sent to a
+    // server and the page removes it at once, keeping the token in this origin's storage only.
     let cookie = format!(
         "{}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_MAX_AGE_S}",
         cookie_name(st.port)
     );
     let mut res = with_base(StatusCode::SEE_OTHER.into_response());
-    res.headers_mut()
-        .insert(header::LOCATION, HeaderValue::from_static("/"));
+    if let Ok(v) = HeaderValue::from_str(&format!("/#{WS_TOKEN_FRAGMENT}={ws_token}")) {
+        res.headers_mut().insert(header::LOCATION, v);
+    }
     if let Ok(v) = HeaderValue::from_str(&cookie) {
         res.headers_mut().insert(header::SET_COOKIE, v);
     }
@@ -374,11 +407,11 @@ async fn ws(
     if origin(&headers) != Some(format!("http://{host}").as_str()) {
         return text(StatusCode::FORBIDDEN, "forbidden\n");
     }
-    if !st
-        .deps
-        .auth
-        .verify(read_cookie(&headers, &cookie_name(st.port)))
-    {
+    // The cookie alone is not enough: another server on this host may have received it.
+    if !st.deps.auth.verify_ws(
+        read_cookie(&headers, &cookie_name(st.port)),
+        ws_token(&headers),
+    ) {
         return text(StatusCode::UNAUTHORIZED, "not signed in\n");
     }
     let upgrade = match upgrade {
@@ -387,6 +420,8 @@ async fn ws(
     };
     let deps = st.deps.clone();
     upgrade
+        // Echo only captain.v1: the token is never reflected back.
+        .protocols([WS_PROTOCOL])
         .max_message_size(MAX_WS_MESSAGE)
         .on_upgrade(move |socket| serve_ws(socket, deps))
 }
@@ -492,5 +527,25 @@ mod tests {
         assert_eq!(read_cookie(&h, "captain_session_4798"), None);
         assert_eq!(host_allowed(&h, 4797).as_deref(), Some("localhost:4797"));
         assert_eq!(host_allowed(&h, 4798), None);
+    }
+
+    #[test]
+    fn ws_token_needs_the_protocol_and_one_token() {
+        let with = |v: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(v));
+            h
+        };
+        assert_eq!(
+            ws_token(&with("captain.v1, captain-token.abc")),
+            Some("abc")
+        );
+        assert_eq!(ws_token(&with("captain-token.abc")), None);
+        assert_eq!(ws_token(&with("captain.v1")), None);
+        assert_eq!(
+            ws_token(&with("captain.v1, captain-token.a, captain-token.b")),
+            None
+        );
+        assert_eq!(ws_token(&HeaderMap::new()), None);
     }
 }

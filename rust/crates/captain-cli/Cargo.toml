@@ -22,6 +22,7 @@ base64.workspace = true
 ed25519-dalek.workspace = true
 portable-pty.workspace = true
 ureq.workspace = true
+semver.workspace = true
 crossterm = "0.29.0"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 unicode-segmentation = "1.14"

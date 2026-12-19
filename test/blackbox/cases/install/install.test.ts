@@ -155,8 +155,11 @@ describe('install.sh', () => {
   });
 });
 
-/** The built tarball again, as if from a later build: its BUILD_HASH and directory get a suffix. */
-function nextBuild(suffix: string): string {
+/**
+ * The built tarball again, as if from a later build: its BUILD_HASH and directory get a suffix.
+ * `files` (VERSION, PLATFORM) are written into it before it is signed, as a release build does.
+ */
+function nextBuild(suffix: string, files: Record<string, string> = {}): string {
   const work = mkdtempSync(join(tmpdir(), 'cpt-next-'));
   try {
     execFileSync('tar', ['-xzf', tarball, '-C', work]);
@@ -166,6 +169,7 @@ function nextBuild(suffix: string): string {
     const name = top.replace(hash, `${hash}-${suffix}`);
     renameSync(join(work, top), join(work, name));
     writeFileSync(join(work, name, 'BUILD_HASH'), `${hash}-${suffix}\n`);
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(work, name, file), text);
     const out = join(dir, `next-${suffix}.tar.gz`);
     execFileSync('tar', ['-czf', out, name], { cwd: work });
     signFile(out, signingKey());
@@ -228,6 +232,63 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
       rmSync(home, { recursive: true, force: true });
     }
   }, 60_000);
+
+  // The signature covers the tarball only, so a replayed older signed release would pass it; the
+  // VERSION inside the signed tarball is what self-update compares. v2 only (TS is frozen).
+  test.runIf(rust)(
+    'self-update refuses an older signed release unless --allow-downgrade',
+    () => {
+      const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+      try {
+        expect(install(home, tarball).status).toBe(0);
+        const current = join(home, '.captain', 'daemon', 'current');
+        const before = readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
+        const hashNow = () => readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
+
+        // An install without VERSION (every one so far) compares with nothing.
+        const v3 = capi(home, ['self-update', '--from', nextBuild('v3', { VERSION: 'v0.3.0\n' })]);
+        expect(v3.stderr).toBe('');
+        expect(v3.status).toBe(0);
+        expect(hashNow()).toBe(`${before}-v3`);
+
+        const older = nextBuild('v2', { VERSION: 'v0.2.0\n' });
+        const refused = capi(home, ['self-update', '--from', older]);
+        expect(refused.status).toBe(4);
+        expect(refused.stderr).toMatch(/v0\.2\.0 is older than the installed v0\.3\.0/);
+        expect(refused.stderr).toMatch(/--allow-downgrade/);
+        expect(hashNow()).toBe(`${before}-v3`);
+
+        // A build that says nothing about its version could be any older one.
+        const bare = capi(home, ['self-update', '--from', nextBuild('bare')]);
+        expect(bare.status).toBe(4);
+        expect(hashNow()).toBe(`${before}-v3`);
+
+        const plan9 = nextBuild('plan9', { VERSION: 'v0.4.0\n', PLATFORM: 'plan9-mips\n' });
+        const wrong = capi(home, ['self-update', '--from', plan9, '--allow-downgrade']);
+        expect(wrong.status).toBe(7);
+        expect(wrong.stderr).toMatch(/plan9-mips/);
+        expect(hashNow()).toBe(`${before}-v3`);
+
+        const same = capi(home, [
+          'self-update',
+          '--from',
+          nextBuild('again', { VERSION: 'v0.3.0\n' }),
+        ]);
+        expect(same.status).toBe(0);
+        expect(same.stdout).toMatch(/already on v0\.3\.0/);
+        expect(hashNow()).toBe(`${before}-v3`);
+
+        const back = capi(home, ['self-update', '--from', older, '--allow-downgrade']);
+        expect(back.stderr).toBe('');
+        expect(back.status).toBe(0);
+        expect(hashNow()).toBe(`${before}-v2`);
+        expect(readFileSync(join(current, 'VERSION'), 'utf8').trim()).toBe('v0.2.0');
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 
   test('doctor checks the installed build: native modules load and a pty opens', () => {
     const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));

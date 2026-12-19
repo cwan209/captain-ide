@@ -343,6 +343,17 @@ class FakeAgent {
       this.stdinBuf += chunk;
       this.drainStdin();
     });
+    // A pty whose master closed (the daemon died) fails the read with EIO, often before SIGHUP
+    // arrives. Unhandled, that error crashed the agent, so `on_sighup: ignore` was a coin toss;
+    // real Claude outlives it (V2-MIGRATION §4.2). Whether to exit stays SIGHUP's call.
+    process.stdin.on('error', (e: NodeJS.ErrnoException) => {
+      this.log({ t: 'stdin_error', code: e.code ?? null });
+    });
+    // Writes fail the same way once the master closes, and an unhandled stdout error killed the
+    // agent just as surely (runs/copied-home, half its runs).
+    process.stdout.on('error', (e: NodeJS.ErrnoException) => {
+      this.log({ t: 'stdout_error', code: e.code ?? null });
+    });
     process.stdin.on('end', () => {
       // Pipes, not a terminal (tests): finish what was typed, then exit like Claude at EOF.
       this.stdinEnded = true;

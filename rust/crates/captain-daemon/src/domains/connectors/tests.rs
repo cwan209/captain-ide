@@ -615,6 +615,33 @@ async fn proxy_passes_lifecycle_listing_notifications_and_answers() {
     assert_eq!((up, v["error"]["code"].as_i64()), (0, Some(-32001)));
 }
 
+/// What Claude Code sends when it connects to a remote MCP server over streamable HTTP, before
+/// any tool runs: none of it may be refused (12/19: Luke's install logged refusals at every
+/// Captain start).
+#[tokio::test]
+async fn a_claude_like_handshake_passes_untouched() {
+    let t = setup().await;
+    sign_in(&t).await;
+    let port = proxy_port(&t).await;
+    for body in [
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"roots":{"listChanged":true},"elicitation":{}},"clientInfo":{"name":"claude-code","version":"2.1.0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"prompts/list","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"resources/templates/list","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{"cursor":"c2"}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"logging/setLevel","params":{"level":"info"}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}"#,
+        r#"{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[{"uri":"file:///w"}]}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#,
+    ] {
+        let (status, _, up) = through(&t, port, body).await;
+        assert_eq!((status, up), (200, 1), "{body}");
+    }
+}
+
 #[tokio::test]
 async fn proxy_refreshes_an_expiring_token_and_once_after_a_401() {
     let t = setup().await;
