@@ -688,7 +688,7 @@
       "hidden": false
     },
     "task.log": {
-      "summary": "Append a progress note or a piece of evidence to a task.",
+      "summary": "Append a progress note or a piece of evidence to a task. To read them: capi task history.",
       "examples": [
         "capi task log t_9c1d --kind evidence --text \"all 42 tests pass\""
       ],

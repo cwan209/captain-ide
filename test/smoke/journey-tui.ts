@@ -21,6 +21,8 @@ export interface InstalledTui {
   /** Point the recorder's screenshots at this TUI. */
   showTui: (tui: PtyProcess | undefined) => void;
   workerModel: string;
+  /** Stop the run's daemon and start it again (v2 journey: Captain comes back by recovery). */
+  restartDaemon?: () => Promise<string>;
 }
 
 const PREFIX = '\x02'; // Ctrl+b

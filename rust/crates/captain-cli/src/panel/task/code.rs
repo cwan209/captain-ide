@@ -131,8 +131,10 @@ pub struct CodeView {
     diffs: HashMap<String, Diff>,
     /// When each task's diff was last asked for.
     asked: HashMap<String, Instant>,
-    /// Errors by task (an older daemon without code.*, a no-repo task).
+    /// Errors by task (an older daemon without code.*).
     failed: HashMap<String, String>,
+    /// A no-repo tree's files by task (code.tree): it has no diff (§15.2).
+    plain: HashMap<String, Vec<String>>,
     cursor: usize,
     /// The node the cursor belongs to: another selection starts at the top.
     cursor_of: String,
@@ -142,7 +144,26 @@ pub struct CodeView {
 
 impl CodeView {
     fn rows_for(&self, sel: &str) -> Vec<Row> {
+        if self.is_plain(sel) {
+            return self
+                .plain
+                .get(sel)
+                .into_iter()
+                .flatten()
+                .map(|p| Row::File {
+                    task: sel.to_owned(),
+                    path: p.clone(),
+                    label: p.clone(),
+                    status: String::new(),
+                })
+                .collect();
+        }
         self.diffs.get(sel).map(rows).unwrap_or_default()
+    }
+
+    /// The task's tree works in no repository: no diff, its files in a plain directory.
+    fn is_plain(&self, sel: &str) -> bool {
+        self.diffs.get(sel).is_some_and(|d| d.view == "none")
     }
 
     fn fetch(&mut self, task: &str, now: Instant) -> Effect {
@@ -154,8 +175,13 @@ impl CodeView {
         }
     }
 
-    fn open(row: &Row) -> Effect {
+    fn open(&self, row: &Row) -> Effect {
         match row {
+            Row::File { task, path, .. } if self.is_plain(task) => Effect::Fetch {
+                tag: format!("read:{path}"),
+                method: "code.read",
+                params: json!({"taskId": task, "path": path}),
+            },
             Row::File { task, path, .. } => Effect::Fetch {
                 tag: format!("patch:{path}"),
                 method: "code.diff",
@@ -174,6 +200,83 @@ impl CodeView {
             self.cursor = 0;
         }
     }
+}
+
+impl CodeView {
+    /// §15.2: a tree without a repository has no diff; say where its files are and list them
+    /// (#262: a raw English note naming an RPC, and diff/merge hints that don't apply).
+    fn draw_plain(&mut self, f: &mut Frame<'_>, area: Rect, cx: &Cx<'_>, rows: &[Row]) {
+        let dir = plain_dir(cx);
+        let mut head = vec![
+            Line::raw("这棵树不用仓库，没有 diff。产出是这个目录里的文件："),
+            Line::styled(
+                dir.unwrap_or_else(|| "（还没跑过，目录还没建）".into()),
+                Style::default().fg(Color::Cyan),
+            ),
+        ];
+        if rows.is_empty() {
+            head.push(Line::styled(
+                if self.plain.contains_key(cx.sel) {
+                    "目录里还没有文件"
+                } else {
+                    "读取中…"
+                },
+                dim(),
+            ));
+        }
+        let head_h = u16::try_from(head.len())
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        f.render_widget(
+            Paragraph::new(head).wrap(Wrap { trim: false }),
+            Rect::new(area.x, area.y, area.width, head_h),
+        );
+        let h = area.height.saturating_sub(head_h) as usize;
+        if rows.is_empty() || h == 0 {
+            return;
+        }
+        let cur = self.cursor.min(rows.len() - 1);
+        let top = (cur + 1).saturating_sub(h);
+        for (i, row) in rows.iter().enumerate().skip(top).take(h) {
+            let Row::File { label, .. } = row else {
+                continue;
+            };
+            let y = area.y + head_h + u16::try_from(i - top).unwrap_or(0);
+            self.hits.push((y, i));
+            let lead = if i == cur { "▸ " } else { "  " };
+            let style = if i == cur {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            };
+            f.render_widget(
+                Paragraph::new(format!(
+                    "{lead}{}",
+                    fit(label, (area.width as usize).saturating_sub(2))
+                ))
+                .style(style),
+                Rect::new(area.x, y, area.width, 1),
+            );
+        }
+    }
+}
+
+/// The plain directory, from a run anywhere in the selected task's tree: the tree shares it.
+fn plain_dir(cx: &Cx<'_>) -> Option<String> {
+    let root_of = |id: &str| {
+        let mut at = cx.data.node(id)?;
+        while let Some(p) = at.parent_id.as_deref().and_then(|p| cx.data.node(p)) {
+            at = p;
+        }
+        Some(at.id.clone())
+    };
+    let root = root_of(cx.sel)?;
+    cx.data
+        .runs
+        .values()
+        .filter(|r| !r.cwd.is_empty())
+        .find(|r| r.task_id.as_deref().and_then(root_of).as_deref() == Some(root.as_str()))
+        .map(|r| r.cwd.clone())
 }
 
 impl View for CodeView {
@@ -206,6 +309,10 @@ impl View for CodeView {
             f.render_widget(Paragraph::new("读取中…").style(dim()), inner);
             return;
         };
+        if diff.view == "none" {
+            self.draw_plain(f, inner, cx, &rows);
+            return;
+        }
         if rows.is_empty() {
             let why = diff
                 .note
@@ -267,7 +374,7 @@ impl View for CodeView {
             }
             KeyCode::Enter => {
                 if let Some(row) = rows.get(self.cursor) {
-                    return Self::open(row);
+                    return self.open(row);
                 }
             }
             KeyCode::Char('u') => return self.fetch(cx.sel, Instant::now()),
@@ -277,6 +384,9 @@ impl View for CodeView {
     }
 
     fn hints(&self, cx: &Cx<'_>) -> Vec<String> {
+        if self.is_plain(cx.sel) {
+            return vec!["↑↓ 选文件".into(), "⏎ 看内容".into(), "u 刷新".into()];
+        }
         let mut h = vec!["↑↓ 选文件".into(), "⏎ 看 diff".into(), "u 刷新".into()];
         // The legend only for marks on screen: always shown, it read like a live warning (#264).
         let rows = self.rows_for(cx.sel);
@@ -300,7 +410,7 @@ impl View for CodeView {
         if m == Mouse::Double
             && let Some(row) = self.rows_for(cx.sel).get(i)
         {
-            return Self::open(row);
+            return self.open(row);
         }
         Effect::None
     }
@@ -326,13 +436,59 @@ impl View for CodeView {
             }) {
                 Ok(d) => {
                     self.failed.remove(task);
+                    let plain = d.view == "none";
                     self.diffs.insert(task.to_owned(), d);
+                    if plain {
+                        return Effect::Fetch {
+                            tag: format!("files:{task}"),
+                            method: "code.tree",
+                            params: json!({"taskId": task}),
+                        };
+                    }
                 }
                 Err(e) => {
                     self.failed.insert(task.to_owned(), e.body.message);
                 }
             }
             return Effect::None;
+        }
+        if let Some(task) = tag.strip_prefix("files:") {
+            if let Ok(v) = result {
+                let files = v
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .map(|f| {
+                        f.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.plain.insert(task.to_owned(), files);
+            }
+            return Effect::None;
+        }
+        if let Some(path) = tag.strip_prefix("read:") {
+            return match result {
+                Ok(v) => {
+                    let text = if v.get("binary").and_then(Value::as_bool) == Some(true) {
+                        "（二进制文件）".to_owned()
+                    } else if v.get("tooLarge").and_then(Value::as_bool) == Some(true) {
+                        "（文件太大，这里不显示）".to_owned()
+                    } else {
+                        v.get("content")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned()
+                    };
+                    Effect::Overlay {
+                        title: path.to_owned(),
+                        lines: text.lines().map(str::to_owned).collect(),
+                        diff: false,
+                    }
+                }
+                Err(e) => Effect::error(vec![format!("打不开 {path}：{}", e.body.message)]),
+            };
         }
         if let Some(path) = tag.strip_prefix("patch:") {
             return match result {
@@ -435,6 +591,56 @@ mod tests {
                 Effect::info("已选中子任务：配域名")
             ])
         );
+    }
+
+    #[test]
+    fn a_tree_without_a_repository_lists_its_files_where_they_are() {
+        let mut d = data();
+        d.runs.insert(
+            "r_9".into(),
+            crate::panel::model::Run {
+                id: "r_9".into(),
+                task_id: Some("t_1".into()),
+                cwd: "/h/worktrees/t_1".into(),
+                ..crate::panel::model::Run::default()
+            },
+        );
+        let cx = Cx {
+            data: &d,
+            root: "t_1",
+            sel: "t_1",
+        };
+        let mut v = CodeView::default();
+        let none = json!({"taskId": "t_1", "view": "none", "base": null, "head": null,
+            "patch": null, "truncated": false, "files": [], "pending": [], "overlaps": [],
+            "note": "this tree works in no repository, so there is no diff (capi code tree t_1)"});
+        let Effect::Fetch { tag, method, .. } = v.reply("diff:t_1", Ok(none), &cx) else {
+            panic!("tree")
+        };
+        assert_eq!((tag.as_str(), method), ("files:t_1", "code.tree"));
+        v.reply(
+            &tag,
+            Ok(json!({"files": ["notes/todo.md"], "truncated": false})),
+            &cx,
+        );
+        let out = screen(60, 8, |f| v.draw(f, f.area(), &cx));
+        assert!(out.contains("这棵树不用仓库"), "{out}");
+        assert!(out.contains("/h/worktrees/t_1"), "{out}");
+        assert!(out.contains("notes/todo.md"), "{out}");
+        assert!(
+            !out.contains("code.tree") && !out.contains("repository"),
+            "{out}"
+        );
+        let hints = v.hints(&cx).join(" ");
+        assert!(
+            !hints.contains("diff") && !hints.contains("未合并"),
+            "{hints}"
+        );
+        let Effect::Fetch { method, params, .. } = v.key(&code(KeyCode::Enter), &cx) else {
+            panic!("read")
+        };
+        assert_eq!(method, "code.read");
+        assert_eq!(params, json!({"taskId": "t_1", "path": "notes/todo.md"}));
     }
 
     #[test]

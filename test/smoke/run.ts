@@ -213,7 +213,7 @@ function sh(cmd: string, args: readonly string[], env: NodeJS.ProcessEnv): Promi
  * The full tier (TECH_DESIGN §9.5): the journeys in `capi tui` in a real pty, a screenshot of the
  * terminal after each step, then a light check of the browser version.
  */
-async function fullJourney(rec: Recorder): Promise<void> {
+async function fullJourney(rec: Recorder, restartDaemon: () => Promise<string>): Promise<void> {
   const executablePath = process.env['PW_CHROMIUM_PATH'];
   const browser = await chromium.launch({
     headless: !values.headed,
@@ -230,6 +230,7 @@ async function fullJourney(rec: Recorder): Promise<void> {
     const { sc, parentId } = await (rust ? runTuiJourneyV2 : runTuiJourney)(rec, {
       capi,
       workerModel: values['worker-model'],
+      restartDaemon,
       startTui: () =>
         ptyProcess(capiPath(), ['tui'], {
           cwd: R().workspace,
@@ -284,7 +285,7 @@ async function fullJourney(rec: Recorder): Promise<void> {
  */
 function startDaemon(): ChildProcess {
   const cur = join(R().home, 'daemon', 'current');
-  const out = createWriteStream(join(R().reportDir, 'daemon.log'));
+  const out = createWriteStream(join(R().reportDir, 'daemon.log'), { flags: 'a' });
   const env = {
     ...cliEnv(daemonEnv()),
     HOME: realHome,
@@ -481,7 +482,15 @@ async function smoke(startedAt: number): Promise<number> {
   if (values.cli) {
     await runCliJourney(rec, { capi, workerModel: values['worker-model'] });
   } else {
-    await fullJourney(rec);
+    await fullJourney(rec, async () => {
+      if (values.launchd) {
+        await launchctl(['kickstart', '-k', `gui/${String(userInfo().uid)}/${label}`]);
+        return `launchctl kickstart -k ${label}`;
+      }
+      const stopped = daemon === undefined ? 'no daemon was running' : await stopDaemon(daemon);
+      daemon = startDaemon();
+      return `${stopped}; started it again (pid ${String(daemon.pid ?? '?')})`;
+    });
   }
 
   // Cost of the whole run as Captain itself accounts it.

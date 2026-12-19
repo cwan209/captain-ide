@@ -27,6 +27,7 @@ pub enum Action {
     StopRun,
     Archive,
     Delete,
+    ArchiveForce,
 }
 
 impl Action {
@@ -38,6 +39,7 @@ impl Action {
             Self::StopRun => "停止 agent",
             Self::Archive => "归档（整棵，可恢复）",
             Self::Delete => "删除（整棵，不可恢复）",
+            Self::ArchiveForce => "归档，丢弃没提交的改动",
         }
     }
 }
@@ -183,6 +185,16 @@ pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
             "{label}失败：{OFFLINE}。页面上是断开前的数据，连上后会自动刷新。"
         )];
     }
+    if let Some(dirty) = e
+        .body
+        .data
+        .as_ref()
+        .and_then(|d| d.get("dirtyWorktrees"))
+        .and_then(Value::as_array)
+        .filter(|d| !d.is_empty())
+    {
+        return dirty_lines(label, dirty);
+    }
     let mut lines = vec![format!("{label}失败：{}", e.body.message)];
     if let Some(h) = &e.body.hint {
         lines.push(format!("提示：{h}"));
@@ -215,6 +227,32 @@ pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
         };
         lines.push(format!("· {text}"));
     }
+    lines
+}
+
+/// Archive or delete refused for uncommitted work (§5.9): say it in the person's words, what would
+/// be lost, and the TUI's way forward (the CLI's "pass --force" means nothing here, #253).
+fn dirty_lines(label: &str, dirty: &[Value]) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{label}失败：{} 个工作区有没提交的改动，归档会删掉工作区，这些改动会丢：",
+        dirty.len()
+    )];
+    for d in dirty {
+        let path = d.get("path").and_then(Value::as_str).unwrap_or("");
+        let files: Vec<&str> = d
+            .get("files")
+            .and_then(Value::as_array)
+            .map(|f| f.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let shown = files.iter().take(5).copied().collect::<Vec<_>>().join("、");
+        let more = if files.len() > 5 {
+            format!(" 等 {} 个", files.len())
+        } else {
+            String::new()
+        };
+        lines.push(format!("· {shown}{more}（{path}）"));
+    }
+    lines.push("要留着：先让 agent 提交。不要了：m 菜单选「归档，丢弃没提交的改动」".into());
     lines
 }
 
@@ -305,6 +343,7 @@ impl Sidebar {
             items.push(Action::StopRun);
         }
         items.push(Action::Archive);
+        items.push(Action::ArchiveForce);
         items.push(Action::Delete);
         items
     }
@@ -423,6 +462,24 @@ impl Sidebar {
                 params: json!({"id": n.id, "stopRuns": true}),
                 confirmed: false,
             },
+            Action::ArchiveForce => {
+                if !menu.armed {
+                    menu.armed = true;
+                    self.notice = Some(Notice {
+                        lines: vec![format!(
+                            "再按一次 ⏎ 归档「{title}」：工作区里没提交的改动会删掉，不能恢复（任务能恢复）。Esc 取消。"
+                        )],
+                        error: true,
+                    });
+                    return Effect::None;
+                }
+                Effect::Call {
+                    label: format!("归档「{title}」"),
+                    method: "task.archive",
+                    params: json!({"id": n.id, "stopRuns": true, "force": true}),
+                    confirmed: true,
+                }
+            }
             Action::Delete => {
                 if !menu.armed {
                     menu.armed = true;
@@ -1057,6 +1114,24 @@ mod tests {
             panic!("expected a call")
         };
         assert_eq!((method, confirmed), ("task.delete", true));
+    }
+
+    #[test]
+    fn uncommitted_work_is_explained_with_the_way_forward() {
+        let e = CaptainError::new(
+            ErrorCode::Forbidden,
+            "1 worktree(s) have uncommitted changes: /w/t_1",
+        )
+        .with_hint("commit or stash them, or pass --force to remove them anyway")
+        .with_data(
+            serde_json::json!({"dirtyWorktrees": [{"path": "/w/t_1", "files": ["notes.md"]}]}),
+        );
+        let lines = error_lines("归档「A」", &e);
+        let all = lines.join("\n");
+        assert!(all.contains("1 个工作区有没提交的改动"), "{all}");
+        assert!(all.contains("notes.md（/w/t_1）"), "{all}");
+        assert!(all.contains("归档，丢弃没提交的改动"), "{all}");
+        assert!(!all.contains("--force"), "{all}");
     }
 
     #[test]
