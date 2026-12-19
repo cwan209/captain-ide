@@ -4,6 +4,7 @@
 pub mod cmd;
 pub mod integration;
 pub mod land;
+pub mod repo_guard;
 pub mod ship;
 pub mod worktrees;
 

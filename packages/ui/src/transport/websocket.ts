@@ -24,13 +24,16 @@ import {
 
 /**
  * The browser shell's Transport (§9.4): the socket protocol's frames over a WebSocket to the
- * daemon that served this page. The session cookie authenticates the handshake, so hello carries
- * no credential. One control socket; one more per open terminal, as over the Unix socket.
+ * daemon that served this page. The session cookie and the session's WebSocket token (offered as a
+ * subprotocol) authenticate the handshake, so hello carries no credential. One control socket; one
+ * more per open terminal, as over the Unix socket.
  */
 export interface WebSocketTransportOptions {
   /** ws://host/ws of the page's own origin. */
   url: string;
   buildHash: string;
+  /** The session's WebSocket token, read at every connect; null: not signed in on this origin. */
+  token: () => string | null;
   /** Tests: replaces the daemon's confirm page. */
   confirm?: Transport['confirm'];
   backoffMs?: (attempt: number) => number;
@@ -54,6 +57,31 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 /** WebSocket.send takes ArrayBuffer-backed views only; protocol encoders return ArrayBufferLike. */
 const wire = (u: Uint8Array): Uint8Array<ArrayBuffer> => new Uint8Array(u);
+
+const WS_PROTOCOL = 'captain.v1';
+const TOKEN_KEY = 'captain-ws-token';
+const NOT_SIGNED_IN = 'not signed in: run `capi open` in a terminal';
+
+/**
+ * The WebSocket token (§22.6). The session cookie reaches every server on this host, whatever its
+ * port, so the daemon also wants a token that only its own origin has seen: the login redirect
+ * puts it in the fragment, which no server receives. Kept in this origin's storage, out of the
+ * address bar and history.
+ */
+export function adoptWsToken(
+  loc: Pick<Location, 'hash' | 'pathname' | 'search'>,
+  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  replaceUrl: (url: string) => void,
+): string | null {
+  const fresh = new URLSearchParams(loc.hash.slice(1)).get(TOKEN_KEY);
+  if (fresh !== null && fresh !== '') {
+    storage.setItem(TOKEN_KEY, fresh);
+    replaceUrl(loc.pathname + loc.search);
+  }
+  return storage.getItem(TOKEN_KEY);
+}
+
+const protocols = (token: string) => [WS_PROTOCOL, `captain-token.${token}`];
 
 const CONFIRM_POLL_MS = 600;
 const CONFIRM_WAIT_MS = 125_000;
@@ -185,8 +213,15 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): Trans
   const open = () => {
     setStatus({ state: 'connecting' });
     handshaken = false;
+    const token = opts.token();
+    if (token === null) {
+      // Fail closed: without the token the daemon refuses the socket, so retrying cannot help.
+      failWaiting(NOT_SIGNED_IN);
+      setStatus({ state: 'disconnected', retryInMs: 0 });
+      return;
+    }
     const decoder = new FrameDecoder();
-    const ws = new WS(opts.url);
+    const ws = new WS(opts.url, protocols(token));
     ws.binaryType = 'arraybuffer';
     socket = ws;
     ws.onopen = () => {
@@ -337,7 +372,12 @@ function openTerminal(
 
   const attach = () => {
     if (closed) return;
-    const sock = new WS(opts.url);
+    const token = opts.token();
+    if (token === null) {
+      for (const l of end) l({ state: `error: ${NOT_SIGNED_IN}`, exitCode: null });
+      return;
+    }
+    const sock = new WS(opts.url, protocols(token));
     sock.binaryType = 'arraybuffer';
     ws = sock;
     // The welcome is a length-prefixed JSON frame; binary terminal frames follow it.

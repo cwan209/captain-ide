@@ -314,6 +314,7 @@ dependencies = [
  "ed25519-dalek",
  "portable-pty",
  "ratatui",
+ "semver",
  "serde",
  "serde_json",
  "signal-hook 0.4.6",

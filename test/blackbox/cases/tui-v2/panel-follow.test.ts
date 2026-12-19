@@ -123,5 +123,44 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(second.id).not.toBe(first.id);
       pane.kill();
     });
+
+    test('captain: typing reaches Captain after a daemon crash (SIGKILL)', async () => {
+      const w = await world({
+        agents: { captain: 'captain' },
+        // As shipped: Captain lives in its terminal from the start, so recovery resumes it there.
+        env: { CAPTAIN_CAPTAIN_TERMINAL: '1' },
+      });
+      // A message makes the session resumable, so the restarted daemon resumes it by itself.
+      await w.capJson`captain send ${'hello'}`;
+      const pane = ptyCapi(w, ['panel', 'captain'], { cols: 100, rows: 30 });
+      const first = await until(async () => {
+        const s = await w.capJson<{ run: Run | null; mode: string }>`captain status`;
+        return s.mode === 'terminal' && s.run?.state === 'idle' ? s.run : undefined;
+      }, 60_000);
+      await pane.waitFor((s) => s.trim().length > 0 && !s.includes('连不上'));
+
+      // The crash-recovery resume came up without take-over, so the daemon dropped every key
+      // typed into the pane (#244, Mac mini retest).
+      await w.daemon.kill9();
+      await pane.waitFor((s) => s.includes('captaind') || s.includes('连不上'));
+      await w.daemon.start();
+      const second = await until(async () => {
+        const s = await w.capJson<{ run: Run | null; mode: string }>`captain status`;
+        return s.mode === 'terminal' && s.run?.state === 'idle' && s.run.id !== first.id
+          ? s.run
+          : undefined;
+      }, 60_000);
+      await pane.waitFor((s) => !s.includes('captaind') && !s.includes('连不上'));
+      pane.write('typed after crash\r');
+      await until(() =>
+        w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes('typed after crash'))
+          ? true
+          : undefined,
+      );
+      // Resumed by the restarted daemon itself, not started fresh by the pane.
+      expect(second.resumedFrom).not.toBeNull();
+      expect(second.id).not.toBe(first.id);
+      pane.kill();
+    });
   },
 );
