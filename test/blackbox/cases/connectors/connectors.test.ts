@@ -2,6 +2,7 @@
 // (discovery, PKCE, refresh) and the proxy's token swap need a fake HTTPS MCP server and a live
 // run, so the daemon's unit tests cover them; here we pin the parts a person or agent sees:
 // - tokens never land in connectors.json (#81);
+// - --roles may be left out: the Captain alone gets the tools (#249);
 // - tools are not pre-approved unless listed (#81, Mac mini: all 27 Atlassian tools were);
 // - without a web port, login says why instead of failing later (#81);
 // - a pasted address that isn't the callback is refused with what to paste (#81);
@@ -63,6 +64,14 @@ describe.skipIf(!realDaemonAvailable())('connectors', () => {
     expect((await w.cap`connector remove atl`).code).toBe(9);
     expect(await w.capJson`connector remove atl --yes`).toEqual({ removed: true });
     expect(await w.capJson`connector list`).toEqual({ items: [] });
+  });
+
+  test('add without --roles offers the connector to the Captain only (#249)', async () => {
+    // The help's own example has no --roles; the Rust daemon refused it with "missing field roles".
+    const w = await world({ env: { CAPTAIN_WEB_PORT: 'off' } });
+    const { connector } = await w.capJson<{ connector: Connector }>`
+      connector add atlassian https://mcp.atlassian.com/v2/mcp`;
+    expect(connector.roles).toEqual(['captain']);
   });
 
   test('web port: an unknown sign-in return and callers without a run token are refused', async () => {

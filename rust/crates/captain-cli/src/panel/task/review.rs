@@ -130,6 +130,10 @@ pub struct Card {
 }
 
 impl Card {
+    pub fn disarm(&mut self) {
+        self.armed = None;
+    }
+
     pub fn key(
         &mut self,
         d: &PlanData,
@@ -219,6 +223,10 @@ pub struct CardView {
 }
 
 impl ReviewCard {
+    pub fn disarm(&mut self) {
+        self.card.disarm();
+    }
+
     /// Call from the view's `changed`.
     pub fn changed(&mut self, cx: &super::Cx<'_>) -> super::Effect {
         self.feed.changed(cx)
