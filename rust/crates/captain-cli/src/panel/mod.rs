@@ -7,6 +7,7 @@
 //! - `task <root> [--select <node>]`: the task page (tree, detail, plan, code), left of the agent.
 
 pub mod archived;
+pub mod buttons;
 pub mod follow;
 pub mod model;
 pub mod newtask;
