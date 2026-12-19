@@ -229,6 +229,11 @@ pub trait View: std::fmt::Debug {
     fn typing(&self) -> bool {
         false
     }
+    /// A run the agent pane under the page should show instead of the selected node's (the
+    /// trial tab's cursor variant). Asked of the shown tab only.
+    fn agent_run(&self, _cx: &Cx<'_>) -> Option<String> {
+        None
+    }
     /// A command sent by another tab through [`Effect::Open`].
     fn command(&mut self, _cmd: &str, _cx: &Cx<'_>) -> Effect {
         Effect::None

@@ -116,6 +116,14 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust' || CLI_IMPL !== 'rust'
       expect(s).toMatch(/通过/);
       expect(s).toContain('验收全过里最便宜的');
 
+      // The agent pane under the page follows the cursor variant's run (M5 acceptance).
+      await tui.waitFor((x) => x.includes('回放（只读） · sonnet'), 20_000);
+      tui.write('j');
+      s = await tui.waitFor((x) => x.includes('回放（只读） · haiku'), 20_000);
+      expect(s).not.toContain('{"type"');
+      tui.write('k');
+      await tui.waitFor((x) => x.includes('回放（只读） · sonnet'), 20_000);
+
       // ⏎ shows the cursor variant's diff against the base.
       tui.write('\r');
       s = await tui.waitFor('diff #1');

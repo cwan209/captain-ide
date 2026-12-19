@@ -56,6 +56,14 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
         }
         Place::Agent(root) => {
             let task = pointed(env, root);
+            // A tab pinned the pane to one run (a trial variant's): that run, live or replayed.
+            if is_run(&task) {
+                return Ok(if alive(&conn, &task)? {
+                    Ok(task)
+                } else {
+                    Err(NO_AGENT.to_owned())
+                });
+            }
             if let Some(run) = live_run(&conn, &task)? {
                 return Ok(Ok(run));
             }
@@ -171,6 +179,44 @@ fn pointed(env: &Env, root: &str) -> String {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| root.to_owned())
+}
+
+/// The pane with nothing live: the node's (or pinned run's) last ended run as a read-only
+/// replay (§5.3), else the prompt to start an agent. Same answers as `compose`.
+fn ended(
+    env: &Env,
+    tty: &Tty,
+    place: &Place,
+    root: &str,
+    why: &str,
+    line: &mut String,
+) -> Option<bool> {
+    // A node whose runs all ended shows the last one, read-only (§5.3).
+    let target = pointed(env, root);
+    let pinned = is_run(&target);
+    let (task, ended) = if pinned {
+        connect(env)
+            .and_then(|c| replay::ended_run(&c, &target))
+            .ok()
+            .flatten()
+            .map_or_else(|| (root.to_owned(), None), |(t, p)| (t, Some(p)))
+    } else {
+        let ended = connect(env)
+            .and_then(|c| replay::last_ended(&c, &target))
+            .ok()
+            .flatten();
+        (target, ended)
+    };
+    let nothing_live = || matches!(current_run(env, place), Ok(Err(w)) if w == NO_AGENT);
+    match ended {
+        Some(run) => replay::show(env, tty, &task, &run, pinned, line, &nothing_live),
+        None => compose(env, tty, root, why, line),
+    }
+}
+
+/// The page points the pane at a run rather than a node (a trial variant's, from the trial tab).
+fn is_run(target: &str) -> bool {
+    target.starts_with("r_")
 }
 
 /// How often the agent pane looks at where the page points it.
@@ -370,18 +416,7 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
             }
             Ok(Err(why)) => {
                 if let (Place::Agent(root), true) = (place, why == NO_AGENT) {
-                    // A node whose runs all ended shows the last one, read-only (§5.3).
-                    let task = pointed(env, root);
-                    let ended = connect(env)
-                        .and_then(|c| replay::last_ended(&c, &task))
-                        .ok()
-                        .flatten();
-                    let nothing_live =
-                        || matches!(current_run(env, place), Ok(Err(w)) if w == NO_AGENT);
-                    let shown = match ended {
-                        Some(run) => replay::show(env, &tty, &task, &run, &mut line, &nothing_live),
-                        None => compose(env, &tty, root, &why, &mut line),
-                    };
+                    let shown = ended(env, &tty, place, root, &why, &mut line);
                     match shown {
                         None => break Ok(0),
                         Some(_) => continue,
