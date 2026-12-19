@@ -16,6 +16,7 @@ pub mod plan;
 pub mod plandata;
 pub mod planfetch;
 pub mod review;
+pub mod ship;
 pub mod tree;
 
 use std::path::PathBuf;

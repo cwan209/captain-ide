@@ -181,6 +181,8 @@ pub struct TreeView {
     asks: NeedsYou,
     /// The plan review card (T2) on the reviewed node.
     card: super::review::ReviewCard,
+    /// What shipping the finished tree did, from the root's history (#266).
+    shipped: super::ship::Shipped,
 }
 
 /// Dollars as the TUI shows them: `~` marks an estimate; small amounts keep a third decimal.
@@ -353,6 +355,20 @@ fn delete_summary(r: &Value) -> String {
 }
 
 impl TreeView {
+    /// 「发布 …」 under the root's title and meta: what shipping the finished tree did.
+    fn ship_line(&self, root: &str, lines: &mut Vec<Line<'static>>) {
+        if let Some((text, bad)) = self.shipped.of(root) {
+            let at = lines.len().min(2);
+            lines.insert(
+                at,
+                Line::styled(
+                    format!("发布 {text}"),
+                    Style::default().fg(if *bad { Color::Red } else { Color::Green }),
+                ),
+            );
+        }
+    }
+
     fn rows<'a>(&self, cx: &Cx<'a>) -> Vec<(usize, &'a Node)> {
         let mut out = Vec::new();
         let mut skip_below: Option<usize> = None;
@@ -1149,6 +1165,9 @@ impl View for TreeView {
         };
         if let Some(n) = cx.sel_node() {
             let mut lines = detail_lines(cx.data, n);
+            if n.parent_id.is_none() {
+                self.ship_line(&n.id, &mut lines);
+            }
             // The review card goes under the title and meta, above the brief it is about.
             if let Some(c) = self.card.view(cx) {
                 let at = lines.len().min(2);
@@ -1272,10 +1291,17 @@ impl View for TreeView {
     }
 
     fn changed(&mut self, cx: &Cx<'_>) -> Effect {
-        self.card.changed(cx)
+        let tasks = cx.data.bumps.get("task").copied().unwrap_or(0);
+        Effect::Many(vec![
+            self.card.changed(cx),
+            self.shipped.changed(cx.root, tasks),
+        ])
     }
 
     fn reply(&mut self, tag: &str, r: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
+        if tag.starts_with("ship:") {
+            return self.shipped.reply(tag, r).unwrap_or(Effect::None);
+        }
         if let Some(e) = self.card.reply(tag, r.clone()) {
             return e;
         }
