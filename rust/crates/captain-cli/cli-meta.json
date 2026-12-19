@@ -1,5 +1,5 @@
 {
-  "protocol": "1.20.0",
+  "protocol": "1.21.0",
   "methods": {
     "ask.answer": {
       "summary": "Answer an ask. Answering a question also records a decision in the wiki.",

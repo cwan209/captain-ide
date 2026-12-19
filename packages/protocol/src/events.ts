@@ -69,7 +69,7 @@ export const EVENT_TYPES = [
   'trial.stopped',
   'trial.picked',
   /**
-   * The shared browser (§20), since 1.20. Entity: the tree's top-level task. Payload { tabId, url, … }:
+   * The shared browser (§20), since 1.21. Entity: the tree's top-level task. Payload { tabId, url, … }:
    * opened/closed a tab, acted (action: click | type | goto | back | reload, never the typed text),
    * control_changed { control }, hosts_changed { allowHosts }.
    */
