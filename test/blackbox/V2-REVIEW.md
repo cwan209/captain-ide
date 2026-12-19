@@ -1,7 +1,7 @@
 # 黑盒测试对照 v2 的复查（2026-12-19）
 
 > 范围：`test/blackbox/cases/` 全部 70 个文件、197 个用例（`describe.each` 展开后 216 个），对照
-> `docs/proposals/V2-RUST.md`、`design/DECISIONS.md`、TECH_DESIGN §9.5 / §11。基线 main `b168143`。
+> `docs/proposals/V2-RUST.md`、`design/DECISIONS.md`、TECH_DESIGN §9.5 / §11。基线 main `b168143`（之后合入 #237 `dfe5522`，新增 `tui-v2/captain-term` 1 个用例，表里已补）。
 > 实测：Rust daemon + Rust capi（`CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_CLI=rust CAPTAIN_BLACKBOX_REAL=1`），Linux 容器。
 
 ## 0. 结论先说
@@ -33,7 +33,7 @@
 - 假 agent：交互式会话的首条 prompt 也开启第一轮，`branch` 能匹配到它（只影响 pty 里的 Captain 脚本，
   `branch` 只在 captain-*.yaml 里用）。
 - harness：`IMPL=rust` 时默认 `CAPTAIN_CAPTAIN_TERMINAL=1`，测生产模式；还要老对话坞的 3 个用例显式写 `'0'` 并注明原因。
-- 旧 `tui/tui-captain-term` 在 Rust capi 下跳过（它测的是旧 TUI 的聊天 ⇄ 终端，Rust capi 没有聊天）。
+- 旧 `tui/tui-captain-term` 在 Rust capi 下跳过：T3 在 #237 里同时做了同样的事，并加了 v2 版 `tui-v2/captain-term`，合并时取了 T3 的。
 - 没删任何用例：见 §4。
 
 ## 2. 缺口：v2 的关键路径没有用例
@@ -217,6 +217,7 @@ TS 冻结但还允许修 bug，这些用例是它唯一的回归网。按 V2-RUS
 | `tui-v2/agent-follows.test.ts`     | a click or an arrow onto a subtask shows its run; one without a run shows the lead                          | ✅ 有效       |                                                                                                   |
 | `tui-v2/capi-tui.test.ts`          | sidebar and Captain side by side, a window per task, detach and come back                                   | ✅ 有效       |                                                                                                   |
 | `tui-v2/capi-tui.test.ts`          | refuses to nest inside its own pane                                                                         | ✅ 有效       |                                                                                                   |
+| `tui-v2/captain-term.test.ts`      | Captain is a real terminal, typing reaches it; the sidebar shows its model and last checkpoint              | ✅ 有效       | #237 新增，旧 tui-captain-term 的 v2 版                                                           |
 | `tui-v2/code.test.ts`              | tree → files of the node → a diff; an unmerged subtask opens its own files                                  | ✅ 有效       |                                                                                                   |
 | `tui-v2/needs-you.test.ts`         | ] opens the ask in its tree, y allows, n denies with a reason, the agent carries on                         | ✅ 有效       |                                                                                                   |
 | `tui-v2/needs-you.test.ts`         | a permission Captain can no longer answer: y takes over the terminal with the dialog                        | ✅ 有效       |                                                                                                   |
