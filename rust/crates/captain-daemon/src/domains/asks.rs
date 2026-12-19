@@ -131,7 +131,10 @@ impl Asks {
     }
 
     pub fn answer(&self, call: &Call, p: &AnswerParams) -> Result<Ask, CaptainError> {
-        let ask = self.store.command(call, |c, ctx| c.ask_answer(ctx, p))?.ask;
+        let ask = self
+            .store
+            .command(call, |c, ctx| c.ask_answer_recording(ctx, p))?
+            .ask;
         // A plan review's answer is a send back: plan reviews tell Captain, with what to do next.
         if !call.opts.dry_run && ask.kind != AskKind::PlanReview {
             // Captain's run changes with every resume and checkpoint; its answer goes to whichever

@@ -9,6 +9,7 @@ use super::queries::resolve_page;
 use super::{Link, LinkResult, PageResult, WikiPage, emit_link, emit_page, put_link, put_page};
 use crate::domains::tasks::load_task;
 use crate::error::{ErrorExt, conflict, forbidden, validation};
+use crate::model::Ask;
 use crate::sql::{execute, resolve_id, scalar};
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
@@ -282,6 +283,42 @@ impl Core {
             Ok(Removed { removed })
         })
     }
+}
+
+/// A `decision` page from the person's answer to a question, linked to the question's task.
+pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Result<WikiPage> {
+    let first = ask
+        .body
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("Decision");
+    let mut title: String = first.trim().chars().take(80).collect();
+    if first.trim().chars().count() > 80 {
+        title.push('…');
+    }
+    // The task may be gone by now (an ask outlives a deleted task only as history, but be safe).
+    let task_id = ask.task_id.clone().filter(|t| {
+        crate::domains::tasks::find_task(tx.conn, t)
+            .ok()
+            .flatten()
+            .is_some()
+    });
+    let body = format!(
+        "**Question** ({}, {}):\n\n{}\n\n**Answer** (user, {}):\n\n{answer}\n",
+        ask.author,
+        ask.id,
+        ask.body.trim(),
+        tx.now()
+    );
+    let p = WikiCreateParams {
+        title,
+        kind: "decision".to_owned(),
+        body,
+        slug: None,
+        labels: Some(vec!["from-ask".to_owned()]),
+        task_id,
+    };
+    create(tx, &p).map(|r| r.page)
 }
 
 fn create(tx: &mut Tx<'_>, p: &WikiCreateParams) -> Result<PageResult> {
