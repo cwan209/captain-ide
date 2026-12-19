@@ -1,7 +1,7 @@
 // Parallel real-machine runs on one Mac (docs/proposals/V2-RUST.md §13). Every run gets an id, and
 // everything it touches derives from that id: its Captain home, socket, web ports, worktrees,
-// launchd label and report directory. At most six runs hold a slot at once (Luke, 12/19; four before) in lock files in
-// <root>/slots/); a run that needs the desktop (a real terminal window) or launchd also takes that
+// launchd label and report directory. At most six runs hold a slot at once (lock files in
+// <root>/slots/; four until Luke raised it on 12/19); a run that needs the desktop (a real terminal window) or launchd also takes that
 // exclusive lock, so those run one at a time. Test code, not product: TS is fine here.
 //
 // Layout under <root> (default ~/.captain-runs):
