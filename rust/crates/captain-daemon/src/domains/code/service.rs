@@ -309,6 +309,11 @@ impl Code {
         let path = p.path.as_deref().map(clean_rel).transpose()?;
         let max = p.max_bytes.unwrap_or(CODE_DEFAULT_MAX_BYTES);
         if self.worktrees.is_plain(&task.id)? {
+            let dir = self.worktrees.plain_path_of(&task.id)?.unwrap_or_default();
+            let note = format!(
+                "this tree works in no repository, so there is no diff; its files are in {dir} (capi code tree {})",
+                task.id
+            );
             return Ok(CodeDiff {
                 task_id: task.id,
                 view: DiffView::None,
@@ -319,7 +324,7 @@ impl Code {
                 overlaps: Vec::new(),
                 patch: None,
                 truncated: false,
-                note: Some("this tree works in no repository: no diff; its files are in its directory (code.tree)".into()),
+                note: Some(note),
             });
         }
         // A tree lives in one repository (§15.1): the task's own.

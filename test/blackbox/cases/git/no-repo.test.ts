@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 const made: string[] = [];
 afterEach(async () => {
@@ -135,6 +135,8 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     expect(tree.files).toEqual([`${first.id}.md`, `${second.id}.md`].sort());
     const diff = await w.capJson<{ view: string; note: string }>`code diff ${root.id}`;
     expect(diff.view).toBe('none');
+    // #262: it says where the files are (the TUI shows that directory and its files).
+    if (IMPL === 'rust') expect(diff.note).toContain(join(w.home, 'worktrees', root.id));
     const found = await w.capJson<{
       items: { path: string }[];
     }>`code search ${'report from'} --task-id ${root.id}`;
