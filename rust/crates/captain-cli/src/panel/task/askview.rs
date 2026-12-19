@@ -7,7 +7,9 @@ use crate::panel::model::{Ask, Data};
 
 /// The tail a person's note follows in a plan review body (`NOTE_MARK` in `plans/reviews.rs`).
 const NOTE_MARK: &str = "\n---\n";
-const VOID: &str = "so its verdict is void.";
+/// Both wordings of the void ask: "so its verdict is void." (until #378) and "so the verdict is
+/// void." (verify/service.rs since #378, which also blames the verifier or the worker).
+const VOID: &str = "verdict is void.";
 
 /// True for the stuck ask a voided verdict leaves: the node's PASS no longer counts (#304).
 #[must_use]
@@ -28,8 +30,8 @@ pub fn person_text(a: &Ask) -> Option<String> {
     let b = a.body.as_str();
     if b.contains(VOID) {
         return Some(
-            "验收作废：verifier 验收时改动了这个任务的工作区（提交或文件跟开始时不一样），所以这次结论不算数。\
-             看一眼工作区是否干净（通常已经干净了），然后按 t 重新验收。"
+            "验收作废：验收进行中这个任务的工作区变了（提交或文件跟开始时不一样，verifier 或 worker 改的），\
+             所以这次结论不算数。看一眼工作区有没有不该有的改动，然后按 t 重新验收。"
                 .into(),
         );
     }
@@ -80,6 +82,7 @@ mod tests {
     fn known_daemon_asks_read_in_chinese_without_ids_or_commands() {
         for body in [
             "A verifier changed the worktree of t_503c14e8 (its HEAD or files differ from when it started), so its verdict is void. Look at `git status` there, undo what it did, and verify again (`capi task verify t_503c14e8`).",
+            "The worktree of t_503c14e8 changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at `git status` and `git log` there, undo what should not be there, and verify again (`capi task verify t_503c14e8`).",
             "Run r_01a2 was working when Captain stopped. Its session was resumed as r_01a3, but the step in progress may not have finished.",
             "Run r_01a2 was idle with background work running when Captain stopped. Its session was resumed as r_01a3; the background processes are gone.",
             "Run r_01a2 was working when Captain stopped; resuming it failed. Start it again.",
@@ -103,5 +106,9 @@ mod tests {
         );
         assert_eq!(person_text(&ask("用哪个域名？")), None);
         assert!(is_void(&ask("… so its verdict is void. …")));
+        // The daemon's wording since #378 (dogfood r4: the card showed raw English and the tree PASS).
+        assert!(is_void(&ask(
+            "… so the verdict is void. The verifier or the worker …"
+        )));
     }
 }
