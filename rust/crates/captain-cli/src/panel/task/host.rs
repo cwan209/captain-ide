@@ -190,6 +190,9 @@ impl Host {
             match (&label, &r) {
                 // The view that asked for the answer says what happened.
                 _ if reply.is_some() => {}
+                // A late "好了" must not wipe an error or a question still waiting for its
+                // second ⏎ ("再按 enter 取消…"): those stay until Esc.
+                (Some(_), Ok(_)) if page.notice.as_ref().is_some_and(|n| n.error) => {}
                 (Some(l), Ok(_)) => {
                     page.notice = Some(Notice {
                         lines: vec![format!("{l}：好了")],
