@@ -774,18 +774,32 @@ pub const fn role_of(role: captain_core::RunRole) -> Role {
     }
 }
 
+/// Writes `path` whole or not at all. Login, sign-in and refresh write the same files from
+/// concurrent handlers: each gets its own temp file (`create_new`, never someone else's half-written
+/// one), and the rename that publishes it comes after the bytes are on disk.
 fn atomic_write(path: &Path, content: &[u8]) -> Result<(), CaptainError> {
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| io_err(&tmp, &e))?;
-    f.write_all(content).map_err(|e| io_err(&tmp, &e))?;
-    drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| io_err(path, &e))
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", random_b64url(12)));
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(content)?;
+        f.sync_all()
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io_err(&tmp, &e));
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        io_err(path, &e)
+    })
 }
 
 #[derive(Debug, Serialize)]

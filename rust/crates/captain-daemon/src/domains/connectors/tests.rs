@@ -753,6 +753,32 @@ async fn oauth_does_not_follow_redirects_or_read_huge_answers() {
     assert!(t.remote.calls("/elsewhere/token").is_empty());
 }
 
+#[test]
+fn concurrent_atomic_writes_never_mix_or_leave_temp_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("atl.json");
+    std::thread::scope(|s| {
+        for i in 0..8u8 {
+            let f = &f;
+            s.spawn(move || {
+                let body = vec![b'a' + i; 64 * 1024];
+                for _ in 0..20 {
+                    atomic_write(f, &body).unwrap();
+                }
+            });
+        }
+    });
+    let got = std::fs::read(&f).unwrap();
+    assert_eq!(got.len(), 64 * 1024);
+    assert!(got.iter().all(|b| *b == got[0]), "two writers mixed");
+    assert_eq!(
+        std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 1, "temp files left behind");
+}
+
 /// `sign_in` for a connector already added.
 async fn sign_in_again(t: &T) -> CallbackPage {
     let q = query(&t.svc.login("atl").await.unwrap().authorize_url);
