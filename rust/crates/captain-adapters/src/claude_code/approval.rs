@@ -13,6 +13,9 @@ pub const MAX_APPROVAL_CONTENT: usize = 4000;
 /// In front of the summary line, so one-line lists still show it.
 pub const OUTSIDE_SANDBOX_MARK: &str = "⚠ OUTSIDE SANDBOX · ";
 
+/// In front of the summary when a sandboxed command asks to reach hosts its sandbox blocks.
+pub const NEW_HOSTS_MARK: &str = "⚠ NEW HOSTS · ";
+
 fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
@@ -38,6 +41,23 @@ fn cap(text: &str) -> String {
         "{}\n… ({rest} more characters not shown)",
         js_prefix(text, MAX_APPROVAL_CONTENT)
     )
+}
+
+/// The extra network hosts a sandboxed Bash command asks for (Claude 2.1.353 retries a blocked
+/// fetch with `allowed_domains` instead of leaving the sandbox).
+#[must_use]
+pub fn extra_hosts(tool: &str, input: Option<&Value>) -> Vec<String> {
+    if tool != "Bash" {
+        return Vec::new();
+    }
+    match input.and_then(|i| i.get("allowed_domains")) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|h| h.as_str().map_or_else(|| h.to_string(), str::to_owned))
+            .collect(),
+        Some(Value::String(h)) if !h.is_empty() => vec![h.clone()],
+        _ => Vec::new(),
+    }
 }
 
 /// Bash asks to leave its sandbox by setting `dangerouslyDisableSandbox` on the retry.
@@ -104,10 +124,18 @@ pub fn approval_body(tool: &str, input: Option<&Value>, summary: &str) -> String
     } else {
         cap(full)
     };
+    let hosts = extra_hosts(tool, input);
     let first = if is_outside_sandbox(tool, input) {
         format!("{OUTSIDE_SANDBOX_MARK}{summary}")
+    } else if !hosts.is_empty() {
+        format!("{NEW_HOSTS_MARK}{summary}")
     } else {
         summary.to_owned()
+    };
+    let content = if hosts.is_empty() {
+        content
+    } else {
+        format!("{content}\nNetwork: {}", hosts.join(", "))
     };
     if !content.is_empty() && !summary.ends_with(&format!(": {content}")) {
         format!("{first}\n\n{content}")
@@ -134,6 +162,16 @@ mod tests {
             &body[body.len() - 40..]
         );
         assert!(!body.contains("more characters not shown"));
+    }
+
+    #[test]
+    fn extra_hosts_are_marked_and_listed() {
+        let input =
+            json!({ "command": "curl -sI https://pypi.org", "allowed_domains": ["pypi.org"] });
+        let body = approval_body("Bash", Some(&input), "Bash");
+        assert!(body.starts_with(NEW_HOSTS_MARK), "{body}");
+        assert!(body.ends_with("Network: pypi.org"), "{body}");
+        assert!(extra_hosts("Bash", Some(&json!({ "allowed_domains": [] }))).is_empty());
     }
 
     #[test]

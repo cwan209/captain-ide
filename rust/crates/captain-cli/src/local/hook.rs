@@ -85,7 +85,8 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         let _ = append_line(&dir.join(format!("{event}.jsonl")), &payload.to_string());
     }
     if event == "PreToolUse" {
-        if let Some(out) = pre_tool_use_output(&payload) {
+        let locked = args.get(1).is_some_and(|a| a == "--sandbox-locked");
+        if let Some(out) = pre_tool_use_output(&payload, locked) {
             let _ = ctx.out.write_all(out.as_bytes());
         }
         return Ok(0);
@@ -241,20 +242,48 @@ fn run_user_status_line(cmd: &str, input: &str, limit: Duration) -> String {
 /// Bash is allowed by a rule that would approve that too, so it is turned into an ask: Claude then
 /// runs its permission flow, whose `PermissionRequest` hook puts it in Needs you (Luke 12/16: "don't
 /// just fail, ask me"). Deciding here as well asked the person twice (PR 120 round 2).
-fn pre_tool_use_output(payload: &Value) -> Option<String> {
-    let outside = payload.get("tool_name").and_then(Value::as_str) == Some("Bash")
-        && payload
-            .get("tool_input")
-            .and_then(|i| i.get("dangerouslyDisableSandbox"))
-            == Some(&Value::Bool(true));
-    outside.then(|| {
+/// A sandboxed command that names extra hosts (`allowed_domains`) opens the network the same way:
+/// it asks too, and a `locked` run (no escape: leaders, verifiers, trial variants) is refused.
+/// Its own `dangerouslyDisableSandbox` needs nothing here: its sandbox already refuses that.
+fn pre_tool_use_output(payload: &Value, locked: bool) -> Option<String> {
+    if payload.get("tool_name").and_then(Value::as_str) != Some("Bash") {
+        return None;
+    }
+    let input = payload.get("tool_input");
+    // Same reading as the adapter's `extra_hosts`; the CLI may not depend on the adapters crate.
+    let hosts = match input.and_then(|i| i.get("allowed_domains")) {
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::String(h)) => !h.is_empty(),
+        _ => false,
+    };
+    let outside =
+        input.and_then(|i| i.get("dangerouslyDisableSandbox")) == Some(&Value::Bool(true));
+    let (decision, reason) = if locked {
+        if !hosts {
+            return None;
+        }
+        (
+            "deny",
+            "This run stays in its sandbox: no extra network hosts.",
+        )
+    } else if outside {
+        ("ask", "Runs outside the sandbox: the person decides.")
+    } else if hosts {
+        (
+            "ask",
+            "Opens network hosts the sandbox blocks: the person decides.",
+        )
+    } else {
+        return None;
+    };
+    Some(
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
-            "permissionDecisionReason": "Runs outside the sandbox: the person decides.",
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
         }})
-        .to_string()
-    })
+        .to_string(),
+    )
 }
 
 /// `2026-12-18T07:50:11.123Z`, as JS `toISOString`.
@@ -304,12 +333,27 @@ mod tests {
     #[test]
     fn sandbox_escape_becomes_an_ask() {
         let p = json!({"tool_name": "Bash", "tool_input": {"command": "x", "dangerouslyDisableSandbox": true}});
+        let ask = "\"permissionDecision\":\"ask\"";
+        assert!(pre_tool_use_output(&p, false).unwrap().contains(ask));
+        assert!(pre_tool_use_output(&p, true).is_none());
+        let plain = json!({"tool_name": "Bash", "tool_input": {}});
+        assert!(pre_tool_use_output(&plain, false).is_none());
+        assert!(pre_tool_use_output(&plain, true).is_none());
+    }
+
+    #[test]
+    fn extra_hosts_ask_or_are_refused_when_locked() {
+        let p = json!({"tool_name": "Bash", "tool_input": {"command": "curl -sI https://pypi.org", "allowed_domains": ["pypi.org"]}});
         assert!(
-            pre_tool_use_output(&p)
+            pre_tool_use_output(&p, false)
                 .unwrap()
                 .contains("\"permissionDecision\":\"ask\"")
         );
-        assert!(pre_tool_use_output(&json!({"tool_name": "Bash", "tool_input": {}})).is_none());
+        assert!(
+            pre_tool_use_output(&p, true)
+                .unwrap()
+                .contains("\"permissionDecision\":\"deny\"")
+        );
     }
 
     #[test]

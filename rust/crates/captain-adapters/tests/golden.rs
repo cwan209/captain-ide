@@ -32,7 +32,8 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
 }
 
 /// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
-/// are closed to agents, and `/auto-mode-setup` is off (auto mode, 12/20). Taken out of the Rust
+/// are closed to agents, `/auto-mode-setup` is off (auto mode, 12/20), and a run that may not leave
+/// its sandbox has a `PreToolUse` hook that refuses extra network hosts. Taken out of the Rust
 /// plan so the rest still matches TS byte for byte.
 fn without_rust_only(mut plan: Value) -> Value {
     let is_browser = |v: &Value| {
@@ -48,6 +49,13 @@ fn without_rust_only(mut plan: Value) -> Value {
         };
         if let Some(obj) = settings.as_object_mut() {
             obj.shift_remove("skillOverrides");
+        }
+        let locked = settings
+            .pointer("/hooks/PreToolUse/0/hooks/0/command")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.ends_with("--sandbox-locked"));
+        if locked && let Some(h) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
+            h.shift_remove("PreToolUse");
         }
         for path in [
             "/sandbox/filesystem/denyRead",
