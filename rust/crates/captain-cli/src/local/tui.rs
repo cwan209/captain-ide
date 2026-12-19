@@ -36,6 +36,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 state: Some(socket.with_file_name("layout.json")),
                 bindings: bindings(&current_exe()?),
                 focus_names: focus_names(),
+                home: Some("sidebar".into()),
             };
             let served = captain_mux::server::run_with(socket, &opts);
             let _ = std::fs::remove_file(&pid_file);
@@ -96,8 +97,8 @@ pub fn focus_names() -> Vec<(String, String)> {
     [
         ("sidebar", "任务列表 · ^b → Captain"),
         ("captain", "Captain · ^b ← 任务列表"),
-        ("page:", "任务页 · ^b ↓ agent"),
-        ("agent:", "agent · ^b ↑ 任务页"),
+        ("page:", "任务页 · ^b ↓ agent · Esc 主页"),
+        ("agent:", "agent · ^b ↑ 任务页 · ⌥H 主页"),
     ]
     .into_iter()
     .map(|(t, n)| (t.to_owned(), n.to_owned()))

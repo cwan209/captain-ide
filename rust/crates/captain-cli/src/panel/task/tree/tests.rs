@@ -535,3 +535,25 @@ fn small_helpers() {
     assert_eq!(usd(0.25, false), "$0.25");
     assert_eq!(usd(0.012, true), "~$0.012");
 }
+
+#[test]
+fn esc_closes_what_is_open_first_then_goes_home() {
+    let d = data();
+    let mut p = page();
+    p.key(&key('m'), &d);
+    assert!(screen(60, 20, |f| p.draw(f, &d)).contains("换模型重跑"));
+    assert!(
+        p.key(&code(KeyCode::Esc), &d).is_empty(),
+        "closes the menu only"
+    );
+    assert!(!screen(60, 20, |f| p.draw(f, &d)).contains("换模型重跑"));
+    p.key(&key('j'), &d);
+    p.key(&key('b'), &d);
+    assert!(screen(60, 20, |f| p.draw(f, &d)).contains("📌 写文章"));
+    // Each Esc closes one thing: the 已标记 notice, the mark, the 已取消标记 notice.
+    for _ in 0..3 {
+        assert!(p.key(&code(KeyCode::Esc), &d).is_empty());
+    }
+    assert!(!screen(60, 20, |f| p.draw(f, &d)).contains("📌"));
+    assert_eq!(p.key(&code(KeyCode::Esc), &d), vec![Out::Home]);
+}

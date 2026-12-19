@@ -38,6 +38,10 @@ impl View for TreeView {
         "任务"
     }
 
+    fn idle(&self) -> bool {
+        self.menu.is_none() && self.mark.is_none() && !self.asks.typing()
+    }
+
     fn disarm(&mut self) {
         self.armed = None;
         if let Some(m) = &mut self.menu {
