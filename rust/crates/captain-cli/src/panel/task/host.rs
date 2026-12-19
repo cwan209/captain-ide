@@ -88,10 +88,7 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
     // Comments, plans and verdicts are published as `task` events: the store's own topics carry
     // them, and Data::bumps counts every event for views that fetch their own data.
     let sel_env = env.clone();
-    let (env_visual, env_editor) = (
-        env.get("VISUAL").map(str::to_owned),
-        env.get("EDITOR").map(str::to_owned),
-    );
+    let editor = super::editor::command(env.get("VISUAL"), env.get("EDITOR"));
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
@@ -111,7 +108,7 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
         store,
         mux,
         waiting: Vec::new(),
-        editor: super::editor::command(env_visual.as_deref(), env_editor.as_deref()),
+        editor,
         redraw: false,
     };
     let mut clicks = Clicks::default();
@@ -160,16 +157,9 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             page.sel(&data).clone_into(&mut pointed);
             super::super::follow::point_at(&sel_env, &page.root, &pointed);
         }
-        if host.redraw {
-            host.redraw = false;
-            // A blank frame first: the next one then writes every cell the editor may have left
-            // behind (Terminal::clear asks the terminal for the cursor, which can time out).
-            term.draw(|f| f.render_widget(ratatui::widgets::Clear, f.area()))
-                .map_err(|e| io_err(&e))?;
-            dirty = true;
-        }
-        if dirty {
-            term.draw(|f| page.draw(f, &data)).map_err(|e| io_err(&e))?;
+        let repaint = std::mem::take(&mut host.redraw);
+        if repaint || dirty {
+            draw(&mut term, &mut page, &data, repaint)?;
             dirty = false;
         }
         // Everything already typed is handled before the next draw: under load a draw can take
@@ -196,6 +186,23 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             }
         }
     }
+}
+
+/// Draws the page; after an editor had the terminal, a blank frame first, so the next one
+/// writes every cell it left behind (`Terminal::clear` asks the terminal for the cursor, which can
+/// time out).
+fn draw(
+    term: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    page: &mut Page,
+    data: &Data,
+    repaint: bool,
+) -> Result<(), CaptainError> {
+    if repaint {
+        term.draw(|f| f.render_widget(ratatui::widgets::Clear, f.area()))
+            .map_err(|e| io_err(&e))?;
+    }
+    term.draw(|f| page.draw(f, data)).map_err(|e| io_err(&e))?;
+    Ok(())
 }
 
 /// Carries out what the page asks: calls to the daemon, windows and focus through the mux.

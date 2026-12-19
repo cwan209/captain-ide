@@ -73,6 +73,8 @@ pub enum Effect {
     },
     /// Show the task's window (the mux does it; without one, the tree expands here).
     OpenTask(String),
+    /// Answer this ask here: it belongs to no task, so no window has it.
+    Answer(String),
     Quit,
 }
 
@@ -320,15 +322,11 @@ impl Sidebar {
     }
 
     /// Opens the ask's tree in its window, on the ask's card.
-    fn open_ask(&mut self, a: &super::model::Ask) -> Effect {
+    fn open_ask(a: &super::model::Ask) -> Effect {
         if let Some(t) = &a.task_id {
             return Effect::OpenTask(t.clone());
         }
-        self.notice = Some(Notice {
-            lines: vec!["这件事不属于哪个任务：在 Captain 那边回答".into()],
-            error: false,
-        });
-        Effect::None
+        Effect::Answer(a.id.clone())
     }
 
     fn menu_for(d: &Data, n: &Node) -> Vec<Action> {
@@ -371,7 +369,7 @@ impl Sidebar {
             && !matches!(key, Key::Char(']'))
         {
             match key {
-                Key::Enter | Key::Right => return self.open_ask(a),
+                Key::Enter | Key::Right => return Self::open_ask(a),
                 Key::Up | Key::Char('k') => self.move_sel(d, -1),
                 Key::Down | Key::Char('j') => self.move_sel(d, 1),
                 Key::Quit => return Effect::Quit,
@@ -513,7 +511,7 @@ impl Sidebar {
         if let Some((_, id)) = self.ask_hits.iter().find(|(row, _)| *row == y).cloned() {
             self.ask_sel = Some(id.clone());
             if let Some(a) = d.asks().find(|a| a.id == id) {
-                return self.open_ask(a);
+                return Self::open_ask(a);
             }
             return Effect::None;
         }
