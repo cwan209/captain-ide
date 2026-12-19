@@ -1,10 +1,10 @@
 // `capi tui` (v2, V2-RUST §4): the mux with Captain's panes in it, in a real pty against a real
 // daemon. The mux server outlives the client: detaching and starting `capi tui` again comes back to
 // the same windows. Only the Rust capi has it, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
@@ -12,7 +12,7 @@ afterEach(async () => {
   // The mux server is detached from the test's pty on purpose; stop it by its socket.
   for (const sock of servers.splice(0)) {
     try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+      stopMuxServer(sock);
     } catch {
       // already gone
     }
@@ -55,7 +55,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // The page is connected and loaded: its tree shows the task, selected.
       await tui.waitFor('▸ ⚪ 上线个人博客');
       expect(tui.screen()).not.toContain('主任务');
-      expect(tui.at('1 任务').x).toBeLessThan(tui.at('现在没有 agent 在跑').x);
+      // The agent's terminal opens under the page, full width.
+      expect(tui.at('1 任务').y).toBeLessThan(tui.at('现在没有 agent 在跑').y);
 
       // ^b 0 goes back home.
       tui.write(`${PREFIX}0`);
@@ -75,7 +76,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       // The mux server dies (reboot, crash): the next capi tui restores the windows and puts the
       // panels back in them, not bare shells.
-      execFileSync('pkill', ['-f', '--', `--mux-server ${w.home}/mux/sock`]);
+      stopMuxServer(`${w.home}/mux/sock`);
       await new Promise((r) => setTimeout(r, 300));
       const restored = ptyCapi(w, ['tui'], { cols: 120, rows: 30 });
       await restored.waitFor('上线个人博客');
