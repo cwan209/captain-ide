@@ -640,3 +640,43 @@ async fn orphans_skip_links() {
     assert!(!f.wt.remove_orphan(Path::new(&link)).await.unwrap());
     assert!(outside.join("keep").exists());
 }
+
+#[tokio::test]
+async fn merges_and_language_follow_the_repository_not_the_title() {
+    let f = fx();
+    let ws = f.wt.workspace().to_path_buf();
+    for n in 0..5 {
+        commit_file(&ws, &format!("f{n}.txt"), "x\n");
+    }
+    let root = create(&f.store, json!({"title": "根任务"}));
+    let a = create(
+        &f.store,
+        json!({"title": "解析复合时长", "parentId": root.id}),
+    );
+    let wa = f.wt.ensure(&a.id).await.unwrap();
+    assert_eq!(f.wt.repo_writes_chinese(&a.id).await, Some(false));
+    std::fs::write(
+        Path::new(&wa.path).join("a.ts"),
+        "// 复合时长\nconst a = 1;\n",
+    )
+    .unwrap();
+    sh_git(Path::new(&wa.path), &["add", "."]);
+    sh_git(
+        Path::new(&wa.path),
+        &["commit", "-q", "-m", "feat: 新增解析"],
+    );
+    let found =
+        f.wt.chinese_added(Path::new(&wa.path), &wa.base_sha, 10)
+            .await;
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("commit ") && found[1] == "a.ts: // 复合时长");
+    set_intent(&f.store, &a.id, TaskIntent::Done);
+    assert!(f.wt.integrate(&root.id).await.unwrap().is_empty());
+    let wr = f.wt.ensure(&root.id).await.unwrap();
+    let msg = sh_git(Path::new(&wr.path), &["log", "-1", "--format=%B"]);
+    assert!(
+        msg.starts_with(&format!("Merge captain/{}\n", a.id)),
+        "{msg}"
+    );
+    assert!(!msg.contains("解析复合时长"), "{msg}");
+}
