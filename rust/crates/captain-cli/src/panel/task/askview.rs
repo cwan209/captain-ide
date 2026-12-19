@@ -7,6 +7,8 @@ use crate::panel::model::{Ask, Data};
 
 /// The tail a person's note follows in a plan review body (`NOTE_MARK` in `plans/reviews.rs`).
 const NOTE_MARK: &str = "\n---\n";
+/// The daemon's workspace trust card (`captain/service/trust_ask.rs`, #393).
+const TRUST_WS: &str = "Claude has not been trusted in the workspace ";
 const VOID: &str = "so its verdict is void.";
 
 /// True for the stuck ask a voided verdict leaves: the node's PASS no longer counts (#304).
@@ -32,6 +34,16 @@ pub fn person_text(a: &Ask) -> Option<String> {
              看一眼工作区是否干净（通常已经干净了），然后按 t 重新验收。"
                 .into(),
         );
+    }
+    if let Some(rest) = b.strip_prefix(TRUST_WS) {
+        let ws = rest
+            .split(", so Captain cannot start")
+            .next()
+            .unwrap_or(rest);
+        return Some(format!(
+            "Claude 还没信任工作区 {ws}，Captain 起不来。按 a 回答「信任」，就替你信任这个文件夹；\
+             也可以自己在那里开一次 claude，选 Yes, I trust this folder。"
+        ));
     }
     if b.starts_with("Run ") && b.contains(" when Captain stopped") {
         return Some(interrupted(b).into());
@@ -102,6 +114,11 @@ mod tests {
             Some("计划草稿「写示例」等你审。\n说明：先看批次 2")
         );
         assert_eq!(person_text(&ask("用哪个域名？")), None);
+        let trust = person_text(&ask(
+            "Claude has not been trusted in the workspace /w/x, so Captain cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",
+        ))
+        .unwrap_or_default();
+        assert!(trust.contains("/w/x") && trust.contains("信任"), "{trust}");
         assert!(is_void(&ask("… so its verdict is void. …")));
     }
 }
