@@ -1,5 +1,5 @@
 //! The sections of `~/.captain/config.json` (§15) the task domains read: `verify`, `git` and
-//! `replyStyle`. Read at each use, so a changed file applies without a restart. Each section is
+//! `replyStyle`, and `terminal` for the runs domain. Read at each use, so a changed file applies without a restart. Each section is
 //! parsed on its own and a bad one is dropped alone (TS `loadAgentConfig`): a typo in one must not
 //! switch off the others.
 
@@ -39,11 +39,19 @@ pub struct GitConfig {
     pub pull_request: Option<PullRequestMode>,
 }
 
+/// §5.3 replay: a live run's screen is saved as a keyframe this often; 0 turns it off.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalConfig {
+    pub keyframe_every_min: Option<f64>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TaskConfig {
     pub verify: VerifyConfig,
     pub git: GitConfig,
     pub reply_style: Option<ReplyStyleConfig>,
+    pub terminal: TerminalConfig,
     /// One line per problem, for the daemon log.
     pub errors: Vec<String>,
 }
@@ -85,6 +93,16 @@ pub fn load(home: &Path) -> TaskConfig {
     out.verify = section(&obj, "verify", &mut errors).unwrap_or_default();
     out.git = section(&obj, "git", &mut errors).unwrap_or_default();
     out.reply_style = section(&obj, "replyStyle", &mut errors);
+    out.terminal = section(&obj, "terminal", &mut errors).unwrap_or_default();
+    // TS bounds it to 0..=1440 minutes and drops the section otherwise.
+    if out
+        .terminal
+        .keyframe_every_min
+        .is_some_and(|m| !(0.0..=1440.0).contains(&m))
+    {
+        errors.push("config.json: ignoring \"terminal\": keyframeEveryMin is not 0..1440".into());
+        out.terminal = TerminalConfig::default();
+    }
     if let Some(rs) = &out.reply_style
         && let Err(e) = super::policies::reply_style::resolve(Some(rs), false)
     {
@@ -136,6 +154,7 @@ mod tests {
             r#"{"verify": {"commands": ["pnpm test"], "repos": {"app": ["cargo test"]}},
                 "git": {"pullRequest": "sideways"},
                 "replyStyle": {"forbid": [{"pattern": "(", "message": "x"}]},
+                "terminal": {"keyframeEveryMin": 2000},
                 "mcp": {"servers": {}}}"#,
         )
         .unwrap();
@@ -143,7 +162,8 @@ mod tests {
         assert_eq!(c.verify.commands, ["pnpm test"]);
         assert!(c.git.pull_request.is_none());
         assert!(c.reply_style.is_none());
-        assert_eq!(c.errors.len(), 2, "{:?}", c.errors);
+        assert!(c.terminal.keyframe_every_min.is_none());
+        assert_eq!(c.errors.len(), 3, "{:?}", c.errors);
         std::fs::create_dir(d.path().join("app")).unwrap();
         assert_eq!(
             verify_commands_for(&c.verify, d.path(), &d.path().join("app")),
