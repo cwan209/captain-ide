@@ -3,8 +3,8 @@
 //! code fences, rules, bold, inline code, links). ASCII diagrams in fences keep their shape: never
 //! wrapped.
 
+use crate::panel::wrap::{graphemes, wrap_graphemes};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdStyle {
@@ -53,15 +53,7 @@ impl MdRow {
     }
 }
 
-/// Cells a grapheme takes. Control characters take none; anything else at least one, so a cursor
-/// always moves.
-#[must_use]
-pub fn grapheme_width(g: &str) -> usize {
-    if g.chars().all(char::is_control) {
-        return 0;
-    }
-    g.width().clamp(1, 2)
-}
+pub use crate::panel::wrap::grapheme_width;
 
 #[must_use]
 pub fn text_width(s: &str) -> usize {
@@ -179,41 +171,11 @@ fn link_at(chars: &[char], i: usize) -> Option<(usize, usize)> {
     (j < chars.len() && j > close_br + 2).then_some((close_br, j + 1))
 }
 
-#[derive(Debug, Clone)]
-struct G {
-    text: String,
-    style: MdStyle,
-    w: usize,
-}
-
-fn split(text: &str, style: MdStyle) -> Vec<G> {
-    text.graphemes(true)
-        .map(|g| G {
-            text: g.to_owned(),
-            style,
-            w: grapheme_width(g),
-        })
-        .collect()
-}
-
-fn flush(rows: &mut Vec<Vec<MdSeg>>, gs: &[G]) {
-    let mut row: Vec<MdSeg> = Vec::new();
-    for x in gs {
-        match row.last_mut() {
-            Some(prev) if prev.style == x.style => prev.text.push_str(&x.text),
-            _ => row.push(MdSeg::new(x.text.clone(), x.style)),
-        }
-    }
-    rows.push(row);
-}
-
-/// Wrap styled text to `width` cells, at a space when there is one (CJK text has none: any
-/// character). A leading bullet, quote bar or gutter is never a break point, and `indent` starts
-/// every later row. No row is ever wider than `width`: the grid would cut a wide character in two.
+/// Wrap styled text to `width` cells (CJK-aware, see `wrap.rs`). A leading bullet, quote bar or
+/// gutter is never a break point, and `indent` starts every later row.
 #[must_use]
 pub fn wrap_segs(segs: &[MdSeg], width: usize, indent: Option<&MdSeg>) -> Vec<Vec<MdSeg>> {
-    let mut rows = Vec::new();
-    let indent_gs = indent.map_or_else(Vec::new, |i| split(&i.text, i.style));
+    let indent_gs = indent.map_or_else(Vec::new, |i| graphemes(&i.text, i.style));
     let lead = segs.first().map_or(0, |f| {
         if matches!(f.style, MdStyle::Bullet | MdStyle::Quote | MdStyle::Gutter) {
             f.text.graphemes(true).count()
@@ -221,54 +183,23 @@ pub fn wrap_segs(segs: &[MdSeg], width: usize, indent: Option<&MdSeg>) -> Vec<Ve
             0
         }
     });
-    let mut row: Vec<G> = Vec::new();
-    let mut lead_len = lead;
-    let mut w = 0usize;
-    let new_row = |carry: Vec<G>, row: &mut Vec<G>, lead_len: &mut usize, w: &mut usize| {
-        *row = indent_gs.iter().cloned().chain(carry).collect();
-        *lead_len = indent_gs.len();
-        *w = row.iter().map(|x| x.w).sum();
-    };
-    // A space this close to the row's start ("- 很长的中文…") would leave a stub row: cut instead.
-    let last_space = |row: &[G], lead_len: usize| -> Option<usize> {
-        for i in (lead_len + 1..row.len()).rev() {
-            if row[i].text != " " {
-                continue;
-            }
-            let before: usize = row[lead_len..i].iter().map(|x| x.w).sum();
-            return (before * 3 >= width).then_some(i);
-        }
-        None
-    };
-    for seg in segs {
-        for x in split(&seg.text, seg.style) {
-            if w + x.w > width && row.len() > lead_len {
-                if x.text == " " {
-                    // The space at the edge is the break itself.
-                    flush(&mut rows, &row);
-                    new_row(Vec::new(), &mut row, &mut lead_len, &mut w);
-                    continue;
-                }
-                if let Some(sp) = last_space(&row, lead_len) {
-                    let carry = row[sp + 1..].to_vec();
-                    flush(&mut rows, &row[..sp]);
-                    new_row(carry, &mut row, &mut lead_len, &mut w);
-                } else {
-                    flush(&mut rows, &row);
-                    new_row(Vec::new(), &mut row, &mut lead_len, &mut w);
-                }
-                // A carried word longer than the room left: cut it where it stands.
-                if w + x.w > width && row.len() > lead_len {
-                    flush(&mut rows, &row);
-                    new_row(Vec::new(), &mut row, &mut lead_len, &mut w);
+    let items: Vec<_> = segs
+        .iter()
+        .flat_map(|s| graphemes(&s.text, s.style))
+        .collect();
+    wrap_graphemes(items, width, lead, &indent_gs)
+        .into_iter()
+        .map(|gs| {
+            let mut row: Vec<MdSeg> = Vec::new();
+            for x in gs {
+                match row.last_mut() {
+                    Some(prev) if prev.style == x.style => prev.text.push_str(&x.text),
+                    _ => row.push(MdSeg::new(x.text, x.style)),
                 }
             }
-            w += x.w;
-            row.push(x);
-        }
-    }
-    flush(&mut rows, &row);
-    rows
+            row
+        })
+        .collect()
 }
 
 fn lines_of(src: &str) -> Vec<&str> {
@@ -312,6 +243,19 @@ fn list_item(line: &str) -> Option<(&str, &str, &str)> {
     (body.len() < after.len()).then_some((pad, mark, body))
 }
 
+/// The headings `plan.get` writes are English: PLAN.md is also the agents' file and matches the
+/// TS daemon byte for byte. The rendered view is for the person, so it reads them in Chinese
+/// (#267); the source view (`s`) still shows the file as it is.
+fn shown(line: &str) -> &str {
+    match line {
+        "## Plan" => "## 计划",
+        "## Tasks" => "## 任务",
+        "**Done when**" => "**完成条件**",
+        "_No plan prose yet._" => "_还没有计划说明。_",
+        _ => line,
+    }
+}
+
 /// The rendered view.
 #[must_use]
 pub fn render_markdown(src: &str, width: usize) -> Vec<MdRow> {
@@ -324,6 +268,7 @@ pub fn render_markdown(src: &str, width: usize) -> Vec<MdRow> {
         }
     };
     for (i, line) in lines_of(src).into_iter().enumerate() {
+        let line = if fenced { line } else { shown(line) };
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
             let bar = "─".repeat(width.min(20));
@@ -454,6 +399,21 @@ mod tests {
                 .any(|l| l.starts_with("────") && l.chars().count() == 40)
         );
         assert!(!t.iter().any(|l| l.contains("##")));
+    }
+
+    #[test]
+    fn generated_headings_read_in_chinese_but_source_keeps_the_file() {
+        let src = "# 删旧笔记\n\n**Done when**\n\n删掉了\n\n## Plan\n\n_No plan prose yet._\n";
+        let t = texts(&render_markdown(src, 40));
+        assert!(t.contains(&"完成条件".to_owned()), "{t:?}");
+        assert!(t.contains(&"计划".to_owned()), "{t:?}");
+        assert!(t.contains(&"还没有计划说明。".to_owned()), "{t:?}");
+        assert!(
+            !t.iter()
+                .any(|l| l.contains("Done when") || l.contains("Plan"))
+        );
+        let s = texts(&render_source(src, 40));
+        assert!(s.iter().any(|l| l.ends_with("**Done when**")), "{s:?}");
     }
 
     #[test]

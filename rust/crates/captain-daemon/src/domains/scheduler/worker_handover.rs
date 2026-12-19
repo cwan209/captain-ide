@@ -1,4 +1,4 @@
-//! A worker on a subtask that ends its turn with the task still todo, and nothing of its own
+//! A worker on a subtask (or on a main task after a permission of its was denied, #251) that ends its turn with the task still todo, and nothing of its own
 //! waiting on anyone, has stopped without handing the work over. Nobody hears about it: on the Mac
 //! mini (12/17) a Haiku worker committed, said "done" and sat idle while the tree waited for good.
 //! So the worker is reminded once; if its next turn ends the same way, whoever leads the tree is
@@ -48,6 +48,22 @@ impl WorkerHandover {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the person denied one of `run`'s permissions on `task`.
+    fn was_denied(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
+        let asks = self.store.query(|c| {
+            c.ask_list(&AskListParams {
+                task_id: Some(task.to_owned()),
+                limit: Some(200),
+                ..AskListParams::default()
+            })
+        })?;
+        Ok(asks.items.iter().any(|a| {
+            a.kind == AskKind::Permission
+                && a.run_id.as_deref() == Some(run)
+                && a.answer.as_deref().is_some_and(|x| x.starts_with("deny"))
+        }))
+    }
+
     pub async fn on_turn_ended(&self, run_id: &str, last: &str) -> Result<(), CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
         let Some(task_id) = run.task_id.as_deref() else {
@@ -57,8 +73,13 @@ impl WorkerHandover {
             return Ok(());
         }
         let task = self.store.query(|c| c.task_get(task_id))?.task.task;
-        if task.parent_id.is_none() || task.intent != TaskIntent::Todo || task.archived_at.is_some()
-        {
+        if task.intent != TaskIntent::Todo || task.archived_at.is_some() {
+            return Ok(());
+        }
+        // A main task's own worker is often a conversation with the person, who reads its
+        // terminal: quiet turns are normal there. Not after the person denied it something,
+        // though: it then tends to log a note and stop, and the task sits for good (#251).
+        if task.parent_id.is_none() && !self.was_denied(&task.id, &run.id)? {
             return Ok(());
         }
         // Its question is out (to its leader or the person): waiting is right.

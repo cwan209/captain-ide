@@ -72,15 +72,15 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(']');
       // The card's hint line is drawn last: a screen read between its rows misses it.
       const page = await tui.waitFor(
-        (s) => s.includes('needs you · 这棵树 1/2 · 树 1/2') && s.includes('t 重验'),
+        (s) => s.includes('等你 · 这棵树 1/2 · 树 1/2') && s.includes('t 重验'),
       );
       expect(page).toContain('verdict FAIL 检查');
       tui.write(']');
-      await tui.waitFor('needs you · 这棵树 2/2 · 树 1/2');
+      await tui.waitFor('等你 · 这棵树 2/2 · 树 1/2');
       tui.write('}');
-      await tui.waitFor('needs you · 这棵树 1/1 · 树 2/2');
+      await tui.waitFor('等你 · 这棵树 1/1 · 树 2/2');
       tui.write('{');
-      await tui.waitFor('needs you · 这棵树 1/2 · 树 1/2');
+      await tui.waitFor('等你 · 这棵树 1/2 · 树 1/2');
 
       // t on 复现 bug: its old ask is closed, the check runs again and fails again.
       const before = (await failAsks(w, repro.id)).map((a) => a.id);

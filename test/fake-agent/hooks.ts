@@ -69,7 +69,14 @@ export interface HookResult {
 export function runHook(
   command: string,
   payload: unknown,
-  opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; kill?: AbortSignal },
+  opts: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    kill?: AbortSignal;
+    /** Called with the hook's process group as soon as it starts. */
+    onStart?: (group: number) => void;
+  },
 ): Promise<HookResult> {
   return new Promise((resolve) => {
     // Its own process group, so a kill reaches `capi` under the shell, as Claude's kill does.
@@ -79,6 +86,7 @@ export function runHook(
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
+    if (child.pid !== undefined) opts.onStart?.(child.pid);
     const killGroup = () => {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
