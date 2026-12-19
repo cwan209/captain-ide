@@ -79,6 +79,10 @@ pub struct ConnectorSecret {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_secret: Option<String>,
     pub redirect_uri: String,
+    /// The MCP server URL the tokens were issued for (RFC 8707 `resource`). The proxy sends them
+    /// only there, whatever connectors.json says now. Absent in files from before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

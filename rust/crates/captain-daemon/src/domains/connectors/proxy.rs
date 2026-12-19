@@ -13,7 +13,7 @@ use axum::routing::{any, get};
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 
-use super::Connectors;
+use super::{Connectors, valid_name};
 
 /// Request headers passed to the MCP server; everything else (cookies, Host…) stays here.
 const FORWARD_REQUEST: [&str; 5] = [
@@ -174,13 +174,6 @@ async fn callback(
     )
 }
 
-fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    name.len() <= 32
-        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)?
@@ -235,11 +228,9 @@ async fn proxy(
             }
         }
     };
-    let send = |token: &str| {
-        let mut r = c
-            .http
-            .request(parts.method.clone(), &stored.url)
-            .bearer_auth(token);
+    // To the URL the token was issued for (checked against connectors.json by `access`).
+    let send = |token: &str, url: &str| {
+        let mut r = c.http.request(parts.method.clone(), url).bearer_auth(token);
         for h in FORWARD_REQUEST {
             if let Some(v) = parts.headers.get(h) {
                 r = r.header(h, v.clone());
@@ -251,14 +242,14 @@ async fn proxy(
         r.send()
     };
     let upstream = async {
-        let token = c.access_token(&name, None).await?;
-        let first = send(&token).await.map_err(|e| e.to_string())?;
+        let (token, url) = c.access(&name, None).await?;
+        let first = send(&token, &url).await.map_err(|e| e.to_string())?;
         if first.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(first);
         }
         // A token revoked or expired early: refresh once and retry.
-        let token = c.access_token(&name, Some(&token)).await?;
-        send(&token).await.map_err(|e| e.to_string())
+        let (token, url) = c.access(&name, Some(&token)).await?;
+        send(&token, &url).await.map_err(|e| e.to_string())
     }
     .await;
     let upstream = match upstream {

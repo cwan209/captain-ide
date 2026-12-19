@@ -196,7 +196,7 @@ struct T {
     svc: Arc<Connectors>,
 }
 
-async fn setup() -> T {
+async fn fake_remote() -> Arc<Remote> {
     let remote = Arc::new(Remote::default());
     let rport = serve(
         Router::new()
@@ -205,6 +205,11 @@ async fn setup() -> T {
     )
     .await;
     *remote.base.lock().unwrap() = format!("http://127.0.0.1:{rport}");
+    remote
+}
+
+async fn setup() -> T {
+    let remote = fake_remote().await;
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
     let clock = Clock::fixed(1_000_000);
@@ -777,6 +782,99 @@ fn concurrent_atomic_writes_never_mix_or_leave_temp_files() {
     );
     let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
     assert_eq!(left.len(), 1, "temp files left behind");
+}
+
+fn set_url(t: &T, url: &str) {
+    let f = t.home.join("connectors.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    v["connectors"][0]["url"] = json!(url);
+    std::fs::write(&f, v.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn tokens_go_only_to_the_url_they_were_issued_for() {
+    let t = setup().await;
+    sign_in(&t).await;
+    let secret: Value =
+        serde_json::from_slice(&std::fs::read(t.home.join("secrets/connectors/atl.json")).unwrap())
+            .unwrap();
+    assert_eq!(secret["resource"], json!(t.remote.mcp()));
+    let port = proxy_port(&t).await;
+
+    // connectors.json now points elsewhere (a host that would take the token, even).
+    let other = fake_remote().await;
+    *other.valid.lock().unwrap() = "at-1".into();
+    set_url(&t, &other.mcp());
+    let (status, v, _) = through(&t, port, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).await;
+    assert_eq!(status, 502);
+    assert!(v.as_str().unwrap().contains("sign in again"), "{v}");
+    assert!(other.calls.lock().unwrap().is_empty());
+    // Nor a refresh carrying the new address as its resource.
+    t.clock.advance(3_600_000);
+    assert!(t.svc.access_token("atl", None).await.is_err());
+    assert_eq!(t.remote.refreshes(), 0);
+    assert!(other.calls.lock().unwrap().is_empty());
+    let c = first(&t);
+    assert_eq!(c.state, "error");
+    assert!(c.last_error.unwrap().contains("sign in again"));
+
+    // Signing in again binds the new address.
+    let p = sign_in_again(&t).await;
+    assert_eq!(p.status, 200, "{}", p.text);
+    assert_eq!(other.calls("/as/register").len(), 1);
+    let (status, _, _) = through(&t, port, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).await;
+    assert_eq!(status, 200);
+    // Discovery probe, handshake, the ping.
+    assert_eq!(other.calls("/v2/mcp").len(), 3);
+}
+
+#[tokio::test]
+async fn a_secret_from_before_the_binding_binds_on_first_use() {
+    let t = setup().await;
+    sign_in(&t).await;
+    let f = t.home.join("secrets/connectors/atl.json");
+    let mut s: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    s.as_object_mut().unwrap().remove("resource");
+    std::fs::write(&f, s.to_string()).unwrap();
+    assert_eq!(t.svc.access_token("atl", None).await.unwrap(), "at-1");
+    let s: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(s["resource"], json!(t.remote.mcp()));
+    set_url(&t, "https://elsewhere.example/mcp");
+    assert!(t.svc.access_token("atl", None).await.is_err());
+}
+
+#[test]
+fn bad_connectors_json_entries_are_left_out_but_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("connectors.json");
+    let entry = |name: &str, url: &str, tool: &str| json!({"name": name, "url": url, "roles": ["worker"], "autoApprove": [tool]});
+    let file = json!({"connectors": [
+        entry("ok", "https://mcp.example.com/v1", "search"),
+        entry("plain", "http://mcp.example.com/v1", "search"),
+        entry("Bad Name", "https://mcp.example.com/v1", "search"),
+        entry("tool", "https://mcp.example.com/v1", "post message"),
+        entry("local", "http://127.0.0.1:9/mcp", "search"),
+        entry("file", "file:///etc/passwd", "search"),
+    ]});
+    std::fs::write(&f, file.to_string()).unwrap();
+    let svc = Connectors::new(
+        dir.path().to_path_buf(),
+        Clock::fixed(0),
+        http(),
+        oauth::Remote::new(reqwest::Client::builder().no_proxy()).unwrap(),
+        Box::new(|| Some(1)),
+        Box::new(|_| None),
+    );
+    let names: Vec<String> = svc.list().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, vec!["ok", "local"]);
+    assert_eq!(
+        svc.set("plain", None, None).unwrap_err().code(),
+        ErrorCode::NotFound
+    );
+    // A change to a good entry keeps the bad ones in the file for the person to fix.
+    svc.set("ok", Some(vec![AgentRole::Captain]), None).unwrap();
+    let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(v["connectors"].as_array().unwrap().len(), 6);
 }
 
 /// `sign_in` for a connector already added.
