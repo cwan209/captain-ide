@@ -326,11 +326,19 @@ fn base_for(conn: &Connection, run: &RunRecord, first_total: f64) -> Result<f64>
     })
 }
 
-/// One row per agent session with what it cost (§8.3). Each run stores only its own spend, so a
-/// session's cost is the sum of its runs. Runs that never reported a cost count for nothing.
+/// One row per agent session with what it cost (§8.3), `n` sessions each. Each run stores only its
+/// own spend, so a session's cost is the sum of its runs. Runs that never reported a cost count for
+/// nothing. Deleted runs are gone, but what they spent is not refunded (#255): each delete's
+/// tombstone carries it per role, counted on the task the deleted subtree hung under (`NULL` once
+/// none survives).
 pub(crate) const SESSION_COSTS: &str =
-    "SELECT task_id, role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est
-  FROM runs WHERE cost_usd IS NOT NULL GROUP BY coalesce(session_ref, id)";
+    "SELECT task_id, role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est, 1 AS n
+  FROM runs WHERE cost_usd IS NOT NULL GROUP BY coalesce(session_ref, id)
+  UNION ALL
+  SELECT json_extract(e.payload, '$.costTaskId') AS task_id, json_extract(c.value, '$.role') AS role,
+    json_extract(c.value, '$.usd') AS usd, json_extract(c.value, '$.isEstimate') AS est,
+    json_extract(c.value, '$.sessions') AS n
+  FROM events e, json_each(e.payload, '$.retiredCosts') c WHERE e.type = 'task.deleted'";
 
 impl Core {
     /// A run row in `queued`. The daemon spawns after this commits.
@@ -697,8 +705,8 @@ impl Core {
             None => query(
                 &self.conn,
                 &format!(
-                    "SELECT role, task_id IS NULL AS no_task, sum(usd) AS usd, max(est) AS est, count(*) AS n
-                     FROM ({SESSION_COSTS}) GROUP BY role, task_id IS NULL"
+                    "SELECT role, role = 'captain' AS no_task, sum(usd) AS usd, max(est) AS est, sum(n) AS n
+                     FROM ({SESSION_COSTS}) GROUP BY role"
                 ),
                 &[],
                 read,
@@ -711,7 +719,7 @@ impl Core {
                         "WITH RECURSIVE sub(id) AS (
                            SELECT ?1 UNION ALL SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id
                          )
-                         SELECT role, 0 AS no_task, sum(usd) AS usd, max(est) AS est, count(*) AS n
+                         SELECT role, 0 AS no_task, sum(usd) AS usd, max(est) AS est, sum(n) AS n
                          FROM ({SESSION_COSTS}) WHERE task_id IN (SELECT id FROM sub) GROUP BY role"
                     ),
                     &[&id],
@@ -746,7 +754,7 @@ impl Core {
                 other => return Err(crate::error::internal(format!("unknown role {other}"))),
             };
             add(slot, usd, est, n);
-            // A run with no task is Captain's own; anything on a task is the task's.
+            // Captain's runs have no task; anything else is task work, even once its task is deleted.
             add(
                 if no_task == 1 {
                     &mut captain
