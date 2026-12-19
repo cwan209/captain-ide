@@ -15,6 +15,7 @@ pub mod markdown;
 pub mod plan;
 pub mod plandata;
 pub mod planfetch;
+pub mod report;
 pub mod review;
 pub mod tree;
 
@@ -786,6 +787,7 @@ pub fn default_views() -> Vec<Box<dyn View>> {
         Box::new(tree::TreeView::default()),
         Box::new(plan::PlanTab::default()),
         Box::new(code::CodeView::default()),
+        Box::new(report::ReportTab::default()),
     ]
 }
 
