@@ -200,7 +200,16 @@ class FakeAgent {
   private async statusLine(): Promise<void> {
     const command = this.settings.statusLine?.command;
     if (this.headless || command === undefined) return;
-    const payload = { session_id: this.sessionId, cost: { total_cost_usd: this.costUsd } };
+    // The same context use the headless stream reports (20k of 200k), as Claude's statusLine has it.
+    const payload = {
+      session_id: this.sessionId,
+      cost: { total_cost_usd: this.costUsd },
+      context_window: {
+        total_input_tokens: 20000,
+        context_window_size: 200000,
+        used_percentage: 10,
+      },
+    };
     const r = await runHook(command, payload, {
       cwd: process.cwd(),
       env: process.env,

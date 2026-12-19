@@ -32,24 +32,36 @@
 
 - 假 agent：交互式会话的首条 prompt 也开启第一轮，`branch` 能匹配到它（只影响 pty 里的 Captain 脚本，
   `branch` 只在 captain-*.yaml 里用）。
-- harness：`IMPL=rust` 时默认 `CAPTAIN_CAPTAIN_TERMINAL=1`，测生产模式；还要老对话坞的 3 个用例显式写 `'0'` 并注明原因。
+- harness：`IMPL=rust` 时默认 `CAPTAIN_CAPTAIN_TERMINAL=1`，测生产模式；只有测 dock→终端切换的 `tui-v2/panel-follow` Captain 用例还固定在旧对话坞（`'0'`）。
 - 旧 `tui/tui-captain-term` 在 Rust capi 下跳过：T3 在 #237 里同时做了同样的事，并加了 v2 版 `tui-v2/captain-term`，合并时取了 T3 的。
-- 没删任何用例：见 §4。
+- **删掉了旧 TS TUI 的全部用例**（Luke 12/19 选"现在删"）：整个 `tui/`（10 个文件 28 个用例），以及 `asks/review-trees`、
+  `runs/cost` 里夹带的旧 TUI 断言。TS 版 `capi tui` 从此没有黑盒保护；v2 的对应用例在 `tui-v2/`。
+- `captain/dock` 改成两种模式都测：v1 headless、v2 终端，kill -9 恢复、只回来一个、Needs you 无残留、`captain say` 只许 Captain
+  说，v2 下再验证恢复后的进程收到下一条消息（G2 已补）。
+- `runs/cost` 第 1 个用例改成两种模式都测；v2 终端 Captain 的花费和上下文走 statusLine（假 agent 的 statusLine 现在带
+  `context_window`，和 headless 报的 20k/200k 一致），而上下文占比决定什么时候该 checkpoint（G5 已补）。
+- **修了一个真 bug**：Captain 第一条消息里的 task-sizing skill 有时是空的。原因：daemon 写默认 skill 用 tokio 的
+  `write_all`，返回时字节还没落盘，紧接着读到空文件。改成写临时文件、sync、hard link 到位（仍不覆盖 Luke 自己写的）。
+  单元测试在旧代码上必挂。
+- **发现一个真 bug，交给 T3/L3**：Rust daemon、Captain 为终端模式时，只要 Captain 是 daemon 起的（第一条消息、崩溃恢复、
+  checkpoint 轮换），在 `capi panel captain` 里打字到不了 Captain：supervisor 只在 run 被接管时才写入 pty，而 Captain 面板从不接管。
+  T3 的 `tui-v2/captain-term` 没测到，因为那里 Captain 是面板自己起的。`tui-v2/panel-follow` 的 Captain 用例仍固定在旧对话坞
+  （它测的就是 dock→终端切换）。
 
 ## 2. 缺口：v2 的关键路径没有用例
 
-| #   | 缺什么                                                                                      | 为什么要紧                                                                                                                                                                                                      | 建议                                                                               |
-| --- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| G1  | **CI 不跑 Rust daemon 的黑盒**                                                              | 规格不挡 Rust PR；回归只能靠集成线程手动发现                                                                                                                                                                    | 加 `blackbox-rust` job（`IMPL=rust CLI=rust`），先非必需，绿稳后进 required checks |
-| G2  | **终端 Captain 被 kill -9 后恢复**（resume 进 pty、历史在、只回来一个、Needs you 里没残留） | `captain/dock` 只在 headless 下测这个；12/15 Luke 就是被"Captain 不回话"坑的                                                                                                                                    | 把 dock 用例的恢复那半改成终端模式                                                 |
-| G3  | **`capi tui` 开着时 daemon 崩溃/重启**                                                      | mux 是独立进程，Captain pane 和 agent pane 要跟上 resume 出来的新 run。这是 v2 最典型的真机场景，目前零覆盖（tui-v2 里没有一个 kill9）                                                                          | 新用例：tui 开着 → kill -9 → start → 两个 pane 都重新连上、能打字                  |
-| G4  | **TS 写的 home 交给 Rust daemon**（里程碑 C）                                               | 迁移只在 Mac mini 手动演练（line M）。仓库里两套实现都在，黑盒能自动做：TS daemon 建任务/ask/评论/中断的 run → 停 → Rust daemon 起同一个 home → 迁移跑完、东西都在、run 被 resume；再验 TS 打开迁移后的库会拒绝 | 一个跨实现用例，只在 `IMPL=rust` 跑                                                |
-| G5  | **终端 Captain 的花费和上下文**                                                             | `runs/cost` 只断言 headless 的精确值；v2 是 statusLine 估算，没测过                                                                                                                                             | 改写 cost 第 1 个用例（假 Captain 脚本加 `spend`）                                 |
-| G6  | **网页版对 Rust daemon**                                                                    | e2e 是 mock 后端；黑盒只碰了网页端口的连接器回调。Rust 的 WS/网页服务没有自动化覆盖，只有 Mac mini 冒烟的"轻量网页检查"                                                                                         | 至少一个黑盒用例：网页端口握手 + 读任务 + 回答 ask（不需要浏览器，走 WS）          |
-| G7  | **TUI 里的 CAS 冲突**（"刚被别处改过，已刷新"）                                             | 旧 `tui-plan-edit` 有，tui-v2 改写时丢了；PR #189 修过的回归                                                                                                                                                    | 加回 task-page                                                                     |
-| G8  | Captain 回复并解决评论后在 plan 页折叠显示                                                  | 旧 `tui-plan-comments` 第 2 个，tui-v2 没有                                                                                                                                                                     | 小，可加进 panel-plan                                                              |
-| G9  | `^b a`（下一件等你的事）、`^b 1–9`、任务窗口里分屏的 shell 落在任务 worktree                | V2-RUST §4 的键位；mux 自己的 e2e 测了分屏/拖动/布局持久化，但"和任务挂钩"的部分没有                                                                                                                            | tui-v2 里补                                                                        |
-| G10 | V2-RUST §9 问题 #1 的"等你计数不一致"                                                       | 去重有测（no-repo），计数不一致的原因从没查过                                                                                                                                                                   | 先查原因再定                                                                       |
+| #   | 缺什么                                                                                                                          | 为什么要紧                                                                                                                                                                                                      | 建议                                                                               |
+| --- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| G1  | **CI 不跑 Rust daemon 的黑盒**                                                                                                  | 规格不挡 Rust PR；回归只能靠集成线程手动发现                                                                                                                                                                    | 加 `blackbox-rust` job（`IMPL=rust CLI=rust`），先非必需，绿稳后进 required checks |
+| G2  | ✅ 已补（`captain/dock` 两种模式）。**终端 Captain 被 kill -9 后恢复**（resume 进 pty、历史在、只回来一个、Needs you 里没残留） | `captain/dock` 只在 headless 下测这个；12/15 Luke 就是被"Captain 不回话"坑的                                                                                                                                    | 把 dock 用例的恢复那半改成终端模式                                                 |
+| G3  | **`capi tui` 开着时 daemon 崩溃/重启**                                                                                          | mux 是独立进程，Captain pane 和 agent pane 要跟上 resume 出来的新 run。这是 v2 最典型的真机场景，目前零覆盖（tui-v2 里没有一个 kill9）                                                                          | 新用例：tui 开着 → kill -9 → start → 两个 pane 都重新连上、能打字                  |
+| G4  | **TS 写的 home 交给 Rust daemon**（里程碑 C）                                                                                   | 迁移只在 Mac mini 手动演练（line M）。仓库里两套实现都在，黑盒能自动做：TS daemon 建任务/ask/评论/中断的 run → 停 → Rust daemon 起同一个 home → 迁移跑完、东西都在、run 被 resume；再验 TS 打开迁移后的库会拒绝 | 一个跨实现用例，只在 `IMPL=rust` 跑                                                |
+| G5  | ✅ 已补（`runs/cost`）。**终端 Captain 的花费和上下文**                                                                         | `runs/cost` 只断言 headless 的精确值；v2 是 statusLine 估算，没测过                                                                                                                                             | 改写 cost 第 1 个用例（假 Captain 脚本加 `spend`）                                 |
+| G6  | **网页版对 Rust daemon**                                                                                                        | e2e 是 mock 后端；黑盒只碰了网页端口的连接器回调。Rust 的 WS/网页服务没有自动化覆盖，只有 Mac mini 冒烟的"轻量网页检查"                                                                                         | 至少一个黑盒用例：网页端口握手 + 读任务 + 回答 ask（不需要浏览器，走 WS）          |
+| G7  | **TUI 里的 CAS 冲突**（"刚被别处改过，已刷新"）                                                                                 | 旧 `tui-plan-edit` 有，tui-v2 改写时丢了；PR #189 修过的回归                                                                                                                                                    | 加回 task-page                                                                     |
+| G8  | Captain 回复并解决评论后在 plan 页折叠显示                                                                                      | 旧 `tui-plan-comments` 第 2 个，tui-v2 没有                                                                                                                                                                     | 小，可加进 panel-plan                                                              |
+| G9  | `^b a`（下一件等你的事）、`^b 1–9`、任务窗口里分屏的 shell 落在任务 worktree                                                    | V2-RUST §4 的键位；mux 自己的 e2e 测了分屏/拖动/布局持久化，但"和任务挂钩"的部分没有                                                                                                                            | tui-v2 里补                                                                        |
+| G10 | V2-RUST §9 问题 #1 的"等你计数不一致"                                                                                           | 去重有测（no-repo），计数不一致的原因从没查过                                                                                                                                                                   | 先查原因再定                                                                       |
 
 ## 3. 层不对 / 重复
 
@@ -58,14 +70,12 @@
 - `captain/checkpoint` 切到终端模式后和 `captain/terminal-default` 的轮换部分重叠；保留两者，terminal-default 还管 inbox 打标和 `takenOver=false`。
 - `tui-t3` 的方向键（CSI/SS3）：v2 里按键解码归 mux，应该在 `captain-mux` 测，不在黑盒。
 
-## 4. 为什么没开"删用例"的 PR
+## 4. 删除
 
-真正"v2 过时"的 6 个，加上 21 个已有 tui-v2 改写的旧 TUI 用例，**测的都是 TS 版 `capi tui`，而那正是 Luke 现在每天在用的安装**。
-TS 冻结但还允许修 bug，这些用例是它唯一的回归网。按 V2-RUST §8 R7，它们应该和 `packages/tui` 在切换时一起删。
-现在删能让 `blackbox` job 快一些，但丢掉 TS TUI 的保护。这个取舍交给 Luke。
+旧 TS TUI 的用例已按 Luke 的选择删除（见 §1）。§5 表里标 🗑 / ♊ 的 `tui/` 行就是删掉的那些，留在表里备查。
 
-`captain/dock` 的 headless 专属断言同理：Rust 里的 headless 对话坞现在只为测试存在（生产默认终端）。
-建议 L3 在终端 Captain 的恢复用例（G2）补上后，把 Rust 的 headless 模式删掉，再删这些断言；TS 版不动。
+`captain/dock` 的 headless 部分：Rust 里的 headless 对话坞现在只为 TS 兼容和测试存在（生产默认终端）。
+建议 L3 决定是否从 Rust 删掉 headless 模式；删了以后这个用例在 Rust 下只剩终端那一支。
 
 ## 5. 逐个用例
 
