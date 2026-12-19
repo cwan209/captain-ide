@@ -101,6 +101,48 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.endedAt).toBeNull();
     });
 
+    test("automatic messages wait while the person has the terminal; the person's own still go (§6.2)", async () => {
+      const w = await world({ agents: { worker: 'answer', captain: 'captain-relay' } });
+      servers.push(`${w.home}/mux/sock`);
+      const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Relay task'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
+      await tui.waitFor('Relay task');
+      tui.write('\r');
+      await tui.waitFor('Ready.');
+      tui.write(`${PREFIX}${DOWN}`);
+      await until(async () => ((await takenOver(w, run.id)) ? true : undefined));
+
+      const got = (text: string): boolean =>
+        w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes(text));
+      // Captain relays to the worker (as an agent, not the person): it is held.
+      await w.capJson`captain send ${'relay it'}`;
+      await until(async () => {
+        const { items } = await w.capJson<{ items: { body: string }[] }>`captain history`;
+        return items.some((m) => m.body.includes('Relayed.')) ? true : undefined;
+      });
+      // The person's own message still goes, and after it the relay has still not.
+      const sent = await w.capJson<{
+        outcome: string;
+      }>`run send ${run.id} --text ${'mine, while I type'}`;
+      expect(sent.outcome).toBe('delivered');
+      await until(() => (got('mine, while I type') ? true : undefined));
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(got('Captain says')).toBe(false);
+
+      // Hand-back delivers what waited, through the inbox as before.
+      tui.write(`${PREFIX}${UP}`);
+      await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
+      await until(() => (got('Captain says') ? true : undefined));
+      const relayed = w
+        .agentLog()
+        .find((e) => e.t === 'input' && String(e['text']).includes('Captain says'));
+      expect(relayed?.['via']).toBe('socket');
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
     test('a run that asks for focus reports is still handed back when focus leaves (#250)', async () => {
       // Claude Code turns focus reports on itself: leaving the pane then sends the run a focus
       // report too, which must not read as typing and take the run straight back.
