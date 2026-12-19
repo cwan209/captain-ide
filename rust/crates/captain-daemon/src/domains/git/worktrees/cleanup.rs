@@ -1,0 +1,338 @@
+//! Dirty checks, removal, purge and orphan scans of worktrees and plain directories (§5.9).
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use captain_core::{CleanupItemKind, CleanupJob};
+use captain_protocol::{CaptainError, ErrorCode};
+use serde_json::json;
+
+use super::pin::refs;
+use super::state::plain_files;
+use super::{
+    DirtyDir, PurgeResult, SubtreeWorktrees, Worktrees, exists, filter_overrides, internal,
+};
+
+impl Worktrees {
+    /// `-c` overrides that switch off every filter driver configured, for calls that only read a
+    /// working tree (status). Checkout and merge keep them: they are the person's own (LFS), from
+    /// the config the pin makes git read.
+    pub async fn no_filters(&self, cwd: &Path) -> Vec<String> {
+        let r = self
+            .raw(
+                cwd,
+                &["config", "--name-only", "--get-regexp", "^filter\\."],
+            )
+            .await;
+        filter_overrides(&r.stdout)
+    }
+
+    /// Uncommitted and untracked files in a worktree; empty when it is gone.
+    pub async fn dirty_files(&self, path: &Path) -> Result<Vec<String>, CaptainError> {
+        if !exists(path) {
+            return Ok(Vec::new());
+        }
+        let mut args = self.no_filters(path).await;
+        args.extend(["status", "--porcelain=v1", "--untracked-files=all"].map(str::to_owned));
+        let out = self.g(path, &refs(&args)).await?;
+        Ok(if out.is_empty() {
+            Vec::new()
+        } else {
+            out.lines()
+                .map(|l| l.get(3..).unwrap_or("").to_owned())
+                .collect()
+        })
+    }
+
+    pub async fn inspect(&self, task_ref: &str) -> Result<SubtreeWorktrees, CaptainError> {
+        let recs = self.store().query(|c| c.worktrees_in_subtree(task_ref))?;
+        let mut out = SubtreeWorktrees::default();
+        let task = self.task(task_ref)?;
+        let own = self.path_for(&task.id);
+        if task.parent_id.is_none() && task.no_repo && exists(Path::new(&own)) {
+            out.plain = Some(DirtyDir {
+                files: plain_files(Path::new(&own), 20),
+                path: own,
+            });
+        }
+        let Some(first) = recs.first() else {
+            return Ok(out);
+        };
+        // A tree has one repository (core refuses changing it once a worktree exists).
+        let repo = first.repo.clone();
+        out.repo = Some(repo.clone());
+        let repo_p = Path::new(&repo);
+        let base = self.default_ref(repo_p).await;
+        // A subtask's branch merged into its parent's branch is safe to drop with it: the parent
+        // keeps those commits (#255: "2 个分支未合并" after the daemon had merged both).
+        let mut bases = vec![base];
+        let parent_wt = match &task.parent_id {
+            Some(parent) => self.record_of(parent)?,
+            None => None,
+        };
+        if let Some(pw) = parent_wt
+            && self.branch_exists(repo_p, &pw.branch).await
+        {
+            bases.push(format!("refs/heads/{}", pw.branch));
+        }
+        for w in recs {
+            if w.removed_at.is_none() && exists(Path::new(&w.path)) {
+                let files = self.dirty_files(Path::new(&w.path)).await?;
+                if !files.is_empty() {
+                    out.dirty.push(DirtyDir {
+                        path: w.path.clone(),
+                        files,
+                    });
+                }
+                out.live.push(w.clone());
+            }
+            if !self.branch_exists(repo_p, &w.branch).await {
+                continue;
+            }
+            let mut merged = false;
+            for b in &bases {
+                let anc = self
+                    .raw(
+                        repo_p,
+                        &[
+                            "merge-base",
+                            "--is-ancestor",
+                            &format!("refs/heads/{}", w.branch),
+                            b,
+                        ],
+                    )
+                    .await;
+                if anc.code == 0 {
+                    merged = true;
+                    break;
+                }
+            }
+            if merged {
+                out.merged.push(w.branch);
+            } else {
+                out.unmerged.push(w.branch);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Refuse unless clean or forced (§5.9): uncommitted work is never removed silently.
+    pub fn refuse_dirty(state: &SubtreeWorktrees, force: bool) -> Result<(), CaptainError> {
+        if force || state.dirty.is_empty() {
+            return Ok(());
+        }
+        let paths: Vec<&str> = state.dirty.iter().map(|d| d.path.as_str()).collect();
+        Err(CaptainError::new(
+            ErrorCode::Forbidden,
+            format!(
+                "{} worktree(s) have uncommitted changes: {}",
+                state.dirty.len(),
+                paths.join(", ")
+            ),
+        )
+        .with_hint("commit or stash them, or pass --force to remove them anyway")
+        .with_data(json!({ "dirtyWorktrees": state.dirty })))
+    }
+
+    fn require_owned(&self, path: &Path) -> Result<(), CaptainError> {
+        if self.is_owned(path) {
+            Ok(())
+        } else {
+            Err(internal(format!(
+                "{} is not under {}",
+                path.display(),
+                self.d.worktrees_dir.display()
+            )))
+        }
+    }
+
+    async fn removed(&self, path: &Path) {
+        if let Some(f) = &self.d.on_removed {
+            f(path.to_path_buf()).await;
+        }
+    }
+
+    /// Remove a tree's plain directory (§15.2): no git is involved, whatever encloses it.
+    pub async fn remove_plain(&self, path: &Path) -> Result<(), CaptainError> {
+        self.require_owned(path)?;
+        remove_all(path)?;
+        self.removed(path).await;
+        tracing::info!(path = %path.display(), "plain directory removed");
+        Ok(())
+    }
+
+    /// The repository a task's tree works in, for showing it (task.delete --dry-run): `None` for
+    /// a tree without one, or when its repository doesn't resolve.
+    pub async fn repo_of_tree(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
+        let root = self.root_of(task_id)?;
+        if root.no_repo {
+            return Ok(None);
+        }
+        Ok(self.resolve_repo(root.repo.as_deref()).await.ok())
+    }
+
+    /// A task's tree's plain directory, when the tree works in no repository; not made here.
+    pub fn plain_path_of(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
+        let root = self.root_of(task_id)?;
+        Ok(root.no_repo.then(|| self.path_for(&root.id)))
+    }
+
+    /// Files under a plain directory, relative and sorted, at most `limit` (code.tree).
+    #[must_use]
+    pub fn list_plain(path: &Path, limit: usize) -> Vec<String> {
+        plain_files(path, limit)
+    }
+
+    /// `path` is the plain directory of a tree without a repository (§15.2).
+    #[must_use]
+    pub fn is_plain_path(&self, path: &Path) -> bool {
+        self.is_owned(path)
+            && path
+                .file_name()
+                .is_some_and(|n| self.is_plain_dir_of(&n.to_string_lossy()))
+    }
+
+    /// Remove one worktree directory (archive or a delete's cleanup). The branch stays.
+    pub async fn remove(&self, path: &Path, force: bool) -> Result<(), CaptainError> {
+        self.require_owned(path)?;
+        let Some(repo) = self.repo_of_worktree(path).await? else {
+            // Neither a row nor git knows it: only a directory is left.
+            remove_all(path)?;
+            self.removed(path).await;
+            return Ok(());
+        };
+        let repo_p = Path::new(&repo);
+        if exists(path) {
+            let p = path.to_string_lossy();
+            let mut args = vec!["worktree", "remove"];
+            if force {
+                args.push("--force");
+            }
+            args.push(&p);
+            let r = self.raw(repo_p, &args).await;
+            if r.code != 0 && exists(path) {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!("git could not remove {p}: {}", r.stderr.trim()),
+                ));
+            }
+        }
+        self.g(repo_p, &["worktree", "prune"]).await?;
+        self.removed(path).await;
+        tracing::info!(path = %path.display(), "worktree removed");
+        Ok(())
+    }
+
+    /// Archive: every live worktree of the subtree goes; rows stay with their branches.
+    pub async fn remove_subtree(
+        &self,
+        state: &SubtreeWorktrees,
+        force: bool,
+    ) -> Result<usize, CaptainError> {
+        for w in &state.live {
+            self.remove(Path::new(&w.path), force).await?;
+            self.store()
+                .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;
+        }
+        Ok(state.live.len())
+    }
+
+    /// `<repo>::<branch>` from [`branch_target`], or a bare branch name of the workspace's
+    /// repository.
+    pub async fn delete_branch(&self, target: &str) -> Result<(), CaptainError> {
+        let (repo, name) = match target.rsplit_once("::") {
+            Some((r, n)) => (r.to_owned(), n),
+            None => (self.repo_for(None).await?, target),
+        };
+        let repo_p = Path::new(&repo);
+        if !self.branch_exists(repo_p, name).await {
+            return Ok(());
+        }
+        self.g(repo_p, &["branch", "-D", name]).await?;
+        Ok(())
+    }
+
+    /// Worktree and branch items of a delete's cleanup job (§5.9 step 3); files are the runs
+    /// domain's.
+    pub async fn purge(&self, job: &CleanupJob) -> Vec<PurgeResult> {
+        let mut out = Vec::new();
+        for item in &job.items {
+            if item.done {
+                continue;
+            }
+            let r = match item.kind {
+                CleanupItemKind::Worktree => self.remove(Path::new(&item.target), true).await,
+                CleanupItemKind::Branch => self.delete_branch(&item.target).await,
+                _ => continue,
+            };
+            out.push(PurgeResult {
+                target: item.target.clone(),
+                error: r.err().map(|e| e.body.message),
+            });
+        }
+        out
+    }
+
+    /// Remove one orphaned worktree directory, after checking again that it still is one.
+    pub async fn remove_orphan(&self, path: &Path) -> Result<bool, CaptainError> {
+        if !self.orphans()?.iter().any(|p| Path::new(p) == path) {
+            return Ok(false);
+        }
+        let repo = self.repo_of_worktree(path).await?;
+        let p = path.to_string_lossy();
+        // Registered with the repository: let git drop it; otherwise it is just a directory.
+        if let Some(r) = &repo {
+            self.raw(Path::new(r), &["worktree", "remove", "--force", &p])
+                .await;
+        }
+        remove_all(path)?;
+        if let Some(r) = &repo {
+            self.raw(Path::new(r), &["worktree", "prune"]).await;
+        }
+        self.removed(path).await;
+        Ok(true)
+    }
+
+    /// Directories under the worktrees directory no task accounts for (§5.9 step 4). Listed,
+    /// never deleted: a wrong guess would destroy work.
+    pub fn orphans(&self) -> Result<Vec<String>, CaptainError> {
+        let Ok(rd) = std::fs::read_dir(&self.d.worktrees_dir) else {
+            return Ok(Vec::new());
+        };
+        let mut names: Vec<String> = rd
+            .filter_map(Result::ok)
+            // Only real directories: a link would hand `git worktree remove --force` and the
+            // removal below a path outside the worktrees directory.
+            .filter(|e| std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let known: HashSet<String> = self
+            .store()
+            .query(captain_core::Core::worktrees_all)?
+            .into_iter()
+            .filter(|w| w.removed_at.is_none())
+            .map(|w| w.path)
+            .collect();
+        Ok(names
+            .into_iter()
+            .filter(|n| !self.is_plain_dir_of(n))
+            .map(|n| self.path_for(&n))
+            .filter(|p| !known.contains(p))
+            .collect())
+    }
+
+    /// `name` is a top-level task without a repository: the directory is its tree's (§15.2).
+    fn is_plain_dir_of(&self, name: &str) -> bool {
+        self.task(name)
+            .is_ok_and(|t| t.id == name && t.parent_id.is_none() && t.no_repo)
+    }
+}
+
+fn remove_all(path: &Path) -> Result<(), CaptainError> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(internal(format!("rm {}: {e}", path.display()))),
+    }
+}
