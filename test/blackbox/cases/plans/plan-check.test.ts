@@ -3,7 +3,7 @@
 import type { CommentThread, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -168,12 +168,14 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
       .map((e) => String(e['text']));
     expect(captainInputs.filter((t) => t.startsWith('[agent] Run '))).toEqual([]);
     // #256: fixing its own draft without asking is the default, never an order over the person's
-    // own words about these findings.
+    // own words about these findings. Only the Rust daemon has it: the TS one is frozen.
     const heard = captainInputs.find((t) => t.includes('Plan check of')) ?? '';
     expect(heard).toContain('act on the findings now');
-    expect(heard).toContain(
-      'If the person already told you how to handle check findings on this plan',
-    );
+    if (IMPL === 'rust') {
+      expect(heard).toContain(
+        'If the person already told you how to handle check findings on this plan',
+      );
+    }
     // Submitting still filed the review for the person.
     const asks = await w.capJson<{ items: { kind: string }[] }>`ask list --task-id ${r?.id ?? ''}`;
     expect(asks.items.map((a) => a.kind)).toContain('plan_review');
