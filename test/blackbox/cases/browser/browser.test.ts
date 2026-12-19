@@ -209,12 +209,18 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         await w.capJson`browser release ${root.id}`;
         expect((await sh(`browser goto ${b} ${site}/`)).code).toBe(0);
 
-        // The panel's frame feed: a JPEG for the person.
-        const frame = await w.capJson<{
+        // The panel's frame feed: a JPEG for the person. The first call starts the screencast and
+        // never waits (requests on a connection answer in order), so the panel polls.
+        interface Frame {
           seq: number;
           data: string;
           control: string;
-        }>`call browser.frame --params ${JSON.stringify({ tab: b })}`;
+        }
+        let frame: Frame = { seq: 0, data: '', control: '' };
+        for (let i = 0; i < 50 && frame.seq === 0; i++) {
+          frame = await w.capJson<Frame>`call browser.frame --params ${JSON.stringify({ tab: b })}`;
+          if (frame.seq === 0) await new Promise((r) => setTimeout(r, 200));
+        }
         expect(frame.seq).toBeGreaterThan(0);
         expect(Buffer.from(frame.data, 'base64').subarray(0, 2).toString('hex')).toBe('ffd8');
 
