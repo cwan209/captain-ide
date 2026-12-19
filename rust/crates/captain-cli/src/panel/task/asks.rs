@@ -462,7 +462,7 @@ impl NeedsYou {
             return self.message_height();
         };
         let inner = usize::from(width.saturating_sub(2)).max(1);
-        let lines: usize = body_of(a)
+        let lines: usize = body_of(d, a)
             .iter()
             .flat_map(|b| b.split('\n'))
             .map(|l| l.width().div_ceil(inner).max(1))
@@ -524,7 +524,7 @@ impl NeedsYou {
                 format!("这棵树 {}/{}{trees}", p.in_tree, p.of_tree)
             },
         );
-        let body: Vec<String> = body_of(a)
+        let body: Vec<String> = body_of(data, a)
             .iter()
             .flat_map(|b| b.split('\n').map(str::to_owned).collect::<Vec<_>>())
             .collect();
@@ -582,11 +582,18 @@ fn take_over(run: &str) -> Effect {
     ])
 }
 
-fn body_of(a: &Ask) -> Vec<String> {
+fn body_of(d: &Data, a: &Ask) -> Vec<String> {
     if a.kind == "permission" && !decidable_in_captain(a) {
-        terminal_first(&a.body)
-    } else {
-        vec![a.body.clone()]
+        return terminal_first(&a.body);
+    }
+    // A failed check leads with the node's verdict, as the tree shows it.
+    let verdict = (a.kind == "verify_fail")
+        .then(|| a.task_id.as_deref().and_then(|t| d.node(t)))
+        .flatten()
+        .and_then(verdict_text);
+    match verdict {
+        Some(v) => vec![format!("verdict {v}"), a.body.clone()],
+        None => vec![a.body.clone()],
     }
 }
 

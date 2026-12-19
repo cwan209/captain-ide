@@ -123,8 +123,14 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // Nothing was decided in Captain: the dialog in the terminal is what answers.
       const asks = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
       expect(asks.items.every((a) => a.state !== 'answered')).toBe(true);
-      // The keyboard is in the agent pane now: answering the dialog there hands the run back.
+      // The keyboard is in the agent pane now: the dialog is answered there. The agent asks again
+      // (Write: /etc/hosts); keys typed after the daemon handed the run back take it again (#205).
       tui.write('1\r');
+      await tui.waitFor((x) => x.includes('Write') && x.includes('Do you want to proceed?'));
+      tui.write('1\r');
+      await tui.waitFor('Done asking for permissions.');
+      // Back to the page: leaving the terminal hands the run back.
+      tui.write(`${PREFIX}\x1b[D`);
       const back = await until(async () => {
         const r = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
         return r.takenOver ? undefined : r;
