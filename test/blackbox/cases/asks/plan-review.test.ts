@@ -37,7 +37,7 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     // Captain drafts it: a plan the person drafted has no Captain to send it back to.
     await asCaptain(
       w,
-      'R=$(capi task new "Ship login" --json | node "$FAKE_AGENT_DIR/jget.ts" data.task.id) && capi task new API --parent "$R" --brief "Add /login" --acceptance "200 on good creds" --json && capi plan submit "$R" --note "look at the API" --json',
+      'R=$(capi task new "Ship login" --json | node "$FAKE_AGENT_DIR/jget.ts" data.task.id) && capi task new API --parent "$R" --brief "Add /login" --acceptance "200 on good creds" --json && capi plan prose "$R" --prose "API first." --expect-version 0 --json && capi plan submit "$R" --note "look at the API" --json',
     );
     const top = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
     const root = top.find((t) => t.title === 'Ship login');

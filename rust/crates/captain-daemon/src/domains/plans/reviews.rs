@@ -7,6 +7,9 @@
 //! approve (Luke 12/17: Captain says it is done, then the review opens). As a net for a Captain
 //! that forgets, the end of each Captain turn files reviews for trees changed since their last
 //! review closed. Approving its drafts, cancelling or archiving the root closes its review.
+//! That net first reminds Captain to write the prose and submit, and files only the next time
+//! its turn ends without a change: filed straight away, the review reached the person with no
+//! prose and no plan check, and the planning stage looked skipped (Luke 12/20).
 //! Answering a review instead of approving it is "send back": the note goes to Captain, the tree
 //! stays a draft until it submits again.
 
@@ -59,6 +62,8 @@ pub struct PlanReviews {
     store: Arc<Store>,
     comments: Arc<CommentRouting>,
     subs: Mutex<Vec<Subscription>>,
+    /// Draft trees Captain was reminded to submit, with the tree's change time then.
+    reminded: Mutex<HashMap<String, String>>,
 }
 
 /// What a committed batch asks of the reviews, picked under the store lock.
@@ -80,6 +85,7 @@ impl PlanReviews {
             store,
             comments,
             subs: Mutex::new(Vec::new()),
+            reminded: Mutex::new(HashMap::new()),
         })
     }
 
@@ -104,6 +110,16 @@ impl PlanReviews {
                 .into_iter()
                 .find(|a| a.state == AskState::Open);
             let by_person = drafted_by_person(c, &tree.root.task.id)?;
+            if call.caller.actor == "captain" && !by_person && lacks_prose(c, &tree.root.task.id)? {
+                let id = short_id(&tree.root.task.id);
+                return Err(CaptainError::new(
+                    ErrorCode::Validation,
+                    format!("the plan {id} has subtasks but no prose: write it before you submit"),
+                )
+                .with_hint(format!(
+                    "capi plan prose {id} --prose-file <file> --expect-version <v from capi plan show {id} --json> (goal, approach, trade-offs, risks), then submit again"
+                )));
+            }
             Ok((tree, open, by_person))
         })?;
         let body = review_body(&tree.root, p.note.as_deref(), by_person);
@@ -155,8 +171,10 @@ impl PlanReviews {
         })
     }
 
-    fn file_missing(&self) -> Result<(), CaptainError> {
-        let due: Vec<TaskNode> = self.store.query(|c| {
+    /// The end of a Captain turn: a changed, unsubmitted Captain draft gets a reminder the first
+    /// time and its review the next. Returns the reminders to send.
+    fn file_missing(&self) -> Result<Vec<String>, CaptainError> {
+        let due: Vec<DraftTree> = self.store.query(|c| {
             let mut due = Vec::new();
             for tree in draft_roots(c)?.into_values() {
                 // The net is for Captain's plans; a person's own draft is reviewed when they
@@ -175,11 +193,25 @@ impl PlanReviews {
                 if last_closed.is_some_and(|t| *t > tree.changed_at) {
                     continue;
                 }
-                due.push(tree.root);
+                due.push(tree);
             }
             Ok(due)
         })?;
-        for root in due {
+        let mut reminders = Vec::new();
+        let mut files = Vec::new();
+        {
+            let mut reminded = self.reminded.lock().unwrap_or_else(PoisonError::into_inner);
+            for tree in due {
+                if reminded.get(&tree.root.task.id) == Some(&tree.changed_at) {
+                    reminded.remove(&tree.root.task.id);
+                    files.push(tree.root);
+                } else {
+                    reminders.push(reminder(&tree.root));
+                    reminded.insert(tree.root.task.id.clone(), tree.changed_at);
+                }
+            }
+        }
+        for root in files {
             let cp = CreateAskParams {
                 body: review_body(&root, None, false),
                 task_id: Some(root.task.id.clone()),
@@ -190,7 +222,7 @@ impl PlanReviews {
             self.store
                 .command_as("system", |c, ctx| c.ask_create(ctx, &cp))?;
         }
-        Ok(())
+        Ok(reminders)
     }
 
     /// Reviews whose plan is no longer a live draft: approved → answered, otherwise dismissed.
@@ -551,6 +583,31 @@ fn drafted_by_person(c: &Core, root_id: &str) -> Result<bool, CaptainError> {
     Ok(true)
 }
 
+/// A tree with subtasks whose top-level task has no prose yet.
+fn lacks_prose(c: &Core, root_id: &str) -> Result<bool, CaptainError> {
+    let tree = c.task_tree(&TaskTreeParams {
+        root_id: Some(root_id.to_owned()),
+        ..TaskTreeParams::default()
+    })?;
+    if tree.nodes.iter().filter(|n| is_live_node(n)).count() < 2 {
+        return Ok(false);
+    }
+    let prose = c
+        .plan_get(root_id)?
+        .plan
+        .map(|p| p.prose)
+        .unwrap_or_default();
+    Ok(prose.trim().is_empty())
+}
+
+fn reminder(root: &TaskNode) -> String {
+    let id = short_id(&root.task.id);
+    format!(
+        "[plan not submitted] Your draft plan \"{}\" ({id}) changed in your last turn, but you did not submit it: the person has not been asked to review it and no plan check ran. If the tree is complete, write its prose unless it has some (`capi plan prose {id} --prose-file <file> --expect-version <v from capi plan show {id} --json>`: goal, approach, trade-offs, risks), then run `capi plan submit {id} --note \"<what to look at>\"` and act on the plan check as usual. If you are still building it or waiting for the person, reply \"ok\": it goes to their Needs you as it is when your next turn ends.",
+        root.task.title
+    )
+}
+
 /// `/approv|批准/i`.
 fn asks_for_approval(body: &str) -> bool {
     body.to_lowercase().contains("approv") || body.contains("批准")
@@ -603,8 +660,14 @@ impl Domain for PlanReviews {
             if run.role == RunRole::Captain && run.state == RunState::Idle {
                 let me = Arc::clone(&me);
                 tokio::spawn(async move {
-                    if let Err(err) = me.file_missing() {
+                    let reminders = me.file_missing().unwrap_or_else(|err| {
                         tracing::warn!(error = %err, "could not file plan reviews");
+                        Vec::new()
+                    });
+                    for text in reminders {
+                        if let Err(err) = me.rt.run_control().notify_captain(&text).await {
+                            tracing::warn!(error = %err, "could not remind Captain to submit a plan");
+                        }
                     }
                 });
             }
@@ -686,11 +749,29 @@ mod tests {
         (captain, root)
     }
 
+    async fn write_prose(h: &Harness, captain: &crate::caller::Caller, root: &str) {
+        h.call_as(
+            captain,
+            "plan.setProse",
+            json!({"id": root, "prose": "### Goal\nship it", "expectVersion": 0}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    }
+
     async fn submit(
         h: &Harness,
         captain: &crate::caller::Caller,
         params: serde_json::Value,
     ) -> serde_json::Value {
+        let root = params["id"].as_str().unwrap().to_owned();
+        let has_prose = h.ok("plan.get", json!({"id": root})).await["plan"]["prose"]
+            .as_str()
+            .is_some_and(|p| !p.is_empty());
+        if !has_prose {
+            write_prose(h, captain, &root).await;
+        }
         h.call_as(captain, "plan.submit", params, CallOptions::default())
             .await
             .unwrap()["ask"]
@@ -902,6 +983,20 @@ mod tests {
         h.rt.bus.emit(&RunChanged(idle.clone()));
         settle().await;
         let asks = h.ok("ask.list", json!({"taskId": root})).await;
+        assert!(
+            asks["items"].as_array().unwrap().is_empty(),
+            "a reminder first"
+        );
+        let notes = notified(&h);
+        assert!(
+            notes
+                .iter()
+                .any(|t| t.starts_with("[plan not submitted]") && t.contains("plan prose")),
+            "{notes:?}"
+        );
+        h.rt.bus.emit(&RunChanged(idle.clone()));
+        settle().await;
+        let asks = h.ok("ask.list", json!({"taskId": root})).await;
         assert_eq!(asks["items"].as_array().unwrap().len(), 1);
         h.rt.bus.emit(&RunChanged(idle));
         settle().await;
@@ -911,6 +1006,26 @@ mod tests {
             1,
             "one open review is enough"
         );
+    }
+
+    #[tokio::test]
+    async fn captain_submits_a_split_only_with_prose() {
+        let h = Harness::new(true).await;
+        let (captain, root) = captain_plan(&h).await;
+        let err = h
+            .call_as(
+                &captain,
+                "plan.submit",
+                json!({"id": root}),
+                CallOptions::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Validation);
+        assert!(err.message.contains("no prose"), "{}", err.message);
+        write_prose(&h, &captain, &root).await;
+        let ask = submit(&h, &captain, json!({"id": root})).await;
+        assert_eq!(ask["kind"], "plan_review");
     }
 
     #[test]
