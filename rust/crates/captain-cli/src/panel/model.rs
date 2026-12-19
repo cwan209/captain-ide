@@ -99,6 +99,85 @@ pub struct Run {
     pub taken_over: bool,
 }
 
+/// Captain's status line in the sidebar: its pane is a real terminal, with no room of its own for
+/// the model or the last checkpoint (V2-RUST §4.3, T3).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Captain {
+    pub mode: String,
+    pub pending_turns: u64,
+    pub last_checkpoint_at: Option<String>,
+    pub run: Option<CaptainRun>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainRun {
+    pub state: String,
+    pub model: String,
+    pub ctx_pct: Option<f64>,
+}
+
+impl Captain {
+    /// `captain 💤 · opus · ctx 40% · checkpoint 3 分钟前`, as the TS TUI's header had it.
+    #[must_use]
+    pub fn label(&self, now_s: i64) -> String {
+        self.parts(now_s).join(" · ")
+    }
+
+    /// The label's parts, so a narrow pane breaks the line between them, never inside one.
+    #[must_use]
+    pub fn parts(&self, now_s: i64) -> Vec<String> {
+        if self.mode == "off" || self.mode.is_empty() {
+            return vec!["captain ⚫ 未启动".into()];
+        }
+        let state = self.run.as_ref().map_or("", |r| r.state.as_str());
+        let busy = state == "working" || state == "starting" || self.pending_turns > 0;
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(r) = &self.run {
+            if !r.model.is_empty() {
+                parts.push(r.model.clone());
+            }
+            if let Some(p) = r.ctx_pct {
+                parts.push(format!("ctx {}%", p.round()));
+            }
+        }
+        if let Some(at) = self.last_checkpoint_at.as_deref().and_then(unix_seconds) {
+            parts.push(format!("checkpoint {}", ago(now_s - at)));
+        }
+        parts.insert(0, format!("captain {}", if busy { "🔄" } else { "💤" }));
+        parts
+    }
+}
+
+/// "3 分钟前" from seconds elapsed.
+#[must_use]
+pub fn ago(s: i64) -> String {
+    let s = s.max(0);
+    match s {
+        0..60 => "刚刚".into(),
+        60..3600 => format!("{} 分钟前", s / 60),
+        3600..86_400 => format!("{} 小时前", s / 3600),
+        _ => format!("{} 天前", s / 86_400),
+    }
+}
+
+/// Seconds since 1970 of a protocol timestamp (`2026-12-19T06:56:23.866Z`, always UTC).
+#[must_use]
+pub fn unix_seconds(t: &str) -> Option<i64> {
+    let num = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    // Days from the civil date (H. Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Data {
     /// Depth-first, as `task.tree` returns them.
@@ -113,6 +192,7 @@ pub struct Data {
     /// Events seen per entity kind since the panel started: views that fetch their own data
     /// (plan docs, comments, a node's detail) refetch when the count of their kind moves.
     pub bumps: HashMap<String, u64>,
+    pub captain: Option<Captain>,
 }
 
 impl Data {
@@ -196,6 +276,37 @@ pub fn icon_of(d: &Data, n: &Node) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn captain_label_has_model_context_and_checkpoint() {
+        use super::{Captain, CaptainRun, unix_seconds};
+        let at = "2026-12-19T06:56:23.866Z";
+        assert_eq!(unix_seconds(at), Some(1_797_663_383));
+        let c = Captain {
+            mode: "terminal".into(),
+            pending_turns: 0,
+            last_checkpoint_at: Some(at.into()),
+            run: Some(CaptainRun {
+                state: "idle".into(),
+                model: "opus".into(),
+                ctx_pct: Some(41.6),
+            }),
+        };
+        let now = 1_797_663_383 + 190;
+        assert_eq!(
+            c.label(now),
+            "captain 💤 · opus · ctx 42% · checkpoint 3 分钟前"
+        );
+        assert_eq!(
+            c.label(now - 180),
+            "captain 💤 · opus · ctx 42% · checkpoint 刚刚"
+        );
+        let off = Captain {
+            mode: "off".into(),
+            ..Captain::default()
+        };
+        assert_eq!(off.label(now), "captain ⚫ 未启动");
+    }
+
     use super::*;
 
     fn node(id: &str, parent: Option<&str>, state: &str) -> Node {

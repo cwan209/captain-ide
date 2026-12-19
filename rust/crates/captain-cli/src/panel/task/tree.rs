@@ -999,10 +999,10 @@ impl TreeView {
                     .as_ref()
                     .is_some_and(|m| m.armed == Some(Item::Delete))
                 {
-                    Effect::error(vec![format!(
-                        "{}，不能恢复。再按 enter 确认彻底删除，Esc 取消",
-                        delete_summary(&v)
-                    )])
+                    Effect::error(vec![
+                        format!("{}，不能恢复。", delete_summary(&v)),
+                        "再按 enter 确认彻底删除，Esc 取消".to_owned(),
+                    ])
                 } else {
                     Effect::None
                 }

@@ -128,7 +128,7 @@ async function openPage(w: World, title: string): Promise<PtyCapi> {
   await sleep(300);
   tui.write('\r');
   await tui.waitFor('1 任务');
-  await tui.waitFor((s) => s.includes('▸') && s.includes(' 树 '));
+  await tui.waitFor((s) => s.includes('▸') && /^ 树/m.test(s));
   return tui;
 }
 

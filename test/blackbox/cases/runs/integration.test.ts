@@ -1,10 +1,10 @@
 // #104 acceptance: a tree's subtasks are cut from its integration branch, a finished subtask is
 // merged back into it, so the next one starts with its work, and commits are recorded per task.
 import { execFileSync } from 'node:child_process';
-import type { Task } from '@captain/protocol';
+import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -140,4 +140,51 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
     expect(asks.items.filter((x) => x.kind === 'stuck' && x.state === 'open')).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+  // #255 (v2 dogfood A-7): the delete summary called a subtask branch "not merged" although the
+  // daemon had merged it into its parent's branch. The parent keeps those commits, so it goes.
+  // Rust daemon only: the TS packages are frozen.
+  test.skipIf(IMPL !== 'rust')(
+    "a subtask merged into its parent's branch counts as merged when deleting it",
+    async () => {
+      const w = await world({
+        agents: { worker: 'commit-task', leader: 'idle' },
+        env: { CAPTAIN_SCHEDULER: '1' },
+      });
+      const { task: root } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Cache layer'} --phase draft`;
+      const { task: a } = await w.capJson<{
+        task: Task;
+      }>`task new ${'store'} --parent ${root.id} --brief ${'do it'} --acceptance ${'done'}`;
+      await w.capJson`plan approve ${root.id} --expect-version 0`;
+      await until('a to be handed over', async () => (await getTask(w, a.id)).intent === 'verify');
+      await finish(w, a.id);
+      await until(
+        'a merged',
+        async () => (await w.capJson<Commits>`task commits ${a.id}`).mergedSha !== null,
+      );
+      const live = (await w.capJson<{ items: Run[] }>`run list --limit 50`).items.filter(
+        (r) => !['exited', 'killed', 'interrupted'].includes(r.state),
+      );
+      for (const r of live) await w.cap`run stop ${r.id} --yes`;
+      for (const r of live) await w.capJson`wait --any ${r.id}:killed,exited --timeout 30s`;
+
+      const dry = await w.capJson<{ unmergedBranches: string[] }>`task delete ${a.id} --dry-run`;
+      expect(dry.unmergedBranches).toEqual([]);
+      await w.cap`task delete ${a.id} --force --yes --json`;
+      const gone = () => {
+        try {
+          git(w, 'rev-parse', '--verify', '--quiet', `refs/heads/captain/${a.id}`);
+          return false;
+        } catch {
+          return true;
+        }
+      };
+      await until('the branch to go', () => Promise.resolve(gone()));
+      // The parent's branch still has the work.
+      expect(git(w, 'ls-tree', '--name-only', `captain/${root.id}`).split('\n')).toContain(
+        `${a.id}.txt`,
+      );
+    },
+  );
 });

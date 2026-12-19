@@ -6,3 +6,4 @@ export * from './captain.ts';
 export * from './source.ts';
 export * from './verdict.ts';
 export * from './comment.ts';
+export * from './trial.ts';
