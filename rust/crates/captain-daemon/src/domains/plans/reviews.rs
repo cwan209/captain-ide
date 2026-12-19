@@ -118,7 +118,14 @@ impl PlanReviews {
                 id: open.id,
                 reason: Some("replaced by a newer submission".into()),
             };
-            self.store.command(call, |c, ctx| c.ask_dismiss(ctx, &dp))?;
+            // The caller's idempotency key names the review this call files: two commands under
+            // one key made the second refuse as "a different call" after the first had committed.
+            // A retry needs no key here: the open review it finds then is the one filed below,
+            // and it returns that before reaching this.
+            let mut dismiss = call.clone();
+            dismiss.opts.idempotency_key = None;
+            self.store
+                .command(&dismiss, |c, ctx| c.ask_dismiss(ctx, &dp))?;
         }
         let cp = CreateAskParams {
             body,
@@ -729,6 +736,33 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(e.code, ErrorCode::Validation);
+    }
+
+    #[tokio::test]
+    async fn a_keyed_resubmission_with_a_new_note_is_one_idempotent_call() {
+        let h = Harness::new(true).await;
+        let (captain, root) = captain_plan(&h).await;
+        let a = submit(&h, &captain, json!({"id": root})).await;
+        let keyed = || CallOptions {
+            idempotency_key: Some("k1".into()),
+            ..CallOptions::default()
+        };
+        let params = json!({"id": root, "note": "finer"});
+        let first = h
+            .call_as(&captain, "plan.submit", params.clone(), keyed())
+            .await
+            .unwrap()["ask"]
+            .clone();
+        assert_ne!(first["id"], a["id"]);
+        // A retry of the same call returns the same review and posts nothing more.
+        let retry = h
+            .call_as(&captain, "plan.submit", params, keyed())
+            .await
+            .unwrap()["ask"]
+            .clone();
+        assert_eq!(retry["id"], first["id"]);
+        let all = h.ok("ask.list", json!({"taskId": root})).await;
+        assert_eq!(all["items"].as_array().unwrap().len(), 2);
     }
 
     #[tokio::test]

@@ -680,3 +680,74 @@ async fn merges_and_language_follow_the_repository_not_the_title() {
     );
     assert!(!msg.contains("解析复合时长"), "{msg}");
 }
+
+#[tokio::test]
+async fn a_new_worktree_gets_the_persons_setup_and_ignored_hooks() {
+    let f = fx();
+    let ws = f.wt.workspace().to_path_buf();
+    // husky 9: hooksPath in the local config, `.husky/_` made by its install script, ignored.
+    std::fs::create_dir_all(ws.join(".husky/_")).unwrap();
+    std::fs::write(ws.join(".husky/_/.gitignore"), "*\n").unwrap();
+    std::fs::write(ws.join(".husky/_/pre-commit"), "#!/bin/sh\n").unwrap();
+    sh_git(&ws, &["config", "core.hooksPath", ".husky/_"]);
+    f.wt.set_setup(Arc::new(|_| SetupPlan {
+        commands: Some(vec!["echo ok > setup-ran".into()]),
+        auto: true,
+    }));
+    let t = create(&f.store, json!({"title": "t"}));
+    let w = f.wt.ensure(&t.id).await.unwrap();
+    let p = Path::new(&w.path);
+    assert!(p.join(".husky/_/pre-commit").is_file());
+    assert!(p.join("setup-ran").is_file());
+    let notes = f
+        .store
+        .query(|c| {
+            c.task_history(&captain_core::domains::tasks::HistoryParams {
+                id: t.id.clone(),
+                limit: Some(20),
+                cursor: None,
+            })
+        })
+        .unwrap();
+    let text: Vec<String> = notes.items.into_iter().map(|i| i.text).collect();
+    assert!(
+        text.iter()
+            .any(|t| t.contains("Worktree setup: copied 2 hook files")
+                && t.contains("`echo ok > setup-ran`")),
+        "{text:?}"
+    );
+}
+
+#[tokio::test]
+async fn no_install_when_an_agent_changed_what_steers_it() {
+    let f = fx();
+    let root = create(&f.store, json!({"title": "root"}));
+    let a = create(&f.store, json!({"title": "a", "parentId": root.id}));
+    let wa = f.wt.ensure(&a.id).await.unwrap();
+    commit_file(Path::new(&wa.path), "package.json", "{}\n");
+    commit_file(Path::new(&wa.path), "package-lock.json", "{}\n");
+    set_intent(&f.store, &a.id, TaskIntent::Done);
+    let b = create(&f.store, json!({"title": "b", "parentId": root.id}));
+    let wb = f.wt.ensure(&b.id).await.unwrap();
+    assert!(Path::new(&wb.path).join("package.json").exists());
+    assert!(!Path::new(&wb.path).join("node_modules").exists());
+    let text = f
+        .store
+        .query(|c| {
+            c.task_history(&captain_core::domains::tasks::HistoryParams {
+                id: b.id.clone(),
+                limit: Some(20),
+                cursor: None,
+            })
+        })
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|i| i.text)
+        .collect::<Vec<_>>();
+    assert!(
+        text.iter()
+            .any(|t| t.contains("differs from the default branch")),
+        "{text:?}"
+    );
+}

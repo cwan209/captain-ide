@@ -29,6 +29,7 @@ use crate::caller::{CallerRun, RunTokens};
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
+use crate::domains::policies::typed_input::note_person_words;
 use crate::run_control::{RunControl, SendOutcome, StartRunRequest, StopOptions};
 use crate::runtime::{RunRegistry, Runtime};
 use crate::store::Store;
@@ -415,6 +416,12 @@ impl Domain for RunsDomain {
                 Origin::Agent
             };
             let outcome = me.runs.send_to_run(&p.id, &p.text, origin).await?;
+            // Dogfood #302: the leader and verifier never saw what the person told a worker.
+            if origin == Origin::User
+                && let Ok(run) = me.runs.get(&p.id)
+            {
+                note_person_words(&me.store, &run, &p.text, "message");
+            }
             Ok::<_, CaptainError>(json!({ "outcome": outcome }))
         });
         async_handler!(reg, self, "run.stop", |me, p: StopParams, _call| {

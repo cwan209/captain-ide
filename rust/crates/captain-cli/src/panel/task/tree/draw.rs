@@ -173,7 +173,7 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
     let cell = menu
         .items
         .iter()
-        .map(|a| a.label().width() + 2)
+        .map(|a| a.label().width() + 7)
         .max()
         .unwrap_or(8);
     // The page sits above the agent's terminal and can be short: a menu taller than it goes
@@ -224,7 +224,7 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         };
         // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
         let mark = if i == menu.sel { '▸' } else { ' ' };
-        let label = format!("{mark}{} ", a.label());
+        let label = format!("{mark}{} {} ", a.emoji(), a.label());
         let pad = " ".repeat(cell.saturating_sub(label.width()));
         if let Some(line) = lines.get_mut(row) {
             line.push(Span::styled(label, style));

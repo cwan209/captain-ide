@@ -1,7 +1,9 @@
 //! `capi panel connectors` (`^b k`): the MCP connectors the daemon signs in to for the agents,
 //! what the web Connectors page and `capi connector` do (#260). `l` starts a sign-in: the page
 //! opens in the browser on this Mac, and the address shows here for a browser elsewhere, whose
-//! return address is pasted back with `p`. Tokens never reach this program: `connector.list`
+//! return address is pasted back with `p`. `t` edits the tools agents may call (any other is
+//! refused by the daemon's proxy), `1`–`4` toggle which roles get the connector, `a` adds one and
+//! `D` twice removes one with its sign-in. Tokens never reach this program: `connector.list`
 //! has none, and the daemon keeps them in its secrets folder.
 
 mod draw;
@@ -32,7 +34,15 @@ pub struct Conn {
 pub enum Purpose {
     /// The address a browser on another device landed on after signing in.
     Paste,
+    /// The tools of this connector agents may call, comma or space separated.
+    Tools(String),
+    AddName,
+    /// The https address for a connector of this name.
+    AddUrl(String),
 }
+
+/// The roles `1`–`4` toggle, in the order the daemon lists them.
+pub const ROLES: [&str; 4] = ["captain", "leader", "worker", "verifier"];
 
 /// What a key asks the host to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +51,10 @@ pub enum Act {
     Quit,
     Login(String),
     Complete(String),
+    SetTools(String, Vec<String>),
+    SetRoles(String, Vec<String>),
+    Add { name: String, url: String },
+    Remove(String),
 }
 
 #[derive(Debug, Default)]
@@ -52,6 +66,10 @@ pub struct Page {
     /// The sign-in that was started last: connector and the page to open.
     pub login: Option<(String, String)>,
     pub notice: Option<(String, bool)>,
+    /// The connector to select once the list has it (one just added).
+    pub focus: Option<String>,
+    /// Armed for removal by a first `D`.
+    pub armed: Option<String>,
 }
 
 impl Page {
@@ -71,6 +89,14 @@ impl Page {
             self.login = None;
         }
         self.items = items;
+        if let Some(i) = self
+            .focus
+            .as_ref()
+            .and_then(|f| self.items.iter().position(|c| c.name == *f))
+        {
+            self.sel = i;
+            self.focus = None;
+        }
         self.sel = self.sel.min(self.items.len().saturating_sub(1));
     }
 
@@ -89,7 +115,11 @@ impl Page {
         if self.input.is_some() {
             return self.type_key(k, ctrl);
         }
-        let cur = self.selected().map(|c| c.name.clone());
+        let cur = self.selected().cloned();
+        if k.code != KeyCode::Char('D') {
+            self.armed = None;
+        }
+        let name = cur.as_ref().map(|c| c.name.clone());
         match k.code {
             KeyCode::Char('q') | KeyCode::Esc => Act::Quit,
             KeyCode::Up | KeyCode::Char('k') => {
@@ -100,14 +130,41 @@ impl Page {
                 self.sel = (self.sel + 1).min(self.items.len().saturating_sub(1));
                 Act::None
             }
-            KeyCode::Char('l') | KeyCode::Enter => cur.map_or(Act::None, Act::Login),
-            KeyCode::Char('p') => {
-                self.notice = None;
-                self.input = Some((Purpose::Paste, String::new()));
-                Act::None
+            KeyCode::Char('l') | KeyCode::Enter => name.map_or(Act::None, Act::Login),
+            KeyCode::Char('p') => self.ask(Purpose::Paste, String::new()),
+            KeyCode::Char('a') => self.ask(Purpose::AddName, String::new()),
+            KeyCode::Char('t') => match cur {
+                Some(c) => self.ask(Purpose::Tools(c.name), c.auto_approve.join(", ")),
+                None => Act::None,
+            },
+            KeyCode::Char(d @ '1'..='4') => {
+                let (Some(c), Some(i)) = (cur, d.to_digit(10)) else {
+                    return Act::None;
+                };
+                let role = ROLES[(i as usize).saturating_sub(1).min(ROLES.len() - 1)];
+                let roles = ROLES
+                    .iter()
+                    .filter(|r| (**r == role) != c.roles.iter().any(|x| x == *r))
+                    .map(|r| (*r).to_owned())
+                    .collect();
+                Act::SetRoles(c.name, roles)
             }
+            KeyCode::Char('D') => match (name, self.armed.take()) {
+                (Some(n), Some(armed)) if armed == n => Act::Remove(n),
+                (Some(n), _) => {
+                    self.armed = Some(n);
+                    Act::None
+                }
+                (None, _) => Act::None,
+            },
             _ => Act::None,
         }
+    }
+
+    fn ask(&mut self, purpose: Purpose, text: String) -> Act {
+        self.notice = None;
+        self.input = Some((purpose, text));
+        Act::None
     }
 
     fn type_key(&mut self, k: &KeyEvent, ctrl: bool) -> Act {
@@ -123,11 +180,19 @@ impl Page {
             KeyCode::Char(c) if !ctrl => line.push(c),
             KeyCode::Enter => {
                 let text = line.trim().to_owned();
-                if text.is_empty() {
+                // An empty tool list is an answer: no tools at all.
+                if text.is_empty() && !matches!(purpose, Purpose::Tools(_)) {
                     return Act::None;
                 }
-                let act = match purpose {
+                let act = match purpose.clone() {
                     Purpose::Paste => Act::Complete(text),
+                    Purpose::Tools(name) => Act::SetTools(name, tool_list(&text)),
+                    Purpose::AddName => {
+                        // The address comes next, for this name.
+                        self.input = Some((Purpose::AddUrl(text), String::new()));
+                        return Act::None;
+                    }
+                    Purpose::AddUrl(name) => Act::Add { name, url: text },
                 };
                 self.input = None;
                 return act;
@@ -136,4 +201,20 @@ impl Page {
         }
         Act::None
     }
+}
+
+/// `a, b c` → `[a, b, c]`: the web page's separators, duplicates dropped.
+#[must_use]
+pub fn tool_list(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in text
+        .split([',', ' ', '，'])
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        if !out.iter().any(|x| x == t) {
+            out.push(t.to_owned());
+        }
+    }
+    out
 }

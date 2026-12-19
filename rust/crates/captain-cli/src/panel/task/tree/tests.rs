@@ -42,6 +42,18 @@ fn row_of(s: &str, text: &str) -> u16 {
 }
 
 #[test]
+fn the_keyboard_moves_to_the_agent_pane_only_once_the_take_over_is_confirmed() {
+    let d = data();
+    let mut p = page();
+    let ok = Ok(serde_json::json!({}));
+    let out = p.reply(0, super::super::asks::TAKEN_OVER, ok, &d);
+    assert!(out.iter().any(|o| matches!(o, Out::FocusAgent)));
+    let err = CaptainError::new(ErrorCode::Validation, "no live terminal");
+    let out = p.reply(0, super::super::asks::TAKEN_OVER, Err(err), &d);
+    assert!(!out.iter().any(|o| matches!(o, Out::FocusAgent)));
+}
+
+#[test]
 fn i_opens_a_message_line_for_the_selected_node() {
     let d = data();
     let mut p = page();

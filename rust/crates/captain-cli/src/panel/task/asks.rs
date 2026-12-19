@@ -136,6 +136,9 @@ pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
             format!("y y 允许  n 拒绝并说明{route}")
         }
         "verify_fail" => "t 重验  a 回答  x 不处理".into(),
+        // A note, not a question: the run was resumed already (S 12/19, a bare answer box left
+        // the person guessing what to type).
+        "interrupted" => "x 知道了  a 给它留话".into(),
         _ => "a 回答  x 不处理".into(),
     }
 }
@@ -313,9 +316,7 @@ impl NeedsYou {
                 });
                 Effect::None
             }
-            ('x', Some(a)) if a.kind != "permission" => {
-                Effect::call("不处理", "ask.dismiss", json!({"id": a.id}))
-            }
+            ('x', Some(a)) if a.kind != "permission" => dismiss(&a),
             ('e', Some(a)) => {
                 self.expanded = if self.expanded.as_deref() == Some(a.id.as_str()) {
                     None
@@ -557,17 +558,33 @@ impl NeedsYou {
     }
 }
 
-/// Take the run over, then move the keyboard to the agent pane, where its dialog waits.
-fn take_over(run: &str) -> Effect {
-    Effect::Many(vec![
-        Effect::call(
-            "接管终端（在对话框里选 Yes 或 No）",
-            "run.takeover",
-            json!({"id": run, "on": true}),
-        ),
-        Effect::FocusAgent,
-    ])
+/// `x`: an interrupted run's note is acknowledged, anything else is set aside.
+fn dismiss(a: &Ask) -> Effect {
+    let label = if a.kind == "interrupted" {
+        "知道了"
+    } else {
+        "不处理"
+    };
+    Effect::call(label, "ask.dismiss", json!({"id": a.id}))
 }
+
+/// Take the run over, then move the keyboard to the agent pane, where its dialog waits.
+///
+/// The focus waits for the daemon's answer ([`TAKEN_OVER`]): sent at once, the agent pane's own
+/// take and its hand-back on leaving could reach the daemon before this call, which then left the
+/// run taken over with nobody in its terminal (flaky under load, T1 12/19).
+fn take_over(run: &str) -> Effect {
+    Effect::Call {
+        label: "接管终端（在对话框里选 Yes 或 No）".into(),
+        method: "run.takeover",
+        params: json!({"id": run, "on": true}),
+        confirmed: false,
+        then: Some(TAKEN_OVER.into()),
+    }
+}
+
+/// The reply tag of [`take_over`]: on success the page moves the keyboard to the agent pane.
+pub const TAKEN_OVER: &str = "taken-over";
 
 fn body_of(d: &Data, a: &Ask) -> Vec<String> {
     if a.kind == "permission" && !decidable_in_captain(a) {
@@ -819,6 +836,26 @@ mod tests {
         let why = out.find("Answer it in").unwrap();
         assert!(why < out.find("touch approved").unwrap(), "{out}");
         assert_eq!(ny.key(&d, &t2, "t_1", &key('y')), Some(take_over("r_1")));
+    }
+
+    #[test]
+    fn an_interrupted_run_is_a_note_to_acknowledge() {
+        let d = data(vec![(
+            "t_1",
+            vec![ask(
+                "a_1",
+                "t_2",
+                "interrupted",
+                "resumed, step may not have finished",
+            )],
+        )]);
+        let t2 = d.node("t_2").unwrap().clone();
+        let mut ny = NeedsYou::default();
+        assert!(screen(&ny, &d, &t2, 50, 6).contains("x 知道了  a 给它留话"));
+        let Some(Effect::Call { method, label, .. }) = ny.key(&d, &t2, "t_1", &key('x')) else {
+            panic!("dismiss")
+        };
+        assert_eq!((method, label.as_str()), ("ask.dismiss", "知道了"));
     }
 
     #[test]

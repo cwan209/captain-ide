@@ -163,6 +163,17 @@ impl Tty {
         }
     }
 
+    /// Wait up to `d` for the next input, for a view that reads keys itself (a replay's arrows).
+    /// `None` when nothing came; a closed channel reads as [`Input::Eof`].
+    #[must_use]
+    pub fn next(&self, d: Duration) -> Option<Input> {
+        match self.rx.recv_timeout(d) {
+            Ok(i) => Some(i),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Input::Eof),
+        }
+    }
+
     /// Wait up to `d`, swallowing keys; false once input has closed.
     #[must_use]
     pub fn idle(&self, d: Duration) -> bool {

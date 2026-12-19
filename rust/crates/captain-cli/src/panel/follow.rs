@@ -4,7 +4,8 @@
 //!
 //! In a main task's window the agent pane shows the node selected on the task page, not only the
 //! root: the page names it with [`point_at`] and the pane switches within a moment (TS TUI showed
-//! the selected node's terminal; a subtask's permission dialog is answered there).
+//! the selected node's terminal; a subtask's permission dialog is answered there). With nothing
+//! live there either, the node's last ended run shows as a read-only replay ([`replay`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,6 +18,8 @@ use serde_json::{Value, json};
 
 use crate::app::connect;
 use crate::local::attach::{End, Heard, Tty, Typed};
+
+mod replay;
 
 #[derive(Debug, Clone)]
 pub enum Place {
@@ -359,7 +362,19 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
             }
             Ok(Err(why)) => {
                 if let (Place::Agent(root), true) = (place, why == NO_AGENT) {
-                    match compose(env, &tty, root, &why, &mut line) {
+                    // A node whose runs all ended shows the last one, read-only (§5.3).
+                    let task = pointed(env, root);
+                    let ended = connect(env)
+                        .and_then(|c| replay::last_ended(&c, &task))
+                        .ok()
+                        .flatten();
+                    let nothing_live =
+                        || matches!(current_run(env, place), Ok(Err(w)) if w == NO_AGENT);
+                    let shown = match ended {
+                        Some(run) => replay::show(env, &tty, &task, &run, &mut line, &nothing_live),
+                        None => compose(env, &tty, root, &why, &mut line),
+                    };
+                    match shown {
                         None => break Ok(0),
                         Some(_) => continue,
                     }

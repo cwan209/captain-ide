@@ -255,6 +255,67 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
       }
     }, 180_000);
 
+    test('a refused host is asked about once in Needs you; yes allows it for the tree (§20.4)', async () => {
+      const { server, port } = await devServer(() => 1);
+      try {
+        const w = await world({
+          agents: { worker: 'captain-exec' },
+          env: {
+            CAPTAIN_CHROME: CHROME ?? '',
+            CAPTAIN_TEST_BROWSER_HOST_RULES: 'MAP blocked.test 127.0.0.1',
+          },
+        });
+        const { task: root } = await w.capJson<{ task: Task }>`task new ${'Web app'}`;
+        const { task: leaf } = await w.capJson<{
+          task: Task;
+        }>`task new ${'Login page'} --parent-id ${root.id}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${leaf.id}`;
+        await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+        const sh = workerShell(w, run);
+        const away = `http://blocked.test:${String(port)}/other`;
+        const openAsks = async () =>
+          (
+            await w.capJson<{
+              items: { id: string; body: string; taskId: string; runId: string }[];
+            }>`ask list --route-to user --state open`
+          ).items;
+
+        const opened = await sh<{ tab: Tab }>(`browser open http://127.0.0.1:${String(port)}/`);
+        const b = opened.env.data?.tab.id ?? '';
+        const first = await sh(`browser goto ${b} ${away}`);
+        expect(first.code).toBe(5);
+        expect(first.env.error?.hint).toContain('Needs you');
+        expect(first.env.error?.hint).toContain('capi browser allow');
+        // Refused again, by goto and by open: still one ask for this tree and host.
+        expect((await sh(`browser goto ${b} ${away}`)).code).toBe(5);
+        expect((await sh(`browser open ${away}`)).code).toBe(5);
+        const asks = await openAsks();
+        expect(asks).toHaveLength(1);
+        expect(asks[0]?.body).toContain('blocked.test for this task tree?');
+        expect(asks[0]?.taskId).toBe(root.id);
+        expect(asks[0]?.runId).toBe(run.id);
+
+        await w.capJson`ask answer ${asks[0]?.id ?? ''} --text ${'yes'}`;
+        const end = Date.now() + 15_000;
+        let hosts: string[] = [];
+        while (!hosts.includes('blocked.test') && Date.now() < end) {
+          const listed = await w.capJson<{
+            session: { allowHosts: string[] };
+          }>`browser list --task-id ${root.id}`;
+          hosts = listed.session.allowHosts;
+          if (!hosts.includes('blocked.test')) await new Promise((r) => setTimeout(r, 200));
+        }
+        expect(hosts).toContain('blocked.test');
+        const allowed = await sh<{ title: string }>(`browser goto ${b} ${away}`);
+        expect(allowed.code, JSON.stringify(allowed.env)).toBe(0);
+        expect(allowed.env.data?.title).toBe('Other');
+        expect(await openAsks()).toHaveLength(0);
+        await w.cap`run stop ${run.id} --yes`;
+      } finally {
+        server.close();
+      }
+    }, 120_000);
+
     test("an agent cannot use another tree's tab", async () => {
       const { server, port } = await devServer(() => 1);
       try {

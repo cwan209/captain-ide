@@ -7,6 +7,7 @@ pub mod inbox;
 pub mod keyframes;
 pub mod proc_tree;
 pub mod trust;
+pub mod typed_lines;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,8 @@ pub trait SupervisorHooks: Send + Sync {
     fn screen_changed(&self, run_id: &str);
     /// The process is gone and cleaned up; the state recorded now is final.
     fn exited(&self, run_id: &str, info: ExitInfo);
+    /// The person submitted a line in a taken-over terminal (#343, #344).
+    fn typed(&self, _run_id: &str, _line: String) {}
 }
 
 /// Claude's workspace trust (runs/trust.ts): whether a run in `dir` would stop at the trust
@@ -172,6 +175,8 @@ struct Managed {
     direct: AtomicBool,
     /// When the person last typed into a line not yet sent (no Enter since): deliveries wait.
     half_line: Mutex<Option<std::time::Instant>>,
+    /// The person's keys during a take-over, rebuilt into the lines they submit.
+    typed: Mutex<typed_lines::LineBuffer>,
     exited: watch::Sender<Option<Exit>>,
     finished: watch::Sender<Option<ExitInfo>>,
     last_record: Mutex<Option<ProcRecord>>,
@@ -303,6 +308,7 @@ impl Supervisor {
             taken_over: AtomicBool::new(false),
             direct: AtomicBool::new(false),
             half_line: Mutex::new(None),
+            typed: Mutex::new(typed_lines::LineBuffer::default()),
             exited,
             finished,
             last_record: Mutex::new(None),
@@ -732,6 +738,7 @@ impl Supervisor {
 
     pub fn set_taken_over(&self, run_id: &str, on: bool) {
         if let Some(m) = self.get(run_id) {
+            *lock(&m.typed) = typed_lines::LineBuffer::default();
             m.taken_over.store(on, Ordering::SeqCst);
         }
     }
@@ -864,6 +871,7 @@ fn prepare_files(dir: &Path, plan: &LaunchPlan) -> Result<(), CaptainError> {
 struct Client {
     m: Arc<Managed>,
     id: u64,
+    hooks: Arc<dyn SupervisorHooks>,
 }
 
 /// A message for a terminal the person types into waits while they have a line half typed, so
@@ -907,6 +915,12 @@ impl TerminalClient for Client {
             if direct {
                 let mut h = lock(&self.m.half_line);
                 *h = half_line_after(bytes, h.is_some()).then(std::time::Instant::now);
+            } else {
+                // Captain's own terminal is its chat; only a take-over's lines go on a task.
+                let lines = lock(&self.m.typed).feed(bytes);
+                for line in lines {
+                    self.hooks.typed(&self.m.run_id, line);
+                }
             }
             let _ = p.write(bytes);
         }
@@ -967,7 +981,11 @@ impl TerminalHost for Supervisor {
             let (c, r) = v.screen.size();
             encode_snapshot(&v.screen.snapshot_ansi(true), c, r)
         };
-        let client = Client { m, id };
+        let client = Client {
+            m,
+            id,
+            hooks: Arc::clone(&self.opts.hooks),
+        };
         Some(Attached {
             snapshot,
             pending: Vec::new(),
