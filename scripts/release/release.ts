@@ -2,6 +2,7 @@
 //
 //   node scripts/release/release.ts --tag v0.2.0                  # build + sign into dist/release/<tag>/
 //   node scripts/release/release.ts --tag v0.2.0 --from-run <id>  # sign what CI's "Release build" built
+//     (a workflow_dispatch run on main, from this very commit: see ci-run.ts)
 //   node scripts/release/release.ts --tag v0.2.0 --publish        # …and create the GitHub release
 //   node scripts/release/release.ts --tag v0.1.0 --impl ts        # the frozen v1 (Node) tarballs
 //
@@ -27,6 +28,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { RELEASE_REPO, releaseRunProblems } from './ci-run.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 const { values } = parseArgs({
@@ -66,12 +68,21 @@ function take(stage: string, asset: string): string {
 const tarballs: string[] = [];
 if (values['from-run'] !== undefined) {
   if (!/^\d+$/.test(values['from-run'])) throw new Error('--from-run <numeric run id>');
-  const ci = join(out, 'ci');
-  execFileSync(
-    'gh',
-    ['run', 'download', values['from-run'], '-R', 'cwan209/captain-ide', '-D', ci],
-    { stdio: 'inherit' },
+  const problems = releaseRunProblems(
+    JSON.parse(
+      execFileSync('gh', [
+        'api',
+        `repos/${RELEASE_REPO}/actions/runs/${values['from-run']}`,
+      ]).toString(),
+    ) as unknown,
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim(),
   );
+  if (problems.length > 0)
+    throw new Error(`refusing to sign CI run ${values['from-run']}: ${problems.join('; ')}`);
+  const ci = join(out, 'ci');
+  execFileSync('gh', ['run', 'download', values['from-run'], '-R', RELEASE_REPO, '-D', ci], {
+    stdio: 'inherit',
+  });
   const head = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: root })
     .toString()
     .trim();

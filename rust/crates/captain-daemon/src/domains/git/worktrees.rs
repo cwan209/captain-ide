@@ -1125,6 +1125,18 @@ impl Worktrees {
         out.repo = Some(repo.clone());
         let repo_p = Path::new(&repo);
         let base = self.default_ref(repo_p).await;
+        // A subtask's branch merged into its parent's branch is safe to drop with it: the parent
+        // keeps those commits (#255: "2 个分支未合并" after the daemon had merged both).
+        let mut bases = vec![base];
+        let parent_wt = match &task.parent_id {
+            Some(parent) => self.record_of(parent)?,
+            None => None,
+        };
+        if let Some(pw) = parent_wt
+            && self.branch_exists(repo_p, &pw.branch).await
+        {
+            bases.push(format!("refs/heads/{}", pw.branch));
+        }
         for w in recs {
             if w.removed_at.is_none() && exists(Path::new(&w.path)) {
                 let files = self.dirty_files(Path::new(&w.path)).await?;
@@ -1139,18 +1151,25 @@ impl Worktrees {
             if !self.branch_exists(repo_p, &w.branch).await {
                 continue;
             }
-            let anc = self
-                .raw(
-                    repo_p,
-                    &[
-                        "merge-base",
-                        "--is-ancestor",
-                        &format!("refs/heads/{}", w.branch),
-                        &base,
-                    ],
-                )
-                .await;
-            if anc.code == 0 {
+            let mut merged = false;
+            for b in &bases {
+                let anc = self
+                    .raw(
+                        repo_p,
+                        &[
+                            "merge-base",
+                            "--is-ancestor",
+                            &format!("refs/heads/{}", w.branch),
+                            b,
+                        ],
+                    )
+                    .await;
+                if anc.code == 0 {
+                    merged = true;
+                    break;
+                }
+            }
+            if merged {
                 out.merged.push(w.branch);
             } else {
                 out.unmerged.push(w.branch);
