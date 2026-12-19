@@ -1,4 +1,4 @@
-// The person's run-or-plan word (12/19) is a rule in the task-sizing skill. The daemon writes that
+// The plan's prose step (12/20) is a rule in the task-sizing skill. The daemon writes that
 // skill once and keeps a file the person edited; a file still byte-for-byte an earlier default
 // is brought up to date, else an install made before the rule never gets it. Rust daemon only:
 // the frozen TS daemon never rewrites the file.
@@ -9,14 +9,25 @@ import { IMPL, REPO_ROOT, closeAllWorlds, realDaemonAvailable, world } from '../
 
 afterEach(closeAllWorlds);
 
-const RULE = "## The person's word comes first";
+const RULE = "write the plan's prose";
 const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
-/** The default as shipped until 12/19: today's without the new section. */
-const EARLIER =
-  CURRENT.slice(0, CURRENT.indexOf(RULE)) + CURRENT.slice(CURRENT.indexOf('## Simple'));
+/** The default as shipped until 12/20: today's without the prose step (Luke 12/20). */
+const EARLIER = (() => {
+  const start = CURRENT.indexOf(RULE);
+  const end = CURRENT.indexOf('Then run\n', start) + 'Then run\n'.length;
+  return `${CURRENT.slice(0, start)}run\n${CURRENT.slice(end)}`
+    .replace(
+      ' Never skip these two steps, however long the\nconversation has been: without them the person gets a bare tree with no plan and no check, and\nsubmit refuses a tree with subtasks and no prose.',
+      '',
+    )
+    .replace(
+      'Then write the prose and submit the plan (`capi plan prose …`, then `capi plan submit <root>`)',
+      'Then submit the plan (`capi plan submit <root>`)',
+    );
+})();
 
 async function until(what: string, fn: () => boolean, ms = 30_000): Promise<void> {
   const end = Date.now() + ms;
