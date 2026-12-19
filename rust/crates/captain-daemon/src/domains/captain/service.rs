@@ -990,6 +990,7 @@ impl Captain {
                 note: (!brief.is_empty()).then(|| brief.to_owned()),
             }),
             interactive,
+            trial: None,
         };
         let run = self.runs.start_run(req, "system").await?;
         {

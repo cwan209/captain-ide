@@ -35,6 +35,8 @@ pub struct StartRunRequest {
     pub resume: Option<Resume>,
     /// A pty even for a headless role.
     pub interactive: bool,
+    /// Set when the run is one variant of a model trial (§21).
+    pub trial: Option<captain_core::domains::runs::RunTrial>,
 }
 
 impl StartRunRequest {
@@ -52,6 +54,7 @@ impl StartRunRequest {
             adapter: None,
             resume: None,
             interactive: false,
+            trial: None,
         }
     }
 }
