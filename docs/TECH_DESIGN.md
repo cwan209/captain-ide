@@ -1182,6 +1182,13 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
     → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
     所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
     保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - **不降级**（2026-12-19）：签名只覆盖 tarball 字节，tag 来自未签名的 release 列表，所以重放一个更老的已签名包也能过验签。
+    release 包里现在带 `VERSION`（tag，`build-rust.ts --version`，release.ts 传入）和 `PLATFORM`（`darwin-arm64`），都在签名范围内；
+    装好后留在 `daemon/<hash>/VERSION`。self-update 以包里的 `VERSION` 为准（semver 比较，`0.2.0-pre.3 < 0.2.0 < 0.3.0-pre.1`）：
+    比已装的旧、或已装有版本而新包没有/不可比较，都拒绝，除非 `--allow-downgrade`；相同版本按"已安装"处理；
+    `PLATFORM` 与本机不符、或包里的 `VERSION` 与下载用的 tag 不符，一律拒绝。挑 release 时只看比已装版本新的：
+    已装预发布版就在所有更新的 release（含预发布）里取最新，不会被退回上一个稳定版；已装稳定版（或旧安装没有 `VERSION`）
+    取最新的稳定版，仓库里没有稳定版时才取预发布。tag 进 URL 前按 install.sh 的 `[A-Za-z0-9._-]` 校验。
   - **和 §7.6 的差距（如实）**：daemon 还没有 drain 模式。现在的做法是：有存活 run 时拒绝升级，`--force` 才继续；升级会重启 daemon，
     run 按崩溃恢复（§7.5）的路径用 `--resume` 接上，不是无损的 drain。drain 留到后面做。
   - `cap daemon install` 现在会保留旧 plist 里的 `CAPTAIN_WORKSPACE`，否则不带 `--workspace` 重跑 install.sh 或 self-update 会把 workspace 丢掉。

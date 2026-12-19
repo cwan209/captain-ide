@@ -8,6 +8,11 @@ name: Release build
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag the tarballs carry in VERSION (v0.2.0); release.ts --from-run needs it
+        required: false
+        type: string
   pull_request:
     paths:
       - scripts/install.sh
@@ -65,7 +70,10 @@ jobs:
         with:
           workspaces: rust -> target/release-tarball
           key: ${{ matrix.target }}
-      - run: node scripts/release/build-rust.ts --out dist/release --target ${{ matrix.target }}
+      # Through env, not interpolated into the script; build-rust.ts validates it.
+      - run: node scripts/release/build-rust.ts --out dist/release --target ${{ matrix.target }} ${VERSION:+--version "$VERSION"}
+        env:
+          VERSION: ${{ inputs.version }}
       - name: Install it with install.sh and start its daemon
         if: matrix.native
         run: |

@@ -68,10 +68,28 @@ pub fn install_layout(env: &Env) -> InstallLayout {
     }
 }
 
+/// Release tag (`v0.2.0`) a release build writes next to `BUILD_HASH` (scripts/release/build-rust.ts),
+/// inside the signed tarball, so self-update can tell an older build from a newer one. Builds from
+/// before it, and local builds, have none.
+pub const VERSION_FILE: &str = "VERSION";
+/// `darwin-arm64`: the platform the tarball was built for, as in [`asset_name`].
+pub const PLATFORM_FILE: &str = "PLATFORM";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledBuild {
     pub dir: PathBuf,
     pub hash: String,
+    /// The installed release's tag, `None` for a build without a `VERSION` file.
+    pub version: Option<String>,
+}
+
+/// A one-line file of a build (`BUILD_HASH`, `VERSION`, `PLATFORM`), trimmed; `None` when missing or
+/// empty.
+#[must_use]
+pub fn read_build_file(dir: &Path, name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(name)).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// The installed build, or `None` when this is a checkout (no `daemon/current`).
@@ -82,6 +100,7 @@ pub fn installed_build(l: &InstallLayout) -> Option<InstalledBuild> {
     let hash = std::fs::read_to_string(dir.join("BUILD_HASH")).ok()?;
     Some(InstalledBuild {
         hash: hash.trim().to_owned(),
+        version: read_build_file(&dir, VERSION_FILE),
         dir,
     })
 }
@@ -142,6 +161,12 @@ pub fn release_pubkey(env: &Env) -> String {
 /// `captain-darwin-arm64.tar.gz`: Node's platform and arch names, as the TS releases used.
 #[must_use]
 pub fn asset_name() -> String {
+    format!("captain-{}.tar.gz", platform())
+}
+
+/// `darwin-arm64`, `linux-x64`: this machine in the release's names.
+#[must_use]
+pub fn platform() -> String {
     let platform = match std::env::consts::OS {
         "macos" => "darwin",
         other => other,
@@ -151,7 +176,7 @@ pub fn asset_name() -> String {
         "x86_64" => "x64",
         other => other,
     };
-    format!("captain-{platform}-{arch}.tar.gz")
+    format!("{platform}-{arch}")
 }
 
 /// self-update and uninstall change the person's install, so only the person runs them. They work
@@ -255,5 +280,11 @@ mod tests {
         let b = installed_build(&l).unwrap();
         assert_eq!(b.hash, "abc123");
         assert_eq!(b.dir, l.daemon_dir.join("abc123"));
+        assert_eq!(b.version, None);
+        std::fs::write(l.daemon_dir.join("abc123/VERSION"), "v0.2.0\n").unwrap();
+        assert_eq!(
+            installed_build(&l).unwrap().version.as_deref(),
+            Some("v0.2.0")
+        );
     }
 }
