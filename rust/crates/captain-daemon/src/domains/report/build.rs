@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use captain_adapters::{SessionStep, StepKind};
-use captain_core::{Ask, Run, Task};
+use captain_core::{Ask, Run, RunRole, Task};
 
 use super::model::{ReportRun, ReportTask, Segment, SegmentKind, Source, Tokens, Totals};
 use crate::clock::{iso_from_ms, ms_from_iso};
@@ -112,7 +112,13 @@ pub fn segments_of(input: &RunInput, now: i64) -> Vec<Seg> {
                 if a < from - 1000 || a > end {
                     continue;
                 }
-                let mut s = Seg::new(kind_of(st.kind), a.max(from), b.min(end), st.label.clone());
+                // A leader between turns waits for its subtasks, not for the person.
+                let label = if st.kind == StepKind::Idle && run.role == RunRole::Leader {
+                    "waiting for subtasks".to_owned()
+                } else {
+                    st.label.clone()
+                };
+                let mut s = Seg::new(kind_of(st.kind), a.max(from), b.min(end), label);
                 s.tool.clone_from(&st.tool);
                 s.model.clone_from(&st.model);
                 s.tokens = st.tokens.map(Tokens::from);
@@ -154,6 +160,36 @@ pub fn segments_of(input: &RunInput, now: i64) -> Vec<Seg> {
         ));
     }
     out.sort_by_key(|s| (s.start, s.kind));
+    if input.steps.is_some() {
+        let gaps = gaps(&out, from, end);
+        out.extend(gaps);
+        out.sort_by_key(|s| (s.start, s.kind));
+    }
+    out
+}
+
+/// Shortest stretch nothing covers that the timeline shows as its own idle line. The totals count
+/// every uncovered instant as idle; without these lines a run's rows didn't add up to its span
+/// (Mac mini 12/19: a worker's 16 s wait for its verifier was in the totals only).
+const MIN_GAP_MS: i64 = 2000;
+
+fn gaps(segs: &[Seg], from: i64, end: i64) -> Vec<Seg> {
+    let mut out = Vec::new();
+    let mut covered = from;
+    for s in segs.iter().filter(|s| s.end > s.start) {
+        if s.start - covered >= MIN_GAP_MS {
+            out.push(Seg::new(SegmentKind::Idle, covered, s.start, "空闲"));
+        }
+        covered = covered.max(s.end);
+    }
+    if end - covered >= MIN_GAP_MS {
+        out.push(Seg::new(
+            SegmentKind::Idle,
+            covered,
+            end,
+            "做完了，等结束（验收、下一条消息）",
+        ));
+    }
     out
 }
 
