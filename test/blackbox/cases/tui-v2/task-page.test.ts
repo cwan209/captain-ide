@@ -12,7 +12,7 @@ import type { Ask, Run, Task, TaskDep, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { type PtyCapi, ptyCapi } from '../../pty.ts';
-import { stopMuxServer } from '../../mux.ts';
+import { focusedPaneTag, stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
@@ -91,30 +91,34 @@ function selectedRow(tui: PtyCapi): string {
   );
 }
 
-/** m, then click the menu item (it must be on screen first). */
+/**
+ * m, then the item by keyboard: ↓ until the menu's ▸ is on it, ⏎. Keys reach the page in order
+ * with everything else, and the marker is read back after each step, so items that change while
+ * the page catches up (启动 run comes and goes) cannot make it land on a neighbour.
+ */
 async function pick(tui: PtyCapi, label: string): Promise<void> {
   tui.write('m');
-  await tui.waitFor(label);
-  click(tui, label);
+  const marked = (s: string): string => {
+    const lines = s.split('\n');
+    const top = lines.findIndex((l) => l.includes('┌ 操作'));
+    return top < 0 ? '' : (lines.slice(top + 1).find((l) => l.includes('│▸')) ?? '');
+  };
+  await tui.waitFor((s) => s.includes('┌ 操作') && s.includes(label));
+  const end = Date.now() + 15_000;
+  for (;;) {
+    const now = marked(tui.screen());
+    if (now.includes(label)) break;
+    if (Date.now() > end) throw new Error(`could not reach ${label}; screen:\n${tui.screen()}`);
+    tui.write('\x1b[B');
+    await tui.waitFor((s) => marked(s) !== now, 5_000);
+  }
+  tui.write('\r');
 }
 
-/**
- * pick an item that asks twice and wait for its question. A notice that comes or goes while the
- * menu is open can move it under the click, which then lands outside and closes the menu: open it
- * again (the first press only asks, so a retry changes nothing).
- */
+/** pick an item that asks twice, and wait for its question; the caller presses ⏎ again. */
 async function pickArmed(tui: PtyCapi, label: string, armed: string): Promise<void> {
-  for (let i = 0; ; i++) {
-    await pick(tui, label);
-    try {
-      await tui.waitFor(armed, 4_000);
-      return;
-    } catch (e) {
-      if (i >= 2) throw e;
-      tui.write('\x1b');
-      await new Promise((r) => setTimeout(r, 300));
-    }
-  }
+  await pick(tui, label);
+  await tui.waitFor(armed);
 }
 
 /** `capi tui`, then ⏎ on the sidebar's selected task: its window, with the page focused. */
@@ -326,6 +330,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
+      // The page has seen it too: otherwise its next menu still warns about a live run.
+      await tui.waitFor('· 已结束');
 
       // Rerun on another model.
       await pick(tui, '换模型重跑…');
@@ -340,6 +346,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
+      // The page has seen it too: otherwise its next menu still warns about a live run.
+      await tui.waitFor('· 已结束');
 
       // Done, reopen, blocked.
       await pick(tui, '标为完成');
@@ -493,7 +501,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // Double-click: the keyboard goes to the agent pane; the page shows the selection.
       click(tui, 'Beta 子任务');
       click(tui, 'Beta 子任务');
-      await sleep(500);
+      // The page asks the mux to move focus: wait until the mux says so, not for a fixed time.
+      await until(async () =>
+        (await focusedPaneTag(`${w.home}/mux/sock`))?.startsWith('agent:') ? true : undefined,
+      );
       // Keys now reach the agent pane, not the page: m opens no menu.
       tui.write('m');
       await sleep(500);

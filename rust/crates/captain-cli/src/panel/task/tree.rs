@@ -156,6 +156,9 @@ struct Menu {
     /// Archive, delete, stopping a run and cancelling ask twice: the first ⏎ arms the item and
     /// says what would happen.
     armed: Option<Item>,
+    /// What the first ⏎ warned about; the arming survives a change of the menu (a verifier run
+    /// ending flips 启动/停止, a cancel lands) while that is unchanged or no run is left to stop.
+    armed_text: Option<String>,
     /// Row y → item index, from the last draw.
     hits: Vec<(u16, usize)>,
 }
@@ -423,6 +426,7 @@ impl TreeView {
                 items: Self::items(d, n),
                 sel: 0,
                 armed: None,
+                armed_text: None,
                 hits: Vec::new(),
             });
         }
@@ -645,6 +649,25 @@ impl TreeView {
         }
     }
 
+    /// Live runs an armed item would stop: the node's own, or its subtree's for archive/delete.
+    fn live_in(d: &Data, n: &Node, item: Item) -> usize {
+        if matches!(item, Item::Archive | Item::Delete) {
+            let ids: HashSet<&str> = subtree(d, &n.id).iter().map(|x| x.id.as_str()).collect();
+            d.runs
+                .values()
+                .filter(|r| live(r) && r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
+                .count()
+        } else {
+            usize::from(live_run(d, n).is_some())
+        }
+    }
+
+    /// What a first ⏎ warned about, to tell whether a second one still confirms the same thing.
+    fn consequence(d: &Data, n: &Node, item: Item) -> String {
+        Self::interrupt_text(d, n, item)
+            .unwrap_or_else(|| format!("{} live", Self::live_in(d, n, item)))
+    }
+
     /// What the first ⏎ on an item that stops work says; None for the other items.
     fn interrupt_text(d: &Data, n: &Node, item: Item) -> Option<String> {
         let live = live_run(d, n).is_some();
@@ -677,6 +700,7 @@ impl TreeView {
         };
         if matches!(item, Item::Archive | Item::Delete) && menu.armed != Some(item) {
             menu.armed = Some(item);
+            menu.armed_text = Some(Self::consequence(cx.data, &n, item));
             return Self::arm(cx, &n, item);
         }
         // Stray typing that reaches the page (text meant for the agent) must not stop work.
@@ -685,6 +709,7 @@ impl TreeView {
             && menu.armed != Some(item)
         {
             menu.armed = Some(item);
+            menu.armed_text = Some(Self::consequence(cx.data, &n, item));
             return Effect::error(vec![text]);
         }
         let title = n.title.clone();
@@ -769,12 +794,7 @@ impl TreeView {
             .iter()
             .map(|x| x.id.as_str())
             .collect();
-        let lives = cx
-            .data
-            .runs
-            .values()
-            .filter(|r| live(r) && r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
-            .count();
+        let lives = Self::live_in(cx.data, n, item);
         let stops = if lives > 0 {
             format!("，先停掉 {lives} 个 run")
         } else {
@@ -1179,8 +1199,20 @@ impl View for TreeView {
                     menu.sel = cur
                         .and_then(|c| items.iter().position(|i| *i == c))
                         .unwrap_or(0);
+                    // A second ⏎ confirms what the first one said or less: a run that has
+                    // ended since (a verifier finishing) keeps it, one that started does not.
+                    let still = menu.armed.is_some_and(|a| {
+                        items.contains(&a)
+                            && menu.armed_text.as_ref().is_some_and(|said| {
+                                *said == Self::consequence(cx.data, n, a)
+                                    || Self::live_in(cx.data, n, a) == 0
+                            })
+                    });
+                    if !still {
+                        menu.armed = None;
+                        menu.armed_text = None;
+                    }
                     menu.items = items;
-                    menu.armed = None;
                 }
             }
             let at = self
@@ -1466,7 +1498,9 @@ fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u16) {
         } else {
             Style::default()
         };
-        lines.push(Line::styled(format!(" {} ", a.label()), style));
+        // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
+        let mark = if i == menu.sel { '▸' } else { ' ' };
+        lines.push(Line::styled(format!("{mark}{} ", a.label()), style));
     }
     f.render_widget(Clear, r);
     f.render_widget(
@@ -1900,6 +1934,28 @@ mod tests {
             let o = p.key(&code(KeyCode::Enter), &d);
             assert_eq!(calls(&o)[0].0, method, "{label}");
         }
+    }
+
+    #[test]
+    fn a_run_ending_between_the_two_presses_keeps_the_question_armed() {
+        let live = with_run("working");
+        let mut p = page();
+        menu_on(&mut p, &live, "取消任务");
+        assert!(calls(&p.key(&code(KeyCode::Enter), &live)).is_empty());
+        // The run ends (a verifier finishing): 停止 run turns into 启动 run.
+        let ended = with_run("exited");
+        p.changed(&ended);
+        let _ = screen(60, 30, |f| p.draw(f, &ended));
+        let o = p.key(&code(KeyCode::Enter), &ended);
+        assert_eq!(calls(&o)[0].0, "task.update");
+        assert_eq!(calls(&o)[0].1["patch"]["intent"], "cancelled");
+        // A run that starts in between asks again: the first press did not warn about it.
+        let idle = with_run("exited");
+        let mut p = page();
+        menu_on(&mut p, &idle, "取消任务");
+        p.key(&code(KeyCode::Enter), &idle);
+        let _ = screen(60, 30, |f| p.draw(f, &live));
+        assert!(calls(&p.key(&code(KeyCode::Enter), &live)).is_empty());
     }
 
     #[test]
