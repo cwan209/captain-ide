@@ -731,11 +731,18 @@ fn task_line(
         "  ".repeat(depth),
         if unseen { "🔵" } else { icon_of(d, n) }
     );
-    let mut right = if n.badges.total > 0 {
-        format!(" {}/{}", n.badges.done, n.badges.total)
-    } else {
-        String::new()
-    };
+    let mut right = String::new();
+    // What the tree needs from the person, rolled up onto its main task: folded, the subtasks
+    // that ask or failed are not on screen (DECISIONS §1).
+    if depth == 0 && n.badges.asks_for_user > 0 {
+        let _ = write!(right, " 🙋{}", n.badges.asks_for_user);
+    }
+    if depth == 0 && n.badges.failed > 0 {
+        let _ = write!(right, " ❌{}", n.badges.failed);
+    }
+    if n.badges.total > 0 {
+        let _ = write!(right, " {}/{}", n.badges.done, n.badges.total);
+    }
     // The tree's spend, on main tasks: the list is where a runaway cost is seen first.
     if depth == 0 && n.badges.cost_usd > 0.0 {
         right.push(' ');

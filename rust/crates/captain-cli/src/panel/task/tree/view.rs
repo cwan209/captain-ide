@@ -13,6 +13,7 @@ use super::super::{Cx, Effect, Mouse, View};
 use super::TreeView;
 use super::draw::{detail_lines, draw_menu, node_line};
 use crate::panel::buttons::Button;
+use crate::panel::task::ship::Link;
 use crate::panel::wrap::{wrap_line, wrap_lines};
 
 impl TreeView {
@@ -93,6 +94,14 @@ impl View for TreeView {
             let mut lines = detail_lines(cx.data, n);
             if n.parent_id.is_none() {
                 self.ship_line(&n.id, &mut lines);
+            }
+            for l in self.shipped.links(&n.id) {
+                lines.push(match l {
+                    Link::Pr(url) => {
+                        Line::styled(format!("PR {url}"), Style::default().fg(Color::Cyan))
+                    }
+                    Link::Evidence(e) => Line::raw(format!("证据 {e}")),
+                });
             }
             self.review_card(cx, &mut lines, usize::from(detail_r.width));
             let lines = wrap_lines(&lines, usize::from(detail_r.width));
@@ -228,6 +237,8 @@ impl View for TreeView {
         Effect::Many(vec![
             self.card.changed(cx),
             self.shipped.changed(cx.root, tasks),
+            // PRs and evidence of the selected node (TS T1 Links panel, audit 12/19).
+            self.shipped.changed(cx.sel, tasks),
         ])
     }
 

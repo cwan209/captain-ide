@@ -75,12 +75,61 @@ pub fn describe(note: &str) -> Option<(String, bool)> {
 }
 
 /// Per root: the last ship outcome, and the task event count it was read at.
+/// A link the history names: a PR (its URL, shown whole so the terminal can open it) or an
+/// evidence entry a worker logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    Pr(String),
+    Evidence(String),
+}
+
+/// PR URLs in a history text, and the text itself when it is an evidence entry.
+#[must_use]
+pub fn links_in(kind: &str, text: &str) -> Vec<Link> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("https://github.com/") {
+        let url: String = rest[at..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || "/._-:#".contains(*c))
+            .collect();
+        let pr = url.split_once("/pull/").is_some_and(|(_, n)| {
+            !n.is_empty() && n.chars().take_while(char::is_ascii_digit).count() > 0
+        });
+        if pr {
+            let end = url.find("/pull/").map_or(url.len(), |i| {
+                i + 6
+                    + url[i + 6..]
+                        .chars()
+                        .take_while(char::is_ascii_digit)
+                        .count()
+            });
+            out.push(Link::Pr(url[..end].to_owned()));
+        }
+        rest = &rest[at + url.len().max(1)..];
+    }
+    if kind == "task.logged"
+        && let Some(e) = text
+            .strip_prefix("evidence:")
+            .or_else(|| text.strip_prefix("evidence "))
+    {
+        out.push(Link::Evidence(e.trim().to_owned()));
+    }
+    out
+}
+
+#[derive(Debug, Default)]
+struct Reading {
+    outcome: Option<(String, bool)>,
+    links: Vec<Link>,
+}
+
 #[derive(Debug, Default)]
 pub struct Shipped {
     outcome: HashMap<String, (String, bool)>,
+    links: HashMap<String, Vec<Link>>,
     asked: HashMap<String, u64>,
-    /// Pages being read: root → the newest outcome seen so far in this read.
-    reading: HashMap<String, Option<(String, bool)>>,
+    reading: HashMap<String, Reading>,
 }
 
 impl Shipped {
@@ -89,26 +138,29 @@ impl Shipped {
         self.outcome.get(root)
     }
 
-    /// Read the root's history again when its tasks have changed since the last read.
-    pub fn changed(&mut self, root: &str, task_events: u64) -> Effect {
-        if self.asked.get(root) == Some(&task_events) || self.reading.contains_key(root) {
-            return Effect::None;
-        }
-        self.asked.insert(root.to_owned(), task_events);
-        self.reading.insert(root.to_owned(), None);
-        fetch(root, None)
+    /// The PRs and evidence a task's history names, oldest first.
+    #[must_use]
+    pub fn links(&self, id: &str) -> &[Link] {
+        self.links.get(id).map_or(&[], Vec::as_slice)
     }
 
-    /// `None` when `tag` is not ours.
+    pub fn changed(&mut self, id: &str, task_events: u64) -> Effect {
+        if self.asked.get(id) == Some(&task_events) || self.reading.contains_key(id) {
+            return Effect::None;
+        }
+        self.asked.insert(id.to_owned(), task_events);
+        self.reading.insert(id.to_owned(), Reading::default());
+        fetch(id, None)
+    }
+
     pub fn reply(&mut self, tag: &str, r: Result<Value, CaptainError>) -> Option<Effect> {
-        let root = tag.strip_prefix("ship:")?;
+        let id = tag.strip_prefix("ship:")?;
         let Ok(page) = r.and_then(|v| {
             serde_json::from_value::<Page>(v).map_err(|e| {
                 CaptainError::new(captain_protocol::ErrorCode::Internal, e.to_string())
             })
         }) else {
-            // An older daemon, a deleted task: no line, nothing to retry until the next change.
-            self.reading.remove(root);
+            self.reading.remove(id);
             return Some(Effect::None);
         };
         let found = page
@@ -117,15 +169,27 @@ impl Shipped {
             .rev()
             .filter(|i| i.kind == "task.logged" && i.actor == "system")
             .find_map(|i| i.text.as_deref().and_then(describe));
-        let seen = self.reading.entry(root.to_owned()).or_default();
+        let seen = self.reading.entry(id.to_owned()).or_default();
         if found.is_some() {
-            *seen = found;
+            seen.outcome = found;
+        }
+        for i in &page.items {
+            let text = i.text.as_deref().unwrap_or("");
+            let text = text.strip_prefix("note: ").unwrap_or(text);
+            for l in links_in(&i.kind, text) {
+                if !seen.links.contains(&l) {
+                    seen.links.push(l);
+                }
+            }
         }
         if let Some(c) = page.next_cursor {
-            return Some(fetch(root, Some(&c)));
+            return Some(fetch(id, Some(&c)));
         }
-        if let Some(Some(o)) = self.reading.remove(root) {
-            self.outcome.insert(root.to_owned(), o);
+        if let Some(done) = self.reading.remove(id) {
+            if let Some(o) = done.outcome {
+                self.outcome.insert(id.to_owned(), o);
+            }
+            self.links.insert(id.to_owned(), done.links);
         }
         Some(Effect::None)
     }
@@ -146,6 +210,23 @@ fn fetch(root: &str, cursor: Option<&str>) -> Effect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pr_urls_and_evidence_entries_become_links() {
+        assert_eq!(
+            links_in(
+                "task.logged",
+                "PR attached (opened by Captain): https://github.com/a/b/pull/12."
+            ),
+            [Link::Pr("https://github.com/a/b/pull/12".into())]
+        );
+        assert_eq!(
+            links_in("task.logged", "evidence: cargo test 42 passed"),
+            [Link::Evidence("cargo test 42 passed".into())]
+        );
+        assert!(links_in("task.logged", "see https://github.com/a/b/issues/3").is_empty());
+        assert!(links_in("run.ended", "evidence: x").is_empty());
+    }
 
     #[test]
     fn every_ship_note_reads_in_chinese() {
