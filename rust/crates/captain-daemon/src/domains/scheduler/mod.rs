@@ -180,7 +180,9 @@ impl Scheduler {
                         || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
                     && fresh
                     && failed.get(&n.task.id) != Some(&n.task.version)
-                    && !start_blocked(c, &n.task.id, &n.task.updated_at)?;
+                    && !start_blocked(c, &n.task.id, &n.task.updated_at)?
+                    // Its variants compete for it until one is picked (§21.2).
+                    && !c.trial_active_for_task(&n.task.id)?;
                 if eligible {
                     out.push(n);
                 }

@@ -666,7 +666,14 @@ impl Subscriptions {
             limit: (!live).then_some(20),
             ..RunListParams::default()
         };
-        Ok(self.store.query(|c| c.run_list(&p))?.items)
+        // Trial variants never get deliveries (§21.2): only the picked result meets the world.
+        Ok(self
+            .store
+            .query(|c| c.run_list(&p))?
+            .items
+            .into_iter()
+            .filter(|r| r.trial_id.is_none())
+            .collect())
     }
 
     /// The run handling this task: the named one if live, else the task's newest live non-leader
@@ -680,6 +687,7 @@ impl Subscriptions {
             .and_then(Value::as_str);
         if let Some(r) = named.and_then(|id| self.run(id))
             && r.state.is_live()
+            && r.trial_id.is_none()
         {
             return Ok(Some(r));
         }

@@ -1,0 +1,6 @@
+# A trial variant that blows through its --max-budget-usd cap (§21.4): Claude ends the turn with
+# error_max_budget_usd; the fake agent does the same when its cost reaches the cap.
+- sh: |
+    echo half-done > half.txt
+- spend: 50
+- stop: 'Out of budget.'

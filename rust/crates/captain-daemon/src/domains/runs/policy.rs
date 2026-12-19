@@ -26,6 +26,8 @@ pub const DANGEROUS_BASH: &[&str] = &[
     // Any refspec (`:branch` deletes it, `HEAD:main` writes main). Not `*:*`: Claude Code reads a
     // trailing `:*` as its old prefix form and the rule never matched (#147).
     "Bash(git push *:**)",
+    // A trial variant's branch (§21.2) stays local whoever tries to push it.
+    "Bash(git push *-try-*)",
     "Bash(git push * main)",
     "Bash(git push * master)",
     "Bash(gh pr merge*)",
@@ -108,6 +110,30 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
     p
 }
 
+/// A trial variant (§21.2) never reaches the outside world: only the picked result goes through
+/// the normal PR flow. Its sandbox gets no push directory, SSH agent or escape (`sandbox_for`);
+/// these rules stop the attempt before the sandbox has to.
+pub const TRIAL_DENY: &[&str] = &[
+    "Bash(git push*)",
+    "Bash(* git push*)",
+    "Bash(gh pr *)",
+    "Bash(gh api *)",
+    "Bash(gh release *)",
+    "Bash(gh repo *)",
+    "Bash(capi trial *)",
+];
+
+/// The role's rules plus [`TRIAL_DENY`], and no way out of the sandbox.
+#[must_use]
+pub fn with_trial_rules(policy: RunPolicy) -> RunPolicy {
+    let mut p = policy;
+    let mut deny = p.deny_rules.take().unwrap_or_default();
+    deny.extend(owned(TRIAL_DENY));
+    p.deny_rules = Some(deny);
+    p.sandbox_escape = Some(false);
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +157,21 @@ mod tests {
         assert!(deny.contains(&"Bash(x)".to_owned()));
         assert_eq!(p.permission_mode, Some(PermissionMode::DontAsk));
         assert_eq!(p.read_only_cwd, Some(true));
+    }
+
+    #[test]
+    fn trial_variant_cannot_push_or_open_a_pr() {
+        let p = with_trial_rules(with_role_rules(RunRole::Worker, None));
+        let deny = p.deny_rules.unwrap_or_default();
+        for r in [
+            "Bash(git push*)",
+            "Bash(gh pr *)",
+            "Bash(*--no-verify*)",
+            "Bash(git worktree *)",
+        ] {
+            assert!(deny.contains(&r.to_owned()), "{r}");
+        }
+        assert_eq!(p.sandbox_escape, Some(false));
     }
 
     #[test]
