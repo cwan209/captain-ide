@@ -7,9 +7,11 @@
 //! the selected node's terminal; a subtask's permission dialog is answered there).
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use captain_client::{CallOptions, ClientOptions, Env};
+use captain_client::{CallOptions, ClientOptions, Connection, Env};
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
@@ -115,21 +117,21 @@ fn trust_wait(run: &Value) -> Option<String> {
     })
 }
 
-/// How often typing re-checks that the run is still ours: the daemon hands a run back by itself
-/// once the dialog it was taken over for is answered, and then drops keys (#205).
-const RECHECK: Duration = Duration::from_secs(1);
-
 /// Who holds an agent's terminal, as far as this pane knows.
 ///
 /// The daemon passes keys to an agent's pty only while the run is taken over (TECH_DESIGN §6.2), a
 /// taken-over run is never reaped as idle, and Captain's messages to it wait. So the pane takes the
 /// run over when the person comes in (focus, or the first key) and hands it back when they leave
 /// (focus moves away, the client detaches, the pane closes): the v2 form of enter / `^b o`.
+///
+/// The daemon also hands a run back by itself once the dialog it was taken over for is answered,
+/// and then drops keys (#205): after any run event, the next key checks before it is sent.
 #[derive(Debug, Default)]
 pub struct Holder {
     /// The run this pane took over.
     pub taken: Option<String>,
-    checked: Option<Instant>,
+    /// A run event came since the last check: the daemon may have handed the run back.
+    stale: bool,
 }
 
 /// What the holder wants done about the run on screen.
@@ -143,31 +145,26 @@ pub enum Hold {
 }
 
 impl Holder {
-    pub fn heard(&mut self, run: &str, h: Heard, now: Instant) -> Hold {
+    pub fn heard(&mut self, run: &str, h: Heard) -> Hold {
         match h {
             Heard::FocusOut if self.taken.is_some() => Hold::Release,
             Heard::FocusIn | Heard::Typed if self.taken.as_deref() != Some(run) => Hold::Take,
-            Heard::FocusOut | Heard::FocusIn => Hold::Nothing,
-            Heard::Typed => {
-                if self
-                    .checked
-                    .is_some_and(|t| now.duration_since(t) < RECHECK)
-                {
-                    Hold::Nothing
-                } else {
-                    Hold::Check
-                }
-            }
+            Heard::Typed if self.stale => Hold::Check,
+            Heard::FocusOut | Heard::FocusIn | Heard::Typed => Hold::Nothing,
         }
     }
 
-    pub fn took(&mut self, run: &str, now: Instant) {
-        self.taken = Some(run.to_owned());
-        self.checked = Some(now);
+    pub fn run_changed(&mut self) {
+        self.stale = true;
     }
 
-    pub fn checked(&mut self, still_ours: bool, now: Instant) {
-        self.checked = Some(now);
+    pub fn took(&mut self, run: &str) {
+        self.taken = Some(run.to_owned());
+        self.stale = false;
+    }
+
+    pub fn checked(&mut self, still_ours: bool) {
+        self.stale = false;
         if !still_ours {
             self.taken = None;
         }
@@ -175,8 +172,30 @@ impl Holder {
 
     pub fn released(&mut self) {
         self.taken = None;
-        self.checked = None;
+        self.stale = false;
     }
+}
+
+/// Sets `flag` on every run event, on a connection of its own, for as long as the pane lives.
+fn watch_runs(env: &Env, flag: &Arc<AtomicBool>) {
+    let (env, flag) = (env.clone(), Arc::clone(flag));
+    let _ = std::thread::Builder::new()
+        .name("runs".into())
+        .spawn(move || {
+            loop {
+                if let Ok(opts) = ClientOptions::from_env(&env)
+                    && let Ok(conn) = Connection::connect(&opts)
+                    && let Ok(sub) = conn.subscribe(&["run".to_owned()], None)
+                {
+                    // A dropped connection may have hidden a hand-back: check on the next key.
+                    flag.store(true, Ordering::SeqCst);
+                    while sub.events.recv().is_ok() {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
 }
 
 /// A pane bound to a place: when the run ends or is replaced, it attaches to the next one.
@@ -203,6 +222,10 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
             });
     }
     let mut holder = Holder::default();
+    let run_events = Arc::new(AtomicBool::new(false));
+    if agent {
+        watch_runs(env, &run_events);
+    }
     let result = loop {
         let waiting = match current_run(env, place) {
             Ok(Ok(run)) => {
@@ -210,14 +233,16 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
                     if !agent {
                         return;
                     }
-                    let now = Instant::now();
-                    match holder.heard(&run, h, now) {
+                    if run_events.swap(false, Ordering::SeqCst) {
+                        holder.run_changed();
+                    }
+                    match holder.heard(&run, h) {
                         Hold::Take => {
                             if let Some(old) = holder.taken.clone().filter(|o| o != &run) {
                                 let _ = takeover(env, &old, false);
                             }
                             if takeover(env, &run, true).is_ok() {
-                                holder.took(&run, now);
+                                holder.took(&run);
                             }
                         }
                         Hold::Release => {
@@ -228,9 +253,9 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
                         }
                         Hold::Check => {
                             let ours = taken_over(env, &run).unwrap_or(true);
-                            holder.checked(ours, now);
+                            holder.checked(ours);
                             if !ours && takeover(env, &run, true).is_ok() {
-                                holder.took(&run, now);
+                                holder.took(&run);
                             }
                         }
                         Hold::Nothing => {}
@@ -284,23 +309,22 @@ mod tests {
 
     #[test]
     fn comes_in_takes_leaves_hands_back() {
-        let t0 = Instant::now();
         let mut h = Holder::default();
-        assert_eq!(h.heard("r_1", Heard::FocusIn, t0), Hold::Take);
-        h.took("r_1", t0);
-        assert_eq!(h.heard("r_1", Heard::Typed, t0), Hold::Nothing);
-        // A second later typing checks the daemon still gives it the keys.
-        let t1 = t0 + RECHECK;
-        assert_eq!(h.heard("r_1", Heard::Typed, t1), Hold::Check);
-        h.checked(false, t1);
-        assert_eq!(h.heard("r_1", Heard::Typed, t1), Hold::Take);
-        h.took("r_1", t1);
-        assert_eq!(h.heard("r_1", Heard::FocusOut, t1), Hold::Release);
+        assert_eq!(h.heard("r_1", Heard::FocusIn), Hold::Take);
+        h.took("r_1");
+        assert_eq!(h.heard("r_1", Heard::Typed), Hold::Nothing);
+        // A run event: the next key checks the daemon still gives it the keys (#205).
+        h.run_changed();
+        assert_eq!(h.heard("r_1", Heard::Typed), Hold::Check);
+        h.checked(false);
+        assert_eq!(h.heard("r_1", Heard::Typed), Hold::Take);
+        h.took("r_1");
+        assert_eq!(h.heard("r_1", Heard::FocusOut), Hold::Release);
         h.released();
-        assert_eq!(h.heard("r_1", Heard::FocusOut, t1), Hold::Nothing);
+        assert_eq!(h.heard("r_1", Heard::FocusOut), Hold::Nothing);
         // A new run (rerun, resume) is taken again on the first key.
-        h.took("r_1", t1);
-        assert_eq!(h.heard("r_2", Heard::Typed, t1), Hold::Take);
+        h.took("r_1");
+        assert_eq!(h.heard("r_2", Heard::Typed), Hold::Take);
     }
 
     #[test]

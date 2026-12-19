@@ -55,21 +55,10 @@ impl Dirty {
 impl Store {
     #[must_use]
     pub fn start(env: Env) -> Self {
-        Self::start_with(env, &[])
-    }
-
-    /// Also listens to `extra` topics (say `comment`): the store does not fetch for them, but
-    /// counts their events in [`Data::bumps`], so a view that keeps its own data knows to refetch.
-    #[must_use]
-    pub fn start_with(env: Env, extra: &[&str]) -> Self {
         let (tx, rx) = mpsc::channel();
         let conn: Shared = Arc::new(Mutex::new(None));
         let shared = Arc::clone(&conn);
-        let topics: Vec<String> = TOPICS
-            .iter()
-            .chain(extra)
-            .map(|t| (*t).to_owned())
-            .collect();
+        let topics: Vec<String> = TOPICS.iter().map(|t| (*t).to_owned()).collect();
         let _ = thread::Builder::new()
             .name("store".into())
             .spawn(move || run(&env, &topics, &tx, &shared));
@@ -140,6 +129,7 @@ fn session(
         match sub.events.recv_timeout(wait) {
             Ok(ev) => {
                 let entity = ev.get("entity").and_then(Value::as_str).unwrap_or("");
+                // Views that fetch their own data (plan docs, comments, diffs) refetch on this.
                 *data.bumps.entry(entity.to_owned()).or_default() += 1;
                 dirty.other = true;
                 match ev.get("entity").and_then(Value::as_str) {
