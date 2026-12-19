@@ -23,7 +23,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::shell::{CommandResult, shell_command};
+use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
 use super::verifier_model;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -233,6 +233,24 @@ impl Verify {
         out
     }
 
+    /// The worker's sandbox for the verify commands (§22.5), unless `CAPTAIN_SANDBOX=0` turned
+    /// every sandbox off for debugging.
+    async fn jail(&self, cwd: &Path) -> Jail {
+        let cfg = &self.rt.config;
+        let host = cfg.vars();
+        if cfg.var("CAPTAIN_SANDBOX") == Some("0") {
+            return Jail::new(host, None);
+        }
+        let paths = JailPaths {
+            captain_home: cfg.home.clone(),
+            socket_path: cfg.socket_path.clone(),
+            git_common_dir: self.worktrees.common_dir(cwd).await,
+            cwd: cwd.to_path_buf(),
+            tmp_dirs: tmp_dirs(host),
+        };
+        Jail::new(host, Some(&paths))
+    }
+
     async fn verify_inner(
         self: &Arc<Self>,
         task: &Task,
@@ -256,8 +274,13 @@ impl Verify {
             )
         });
         let mut results: Vec<CommandResult> = Vec::new();
+        let jail = if commands.is_empty() {
+            Jail::default()
+        } else {
+            self.jail(Path::new(place.path())).await
+        };
         for command in &commands {
-            let r = shell_command(command, Path::new(place.path()), self.timeout).await;
+            let r = shell_command(command, Path::new(place.path()), self.timeout, &jail).await;
             let ok = r.ok;
             results.push(r);
             if !ok {

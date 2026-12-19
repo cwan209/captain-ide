@@ -3012,6 +3012,15 @@ daemon 以 Luke 的身份运行，它在 agent 能写的目录里做的任何事
 
 - **git**：daemon 调用 git 一律带 `-c core.hooksPath=/dev/null -c core.fsmonitor=false`、`--no-ext-diff --no-textconv`，
   环境变量 `GIT_CONFIG_NOSYSTEM=1`，不读仓库里可被 agent 改的会执行代码的配置。集中在 `git/git.ts` 一处实现（§4.4）。
+- **verify 命令跑在 worker 的沙箱里**：命令是人写在 config.json 里的，但 `pnpm test`、`cargo test`、`make` 执行的是 worker
+  写的 package.json 脚本、build.rs、Makefile，所以不能以 daemon 的身份裸跑。macOS 上用
+  `/usr/bin/sandbox-exec -p <profile> /bin/sh -c <命令>`，profile 由 `captain-adapters` 的 `seatbelt_profile` 从和 Claude
+  settings 同一份路径表生成（§22.2：禁读 `user.key`、钥匙串 helper、`captain.db*`、`runs/`、`spool/`、`logs/`、`backups/`、
+  `secrets/`；只能写 worktree、临时目录、仓库公共 `.git`，`.git/hooks`、`.git/config`、`~/.captain` 其余部分、shell rc、
+  `~/Library/LaunchAgents`、`~/.claude` 禁写）。路径按 SBPL 字符串转义，命令只作为 argv 传，不拼进 profile。网络不限
+  （worker 有网络，测试常要下载依赖、起本地服务）。环境变量只给 agent 的白名单（HOME、PATH、TMPDIR、LANG 等），
+  绝不带 `CAPTAIN_*` 令牌。macOS 上找不到 `sandbox-exec` 就让 verify 失败，不退回裸跑；Linux（只用于开发和 CI）没有
+  Seatbelt，只清环境并打一次警告。`CAPTAIN_SANDBOX=0` 和 agent 一样关掉沙箱，只用于调试。
 - **分支租约是协作约定，不是强制**：agent 可以 `--no-verify` 或删 hook 绕过 pre-push 检查。真要强制，得让 push 凭据只在
   daemon 手里（agent 不能直接 push，只能请 daemon 代推）。v1 不做，§14.4 按约定描述。
 - **Dashboard 目录**只能通过 `capi` 修改，agent 不直接写（沙箱里禁写）；daemon 在该目录做 git 操作同样带上面的参数。
