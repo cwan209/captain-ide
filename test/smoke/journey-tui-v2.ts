@@ -152,9 +152,14 @@ async function menu(tui: PtyProcess, ctx: StepContext, label: string): Promise<v
 
 async function captainIdle(app: InstalledTui, ms: number): Promise<void> {
   await until('Captain idle with no pending turns', ms, async () => {
-    const st = CaptainStatusSchema.parse(
-      JSON.parse(await app.capi(['captain', 'status', '--json'])),
-    ).data;
+    // Right after a restart the daemon answers "daemon is starting, retry in a few seconds".
+    let raw: string;
+    try {
+      raw = await app.capi(['captain', 'status', '--json']);
+    } catch (e) {
+      return { seen: String(e) };
+    }
+    const st = CaptainStatusSchema.parse(JSON.parse(raw)).data;
     return st.run?.state === 'idle' && st.pendingTurns === 0
       ? { done: true }
       : { seen: JSON.stringify(st) };
