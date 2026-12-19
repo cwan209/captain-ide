@@ -179,6 +179,13 @@ impl RunControl for NoRuns {
 #[derive(Debug, Clone)]
 pub struct RunChanged(pub Run);
 
+/// A line the person submitted in a run's taken-over terminal (from their keys, never the daemon's).
+#[derive(Debug, Clone)]
+pub struct PersonTyped {
+    pub run_id: String,
+    pub text: String,
+}
+
 /// A neutral agent event of a run (TS `run.agent_event`).
 #[derive(Debug, Clone)]
 pub struct AgentEventMsg {

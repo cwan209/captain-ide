@@ -583,6 +583,9 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
         tui.write('\r');
       };
       await answer('Solo 任务');
+      // How it starts: 先做计划 is preselected (直接跑 is tui-v2/new-task-mode).
+      await tui.waitFor('▸ 1 先做计划');
+      tui.write('\r');
       // #248: approving needs a brief and acceptance criteria, so the form asks for them.
       await tui.waitFor('要做什么（brief');
       await answer('写一个脚本');

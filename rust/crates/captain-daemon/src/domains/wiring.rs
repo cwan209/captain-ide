@@ -59,7 +59,11 @@ impl TaskDomains {
             workspace: workspace_config::workspace(&rt.config),
             worktrees_dir: rt.config.worktrees_dir.clone(),
             git_env: None,
-            on_removed: None,
+            on_removed: crate::supervisor::trust::trust_revoker(
+                rt.config.var("HOME").map(std::path::PathBuf::from),
+                rt.config.worktrees_dir.clone(),
+                rt.config.backups_dir.clone(),
+            ),
             integration: Some(Arc::new(move || {
                 workspace_config::load(&home)
                     .git
@@ -67,6 +71,13 @@ impl TaskDomains {
                     .unwrap_or(IntegrationMode::Tree)
             })),
         });
+        {
+            let home = rt.config.home.clone();
+            let ws = workspace_config::workspace(&rt.config);
+            worktrees.set_setup(Arc::new(move |repo| {
+                workspace_config::setup_for(&workspace_config::load(&home).setup, &ws, repo)
+            }));
+        }
         let asks = Asks::new(Arc::clone(rt), Arc::clone(store));
         let limits = Arc::new(Limiter::new(limits, rt.clock.clone()));
         let tasks = Tasks::new(
