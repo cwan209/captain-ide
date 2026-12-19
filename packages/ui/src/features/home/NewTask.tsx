@@ -1,30 +1,45 @@
 import { forwardRef, useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
+import { useQuery } from '../../api/useQuery.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 
 type Mode = 'plan' | 'run';
+
+/** Not a directory name: a repository's name never starts with a NUL. */
+const NO_REPO = '\0none';
 
 /**
  * Task creation, with the TUI's ^b c choice of how it starts (Luke 12/19): Plan first (default)
  * makes a draft that runs only after its plan is approved; Run now makes the same draft and
  * approves it at once, so the scheduler starts its worker like any one-step plan. Approving needs
  * a brief and acceptance criteria, so Run now asks for both; a plan's are edited on the task page.
+ * A workspace that is a folder of repositories asks which one, or none (#353), like ^b c: the
+ * daemon refuses runnable work with nowhere to run, and its answer named CLI flags.
  */
 export const NewTask = forwardRef<HTMLInputElement>(function NewTask(_props, ref) {
   const [title, setTitle] = useState('');
   const [mode, setMode] = useState<Mode>('plan');
   const [brief, setBrief] = useState('');
   const [acceptance, setAcceptance] = useState('');
+  // '' = not chosen yet, NO_REPO = no repository, else a directory under the workspace.
+  const [repo, setRepo] = useState('');
+  const ws = useQuery('system.repos', {}, []);
+  const repos = ws.data?.workspaceIsRepo === false ? ws.data.repos : null;
+  const pickRepo = repos !== null;
   const create = useMutation('task.create');
   const approve = useMutation('plan.approve');
   const run = mode === 'run';
-  const ready = title.trim() !== '' && (!run || (brief.trim() !== '' && acceptance.trim() !== ''));
+  const ready =
+    title.trim() !== '' &&
+    (!pickRepo || repo !== '') &&
+    (!run || (brief.trim() !== '' && acceptance.trim() !== ''));
 
   const submit = async () => {
     if (!ready) return;
     const res = await create.mutate({
       title: title.trim(),
       phase: 'draft',
+      ...(!pickRepo ? {} : repo === NO_REPO ? { noRepo: true } : { repo }),
       ...(run ? { brief: brief.trim(), acceptance: acceptance.trim() } : {}),
     });
     if (res === undefined) return;
@@ -60,6 +75,25 @@ export const NewTask = forwardRef<HTMLInputElement>(function NewTask(_props, ref
           if (e.key === 'Escape') e.currentTarget.blur();
         }}
       />
+      {repos !== null ? (
+        <select
+          aria-label="Repository"
+          value={repo}
+          onChange={(e) => {
+            setRepo(e.target.value);
+          }}
+        >
+          <option value="" disabled>
+            Repository…
+          </option>
+          {repos.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+          <option value={NO_REPO}>No repository (files in Artifacts/)</option>
+        </select>
+      ) : null}
       <div className="chips" role="radiogroup" aria-label="How it starts">
         {(
           [

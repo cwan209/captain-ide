@@ -401,6 +401,7 @@ p {
 }
 textarea,
 .new-task input,
+.new-task select,
 .message-form input {
   flex: 1;
   resize: vertical;

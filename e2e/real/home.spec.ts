@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from './fixtures.ts';
 
 interface Task {
@@ -50,6 +53,8 @@ test.describe('new task: run now or plan first', () => {
     await create.click();
     const rows = app.locator('tbody tr');
     await expect(rows.filter({ hasText: 'Planned in the browser' })).toBeVisible();
+    // The form clears itself once the call returns; typing before that would be wiped.
+    await expect(app.getByLabel('New task title')).toHaveValue('');
 
     await app.getByLabel('New task title').fill('Run from the browser');
     await form.getByRole('radio', { name: 'Run now' }).click();
@@ -81,6 +86,68 @@ test.describe('new task: run now or plan first', () => {
         { timeout: 30_000 },
       )
       .toEqual(['worker']);
+  });
+});
+
+/** A workspace that is a folder of repositories (Luke's ~/repos): alpha and beta. */
+function repoFolder(): string {
+  const ws = realpathSync(mkdtempSync('/tmp/cpt-e2e-repos-'));
+  // A git hook's GIT_DIR must not send these commits to the real repository.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+  );
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      env,
+      stdio: 'pipe',
+    });
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(ws, name);
+    execFileSync('mkdir', [dir]);
+    git(dir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(dir, 'README.md'), `# ${name}\n`);
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'initial');
+  }
+  return ws;
+}
+
+test.describe('new task in a folder of repositories (#353)', () => {
+  test.use({ worldOptions: { env: { CAPTAIN_WORKSPACE: repoFolder() } } });
+
+  test('the form asks which repository, or none, and the task gets it', async ({ app, w }) => {
+    const form = app.locator('form.new-task');
+    const create = form.getByRole('button', { name: 'Create' });
+    const repo = form.getByLabel('Repository');
+    await expect(repo.locator('option')).toHaveText([
+      'Repository…',
+      'alpha',
+      'beta',
+      'No repository (files in Artifacts/)',
+    ]);
+    await app.getByLabel('New task title').fill('In beta');
+    // Nowhere to run yet: the button waits for a choice.
+    await expect(create).toBeDisabled();
+    await repo.selectOption('beta');
+    await create.click();
+    const rows = app.locator('tbody tr');
+    await expect(rows.filter({ hasText: 'In beta' })).toBeVisible();
+    await expect(app.getByLabel('New task title')).toHaveValue('');
+    await app.getByLabel('New task title').fill('No code');
+    await repo.selectOption({ label: 'No repository (files in Artifacts/)' });
+    await create.click();
+    await expect(rows.filter({ hasText: 'No code' })).toBeVisible();
+    await expect(form.locator('.error-line')).toHaveCount(0);
+
+    const { nodes } = await w.capJson<{ nodes: Task[] }>`task tree --depth 1`;
+    const get = async (title: string) => {
+      const id = nodes.find((n) => n.title === title)?.id ?? '';
+      return (await w.capJson<{ task: { repo: string | null; noRepo: boolean } }>`task get ${id}`)
+        .task;
+    };
+    expect(await get('In beta')).toMatchObject({ repo: 'beta', noRepo: false });
+    expect(await get('No code')).toMatchObject({ noRepo: true });
   });
 });
 
