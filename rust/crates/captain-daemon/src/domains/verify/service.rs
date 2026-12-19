@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use captain_adapters::{Origin, PermissionMode, RunPolicy};
@@ -31,6 +31,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::policies::typed_input::TYPED_MARK;
 use crate::domains::workspace_config;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, StartRunRequest, StopOptions, short_id};
@@ -170,6 +171,7 @@ pub struct Verify {
     model: String,
     next_panel: AtomicU64,
     state: Mutex<State>,
+    trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
 }
 
@@ -195,6 +197,7 @@ impl Verify {
             model,
             next_panel: AtomicU64::new(1),
             state: Mutex::new(State::default()),
+            trials: OnceLock::new(),
             saved,
         })
     }
@@ -429,6 +432,11 @@ impl Verify {
         }
     }
 
+    /// Trial verifiers' verdicts go to their trial, not to the task (§21.2).
+    pub fn plug_trials(&self, trials: Arc<crate::domains::trials::Trials>) {
+        let _ = self.trials.set(trials);
+    }
+
     /// verdict.record by the verifier itself (perm: own run).
     pub fn record_from_verifier(
         &self,
@@ -436,6 +444,19 @@ impl Verify {
         p: &RecordParams,
     ) -> Result<Verdict, CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
+        if run.trial_id.is_some() && run.role == RunRole::Verifier {
+            let Some(trials) = self.trials.get() else {
+                return Err(CaptainError::new(
+                    ErrorCode::DaemonUnavailable,
+                    "trials are not running",
+                ));
+            };
+            let out = trials.record_verdict(&run, p).unwrap_or_else(|| {
+                Err(CaptainError::new(ErrorCode::Internal, "not a trial run"))
+            })?;
+            trials.after_verdict(&run.id);
+            return Ok(out);
+        }
         let Some(task_id) = run
             .task_id
             .clone()
@@ -1099,23 +1120,32 @@ impl Verify {
         base_sha: Option<&str>,
         commands: &[String],
     ) -> Result<String, CaptainError> {
-        let (evidence, task_brief) = self.store.query(|c| {
+        let (evidence, typed, task_brief) = self.store.query(|c| {
             let history = c.task_history(&HistoryParams {
                 id: task.id.clone(),
                 limit: Some(200),
                 cursor: None,
             })?;
-            let evidence: Vec<String> = history
+            let logged: Vec<String> = history
                 .items
                 .into_iter()
                 .filter(|i| i.kind == "task.logged")
-                .filter_map(|i| {
-                    i.text
-                        .strip_prefix("evidence:")
+                .map(|i| i.text)
+                .collect();
+            let evidence: Vec<String> = logged
+                .iter()
+                .filter_map(|t| {
+                    t.strip_prefix("evidence:")
                         .map(|e| format!("- {}", e.trim()))
                 })
                 .collect();
-            Ok((evidence, c.task_brief(&task.id)?.brief))
+            let typed: Vec<String> = logged
+                .iter()
+                .filter_map(|t| t.strip_prefix("note: "))
+                .filter(|t| t.starts_with(TYPED_MARK))
+                .map(|t| format!("- {t}"))
+                .collect();
+            Ok((evidence, typed, c.task_brief(&task.id)?.brief))
         })?;
         let check = [
             "## How to check".to_owned(),
@@ -1126,7 +1156,8 @@ impl Verify {
             if base_sha.is_none() {
                 "- There is no repository, so no build or test commands.".to_owned()
             } else if commands.is_empty() {
-                "- No verify commands are configured for this repository.".to_owned()
+                // Dogfood #305: nobody ran the repository's own linters and the PR would fail them.
+                "- No verify commands are configured for this repository. If the worker's evidence names none of the repository's own checks (the linters, formatters and tests its config sets), run the ones that only read (e.g. a linter without --fix) and say in the summary what they report.".to_owned()
             } else {
                 format!(
                     "- These already passed here: {}.",
@@ -1161,9 +1192,22 @@ impl Verify {
                 "Another agent did this task in this directory (its git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned()
             },
             format!("## The task as the worker got it\n\n{task_brief}"),
+            // Dogfood #302: the person told the worker in its terminal to drop an example; the
+            // verifier never saw it and returned partial for the missing example.
+            if typed.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal while working on the task. Where it narrows or changes the brief or a criterion, judge against the person's words.\n{}",
+                    typed.join("\n")
+                )
+            },
             check,
             report,
         ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
         .join("\n\n"))
     }
 }
@@ -1268,6 +1312,7 @@ mod tests {
                 id: run_id.to_owned(),
                 role: captain_protocol::Role::Verifier,
                 task_id: Some(task.to_owned()),
+                trial_id: None,
             }),
         }
     }
@@ -1488,5 +1533,36 @@ mod tests {
             ["haiku", "sonnet", "opus"]
         );
         assert!(verifier_models(Some("a"), Some(&list), "x").is_err());
+    }
+
+    #[tokio::test]
+    async fn the_brief_quotes_what_the_person_typed_in_a_terminal() {
+        let h = Harness::new(true).await;
+        let t = task(&h).await;
+        let typed = format!("{TYPED_MARK} worker r_1 (take-over): one example is enough");
+        h.ok("task.log", json!({"id": t, "kind": "note", "text": typed}))
+            .await;
+        h.ok(
+            "task.log",
+            json!({"id": t, "kind": "note", "text": "other note"}),
+        )
+        .await;
+        let task = h.store.query(|c| c.task_get(&t)).unwrap().task.task;
+        let brief = h.domains.verify.brief(&task, Some("abc"), &[]).unwrap();
+        assert!(
+            brief.contains("## What the person told the agents directly"),
+            "{brief}"
+        );
+        assert!(brief.contains(&format!("- {typed}")), "{brief}");
+        assert!(!brief.contains("other note"), "{brief}");
+        let plain = task_without_notes(&h).await;
+        let brief = h.domains.verify.brief(&plain, Some("abc"), &[]).unwrap();
+        assert!(!brief.contains("told the agents directly"), "{brief}");
+        assert!(!brief.contains("\n\n\n"), "{brief}");
+    }
+
+    async fn task_without_notes(h: &Harness) -> Task {
+        let t = task(h).await;
+        h.store.query(|c| c.task_get(&t)).unwrap().task.task
     }
 }

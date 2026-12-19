@@ -274,6 +274,7 @@ impl captain_daemon::caller::RunTokens for OneTerminal {
             id: RUN.into(),
             role: captain_protocol::Role::Captain,
             task_id: None,
+            trial_id: None,
         })
     }
 }

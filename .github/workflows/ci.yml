@@ -262,8 +262,22 @@ jobs:
           save-if: false
       - run: cargo build --locked -p captain-cli
         working-directory: rust
+      # install.test.ts builds the real release tarball (scripts/release/build-rust.ts) into its own
+      # target dir. From scratch that took ~4 of the shard's 5 minutes; with the dependencies cached
+      # only the workspace crates build again. Keyed on what decides the dependencies' objects.
+      - uses: actions/cache/restore@v4
+        id: release-tarball
+        with:
+          path: rust/target/release-tarball
+          key: release-tarball-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3
+      # Only the shard that ran install.test.ts has the build; a hit is never saved again.
+      - if: always() && steps.release-tarball.outputs.cache-hit != 'true' && hashFiles('rust/target/release-tarball/x86_64-unknown-linux-gnu/release/capi') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: rust/target/release-tarball
+          key: ${{ steps.release-tarball.outputs.cache-primary-key }}
 
   blackbox-rust:
     # One status for the shards above, to add to main's required checks.
@@ -276,6 +290,42 @@ jobs:
         run: |
           echo "shards: $RESULT"
           [ "$RESULT" = success ]
+
+  e2e-rust:
+    # The web UI against the real Rust daemon (e2e/real): methods, events, terminals, the confirm page
+    # and auth as v2 really answers them. The mock-Transport e2e above cannot see any of that, and the
+    # UI is kept in v2 (V2-RUST.md §3), so both a UI and a daemon change can break it.
+    runs-on: ubuntu-latest
+    env:
+      CAPTAIN_BLACKBOX_REAL: '1'
+      CAPTAIN_BLACKBOX_IMPL: rust
+      CAPTAIN_BLACKBOX_CLI: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: rustup show active-toolchain || rustup toolchain install
+        working-directory: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          # Same build as blackbox-rust-cli, so share its cache entry.
+          shared-key: blackbox-rust-cli
+          save-if: false
+      - run: cargo build --locked -p captain-cli
+        working-directory: rust
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm --filter @captain/ui build:web
+      - run: pnpm e2e:real
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-rust
+          path: test-results/
 
   rust:
     # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/, on both platforms it ships to.
@@ -295,5 +345,7 @@ jobs:
         with:
           workspaces: rust
       - run: cargo fmt --all --check
+      # Small files keep parallel lines out of each other's way (scripts/file-size.sh).
+      - run: scripts/file-size.sh
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked

@@ -601,10 +601,13 @@ class FakeAgent {
     if (this.headless) {
       // Cumulative for the session, as Claude reports it (spike §3).
       this.addCost(this.script.turn_cost_usd);
+      // `--max-budget-usd`: Claude ends the turn with this subtype once the session spent it.
+      const cap = Number(this.args.other['--max-budget-usd'] ?? Number.NaN);
+      const over = Number.isFinite(cap) && this.costUsd >= cap;
       this.emit({
         type: 'result',
-        subtype: 'success',
-        is_error: false,
+        subtype: over ? 'error_max_budget_usd' : 'success',
+        is_error: over,
         result: message,
         num_turns: 1,
         total_cost_usd: this.costUsd,
@@ -899,6 +902,14 @@ async function main(): Promise<void> {
     if (sig === 'SIGHUP' && parseScript(text, source).on_sighup === 'ignore') return;
     void agent.shutdown(sig === 'SIGHUP' ? 129 : 143, 'other');
   };
+  // Every way out leaves a line, also the ones that skip shutdown (a crash, an uncaught error): a
+  // case that finds its agent gone can then tell "exited" from "killed" (SIGKILL leaves none).
+  process.on('uncaughtExceptionMonitor', (e) => {
+    agent.log({ t: 'crash', error: e instanceof Error ? (e.stack ?? e.message) : String(e) });
+  });
+  process.on('exit', (code) => {
+    agent.log({ t: 'process_exit', code });
+  });
   process.on('SIGHUP', onSignal);
   process.on('SIGTERM', onSignal);
   process.on('SIGINT', onSignal);

@@ -69,10 +69,18 @@ export function CaptainDock() {
   const [rawOpen, setRawOpen] = useState(false);
   const [lines, setLines] = useState<LocalLine[]>([]);
   const [pick, setPick] = useState(0);
+  // Only for a resident terminal (below): which of the two views this dock shows.
+  const [termView, setTermView] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   const run = status.data?.run ?? null;
   const mode = status.data?.mode ?? 'off';
+  // v2 (Rust daemon): Captain lives in a terminal from the start and the daemon types messages into
+  // it, so "terminal" no longer means the person moved it there. While nobody has taken it over the
+  // dock stays a chat and Ctrl+` only switches this dock's view: captain.terminal off would hand
+  // the session back, and the TS daemon's meaning of it (go headless) is not what the person asked.
+  const resident = mode === 'terminal' && run !== null && !run.takenOver;
+  const showTerm = resident ? termView : mode === 'terminal';
   const items = useMemo(
     () => dockItems(history.data?.items ?? [], showAll),
     [history.data, showAll],
@@ -83,11 +91,15 @@ export function CaptainDock() {
   useEffect(() => {
     const el = listRef.current;
     if (el !== null) el.scrollTop = el.scrollHeight;
-  }, [items.length, lines.length, mode]);
+  }, [items.length, lines.length, showTerm]);
 
   const toggleTerminal = useRef<() => void>(() => undefined);
   useEffect(() => {
     toggleTerminal.current = () => {
+      if (resident) {
+        setTermView((v) => !v);
+        return;
+      }
       if (terminal.pending) return;
       void terminal.mutate({ on: mode !== 'terminal' });
     };
@@ -123,7 +135,8 @@ export function CaptainDock() {
           setRawOpen((v) => !v);
           return;
         case 'term':
-          await terminal.mutate({ on: true });
+          if (resident) setTermView(true);
+          else await terminal.mutate({ on: true });
           return;
         case 'tasks': {
           const { nodes } = await transport.call('task.tree', { depth: 0 });
@@ -219,8 +232,8 @@ export function CaptainDock() {
           Raw
         </button>
         <button
-          className={mode === 'terminal' ? 'chip on warn' : 'chip'}
-          aria-pressed={mode === 'terminal'}
+          className={showTerm ? (resident ? 'chip on' : 'chip on warn') : 'chip'}
+          aria-pressed={showTerm}
           disabled={terminal.pending || (run === null && mode !== 'terminal')}
           onClick={() => {
             toggleTerminal.current();
@@ -230,13 +243,20 @@ export function CaptainDock() {
         </button>
       </header>
 
-      {mode === 'terminal' && run !== null && isLive(run) ? (
+      {showTerm && run !== null && isLive(run) ? (
         <div className="dock-term">
           <XtermView key={run.id} runId={run.id} inputEnabled={run.takenOver} />
-          <p className="muted dock-hint">
-            Same session as the dock. Type here; <Kbd>⌃`</Kbd> returns to the dock (agent events
-            that arrived meanwhile are delivered then).
-          </p>
+          {resident ? (
+            <p className="muted dock-hint">
+              Captain&apos;s own terminal, the one the TUI shows. Messages from the dock and from
+              agents are typed into it; <Kbd>⌃`</Kbd> returns to the chat.
+            </p>
+          ) : (
+            <p className="muted dock-hint">
+              Same session as the dock. Type here; <Kbd>⌃`</Kbd> returns to the dock (agent events
+              that arrived meanwhile are delivered then).
+            </p>
+          )}
         </div>
       ) : (
         <div className="dock-body">
@@ -262,7 +282,7 @@ export function CaptainDock() {
         </div>
       )}
 
-      {mode === 'terminal' ? null : (
+      {showTerm ? null : (
         <form
           className="dock-input"
           onSubmit={(e) => {

@@ -9,13 +9,15 @@ use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
 use super::limits::Limiter;
 use super::plans::{CommentRouting, PlanCheck, PlanReviews};
-use super::policies::ReplyStylePolicy;
+use super::policies::{ReplyStylePolicy, TypedInputNotes};
 use super::report::Report;
 use super::scheduler::{
     FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, WorkerHandover,
 };
 use super::system::AgentLimits;
 use super::tasks::Tasks;
+use super::trials::TrialPicks;
+use super::trials::Trials;
 use super::verify::Verify;
 use super::workspace_config;
 use crate::daemon::Daemon;
@@ -42,6 +44,9 @@ pub struct TaskDomains {
     pub worker_handover: Arc<WorkerHandover>,
     pub code: Arc<Code>,
     pub reply_style: Arc<ReplyStylePolicy>,
+    pub trial_picks: Arc<TrialPicks>,
+    pub trials: Arc<Trials>,
+    pub typed_input: Arc<TypedInputNotes>,
     pub report: Arc<Report>,
 }
 
@@ -107,6 +112,15 @@ impl TaskDomains {
         let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
         let code = Code::new(Arc::clone(store), Arc::clone(&worktrees));
         let reply_style = ReplyStylePolicy::new(Arc::clone(rt), Arc::clone(store));
+        let trial_picks = TrialPicks::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&worktrees),
+            Arc::clone(&code),
+        );
+        let trials = Trials::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
+        verify.plug_trials(Arc::clone(&trials));
+        let typed_input = TypedInputNotes::new(Arc::clone(rt), Arc::clone(store));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
         Self {
             worktrees,
@@ -125,6 +139,9 @@ impl TaskDomains {
             worker_handover,
             code,
             reply_style,
+            trial_picks,
+            trials,
+            typed_input,
             report,
         }
     }
@@ -147,6 +164,9 @@ impl TaskDomains {
             Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
             Arc::clone(&self.code) as Arc<dyn Domain>,
             Arc::clone(&self.reply_style) as Arc<dyn Domain>,
+            Arc::clone(&self.trial_picks) as Arc<dyn Domain>,
+            Arc::clone(&self.trials) as Arc<dyn Domain>,
+            Arc::clone(&self.typed_input) as Arc<dyn Domain>,
             Arc::clone(&self.report) as Arc<dyn Domain>,
         ]
     }

@@ -68,6 +68,26 @@ export const PENDING: readonly MethodName[] = [
   'trial.presets',
   'trial.stats',
   'task.report',
+  // The shared browser (§20) is built only in the Rust daemon (docs/proposals/V2-RUST.md): the TS
+  // daemon is frozen and answers these as not implemented.
+  'browser.open',
+  'browser.list',
+  'browser.snapshot',
+  'browser.screenshot',
+  'browser.click',
+  'browser.type',
+  'browser.goto',
+  'browser.back',
+  'browser.reload',
+  'browser.close',
+  'browser.console',
+  'browser.evidence',
+  'browser.allow',
+  'browser.takeover',
+  'browser.release',
+  'browser.stop',
+  'browser.frame',
+  'browser.input',
 ];
 
 export interface HandlerDeps {
