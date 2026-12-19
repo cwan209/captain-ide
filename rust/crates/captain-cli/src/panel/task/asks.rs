@@ -147,6 +147,10 @@ fn first_of_root(d: &Data, root: &str) -> Option<usize> {
 }
 
 impl NeedsYou {
+    pub fn disarm(&mut self) {
+        self.verify_armed = None;
+    }
+
     /// The ask a node's card shows: the one `]` stepped to when it is this node's (a node can hold
     /// several, #175), else its first. A plan review has its own card, the plan tab's (T2).
     #[must_use]
@@ -252,7 +256,7 @@ impl NeedsYou {
             }
             ('t', _) => {
                 if sel.phase == "draft" {
-                    Effect::error(vec!["草稿还没批准，先按 y 批准".into()])
+                    Effect::error(vec!["草稿还没批准：按 2 到 plan 页，y 按两次批准".into()])
                 } else if armed.as_deref() != Some(sel.id.as_str()) {
                     self.verify_armed = Some(sel.id.clone());
                     Effect::info(format!(

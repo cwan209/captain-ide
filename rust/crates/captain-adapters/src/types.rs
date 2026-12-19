@@ -482,6 +482,44 @@ pub enum AgentEvent {
     },
 }
 
+/// What a step of an agent session was (`task.report`). `Idle` is a live session between a turn's
+/// end and the next input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepKind {
+    Llm,
+    Tool,
+    Subagent,
+    Idle,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepTokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// One step of a session, read back from the agent's own session log after the fact. Times are
+/// ISO-8601 UTC with milliseconds. Steps come in start order; parallel tool calls overlap.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionStep {
+    pub kind: StepKind,
+    pub start: String,
+    pub end: String,
+    /// One line for people: the command, the file, "model reply". Untrusted agent output.
+    pub label: String,
+    pub tool: Option<String>,
+    pub model: Option<String>,
+    pub tokens: Option<StepTokens>,
+    pub ok: Option<bool>,
+    /// What makes two calls "the same" for repeat detection: the normalized command or path.
+    pub key: Option<String>,
+}
+
 /// The error type of adapters: a plan that cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanError(pub String);
@@ -519,6 +557,20 @@ pub trait Adapter: Send + Sync {
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
     /// Drop per-run translation state once the run is over.
     fn forget(&self, run_id: &str);
+    /// Where the agent keeps the log of session `session_ref`, most likely first; the daemon reads
+    /// them (adapters do no IO). `env` is the run's launch environment.
+    fn session_log_paths(
+        &self,
+        _env: &BTreeMap<String, String>,
+        _cwd: &str,
+        _session_ref: &str,
+    ) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+    /// The steps of one session log. Never fails: a line it can't read is skipped.
+    fn session_steps(&self, _log: &str) -> Vec<SessionStep> {
+        Vec::new()
+    }
 }
 
 /// Numbers as JavaScript writes them: a whole number has no fraction (`6`, not `6.0`).
