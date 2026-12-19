@@ -138,7 +138,8 @@ const capiPath = (): string => join(R().fakeHome, '.local', 'bin', 'capi');
 async function capi(args: readonly string[]): Promise<string> {
   try {
     const r = await run(capiPath(), [...args], { env: cliEnv(), timeout: 60_000 });
-    return `${r.stdout}${r.stderr}`;
+    // --json answers are parsed: stderr carries hints (the Rust capi's "next: …"), not data.
+    return args.includes('--json') ? r.stdout : `${r.stdout}${r.stderr}`;
   } catch (e) {
     const err = ExecErrorSchema.safeParse(e);
     const out = err.success ? `${err.data.stderr ?? ''}${err.data.stdout ?? ''}` : '';

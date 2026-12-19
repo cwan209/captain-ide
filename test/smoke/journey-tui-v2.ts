@@ -187,6 +187,9 @@ export async function runTuiJourneyV2(
         app.showTui(tui);
         await tui.waitFor('还没有任务', 30_000);
         await tui.waitFor('^b d detach', 15_000);
+        // Captain's pane is a real Claude Code: let it start and draw its prompt before the shot.
+        await captainIdle(app, 120_000);
+        await tui.waitFor('for shortcuts', 30_000).catch(() => undefined);
       },
     );
 
@@ -238,8 +241,8 @@ export async function runTuiJourneyV2(
         try {
           const turn = await captainReplied(app, `PLAN-DONE-${nonce}`, CAPTAIN_PLAN_MS);
           ctx.note(`Captain's turn:\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`);
-          // The request holds the marker once; Captain's answer is the second.
-          await t.waitFor((s) => s.split(`PLAN-DONE-${nonce}`).length > 2, 30_000);
+          // Captain's answer on screen (the request may have scrolled out of the pane).
+          await t.waitFor(`PLAN-DONE-${nonce}`, 30_000);
         } finally {
           ctx.note(`screen:\n${screen()}`);
         }
