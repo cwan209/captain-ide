@@ -455,13 +455,14 @@ fn wait_condition(token: &str) -> Result<Value, CaptainError> {
     }
     let bad = || {
         usage(format!("cannot read wait condition \"{token}\"")).with_hint(
-            "write <run id>:<state>[,<state>] or <ask id>:<state>, e.g. r_42ab:idle a_13ef:answered",
+            "write <run id>:<state>[,<state>], <ask id>:<state> or <trial id>:<state>, e.g. r_42ab:idle a_13ef:answered tr_4c1d:done",
         )
     };
     let (id, states) = token.rsplit_once(':').ok_or_else(bad)?;
     let kind = match id.split_once('_').map(|(p, _)| p) {
         Some("r") => "run",
         Some("a") => "ask",
+        Some("tr") => "trial",
         _ => return Err(bad()),
     };
     let states: Vec<&str> = states.split(',').filter(|s| !s.is_empty()).collect();
@@ -722,6 +723,12 @@ mod tests {
                 {"kind": "ask", "id": "a_13ef", "states": ["answered"]}
             ], "timeoutMs": 90000})
         );
+        // Trials (M5): `capi wait --any tr_4c1d:done`.
+        assert_eq!(
+            wait_condition("tr_4c1d:done,stopped").unwrap(),
+            json!({"kind": "trial", "id": "tr_4c1d", "states": ["done", "stopped"]})
+        );
+        assert!(wait_condition("x_1:done").is_err());
         assert_eq!(parse_duration("250ms", "-").unwrap(), 250);
         assert_eq!(parse_duration("1.5s", "-").unwrap(), 1500);
         assert!(parse_duration("5 minutes", "-").is_err());

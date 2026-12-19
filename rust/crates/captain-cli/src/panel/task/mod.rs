@@ -17,6 +17,7 @@ pub mod plandata;
 pub mod planfetch;
 pub mod review;
 pub mod tree;
+pub mod trial;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -101,6 +102,12 @@ pub enum Effect {
     },
     /// Move the keyboard to the agent pane of this window.
     FocusAgent,
+    /// Show the tab with this title and hand it a command (the tree menu's Eval items open the
+    /// trial tab's launcher).
+    Open {
+        tab: &'static str,
+        cmd: String,
+    },
     Many(Vec<Effect>),
     Quit,
 }
@@ -208,6 +215,10 @@ pub trait View: std::fmt::Debug {
     /// instead of switching tabs.
     fn typing(&self) -> bool {
         false
+    }
+    /// A command sent by another tab through [`Effect::Open`].
+    fn command(&mut self, _cmd: &str, _cx: &Cx<'_>) -> Effect {
+        Effect::None
     }
 }
 
@@ -471,6 +482,25 @@ impl Page {
         self.apply(i, e, d, out);
     }
 
+    /// Shows the tab titled `tab` and hands it `cmd`.
+    fn open(&mut self, tab: &str, cmd: &str, d: &Data, out: &mut Vec<Out>) {
+        let Some(i) = self.views.iter().position(|v| v.title() == tab) else {
+            return;
+        };
+        self.switch(i, d, out);
+        let sel = self.sel(d).to_owned();
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel: &sel,
+        };
+        let e = self
+            .views
+            .get_mut(i)
+            .map_or(Effect::None, |v| v.command(cmd, &cx));
+        self.apply(i, e, d, out);
+    }
+
     fn apply(&mut self, view: usize, e: Effect, d: &Data, out: &mut Vec<Out>) {
         match e {
             Effect::None => {}
@@ -558,6 +588,7 @@ impl Page {
                 }
             }
             Effect::FocusAgent => out.push(Out::FocusAgent),
+            Effect::Open { tab, cmd } => self.open(tab, &cmd, d, out),
             Effect::Many(es) => {
                 for e in es {
                     self.apply(view, e, d, out);
@@ -778,6 +809,7 @@ pub fn default_views() -> Vec<Box<dyn View>> {
         Box::new(tree::TreeView::default()),
         Box::new(plan::PlanTab::default()),
         Box::new(code::CodeView::default()),
+        Box::new(trial::TrialTab::default()),
     ]
 }
 

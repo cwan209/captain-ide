@@ -105,6 +105,9 @@ enum Item {
     Cancel,
     Blocked,
     Verify,
+    Eval,
+    EvalPreset,
+    EvalCustom,
     Child,
     Rename,
     Brief,
@@ -127,6 +130,9 @@ impl Item {
             Self::Cancel => "取消任务",
             Self::Blocked => "标为卡住",
             Self::Verify => "验收（跑 verifier）",
+            Self::Eval => "Eval（默认预设）",
+            Self::EvalPreset => "Eval：选预设…",
+            Self::EvalCustom => "Eval…（改变体 / 预算）",
             Self::Child => "加子任务…",
             Self::Rename => "改名…",
             Self::Brief => "改 brief…",
@@ -143,8 +149,21 @@ impl Item {
     const fn draft_hidden(self) -> bool {
         matches!(
             self,
-            Self::Start | Self::Rerun | Self::Done | Self::Verify | Self::Cancel | Self::Blocked
+            Self::Start
+                | Self::Rerun
+                | Self::Done
+                | Self::Verify
+                | Self::Cancel
+                | Self::Blocked
+                | Self::Eval
+                | Self::EvalPreset
+                | Self::EvalCustom
         )
+    }
+
+    /// Model trials (§21.4) are for leaves only: on a task with children they show greyed.
+    const fn eval(self) -> bool {
+        matches!(self, Self::Eval | Self::EvalPreset | Self::EvalCustom)
     }
 }
 
@@ -155,6 +174,8 @@ struct Menu {
     sel: usize,
     /// Archive and delete ask twice: the first ⏎ arms the item and says what would go.
     armed: Option<Item>,
+    /// The task has children: Eval is greyed.
+    parent: bool,
     /// Row y → item index, from the last draw.
     hits: Vec<(u16, usize)>,
 }
@@ -398,6 +419,9 @@ impl TreeView {
         }
         out.extend([
             Item::Verify,
+            Item::Eval,
+            Item::EvalPreset,
+            Item::EvalCustom,
             Item::Child,
             Item::Rename,
             Item::Brief,
@@ -421,6 +445,7 @@ impl TreeView {
                 items: Self::items(d, n),
                 sel: 0,
                 armed: None,
+                parent: d.children(&n.id).next().is_some(),
                 hits: Vec::new(),
             });
         }
@@ -654,6 +679,11 @@ impl TreeView {
             self.menu = None;
             return Effect::None;
         };
+        if item.eval() {
+            let parent = menu.parent;
+            self.menu = None;
+            return eval_item(item, &n.id, parent);
+        }
         if matches!(item, Item::Archive | Item::Delete) && menu.armed != Some(item) {
             menu.armed = Some(item);
             return Self::arm(cx, &n, item);
@@ -702,6 +732,7 @@ impl TreeView {
                 "task.verify",
                 json!({"id": n.id}),
             ),
+            Item::Eval | Item::EvalPreset | Item::EvalCustom => Effect::None,
             Item::Child => prompt(format!("「{title}」下加子任务"), "child", String::new()),
             Item::Rename => prompt("改名".into(), &format!("title:{version}"), title.clone()),
             Item::Brief => prompt(
@@ -1141,6 +1172,7 @@ impl View for TreeView {
                     menu.items = items;
                     menu.armed = None;
                 }
+                menu.parent = cx.data.children(&n.id).next().is_some();
             }
             let at = self
                 .hits
@@ -1394,6 +1426,27 @@ fn meta_of(d: &Data, n: &Node) -> String {
     parts.join(" · ")
 }
 
+/// The menu's Eval items open the trial tab's launcher on the task (greyed on a parent).
+fn eval_item(item: Item, task: &str, parent: bool) -> Effect {
+    if parent {
+        return Effect::error(vec![
+            "Eval 只对叶子任务：有子任务的任务组合太多（§21.4）".into(),
+        ]);
+    }
+    let cmd = match item {
+        Item::EvalPreset => "presets",
+        Item::EvalCustom => "custom",
+        _ => "eval",
+    };
+    Effect::Many(vec![
+        Effect::Select(task.to_owned()),
+        Effect::Open {
+            tab: super::trial::TITLE,
+            cmd: cmd.into(),
+        },
+    ])
+}
+
 fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u16) {
     let width = menu
         .items
@@ -1418,7 +1471,14 @@ fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u16) {
     let mut lines: Vec<Line<'_>> = Vec::new();
     for (i, a) in menu.items.iter().enumerate() {
         menu.hits.push((r.y + 1 + u16::try_from(i).unwrap_or(0), i));
-        let style = if i == menu.sel {
+        let style = if a.eval() && menu.parent {
+            let s = Style::default().fg(Color::DarkGray);
+            if i == menu.sel {
+                s.add_modifier(Modifier::REVERSED)
+            } else {
+                s
+            }
+        } else if i == menu.sel {
             Style::default().add_modifier(Modifier::REVERSED)
         } else if matches!(a, Item::Delete) {
             Style::default().fg(Color::Red)
@@ -1707,6 +1767,37 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn eval_opens_the_trial_tab_on_a_leaf_and_is_greyed_on_a_parent() {
+        let d = data();
+        let mut p = page();
+        // The root has children: Eval says why it can't.
+        p.key(&key('m'), &d);
+        let s = screen(60, 30, |f| p.draw(f, &d));
+        for _ in row_of(&s, "启动 run")..row_of(&s, "Eval（默认预设）") {
+            p.key(&code(KeyCode::Down), &d);
+        }
+        p.key(&code(KeyCode::Enter), &d);
+        assert!(p.notice.as_ref().is_some_and(|n| n.error), "{:?}", p.notice);
+        assert_eq!(p.tab, 0);
+        p.key(&code(KeyCode::Esc), &d);
+        p.key(&code(KeyCode::Esc), &d);
+        // A leaf: the trial tab opens on it and asks for the estimate once presets are in.
+        p.key(&key('j'), &d);
+        p.key(&key('m'), &d);
+        let s = screen(60, 30, |f| p.draw(f, &d));
+        for _ in row_of(&s, "启动 run")..row_of(&s, "Eval：选预设…") {
+            p.key(&code(KeyCode::Down), &d);
+        }
+        let out = p.key(&code(KeyCode::Enter), &d);
+        assert_eq!(p.views[p.tab].title(), super::super::trial::TITLE);
+        assert_eq!(p.sel(&d), "t_2");
+        assert!(
+            calls(&out).iter().any(|(m, _)| *m == "trial.presets"),
+            "{out:?}"
+        );
     }
 
     #[test]
