@@ -133,7 +133,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
 
         // Open: the tab belongs to the tree's root and to this run.
         const opened = await sh<{ tab: Tab }>(`browser open ${site}/`);
-        expect(opened.code).toBe(0);
+        expect(opened.code, JSON.stringify(opened.env)).toBe(0);
         const tab = opened.env.data?.tab;
         expect(tab?.rootTaskId).toBe(root.id);
         expect(tab?.runId).toBe(run.id);
@@ -148,7 +148,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect(snap.env.data?.text).toContain('link "Elsewhere" [ref=e3]');
 
         const typed = await sh(`browser type ${b} e1 --text luke@test --submit`);
-        expect(typed.code).toBe(0);
+        expect(typed.code, JSON.stringify(typed.env)).toBe(0);
         const after = await sh<{ text: string }>(`browser snapshot ${b}`);
         expect(after.env.data?.text).toContain('Hello luke@test');
         const logs = await sh<{ entries: { text: string }[] }>(`browser console ${b} --since 0`);
@@ -169,7 +169,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const outside = await sh(`browser screenshot ${b} --out /tmp/elsewhere.png`);
         expect(outside.code).toBe(5);
         const ev = await sh<{ path: string }>(`browser evidence ${b} --note "form works"`);
-        expect(ev.code).toBe(0);
+        expect(ev.code, JSON.stringify(ev.env)).toBe(0);
         const hist = await w.capJson<{ items: { text: string }[] }>`task history ${leaf.id}`;
         expect(JSON.stringify(hist)).toContain('form works');
 
