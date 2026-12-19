@@ -401,6 +401,7 @@ p {
 }
 textarea,
 .new-task input,
+.new-task select,
 .message-form input {
   flex: 1;
   resize: vertical;
@@ -439,8 +440,13 @@ textarea,
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
-.new-task .error-line {
+.new-task .error-line,
+.new-task-run {
   flex-basis: 100%;
+}
+.new-task-run {
+  display: flex;
+  gap: 8px;
 }
 
 table.grid {
