@@ -292,22 +292,21 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
     }
     let mut holder = Holder::default();
     let run_events = Arc::new(AtomicBool::new(false));
-    if agent {
-        watch_runs(env, &run_events);
-    }
+    watch_runs(env, &run_events);
     // What the person is typing to a task with no agent, kept while the pane looks again.
     let mut line = String::new();
     let result = loop {
         let waiting = match current_run(env, place) {
             Ok(Ok(run)) => {
                 let mut keys = |h: Heard| {
-                    if !agent {
-                        return;
-                    }
                     if run_events.swap(false, Ordering::SeqCst) {
                         holder.run_changed();
                     }
                     match holder.heard(&run, h) {
+                        // Captain's terminal stays the person's once taken: Captain hears agents
+                        // through its inbox either way, and handing it back would only move its
+                        // permission prompts out of the terminal the person is looking at.
+                        Hold::Release if !agent => {}
                         Hold::Take => {
                             if let Some(old) = holder.taken.clone().filter(|o| o != &run) {
                                 let _ = takeover(env, &old, false);
@@ -332,7 +331,10 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
                         Hold::Nothing => {}
                     }
                 };
-                match tty.relay(&opts, &run, None, agent, &mut keys) {
+                // Captain too: a run the daemon started by itself (crash resume, rotation, a
+                // message while the pane was away) is not taken over, and the daemon drops keys
+                // for it (#244, Mac mini retest).
+                match tty.relay(&opts, &run, None, true, &mut keys) {
                     Ok(End::Eof) => break Ok(0),
                     Ok(End::Ended { state, .. }) => format!("会话结束（{state}），等下一个…"),
                     Ok(End::Error(m)) => format!("终端断了：{m}，重连中…"),
