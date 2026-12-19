@@ -10,6 +10,7 @@ pub mod connectors;
 pub mod events;
 pub mod git;
 pub mod limits;
+pub mod new_repo;
 pub mod nullable;
 pub mod plans;
 pub mod policies;

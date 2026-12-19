@@ -8,6 +8,7 @@ use super::git::integration::Integration;
 use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
 use super::limits::Limiter;
+use super::new_repo::NewRepos;
 use super::plans::{CommentRouting, PlanCheck, PlanReviews};
 use super::policies::{ReplyStylePolicy, TypedInputNotes};
 use super::report::Report;
@@ -50,6 +51,7 @@ pub struct TaskDomains {
     pub typed_input: Arc<TypedInputNotes>,
     pub report: Arc<Report>,
     pub wiki: Arc<Wiki>,
+    pub new_repos: Arc<NewRepos>,
 }
 
 impl TaskDomains {
@@ -113,6 +115,7 @@ impl TaskDomains {
             TypedInputNotes::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&verify));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
         let wiki = Wiki::new(Arc::clone(store));
+        let new_repos = NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
         Self {
             worktrees,
             asks,
@@ -135,6 +138,7 @@ impl TaskDomains {
             typed_input,
             report,
             wiki,
+            new_repos,
         }
     }
 
@@ -161,6 +165,7 @@ impl TaskDomains {
             Arc::clone(&self.typed_input) as Arc<dyn Domain>,
             Arc::clone(&self.report) as Arc<dyn Domain>,
             Arc::clone(&self.wiki) as Arc<dyn Domain>,
+            Arc::clone(&self.new_repos) as Arc<dyn Domain>,
         ]
     }
 

@@ -99,6 +99,7 @@ export const PENDING: readonly MethodName[] = [
   'artifact.add',
   'artifact.list',
   'artifact.set',
+  'repo.create',
 ];
 
 export interface HandlerDeps {
