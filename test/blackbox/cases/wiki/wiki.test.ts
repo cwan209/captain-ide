@@ -4,7 +4,7 @@
 // the person wrote.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Artifact, LinkView, Run, Task, WikiPage } from '@captain/protocol';
+import type { Artifact, Ask, LinkView, Run, Task, WikiPage } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -136,5 +136,37 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('wiki and artifacts', (
     expect((await w.capJson<{ page: WikiPage }>`wiki show ${mine.id}`).page.body).toBe(
       'no force push',
     );
+  });
+
+  test('answering a question records a decision; briefs carry linked pages', async () => {
+    const w = await world();
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;
+    const { task: leaf } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Bench'} --parent-id ${root.id}`;
+    const { ask } = await w.capJson<{
+      ask: Ask;
+    }>`ask create ${'Postgres or SQLite for the cache?'} --task-id ${leaf.id} --route-to user`;
+    const { ask: answered } = await w.capJson<{
+      ask: Ask;
+    }>`ask answer ${ask.id} --text ${'SQLite: one less service'}`;
+    expect(answered.decisionWikiId).not.toBeNull();
+    const shown = await w.capJson<{ page: WikiPage; links: LinkView[] }>`wiki show ${String(
+      answered.decisionWikiId,
+    )}`;
+    expect(shown.page).toMatchObject({
+      kind: 'decision',
+      author: 'user',
+      title: 'Postgres or SQLite for the cache?',
+    });
+    expect(shown.page.body).toContain('SQLite: one less service');
+    expect(shown.links.map((l) => l.id)).toEqual([leaf.id]);
+
+    // The decision is on the leaf; a page linked to the root reaches the leaf's brief too.
+    await w.capJson`wiki create ${'House rules'} --kind spec --body ${'Never force push.'} --task-id ${root.id}`;
+    const { brief } = await w.capJson<{ brief: string }>`task brief ${leaf.id}`;
+    expect(brief).toContain('## Wiki');
+    expect(brief).toContain('SQLite: one less service');
+    expect(brief).toContain('Never force push.');
   });
 });

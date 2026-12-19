@@ -5,10 +5,13 @@
 //! Every event carries the whole row, so a replay rebuilds the tables from the log alone.
 
 mod artifacts;
+mod brief;
 mod commands;
 mod queries;
 
 pub use artifacts::{Artifact, ArtifactAddParams, ArtifactListParams, ArtifactSetParams};
+pub(crate) use brief::brief_section;
+pub(crate) use commands::record_decision;
 pub use commands::{WikiCreateParams, WikiEditParams, WikiLinkParams, WikiSupersedeParams};
 pub use queries::{LinkView, SearchHit, WikiListParams, WikiShow};
 

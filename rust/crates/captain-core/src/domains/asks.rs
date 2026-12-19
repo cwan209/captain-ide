@@ -176,6 +176,22 @@ fn open_ask(conn: &Connection, r: &str) -> Result<Ask> {
     Ok(ask)
 }
 
+fn answer(tx: &mut Tx<'_>, p: &AnswerParams, record: bool) -> Result<AskResult> {
+    let before = open_ask(tx.conn, &p.id)?;
+    let mut after = Ask {
+        answer: Some(p.text.clone()),
+        state: AskState::Answered,
+        ..before.clone()
+    };
+    if record && before.kind == AskKind::Question && tx.actor() == "user" {
+        let page = crate::domains::wiki::record_decision(tx, &before, &p.text)?;
+        after.decision_wiki_id = Some(page.id);
+    }
+    closed(tx, &mut after, None);
+    write(tx, "ask.answered", &before, &after, None)?;
+    Ok(AskResult { ask: after })
+}
+
 fn write(
     tx: &mut Tx<'_>,
     kind: &str,
@@ -281,17 +297,17 @@ impl Core {
     }
 
     pub fn ask_answer(&mut self, ctx: &Ctx, p: &AnswerParams) -> Result<CommandOutput<AskResult>> {
-        self.command("ask.answer", ctx, p, |tx| {
-            let before = open_ask(tx.conn, &p.id)?;
-            let mut after = Ask {
-                answer: Some(p.text.clone()),
-                state: AskState::Answered,
-                ..before.clone()
-            };
-            closed(tx, &mut after, None);
-            write(tx, "ask.answered", &before, &after, None)?;
-            Ok(AskResult { ask: after })
-        })
+        self.command("ask.answer", ctx, p, |tx| answer(tx, p, false))
+    }
+
+    /// [`Core::ask_answer`], and when the person answers a question, its decision page in the same
+    /// transaction (§5.4, §5.6). The TS core never wrote one; the parity goldens keep the plain form.
+    pub fn ask_answer_recording(
+        &mut self,
+        ctx: &Ctx,
+        p: &AnswerParams,
+    ) -> Result<CommandOutput<AskResult>> {
+        self.command("ask.answer", ctx, p, |tx| answer(tx, p, true))
     }
 
     /// The user's allow/deny on a permission ask (§8.2). The answer text is what the agent is told.
