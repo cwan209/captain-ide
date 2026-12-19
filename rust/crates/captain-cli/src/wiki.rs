@@ -89,12 +89,34 @@ pub fn render(method: &str, result: &Value) -> Option<String> {
             }
             for i in items {
                 let _ = writeln!(out, "{}", page_line(i.get("page")?));
-                let _ = writeln!(out, "    {}", s(i, "snippet").replace('\n', " "));
+                let _ = writeln!(out, "    {}", plain_snippet(s(i, "snippet")));
             }
         }
+        // The brief is the text an agent starts with: print it as text, not a quoted string.
+        "task.brief" => result.get("brief")?.as_str()?.clone_into(&mut out),
         _ => return None,
     }
     Some(out.trim_end().to_owned())
+}
+
+/// A search snippet on one line without markdown marks (`**`, backticks, heading `#`s, `>`),
+/// so `**Answer**` reads as Answer; the `[hit]` brackets stay.
+#[must_use]
+pub fn plain_snippet(snippet: &str) -> String {
+    snippet
+        .lines()
+        .map(|l| {
+            l.trim_start()
+                .trim_start_matches('#')
+                .trim_start_matches('>')
+                .trim()
+                .replace("**", "")
+                .replace("__", "")
+                .replace('`', "")
+        })
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The editor command: `$VISUAL`, then `$EDITOR`, then `vi`. Run through `sh` so `code --wait`
@@ -185,6 +207,23 @@ pub fn edit_in_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snippets_lose_markdown_marks_and_keep_hits() {
+        assert_eq!(
+            plain_snippet("…\n**Answer** (user):\n\n## 加，默认 [10] 分钟 `ttl`"),
+            "… Answer (user): 加，默认 [10] 分钟 ttl"
+        );
+    }
+
+    #[test]
+    fn a_brief_prints_as_text() {
+        let r = json!({ "brief": "# Task\n\nline two\n" });
+        assert_eq!(
+            render("task.brief", &r).as_deref(),
+            Some("# Task\n\nline two")
+        );
+    }
 
     #[test]
     fn a_superseded_page_says_so_and_names_its_links() {

@@ -209,7 +209,7 @@ impl Wiki {
             lines.push(Line::styled(fit(&text, w), style));
             if let Some(s) = &it.snippet {
                 lines.push(Line::styled(
-                    fit(&format!("    {}", s.replace('\n', " ")), w),
+                    fit(&format!("    {}", crate::wiki::plain_snippet(s)), w),
                     dim(),
                 ));
             }
