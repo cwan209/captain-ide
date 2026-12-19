@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::types::SandboxSpec;
 
 /// Top-level entries of the Captain home an agent may never write (worktrees/ is the exception).
-const CAPTAIN_HOME_ENTRIES: [&str; 19] = [
+const CAPTAIN_HOME_ENTRIES: [&str; 20] = [
     "user.key",
     "config.json",
     "connectors.json",
@@ -28,6 +28,8 @@ const CAPTAIN_HOME_ENTRIES: [&str; 19] = [
     "fixtures",
     "secrets",
     "skills",
+    // The shared browser's profiles hold the person's logins (§20.4).
+    "browser",
 ];
 
 /// Files of the Captain home an agent may never read (Bash or the Read tool).
@@ -41,7 +43,9 @@ const CAPTAIN_HOME_READ_DENY: [&str; 5] = [
 
 /// Directories of the Captain home an agent may never read: every run's MCP file holds its run
 /// token, backups are copies of the database, and the spool and logs record other runs' work.
-const CAPTAIN_HOME_READ_DENY_DIRS: [&str; 5] = ["secrets", "runs", "spool", "logs", "backups"];
+// `browser`: the shared browser's profiles hold cookies of whatever the person signed in to (§20.4).
+const CAPTAIN_HOME_READ_DENY_DIRS: [&str; 6] =
+    ["secrets", "runs", "spool", "logs", "backups", "browser"];
 
 /// Files in the person's home that would run code or change Claude for everyone if written.
 const HOME_WRITE_DENY: [&str; 13] = [

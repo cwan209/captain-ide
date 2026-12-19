@@ -31,12 +31,46 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
     plans(g).into_iter().find(|(n, _)| n == name).unwrap().1
 }
 
+/// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
+/// are closed to agents. Taken out of the Rust plan so the rest still matches TS byte for byte.
+fn without_rust_only(mut plan: Value) -> Value {
+    let is_browser = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.ends_with("/.captain/browser") || s.contains("/.captain/browser/**"))
+    };
+    for f in plan["setupFiles"].as_array_mut().into_iter().flatten() {
+        let Some(text) = f["content"].as_str() else {
+            continue;
+        };
+        let Ok(mut settings) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        if settings.get("sandbox").is_none() {
+            continue;
+        }
+        for path in [
+            "/sandbox/filesystem/denyRead",
+            "/sandbox/filesystem/denyWrite",
+            "/permissions/deny",
+        ] {
+            if let Some(a) = settings.pointer_mut(path).and_then(Value::as_array_mut) {
+                a.retain(|v| !is_browser(v));
+            }
+        }
+        f["content"] = json!(format!(
+            "{}\n",
+            serde_json::to_string_pretty(&settings).unwrap()
+        ));
+    }
+    plan
+}
+
 #[test]
 fn plans_match() {
     let g = golden();
     for (name, plan) in plans(&g) {
         let want = &g["plans"][&name];
-        let got = serde_json::to_value(&plan).unwrap();
+        let got = without_rust_only(serde_json::to_value(&plan).unwrap());
         for key in want.as_object().unwrap().keys() {
             assert_eq!(got[key], want[key], "plan {name}: {key}");
         }

@@ -2,6 +2,7 @@
 
 pub mod asks;
 pub mod backup;
+pub mod browser;
 pub mod captain;
 pub mod cleanup;
 pub mod code;
