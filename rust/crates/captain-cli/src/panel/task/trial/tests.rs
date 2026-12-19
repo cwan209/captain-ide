@@ -127,6 +127,7 @@ fn eval_shows_the_estimate_first_then_starts() {
     assert!(s.contains("预设 quick"), "{s}");
     assert!(s.contains("预估  ~$3.60"), "{s}");
     assert!(s.contains("按历史 7 次"), "{s}");
+    assert!(s.contains("各变体 ~$1.20 / ~$1.20 / ~$1.20"), "{s}");
     assert!(s.contains("还剩 $26.00"), "{s}");
     assert!(s.contains("⏎ 开始"), "{s}");
     let Effect::Call {
@@ -357,6 +358,46 @@ fn a_picked_trial_shows_why() {
     let s = screen(90, 20, |f| v.draw(f, f.area(), &ctx));
     assert!(s.contains("★ 选了 #2：测试全过、成本最低"), "{s}");
     assert!(s.contains("已选"), "{s}");
+    // The picked variant's work now lives on the task's branch, not its try branch.
+    let _ = v.key(&key('j'), &ctx);
+    let s = screen(90, 24, |f| v.draw(f, f.area(), &ctx));
+    assert!(
+        s.contains("分支  captain/t_2（已选，原 captain/t_2-try-2）"),
+        "{s}"
+    );
+    let _ = v.key(&key('k'), &ctx);
+    let s = screen(90, 24, |f| v.draw(f, f.area(), &ctx));
+    assert!(s.contains("分支  captain/t_2-try-1"), "{s}");
+}
+
+#[test]
+fn small_estimates_add_up_in_cents() {
+    let d = data();
+    let ctx = cx(&d, "t_2");
+    let mut v = TrialTab::default();
+    v.reply("presets", Ok(presets()), &ctx);
+    let _ = v.key(&key('e'), &ctx);
+    v.reply(
+        "estimate",
+        Ok(json!({"trial": null, "ask": null, "estimate":
+            {"perVariantUsd": [0.05, 0.05, 0.05], "totalUsd": 0.15, "samples": 2, "basis": "history"}})),
+        &ctx,
+    );
+    let s = screen(90, 16, |f| v.draw(f, f.area(), &ctx));
+    assert!(
+        s.contains("预估  ~$0.15（各变体 ~$0.05 / ~$0.05 / ~$0.05"),
+        "{s}"
+    );
+}
+
+#[test]
+fn picked_branch_is_the_task_branch() {
+    assert_eq!(
+        draw::picked_branch("captain/t_2-try-3"),
+        Some("captain/t_2")
+    );
+    assert_eq!(draw::picked_branch("captain/t_2"), None);
+    assert_eq!(draw::picked_branch("captain/t_2-try-"), None);
 }
 
 #[test]

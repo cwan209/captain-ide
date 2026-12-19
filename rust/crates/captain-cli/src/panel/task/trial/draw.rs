@@ -45,11 +45,11 @@ impl TrialTab {
                     let each: Vec<String> = e
                         .per_variant_usd
                         .iter()
-                        .map(|x| x.map_or_else(|| "?".into(), |x| usd(x, true)))
+                        .map(|x| x.map_or_else(|| "?".into(), cents))
                         .collect();
                     lines.push(Line::raw(format!(
                         "预估  {}（各变体 {}，按历史 {} 次同尺寸任务）",
-                        usd(total, true),
+                        cents(total),
                         each.join(" / "),
                         e.samples
                     )));
@@ -307,7 +307,15 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, trial: &TrialView, 
         Style::default().add_modifier(Modifier::BOLD),
     )];
     if let Some(b) = &var.branch {
-        lines.push(Line::raw(format!("分支  {b}")));
+        // A pick moves the variant's work onto the task's own branch (§21.5): its try branch is
+        // gone, and the name to use from here on is the task's.
+        let line = match picked_branch(b) {
+            Some(task) if trial.picked_variant == Some(var.variant) => {
+                format!("分支  {task}（已选，原 {b}）")
+            }
+            _ => format!("分支  {b}"),
+        };
+        lines.push(Line::raw(line));
     }
     if let Some(r) = &var.run {
         lines.push(Line::raw(format!("run   {r}")));
@@ -326,4 +334,16 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, trial: &TrialView, 
         ));
     }
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+}
+
+/// An estimate in whole cents, as the daemon rounds it: `usd` would show $0.050 for one variant
+/// beside $0.15 for three, which reads as if they do not add up.
+fn cents(x: f64) -> String {
+    format!("~${x:.2}")
+}
+
+/// `captain/t_1-try-2` → `captain/t_1`: where a picked variant's work lives after the pick.
+pub(super) fn picked_branch(variant_branch: &str) -> Option<&str> {
+    let (task, k) = variant_branch.rsplit_once("-try-")?;
+    (!k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(task)
 }
