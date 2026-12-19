@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ActorSchema, PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
 import { EventTypeSchema } from '../events.ts';
+import { TaskReportSchema } from '../entities/report.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
 import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
 import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
@@ -238,6 +239,23 @@ export const taskMethods = defineMethods('task', {
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['id'], examples: ['capi task history t_9c1d --limit 20'] },
+  }),
+
+  report: method({
+    summary:
+      "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Captain's own steps, totals per task, and hints on what to make faster or cheaper.",
+    params: z.object({
+      id: IdRefSchema,
+      /** Past this many segments a run's shortest neighbours of one kind are merged. */
+      maxSegmentsPerRun: z.int().min(10).max(5000).optional(),
+    }),
+    result: TaskReportSchema,
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      positional: ['id'],
+      examples: ['capi task report t_9c1d', 'capi task report t_9c1d --json'],
+    },
   }),
 
   archive: method({

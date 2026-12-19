@@ -225,6 +225,8 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     CAPTAIN_TEST_FAKE_AGENT: FAKE_AGENT,
     FAKE_AGENT_SCRIPTS_DIR: FAKE_AGENT_SCRIPTS,
     FAKE_AGENT_LOG_DIR: logs,
+    // Claude-shaped transcripts under this world's HOME, for task.report.
+    FAKE_AGENT_CLAUDE_LOG: '1',
     ...Object.fromEntries(
       Object.entries(opts.agents ?? {}).map(([role, script]) => [
         `FAKE_AGENT_SCRIPT_${role.toUpperCase()}`,
@@ -232,6 +234,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       ]),
     ),
     ...ghEnv,
+    // The Rust daemon runs Captain as interactive Claude in a pty (V2-RUST §5), which test mode
+    // turns off unless asked. Test what ships; a case that still needs the old dock sets it to 0.
+    ...(IMPL === 'rust' ? { CAPTAIN_CAPTAIN_TERMINAL: '1' } : {}),
     ...opts.env,
   };
 

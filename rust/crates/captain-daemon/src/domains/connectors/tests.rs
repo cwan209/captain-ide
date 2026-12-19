@@ -963,12 +963,14 @@ async fn methods_through_the_dispatcher_match_the_snapshot() {
             .await
         }
     };
+    // Roles are optional, as the snapshot says: Captain gets it (the web UI's Add form sends none).
     let added = call(
         "connector.add",
-        json!({"name": "jira", "url": "https://mcp.example.com/v1", "roles": ["captain"]}),
+        json!({"name": "jira", "url": "https://mcp.example.com/v1"}),
     )
     .await
     .unwrap();
+    assert_eq!(added["connector"]["roles"], json!(["captain"]));
     assert_eq!(added["connector"]["state"], "needs_login");
     let e = call(
         "connector.add",

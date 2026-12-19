@@ -2,6 +2,7 @@
 
 pub mod asks;
 pub mod backup;
+pub mod browser;
 pub mod captain;
 pub mod cleanup;
 pub mod code;
@@ -13,6 +14,7 @@ pub mod nullable;
 pub mod plans;
 pub mod policies;
 pub mod proc;
+pub mod report;
 pub mod runs;
 pub mod scheduler;
 pub mod sources;

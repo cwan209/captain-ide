@@ -10,6 +10,7 @@ use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
 use super::limits::Limiter;
 use super::plans::{CommentRouting, PlanCheck, PlanReviews};
 use super::policies::ReplyStylePolicy;
+use super::report::Report;
 use super::scheduler::{
     FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, WorkerHandover,
 };
@@ -45,6 +46,7 @@ pub struct TaskDomains {
     pub reply_style: Arc<ReplyStylePolicy>,
     pub trial_picks: Arc<TrialPicks>,
     pub trials: Arc<Trials>,
+    pub report: Arc<Report>,
 }
 
 impl TaskDomains {
@@ -117,6 +119,7 @@ impl TaskDomains {
         );
         let trials = Trials::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
         verify.plug_trials(Arc::clone(&trials));
+        let report = Report::new(Arc::clone(rt), Arc::clone(store));
         Self {
             worktrees,
             asks,
@@ -136,6 +139,7 @@ impl TaskDomains {
             reply_style,
             trial_picks,
             trials,
+            report,
         }
     }
 
@@ -159,6 +163,7 @@ impl TaskDomains {
             Arc::clone(&self.reply_style) as Arc<dyn Domain>,
             Arc::clone(&self.trial_picks) as Arc<dyn Domain>,
             Arc::clone(&self.trials) as Arc<dyn Domain>,
+            Arc::clone(&self.report) as Arc<dyn Domain>,
         ]
     }
 
