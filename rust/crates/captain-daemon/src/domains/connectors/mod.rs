@@ -737,6 +737,32 @@ impl Connectors {
     }
 }
 
+/// The runs domain asks for the proxy servers when it writes an agent's MCP config.
+impl crate::domains::runs::agent_setup::McpServerSource for Connectors {
+    fn servers_for(
+        &self,
+        role: captain_core::RunRole,
+        run_token: &str,
+    ) -> serde_json::Map<String, Value> {
+        Self::servers_for(self, role_of(role), run_token)
+    }
+
+    fn auto_approve_for(&self, names: &[String]) -> BTreeMap<String, Vec<String>> {
+        Self::auto_approve_for(self, names)
+    }
+}
+
+/// A run's role as the protocol names it.
+#[must_use]
+pub const fn role_of(role: captain_core::RunRole) -> Role {
+    match role {
+        captain_core::RunRole::Captain => Role::Captain,
+        captain_core::RunRole::Leader => Role::Leader,
+        captain_core::RunRole::Worker => Role::Worker,
+        captain_core::RunRole::Verifier => Role::Verifier,
+    }
+}
+
 fn atomic_write(path: &Path, content: &[u8]) -> Result<(), CaptainError> {
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut f = std::fs::OpenOptions::new()
@@ -772,6 +798,7 @@ impl Domain for Connectors {
     }
 
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+        reg.http(router(&self));
         let me = Arc::clone(&self);
         reg.sync("connector.list", move |_: Empty, _: &Call| {
             Ok(Items { items: me.list() })

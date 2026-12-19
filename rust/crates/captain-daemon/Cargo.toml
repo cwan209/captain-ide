@@ -17,6 +17,7 @@ sha2.workspace = true
 url.workspace = true
 captain-adapters.workspace = true
 captain-core.workspace = true
+captain-mux.workspace = true
 captain-protocol.workspace = true
 nix.workspace = true
 regex.workspace = true
@@ -34,6 +35,7 @@ tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 tempfile.workspace = true
+tokio-tungstenite = "0.29"
 
 [lints]
 workspace = true

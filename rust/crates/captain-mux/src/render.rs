@@ -280,7 +280,11 @@ pub fn draw_pane(frame: &mut Frame, screen: &Screen, rect: Rect, focused: bool) 
             },
         );
     }
-    if focused && offset == 0 && term.mode().contains(TermMode::SHOW_CURSOR) {
+    if let Some((cx, cy)) = screen.copy_cursor().filter(|_| focused) {
+        if cx < rect.w && cy < rect.h {
+            frame.cursor = Some((rect.x + cx, rect.y + cy, CursorShape::Block, false));
+        }
+    } else if focused && offset == 0 && term.mode().contains(TermMode::SHOW_CURSOR) {
         let c = grid.cursor.point;
         let cx = sat_u16(c.column.0);
         let cy = u16::try_from(c.line.0.max(0)).unwrap_or(u16::MAX);

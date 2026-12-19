@@ -1,6 +1,8 @@
-//! The protocol v1 servers: the Unix control socket now, the browser shell's WebSocket later.
+//! The protocol v1 servers: the Unix control socket and the browser shell (`crate::web`).
 
 pub mod connection;
 pub mod socket;
 
-pub use connection::{ConnectionOptions, serve_connection};
+pub use connection::{
+    ChunkReader, ConnectionOptions, FrameWriter, serve_connection, serve_transport,
+};

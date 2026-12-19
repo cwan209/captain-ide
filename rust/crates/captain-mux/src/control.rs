@@ -41,6 +41,10 @@ pub struct PaneSpec {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub tag: Option<String>,
+    /// `^b %` / `^b "` on this pane split another pane of the window instead (a fixed-width
+    /// sidebar). `None` on respawn keeps the pane's setting; on a new pane it means false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_split: Option<bool>,
 }
 
 /// A size given by the caller: whole cells, or a percentage of the space being split.

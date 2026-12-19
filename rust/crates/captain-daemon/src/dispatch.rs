@@ -130,7 +130,11 @@ impl Dispatcher {
             cancel,
             rt: Arc::clone(&self.rt),
         };
-        let result = (entry.handler)(params, call).await?;
+        let mut result = (entry.handler)(params, call).await?;
+        if let Some(spec) = spec {
+            // zod strips keys a result schema does not list; clients never saw them in TS.
+            strip_unknown(&spec.result, &spec.result, &mut result);
+        }
         if spec.is_some()
             && let Err(e) = api.check_result(method, &result)
         {
@@ -141,5 +145,173 @@ impl Dispatcher {
             ));
         }
         Ok(result)
+    }
+}
+
+/// Drop object keys the schema does not list, as zod's default `strip` does when TS parses a
+/// handler's result. Follows `properties`, `additionalProperties` schemas, `items`, local `$ref`s
+/// and, for unions, the first branch the value fits (type, required keys, `const` discriminators).
+pub(crate) fn strip_unknown(root: &Value, schema: &Value, value: &mut Value) {
+    let schema = resolve(root, schema);
+    if let Some(branches) = schema
+        .get("anyOf")
+        .or_else(|| schema.get("oneOf"))
+        .and_then(Value::as_array)
+    {
+        if let Some(b) = branches.iter().find(|b| fits(root, b, value)) {
+            strip_unknown(root, b, value);
+        }
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            let props = schema.get("properties").and_then(Value::as_object);
+            let extra = schema.get("additionalProperties");
+            let keep_extra = matches!(extra, Some(Value::Bool(true)))
+                || matches!(extra, Some(Value::Object(_)))
+                || (extra.is_none() && props.is_none());
+            if let Some(props) = props
+                && !keep_extra
+            {
+                map.retain(|k, _| props.contains_key(k));
+            }
+            for (k, v) in map.iter_mut() {
+                if let Some(s) = props.and_then(|p| p.get(k)) {
+                    strip_unknown(root, s, v);
+                } else if let Some(s @ Value::Object(_)) = extra {
+                    strip_unknown(root, s, v);
+                }
+            }
+        }
+        Value::Array(items) => {
+            if let Some(s) = schema.get("items") {
+                for v in items {
+                    strip_unknown(root, s, v);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn resolve<'a>(root: &'a Value, schema: &'a Value) -> &'a Value {
+    let mut s = schema;
+    for _ in 0..16 {
+        let Some(r) = s.get("$ref").and_then(Value::as_str) else {
+            return s;
+        };
+        let Some(target) = r.strip_prefix('#').and_then(|p| root.pointer(p)) else {
+            return s;
+        };
+        s = target;
+    }
+    s
+}
+
+/// Could `value` be this branch? Loose on purpose: picks the branch to strip by, the schema
+/// check afterwards is the real test.
+fn fits(root: &Value, schema: &Value, value: &Value) -> bool {
+    let schema = resolve(root, schema);
+    if let Some(c) = schema.get("const") {
+        return c == value;
+    }
+    if let Some(e) = schema.get("enum").and_then(Value::as_array) {
+        return e.contains(value);
+    }
+    if let Some(branches) = schema
+        .get("anyOf")
+        .or_else(|| schema.get("oneOf"))
+        .and_then(Value::as_array)
+    {
+        return branches.iter().any(|b| fits(root, b, value));
+    }
+    let type_ok = match schema.get("type").and_then(Value::as_str) {
+        None => true,
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("number") => value.is_number(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("boolean") => value.is_boolean(),
+        Some("null") => value.is_null(),
+        Some(_) => false,
+    };
+    if !type_ok {
+        return false;
+    }
+    let Value::Object(map) = value else {
+        return true;
+    };
+    let required_ok = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .is_none_or(|r| {
+            r.iter()
+                .filter_map(Value::as_str)
+                .all(|k| map.contains_key(k))
+        });
+    let consts_ok = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_none_or(|props| {
+            props.iter().all(|(k, p)| {
+                let p = resolve(root, p);
+                match (p.get("const"), map.get(k)) {
+                    (Some(c), Some(v)) => c == v,
+                    (Some(_), None) => false,
+                    _ => true,
+                }
+            })
+        });
+    required_ok && consts_ok
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn strips_like_zod() {
+        let schema = json!({
+            "type": "object", "additionalProperties": false,
+            "properties": {
+                "dep": {"type": "object", "additionalProperties": false,
+                    "properties": {"a": {"type": "string"}}},
+                "list": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+                "map": {"type": "object", "propertyNames": {"type": "string"},
+                    "additionalProperties": {"type": "object", "additionalProperties": false,
+                        "properties": {"x": {"type": "number"}}}},
+                "u": {"anyOf": [
+                    {"type": "object", "additionalProperties": false, "required": ["kind"],
+                        "properties": {"kind": {"const": "a"}, "one": {"type": "number"}}},
+                    {"type": "object", "additionalProperties": false, "required": ["kind"],
+                        "properties": {"kind": {"const": "b"}, "two": {"type": "number"}}},
+                    {"type": "null"}
+                ]}
+            },
+            "$defs": {"item": {"type": "object", "additionalProperties": false,
+                "properties": {"id": {"type": "string"}}}}
+        });
+        let mut v = json!({
+            "dep": {"a": "x", "extra": 1},
+            "added": true,
+            "list": [{"id": "1", "junk": 2}],
+            "map": {"k": {"x": 1, "y": 2}},
+            "u": {"kind": "b", "one": 1, "two": 2}
+        });
+        strip_unknown(&schema, &schema, &mut v);
+        assert_eq!(
+            v,
+            json!({
+                "dep": {"a": "x"},
+                "list": [{"id": "1"}],
+                "map": {"k": {"x": 1}},
+                "u": {"kind": "b", "two": 2}
+            })
+        );
+        let mut n = json!({"u": null});
+        strip_unknown(&schema, &schema, &mut n);
+        assert_eq!(n, json!({"u": null}));
     }
 }

@@ -33,10 +33,35 @@ pub struct Spawn {
 
 const SCROLLBACK: usize = 10_000;
 
+/// Variables naming the terminal window the server was started from. A pane is not that window:
+/// with macOS's `TERM_SESSION_ID` every zsh pane saved and restored the same session file, and
+/// they all deleted it from under each other. tmux likewise sets its own `TERM_PROGRAM`.
+const OUTER_TERMINAL_VARS: &[&str] = &[
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "TERM_SESSION_ID",
+    "ITERM_SESSION_ID",
+    "ITERM_PROFILE",
+    "LC_TERMINAL",
+    "LC_TERMINAL_VERSION",
+    "KITTY_WINDOW_ID",
+    "KITTY_PID",
+    "KITTY_LISTEN_ON",
+    "WEZTERM_PANE",
+    "WEZTERM_UNIX_SOCKET",
+    "ALACRITTY_WINDOW_ID",
+    "ALACRITTY_SOCKET",
+    "GHOSTTY_RESOURCES_DIR",
+    "WINDOWID",
+    "TMUX",
+    "TMUX_PANE",
+];
+
 #[derive(Debug)]
 pub struct Pane {
     pub id: PaneId,
     pub tag: Option<String>,
+    pub no_split: bool,
     pub serial: u64,
     pub screen: Screen,
     pty: Pty,
@@ -54,16 +79,22 @@ fn start(
     events: SyncSender<Ev>,
 ) -> Result<(Pty, u64)> {
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
-    let mut env = vec![
+    // vars() would panic on a non-UTF-8 value; such a variable is dropped instead.
+    let mut env: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter(|(k, _)| !OUTER_TERMINAL_VARS.contains(&k.as_str()))
+        .collect();
+    env.extend([
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
+        ("TERM_PROGRAM".to_string(), "capi-mux".to_string()),
         ("CAPTAIN_MUX_PANE".to_string(), id.to_string()),
-    ];
+    ]);
     env.extend(spawn.env.iter().cloned());
     let pty = Pty::spawn(&PtySpec {
         argv: spawn.argv.clone(),
         cwd: spawn.cwd.clone(),
-        env: Env::Inherit(env),
+        env: Env::Exact(env),
         cols,
         rows,
     })
@@ -116,6 +147,7 @@ impl Pane {
         Ok(Pane {
             id,
             tag: None,
+            no_split: false,
             serial,
             screen: Screen::with_colors(cols, rows, SCROLLBACK, colors),
             pty,
@@ -152,7 +184,16 @@ impl Pane {
     /// How the program ended, if it has: the pty closing usually means it exited, but a
     /// program can close its terminal and live on.
     pub fn exit_status(&mut self) -> Option<crate::pty::Exit> {
-        self.pty.try_wait().ok().flatten()
+        // The kernel closes a dying process's files before it becomes waitable, so the pty can
+        // report EOF a moment before the exit status exists (seen under load). Wait briefly.
+        for _ in 0..50 {
+            match self.pty.try_wait() {
+                Ok(Some(exit)) => return Some(exit),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(4)),
+                Err(_) => return None,
+            }
+        }
+        None
     }
 
     #[must_use]

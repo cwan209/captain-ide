@@ -18,12 +18,14 @@ pub mod run_control;
 pub mod runtime;
 pub mod server;
 pub mod store;
+pub mod supervisor;
 pub mod terminal;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod web;
 
 pub use caller::{Caller, CallerRun};
 pub use config::DaemonConfig;
-pub use daemon::{Daemon, Outcome, run_foreground};
+pub use daemon::{Bound, Daemon, Outcome, assemble, run_foreground};
 pub use domain::{BoxFuture, Call, CallOptions, Domain, Registry};
 pub use runtime::{Phase, RunRegistry, Runtime};

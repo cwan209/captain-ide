@@ -1,0 +1,918 @@
+//! The only code in the daemon that touches agent processes (TECH_DESIGN §4.4), ported from
+//! packages/daemon/src/domains/runs/supervisor.ts. Owns the pty (or pipes), the headless screen,
+//! the raw log and the process-tree record. Knows nothing about tasks or the DB.
+
+pub mod backend;
+pub mod inbox;
+pub mod keyframes;
+pub mod proc_tree;
+pub mod trust;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use captain_adapters::{LaunchKind, LaunchPlan, ScreenProbe, SendAction};
+use captain_protocol::{CaptainError, ErrorCode};
+use nix::sys::signal::Signal;
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::{mpsc, watch};
+
+use crate::clock::Clock;
+use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
+pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
+use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
+
+pub const DEFAULT_SCROLLBACK: usize = 5000;
+
+/// How a run's process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitInfo {
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    /// We asked it to stop, so the run is `killed`, not `exited`.
+    pub stopped_by_us: bool,
+}
+
+/// What the runs service hears from the supervisor.
+pub trait SupervisorHooks: Send + Sync {
+    /// A parsed stdout line of a headless run (stream-json).
+    fn stream_line(&self, run_id: &str, line: Value);
+    /// New output reached the screen; the service decides whether to probe it.
+    fn screen_changed(&self, run_id: &str);
+    /// The process is gone and cleaned up; the state recorded now is final.
+    fn exited(&self, run_id: &str, info: ExitInfo);
+}
+
+/// Claude's workspace trust (runs/trust.ts): whether a run in `dir` would stop at the trust
+/// dialog, after Captain trusted the directories it created itself.
+pub trait TrustGate: Send + Sync {
+    fn blocked<'a>(&'a self, dir: &'a str) -> crate::BoxFuture<'a, bool>;
+}
+
+/// No trust checks (tests; the fake agent has no trust dialog).
+#[derive(Debug, Default)]
+pub struct NoTrustGate;
+
+impl TrustGate for NoTrustGate {
+    fn blocked<'a>(&'a self, _: &'a str) -> crate::BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+}
+
+pub struct SupervisorOptions {
+    pub runs_dir: PathBuf,
+    pub hooks: Arc<dyn SupervisorHooks>,
+    pub backend: Arc<dyn Backend>,
+    pub trust: Arc<dyn TrustGate>,
+    pub clock: Clock,
+    /// Stop: wait this long for a graceful exit, then SIGTERM, then SIGKILL (§6.2).
+    pub grace: Duration,
+    pub proc_refresh: Duration,
+    pub initial_size: (u16, u16),
+    /// How long a pty send waits for the input prompt to appear.
+    pub prompt_wait: Duration,
+    /// Replay keyframe interval per live run (§5.3); zero turns keyframes off.
+    pub keyframe_every: Duration,
+}
+
+impl std::fmt::Debug for SupervisorOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SupervisorOptions")
+            .field("runs_dir", &self.runs_dir)
+            .field("grace", &self.grace)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for StopOptions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StopOptions")
+            .field("force", &self.force)
+            .field("exit_actions", &self.exit_actions)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SupervisorOptions {
+    #[must_use]
+    pub fn new(runs_dir: PathBuf, hooks: Arc<dyn SupervisorHooks>, clock: Clock) -> Self {
+        Self {
+            runs_dir,
+            hooks,
+            backend: Arc::new(MuxBackend),
+            trust: Arc::new(NoTrustGate),
+            clock,
+            grace: Duration::from_secs(5),
+            proc_refresh: Duration::from_secs(30),
+            initial_size: (120, 40),
+            prompt_wait: Duration::from_millis(1500),
+            keyframe_every: Duration::from_millis(keyframes::DEFAULT_KEYFRAME_EVERY_MS),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartResult {
+    Started {
+        pid: i32,
+        pid_start: String,
+    },
+    /// The plan's precondition failed: Claude would stop at its trust dialog for `path`.
+    WorkspaceTrust {
+        path: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliverResult {
+    Delivered,
+    NotAtPrompt,
+    Failed,
+}
+
+#[derive(Default)]
+pub struct StopOptions<'a> {
+    pub force: bool,
+    /// The adapter's graceful exit (`/exit`), tried before signals.
+    pub exit_actions: Vec<SendAction>,
+    pub at_prompt: Option<&'a (dyn Fn(&ScreenProbe) -> bool + Sync)>,
+}
+
+enum Io {
+    Pty(Box<dyn PtyProcess>),
+    Pipes(tokio::sync::Mutex<Option<tokio::process::ChildStdin>>),
+}
+
+/// Screen and attached clients under one lock: output is applied and fanned out while holding it,
+/// so a snapshot plus the sink installed with it miss nothing and repeat nothing.
+struct View {
+    screen: Box<dyn Screen>,
+    /// Each attached client and the size it asked for.
+    sinks: HashMap<u64, SinkEntry>,
+}
+
+type SinkEntry = (Arc<dyn TerminalSink>, Option<(u16, u16)>);
+
+struct Managed {
+    run_id: String,
+    session_ref: String,
+    pid: i32,
+    io: Io,
+    view: Mutex<View>,
+    stopping: AtomicBool,
+    taken_over: AtomicBool,
+    exited: watch::Sender<Option<Exit>>,
+    finished: watch::Sender<Option<ExitInfo>>,
+    last_record: Mutex<Option<ProcRecord>>,
+    /// proc.json writes, one at a time, never after the run ended (#182).
+    record_write: tokio::sync::Mutex<()>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where a run's keyframes go and how far its log reaches.
+struct Keyframes {
+    dir: PathBuf,
+    offset: u64,
+    last: u64,
+}
+
+struct State {
+    runs: HashMap<String, Arc<Managed>>,
+    /// sessionRef → run: one live process per session, the only lock Claude has (spike §4).
+    sessions: HashMap<String, String>,
+}
+
+pub struct Supervisor {
+    opts: SupervisorOptions,
+    state: Mutex<State>,
+    next_sink: AtomicU64,
+}
+
+impl std::fmt::Debug for Supervisor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Supervisor")
+            .field("runs", &self.active())
+            .finish_non_exhaustive()
+    }
+}
+
+fn internal(msg: impl Into<String>) -> CaptainError {
+    CaptainError::new(ErrorCode::Internal, msg)
+}
+
+fn io_err(what: &str, path: &Path, e: &std::io::Error) -> CaptainError {
+    internal(format!("{what} {}: {e}", path.display()))
+}
+
+impl Supervisor {
+    #[must_use]
+    pub fn new(opts: SupervisorOptions) -> Arc<Self> {
+        Arc::new(Self {
+            opts,
+            state: Mutex::new(State {
+                runs: HashMap::new(),
+                sessions: HashMap::new(),
+            }),
+            next_sink: AtomicU64::new(1),
+        })
+    }
+
+    #[must_use]
+    pub fn run_dir(&self, run_id: &str) -> PathBuf {
+        self.opts.runs_dir.join(run_id)
+    }
+
+    fn get(&self, run_id: &str) -> Option<Arc<Managed>> {
+        lock(&self.state).runs.get(run_id).cloned()
+    }
+
+    #[must_use]
+    pub fn has(&self, run_id: &str) -> bool {
+        lock(&self.state).runs.contains_key(run_id)
+    }
+
+    #[must_use]
+    pub fn active(&self) -> Vec<String> {
+        lock(&self.state).runs.keys().cloned().collect()
+    }
+
+    pub async fn start(
+        self: &Arc<Self>,
+        run_id: &str,
+        plan: &LaunchPlan,
+    ) -> Result<StartResult, CaptainError> {
+        {
+            let st = lock(&self.state);
+            if st.runs.contains_key(run_id) {
+                return Err(internal(format!("run {run_id} already has a process")));
+            }
+            if let Some(holder) = st.sessions.get(&plan.session_ref) {
+                return Err(internal(format!(
+                    "session {} is held by live run {holder}; one process per session",
+                    plan.session_ref
+                )));
+            }
+        }
+        for pre in &plan.preconditions {
+            let captain_adapters::Precondition::WorkspaceTrust { path } = pre;
+            // Only a definite "untrusted" blocks; "unknown" spawns and the screen probe catches it.
+            if self.opts.trust.blocked(path).await {
+                return Ok(StartResult::WorkspaceTrust { path: path.clone() });
+            }
+        }
+
+        let dir = self.run_dir(run_id);
+        prepare_files(&dir, plan)?;
+        let log_path = dir.join("output.log");
+        let (cols, rows) = self.opts.initial_size;
+        let screen = self.opts.backend.screen(cols, rows, DEFAULT_SCROLLBACK);
+        let (out_tx, out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (exited, _) = watch::channel(None);
+        let (finished, _) = watch::channel(None);
+
+        let (io, pid) = match plan.kind {
+            LaunchKind::Pty => self.spawn_pty(plan, cols, rows, &out_tx)?,
+            LaunchKind::Headless => self.spawn_headless(run_id, plan, &out_tx, &exited).await?,
+        };
+        drop(out_tx);
+
+        let m = Arc::new(Managed {
+            run_id: run_id.to_owned(),
+            session_ref: plan.session_ref.clone(),
+            pid,
+            io,
+            view: Mutex::new(View {
+                screen,
+                sinks: HashMap::new(),
+            }),
+            stopping: AtomicBool::new(false),
+            taken_over: AtomicBool::new(false),
+            exited,
+            finished,
+            last_record: Mutex::new(None),
+            record_write: tokio::sync::Mutex::new(()),
+        });
+        {
+            let mut st = lock(&self.state);
+            st.runs.insert(run_id.to_owned(), Arc::clone(&m));
+            st.sessions
+                .insert(plan.session_ref.clone(), run_id.to_owned());
+        }
+        if let Io::Pty(_) = &m.io {
+            let waiter = Arc::clone(&m);
+            tokio::task::spawn_blocking(move || {
+                if let Io::Pty(p) = &waiter.io {
+                    let exit = p.wait();
+                    waiter.exited.send_replace(Some(exit));
+                }
+            });
+        }
+        // Keyframe offsets count what an earlier process of this run left in the log.
+        let base = tokio::fs::metadata(&log_path).await.map_or(0, |m| m.len());
+        let log = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&log_path)
+            .await
+            .map_err(|e| io_err("open", &log_path, &e))?;
+        let kf = Keyframes {
+            dir: keyframes::keyframe_dir_of(&log_path),
+            offset: base,
+            last: base,
+        };
+        tokio::spawn(Arc::clone(self).pump(Arc::clone(&m), out_rx, log, kf));
+        tokio::spawn(Arc::clone(self).refresh_loop(Arc::clone(&m)));
+
+        // The start time is what tells this process apart from a later one with the same pid.
+        let pid_start = tokio::task::spawn_blocking(list_processes)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|rows| rows.into_iter().find(|r| r.pid == pid))
+            .map_or_else(|| "unknown".to_owned(), |r| r.start);
+        Ok(StartResult::Started { pid, pid_start })
+    }
+
+    fn spawn_pty(
+        &self,
+        plan: &LaunchPlan,
+        cols: u16,
+        rows: u16,
+        out: &mpsc::UnboundedSender<Vec<u8>>,
+    ) -> Result<(Io, i32), CaptainError> {
+        let mut argv = vec![plan.file.clone()];
+        argv.extend(plan.args.iter().cloned());
+        let pty = self
+            .opts
+            .backend
+            .spawn_pty(&PtySpec {
+                argv,
+                cwd: PathBuf::from(&plan.cwd),
+                env: plan.env.clone(),
+                cols,
+                rows,
+            })
+            .map_err(|e| internal(format!("spawn {}: {e}", plan.file)))?;
+        let pid = pty.pid();
+        if let Some(mut reader) = pty.take_reader() {
+            let tx = out.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    match std::io::Read::read(&mut reader, &mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if tx.send(buf.get(..n).unwrap_or_default().to_vec()).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        Ok((Io::Pty(pty), pid))
+    }
+
+    async fn spawn_headless(
+        &self,
+        run_id: &str,
+        plan: &LaunchPlan,
+        out: &mpsc::UnboundedSender<Vec<u8>>,
+        exited: &watch::Sender<Option<Exit>>,
+    ) -> Result<(Io, i32), CaptainError> {
+        let mut child = tokio::process::Command::new(&plan.file)
+            .args(&plan.args)
+            .current_dir(&plan.cwd)
+            .env_clear()
+            .envs(&plan.env)
+            // Its own group, so stopping it reaches everything it started.
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(false)
+            .spawn()
+            .map_err(|e| internal(format!("spawn {}: {e}", plan.file)))?;
+        let pid = child
+            .id()
+            .and_then(|p| i32::try_from(p).ok())
+            .ok_or_else(|| internal("spawned child has no pid"))?;
+        let mut stdin = child.stdin.take();
+        if let (Some(lines), Some(w)) = (&plan.stdin_lines, stdin.as_mut()) {
+            for line in lines {
+                let mut b = serde_json::to_vec(line).map_err(|e| internal(e.to_string()))?;
+                b.push(b'\n');
+                let _ = w.write_all(&b).await;
+            }
+        }
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let hooks = Arc::clone(&self.opts.hooks);
+        let id = run_id.to_owned();
+        let tx = out.clone();
+        let stdout_done = tokio::spawn(async move {
+            let Some(stdout) = stdout else { return };
+            let mut lines = tokio::io::BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx.send(format!("{line}\r\n").into_bytes());
+                if line.trim().is_empty() {
+                    continue;
+                }
+                // Not JSON: it is already in the log.
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    hooks.stream_line(&id, v);
+                }
+            }
+        });
+        let tx = out.clone();
+        let stderr_done = tokio::spawn(async move {
+            let Some(mut stderr) = stderr else { return };
+            let mut buf = vec![0u8; 16 * 1024];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let text =
+                    String::from_utf8_lossy(buf.get(..n).unwrap_or_default()).replace('\n', "\r\n");
+                let _ = tx.send(text.into_bytes());
+            }
+        });
+        let exited = exited.clone();
+        tokio::spawn(async move {
+            let status = child.wait().await;
+            // Output first: the run's last words must be in the log before it counts as ended.
+            let _ = stdout_done.await;
+            let _ = stderr_done.await;
+            let exit = match status {
+                Ok(s) => {
+                    use std::os::unix::process::ExitStatusExt as _;
+                    Exit {
+                        code: s.code(),
+                        signal: s.signal(),
+                    }
+                }
+                Err(_) => Exit {
+                    code: None,
+                    signal: None,
+                },
+            };
+            exited.send_replace(Some(exit));
+        });
+        Ok((Io::Pipes(tokio::sync::Mutex::new(stdin)), pid))
+    }
+
+    /// Output → log, screen, attached clients, keyframes; then, once the process is gone and its
+    /// output drained, cleanup and the `exited` hook.
+    async fn pump(
+        self: Arc<Self>,
+        m: Arc<Managed>,
+        mut out: mpsc::UnboundedReceiver<Vec<u8>>,
+        mut log: tokio::fs::File,
+        mut kf: Keyframes,
+    ) {
+        let mut exited = m.exited.subscribe();
+        let mut out_open = true;
+        let every = self.opts.keyframe_every;
+        let mut tick = tokio::time::interval(if every.is_zero() {
+            Duration::from_secs(3600)
+        } else {
+            every
+        });
+        tick.reset();
+        loop {
+            tokio::select! {
+                chunk = out.recv(), if out_open => match chunk {
+                    Some(bytes) => {
+                        let _ = log.write_all(&bytes).await;
+                        kf.offset += bytes.len() as u64;
+                        let replies = {
+                            let mut v = lock(&m.view);
+                            let replies = v.screen.write(&bytes);
+                            for (sink, _) in v.sinks.values() {
+                                sink.output(&bytes);
+                            }
+                            replies
+                        };
+                        if !replies.is_empty()
+                            && let Io::Pty(p) = &m.io
+                        {
+                            let _ = p.write(&replies);
+                        }
+                        self.opts.hooks.screen_changed(&m.run_id);
+                    }
+                    None => out_open = false,
+                },
+                _ = tick.tick(), if !every.is_zero() => {
+                    self.keyframe(&m, &mut kf).await;
+                }
+                () = async { let _ = exited.wait_for(Option::is_some).await; }, if !out_open => break,
+            }
+        }
+        if !every.is_zero() {
+            // One last keyframe so the end of a finished run seeks at once.
+            self.keyframe(&m, &mut kf).await;
+        }
+        let exit = m.exited.borrow().unwrap_or(Exit {
+            code: None,
+            signal: None,
+        });
+        self.finish(&m, exit, &mut log).await;
+    }
+
+    /// Only when output arrived since the last one and the screen is not mid escape sequence; a
+    /// failure is logged and skipped, keyframes only speed replay up.
+    async fn keyframe(&self, m: &Managed, kf: &mut Keyframes) {
+        if kf.offset <= kf.last {
+            return;
+        }
+        let shot = {
+            let v = lock(&m.view);
+            if !v.screen.at_ground() {
+                return;
+            }
+            let (cols, rows) = v.screen.size();
+            keyframes::ScreenAtOffset {
+                data: v.screen.snapshot_ansi(true),
+                offset: kf.offset,
+                cols,
+                rows,
+            }
+        };
+        kf.last = kf.offset;
+        let dir = kf.dir.clone();
+        let taken_at = self.opts.clock.now_iso();
+        let written =
+            tokio::task::spawn_blocking(move || keyframes::write_keyframe(&dir, &shot, &taken_at))
+                .await;
+        if !matches!(written, Ok(Ok(_))) {
+            tracing::warn!(run_id = m.run_id, "keyframe write failed");
+        }
+    }
+
+    async fn finish(&self, m: &Arc<Managed>, exit: Exit, log: &mut tokio::fs::File) {
+        let info = ExitInfo {
+            exit_code: exit.code,
+            signal: exit.signal,
+            stopped_by_us: m.stopping.load(Ordering::SeqCst),
+        };
+        // Leftover children of a finished agent (dev servers, watchers) are leaks (§7.3).
+        signal_group(m.pid, Signal::SIGTERM);
+        let leftovers: Vec<_> = lock(&m.last_record)
+            .as_ref()
+            .map(|r| r.tree.iter().filter(|p| p.pid != m.pid).cloned().collect())
+            .unwrap_or_default();
+        if !leftovers.is_empty() {
+            let grace = self.opts.grace;
+            tokio::spawn(async move {
+                kill_recorded(&leftovers, grace, list_processes).await;
+            });
+        }
+        let _ = log.flush().await;
+        {
+            let mut st = lock(&self.state);
+            st.runs.remove(&m.run_id);
+            st.sessions.remove(&m.session_ref);
+        }
+        let sinks: Vec<_> = lock(&m.view).sinks.drain().map(|(_, (s, _))| s).collect();
+        for s in sinks {
+            s.ended(info.exit_code, info.stopped_by_us);
+        }
+        {
+            let _w = m.record_write.lock().await;
+            let _ = tokio::fs::remove_file(self.run_dir(&m.run_id).join("proc.json")).await;
+        }
+        self.opts.hooks.exited(&m.run_id, info);
+        m.finished.send_replace(Some(info));
+    }
+
+    async fn refresh_loop(self: Arc<Self>, m: Arc<Managed>) {
+        let mut finished = m.finished.subscribe();
+        loop {
+            self.refresh_record(&m).await;
+            tokio::select! {
+                () = tokio::time::sleep(self.opts.proc_refresh) => {}
+                _ = finished.wait_for(Option::is_some) => return,
+            }
+        }
+    }
+
+    async fn refresh_record(&self, m: &Arc<Managed>) {
+        let _w = m.record_write.lock().await;
+        if m.finished.borrow().is_some() {
+            return;
+        }
+        let Ok(Ok(rows)) = tokio::task::spawn_blocking(list_processes).await else {
+            tracing::warn!(run_id = m.run_id, "proc record refresh failed");
+            return;
+        };
+        let tree = collect_tree(&rows, m.pid, m.pid);
+        let Some(root) = tree.iter().find(|p| p.pid == m.pid) else {
+            return;
+        };
+        let rec = ProcRecord {
+            run_id: m.run_id.clone(),
+            root: root.as_ref(),
+            pgid: m.pid,
+            tree: tree.iter().map(proc_tree::ProcRow::as_ref).collect(),
+            updated_at: self.opts.clock.now_iso(),
+        };
+        let path = self.run_dir(&m.run_id).join("proc.json");
+        if let Err(e) = proc_tree::write_proc_record(&path, &rec) {
+            tracing::warn!(run_id = m.run_id, error = %e, "proc record write failed");
+        }
+        *lock(&m.last_record) = Some(rec);
+    }
+
+    #[must_use]
+    pub fn probe(&self, run_id: &str) -> Option<ScreenProbe> {
+        self.get(run_id).map(|m| lock(&m.view).screen.probe())
+    }
+
+    /// The last `lines` lines and the screen size.
+    #[must_use]
+    pub fn text(&self, run_id: &str, lines: usize) -> Option<(String, u16, u16)> {
+        self.get(run_id).map(|m| {
+            let v = lock(&m.view);
+            let (c, r) = v.screen.size();
+            (v.screen.text(lines), c, r)
+        })
+    }
+
+    /// Deliver one `SendAction`. pty bytes go in only when `at_prompt` says the screen is an empty
+    /// input prompt: a keystroke in a permission or trust dialog can approve something (§6.2).
+    pub async fn deliver(
+        &self,
+        run_id: &str,
+        action: &SendAction,
+        at_prompt: &(dyn Fn(&ScreenProbe) -> bool + Sync),
+    ) -> DeliverResult {
+        let Some(m) = self.get(run_id) else {
+            return DeliverResult::Failed;
+        };
+        match action {
+            SendAction::Socket { path, frame } => {
+                match inbox::deliver_to_inbox(Path::new(path), frame, Duration::from_secs(2)).await
+                {
+                    Ok(()) => DeliverResult::Delivered,
+                    Err(e) => {
+                        tracing::warn!(run_id, error = %e, "inbox delivery failed");
+                        DeliverResult::Failed
+                    }
+                }
+            }
+            SendAction::Stdin { line } => {
+                let Io::Pipes(stdin) = &m.io else {
+                    return DeliverResult::Failed;
+                };
+                let mut guard = stdin.lock().await;
+                let Some(w) = guard.as_mut() else {
+                    return DeliverResult::Failed;
+                };
+                let Ok(mut b) = serde_json::to_vec(line) else {
+                    return DeliverResult::Failed;
+                };
+                b.push(b'\n');
+                if w.write_all(&b).await.is_ok() {
+                    DeliverResult::Delivered
+                } else {
+                    DeliverResult::Failed
+                }
+            }
+            SendAction::Pty { bytes, .. } => {
+                let Io::Pty(p) = &m.io else {
+                    return DeliverResult::Failed;
+                };
+                // The Stop hook can land before the TUI has redrawn its prompt, so a send right
+                // after a turn ends waits briefly for the prompt instead of giving up at once.
+                let deadline = tokio::time::Instant::now() + self.opts.prompt_wait;
+                loop {
+                    let probe = lock(&m.view).screen.probe();
+                    if at_prompt(&probe) {
+                        break;
+                    }
+                    let gone = !self.get(run_id).is_some_and(|x| Arc::ptr_eq(&x, &m));
+                    if tokio::time::Instant::now() >= deadline || gone {
+                        return DeliverResult::NotAtPrompt;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                if p.write(bytes.as_bytes()).is_ok() {
+                    DeliverResult::Delivered
+                } else {
+                    DeliverResult::Failed
+                }
+            }
+        }
+    }
+
+    pub fn set_taken_over(&self, run_id: &str, on: bool) {
+        if let Some(m) = self.get(run_id) {
+            m.taken_over.store(on, Ordering::SeqCst);
+        }
+    }
+
+    /// Applied as is (not one client's size).
+    pub fn resize(&self, run_id: &str, cols: u16, rows: u16) {
+        if let Some(m) = self.get(run_id) {
+            apply_size(&m, Some((cols, rows)));
+        }
+    }
+
+    /// Graceful exit actions first (adapter exit), then SIGTERM to the group, then SIGKILL, then
+    /// every recorded descendant (§6.2). Resolves when the process has exited and was cleaned up.
+    pub async fn stop(&self, run_id: &str, opts: StopOptions<'_>) -> Option<ExitInfo> {
+        let m = self.get(run_id)?;
+        m.stopping.store(true, Ordering::SeqCst);
+        // Children that left the group are only found through the record: take a fresh one.
+        self.refresh_record(&m).await;
+        let grace = self.opts.grace;
+        let mut exited = m.exited.subscribe();
+        let wait_exit = |exited: &mut watch::Receiver<Option<Exit>>| {
+            let mut rx = exited.clone();
+            async move {
+                tokio::time::timeout(grace, rx.wait_for(Option::is_some))
+                    .await
+                    .is_ok()
+            }
+        };
+        if !opts.force {
+            let never = |_: &ScreenProbe| false;
+            let at_prompt = opts.at_prompt.unwrap_or(&never);
+            for action in &opts.exit_actions {
+                self.deliver(run_id, action, at_prompt).await;
+            }
+            let pipes = if let Io::Pipes(stdin) = &m.io {
+                // EOF on stdin ends a headless run's session.
+                stdin.lock().await.take();
+                true
+            } else {
+                false
+            };
+            if !opts.exit_actions.is_empty() || pipes {
+                wait_exit(&mut exited).await;
+            }
+        }
+        if m.exited.borrow().is_none() {
+            self.refresh_record(&m).await;
+            signal_group(m.pid, Signal::SIGTERM);
+            if !wait_exit(&mut exited).await {
+                signal_group(m.pid, Signal::SIGKILL);
+            }
+        }
+        let mut finished = m.finished.subscribe();
+        finished
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|f| *f)
+    }
+
+    /// Daemon shutdown: every run goes.
+    pub async fn stop_all(&self) {
+        let ids = self.active();
+        let stops = ids.iter().map(|id| {
+            self.stop(
+                id,
+                StopOptions {
+                    force: true,
+                    ..StopOptions::default()
+                },
+            )
+        });
+        futures_util::future::join_all(stops).await;
+    }
+}
+
+/// The pty takes the smallest size among attached clients (tmux's default), or `exact`.
+fn apply_size(m: &Managed, exact: Option<(u16, u16)>) {
+    let mut v = lock(&m.view);
+    apply_size_locked(m, &mut v, exact);
+}
+
+fn apply_size_locked(m: &Managed, v: &mut View, exact: Option<(u16, u16)>) {
+    let want = exact.or_else(|| {
+        v.sinks
+            .values()
+            .filter_map(|(_, s)| *s)
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+    });
+    let Some((cols, rows)) = want else { return };
+    if v.screen.size() == (cols, rows) {
+        return;
+    }
+    v.screen.resize(cols, rows);
+    if let Io::Pty(p) = &m.io {
+        p.resize(cols, rows);
+    }
+}
+
+fn prepare_files(dir: &Path, plan: &LaunchPlan) -> Result<(), CaptainError> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    let mkdir = |d: &Path| {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(d)
+            .map_err(|e| io_err("mkdir", d, &e))
+    };
+    mkdir(dir)?;
+    for f in &plan.setup_files {
+        let p = Path::new(&f.path);
+        if let Some(parent) = p.parent() {
+            mkdir(parent)?;
+        }
+        std::fs::write(p, &f.content).map_err(|e| io_err("write", p, &e))?;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(f.mode.unwrap_or(0o600)))
+            .map_err(|e| io_err("chmod", p, &e))?;
+    }
+    if let Some(inbox) = &plan.inbox_path {
+        let _ = std::fs::remove_file(inbox);
+    }
+    Ok(())
+}
+
+struct Client {
+    m: Arc<Managed>,
+    id: u64,
+}
+
+impl TerminalClient for Client {
+    fn input(&self, bytes: &[u8]) {
+        if self.m.taken_over.load(Ordering::SeqCst)
+            && let Io::Pty(p) = &self.m.io
+        {
+            let _ = p.write(bytes);
+        }
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        if let Some(entry) = lock(&self.m.view).sinks.get_mut(&self.id) {
+            entry.1 = Some((cols, rows));
+        }
+        apply_size(&self.m, None);
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // The smallest client left: the others get their room back.
+        let had_size = lock(&self.m.view)
+            .sinks
+            .remove(&self.id)
+            .is_some_and(|(_, s)| s.is_some());
+        if had_size {
+            apply_size(&self.m, None);
+        }
+    }
+}
+
+struct SinkArc(Box<dyn TerminalSink>);
+
+impl TerminalSink for SinkArc {
+    fn output(&self, bytes: &[u8]) {
+        self.0.output(bytes);
+    }
+    fn ended(&self, exit_code: Option<i32>, stopped_by_us: bool) {
+        self.0.ended(exit_code, stopped_by_us);
+    }
+}
+
+impl TerminalHost for Supervisor {
+    fn attach(
+        &self,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+        sink: Box<dyn TerminalSink>,
+    ) -> Option<Attached> {
+        let m = self.get(run_id)?;
+        let id = self.next_sink.fetch_add(1, Ordering::SeqCst);
+        // The screen takes the new client's size before the snapshot: a snapshot taller than the
+        // client's terminal scrolls its top rows away there. One lock, so no output slips in
+        // between the snapshot and the sink.
+        let snapshot = {
+            let mut v = lock(&m.view);
+            let size = (cols > 0 && rows > 0).then_some((cols, rows));
+            v.sinks.insert(id, (Arc::new(SinkArc(sink)), size));
+            if size.is_some() {
+                apply_size_locked(&m, &mut v, None);
+            }
+            let (c, r) = v.screen.size();
+            encode_snapshot(&v.screen.snapshot_ansi(true), c, r)
+        };
+        let client = Client { m, id };
+        Some(Attached {
+            snapshot,
+            pending: Vec::new(),
+            client: Box::new(client),
+        })
+    }
+}

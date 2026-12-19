@@ -9,7 +9,10 @@ pub mod model;
 pub mod sidebar;
 pub mod store;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long a success notice stays.
+const NOTICE_FOR: Duration = Duration::from_secs(5);
 
 use captain_client::{CallOptions, ClientOptions, Env};
 use captain_protocol::{CaptainError, ErrorCode};
@@ -52,7 +55,12 @@ struct TermGuard;
 impl Drop for TermGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
+        let _ = execute!(
+            std::io::stdout(),
+            DisableMouseCapture,
+            LeaveAlternateScreen,
+            crossterm::cursor::Show
+        );
     }
 }
 
@@ -79,14 +87,21 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
-    execute!(std::io::stdout(), EnterAlternateScreen, EnableMouseCapture)
-        .map_err(|e| io_err(&e))?;
+    execute!(
+        std::io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        crossterm::cursor::Hide
+    )
+    .map_err(|e| io_err(&e))?;
     let mut term =
         Terminal::new(CrosstermBackend::new(std::io::stdout())).map_err(|e| io_err(&e))?;
     let mut ui = Sidebar::default();
     let mut data = model::Data::default();
     let mut pending = Pending::default();
     let mut dirty = true;
+    let mut shown: Option<Notice> = None;
+    let mut shown_at = Instant::now();
     loop {
         while let Ok(d) = store.updates.try_recv() {
             data = d;
@@ -94,6 +109,15 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
         }
         for n in pending.poll() {
             ui.notice = Some(n);
+            dirty = true;
+        }
+        // Success notices fade; errors stay until Esc, since they may need reading twice.
+        if ui.notice != shown {
+            shown.clone_from(&ui.notice);
+            shown_at = Instant::now();
+        } else if ui.notice.as_ref().is_some_and(|n| !n.error) && shown_at.elapsed() >= NOTICE_FOR {
+            ui.notice = None;
+            shown = None;
             dirty = true;
         }
         if dirty {
@@ -179,6 +203,9 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
                 .get("run")
                 .and_then(|r| r.get("id"))
                 .and_then(Value::as_str);
+            if let Some(why) = status.get("run").and_then(trust_wait) {
+                return Ok(Err(why));
+            }
             if let (true, Some(id)) = (live, run) {
                 return Ok(Ok(id.to_owned()));
             }
@@ -200,6 +227,20 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
                 .ok_or_else(|| format!("「{title}」现在没有 agent 在跑。")))
         }
     }
+}
+
+/// Claude refuses to start in a folder nobody trusted, and the daemon only trusts folders it
+/// made: Captain then waits, queued, on an ask to the person (L3). Saying so beats a retry loop.
+fn trust_wait(run: &Value) -> Option<String> {
+    let queued = run.get("state").and_then(Value::as_str) == Some("queued");
+    let blocked = run.get("lastSignal").and_then(Value::as_str) == Some("blocked:workspace_trust");
+    (queued && blocked).then(|| {
+        let dir = run
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or("它的工作目录");
+        format!("Captain 在等你确认信任 {dir}（侧边栏 🙋 等你）。")
+    })
 }
 
 /// A pane bound to a place, not a run (V2-RUST §4.3): when the run ends or is replaced (rotation,
@@ -251,4 +292,23 @@ fn takeover(env: &Env, run: &str, on: bool) -> Result<Value, CaptainError> {
         &json!({"id": run, "on": on}),
         &CallOptions::default(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captain_held_on_trust_says_so() {
+        let run = json!({"state": "queued", "lastSignal": "blocked:workspace_trust", "cwd": "/w"});
+        assert_eq!(
+            trust_wait(&run).as_deref(),
+            Some("Captain 在等你确认信任 /w（侧边栏 🙋 等你）。")
+        );
+        assert_eq!(trust_wait(&json!({"state": "queued"})), None);
+        assert_eq!(
+            trust_wait(&json!({"state": "running", "lastSignal": "blocked:workspace_trust"})),
+            None
+        );
+    }
 }

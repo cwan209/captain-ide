@@ -29,7 +29,7 @@ use crate::pane::{Pane, PaneEvent, Spawn};
 use crate::persist::{self, Saved, SavedPane, SavedWindow};
 use crate::proto::{self, Hello, Resize};
 use crate::render::{Col, Frame, Style, draw_borders, draw_pane};
-use crate::screen::{OuterColors, kitty_flags};
+use crate::screen::{CopyAction, OuterColors, kitty_flags};
 
 pub type ClientId = u32;
 
@@ -54,8 +54,59 @@ struct OuterModes {
     mouse_motion: bool,
 }
 
+/// Frames to one client, written by its own thread. The server never blocks on a client: one
+/// that stops reading (a stuck terminal, a test that never reads) would otherwise freeze every
+/// pane once its socket buffer is full, which on macOS is only a few KiB.
+struct ClientOut {
+    tx: SyncSender<(u8, Vec<u8>)>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SendError {
+    /// The client is behind; this frame was dropped.
+    Full,
+    Gone,
+}
+
+impl ClientOut {
+    fn new(id: ClientId, mut stream: UnixStream) -> ClientOut {
+        let (tx, rx) = mpsc::sync_channel::<(u8, Vec<u8>)>(64);
+        // Bounds how long a server that is exiting waits for a client that stopped reading.
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+        let thread = thread::Builder::new()
+            .name(format!("client-out-{id}"))
+            .spawn(move || {
+                for (kind, payload) in rx {
+                    if proto::write_frame(&mut stream, kind, &payload).is_err() {
+                        return;
+                    }
+                }
+            })
+            .ok();
+        ClientOut { tx, thread }
+    }
+
+    /// Waits until everything queued (an EXIT frame, say) is written or the client is gone.
+    fn finish(self) {
+        drop(self.tx);
+        if let Some(t) = self.thread {
+            let _ = t.join();
+        }
+    }
+
+    fn send(&self, kind: u8, payload: &[u8]) -> Result<(), SendError> {
+        self.tx
+            .try_send((kind, payload.to_vec()))
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => SendError::Full,
+                mpsc::TrySendError::Disconnected(_) => SendError::Gone,
+            })
+    }
+}
+
 struct Client {
-    stream: UnixStream,
+    stream: ClientOut,
     tok: Tokenizer,
     prefix: bool,
     paste: bool,
@@ -210,6 +261,9 @@ pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
     }
     let result = server.main_loop(&rx);
     server.save();
+    for (_, c) in std::mem::take(&mut server.clients) {
+        c.stream.finish();
+    }
     let _ = std::fs::remove_file(socket);
     result
 }
@@ -246,7 +300,7 @@ impl Server {
             }
             if started && self.windows.is_empty() {
                 for c in self.clients.values_mut() {
-                    let _ = proto::write_frame(&mut c.stream, proto::EXIT, b"all panes closed");
+                    let _ = c.stream.send(proto::EXIT, b"all panes closed");
                 }
                 return Ok(());
             }
@@ -278,6 +332,7 @@ impl Server {
                         let pane = SavedPane {
                             tag: p.tag.clone(),
                             cwd: p.cwd().map(|c| c.to_string_lossy().into_owned()),
+                            no_split: p.no_split,
                         };
                         (p.id, pane)
                     })
@@ -320,6 +375,7 @@ impl Server {
                 let spec = PaneSpec {
                     cwd: sp.cwd.filter(|c| Path::new(c).is_dir()),
                     tag,
+                    no_split: Some(sp.no_split),
                     ..PaneSpec::default()
                 };
                 match self.start_pane(id, &spec, &layout) {
@@ -365,7 +421,7 @@ impl Server {
                 self.clients.insert(
                     id,
                     Client {
-                        stream,
+                        stream: ClientOut::new(id, stream),
                         tok: Tokenizer::default(),
                         prefix: false,
                         paste: false,
@@ -402,7 +458,7 @@ impl Server {
                     if !pass.is_empty() {
                         // Only attached terminals: a control connection expects just its reply.
                         for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
-                            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, &pass);
+                            let _ = c.stream.send(proto::OUTPUT, &pass);
                         }
                     }
                 }
@@ -456,12 +512,10 @@ impl Server {
                     });
                     if let Err(e) = self.new_window(None, None, &layout, true) {
                         log(&format!("first window: {e}"));
-                        if let Some(c) = self.clients.get_mut(&id) {
-                            let _ = proto::write_frame(
-                                &mut c.stream,
-                                proto::EXIT,
-                                format!("could not start: {e}").as_bytes(),
-                            );
+                        if let Some(c) = self.clients.get(&id) {
+                            let _ = c
+                                .stream
+                                .send(proto::EXIT, format!("could not start: {e}").as_bytes());
                         }
                     }
                 }
@@ -484,17 +538,26 @@ impl Server {
             proto::CONTROL => {
                 self.hold_save = false;
                 let resp: Response = match serde_json::from_slice::<Request>(payload) {
-                    Ok(req) => self.control(req),
+                    Ok(req) => {
+                        let changes = !matches!(req, Request::List);
+                        let resp = self.control(req);
+                        // Saved before the reply: a caller that sees Ok can rely on the layout
+                        // surviving a crash right after.
+                        if changes && resp.is_ok() {
+                            self.save();
+                        }
+                        resp
+                    }
                     Err(e) => Err(ControlError {
                         code: ErrorCode::Invalid,
                         message: e.to_string(),
                     }),
                 };
                 // A control connection is one request; dropping it closes the socket.
-                if let Some(mut c) = self.clients.remove(&id)
+                if let Some(c) = self.clients.remove(&id)
                     && let Ok(body) = serde_json::to_vec(&resp)
                 {
-                    let _ = proto::write_frame(&mut c.stream, proto::CONTROL_REPLY, &body);
+                    let _ = c.stream.send(proto::CONTROL_REPLY, &body);
                 }
             }
             _ => {}
@@ -595,22 +658,28 @@ impl Server {
         }
     }
 
+    /// Sizes every window's panes, not only the shown one: an agent in a background window
+    /// must already draw at the width it will be seen at.
     fn relayout(&mut self) {
         let area = self.area();
-        let mut rects = Vec::new();
-        if let Some(w) = self.win() {
+        let mut active_rects = Vec::new();
+        for (i, w) in self.windows.iter().enumerate() {
+            let mut rects = Vec::new();
             if w.zoom {
                 rects.push((w.focus, area));
             } else {
                 w.layout.panes(area, &mut rects);
             }
-        }
-        for (id, r) in &rects {
-            if let Some(p) = self.panes.get_mut(id) {
-                p.resize(r.w, r.h);
+            for (id, r) in &rects {
+                if let Some(p) = self.panes.get_mut(id) {
+                    p.resize(r.w, r.h);
+                }
+            }
+            if i == self.active {
+                active_rects = rects;
             }
         }
-        self.rects = rects;
+        self.rects = active_rects;
         self.dirty = true;
     }
 
@@ -683,6 +752,7 @@ impl Server {
                 }
             })?;
         pane.tag.clone_from(&spec.tag);
+        pane.no_split = spec.no_split.unwrap_or(false);
         self.panes.insert(id, pane);
         Ok(())
     }
@@ -931,6 +1001,9 @@ impl Server {
                     message: format!("{e:#}"),
                 })?;
                 p.tag = spec.tag;
+                if let Some(n) = spec.no_split {
+                    p.no_split = n;
+                }
                 self.restored.remove(&t);
                 self.dirty = true;
                 Ok(Reply::Pane { id: t })
@@ -1009,6 +1082,8 @@ impl Server {
                     bytes.split_at(1)
                 };
                 self.prefix_command(cid, prefix_key(key));
+                // Splits, windows and kills are on disk before the next key, not up to 2 s later.
+                self.save();
                 if !rest.is_empty() {
                     self.send_focused(rest);
                 }
@@ -1018,6 +1093,17 @@ impl Server {
                     let target = self.clients.get(&cid).and_then(|c| c.paste_target);
                     if let Some(p) = target.and_then(|t| self.panes.get_mut(&t)) {
                         p.write(&bytes);
+                    }
+                    return;
+                }
+                if let Some(p) = self.focused()
+                    && p.screen.copy_mode()
+                {
+                    let action = p.screen.copy_keys(&bytes);
+                    p.dirty = true;
+                    self.dirty = true;
+                    if let CopyAction::Copy(text) = action {
+                        self.copy(&text);
                     }
                     return;
                 }
@@ -1111,14 +1197,14 @@ impl Server {
                 self.select_window(i);
             }
             PrefixKey::Char('d') => {
-                if let Some(mut c) = self.clients.remove(&cid) {
-                    let _ = proto::write_frame(&mut c.stream, proto::EXIT, b"detached");
+                if let Some(c) = self.clients.remove(&cid) {
+                    let _ = c.stream.send(proto::EXIT, b"detached");
                 }
                 self.fit_size();
             }
             PrefixKey::Char('[') => {
                 if let Some(p) = self.focused() {
-                    p.screen.scroll(Scroll::PageUp);
+                    p.screen.copy_enter();
                     p.dirty = true;
                 }
                 self.dirty = true;
@@ -1157,8 +1243,30 @@ impl Server {
     }
 
     fn split_focused(&mut self, dir: Split) {
-        let target = self.focus();
-        let spec = self.here();
+        // A no-split pane (a sidebar) passes the split to the biggest other pane on screen.
+        let focus = self.focus();
+        let splittable = |id: &PaneId| self.panes.get(id).is_some_and(|p| !p.no_split);
+        let target = if splittable(&focus) {
+            focus
+        } else {
+            let Some((id, _)) = self
+                .rects
+                .iter()
+                .filter(|(id, _)| splittable(id))
+                .max_by_key(|(_, r)| u32::from(r.w) * u32::from(r.h))
+            else {
+                return;
+            };
+            *id
+        };
+        let spec = PaneSpec {
+            cwd: self
+                .panes
+                .get(&target)
+                .and_then(Pane::cwd)
+                .map(|p| p.to_string_lossy().into_owned()),
+            ..PaneSpec::default()
+        };
         if let Err(e) = self.split(target, dir, None, false, &spec, true) {
             log(&format!("split: {e}"));
         }
@@ -1317,7 +1425,7 @@ impl Server {
     fn copy(&mut self, text: &str) {
         let osc = format!("\x1b]52;c;{}\x07", base64(text.as_bytes()));
         for c in self.clients.values_mut().filter(|c| c.size.is_some()) {
-            let _ = proto::write_frame(&mut c.stream, proto::OUTPUT, osc.as_bytes());
+            let _ = c.stream.send(proto::OUTPUT, osc.as_bytes());
         }
         if cfg!(target_os = "macos") {
             let text = text.to_string();
@@ -1384,6 +1492,22 @@ impl Server {
                 attrs: 1,
             },
         );
+        let copying = self
+            .panes
+            .get(&self.focus())
+            .is_some_and(|p| p.screen.copy_mode());
+        if copying {
+            x = frame.text(
+                x,
+                y,
+                " COPY ",
+                Style {
+                    fg: Col::Idx(0),
+                    bg: Col::Idx(6),
+                    attrs: 1,
+                },
+            );
+        }
         if prefix {
             x = frame.text(
                 x,
@@ -1426,7 +1550,11 @@ impl Server {
                 },
             );
         }
-        let hint = "^b % \" split  ^b ←→ focus  ^b c new  ^b 0-9 window  ^b z zoom  ^b d detach ";
+        let hint = if copying {
+            "hjkl/wb move  ^u ^d page  g G top/end  v V ^v select  y copy  q quit "
+        } else {
+            "^b % \" split  ^b ←→ focus  ^b c new  ^b 0-9 window  ^b z zoom  ^b [ copy  ^b d detach "
+        };
         let hint_w = crate::render::sat_u16(hint.chars().count());
         if frame.cols > x + hint_w + 1 {
             frame.text(
@@ -1498,11 +1626,16 @@ impl Server {
                 out.push_str("\x1b[0m\x1b[H\x1b[2J");
             }
             out.push_str(&crate::render::diff(c.prev.as_ref(), &frame));
-            if proto::write_frame(&mut c.stream, proto::OUTPUT, out.as_bytes()).is_err() {
-                dead.push(id);
-                continue;
+            match c.stream.send(proto::OUTPUT, out.as_bytes()) {
+                Ok(()) => c.prev = Some(frame),
+                // The diff was dropped, so the client's screen is unknown: repaint it whole.
+                Err(SendError::Full) => {
+                    c.prev = None;
+                    c.modes = None;
+                    self.dirty = true;
+                }
+                Err(SendError::Gone) => dead.push(id),
             }
-            c.prev = Some(frame);
         }
         for id in dead {
             self.clients.remove(&id);
