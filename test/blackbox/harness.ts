@@ -290,7 +290,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     async close() {
       worlds.delete(w);
       await daemon.stop();
-      await killAgents(readAgentLogs(logs));
+      await killAgents(readAgentLogs(logs), logs);
       try {
         rmSync(root, { recursive: true, force: true });
       } catch (e) {
@@ -501,39 +501,60 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
  * and spooled the event into the world's home while the world was being deleted (ENOTEMPTY, #179).
  * Agents lead their own group: pty children are session leaders, headless ones are detached.
  * Hooks lead their own group too (as under Claude), so their groups are logged and killed as well.
+ *
+ * Only processes that are still this world's are signalled: the log keeps the pid of every agent
+ * and hook since the world began, most of them long gone, and a pid the system has handed out again
+ * can be another world's agent (pid_max is 32768 on many Linux hosts, 99998 on macOS). SIGKILLing
+ * those killed other cases' agents at random. A process is this world's when its environment names
+ * the world's agent log directory, which every fake agent and everything it starts inherits.
  */
-async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
+async function killAgents(log: readonly AgentLogEntry[], logDir: string): Promise<void> {
   const groups = new Set<number>();
   for (const e of log) {
     const pid =
       e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
-    if (typeof pid === 'number' && pid !== process.pid) groups.add(pid);
+    if (typeof pid === 'number' && pid > 1 && pid !== process.pid) groups.add(pid);
   }
-  const alive = (pid: number): boolean => {
-    try {
-      process.kill(-pid, 0);
-      return true;
-    } catch {
+  if (groups.size === 0) return;
+  const mine = (): number[] =>
+    listProcesses()
+      .filter((p) => (groups.has(p.pid) || groups.has(p.pgid)) && p.pid !== process.pid)
+      .filter((p) => environOf(p.pid).includes(`FAKE_AGENT_LOG_DIR=${logDir}`))
+      .map((p) => p.pid);
+  const end = Date.now() + 5_000;
+  for (;;) {
+    const left = mine();
+    if (left.length === 0 || Date.now() > end) return;
+    for (const pid of left) {
       try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    }
-  };
-  for (const pid of groups) {
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, 'SIGKILL');
+        process.kill(pid, 'SIGKILL');
       } catch {
         // already gone
       }
     }
-  }
-  const end = Date.now() + 5_000;
-  while ([...groups].some(alive) && Date.now() < end) {
     await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+function listProcesses(): { pid: number; pgid: number }[] {
+  const out = execFileSync('ps', ['-A', '-o', 'pid=,pgid='], { encoding: 'utf8' });
+  return out.split('\n').flatMap((line) => {
+    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
+    return pid !== undefined && pgid !== undefined && pid > 0 ? [{ pid, pgid }] : [];
+  });
+}
+
+/** A process's environment, '' when it is gone or not readable. */
+function environOf(pid: number): string {
+  try {
+    if (process.platform === 'linux') return readFileSync(`/proc/${String(pid)}/environ`, 'latin1');
+    // BSD ps: -E appends the environment to the command, for processes of this user.
+    return execFileSync('ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return '';
   }
 }
 
