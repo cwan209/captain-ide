@@ -59,7 +59,11 @@ impl TaskDomains {
             workspace: workspace_config::workspace(&rt.config),
             worktrees_dir: rt.config.worktrees_dir.clone(),
             git_env: None,
-            on_removed: None,
+            on_removed: crate::supervisor::trust::trust_revoker(
+                rt.config.var("HOME").map(std::path::PathBuf::from),
+                rt.config.worktrees_dir.clone(),
+                rt.config.backups_dir.clone(),
+            ),
             integration: Some(Arc::new(move || {
                 workspace_config::load(&home)
                     .git
