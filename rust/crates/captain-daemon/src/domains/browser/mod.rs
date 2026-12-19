@@ -919,7 +919,7 @@ impl Browser {
     async fn frame(&self, p: FrameParams, call: &Call) -> Result<Value, CaptainError> {
         let sess = self.tab_session(call, &p.tab).await?;
         let got = sess
-            .frame(&p.tab, p.after.unwrap_or(0), Duration::from_secs(2))
+            .frame(&p.tab, p.after.unwrap_or(0), Duration::ZERO)
             .await?;
         let tab = sess.tab(&p.tab)?;
         let (seq, data, width, height) = match got {

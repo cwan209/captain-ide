@@ -69,6 +69,8 @@ pub struct Tab {
     console: VecDeque<ConsoleEntry>,
     console_seq: u64,
     frame: Option<Frame>,
+    /// Last frame number handed out; keeps counting across screencast restarts.
+    frame_seq: u64,
     screencast: bool,
     viewed_at: Instant,
 }
@@ -739,6 +741,10 @@ impl Session {
         for t in s.tabs.values_mut() {
             if t.screencast && t.viewed_at.elapsed() > after {
                 t.screencast = false;
+                // The next viewer waits for a fresh frame rather than one from before.
+                if let Some(f) = t.frame.take() {
+                    t.frame_seq = f.seq;
+                }
                 self.cdp
                     .send("Page.stopScreencast", json!({}), Some(&t.session));
             }
@@ -926,6 +932,7 @@ impl Session {
                         console: VecDeque::new(),
                         console_seq: 0,
                         frame: None,
+                        frame_seq: 0,
                         screencast: false,
                         viewed_at: Instant::now()
                             .checked_sub(Duration::from_secs(3600))
@@ -1012,7 +1019,8 @@ impl Session {
                 let meta = ev.params.get("metadata").cloned().unwrap_or(Value::Null);
                 let mut s = self.lock();
                 if let Some(t) = s.tabs.values_mut().find(|t| t.session == sid) {
-                    let seq = t.frame.as_ref().map_or(0, |f| f.seq) + 1;
+                    t.frame_seq += 1;
+                    let seq = t.frame_seq;
                     t.frame = Some(Frame {
                         seq,
                         data: Arc::new(data),
@@ -1154,6 +1162,9 @@ async fn event_loop(me: std::sync::Weak<Session>, mut rx: broadcast::Receiver<Cd
             Err(broadcast::error::RecvError::Closed) => break,
         };
         let Some(s) = me.upgrade() else { break };
+        if ev.method != "Fetch.requestPaused" {
+            tracing::debug!(method = %ev.method, session = ?ev.session, "browser event");
+        }
         if ev.method == "Captain.closed" {
             s.changed.notify_waiters();
             break;

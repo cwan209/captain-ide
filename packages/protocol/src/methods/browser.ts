@@ -301,7 +301,7 @@ export const browserMethods = defineMethods('browser', {
 
   frame: method({
     summary:
-      'The browser panel: the newest screencast frame after `after` (waits up to 2 s for one). Starts the screencast.',
+      'The browser panel: the newest screencast frame after `after`, if there is one (never waits: requests on a connection answer in order). Starts the screencast.',
     params: TabParams.extend({ after: z.int().nonnegative().optional() }),
     result: z.object({
       /** 0 while no frame has arrived yet. */

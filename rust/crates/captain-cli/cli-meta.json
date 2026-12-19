@@ -96,7 +96,7 @@
       "hidden": false
     },
     "browser.frame": {
-      "summary": "The browser panel: the newest screencast frame after `after` (waits up to 2 s for one). Starts the screencast.",
+      "summary": "The browser panel: the newest screencast frame after `after`, if there is one (never waits: requests on a connection answer in order). Starts the screencast.",
       "examples": [
         "capi browser frame b_3f2a --after 12"
       ],
