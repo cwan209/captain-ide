@@ -53,4 +53,22 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         usage: tui::USAGE,
         run: tui::run,
     },
+    LocalCommand {
+        path: &["self-update"],
+        summary: "Update this install to the latest (or a given) signed release.",
+        usage: crate::upkeep::self_update::SELF_UPDATE_USAGE,
+        run: crate::upkeep::run_self_update,
+    },
+    LocalCommand {
+        path: &["uninstall"],
+        summary: "Remove the LaunchAgent, the capi shim and the installed builds; data stays unless --purge.",
+        usage: crate::upkeep::uninstall::UNINSTALL_USAGE,
+        run: crate::upkeep::run_uninstall,
+    },
+    LocalCommand {
+        path: &["doctor"],
+        summary: "Check what stops Captain from working on this machine, with a fix for each.",
+        usage: crate::upkeep::doctor::DOCTOR_USAGE,
+        run: crate::upkeep::doctor::run,
+    },
 ];
