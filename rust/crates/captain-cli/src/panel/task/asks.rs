@@ -151,6 +151,9 @@ pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
             format!("y y 允许  n 拒绝并说明{route}")
         }
         "verify_fail" => "t 重验  a 回答  x 不处理".into(),
+        // A note, not a question: the run was resumed already (S 12/19, a bare answer box left
+        // the person guessing what to type).
+        "interrupted" => "x 知道了  a 给它留话".into(),
         _ => "a 回答  x 不处理".into(),
     }
 }
@@ -316,9 +319,7 @@ impl NeedsYou {
                 self.input = Some(Input::new(InputKind::Answer, a.id));
                 Effect::None
             }
-            ('x', Some(a)) if a.kind != "permission" => {
-                Effect::call("不处理", "ask.dismiss", json!({"id": a.id}))
-            }
+            ('x', Some(a)) if a.kind != "permission" => dismiss(&a),
             ('e', Some(a)) => {
                 self.expanded = if self.expanded.as_deref() == Some(a.id.as_str()) {
                     None
@@ -553,6 +554,16 @@ impl NeedsYou {
         };
         f.render_widget(Paragraph::new(foot), last);
     }
+}
+
+/// `x`: an interrupted run's note is acknowledged, anything else is set aside.
+fn dismiss(a: &Ask) -> Effect {
+    let label = if a.kind == "interrupted" {
+        "知道了"
+    } else {
+        "不处理"
+    };
+    Effect::call(label, "ask.dismiss", json!({"id": a.id}))
 }
 
 /// Take the run over, then move the keyboard to the agent pane, where its dialog waits.
@@ -831,6 +842,26 @@ mod tests {
         let why = out.find("Answer it in").unwrap();
         assert!(why < out.find("touch approved").unwrap(), "{out}");
         assert_eq!(ny.key(&d, &t2, "t_1", &key('y')), Some(take_over("r_1")));
+    }
+
+    #[test]
+    fn an_interrupted_run_is_a_note_to_acknowledge() {
+        let d = data(vec![(
+            "t_1",
+            vec![ask(
+                "a_1",
+                "t_2",
+                "interrupted",
+                "resumed, step may not have finished",
+            )],
+        )]);
+        let t2 = d.node("t_2").unwrap().clone();
+        let mut ny = NeedsYou::default();
+        assert!(screen(&ny, &d, &t2, 50, 6).contains("x 知道了  a 给它留话"));
+        let Some(Effect::Call { method, label, .. }) = ny.key(&d, &t2, "t_1", &key('x')) else {
+            panic!("dismiss")
+        };
+        assert_eq!((method, label.as_str()), ("ask.dismiss", "知道了"));
     }
 
     #[test]
