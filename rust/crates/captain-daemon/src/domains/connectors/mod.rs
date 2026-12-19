@@ -510,11 +510,12 @@ impl Connectors {
             }
         };
         if must_register {
+            // Kept in lastError too: a sign-in that never started is otherwise forgotten, and
+            // the TUI and web pages show the connector as merely not signed in (#260).
             let auth = self.remote.discover(&c.url).await.map_err(|e| {
-                CaptainError::new(
-                    ErrorCode::Validation,
-                    format!("cannot find how {} signs in: {e}", c.url),
-                )
+                let msg = format!("cannot find how {} signs in: {e}", c.url);
+                self.set_error(name, Some(msg.clone()));
+                CaptainError::new(ErrorCode::Validation, msg)
             })?;
             let (client_id, client_secret) = match &c.client_id {
                 Some(id) => (id.clone(), self.manual_client_secret(name)),
@@ -522,7 +523,10 @@ impl Connectors {
                     .remote
                     .register(&auth, &redirect_uri)
                     .await
-                    .map_err(|e| CaptainError::new(ErrorCode::Internal, e))?,
+                    .map_err(|e| {
+                        self.set_error(name, Some(format!("client registration failed: {e}")));
+                        CaptainError::new(ErrorCode::Internal, e)
+                    })?,
             };
             let s = ConnectorSecret {
                 auth_server: auth,
