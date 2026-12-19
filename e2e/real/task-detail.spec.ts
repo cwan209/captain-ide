@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { expect, origin, test } from './fixtures.ts';
 
 const ECHO = join(import.meta.dirname, 'scripts/echo-worker.yaml');
+const COLOR = join(import.meta.dirname, 'scripts/color-worker.yaml');
 
 interface Task {
   id: string;
@@ -65,6 +66,32 @@ test.describe('runs', () => {
     await app.getByRole('button', { name: 'Hand back' }).click();
     await expect(app.getByLabel('Message to agent')).toBeVisible();
     await expect(app.locator('tr[data-run-id]').first()).not.toContainText('taken over');
+  });
+});
+
+test.describe('colours', () => {
+  test.use({ worldOptions: { agents: { worker: COLOR } } });
+
+  // Claude Code paints in 24-bit colour; the fixture fails on the CSP errors the DOM renderer's
+  // inline styles caused (~3/s on the Mac mini) once the page is done.
+  test('a truecolor terminal renders without CSP errors', async ({ app, w }) => {
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Paint'} --brief ${'b'} --acceptance ${'a'}`;
+    await w.capJson`run start ${task.id}`;
+    await app.goto(`${origin(app)}/#/task/${task.id}`);
+    const terminal = app.getByTestId('terminal');
+    await expect(terminal).toHaveAttribute('data-phase', 'live');
+    await expect(terminal).toContainText('truecolor fg');
+    // The colours really apply: blocked, both spans fell back to the theme's defaults.
+    await expect(terminal.locator('span', { hasText: 'truecolor fg' })).toHaveCSS(
+      'color',
+      'rgb(215, 119, 87)',
+    );
+    await expect(terminal.locator('span', { hasText: 'truecolor bg' })).toHaveCSS(
+      'background-color',
+      'rgb(30, 60, 90)',
+    );
   });
 });
 
