@@ -28,11 +28,15 @@ pub struct Store {
     conn: Shared,
 }
 
+// Four independent "refetch this" flags, not a state machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone, Copy)]
 struct Dirty {
     tree: bool,
     runs: bool,
     asks: bool,
+    /// An event only counted in `bumps`: send, nothing to fetch.
+    other: bool,
 }
 
 impl Dirty {
@@ -40,22 +44,35 @@ impl Dirty {
         tree: true,
         runs: true,
         asks: true,
+        other: false,
     };
 
     const fn any(self) -> bool {
-        self.tree || self.runs || self.asks
+        self.tree || self.runs || self.asks || self.other
     }
 }
 
 impl Store {
     #[must_use]
     pub fn start(env: Env) -> Self {
+        Self::start_with(env, &[])
+    }
+
+    /// Also listens to `extra` topics (say `comment`): the store does not fetch for them, but
+    /// counts their events in [`Data::bumps`], so a view that keeps its own data knows to refetch.
+    #[must_use]
+    pub fn start_with(env: Env, extra: &[&str]) -> Self {
         let (tx, rx) = mpsc::channel();
         let conn: Shared = Arc::new(Mutex::new(None));
         let shared = Arc::clone(&conn);
+        let topics: Vec<String> = TOPICS
+            .iter()
+            .chain(extra)
+            .map(|t| (*t).to_owned())
+            .collect();
         let _ = thread::Builder::new()
             .name("store".into())
-            .spawn(move || run(&env, &tx, &shared));
+            .spawn(move || run(&env, &topics, &tx, &shared));
         Self { updates: rx, conn }
     }
 
@@ -78,10 +95,10 @@ impl Store {
     }
 }
 
-fn run(env: &Env, tx: &Sender<Data>, shared: &Shared) {
+fn run(env: &Env, topics: &[String], tx: &Sender<Data>, shared: &Shared) {
     let mut data = Data::default();
     loop {
-        match session(env, tx, shared, &mut data) {
+        match session(env, topics, tx, shared, &mut data) {
             Ok(()) => return, // the panel went away
             Err(e) => {
                 *shared.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -99,13 +116,13 @@ fn run(env: &Env, tx: &Sender<Data>, shared: &Shared) {
 /// One connection's life. `Ok` only when nobody listens any more.
 fn session(
     env: &Env,
+    topics: &[String],
     tx: &Sender<Data>,
     shared: &Shared,
     data: &mut Data,
 ) -> Result<(), CaptainError> {
     let conn = Arc::new(Connection::connect(&ClientOptions::from_env(env)?)?);
-    let topics: Vec<String> = TOPICS.iter().map(|t| (*t).to_owned()).collect();
-    let sub = conn.subscribe(&topics, None)?;
+    let sub = conn.subscribe(topics, None)?;
     *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&conn));
     refresh(&conn, data, Dirty::ALL)?;
     data.connected = true;
@@ -122,6 +139,9 @@ fn session(
         });
         match sub.events.recv_timeout(wait) {
             Ok(ev) => {
+                let entity = ev.get("entity").and_then(Value::as_str).unwrap_or("");
+                *data.bumps.entry(entity.to_owned()).or_default() += 1;
+                dirty.other = true;
                 match ev.get("entity").and_then(Value::as_str) {
                     Some("task") => dirty.tree = true,
                     // A run's state shows in its node's display state and icon.

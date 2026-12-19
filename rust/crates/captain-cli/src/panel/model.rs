@@ -72,6 +72,9 @@ pub struct Data {
     pub connected: bool,
     pub loaded: bool,
     pub error: Option<String>,
+    /// Events seen per entity kind since the panel started: views that fetch their own data
+    /// (plan docs, comments, a node's detail) refetch when the count of their kind moves.
+    pub bumps: HashMap<String, u64>,
 }
 
 impl Data {
