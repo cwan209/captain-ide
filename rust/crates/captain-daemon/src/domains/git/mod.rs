@@ -3,6 +3,7 @@
 
 pub mod cmd;
 pub mod integration;
+pub mod repo_guard;
 pub mod ship;
 pub mod worktrees;
 

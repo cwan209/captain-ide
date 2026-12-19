@@ -2123,6 +2123,12 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
 - 建任务和改 repo 时，daemon 当场检查路径是不是 git 仓库；workspace 不是仓库、任务又没给 repo 时，报错里会提示加 `--repo`。
   12/17 起这个检查提前到建批准态任务和批准计划时（§15.2）。
 - Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。
+- agent 只能把树指向 workspace 下的仓库（12/19，Luke 同意；仅 Rust daemon）：`git worktree add` 以人的身份跑仓库自己的
+  filter 和 hook。调用者不是人（Captain、leader、worker）时，`repo` 解开软链接、`..` 之后不在 workspace 下（或所在仓库的顶层不在
+  workspace 下）就不生效：`task.update` 返回 `forbidden`（提示“已在 Needs you 问人”，`data.askId`），并建一个给人的 permission ask
+  （作者 `system`、无 run），同一任务同一路径只建一个。人点 Allow，daemon 以人的身份设上 repo 并告诉发起的 agent；Deny 什么都不改。
+  `task.create` 直接拒（先建草稿再 `task set --repo`）。人自己设不受限制。`~/.captain` 下的路径谁都不能设。
+  建 worktree 和批准前再查一次：workspace 外的 repo 必须是人设的（看事件日志里最后一次改 repo 的 actor），否则 `forbidden`。
 - `verify` 可以按仓库分（12/16 Luke：缺口要补）：`config.json` 里 `verify.repos` 以仓库名（workspace 下的目录）或绝对路径为键，
   值是这个仓库自己的命令列表；没有条目的仓库用共用的 `verify.commands`。按 worktree 实际来自的仓库匹配（软链接先解开）。
   命令仍只来自 `~/.captain/config.json`，不读仓库里的文件：agent 能改自己的 worktree，不能让它决定 daemon 跑什么（§22.5）。

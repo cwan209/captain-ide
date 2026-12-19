@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::cmd::{GitOptions, GitPin, git, git_ok};
+use super::repo_guard;
 use crate::domain::BoxFuture;
 use crate::domains::proc::Output;
 use crate::store::Store;
@@ -889,6 +890,78 @@ impl Worktrees {
         out
     }
 
+    /// Captain's home (`worktrees_dir` is always `<home>/worktrees`).
+    fn captain_home(&self) -> &Path {
+        self.d
+            .worktrees_dir
+            .parent()
+            .unwrap_or(&self.d.worktrees_dir)
+    }
+
+    /// Where a `repo` value points when it is not one an agent may set on its own (§15.1, Luke
+    /// 12/19): a directory outside the workspace once symlinks are resolved, or a repository the
+    /// workspace merely sits in. No git runs in a directory outside the workspace.
+    pub async fn outside_for_agent(&self, repo: &str) -> Result<Option<PathBuf>, CaptainError> {
+        let dir = repo_guard::repo_dir(&self.d.workspace, repo);
+        if let Some(real) =
+            repo_guard::outside_workspace(&self.d.workspace, self.captain_home(), &dir)
+        {
+            return Ok(Some(real));
+        }
+        let top = self.resolve_repo(Some(repo)).await?;
+        Ok(
+            repo_guard::outside_workspace(&self.d.workspace, self.captain_home(), Path::new(&top))
+                .map(|_| std::fs::canonicalize(&dir).unwrap_or(dir)),
+        )
+    }
+
+    /// A `repo` in Captain's own home (worktrees, run directories) is never one to work in.
+    pub fn refuse_home(&self, repo: &str) -> Result<(), CaptainError> {
+        let dir = repo_guard::repo_dir(&self.d.workspace, repo);
+        match std::fs::canonicalize(&dir) {
+            Ok(real) if repo_guard::in_home(self.captain_home(), &real) => {
+                Err(validation(format!(
+                    "{} is in Captain's home, not a repository to work in",
+                    real.display()
+                ))
+                .with_hint("repo is a directory under the workspace, or a repository of your own"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Checked again before git runs in a tree's repository: one outside the workspace must be the
+    /// person's pick (an agent's goes through Needs you), and never Captain's home. A database
+    /// that does not say who set it leaves the path checks alone.
+    fn check_tree_repo(&self, root: &Task) -> Result<(), CaptainError> {
+        let Some(repo) = root.repo.as_deref().filter(|_| !root.no_repo) else {
+            return Ok(());
+        };
+        self.refuse_home(repo)?;
+        let dir = repo_guard::repo_dir(&self.d.workspace, repo);
+        let Some(real) =
+            repo_guard::outside_workspace(&self.d.workspace, self.captain_home(), &dir)
+        else {
+            return Ok(());
+        };
+        match repo_guard::repo_set_by(self.store(), &root.id)? {
+            Some((actor, kind)) if actor != "user" && kind != "task.moved" => Err(CaptainError::new(
+                ErrorCode::Forbidden,
+                format!(
+                    "task {}'s repository {} is outside the workspace and was set by {actor}, not the user",
+                    root.id,
+                    real.display()
+                ),
+            )
+            .with_hint(format!(
+                "only the user points a tree outside the workspace: capi task set {} --no-repo, then --repo {}",
+                root.id,
+                real.display()
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     /// The repository a task's tree works in (§15.1): where its worktree was made, else its
     /// top-level task's `repo` resolved against the workspace. `None`: the workspace itself.
     pub async fn repo_for(&self, task_id: Option<&str>) -> Result<String, CaptainError> {
@@ -906,6 +979,7 @@ impl Worktrees {
                 ),
             );
         }
+        self.check_tree_repo(&root)?;
         // The person reads this error in a stuck ask: it names the command that fixes it.
         self.require_repo(RepoOf::Task(task_id)).await?;
         self.resolve_repo(root.repo.as_deref()).await
@@ -917,6 +991,7 @@ impl Worktrees {
         let (root, title, repo, no_repo) = match of {
             RepoOf::Task(id) => {
                 let r = self.root_of(id)?;
+                self.check_tree_repo(&r)?;
                 let (t, repo, nr) = (r.title.clone(), r.repo.clone(), r.no_repo);
                 (Some(r), t, repo, nr)
             }

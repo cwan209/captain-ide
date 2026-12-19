@@ -13,6 +13,7 @@ pub mod nullable;
 pub mod plans;
 pub mod policies;
 pub mod proc;
+pub mod repo_asks;
 pub mod runs;
 pub mod scheduler;
 pub mod sources;
