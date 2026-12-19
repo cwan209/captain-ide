@@ -3053,6 +3053,14 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
 - **登录**：`capi open` 需要 `user` 身份（`user.key`），daemon 生成 256 位一次性码，60 秒有效、只能用一次，打开
   `http://127.0.0.1:<port>/auth?code=…`。daemon 换成会话 cookie（`HttpOnly`、`SameSite=Strict`、`Path=/`，30 天），
   然后重定向到 `/`，把码从地址栏和历史里去掉。`capi web sessions` 列出、`capi web logout` 全部吊销。没有 cookie 的请求一律 401。
+- **WebSocket token（v2，Rust daemon）**：cookie 不分端口，Luke 打开 agent 在 `127.0.0.1:3000` 跑的 dev server 预览时，
+  浏览器会把会话 cookie 发给它；agent 再用脚本伪造 `Host`/`Origin` 连 `/ws` 就成了 `user`。所以光有 cookie 不够：每个会话
+  另有一个随机 WebSocket token（文件里只存哈希）。`/auth` 重定向到 `/#captain-ws-token=<token>`——fragment 不会发给任何
+  服务器，index.html 里也没有它（有 cookie 的脚本拿得到 index.html），页面把它存进**本 origin** 的 `localStorage` 并用
+  `history.replaceState` 抹掉。握手时 UI 发 `Sec-WebSocket-Protocol: captain.v1, captain-token.<token>`，daemon 要求
+  cookie + 这个会话自己的 token（常数时间比较），否则 401，回显的只有 `captain.v1`。没有 token 的页面直接提示 `capi open`，
+  不连接。旧版本存下的会话没有 token，需要重新 `capi open`。其他 HTTP 路由都不改状态（静态 GET；`/mcp/*` 用 bearer；
+  确认页的 id 只能从 WebSocket 拿到）。
 - **防 DNS rebinding**：每个 HTTP 请求和 WebSocket 握手都校验 `Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`。
 - **防跨站**：WebSocket 握手和所有非 GET 请求校验 `Origin` 必须等于自己的 origin（浏览器不对 WebSocket 做同源限制，这一步
   不做就是 CSWSH）；不发任何 CORS 头；GET 不改状态。

@@ -133,18 +133,34 @@ impl Running {
         }
     }
 
-    async fn login_cookie(&self) -> String {
+    /// Signs in; returns the cookie (`name=value`) and the WebSocket token from the redirect.
+    async fn login(&self) -> (String, String) {
         let res = self.call("web.login", json!({})).await;
         let url = res["result"]["url"].as_str().unwrap().to_owned();
         let path = url.split_once(&format!(":{}", self.port())).unwrap().1;
         let r = http(self.port(), "GET", path, &[]).await;
         assert_eq!(r.status, 303, "{}", r.raw);
-        assert_eq!(r.header("location"), Some("/"));
+        let token = r
+            .header("location")
+            .unwrap()
+            .strip_prefix("/#captain-ws-token=")
+            .unwrap()
+            .to_owned();
+        assert!(token.len() >= 40, "{token}");
         let set = r.header("set-cookie").unwrap().to_owned();
         assert!(set.contains("HttpOnly; SameSite=Strict; Path=/"), "{set}");
+        let cookie = set.split(';').next().unwrap().to_owned();
+        assert!(
+            !cookie.contains(&token),
+            "the cookie does not carry the token"
+        );
         // The code works once.
         assert_eq!(http(self.port(), "GET", path, &[]).await.status, 401);
-        set.split(';').next().unwrap().to_owned()
+        (cookie, token)
+    }
+
+    async fn login_cookie(&self) -> String {
+        self.login().await.0
     }
 
     async fn stop(self) {
@@ -290,7 +306,24 @@ async fn domain_routes_sit_behind_the_host_check() {
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 
-async fn ws(port: u16, origin: Option<&str>, cookie: Option<&str>) -> Result<Ws, u16> {
+/// A WebSocket as the UI opens it: `captain.v1` plus the token, when there is one.
+async fn ws(
+    port: u16,
+    origin: Option<&str>,
+    cookie: Option<&str>,
+    token: Option<&str>,
+) -> Result<Ws, u16> {
+    let protocols = token.map(|t| format!("captain.v1, captain-token.{t}"));
+    ws_with(port, origin, cookie, protocols.as_deref()).await
+}
+
+/// `protocols`: the Sec-WebSocket-Protocol header as sent.
+async fn ws_with(
+    port: u16,
+    origin: Option<&str>,
+    cookie: Option<&str>,
+    protocols: Option<&str>,
+) -> Result<Ws, u16> {
     let mut req = format!("ws://127.0.0.1:{port}/ws")
         .into_client_request()
         .unwrap();
@@ -302,8 +335,21 @@ async fn ws(port: u16, origin: Option<&str>, cookie: Option<&str>) -> Result<Ws,
         req.headers_mut()
             .insert("cookie", HeaderValue::from_str(c).unwrap());
     }
+    if let Some(p) = protocols {
+        req.headers_mut()
+            .insert("sec-websocket-protocol", HeaderValue::from_str(p).unwrap());
+    }
     match tokio_tungstenite::connect_async(req).await {
-        Ok((s, _)) => Ok(s),
+        Ok((s, res)) => {
+            // Only captain.v1 is echoed; the token never comes back.
+            assert_eq!(
+                res.headers()
+                    .get("sec-websocket-protocol")
+                    .and_then(|v| v.to_str().ok()),
+                Some("captain.v1")
+            );
+            Ok(s)
+        }
         Err(tokio_tungstenite::tungstenite::Error::Http(r)) => Err(r.status().as_u16()),
         Err(e) => panic!("{e}"),
     }
@@ -366,36 +412,103 @@ async fn websocket_checks_origin_and_cookie_and_signs_out() {
     let d = start().await;
     let p = d.port();
     let own = format!("http://127.0.0.1:{p}");
-    let cookie = d.login_cookie().await;
-    assert_eq!(ws(p, None, Some(&cookie)).await.err(), Some(403));
+    let (cookie, token) = d.login().await;
+    let (c, t) = (Some(cookie.as_str()), Some(token.as_str()));
+    assert_eq!(ws(p, None, c, t).await.err(), Some(403));
     assert_eq!(
-        ws(p, Some("http://evil.example"), Some(&cookie))
+        ws(p, Some("http://evil.example"), c, t).await.err(),
+        Some(403)
+    );
+    assert_eq!(
+        ws(p, Some(&format!("http://localhost:{p}")), c, t)
             .await
             .err(),
         Some(403)
     );
-    assert_eq!(
-        ws(p, Some(&format!("http://localhost:{p}")), Some(&cookie))
-            .await
-            .err(),
-        Some(403)
-    );
-    assert_eq!(ws(p, Some(&own), None).await.err(), Some(401));
+    assert_eq!(ws(p, Some(&own), None, t).await.err(), Some(401));
 
-    let mut s = ws(p, Some(&own), Some(&cookie)).await.unwrap();
+    let mut s = ws(p, Some(&own), c, t).await.unwrap();
     ws_hello(&mut s).await;
     let who = ws_call(&mut s, 1, "system.whoami", json!({}), json!({})).await;
     assert_eq!(who["result"]["kind"], "user", "{who}");
 
     // Text frames are not part of the protocol.
-    let mut t = ws(p, Some(&own), Some(&cookie)).await.unwrap();
-    t.send(Message::Text("{}".into())).await.unwrap();
-    assert_eq!(ws_recv(&mut t).await.err(), Some(Some(1003)));
+    let mut tx = ws(p, Some(&own), c, t).await.unwrap();
+    tx.send(Message::Text("{}".into())).await.unwrap();
+    assert_eq!(ws_recv(&mut tx).await.err(), Some(Some(1003)));
 
     let out = d.call("web.logout", json!({})).await;
     assert_eq!(out["result"]["revoked"], 1);
     assert_eq!(ws_recv(&mut s).await.err(), Some(Some(4401)));
-    assert_eq!(ws(p, Some(&own), Some(&cookie)).await.err(), Some(401));
+    assert_eq!(ws(p, Some(&own), c, t).await.err(), Some(401));
+    d.stop().await;
+}
+
+/// The cookie reaches every server on 127.0.0.1 the browser visits (cookies ignore ports), so
+/// one that a task runs can replay it with any Origin it likes. Without the token, which only the
+/// daemon's own origin ever saw, that opens nothing.
+#[tokio::test]
+async fn websocket_needs_the_sessions_own_token_not_just_the_cookie() {
+    let d = start().await;
+    let p = d.port();
+    let own = format!("http://127.0.0.1:{p}");
+    let (cookie, token) = d.login().await;
+    let (other_cookie, other_token) = d.login().await;
+    let c = Some(cookie.as_str());
+
+    // Valid cookie, no token at all.
+    assert_eq!(ws(p, Some(&own), c, None).await.err(), Some(401));
+    assert_eq!(
+        ws_with(p, Some(&own), c, Some("captain.v1")).await.err(),
+        Some(401)
+    );
+    // The token without captain.v1, or twice.
+    assert_eq!(
+        ws_with(p, Some(&own), c, Some(&format!("captain-token.{token}")))
+            .await
+            .err(),
+        Some(401)
+    );
+    assert_eq!(
+        ws_with(
+            p,
+            Some(&own),
+            c,
+            Some(&format!(
+                "captain.v1, captain-token.{token}, captain-token.{other_token}"
+            ))
+        )
+        .await
+        .err(),
+        Some(401)
+    );
+    // Wrong token; the cookie's own value as the token.
+    assert_eq!(ws(p, Some(&own), c, Some("wrong")).await.err(), Some(401));
+    let session = cookie.split_once('=').unwrap().1;
+    assert_eq!(ws(p, Some(&own), c, Some(session)).await.err(), Some(401));
+    // Another session's token.
+    assert_eq!(
+        ws(p, Some(&own), c, Some(&other_token)).await.err(),
+        Some(401)
+    );
+    assert_eq!(
+        ws(p, Some(&own), Some(&other_cookie), Some(&token))
+            .await
+            .err(),
+        Some(401)
+    );
+    // The page served with the cookie does not carry the token.
+    let page = http(p, "GET", "/", &[("Cookie", cookie.as_str())]).await;
+    assert_eq!(page.status, 200);
+    assert!(!page.raw.contains(&token));
+
+    // Cookie and its own token.
+    let mut s = ws(p, Some(&own), c, Some(&token)).await.unwrap();
+    ws_hello(&mut s).await;
+    let mut o = ws(p, Some(&own), Some(&other_cookie), Some(&other_token))
+        .await
+        .unwrap();
+    ws_hello(&mut o).await;
     d.stop().await;
 }
 
@@ -406,8 +519,10 @@ async fn confirm_page_grants_exactly_one_call() {
     let cp = d.confirm_port();
     assert_ne!(p, cp);
     let own = format!("http://127.0.0.1:{p}");
-    let cookie = d.login_cookie().await;
-    let mut s = ws(p, Some(&own), Some(&cookie)).await.unwrap();
+    let (cookie, token) = d.login().await;
+    let mut s = ws(p, Some(&own), Some(&cookie), Some(&token))
+        .await
+        .unwrap();
     ws_hello(&mut s).await;
 
     let params = json!({"id": "t_0123abcd", "force": true});
