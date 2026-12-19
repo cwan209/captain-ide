@@ -12,6 +12,7 @@ use captain_core::{Size, TrialOutcome, TrialState, VerdictResult};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
+use super::carry_on::carry_on;
 use super::cleanup::{self, Unpicked};
 use super::pick::{self, TrialPlace, VariantPlace};
 use super::stats::{self, Sample, Stats};
@@ -208,6 +209,10 @@ impl TrialPicks {
                 },
             )
         })?;
+        // The pick stands even if the task can't move on; the daemon log says why.
+        if let Err(e) = carry_on(&self.store, &self.worktrees, &full, p.variant).await {
+            tracing::warn!(trial = full.trial.id, error = %e, "the task did not carry on from its pick");
+        }
         Ok(PickOut {
             trial: out.trial.trial,
             branch: w.branch,
@@ -653,6 +658,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(d.files.len(), 2);
+        // Without a path the whole comparison comes back, as `git diff` would print it.
+        let patch = d.patch.unwrap_or_default();
+        assert!(
+            patch.contains("-opus\ndiff --git") && patch.contains("+sonnet"),
+            "{patch}"
+        );
+
+        carried_on(&f, &full);
 
         assert_eq!(f.picks.sweep().await, 0);
         f.rt.clock.advance(cleanup::KEEP_UNPICKED_MS + 1000);
@@ -671,6 +684,21 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(e.body.code, ErrorCode::NotFound);
+    }
+
+    /// The task carries on from the pick: variant 1 passed, so the task is done.
+    fn carried_on(f: &Fx, full: &TrialFull) {
+        let id = &full.trial.task_id;
+        let task = f.store.query(|c| c.task_get(id)).unwrap().task.task;
+        assert_eq!(task.picked_run_id, full.variants[0].run_id);
+        assert_eq!(task.intent, captain_core::TaskIntent::Done);
+        let commits = f.store.query(|c| c.task_commits(id)).unwrap();
+        assert_eq!(commits.len(), 1);
+        let verdicts = f.store.query(|c| c.verdict_list(id)).unwrap();
+        assert_eq!(
+            verdicts.first().map(|v| v.result),
+            Some(VerdictResult::Pass)
+        );
     }
 
     #[tokio::test]
