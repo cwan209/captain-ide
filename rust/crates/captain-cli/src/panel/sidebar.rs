@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
 use super::model::{Data, Node, icon_of};
+use std::fmt::Write as _;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -80,6 +81,10 @@ pub struct Sidebar {
     pub notice: Option<Notice>,
     /// Row y → task id, from the last draw (mouse hits).
     hits: Vec<(u16, String)>,
+    /// The 🙋 等你 row selected (an ask id): ↓ past the last task goes into that list (#263).
+    ask_sel: Option<String>,
+    /// Row y → ask id, from the last draw.
+    ask_hits: Vec<(u16, String)>,
     watch: Watch,
 }
 
@@ -220,17 +225,57 @@ impl Sidebar {
     }
 
     fn move_sel(&mut self, d: &Data, delta: isize) {
-        let rs = rows(d, &self.expanded);
-        if rs.is_empty() {
+        let asks: Vec<&str> = d.asks().map(|a| a.id.as_str()).collect();
+        if let Some(at) = self
+            .ask_sel
+            .as_deref()
+            .and_then(|s| asks.iter().position(|a| *a == s))
+        {
+            match at.checked_add_signed(delta) {
+                Some(i) if i < asks.len() => self.ask_sel = Some(asks[i].to_owned()),
+                Some(_) => {}
+                // Up from the first ask: back to the last task.
+                None => self.ask_sel = None,
+            }
             return;
         }
+        self.ask_sel = None;
+        let rs = rows(d, &self.expanded);
         let cur = self
             .sel
             .as_ref()
             .and_then(|s| rs.iter().position(|(_, n)| &n.id == s))
             .unwrap_or(0);
+        if delta > 0
+            && cur + 1 >= rs.len()
+            && let Some(first) = asks.first()
+        {
+            self.ask_sel = Some((*first).to_owned());
+            return;
+        }
+        if rs.is_empty() {
+            return;
+        }
         let next = cur.saturating_add_signed(delta).min(rs.len() - 1);
         self.sel = Some(rs[next].1.id.clone());
+    }
+
+    /// The ask row selected, while it is still open.
+    fn selected_ask<'a>(&self, d: &'a Data) -> Option<&'a super::model::Ask> {
+        let id = self.ask_sel.as_deref()?;
+        d.asks().find(|a| a.id == id)
+    }
+
+    /// Opens the ask's tree in its window, on the ask's card.
+    fn open_ask(&mut self, a: &super::model::Ask) -> Effect {
+        if let Some(t) = &a.task_id {
+            return Effect::OpenTask(t.clone());
+        }
+        self.notice = Some(Notice {
+            lines: vec!["这件事不属于哪个任务：在 Captain 那边回答".into()],
+            error: false,
+        });
+        Effect::None
     }
 
     fn menu_for(d: &Data, n: &Node) -> Vec<Action> {
@@ -261,6 +306,23 @@ impl Sidebar {
                 Key::Enter | Key::Right => return self.choose(d),
                 Key::Quit => return Effect::Quit,
                 Key::Char(_) => {}
+            }
+            return Effect::None;
+        }
+        let on_ask = self.selected_ask(d);
+        if on_ask.is_none() {
+            self.ask_sel = None;
+        }
+        if let Some(a) = on_ask
+            && !matches!(key, Key::Char(']'))
+        {
+            match key {
+                Key::Enter | Key::Right => return self.open_ask(a),
+                Key::Up | Key::Char('k') => self.move_sel(d, -1),
+                Key::Down | Key::Char('j') => self.move_sel(d, 1),
+                Key::Quit => return Effect::Quit,
+                Key::Esc => self.notice = None,
+                _ => {}
             }
             return Effect::None;
         }
@@ -373,9 +435,18 @@ impl Sidebar {
     }
 
     pub fn click(&mut self, d: &Data, y: u16) -> Effect {
+        // A 🙋 row opens its tree on the card in one click: there is nothing else to do with it.
+        if let Some((_, id)) = self.ask_hits.iter().find(|(row, _)| *row == y).cloned() {
+            self.ask_sel = Some(id.clone());
+            if let Some(a) = d.asks().find(|a| a.id == id) {
+                return self.open_ask(a);
+            }
+            return Effect::None;
+        }
         let Some((_, id)) = self.hits.iter().find(|(row, _)| *row == y).cloned() else {
             return Effect::None;
         };
+        self.ask_sel = None;
         if self.sel.as_deref() == Some(id.as_str()) {
             // A second click on the selected task folds or unfolds its tree.
             if !self.expanded.remove(&id) && d.children(&id).next().is_some() {
@@ -434,9 +505,12 @@ impl Sidebar {
             f.render_widget(Paragraph::new(lines), captain_r);
         }
         self.draw_list(f, d, list_r);
-        if asks_h > 0 {
-            draw_asks(f, d, &asks, asks_r);
-        }
+        let ask_sel = self.selected_ask(d).map(|a| a.id.clone());
+        self.ask_hits = if asks_h > 0 {
+            draw_asks(f, d, &asks, ask_sel.as_deref(), asks_r)
+        } else {
+            Vec::new()
+        };
         if let Some(n) = &self.notice {
             let style = if n.error {
                 Style::default().fg(Color::Red)
@@ -456,6 +530,8 @@ impl Sidebar {
         }
         let keys = if self.menu.is_some() {
             "↑↓ 选  ⏎ 执行  Esc 关"
+        } else if ask_sel.is_some() {
+            "↑↓ 选  ⏎ 去处理（在它的任务窗口）  ↑ 回到任务"
         } else {
             "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你"
         };
@@ -505,7 +581,7 @@ impl Sidebar {
         for (i, (depth, n)) in rs.iter().enumerate().skip(top).take(h) {
             let y = inner.y + u16::try_from(i - top).unwrap_or(0);
             self.hits.push((y, n.id.clone()));
-            let is_sel = sel.as_deref() == Some(n.id.as_str());
+            let is_sel = sel.as_deref() == Some(n.id.as_str()) && self.ask_sel.is_none();
             let open = self.expanded.contains(&n.id);
             // Selecting a finished task counts as seeing it.
             if is_sel {
@@ -597,22 +673,63 @@ pub fn fit(s: &str, w: usize) -> String {
     out
 }
 
-fn draw_asks(f: &mut Frame<'_>, d: &Data, asks: &[&super::model::Ask], r: Rect) {
-    let w = r.width as usize;
+/// The 🙋 list under the tasks, with a count per kind; returns row y → ask id for clicks.
+fn draw_asks(
+    frame: &mut Frame<'_>,
+    data: &Data,
+    asks: &[&super::model::Ask],
+    sel: Option<&str>,
+    area: Rect,
+) -> Vec<(u16, String)> {
+    let width = area.width as usize;
+    let mut kinds: Vec<(&str, usize)> = Vec::new();
+    for ask in asks {
+        let kind = match ask.kind.as_str() {
+            "permission" => "权限",
+            "question" => "提问",
+            "review" => "评审",
+            _ => "其他",
+        };
+        match kinds.iter_mut().find(|(n, _)| *n == kind) {
+            Some((_, c)) => *c += 1,
+            None => kinds.push((kind, 1)),
+        }
+    }
+    let mut by_kind = String::new();
+    for (k, c) in &kinds {
+        let _ = write!(by_kind, " · {k} {c}");
+    }
     let mut lines = vec![Line::styled(
-        format!("🙋 等你 {}", asks.len()),
+        fit(&format!("🙋 等你 {}{by_kind}", asks.len()), width),
         Style::default().add_modifier(Modifier::BOLD),
     )];
-    for a in asks.iter().take(r.height.saturating_sub(1) as usize) {
+    let rows = area.height.saturating_sub(1) as usize;
+    // Keep the selected ask in view when there are more than fit.
+    let at = sel
+        .and_then(|s| asks.iter().position(|a| a.id == s))
+        .unwrap_or(0);
+    let top = (at + 1).saturating_sub(rows);
+    let mut hits = Vec::new();
+    for (i, a) in asks.iter().enumerate().skip(top).take(rows) {
         let task = a
             .task_id
             .as_deref()
-            .and_then(|t| d.node(t))
+            .and_then(|t| data.node(t))
             .map_or(String::new(), |n| format!("{}：", n.title));
         let body = a.body.lines().next().unwrap_or("");
-        lines.push(Line::raw(fit(&format!(" · {task}{body}"), w)));
+        let style = if sel == Some(a.id.as_str()) {
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+        };
+        hits.push((
+            area.y + u16::try_from(i - top + 1).unwrap_or(0),
+            a.id.clone(),
+        ));
+        lines.push(Line::styled(fit(&format!(" · {task}{body}"), width), style));
     }
-    f.render_widget(Paragraph::new(lines), r);
+    frame.render_widget(Paragraph::new(lines), area);
+    hits
 }
 
 fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
@@ -771,6 +888,48 @@ mod tests {
             connected: true,
             ..Data::default()
         }
+    }
+
+    #[test]
+    fn asks_rows_take_the_cursor_and_a_click_and_say_their_kinds() {
+        use crate::panel::model::{Ask, AskTree};
+        let mut d = data();
+        let ask = |id: &str, task: &str, kind: &str, body: &str| Ask {
+            id: id.into(),
+            task_id: Some(task.into()),
+            kind: kind.into(),
+            body: body.into(),
+            state: "open".into(),
+            ..Ask::default()
+        };
+        d.ask_trees = vec![AskTree {
+            root_id: "t_1".into(),
+            title: "上线个人博客".into(),
+            asks: vec![
+                ask("a_1", "t_2", "permission", "写 notes 外的文件"),
+                ask("a_2", "t_2", "question", "用哪个域名？"),
+            ],
+        }];
+        let mut s = Sidebar::default();
+        let out = screen(&mut s, &d, 50, 14);
+        assert!(out.contains("🙋 等你 2 · 权限 1 · 提问 1"), "{out}");
+        // ↓ past the last task goes into the list; ⏎ opens the ask's tree on its card (#263).
+        for _ in 0..3 {
+            s.key(&d, &Key::Down);
+        }
+        let out = screen(&mut s, &d, 50, 14);
+        assert!(out.contains("⏎ 去处理"), "{out}");
+        assert_eq!(s.key(&d, &Key::Enter), Effect::OpenTask("t_2".into()));
+        s.key(&d, &Key::Down);
+        assert_eq!(s.ask_sel.as_deref(), Some("a_2"));
+        s.key(&d, &Key::Up);
+        s.key(&d, &Key::Up);
+        assert_eq!(s.ask_sel, None);
+        // A click on a 🙋 row opens it in one go.
+        screen(&mut s, &d, 50, 14);
+        let (y, _) = s.ask_hits[1].clone();
+        assert_eq!(s.click(&d, y), Effect::OpenTask("t_2".into()));
+        assert_eq!(s.ask_sel.as_deref(), Some("a_2"));
     }
 
     fn screen(side: &mut Sidebar, data: &Data, w: u16, h: u16) -> String {
