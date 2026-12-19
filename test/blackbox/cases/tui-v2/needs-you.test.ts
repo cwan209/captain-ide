@@ -211,20 +211,20 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const { task } = await w.capJson<{ task: Task }>`task new ${'作废的验收'}`;
       const short = task.id.slice(-8);
       // The daemon's own wording (verify/service.rs void): agents and `capi ask list` read it.
-      const body = `A verifier changed the worktree of t_${short} (its HEAD or files differ from when it started), so its verdict is void. Look at \`git status\` there, undo what it did, and verify again (\`capi task verify t_${short}\`).`;
+      const body = `The worktree of t_${short} changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at \`git status\` and \`git log\` there, undo what should not be there, and verify again (\`capi task verify t_${short}\`).`;
       await w.capJson`ask create --body ${body} --task-id ${task.id}`;
 
       const tui = tuiIn(w);
       // The sidebar row is in the person's words too.
       const home = await tui.waitFor('验收作废');
-      expect(home).not.toContain('A verifier changed');
+      expect(home).not.toContain('The worktree of');
       tui.write(']');
       // The node's evidence says void, not a verdict that no longer counts; the card offers t.
       const page = await tui.waitFor(
         (s) =>
           s.includes('等你 · 这棵树') &&
           s.includes('t 重验') &&
-          s.includes('验收作废（verifier 改了工作区）'),
+          s.includes('验收作废（验收时工作区变了）'),
       );
       const card = page.slice(page.indexOf('等你 · 这棵树'));
       expect(card).not.toContain('capi task verify');
