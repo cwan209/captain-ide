@@ -54,10 +54,19 @@ export type Handler<M extends MethodName> = (
 export type Handlers = { [M in MethodName]?: Handler<M> };
 
 /**
- * Methods with no handler yet. The handler-table test keeps this list exact, so a method can't
- * silently stay unimplemented or be implemented twice.
+ * Methods with no handler. The handler-table test keeps this list exact, so a method can't
+ * silently stay unimplemented or be implemented twice. Trials (protocol 1.19) are Rust only: this
+ * daemon is frozen (CLAUDE.md).
  */
 export const PENDING: readonly MethodName[] = [
+  'trial.start',
+  'trial.show',
+  'trial.list',
+  'trial.stop',
+  'trial.pick',
+  'trial.diff',
+  'trial.presets',
+  'trial.stats',
   // The shared browser (§20) is built only in the Rust daemon (docs/proposals/V2-RUST.md): the TS
   // daemon is frozen and answers these as not implemented.
   'browser.open',
@@ -565,9 +574,12 @@ function waitFor(
         const { run } = core.query.runs.get({ id: c.id });
         if (c.states.includes(run.state)) return { outcome: 'met', index, cursor };
         if (isTerminal(run.state)) return { outcome: 'run_ended_first', index, cursor };
-      } else {
+      } else if (c.kind === 'ask') {
         const ask = core.query.asks.get(c.id).ask;
         if (c.states.includes(ask.state)) return { outcome: 'met', index, cursor };
+      } else {
+        // Trials (protocol 1.19) exist only in the Rust daemon.
+        throw new CaptainError('not_found', `no trial ${c.id}`);
       }
     }
     return null;

@@ -1,5 +1,5 @@
 /// Wire protocol version, semver (docs/PROTOCOL.md). Must equal the newest snapshot's version.
-pub const PROTOCOL_VERSION: &str = "1.19.0";
+pub const PROTOCOL_VERSION: &str = "1.20.0";
 
 /// Whether a daemon accepts a client's `hello.protocol`: same major version. Within a major,
 /// versions only add, so an older client still finds everything it calls.
@@ -28,10 +28,10 @@ mod tests {
 
     #[test]
     fn same_major_is_compatible() {
-        assert!(is_compatible_protocol("1.18.0", "1.0.0"));
-        assert!(is_compatible_protocol("1.0.0", "1.18.0"));
-        assert!(!is_compatible_protocol("1.18.0", "2.0.0"));
-        assert!(!is_compatible_protocol("1.18.0", "1.18"));
-        assert!(!is_compatible_protocol("1.18.0", "v1.18.0"));
+        assert!(is_compatible_protocol("1.19.0", "1.0.0"));
+        assert!(is_compatible_protocol("1.0.0", "1.19.0"));
+        assert!(!is_compatible_protocol("1.19.0", "2.0.0"));
+        assert!(!is_compatible_protocol("1.19.0", "1.18"));
+        assert!(!is_compatible_protocol("1.19.0", "v1.18.0"));
     }
 }

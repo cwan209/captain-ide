@@ -289,6 +289,7 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
         // A delete is the tombstone: the subtree's own events were purged with it.
         "task.logged" | "plan.picked" | "task.deleted" | "source.observed"
         | "subscription.fired" => Ok(()),
+        k if k.starts_with("trial.") => crate::domains::trials::replay(conn, k, p),
         "plan.prose_set" => execute(
             conn,
             "INSERT INTO plans (task_id, prose, version, updated_at) VALUES (?1, ?2, ?3, ?4)

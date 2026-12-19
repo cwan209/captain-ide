@@ -12,6 +12,7 @@ import { runMethods } from './run.ts';
 import { sourceMethods } from './source.ts';
 import { systemMethods } from './system.ts';
 import { taskMethods } from './task.ts';
+import { trialMethods } from './trial.ts';
 import { verdictMethods } from './verdict.ts';
 import { watchMethods } from './watch.ts';
 import { webMethods } from './web.ts';
@@ -78,6 +79,7 @@ export const METHODS = {
   ...connectorMethods,
   ...dbMethods,
   ...codeMethods,
+  ...trialMethods,
   ...browserMethods,
 };
 

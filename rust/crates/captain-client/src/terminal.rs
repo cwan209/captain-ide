@@ -135,9 +135,9 @@ fn connect_once(
         .map_err(|_| CaptainError::new(ErrorCode::DaemonUnavailable, "lost the connection"))?;
     let mut decoder = FrameDecoder::default();
     handshake(&mut stream, &mut decoder)?;
-    stream
-        .set_read_timeout(None)
-        .map_err(|_| CaptainError::new(ErrorCode::Internal, "cannot configure the socket"))?;
+    // macOS refuses setsockopt (EINVAL) once the daemon has closed its end, which it does right
+    // after refusing an attach (an ended run): the refusal is already in `rest`, so read on.
+    let _ = stream.set_read_timeout(None);
     let writer = stream
         .try_clone()
         .map_err(|_| CaptainError::new(ErrorCode::Internal, "cannot clone the socket"))?;
@@ -159,6 +159,14 @@ fn spawn_reader(
             loop {
                 match read_attached(conn, &tx) {
                     Ok(Next::Done) => return,
+                    Ok(Next::Lost) => {
+                        // A daemon restart closes every attach without an `ended` frame: say so,
+                        // or the pane keeps taking keys into a dead socket.
+                        if !lock(&state).closed {
+                            let _ = tx.send(TermEvent::Error("captaind 断开了".to_owned()));
+                        }
+                        return;
+                    }
                     Ok(Next::Reattach) => {}
                     Err(message) => {
                         if !lock(&state).closed {
@@ -184,7 +192,10 @@ fn spawn_reader(
 }
 
 enum Next {
+    /// The run ended and the daemon closed the attach.
     Done,
+    /// The connection closed before the run ended.
+    Lost,
     Reattach,
 }
 
@@ -196,6 +207,7 @@ fn read_attached(
 ) -> Result<Next, String> {
     let mut frames = TerminalFrameDecoder::default();
     let mut decided = false;
+    let mut ended = false;
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         if !decided && !pending.is_empty() {
@@ -227,6 +239,7 @@ fn read_attached(
                     TerminalFrameType::Lagged => return Ok(Next::Reattach),
                     TerminalFrameType::Ended => {
                         let (state, exit_code) = parse_ended(&f.payload);
+                        ended = true;
                         let _ = tx.send(TermEvent::Ended { state, exit_code });
                     }
                     TerminalFrameType::Detach
@@ -236,9 +249,9 @@ fn read_attached(
             }
         }
         match stream.read(&mut buf) {
-            Ok(0) => return Ok(Next::Done),
+            Ok(0) | Err(_) if ended => return Ok(Next::Done),
+            Ok(0) | Err(_) => return Ok(Next::Lost),
             Ok(n) => pending.extend_from_slice(&buf[..n]),
-            Err(e) => return Err(e.to_string()),
         }
     }
 }

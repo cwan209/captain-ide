@@ -2552,11 +2552,12 @@
                     "subscription.removed",
                     "subscription.fired",
                     "daemon.started",
-                    "browser.opened",
-                    "browser.acted",
-                    "browser.closed",
-                    "browser.control_changed",
-                    "browser.hosts_changed"
+                    "trial.started",
+                    "trial.updated",
+                    "trial.variant_ended",
+                    "trial.done",
+                    "trial.stopped",
+                    "trial.picked"
                   ],
                   "type": "string"
                 }
@@ -5449,6 +5450,29 @@
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "trialId": {
+                "anyOf": [
+                  {
+                    "pattern": "^tr_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -5798,6 +5822,29 @@
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "trialId": {
+                "anyOf": [
+                  {
+                    "pattern": "^tr_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -6091,6 +6138,29 @@
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "trialId": {
+                "anyOf": [
+                  {
+                    "pattern": "^tr_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -6385,6 +6455,29 @@
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "trialId": {
+                "anyOf": [
+                  {
+                    "pattern": "^tr_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -6704,6 +6797,29 @@
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
+                },
+                "trialId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^tr_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "variant": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -9472,6 +9588,29 @@
                     "maximum": 9007199254740991,
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "trialId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^tr_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "variant": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -10105,6 +10244,29 @@
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "trialId": {
+                "anyOf": [
+                  {
+                    "pattern": "^tr_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -10465,11 +10627,12 @@
                     "subscription.removed",
                     "subscription.fired",
                     "daemon.started",
-                    "browser.opened",
-                    "browser.acted",
-                    "browser.closed",
-                    "browser.control_changed",
-                    "browser.hosts_changed"
+                    "trial.started",
+                    "trial.updated",
+                    "trial.variant_ended",
+                    "trial.done",
+                    "trial.stopped",
+                    "trial.picked"
                   ],
                   "type": "string"
                 }
@@ -10578,6 +10741,37 @@
                           "open",
                           "answered",
                           "dismissed"
+                        ],
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "states"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "id": {
+                      "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "trial",
+                      "type": "string"
+                    },
+                    "states": {
+                      "items": {
+                        "enum": [
+                          "running",
+                          "done",
+                          "stopped",
+                          "picked"
                         ],
                         "type": "string"
                       },
@@ -13907,94 +14101,740 @@
         "type": "object"
       }
     },
-    "browser.open": {
+    "trial.start": {
       "mutates": true,
       "destructive": false,
       "perm": {
         "user": "any",
-        "leader": "subtree",
-        "worker": "subtree"
+        "captain": "any",
+        "leader": "subtree"
       },
       "cli": {
         "path": null,
         "positional": [
-          "url"
+          "taskId"
         ],
         "fileArgs": [],
-        "aliases": {}
+        "aliases": {
+          "budget": "budgetUsd"
+        }
       },
       "params": {
         "properties": {
+          "budgetUsd": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "preset": {
+            "minLength": 1,
+            "type": "string"
+          },
           "taskId": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
             "type": "string"
           },
-          "url": {
-            "maxLength": 8192,
+          "variants": {
+            "items": {
+              "pattern": "^[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)?(,[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)?)*$",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          },
+          "verifier": {
             "minLength": 1,
             "type": "string"
           }
         },
         "required": [
-          "url"
+          "taskId"
         ],
         "type": "object"
       },
       "result": {
         "additionalProperties": false,
         "properties": {
-          "tab": {
+          "ask": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "answer": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "answeredAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "author": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain",
+                          "system",
+                          "external"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^run:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^token:tk_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^source:s_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "closeReason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "closedBy": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "user",
+                              "captain",
+                              "system",
+                              "external"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^run:r_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^token:tk_[0-9a-f]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^source:s_[0-9a-f]{32}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "createdAt": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "decisionWikiId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^w_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "id": {
+                    "pattern": "^a_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "question",
+                      "verify_fail",
+                      "stuck",
+                      "plan_review",
+                      "permission",
+                      "interrupted",
+                      "event"
+                    ],
+                    "type": "string"
+                  },
+                  "routeTo": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "user",
+                          "captain"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^leader:r_[0-9a-f]{32}$",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "runId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^r_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "open",
+                      "answered",
+                      "dismissed"
+                    ],
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^t_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "taskId",
+                  "runId",
+                  "kind",
+                  "routeTo",
+                  "author",
+                  "body",
+                  "answer",
+                  "decisionWikiId",
+                  "state",
+                  "createdAt",
+                  "answeredAt",
+                  "closedBy",
+                  "closeReason"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimate": {
             "additionalProperties": false,
             "properties": {
-              "id": {
-                "pattern": "^b_[0-9a-f]{4,8}$",
+              "basis": {
+                "enum": [
+                  "history",
+                  "none"
+                ],
                 "type": "string"
               },
-              "openedAt": {
-                "type": "string"
+              "perVariantUsd": {
+                "items": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
               },
-              "rootTaskId": {
-                "type": "string"
+              "samples": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
               },
-              "runId": {
-                "type": [
-                  "string",
-                  "null"
+              "totalUsd": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
-              },
-              "title": {
-                "type": "string"
-              },
-              "url": {
-                "type": "string"
               }
             },
             "required": [
-              "id",
-              "rootTaskId",
-              "runId",
-              "url",
-              "title",
-              "openedAt"
+              "perVariantUsd",
+              "totalUsd",
+              "samples",
+              "basis"
             ],
             "type": "object"
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "baseSha": {
+                    "type": "string"
+                  },
+                  "briefHash": {
+                    "type": "string"
+                  },
+                  "budgetUsd": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  "createdAt": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "createdBy": {
+                    "type": "string"
+                  },
+                  "endedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "id": {
+                    "pattern": "^tr_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "pickReason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "pickedVariant": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "running",
+                      "done",
+                      "stopped",
+                      "picked"
+                    ],
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "pattern": "^t_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "variants": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "effort": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "variant": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "variant",
+                        "model",
+                        "effort"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "verifierModel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "taskId",
+                  "briefHash",
+                  "baseSha",
+                  "variants",
+                  "budgetUsd",
+                  "verifierModel",
+                  "state",
+                  "pickedVariant",
+                  "pickReason",
+                  "createdBy",
+                  "createdAt",
+                  "endedAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "tab"
+          "trial",
+          "estimate",
+          "ask"
         ],
         "type": "object"
       }
     },
-    "browser.list": {
+    "trial.show": {
       "mutates": false,
       "destructive": false,
       "perm": {
         "user": "any",
         "captain": "any",
-        "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "trialId"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "trialId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trialId"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "budgetUsd": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "pickReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pickedVariant": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spentUsd": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "done",
+              "stopped",
+              "picked"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "pattern": "^t_[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "trial": {
+            "pattern": "^tr_[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "variants": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "asks": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "branch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "costUsd": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "diff": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "deletions": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "files": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "insertions": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "files",
+                        "insertions",
+                        "deletions"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "durationSec": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "running",
+                    "finished",
+                    "failed",
+                    "over_budget",
+                    "stopped",
+                    "asked"
+                  ],
+                  "type": "string"
+                },
+                "run": {
+                  "anyOf": [
+                    {
+                      "pattern": "^r_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "turns": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "variant": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "verify": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "commands": {
+                          "enum": [
+                            "pass",
+                            "fail",
+                            "none"
+                          ],
+                          "type": "string"
+                        },
+                        "passed": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "total": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "verdict": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "pass",
+                                "partial",
+                                "fail"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "commands",
+                        "verdict",
+                        "passed",
+                        "total"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "variant",
+                "model",
+                "effort",
+                "run",
+                "branch",
+                "outcome",
+                "verify",
+                "costUsd",
+                "durationSec",
+                "turns",
+                "asks",
+                "diff"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "verifier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial",
+          "task",
+          "state",
+          "budgetUsd",
+          "spentUsd",
+          "verifier",
+          "pickedVariant",
+          "pickReason",
+          "variants"
+        ],
+        "type": "object"
+      }
+    },
+    "trial.list": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
       },
       "cli": {
         "path": null,
@@ -14004,6 +14844,15 @@
       },
       "params": {
         "properties": {
+          "state": {
+            "enum": [
+              "running",
+              "done",
+              "stopped",
+              "picked"
+            ],
+            "type": "string"
+          },
           "taskId": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
             "type": "string"
@@ -14014,1067 +14863,981 @@
       "result": {
         "additionalProperties": false,
         "properties": {
-          "session": {
-            "additionalProperties": false,
-            "properties": {
-              "allowHosts": {
-                "items": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "baseSha": {
                   "type": "string"
                 },
-                "type": "array"
+                "briefHash": {
+                  "type": "string"
+                },
+                "budgetUsd": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "createdAt": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "createdBy": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "anyOf": [
+                    {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "pattern": "^tr_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "pickReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pickedVariant": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "running",
+                    "done",
+                    "stopped",
+                    "picked"
+                  ],
+                  "type": "string"
+                },
+                "taskId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "variants": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "effort": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "variant": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "model",
+                      "effort"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "verifierModel": {
+                  "type": "string"
+                }
               },
-              "control": {
-                "enum": [
-                  "agent",
-                  "user"
-                ],
+              "required": [
+                "id",
+                "taskId",
+                "briefHash",
+                "baseSha",
+                "variants",
+                "budgetUsd",
+                "verifierModel",
+                "state",
+                "pickedVariant",
+                "pickReason",
+                "createdBy",
+                "createdAt",
+                "endedAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      }
+    },
+    "trial.stop": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "subtree"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "trialId"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "trialId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trialId"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "trial": {
+            "additionalProperties": false,
+            "properties": {
+              "baseSha": {
                 "type": "string"
               },
-              "headed": {
-                "type": "boolean"
-              },
-              "rootTaskId": {
+              "briefHash": {
                 "type": "string"
+              },
+              "budgetUsd": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "endedAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "pattern": "^tr_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "pickReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pickedVariant": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "state": {
                 "enum": [
                   "running",
-                  "stopped"
+                  "done",
+                  "stopped",
+                  "picked"
                 ],
                 "type": "string"
               },
-              "tabs": {
+              "taskId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "variants": {
                 "items": {
                   "additionalProperties": false,
                   "properties": {
-                    "id": {
-                      "pattern": "^b_[0-9a-f]{4,8}$",
-                      "type": "string"
-                    },
-                    "openedAt": {
-                      "type": "string"
-                    },
-                    "rootTaskId": {
-                      "type": "string"
-                    },
-                    "runId": {
+                    "effort": {
                       "type": [
                         "string",
                         "null"
                       ]
                     },
-                    "title": {
+                    "model": {
                       "type": "string"
                     },
-                    "url": {
-                      "type": "string"
+                    "variant": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
                     }
                   },
                   "required": [
-                    "id",
-                    "rootTaskId",
-                    "runId",
-                    "url",
-                    "title",
-                    "openedAt"
+                    "variant",
+                    "model",
+                    "effort"
                   ],
                   "type": "object"
                 },
                 "type": "array"
+              },
+              "verifierModel": {
+                "type": "string"
               }
             },
             "required": [
-              "rootTaskId",
+              "id",
+              "taskId",
+              "briefHash",
+              "baseSha",
+              "variants",
+              "budgetUsd",
+              "verifierModel",
               "state",
-              "headed",
-              "control",
-              "allowHosts",
-              "tabs"
+              "pickedVariant",
+              "pickReason",
+              "createdBy",
+              "createdAt",
+              "endedAt"
             ],
             "type": "object"
           }
         },
         "required": [
-          "session"
+          "trial"
         ],
         "type": "object"
       }
     },
-    "browser.snapshot": {
-      "mutates": false,
+    "trial.pick": {
+      "mutates": true,
       "destructive": false,
       "perm": {
         "user": "any",
         "captain": "any",
-        "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
+        "leader": "subtree"
       },
       "cli": {
         "path": null,
         "positional": [
-          "tab"
+          "trialId"
         ],
         "fileArgs": [],
         "aliases": {}
       },
       "params": {
         "properties": {
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
+          "reason": {
+            "minLength": 1,
             "type": "string"
+          },
+          "trialId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "variant": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
           }
         },
         "required": [
-          "tab"
+          "trialId",
+          "variant",
+          "reason"
         ],
         "type": "object"
       },
       "result": {
         "additionalProperties": false,
         "properties": {
-          "refs": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "text": {
+          "branch": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
+          "trial": {
+            "additionalProperties": false,
+            "properties": {
+              "baseSha": {
+                "type": "string"
+              },
+              "briefHash": {
+                "type": "string"
+              },
+              "budgetUsd": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "endedAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "pattern": "^tr_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "pickReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pickedVariant": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "enum": [
+                  "running",
+                  "done",
+                  "stopped",
+                  "picked"
+                ],
+                "type": "string"
+              },
+              "taskId": {
+                "pattern": "^t_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "variants": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "effort": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "variant": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "variant",
+                    "model",
+                    "effort"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "verifierModel": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "briefHash",
+              "baseSha",
+              "variants",
+              "budgetUsd",
+              "verifierModel",
+              "state",
+              "pickedVariant",
+              "pickReason",
+              "createdBy",
+              "createdAt",
+              "endedAt"
+            ],
+            "type": "object"
           }
         },
         "required": [
-          "url",
-          "title",
-          "text",
-          "refs"
+          "trial",
+          "branch"
         ],
         "type": "object"
       }
     },
-    "browser.screenshot": {
+    "trial.diff": {
       "mutates": false,
       "destructive": false,
       "perm": {
         "user": "any",
         "captain": "any",
-        "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
       },
       "cli": {
         "path": null,
         "positional": [
-          "tab"
+          "trialId",
+          "path"
         ],
         "fileArgs": [],
         "aliases": {}
       },
       "params": {
         "properties": {
-          "fullPage": {
-            "type": "boolean"
+          "a": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
           },
-          "out": {
+          "b": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "maxBytes": {
+            "exclusiveMinimum": 0,
+            "maximum": 8388608,
+            "type": "integer"
+          },
+          "path": {
             "maxLength": 4096,
             "minLength": 1,
             "type": "string"
           },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
+          "trialId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
             "type": "string"
           }
         },
         "required": [
-          "tab"
+          "trialId",
+          "a"
         ],
         "type": "object"
       },
       "result": {
         "additionalProperties": false,
         "properties": {
-          "bytes": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "path": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "url",
-          "bytes"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.click": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab",
-          "ref"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "ref": {
-            "pattern": "^e\\d{1,6}$",
-            "type": "string"
-          },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab",
-          "ref"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.type": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab",
-          "ref"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "ref": {
-            "pattern": "^e\\d{1,6}$",
-            "type": "string"
-          },
-          "submit": {
-            "type": "boolean"
-          },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          },
-          "text": {
-            "maxLength": 65536,
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab",
-          "ref",
-          "text"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.goto": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab",
-          "url"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          },
-          "url": {
-            "maxLength": 8192,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab",
-          "url"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.back": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.reload": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.close": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "closed": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "closed"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.console": {
-      "mutates": false,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any",
-        "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "since": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "entries": {
+          "files": {
             "items": {
               "additionalProperties": false,
               "properties": {
-                "at": {
+                "additions": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "binary": {
+                  "type": "boolean"
+                },
+                "deletions": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "oldPath": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
                   "type": "string"
                 },
-                "level": {
+                "status": {
+                  "enum": [
+                    "added",
+                    "modified",
+                    "deleted",
+                    "renamed",
+                    "copied",
+                    "typechange",
+                    "untracked"
+                  ],
                   "type": "string"
                 },
-                "seq": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
-                "text": {
-                  "type": "string"
+                "tasks": {
+                  "items": {
+                    "pattern": "^t_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
-                "seq",
-                "level",
-                "text",
-                "at"
+                "path",
+                "oldPath",
+                "status",
+                "additions",
+                "deletions",
+                "binary",
+                "tasks"
               ],
               "type": "object"
             },
             "type": "array"
           },
-          "next": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overlaps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "taskIds": {
+                  "items": {
+                    "pattern": "^t_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "path",
+                "taskIds"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "patch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "files": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "additions": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "binary": {
+                        "type": "boolean"
+                      },
+                      "deletions": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "oldPath": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "enum": [
+                          "added",
+                          "modified",
+                          "deleted",
+                          "renamed",
+                          "copied",
+                          "typechange",
+                          "untracked"
+                        ],
+                        "type": "string"
+                      },
+                      "tasks": {
+                        "items": {
+                          "pattern": "^t_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "oldPath",
+                      "status",
+                      "additions",
+                      "deletions",
+                      "binary",
+                      "tasks"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "taskId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "view": {
+                  "enum": [
+                    "worktree",
+                    "branch",
+                    "merged",
+                    "tree",
+                    "none"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskId",
+                "title",
+                "view",
+                "files"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "taskId": {
+            "pattern": "^t_[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "view": {
+            "enum": [
+              "worktree",
+              "branch",
+              "merged",
+              "tree",
+              "none"
+            ],
+            "type": "string"
           }
         },
         "required": [
-          "entries",
-          "next"
+          "taskId",
+          "view",
+          "base",
+          "head",
+          "files",
+          "pending",
+          "overlaps",
+          "patch",
+          "truncated",
+          "note"
         ],
         "type": "object"
       }
     },
-    "browser.evidence": {
-      "mutates": true,
+    "trial.presets": {
+      "mutates": false,
       "destructive": false,
       "perm": {
         "user": "any",
-        "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
       },
       "cli": {
         "path": null,
-        "positional": [
-          "tab"
-        ],
+        "positional": [],
         "fileArgs": [],
         "aliases": {}
       },
       "params": {
-        "properties": {
-          "note": {
-            "maxLength": 2000,
-            "type": "string"
-          },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          },
-          "taskId": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab"
-        ],
+        "properties": {},
         "type": "object"
       },
       "result": {
         "additionalProperties": false,
         "properties": {
-          "path": {
-            "type": "string"
+          "agentMaxBudgetUsd": {
+            "minimum": 0,
+            "type": "number"
           },
-          "seq": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
+          "dailyBudgetUsd": {
+            "minimum": 0,
+            "type": "number"
           },
-          "url": {
-            "type": "string"
+          "defaultPreset": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "presets": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "budgetUsd": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "variants": {
+                  "items": {
+                    "pattern": "^[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)?(,[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)?)*$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "verifier": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "variants",
+                "verifier",
+                "budgetUsd"
+              ],
+              "type": "object"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "remainingUsd": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "spentTodayUsd": {
+            "minimum": 0,
+            "type": "number"
           }
         },
         "required": [
-          "path",
-          "url",
-          "seq"
+          "defaultPreset",
+          "presets",
+          "dailyBudgetUsd",
+          "agentMaxBudgetUsd",
+          "spentTodayUsd",
+          "remainingUsd"
         ],
         "type": "object"
       }
     },
-    "browser.allow": {
-      "mutates": true,
+    "trial.stats": {
+      "mutates": false,
       "destructive": false,
       "perm": {
-        "user": "any"
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
       },
       "cli": {
         "path": null,
-        "positional": [
-          "taskId",
-          "host"
-        ],
+        "positional": [],
         "fileArgs": [],
         "aliases": {}
       },
       "params": {
         "properties": {
-          "host": {
-            "maxLength": 253,
+          "model": {
             "minLength": 1,
-            "pattern": "^[a-z0-9.-]+(:\\d{1,5})?$",
             "type": "string"
           },
-          "remove": {
-            "type": "boolean"
+          "since": {
+            "minLength": 1,
+            "type": "string"
           },
-          "taskId": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+          "size": {
+            "enum": [
+              "S",
+              "M",
+              "L"
+            ],
             "type": "string"
           }
         },
-        "required": [
-          "taskId",
-          "host"
-        ],
         "type": "object"
       },
       "result": {
         "additionalProperties": false,
         "properties": {
-          "allowHosts": {
+          "groups": {
             "items": {
-              "type": "string"
+              "additionalProperties": false,
+              "properties": {
+                "avgCostUsd": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "avgDurationSec": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lowSample": {
+                  "type": "boolean"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "passRate": {
+                  "anyOf": [
+                    {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "samples": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "size": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "model",
+                "effort",
+                "size",
+                "samples",
+                "passRate",
+                "avgCostUsd",
+                "avgDurationSec",
+                "lowSample"
+              ],
+              "type": "object"
             },
             "type": "array"
           }
         },
         "required": [
-          "allowHosts"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.takeover": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "taskId"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "taskId": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "taskId"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "control": {
-            "enum": [
-              "agent",
-              "user"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "control"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.release": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "taskId"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "taskId": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "taskId"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "control": {
-            "enum": [
-              "agent",
-              "user"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "control"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.stop": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "captain": "any"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "taskId"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "taskId": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "taskId"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "stopped": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "stopped"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.frame": {
-      "mutates": false,
-      "destructive": false,
-      "perm": {
-        "user": "any"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "after": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "agentActing": {
-            "type": "boolean"
-          },
-          "control": {
-            "enum": [
-              "agent",
-              "user"
-            ],
-            "type": "string"
-          },
-          "data": {
-            "type": "string"
-          },
-          "height": {
-            "type": "number"
-          },
-          "seq": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "width": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "seq",
-          "data",
-          "width",
-          "height",
-          "url",
-          "title",
-          "control",
-          "agentActing"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.input": {
-      "mutates": false,
-      "destructive": false,
-      "perm": {
-        "user": "any"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "event": {
-            "oneOf": [
-              {
-                "properties": {
-                  "button": {
-                    "enum": [
-                      "none",
-                      "left",
-                      "middle",
-                      "right"
-                    ],
-                    "type": "string"
-                  },
-                  "clickCount": {
-                    "maximum": 3,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "kind": {
-                    "const": "mouse",
-                    "type": "string"
-                  },
-                  "type": {
-                    "enum": [
-                      "mousePressed",
-                      "mouseReleased",
-                      "mouseMoved"
-                    ],
-                    "type": "string"
-                  },
-                  "x": {
-                    "type": "number"
-                  },
-                  "y": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "type",
-                  "x",
-                  "y"
-                ],
-                "type": "object"
-              },
-              {
-                "properties": {
-                  "deltaX": {
-                    "type": "number"
-                  },
-                  "deltaY": {
-                    "type": "number"
-                  },
-                  "kind": {
-                    "const": "wheel",
-                    "type": "string"
-                  },
-                  "x": {
-                    "type": "number"
-                  },
-                  "y": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "x",
-                  "y",
-                  "deltaX",
-                  "deltaY"
-                ],
-                "type": "object"
-              },
-              {
-                "properties": {
-                  "code": {
-                    "maxLength": 32,
-                    "type": "string"
-                  },
-                  "key": {
-                    "maxLength": 32,
-                    "type": "string"
-                  },
-                  "kind": {
-                    "const": "key",
-                    "type": "string"
-                  },
-                  "modifiers": {
-                    "maximum": 15,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "type": {
-                    "enum": [
-                      "keyDown",
-                      "keyUp"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "type",
-                  "key"
-                ],
-                "type": "object"
-              },
-              {
-                "properties": {
-                  "kind": {
-                    "const": "text",
-                    "type": "string"
-                  },
-                  "text": {
-                    "maxLength": 4096,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "text"
-                ],
-                "type": "object"
-              }
-            ]
-          },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab",
-          "event"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "control": {
-            "enum": [
-              "agent",
-              "user"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "control"
+          "groups"
         ],
         "type": "object"
       }
@@ -15117,11 +15880,12 @@
       "subscription.removed",
       "subscription.fired",
       "daemon.started",
-      "browser.opened",
-      "browser.acted",
-      "browser.closed",
-      "browser.control_changed",
-      "browser.hosts_changed"
+      "trial.started",
+      "trial.updated",
+      "trial.variant_ended",
+      "trial.done",
+      "trial.stopped",
+      "trial.picked"
     ],
     "entities": [
       "task",
@@ -15235,11 +15999,12 @@
             "subscription.removed",
             "subscription.fired",
             "daemon.started",
-            "browser.opened",
-            "browser.acted",
-            "browser.closed",
-            "browser.control_changed",
-            "browser.hosts_changed"
+            "trial.started",
+            "trial.updated",
+            "trial.variant_ended",
+            "trial.done",
+            "trial.stopped",
+            "trial.picked"
           ],
           "type": "string"
         }
@@ -15792,11 +16557,12 @@
                     "subscription.removed",
                     "subscription.fired",
                     "daemon.started",
-                    "browser.opened",
-                    "browser.acted",
-                    "browser.closed",
-                    "browser.control_changed",
-                    "browser.hosts_changed"
+                    "trial.started",
+                    "trial.updated",
+                    "trial.variant_ended",
+                    "trial.done",
+                    "trial.stopped",
+                    "trial.picked"
                   ],
                   "type": "string"
                 }
@@ -15895,6 +16661,7 @@
     "delivery": "d",
     "cleanupJob": "cj",
     "checkpoint": "ck",
-    "token": "tk"
+    "token": "tk",
+    "trial": "tr"
   }
 }

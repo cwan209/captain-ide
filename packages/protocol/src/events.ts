@@ -57,7 +57,19 @@ export const EVENT_TYPES = [
   'subscription.fired',
   'daemon.started',
   /**
-   * The shared browser (§20), entity: the tree's top-level task. Payload { tabId, url, … }:
+   * Model trials (§21), since 1.19. Entity: the trial's task, so `task` subscribers see them; payload
+   * { trialId, row, variants } (the trial's whole state, so a replay rebuilds it) plus { variant,
+   * outcome } for variant_ended and updated, { variant, reason } for picked. `updated`: a variant got
+   * its run or new numbers without ending.
+   */
+  'trial.started',
+  'trial.updated',
+  'trial.variant_ended',
+  'trial.done',
+  'trial.stopped',
+  'trial.picked',
+  /**
+   * The shared browser (§20), since 1.20. Entity: the tree's top-level task. Payload { tabId, url, … }:
    * opened/closed a tab, acted (action: click | type | goto | back | reload, never the typed text),
    * control_changed { control }, hosts_changed { allowHosts }.
    */
