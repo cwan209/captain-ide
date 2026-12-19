@@ -80,6 +80,13 @@ impl Core {
             limit: Some(i64::MAX),
             ..ReadEventsParams::default()
         })?;
+        // Full-text indexes (virtual tables and their `<name>_*` shadow tables) are rebuilt by
+        // triggers from the tables they index, which are compared themselves; their blobs are not.
+        let virtual_tables = pluck_strings(
+            &self.conn,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'",
+            &[],
+        )?;
         let tables: Vec<String> = pluck_strings(
             &self.conn,
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -87,6 +94,11 @@ impl Core {
         )?
         .into_iter()
         .filter(|t| !NOT_REPLAYED.iter().any(|(n, _)| n == t))
+        .filter(|t| {
+            !virtual_tables
+                .iter()
+                .any(|v| t == v || t.strip_prefix(v.as_str()).is_some_and(|r| r.starts_with('_')))
+        })
         .collect();
         let mut fresh = Core::open_in_memory()?;
         let mut replay = Vec::new();
