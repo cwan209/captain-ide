@@ -126,7 +126,7 @@ fn asks_rows_take_the_cursor_and_a_click_and_say_their_kinds() {
     }
     let out = screen(&mut s, &d, 50, 14);
     assert!(out.contains("⏎ 去处理"), "{out}");
-    assert_eq!(s.key(&d, &Key::Enter), Effect::OpenTask("t_2".into()));
+    assert_eq!(s.key(&d, &Key::Enter), Effect::OpenAsk("t_2".into()));
     s.key(&d, &Key::Down);
     assert_eq!(s.ask_sel.as_deref(), Some("a_2"));
     s.key(&d, &Key::Up);
@@ -137,7 +137,7 @@ fn asks_rows_take_the_cursor_and_a_click_and_say_their_kinds() {
     let (y, _) = s.ask_hits[1].clone();
     assert_eq!(
         s.click(&d, y, std::time::Instant::now()),
-        Effect::OpenTask("t_2".into())
+        Effect::OpenAsk("t_2".into())
     );
     assert_eq!(s.ask_sel.as_deref(), Some("a_2"));
 }

@@ -76,6 +76,9 @@ pub enum Effect {
     },
     /// Show the task's window (the mux does it; without one, the tree expands here).
     OpenTask(String),
+    /// Show the ask's task on its window's 任务 tab with the task selected, where its card is,
+    /// whatever tab that window was left on (Luke 12/20: an ask opened on 试验).
+    OpenAsk(String),
     /// Open the new-main-task form in a window of its own (what `^b c` does).
     NewTask,
     /// Answer this ask here: it belongs to no task, so no window has it.
@@ -333,7 +336,7 @@ impl Sidebar {
     /// Opens the ask's tree in its window, on the ask's card.
     fn open_ask(a: &super::model::Ask) -> Effect {
         if let Some(t) = &a.task_id {
-            return Effect::OpenTask(t.clone());
+            return Effect::OpenAsk(t.clone());
         }
         Effect::Answer(a.id.clone())
     }
@@ -431,7 +434,7 @@ impl Sidebar {
             // The first thing waiting on the person, in its tree's window (Needs you, T3).
             Key::Char(']') => {
                 if let Some(t) = d.asks().find_map(|a| a.task_id.clone()) {
-                    return Effect::OpenTask(t);
+                    return Effect::OpenAsk(t);
                 }
                 self.notice = Some(Notice {
                     lines: vec!["没有等你的事".into()],
