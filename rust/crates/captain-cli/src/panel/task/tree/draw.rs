@@ -170,30 +170,52 @@ pub(super) fn meta_of(d: &Data, n: &Node) -> String {
 }
 
 pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u16) {
-    let width = menu
+    let cell = menu
         .items
         .iter()
         .map(|a| a.label().width() + 7)
         .max()
-        .unwrap_or(10)
-        .min(within.width as usize);
-    let height = u16::try_from(menu.items.len() + 2)
+        .unwrap_or(8);
+    // The page sits above the agent's terminal and can be short: a menu taller than it goes
+    // into two columns rather than losing its last items (删除 among them).
+    let n = menu.items.len();
+    let cols = if n + 2 > within.height as usize { 2 } else { 1 };
+    let rows = n.div_ceil(cols);
+    let width = u16::try_from(cell * cols + 2)
+        .unwrap_or(within.width)
+        .min(within.width.saturating_sub(2));
+    let height = u16::try_from(rows + 2)
         .unwrap_or(within.height)
         .min(within.height);
     let top = at.min(within.bottom().saturating_sub(height)).max(within.y);
     let r = Rect::new(
         within.x + 2.min(within.width.saturating_sub(1)),
         top,
-        u16::try_from(width)
-            .unwrap_or(within.width)
-            .min(within.width.saturating_sub(2)),
+        width,
         height,
     );
     menu.hits.clear();
-    let mut lines: Vec<Line<'_>> = Vec::new();
+    let mut lines: Vec<Vec<Span<'_>>> = vec![Vec::new(); rows];
     for (i, a) in menu.items.iter().enumerate() {
-        menu.hits.push((r.y + 1 + u16::try_from(i).unwrap_or(0), i));
-        let style = if i == menu.sel {
+        let (row, col) = (i % rows, i / rows);
+        let cell_w = u16::try_from(cell).unwrap_or(0);
+        menu.hits.push((
+            Rect::new(
+                r.x + 1 + cell_w * u16::try_from(col).unwrap_or(0),
+                r.y + 1 + u16::try_from(row).unwrap_or(0),
+                cell_w,
+                1,
+            ),
+            i,
+        ));
+        let style = if a.eval() && menu.parent {
+            let s = Style::default().fg(Color::DarkGray);
+            if i == menu.sel {
+                s.add_modifier(Modifier::REVERSED)
+            } else {
+                s
+            }
+        } else if i == menu.sel {
             Style::default().add_modifier(Modifier::REVERSED)
         } else if matches!(a, Item::Delete) {
             Style::default().fg(Color::Red)
@@ -202,14 +224,17 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         };
         // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
         let mark = if i == menu.sel { '▸' } else { ' ' };
-        lines.push(Line::styled(
-            format!("{mark}{} {} ", a.emoji(), a.label()),
-            style,
-        ));
+        let label = format!("{mark}{} {} ", a.emoji(), a.label());
+        let pad = " ".repeat(cell.saturating_sub(label.width()));
+        if let Some(line) = lines.get_mut(row) {
+            line.push(Span::styled(label, style));
+            line.push(Span::raw(pad));
+        }
     }
     f.render_widget(Clear, r);
     f.render_widget(
-        Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(" 操作 ")),
+        Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
+            .block(Block::default().borders(Borders::ALL).title(" 操作 ")),
         r,
     );
 }

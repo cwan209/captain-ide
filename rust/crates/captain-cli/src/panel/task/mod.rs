@@ -19,6 +19,7 @@ pub mod report;
 pub mod review;
 pub mod ship;
 pub mod tree;
+pub mod trial;
 
 mod host;
 mod page;
@@ -102,6 +103,12 @@ pub enum Effect {
     },
     /// Move the keyboard to the agent pane of this window.
     FocusAgent,
+    /// Show the tab with this title and hand it a command (the tree menu's Eval item opens the
+    /// trial tab's preset chooser).
+    Open {
+        tab: &'static str,
+        cmd: String,
+    },
     Many(Vec<Effect>),
     Quit,
 }
@@ -213,6 +220,10 @@ pub trait View: std::fmt::Debug {
     /// instead of switching tabs.
     fn typing(&self) -> bool {
         false
+    }
+    /// A command sent by another tab through [`Effect::Open`].
+    fn command(&mut self, _cmd: &str, _cx: &Cx<'_>) -> Effect {
+        Effect::None
     }
     /// The frame took input the view never saw (Esc that only cleared a notice, another tab, a
     /// prompt or overlay): drop any half-done press-twice action (#247). A lone second press
@@ -344,6 +355,7 @@ pub fn default_views() -> Vec<Box<dyn View>> {
         Box::new(plan::PlanTab::default()),
         Box::new(code::CodeView::default()),
         Box::new(report::ReportTab::default()),
+        Box::new(trial::TrialTab::default()),
     ]
 }
 

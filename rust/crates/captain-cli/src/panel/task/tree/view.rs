@@ -123,6 +123,7 @@ impl View for TreeView {
                     }
                     menu.items = items;
                 }
+                menu.parent = cx.data.children(&n.id).next().is_some();
             }
             let at = self
                 .hits
@@ -181,9 +182,14 @@ impl View for TreeView {
         self.button_list(cx)
     }
 
-    fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {
+    fn mouse(&mut self, m: Mouse, x: u16, y: u16, cx: &Cx<'_>) -> Effect {
         if let Some(menu) = &mut self.menu {
-            let hit = menu.hits.iter().find(|(row, _)| *row == y).map(|(_, i)| *i);
+            let at = ratatui::layout::Position::new(x, y);
+            let hit = menu
+                .hits
+                .iter()
+                .find(|(r, _)| r.contains(at))
+                .map(|(_, i)| *i);
             return match (m, hit) {
                 (Mouse::Click | Mouse::Double, Some(i)) => {
                     if menu.sel != i {
