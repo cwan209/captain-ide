@@ -207,9 +207,11 @@ impl ParseState {
                 0x1b => StrEsc,
                 _ => Str,
             },
+            // ESC then anything but `\` ends the string and starts a new escape, as in vte;
+            // treating it as part of the body would let a nested OSC ride along.
             StrEsc => match b {
                 b'\\' => ParseState::Ground,
-                _ => Str,
+                _ => Esc.step(b),
             },
         }
     }
@@ -308,15 +310,17 @@ impl Screen {
                 (ParseState::Esc, ParseState::Str) => {
                     self.osc = (b == b']').then(Vec::new);
                 }
-                (ParseState::Str | ParseState::StrEsc, ParseState::Ground) => {
-                    if let Some(body) = self.osc.take()
-                        && is_notification(&body)
-                    {
-                        let mut seq = b"\x1b]".to_vec();
-                        seq.extend_from_slice(&body);
-                        seq.push(0x07);
-                        notify.push(seq);
+                (ParseState::StrEsc, next) => {
+                    let body = self.osc.take();
+                    if b == b'\\' {
+                        notify.extend(body.as_deref().and_then(notification));
+                    } else if next == ParseState::Str {
+                        // The ESC dropped the old string and began a new one.
+                        self.osc = (b == b']').then(Vec::new);
                     }
+                }
+                (ParseState::Str, ParseState::Ground) => {
+                    notify.extend(self.osc.take().as_deref().and_then(notification));
                 }
                 (ParseState::Str, ParseState::Str) => {
                     if let Some(body) = &mut self.osc {
@@ -325,12 +329,6 @@ impl Screen {
                         } else {
                             self.osc = None;
                         }
-                    }
-                }
-                // ESC then not `\`: the ESC was part of the body.
-                (ParseState::StrEsc, ParseState::Str) => {
-                    if let Some(body) = &mut self.osc {
-                        body.extend_from_slice(&[0x1b, b]);
                     }
                 }
                 _ => {}
@@ -791,8 +789,20 @@ fn split_key(bytes: &[u8]) -> (&[u8], &[u8]) {
     bytes.split_at(len.min(bytes.len()))
 }
 
-fn is_notification(body: &[u8]) -> bool {
-    body.starts_with(b"9;") || body.starts_with(b"99;") || body.starts_with(b"777;notify;")
+/// The sequence to pass to the real terminal for an OSC body, if it is a notification. Only
+/// printable text goes out: a control byte in it could make the real terminal run something
+/// else (a clipboard write, a screen clear) on the program's behalf.
+fn notification(body: &[u8]) -> Option<Vec<u8>> {
+    let is_notification =
+        body.starts_with(b"9;") || body.starts_with(b"99;") || body.starts_with(b"777;notify;");
+    // `char::is_control` is C0, DEL and C1 (U+0080..=U+009F).
+    let printable = std::str::from_utf8(body).is_ok_and(|t| !t.chars().any(char::is_control));
+    (is_notification && printable).then(|| {
+        let mut seq = b"\x1b]".to_vec();
+        seq.extend_from_slice(body);
+        seq.push(0x07);
+        seq
+    })
 }
 
 impl From<Pending> for Output {
@@ -930,6 +940,40 @@ mod tests {
             vec![b"\x1b]99;i=1;hello\x07".to_vec()]
         );
         assert_eq!(s.probe().lines[0], "ab");
+    }
+
+    #[test]
+    fn notifications_carry_only_printable_text() {
+        let mut s = Screen::new(20, 3, 0);
+        // An ESC that is not ST ends the OSC: the nested clipboard write must not reach the
+        // real terminal inside the notification.
+        assert!(
+            s.write(b"\x1b]9;hi\x1b]52;c;ZWNobyBwd25lZAo=\x1b[2J\x07")
+                .notify
+                .is_empty()
+        );
+        assert!(s.write(b"\x1b]9;a\x1b7b\x07").notify.is_empty());
+        assert!(s.write(b"\x1b]9;a\tb\x07").notify.is_empty());
+        assert!(
+            s.write("\x1b]9;a\u{9b}2Jb\x07".as_bytes())
+                .notify
+                .is_empty()
+        );
+        assert!(s.write(b"\x1b]9;a\x7fb\x07").notify.is_empty());
+        assert!(s.write(b"\x1b]9;\xff\x07").notify.is_empty());
+        assert_eq!(
+            s.write(b"\x1b]9;msg\x07").notify,
+            vec![b"\x1b]9;msg\x07".to_vec()]
+        );
+        assert_eq!(
+            s.write(b"\x1b]9;msg\x1b\\").notify,
+            vec![b"\x1b]9;msg\x07".to_vec()]
+        );
+        assert_eq!(
+            s.write("\x1b]9;任务需要你\x07".as_bytes()).notify,
+            vec!["\x1b]9;任务需要你\x07".as_bytes().to_vec()]
+        );
+        assert!(s.at_ground());
     }
 
     #[test]
