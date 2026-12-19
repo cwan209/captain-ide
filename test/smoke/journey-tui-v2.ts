@@ -549,7 +549,7 @@ export async function runTuiJourneyV2(
         journey: 'Run a task node and talk to its agent',
         title: "`capi task report <main task>`: where the tree's time and tokens went",
         expect:
-          'The evidence: the report read the real Claude session logs (source transcript), has model turns with tokens and tool calls, costs that add up per run, and the main task\'s totals include "Say hello"\'s run.',
+          "The evidence: the report read the real Claude session logs (source transcript), has model turns with tokens and tool calls, costs that add up per run, and the main task's totals include \"Say hello\"'s run. The note lists `source=transcript` for each run (read from Claude's own session log). Costs marked ~$ / costIsEstimate=true are expected: interactive Claude sessions only report an estimated cost.",
         textOnly: true,
       },
       ['stop-run'],
@@ -562,6 +562,9 @@ export async function runTuiJourneyV2(
         if (hello === undefined) throw new Error(`"Say hello"'s run ${runId} is not in the report`);
         if (hello.source !== 'transcript')
           throw new Error(`"Say hello"'s run was not read from Claude's session log`);
+        ctx.note(
+          `sources: ${rep.runs.map((r) => `${r.runId} source=${r.source} cost=${String(r.totals.costUsd)}`).join('; ')}`,
+        );
         const segs = rep.runs.flatMap((r) => r.segments);
         const turns = segs.filter(
           (s) => s.kind === 'llm' && s.tokens !== null && s.tokens.input + s.tokens.output > 0,
