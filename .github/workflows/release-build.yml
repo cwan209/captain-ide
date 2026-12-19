@@ -3,7 +3,8 @@ name: Release build
 # Builds the v2 install tarballs (scripts/release/build-rust.ts) for every platform Captain ships to,
 # installs each one with the real install.sh (throwaway key) and starts its daemon, then keeps them
 # as artifacts. It never signs or publishes: the signing key is offline, so a release is made on
-# the Mac that holds it (scripts/release/release.ts --from-run <this run's id>).
+# the Mac that holds it (scripts/release/release.ts --from-run <this run's id>). release.ts signs only
+# a workflow_dispatch (or push) run on main built from the commit it releases, never a PR's run.
 
 on:
   workflow_dispatch:

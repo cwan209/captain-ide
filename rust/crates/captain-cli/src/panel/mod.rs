@@ -13,6 +13,7 @@ pub mod newtask;
 pub mod sidebar;
 pub mod store;
 pub mod task;
+pub mod wrap;
 
 use std::time::{Duration, Instant};
 
