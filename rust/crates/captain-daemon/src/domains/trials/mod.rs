@@ -1,0 +1,274 @@
+//! Model trials (TECH_DESIGN §21): one leaf task, N variants (model × effort) from the same frozen
+//! brief and base commit, each in its own worktree and branch, each judged by the same verifier.
+//!
+//! `start` starts them, `runner` follows each variant to its end (work, verify commands, verifier)
+//! and records it, `budget` holds the caps and presets. Picking a variant, cleanup, guards and
+//! stats are `pick`, `cleanup` and `stats` (line D2).
+
+pub mod budget;
+pub mod cleanup;
+pub mod pick;
+pub mod runner;
+pub mod service;
+pub mod start;
+pub mod stats;
+
+pub use service::TrialPicks;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use captain_adapters::{AgentEvent, ErrorKind};
+use captain_protocol::{CaptainError, ErrorCode};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::bus::Subscription;
+use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::git::Worktrees;
+use crate::domains::verify::verifier_model;
+use crate::events::Committed;
+use crate::run_control::{AgentEventMsg, RunChanged};
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+/// The branch of variant `k` (1-based) of a trial on `task_id`. Not `captain/<task>/try-<k>`
+/// (§21.2): git can't hold that next to the task's own `captain/<task>` branch.
+#[must_use]
+pub fn variant_branch(task_id: &str, k: i64) -> String {
+    format!("captain/{task_id}-try-{k}")
+}
+
+/// Variant `k`'s worktree: a direct child of the worktrees directory, like a task's.
+#[must_use]
+pub fn variant_path(worktrees_dir: &std::path::Path, task_id: &str, k: i64) -> PathBuf {
+    worktrees_dir.join(format!("{task_id}-try-{k}"))
+}
+
+/// Where one variant is.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Phase {
+    /// Its worker runs.
+    Working { run: String },
+    /// Its work is over; the daemon is classifying it or running the verify commands.
+    Collecting { run: String },
+    /// The verifier judges it.
+    Judging {
+        run: String,
+        verifier: String,
+        commands: captain_core::TrialCommands,
+        /// The worktree before the verifier started: a verdict from one that changed it is void.
+        before: String,
+        verdict: Option<runner::Judged>,
+    },
+}
+
+/// What the daemon follows of one live variant.
+#[derive(Debug, Clone)]
+pub(crate) struct Live {
+    pub phase: Phase,
+    /// Tool calls of its worker: the turns of a headless session, near enough (§21.3 `turns`).
+    pub tool_calls: i64,
+    /// The adapter reported a `--max-budget-usd` stop.
+    pub budget_hit: bool,
+    /// Idle with its own question open: shown as `asked`, not ended.
+    pub asked: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct State {
+    /// `(trial, variant)` → what it is doing.
+    pub variants: HashMap<(String, i64), Live>,
+    /// Worker or verifier run → its variant.
+    pub by_run: HashMap<String, (String, i64)>,
+    /// A leader's trial over its budget cap, waiting for the person's yes (ask id → the start).
+    pub pending: HashMap<String, start::Pending>,
+    pub subs: Vec<Subscription>,
+}
+
+#[derive(Debug)]
+pub struct Trials {
+    pub(crate) rt: Arc<Runtime>,
+    pub(crate) store: Arc<Store>,
+    pub(crate) worktrees: Arc<Worktrees>,
+    pub(crate) worktrees_dir: PathBuf,
+    pub(crate) verifier_model: String,
+    pub(crate) command_timeout: Duration,
+    pub(crate) state: Mutex<State>,
+}
+
+impl Trials {
+    #[must_use]
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
+        let worktrees_dir = rt.config.worktrees_dir.clone();
+        let verifier_model = verifier_model(&rt.config);
+        let command_timeout =
+            Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
+        Arc::new(Self {
+            rt,
+            store,
+            worktrees,
+            worktrees_dir,
+            verifier_model,
+            command_timeout,
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The run belongs to a live variant of some trial.
+    #[must_use]
+    pub fn is_trial_run(&self, run_id: &str) -> bool {
+        self.lock().by_run.contains_key(run_id)
+    }
+
+    fn on_agent_event(self: &Arc<Self>, m: &AgentEventMsg) {
+        let budget = {
+            let mut st = self.lock();
+            let Some(key) = st.by_run.get(&m.run_id).cloned() else {
+                return;
+            };
+            let Some(live) = st.variants.get_mut(&key) else {
+                return;
+            };
+            if !matches!(&live.phase, Phase::Working { run } if *run == m.run_id) {
+                return;
+            }
+            match &m.event {
+                AgentEvent::ToolCall { .. } => {
+                    live.tool_calls += 1;
+                    false
+                }
+                AgentEvent::Error {
+                    kind: ErrorKind::Budget,
+                    ..
+                } => {
+                    live.budget_hit = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        // Claude may sit at its prompt after a budget stop; the variant is over either way.
+        if budget {
+            self.work_ended(&m.run_id);
+        }
+    }
+
+    /// Bus listener, under the store lock: only reads the batch.
+    fn answered_pending(&self, batch: &Committed) -> Vec<(String, String)> {
+        let st = self.lock();
+        if st.pending.is_empty() {
+            return Vec::new();
+        }
+        batch
+            .0
+            .iter()
+            .filter(|e| e.json.get("type").and_then(Value::as_str) == Some("ask.answered"))
+            .filter(|e| st.pending.contains_key(&e.entity_id))
+            .filter_map(|e| {
+                let actor = e.json.get("actor").and_then(Value::as_str)?;
+                let answer = e
+                    .json
+                    .get("payload")
+                    .and_then(|p| p.get("after"))
+                    .and_then(|a| a.get("answer"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                (actor == "user").then(|| (e.entity_id.clone(), answer.to_owned()))
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrialRef {
+    pub trial_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListParams {
+    pub task_id: Option<String>,
+    pub state: Option<captain_core::TrialState>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoParams {}
+
+impl Domain for Trials {
+    fn name(&self) -> &'static str {
+        "trials"
+    }
+
+    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+        let me = Arc::clone(&self);
+        reg.method("trial.start", move |p: start::StartParams, call: Call| {
+            let me = Arc::clone(&me);
+            async move { me.start_trial(p, &call).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("trial.show", move |p: TrialRef, _: &Call| {
+            me.show(&p.trial_id)
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("trial.list", move |p: ListParams, _: &Call| me.list(&p))?;
+        let me = Arc::clone(&self);
+        reg.method("trial.stop", move |p: TrialRef, call: Call| {
+            let me = Arc::clone(&me);
+            async move { me.stop_trial(&p.trial_id, &call).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("trial.presets", move |_: NoParams, _: &Call| me.presets())?;
+        Ok(())
+    }
+
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let me = Arc::clone(&self);
+        let on_run = self
+            .rt
+            .bus
+            .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
+        let me = Arc::clone(&self);
+        let on_event = self
+            .rt
+            .bus
+            .on(move |m: &AgentEventMsg| me.on_agent_event(m));
+        let me = Arc::clone(&self);
+        let on_commit = self.rt.bus.on(move |b: &Committed| {
+            let answered = me.answered_pending(b);
+            if !answered.is_empty() {
+                let me = Arc::clone(&me);
+                tokio::spawn(async move {
+                    for (ask, answer) in answered {
+                        me.on_pending_answer(&ask, &answer).await;
+                    }
+                });
+            }
+        });
+        self.lock().subs.extend([on_run, on_event, on_commit]);
+        Box::pin(async move {
+            // After the runs domain's recovery: variants cut by the restart end now.
+            if let Err(err) = self.recover().await {
+                tracing::error!(error = %err, "could not recover running trials");
+            }
+            Ok(())
+        })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        self.lock().subs.clear();
+        Box::pin(async {})
+    }
+}
+
+pub(crate) fn not_found(msg: impl Into<String>) -> CaptainError {
+    CaptainError::new(ErrorCode::NotFound, msg)
+}

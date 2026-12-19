@@ -1,10 +1,10 @@
 //! `events.tail` and `events.wait` (§10.3; TS `server/handlers.ts`): reading the event log, and
-//! blocking until a run or an ask reaches one of the given states.
+//! blocking until a run, an ask or a model trial reaches one of the given states.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use captain_core::{AskState, RunState, TailParams};
+use captain_core::{AskState, RunState, TailParams, TrialState};
 use captain_protocol::CaptainError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +26,7 @@ pub struct Events {
 enum Condition {
     Run { id: String, states: Vec<RunState> },
     Ask { id: String, states: Vec<AskState> },
+    Trial { id: String, states: Vec<TrialState> },
 }
 
 #[derive(Debug, Deserialize)]
@@ -61,6 +62,12 @@ impl Events {
                     }
                     Condition::Ask { id, states } => {
                         if states.contains(&c.ask_get(id)?.ask.state) {
+                            return Ok(Some(json!({"outcome": "met", "index": index, "cursor": cursor})));
+                        }
+                    }
+                    // Every trial state change is a core command, so the commit wake-up covers it.
+                    Condition::Trial { id, states } => {
+                        if states.contains(&c.trial_get(id)?.trial.state) {
                             return Ok(Some(json!({"outcome": "met", "index": index, "cursor": cursor})));
                         }
                     }

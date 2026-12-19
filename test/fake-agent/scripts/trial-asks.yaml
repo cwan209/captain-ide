@@ -1,0 +1,3 @@
+# A trial variant that asks a question and waits idle for the answer (its ask must name the trial).
+- sh: capi ask create "Which port should the server use?" --json
+- stop: 'Waiting for an answer.'

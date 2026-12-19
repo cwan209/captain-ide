@@ -591,16 +591,24 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('还没有任务');
       tui.write(`${PREFIX}c`);
       await tui.waitFor('新主任务');
+      // Each answer is typed, seen, then confirmed: on a loaded CI runner a line and its ⏎ sent in
+      // one write once left the title in the field with the ⏎ gone.
+      const answer = async (text: string) => {
+        tui.write(text);
+        await tui.waitFor(`> ${text}`);
+        tui.write('\r');
+      };
       // ← moves the cursor: a typo mid-title is fixed in place (#264).
       tui.write('Solo任务');
+      await tui.waitFor('> Solo任务');
       tui.write('\x1b[D\x1b[D ');
       await tui.waitFor('> Solo 任务');
       tui.write('\r');
       // #248: approving needs a brief and acceptance criteria, so the form asks for them.
       await tui.waitFor('要做什么（brief');
-      tui.write('写一个脚本\r');
+      await answer('写一个脚本');
       await tui.waitFor('怎样算完成（验收标准');
-      tui.write('脚本能跑\r');
+      await answer('脚本能跑');
       // Its window opens on the page, the draft selected.
       await tui.waitFor('▸ 📝 Solo 任务');
       await tui.waitFor('1 任务');

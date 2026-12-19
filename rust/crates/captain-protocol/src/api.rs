@@ -326,7 +326,9 @@ pub fn pattern_rule(pattern: &str) -> Option<&'static str> {
 /// daemon refuses (#257).
 #[must_use]
 pub fn has_dry_run(method: &str) -> bool {
-    ["task.", "ask.", "source.", "watch."]
-        .iter()
-        .any(|p| method.starts_with(p))
+    // trial.start's dry run is its cost estimate (§21.3).
+    method == "trial.start"
+        || ["task.", "ask.", "source.", "watch."]
+            .iter()
+            .any(|p| method.starts_with(p))
 }
