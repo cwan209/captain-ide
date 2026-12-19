@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use captain_client::{CallOptions, ClientOptions, Connection, Env};
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use crate::app::connect;
@@ -366,7 +366,7 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
                 }
                 why
             }
-            Err(e) => format!("连不上 captaind：{}，重试中…", e.body.message),
+            Err(e) => unreachable_text(&e),
         };
         if waiting.is_empty() {
             // Pointed elsewhere: attach to the new place at once.
@@ -381,6 +381,18 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
         let _ = takeover(env, &run, false);
     }
     result
+}
+
+/// Only a failed connection is "can't reach captaind"; anything else the daemon refused says what
+/// to do (#348: an untrusted workspace read as a dead daemon, and its hint was dropped).
+fn unreachable_text(e: &CaptainError) -> String {
+    if e.body.code == ErrorCode::DaemonUnavailable {
+        return format!("连不上 captaind：{}，重试中…", e.body.message);
+    }
+    match &e.body.hint {
+        Some(h) => format!("{}（{h}），重试中…", e.body.message),
+        None => format!("{}，重试中…", e.body.message),
+    }
 }
 
 fn takeover(env: &Env, run: &str, on: bool) -> Result<Value, CaptainError> {
@@ -402,6 +414,22 @@ fn taken_over(env: &Env, run: &str) -> Result<bool, CaptainError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_dead_daemon_reads_as_unreachable() {
+        let down = CaptainError::new(ErrorCode::DaemonUnavailable, "no socket");
+        assert_eq!(
+            unreachable_text(&down),
+            "连不上 captaind：no socket，重试中…"
+        );
+        let untrusted =
+            CaptainError::new(ErrorCode::Conflict, "Claude has not been trusted in /ws")
+                .with_hint("open `claude` there once and trust the folder");
+        assert_eq!(
+            unreachable_text(&untrusted),
+            "Claude has not been trusted in /ws（open `claude` there once and trust the folder），重试中…"
+        );
+    }
 
     #[test]
     fn comes_in_takes_leaves_hands_back() {

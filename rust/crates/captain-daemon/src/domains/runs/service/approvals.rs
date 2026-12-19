@@ -55,6 +55,9 @@ impl Runs {
             st.for_dialog.remove(&run.id);
         }
         drop(st);
+        if !on {
+            self.spawn_flush(&run.id);
+        }
         self.get(&run.id)
     }
 
@@ -76,6 +79,7 @@ impl Runs {
             "system",
         );
         self.sup.set_taken_over(run_id, false);
+        self.spawn_flush(run_id);
     }
 
     pub(super) fn needs_user(
