@@ -55,6 +55,21 @@ impl Page {
         }
     }
 
+    /// What the agent pane shows: the shown tab's run if it names one, else the selected node.
+    #[must_use]
+    pub fn pointer(&self, d: &Data) -> String {
+        let sel = self.sel(d);
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel,
+        };
+        self.views
+            .get(self.tab)
+            .and_then(|v| v.agent_run(&cx))
+            .unwrap_or_else(|| sel.to_owned())
+    }
+
     /// Lets the current view act on new state (and every view, so each tab is ready when shown).
     pub fn changed(&mut self, d: &Data) -> Vec<Out> {
         if crate::panel::sidebar::stale_offline(self.notice.as_ref(), d) {

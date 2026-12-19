@@ -49,7 +49,7 @@ impl Trials {
             "task": full.trial.task_id,
             "state": full.trial.state,
             "budgetUsd": full.trial.budget_usd,
-            "spentUsd": budget::round_cents(spent),
+            "spentUsd": budget::round_mills(spent),
             "verifier": full.trial.verifier_model,
             "variants": variants,
             "pickedVariant": full.trial.picked_variant,
@@ -88,7 +88,7 @@ impl Trials {
             }).collect::<serde_json::Map<String, Value>>(),
             "dailyBudgetUsd": cfg.daily_budget_usd,
             "agentMaxBudgetUsd": cfg.agent_max_budget_usd,
-            "spentTodayUsd": budget::round_cents(spent),
+            "spentTodayUsd": budget::round_mills(spent),
             "remainingUsd": budget::round_cents(budget::remaining(&cfg, spent)),
         }))
     }

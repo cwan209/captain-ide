@@ -310,6 +310,13 @@ pub fn per_variant_cap(budget_usd: f64, variants: usize) -> f64 {
     (budget_usd / n * 100.0).floor() / 100.0
 }
 
+/// What was spent, to a tenth of a cent: a small trial's $0.073 must not read as $0.07, while
+/// float noise from summing runs (0.07300000001) still goes.
+#[must_use]
+pub fn round_mills(usd: f64) -> f64 {
+    (usd * 10_000.0).round() / 10_000.0
+}
+
 #[must_use]
 pub fn round_cents(usd: f64) -> f64 {
     (usd * 100.0).round() / 100.0
@@ -399,6 +406,7 @@ mod tests {
         let e = estimate(Some(1.234), 4, 3);
         assert_eq!(e.per_variant_usd, [Some(1.23); 3]);
         assert_eq!(e.total_usd, Some(3.69));
+        assert!((round_mills(0.073_000_000_1) - 0.073).abs() < 1e-12);
     }
 
     #[test]

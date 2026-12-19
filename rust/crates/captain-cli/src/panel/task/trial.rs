@@ -425,6 +425,14 @@ impl View for TrialTab {
         }
     }
 
+    /// The cursor variant's run: the pane under the page follows the row, live or replayed
+    /// (M5 acceptance 12/19: it showed the task's last run whichever row was selected).
+    fn agent_run(&self, cx: &Cx<'_>) -> Option<String> {
+        let trial = self.view_of(cx.sel)?;
+        let cur = self.cursor.min(trial.variants.len().saturating_sub(1));
+        trial.variants.get(cur)?.run.clone()
+    }
+
     fn command(&mut self, cmd: &str, cx: &Cx<'_>) -> Effect {
         self.eval(cmd, cx)
     }

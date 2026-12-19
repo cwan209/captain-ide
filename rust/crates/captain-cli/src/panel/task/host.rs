@@ -153,8 +153,9 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
                 return Ok(0);
             }
         }
-        if page.sel(&data) != pointed {
-            page.sel(&data).clone_into(&mut pointed);
+        let now = page.pointer(&data);
+        if now != pointed {
+            pointed = now;
             super::super::follow::point_at(&sel_env, &page.root, &pointed);
         }
         let repaint = std::mem::take(&mut host.redraw);
