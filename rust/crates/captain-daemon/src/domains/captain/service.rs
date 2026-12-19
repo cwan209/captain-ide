@@ -991,8 +991,7 @@ impl Captain {
             }),
             interactive,
             headless: false,
-            trial_id: None,
-            variant: None,
+            trial: None,
         };
         let run = self.runs.start_run(req, "system").await?;
         {

@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use captain_adapters::{Origin, RunPolicy};
-use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant};
-use captain_core::{AskKind, CreateAskParams, RunListParams, RunRole};
+use captain_core::domains::runs::{RunListParams, RunTrial};
+use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant, VariantRunParams};
+use captain_core::{AskKind, CreateAskParams, RunRole, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,7 +26,6 @@ pub struct StartParams {
     pub preset: Option<String>,
     pub budget_usd: Option<f64>,
     pub verifier: Option<String>,
-    pub dry_run: Option<bool>,
 }
 
 /// A leader's trial over its cap, kept until the person answers its ask.
@@ -103,7 +103,8 @@ impl Trials {
         let task_id = node.task.id.clone();
         let (avg, samples) = self.store.query(|c| c.trial_avg_cost(node.task.size))?;
         let estimate = budget::estimate(avg, samples, resolved.variants.len());
-        if p.dry_run == Some(true) || call.opts.dry_run {
+        // `--dry-run` only estimates: no IO, no row, no ask.
+        if call.opts.dry_run {
             return Ok(json!({ "trial": null, "estimate": estimate, "ask": null }));
         }
         let since = iso_from_ms(self.rt.clock.now_ms() - budget::DAY_MS);
@@ -246,12 +247,13 @@ impl Trials {
             budget_usd: r.budget_usd,
             verifier_model: r.verifier.clone(),
             variants,
+            id: None,
         };
         let full = match self
             .store
             .command_as(actor, |c, ctx| c.trial_create(ctx, &params))
         {
-            Ok(f) => f,
+            Ok(out) => out.trial,
             Err(e) => {
                 self.undo_worktrees(&repo, &made).await;
                 return Err(e);
@@ -294,8 +296,10 @@ impl Trials {
         req.effort = effort;
         req.cwd = Some(path.to_owned());
         req.headless = true;
-        req.trial_id = Some(trial_id.to_owned());
-        req.variant = Some(k);
+        req.trial = Some(RunTrial {
+            trial_id: trial_id.to_owned(),
+            variant: k,
+        });
         req.policy = Some(RunPolicy {
             max_budget_usd: Some(cap),
             ..RunPolicy::default()
@@ -314,12 +318,19 @@ impl Trials {
                             },
                             tool_calls: 0,
                             budget_hit: false,
+                            asked: false,
                         },
                     );
                 }
-                if let Err(e) = self.store.command_as("system", |c, ctx| {
-                    c.trial_variant_set_run(ctx, trial_id, k, &run.id)
-                }) {
+                let p = VariantRunParams {
+                    trial_id: trial_id.to_owned(),
+                    variant: k,
+                    run_id: run.id.clone(),
+                };
+                if let Err(e) = self
+                    .store
+                    .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &p))
+                {
                     tracing::error!(trial_id, variant = k, error = %e, "could not record a variant's run");
                 }
                 // A fast agent can be done before it was registered here.
@@ -355,13 +366,13 @@ impl Trials {
             .store
             .query(|c| c.trials_of_task(task_id))?
             .into_iter()
-            .find(|t| matches!(t.state.as_str(), "running" | "done"));
+            .find(|t| matches!(t.trial.state, TrialState::Running | TrialState::Done));
         if let Some(t) = open {
             return Err(conflict(format!(
                 "task {} already has trial {} ({}): pick or stop it first",
                 short_id(task_id),
-                short_id(&t.id),
-                t.state
+                short_id(&t.trial.id),
+                t.trial.state
             )));
         }
         Ok(())

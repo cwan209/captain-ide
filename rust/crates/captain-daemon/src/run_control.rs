@@ -37,9 +37,8 @@ pub struct StartRunRequest {
     pub interactive: bool,
     /// Headless even for a role that gets a pty (a trial variant's worker, §21.2).
     pub headless: bool,
-    /// The trial and variant (1-based) this run belongs to (§21.2).
-    pub trial_id: Option<String>,
-    pub variant: Option<i64>,
+    /// Set when the run is one variant of a model trial (§21).
+    pub trial: Option<captain_core::domains::runs::RunTrial>,
 }
 
 impl StartRunRequest {
@@ -58,8 +57,7 @@ impl StartRunRequest {
             resume: None,
             interactive: false,
             headless: false,
-            trial_id: None,
-            variant: None,
+            trial: None,
         }
     }
 }

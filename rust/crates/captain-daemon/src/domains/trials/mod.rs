@@ -52,7 +52,7 @@ pub(crate) enum Phase {
     Judging {
         run: String,
         verifier: String,
-        commands: &'static str,
+        commands: captain_core::TrialCommands,
         /// The worktree before the verifier started: a verdict from one that changed it is void.
         before: String,
         verdict: Option<runner::Judged>,
@@ -67,6 +67,8 @@ pub(crate) struct Live {
     pub tool_calls: i64,
     /// The adapter reported a `--max-budget-usd` stop.
     pub budget_hit: bool,
+    /// Idle with its own question open: shown as `asked`, not ended.
+    pub asked: bool,
 }
 
 #[derive(Debug, Default)]
@@ -188,7 +190,7 @@ pub struct TrialRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListParams {
     pub task_id: Option<String>,
-    pub state: Option<String>,
+    pub state: Option<captain_core::TrialState>,
 }
 
 #[derive(Debug, Deserialize)]

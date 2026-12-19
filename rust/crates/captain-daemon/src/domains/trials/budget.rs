@@ -218,11 +218,11 @@ pub fn remaining(cfg: &TrialsConfig, spent_usd: f64) -> f64 {
 }
 
 /// The dry-run estimate (§21.3): average cost per variant of finished trials on tasks of the same
-/// size, else nothing to go on.
+/// size, else nothing to go on. One entry per variant: history is not split by model yet.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Estimate {
-    pub per_variant_usd: Option<f64>,
+    pub per_variant_usd: Vec<Option<f64>>,
     pub total_usd: Option<f64>,
     pub samples: i64,
     pub basis: &'static str,
@@ -235,14 +235,14 @@ pub fn estimate(avg: Option<f64>, samples: i64, variants: usize) -> Estimate {
             #[allow(clippy::cast_precision_loss)]
             let total = a * variants as f64;
             Estimate {
-                per_variant_usd: Some(round_cents(a)),
+                per_variant_usd: vec![Some(round_cents(a)); variants],
                 total_usd: Some(round_cents(total)),
                 samples,
                 basis: "history",
             }
         }
         _ => Estimate {
-            per_variant_usd: None,
+            per_variant_usd: vec![None; variants],
             total_usd: None,
             samples: 0,
             basis: "none",
@@ -334,7 +334,7 @@ mod tests {
         assert!((per_variant_cap(6.0, 2) - 3.0).abs() < 1e-9);
         assert_eq!(estimate(None, 0, 3).basis, "none");
         let e = estimate(Some(1.234), 4, 3);
-        assert_eq!(e.per_variant_usd, Some(1.23));
+        assert_eq!(e.per_variant_usd, [Some(1.23); 3]);
         assert_eq!(e.total_usd, Some(3.7));
     }
 

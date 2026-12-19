@@ -6,10 +6,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_core::domains::trials::{TrialFull, TrialVariantRow, VariantEndParams, VariantUsage};
+use captain_core::domains::runs::RunTrial;
+use captain_core::domains::trials::{
+    StopTrialParams, TrialFull, TrialListParams, TrialVariantRow, VariantEndParams,
+};
 use captain_core::{
     AskListParams, AskState, Run, RunRole, RunState, Verdict, VerdictResult, VerdictStage,
 };
+use captain_core::{TrialCommands, TrialOutcome, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use serde_json::{Value, json};
 
@@ -38,29 +42,13 @@ const OVER_BUDGET_SHARE: f64 = 0.98;
 
 /// How a variant's work ended, from what was seen of its worker.
 #[must_use]
-pub fn classify(
-    state: RunState,
-    budget_hit: bool,
-    cost: Option<f64>,
-    cap: f64,
-    open_asks: usize,
-) -> &'static str {
+pub fn classify(state: RunState, budget_hit: bool, cost: Option<f64>, cap: f64) -> TrialOutcome {
     if budget_hit || cost.is_some_and(|c| c >= cap * OVER_BUDGET_SHARE) {
-        "over_budget"
-    } else if open_asks > 0 {
-        "asked"
+        TrialOutcome::OverBudget
     } else if state == RunState::Idle {
-        "finished"
+        TrialOutcome::Finished
     } else {
-        "failed"
-    }
-}
-
-fn verdict_name(r: VerdictResult) -> &'static str {
-    match r {
-        VerdictResult::Pass => "pass",
-        VerdictResult::Partial => "partial",
-        VerdictResult::Fail => "fail",
+        TrialOutcome::Failed
     }
 }
 
@@ -117,6 +105,10 @@ impl Trials {
     pub(crate) fn on_run_changed(self: &Arc<Self>, run: &Run) {
         let ended = run.state == RunState::Idle || run.state.is_terminal();
         if !ended {
+            // The person answered a variant's question: it works again.
+            if run.state == RunState::Working && self.set_asked(&run.id, false) {
+                self.mark(&run.id, TrialOutcome::Running);
+            }
             return;
         }
         let phase = {
@@ -131,6 +123,9 @@ impl Trials {
                 // A headless worker that asked waits idle for the answer; the answer starts its
                 // next turn. Only its process ending (or a stop) ends the variant then.
                 if run.state == RunState::Idle && self.open_asks_of(run) > 0 {
+                    if self.set_asked(&run.id, true) {
+                        self.mark(&run.id, TrialOutcome::Asked);
+                    }
                     return;
                 }
                 self.work_ended(&run.id);
@@ -141,6 +136,43 @@ impl Trials {
                 self.judged(&run.id);
             }
             _ => {}
+        }
+    }
+
+    /// Flip a live variant's waiting-on-an-ask flag; true when it changed.
+    fn set_asked(&self, run_id: &str, asked: bool) -> bool {
+        let mut st = self.lock();
+        let Some(key) = st.by_run.get(run_id).cloned() else {
+            return false;
+        };
+        match st.variants.get_mut(&key) {
+            Some(l)
+                if matches!(&l.phase, Phase::Working { run } if run == run_id)
+                    && l.asked != asked =>
+            {
+                l.asked = asked;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Show a live variant as running or waiting on its question (`asked` does not end it).
+    fn mark(&self, run_id: &str, outcome: TrialOutcome) {
+        let Some((trial_id, variant)) = self.lock().by_run.get(run_id).cloned() else {
+            return;
+        };
+        let p = VariantEndParams {
+            trial_id,
+            variant,
+            outcome: Some(outcome),
+            ..VariantEndParams::default()
+        };
+        if let Err(e) = self
+            .store
+            .command_as("system", |c, ctx| c.trial_variant_end(ctx, &p))
+        {
+            tracing::warn!(run_id, error = %e, "could not update a trial variant");
         }
     }
 
@@ -180,7 +212,6 @@ impl Trials {
     ) -> Result<(), CaptainError> {
         let seen = self.store.query(|c| c.run_get(run_id))?.run;
         let state_at_end = seen.state;
-        let open_asks = self.open_asks_of(&seen);
         self.stop_quietly(run_id).await;
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
@@ -191,9 +222,11 @@ impl Trials {
             .get(&(trial_id.to_owned(), k))
             .is_some_and(|l| l.budget_hit);
         let cap = budget::per_variant_cap(full.trial.budget_usd, full.variants.len());
-        let outcome = classify(state_at_end, budget_hit, run.cost_usd, cap, open_asks);
-        if outcome != "finished" {
-            return self.end_variant(trial_id, k, outcome, "none", None).await;
+        let outcome = classify(state_at_end, budget_hit, run.cost_usd, cap);
+        if outcome != TrialOutcome::Finished {
+            return self
+                .end_variant(trial_id, k, outcome, TrialCommands::None, None)
+                .await;
         }
         let path = Path::new(&row.worktree_path);
         let repo = self.worktrees.repo_for(Some(&full.trial.task_id)).await?;
@@ -219,10 +252,14 @@ impl Trials {
                 summary: format!("`{}` failed:\n{}", f.command, f.output),
             };
             return self
-                .end_variant(trial_id, k, outcome, "fail", Some(judged))
+                .end_variant(trial_id, k, outcome, TrialCommands::Fail, Some(judged))
                 .await;
         }
-        let commands_result = if commands.is_empty() { "none" } else { "pass" };
+        let commands_result = if commands.is_empty() {
+            TrialCommands::None
+        } else {
+            TrialCommands::Pass
+        };
         self.start_verifier(&full, &row, run_id, commands_result, &commands)
             .await
     }
@@ -233,13 +270,13 @@ impl Trials {
         full: &TrialFull,
         row: &TrialVariantRow,
         worker_run: &str,
-        commands_result: &'static str,
+        commands_result: TrialCommands,
         commands: &[String],
     ) -> Result<(), CaptainError> {
         let k = row.variant;
         let trial_id = full.trial.id.clone();
         let before = self.worktrees.state(Path::new(&row.worktree_path)).await;
-        let brief = verifier_brief(&full.trial.brief_snapshot, &full.trial.base_sha, commands);
+        let brief = verifier_brief(&full.brief_snapshot, &full.trial.base_sha, commands);
         let mut req = StartRunRequest::new(
             &full.trial.task_id,
             RunRole::Verifier,
@@ -248,8 +285,10 @@ impl Trials {
         );
         req.cwd = Some(row.worktree_path.clone());
         req.policy = Some(verifier_policy());
-        req.trial_id = Some(trial_id.clone());
-        req.variant = Some(k);
+        req.trial = Some(RunTrial {
+            trial_id: trial_id.clone(),
+            variant: k,
+        });
         match self.rt.run_control().start_run(req, "system").await {
             Ok(v) => {
                 {
@@ -281,7 +320,7 @@ impl Trials {
                 self.end_variant_with(
                     &trial_id,
                     k,
-                    "finished",
+                    TrialOutcome::Finished,
                     commands_result,
                     None,
                     Some(judged.summary),
@@ -402,7 +441,7 @@ impl Trials {
                         .end_variant_with(
                             &trial_id,
                             k,
-                            "finished",
+                            TrialOutcome::Finished,
                             commands,
                             None,
                             Some(
@@ -414,14 +453,14 @@ impl Trials {
                 }
                 match verdict {
                     Some(v) => {
-                        me.end_variant(&trial_id, k, "finished", commands, Some(v))
+                        me.end_variant(&trial_id, k, TrialOutcome::Finished, commands, Some(v))
                             .await
                     }
                     None => {
                         me.end_variant_with(
                             &trial_id,
                             k,
-                            "finished",
+                            TrialOutcome::Finished,
                             commands,
                             None,
                             Some("the verifier ended without a verdict".into()),
@@ -442,8 +481,8 @@ impl Trials {
         &self,
         trial_id: &str,
         k: i64,
-        outcome: &'static str,
-        commands: &'static str,
+        outcome: TrialOutcome,
+        commands: TrialCommands,
         judged: Option<Judged>,
     ) -> Result<(), CaptainError> {
         match judged {
@@ -471,8 +510,8 @@ impl Trials {
         &self,
         trial_id: &str,
         k: i64,
-        outcome: &'static str,
-        commands: &'static str,
+        outcome: TrialOutcome,
+        commands: TrialCommands,
         verdict: Option<VerdictResult>,
         summary: Option<String>,
     ) -> Result<(), CaptainError> {
@@ -485,8 +524,8 @@ impl Trials {
         &self,
         trial_id: &str,
         k: i64,
-        outcome: &'static str,
-        commands: &'static str,
+        outcome: TrialOutcome,
+        commands: TrialCommands,
         verdict: Option<VerdictResult>,
         passed: Option<i64>,
         total: Option<i64>,
@@ -495,24 +534,19 @@ impl Trials {
         let live = self.forget(trial_id, k);
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
-        let usage = self.usage(&full, &row, live.as_ref()).await;
-        let p = VariantEndParams {
-            trial_id: trial_id.to_owned(),
-            variant: k,
-            outcome: outcome.to_owned(),
-            commands: commands.to_owned(),
-            verdict: verdict.map(|v| verdict_name(v).to_owned()),
-            passed,
-            total,
-            verdict_summary: summary,
-            usage,
-        };
+        let mut p = self.usage(&full, &row, live.as_ref()).await;
+        p.outcome = Some(outcome);
+        p.commands = Some(commands);
+        p.verdict = verdict;
+        p.passed = passed;
+        p.total = total;
+        p.verdict_summary = summary;
         self.store
             .command_as("system", |c, ctx| c.trial_variant_end(ctx, &p))?;
         tracing::info!(
             trial = trial_id,
             variant = k,
-            outcome,
+            %outcome,
             "trial variant ended"
         );
         Ok(())
@@ -524,8 +558,8 @@ impl Trials {
             .end_variant_with(
                 trial_id,
                 k,
-                "failed",
-                "none",
+                TrialOutcome::Failed,
+                TrialCommands::None,
                 None,
                 Some(format!("the worker could not start: {why}")),
             )
@@ -549,7 +583,7 @@ impl Trials {
         full: &TrialFull,
         row: &TrialVariantRow,
         live: Option<&Live>,
-    ) -> VariantUsage {
+    ) -> VariantEndParams {
         let run = row
             .run_id
             .as_ref()
@@ -563,7 +597,9 @@ impl Trials {
             (0, 0, 0)
         };
         let tool_calls = live.map_or(0, |l| l.tool_calls);
-        VariantUsage {
+        VariantEndParams {
+            trial_id: full.trial.id.clone(),
+            variant: row.variant,
             cost_usd: run.as_ref().and_then(|r| r.cost_usd),
             duration_sec: run.as_ref().and_then(|r| {
                 seconds_between(
@@ -579,6 +615,7 @@ impl Trials {
             diff_files: Some(files),
             diff_insertions: Some(insertions),
             diff_deletions: Some(deletions),
+            ..VariantEndParams::default()
         }
     }
 
@@ -610,7 +647,7 @@ impl Trials {
 
     pub async fn stop_trial(self: &Arc<Self>, r: &str, call: &Call) -> Result<Value, CaptainError> {
         let full = self.trial(r)?;
-        if full.trial.state != "running" {
+        if full.trial.state != TrialState::Running {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,
                 format!(
@@ -622,16 +659,22 @@ impl Trials {
         }
         let ended = self.close_all(&full).await;
         let trial_id = full.trial.id.clone();
-        let out = self
-            .store
-            .command(call, |c, ctx| c.trial_stop(ctx, &trial_id, &ended))?;
-        Ok(json!({ "trial": out.trial }))
+        let p = StopTrialParams {
+            trial_id,
+            usage: ended,
+        };
+        let out = self.store.command(call, |c, ctx| c.trial_stop(ctx, &p))?;
+        Ok(json!({ "trial": out.trial.trial }))
     }
 
     /// Stop every live run of the trial and measure what each unfinished variant spent.
-    async fn close_all(&self, full: &TrialFull) -> Vec<(i64, VariantUsage)> {
+    async fn close_all(&self, full: &TrialFull) -> Vec<VariantEndParams> {
         let mut out = Vec::new();
-        for row in full.variants.iter().filter(|v| v.outcome.is_none()) {
+        for row in full
+            .variants
+            .iter()
+            .filter(|v| matches!(v.outcome, TrialOutcome::Running | TrialOutcome::Asked))
+        {
             let live = self.forget(&full.trial.id, row.variant);
             let runs: Vec<String> = match live.as_ref().map(|l| &l.phase) {
                 Some(Phase::Judging { run, verifier, .. }) => vec![run.clone(), verifier.clone()],
@@ -641,7 +684,7 @@ impl Trials {
             for r in &runs {
                 self.stop_quietly(r).await;
             }
-            out.push((row.variant, self.usage(full, row, live.as_ref()).await));
+            out.push(self.usage(full, row, live.as_ref()).await);
         }
         out
     }
@@ -649,18 +692,27 @@ impl Trials {
     /// At startup: a variant cut by the restart is not resumed (its numbers would not compare);
     /// it ends as failed, and a trial whose variants have all ended is done.
     pub(crate) async fn recover(&self) -> Result<(), CaptainError> {
-        let running = self.store.query(|c| c.trial_list(None, Some("running")))?;
-        for t in running {
-            let full = self.trial(&t.id)?;
-            for row in full.variants.iter().filter(|v| v.outcome.is_none()) {
+        let running = self.store.query(|c| {
+            c.trial_list(&TrialListParams {
+                task_id: None,
+                state: Some(TrialState::Running),
+            })
+        })?;
+        for full in running {
+            let t = &full.trial;
+            for row in full
+                .variants
+                .iter()
+                .filter(|v| matches!(v.outcome, TrialOutcome::Running | TrialOutcome::Asked))
+            {
                 if let Some(r) = &row.run_id {
                     self.stop_quietly(r).await;
                 }
                 self.end_variant_with(
                     &t.id,
                     row.variant,
-                    "failed",
-                    "none",
+                    TrialOutcome::Failed,
+                    TrialCommands::None,
                     None,
                     Some("Captain restarted while this variant ran".into()),
                 )
@@ -691,22 +743,23 @@ impl Trials {
                 "model": v.model,
                 "effort": v.effort,
                 "run": v.run_id,
-                "outcome": v.outcome.clone().unwrap_or_else(|| "running".into()),
-                "verify": {
-                    "commands": v.commands,
+                "outcome": v.outcome,
+                // Nothing to show until the verify commands ran.
+                "verify": v.commands.map(|c| json!({
+                    "commands": c,
                     "verdict": v.verdict,
                     "passed": v.passed,
                     "total": v.total,
-                },
+                })),
                 "costUsd": cost,
                 "durationSec": v.duration_sec,
                 "turns": v.turns,
                 "asks": v.asks,
-                "diff": {
-                    "files": v.diff_files,
-                    "insertions": v.diff_insertions,
-                    "deletions": v.diff_deletions,
-                },
+                "diff": v.diff_files.map(|files| json!({
+                    "files": files,
+                    "insertions": v.diff_insertions.unwrap_or(0),
+                    "deletions": v.diff_deletions.unwrap_or(0),
+                })),
                 "branch": v.branch,
             }));
         }
@@ -724,9 +777,16 @@ impl Trials {
     }
 
     pub fn list(&self, p: &ListParams) -> Result<Value, CaptainError> {
-        let items = self
+        let q = TrialListParams {
+            task_id: p.task_id.clone(),
+            state: p.state,
+        };
+        let items: Vec<_> = self
             .store
-            .query(|c| c.trial_list(p.task_id.as_deref(), p.state.as_deref()))?;
+            .query(|c| c.trial_list(&q))?
+            .into_iter()
+            .map(|f| f.trial)
+            .collect();
         Ok(json!({ "items": items }))
     }
 
@@ -736,7 +796,15 @@ impl Trials {
         let spent = self.store.query(|c| c.trial_spent_since(&since))?;
         Ok(json!({
             "defaultPreset": cfg.default_preset,
-            "presets": cfg.presets,
+            // The wire needs every field: a preset's gaps are filled as trial.start would.
+            "presets": cfg.presets.iter().filter_map(|(name, p)| {
+                let budget = p.budget_usd?;
+                Some((name.clone(), json!({
+                    "variants": p.variants,
+                    "verifier": p.verifier.clone().unwrap_or_else(|| self.verifier_model.clone()),
+                    "budgetUsd": budget,
+                })))
+            }).collect::<serde_json::Map<String, Value>>(),
             "dailyBudgetUsd": cfg.daily_budget_usd,
             "agentMaxBudgetUsd": cfg.agent_max_budget_usd,
             "spentTodayUsd": budget::round_cents(spent),
@@ -777,24 +845,12 @@ mod tests {
 
     #[test]
     fn outcome_from_what_was_seen() {
-        assert_eq!(
-            classify(RunState::Idle, false, Some(0.5), 2.0, 0),
-            "finished"
-        );
-        assert_eq!(
-            classify(RunState::Idle, true, Some(0.5), 2.0, 0),
-            "over_budget"
-        );
-        assert_eq!(
-            classify(RunState::Idle, false, Some(1.99), 2.0, 0),
-            "over_budget"
-        );
-        assert_eq!(classify(RunState::Exited, false, None, 2.0, 1), "asked");
-        assert_eq!(classify(RunState::Killed, false, None, 2.0, 0), "failed");
-        assert_eq!(
-            classify(RunState::Errored, false, Some(0.1), 2.0, 0),
-            "failed"
-        );
+        use TrialOutcome::{Failed, Finished, OverBudget};
+        assert_eq!(classify(RunState::Idle, false, Some(0.5), 2.0), Finished);
+        assert_eq!(classify(RunState::Idle, true, Some(0.5), 2.0), OverBudget);
+        assert_eq!(classify(RunState::Idle, false, Some(1.99), 2.0), OverBudget);
+        assert_eq!(classify(RunState::Killed, false, None, 2.0), Failed);
+        assert_eq!(classify(RunState::Errored, false, Some(0.1), 2.0), Failed);
     }
 
     #[test]
