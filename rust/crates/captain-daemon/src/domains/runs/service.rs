@@ -26,7 +26,7 @@ use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::policy::with_role_rules;
+use super::policy::{with_role_rules, with_trial_rules};
 use super::reaper::{ReaperLimits, stuck_runs};
 use super::reduce::state_after;
 use crate::domains::git::worktrees::Worktrees;
@@ -642,6 +642,8 @@ impl Runs {
 
     // ---- start -------------------------------------------------------------------------------
 
+    /// `trial`: a trial variant (§21.2) reaches nothing outside its worktree, so it gets no
+    /// push directory and no SSH agent even as a worker.
     async fn sandbox_for(&self, cwd: &str, role: RunRole, trial: bool) -> Option<SandboxSpec> {
         let sb = self.opts.sandbox.as_ref()?;
         let wt = self.worktrees.as_ref();
@@ -651,7 +653,6 @@ impl Runs {
             _ => None,
         };
         // Only workers push and fetch (Luke 12/17: a worker fixing a conflict could not fetch).
-        // A trial variant never meets the outside world (§21.2): no push target, no SSH agent.
         let worker = role == RunRole::Worker && !trial;
         let ssh = worker
             .then(|| self.opts.host_env.get("SSH_AUTH_SOCK").cloned())
@@ -849,7 +850,7 @@ impl Runs {
                 {
                     let p = with_role_rules(req.role, req.policy.clone());
                     if req.trial.is_some() {
-                        super::policy::with_trial_rules(p)
+                        with_trial_rules(p)
                     } else {
                         p
                     }

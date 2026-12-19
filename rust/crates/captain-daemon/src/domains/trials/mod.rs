@@ -9,8 +9,11 @@ pub mod budget;
 pub mod cleanup;
 pub mod pick;
 pub mod runner;
+pub mod service;
 pub mod start;
 pub mod stats;
+
+pub use service::TrialPicks;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
