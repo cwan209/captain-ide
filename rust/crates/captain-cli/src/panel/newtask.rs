@@ -81,6 +81,11 @@ pub enum Next {
     Quit,
     /// The title is in: ask the daemon whether a repository must be chosen.
     Titled(String),
+    /// `+name` at the repository step (Luke 12/20): make that repository, then go on in it.
+    NewRepo {
+        title: String,
+        name: String,
+    },
     Create(NewTask),
 }
 
@@ -132,10 +137,17 @@ impl Form {
                         Next::Stay
                     }
                     Step::Title => Next::Titled(text),
-                    Step::Repo { title, .. } => {
-                        self.ask_mode(title, Some(text));
-                        Next::Stay
-                    }
+                    Step::Repo { title, .. } => match text.strip_prefix('+').map(str::trim) {
+                        Some("") => Next::Stay,
+                        Some(name) => Next::NewRepo {
+                            title,
+                            name: name.to_owned(),
+                        },
+                        None => {
+                            self.ask_mode(title, Some(text));
+                            Next::Stay
+                        }
+                    },
                     Step::Mode { .. } => Next::Stay,
                     Step::Brief { title, repo, run } => {
                         self.step = Step::Acceptance {
@@ -192,7 +204,7 @@ impl Form {
                     repos.join(" / ")
                 };
                 format!(
-                    "「{title}」在哪个仓库（{names}；- = 不用仓库，文件放在 workspace 的 Artifacts/）"
+                    "「{title}」在哪个仓库（{names}；+名字 = 新建仓库；- = 不用仓库，文件放在 workspace 的 Artifacts/）"
                 )
             }
             Step::Mode { title, .. } => format!("「{title}」怎么开始"),
@@ -359,6 +371,17 @@ pub fn run(env: &Env) -> Result<i32, CaptainError> {
                 }
                 continue;
             }
+            Next::NewRepo { title, name } => {
+                match conn.call(
+                    "repo.create",
+                    &json!({"name": name}),
+                    &CallOptions::default(),
+                ) {
+                    Ok(_) => form.ask_mode(title, Some(name)),
+                    Err(e) => form.error = Some(error_lines("新建仓库", &e).join(" ")),
+                }
+                continue;
+            }
             Next::Create(t) => t,
         };
         match create(&conn, &task) {
@@ -425,7 +448,7 @@ mod tests {
             repos: vec!["a".into(), "b".into()],
         };
         f.text.clear();
-        assert!(screen(70, 8, |fr| f.draw(fr)).contains("a / b；- = 不用仓库"));
+        assert!(screen(140, 8, |fr| f.draw(fr)).contains("a / b；+名字 = 新建仓库；- = 不用仓库"));
         assert_eq!(typed(&mut f, "-"), Next::Stay);
         let mode = screen(100, 8, |fr| f.draw(fr));
         assert!(mode.contains("「Solo 任务」怎么开始"), "{mode}");
@@ -491,6 +514,28 @@ mod tests {
                 acceptance: String::new(),
                 run: false,
             })
+        );
+    }
+
+    #[test]
+    fn plus_name_makes_a_new_repository() {
+        let mut f = Form {
+            step: Step::Repo {
+                title: "记账".into(),
+                repos: vec!["a".into()],
+            },
+            ..Form::default()
+        };
+        assert!(screen(120, 8, |fr| f.draw(fr)).contains("+名字 = 新建仓库"));
+        assert_eq!(typed(&mut f, "+"), Next::Stay);
+        f.text.clear();
+        f.cur = 0;
+        assert_eq!(
+            typed(&mut f, "+budget"),
+            Next::NewRepo {
+                title: "记账".into(),
+                name: "budget".into(),
+            }
         );
     }
 
