@@ -123,5 +123,36 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
     });
+
+    test('typing to a task with no agent starts one, with the words as its first message', async () => {
+      const w = await world({ agents: { worker: 'answer' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Tidy README'}`;
+      servers.push(`${w.home}/mux/sock`);
+      const tui = ptyCapi(w, ['tui'], SIZE);
+      await tui.waitFor('Tidy README');
+      tui.write('\r');
+      await tui.waitFor((s) => s.includes(' 树 ') && s.includes('没有 agent 在跑'));
+      await tui.waitFor('给它起一个 agent');
+      // Into the agent pane, and say what to do.
+      tui.write(`${PREFIX}\x1b[C`);
+      await new Promise((r) => setTimeout(r, 500));
+      tui.write('fix the typos');
+      await tui.waitFor('> fix the typos');
+      tui.write('\r');
+      const run = await until(async () => {
+        const t = (await w.capJson<{ task: Live }>`task get ${task.id}`).task;
+        return t.currentRunId ?? undefined;
+      });
+      await until(() =>
+        w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes('fix the typos'))
+          ? true
+          : undefined,
+      );
+      // The pane now shows that agent's terminal.
+      await tui.waitFor('Ready.');
+      expect(run).toMatch(/^r_/);
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
   },
 );
