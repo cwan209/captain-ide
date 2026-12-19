@@ -134,7 +134,7 @@ impl Runs {
                 .is_some_and(|a| a.capabilities().resume);
             if run.session_ref.is_none() || !resumable {
                 ask(format!(
-                    "Run {} was {was} when Captain stopped and cannot be resumed. Start it again.",
+                    "Run {} was {was} when the Captain daemon stopped and cannot be resumed. Start it again.",
                     run.id
                 ));
                 report.asked.push(run.id.clone());
@@ -191,12 +191,12 @@ impl Runs {
                     if !lossless {
                         ask(if was == RunState::Idle {
                             format!(
-                                "Run {} was idle with background work running when Captain stopped. Its session was resumed as {}; the background processes are gone.",
+                                "Run {} was idle with background work running when the Captain daemon stopped. Its session was resumed as {}; the background processes are gone.",
                                 run.id, next.id
                             )
                         } else {
                             format!(
-                                "Run {} was {was} when Captain stopped. Its session was resumed as {}, but the step in progress may not have finished.",
+                                "Run {} was {was} when the Captain daemon stopped. Its session was resumed as {}, but the step in progress may not have finished.",
                                 run.id, next.id
                             )
                         });
@@ -206,7 +206,7 @@ impl Runs {
                 }
                 Err(e) => {
                     ask(format!(
-                        "Run {} was {was} when Captain stopped; resuming it failed. Start it again.",
+                        "Run {} was {was} when the Captain daemon stopped; resuming it failed. Start it again.",
                         run.id
                     ));
                     report.asked.push(run.id.clone());
@@ -433,7 +433,7 @@ impl Runs {
                     &run.run.id,
                     run.run.task_id.clone(),
                     AskKind::Interrupted,
-                    format!("Run {} was {was} when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with `capi daemon restart` once the cause is fixed.", run.run.id),
+                    format!("Run {} was {was} when the Captain daemon stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with `capi daemon restart` once the cause is fixed.", run.run.id),
                     None,
                 );
                 report.asked.push(run.run.id);
