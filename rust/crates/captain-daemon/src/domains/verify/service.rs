@@ -7,8 +7,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use captain_adapters::{Origin, PermissionMode, RunPolicy};
 use captain_core::domains::asks::DismissParams;
@@ -23,6 +23,10 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod rework;
+
+use super::in_flight::{InFlightFile, Saved};
+use super::language::language_section;
 use super::shell::{CommandResult, shell_command};
 use super::verifier_model;
 use crate::bus::Subscription;
@@ -30,6 +34,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::policies::typed_input::TYPED_MARK;
 use crate::domains::workspace_config;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, StartRunRequest, StopOptions, short_id};
@@ -123,6 +128,9 @@ struct Panel {
     /// The worktree's HEAD and status when they started: a verifier must leave it as it was.
     before: String,
     retried: bool,
+    /// When the check began: a person's words to the worker shortly before it (#392) mean the
+    /// worker may still be acting on them.
+    started: Instant,
     /// Still starting the rest of the panel. Starts wait on each other (the start gate), so a fast
     /// verifier can answer before its peer exists; judging then would count one verdict as the
     /// panel's.
@@ -146,6 +154,8 @@ struct State {
     in_flight: HashMap<String, Flight>,
     /// Leaders told of a person's answer: the tasks to check again when their turn ends.
     after_turn_of: HashMap<String, Vec<String>>,
+    /// When the person last spoke to each task's worker (#392).
+    spoke: HashMap<String, Instant>,
     subs: Vec<Subscription>,
 }
 
@@ -169,6 +179,8 @@ pub struct Verify {
     model: String,
     next_panel: AtomicU64,
     state: Mutex<State>,
+    trials: OnceLock<Arc<crate::domains::trials::Trials>>,
+    saved: InFlightFile,
 }
 
 impl Verify {
@@ -182,6 +194,7 @@ impl Verify {
         let auto = rt.config.flag("CAPTAIN_AUTO_VERIFY");
         let timeout = Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let model = verifier_model(&rt.config);
+        let saved = InFlightFile::new(&rt.config.home);
         Arc::new(Self {
             rt,
             store,
@@ -192,6 +205,8 @@ impl Verify {
             model,
             next_panel: AtomicU64::new(1),
             state: Mutex::new(State::default()),
+            trials: OnceLock::new(),
+            saved,
         })
     }
 
@@ -223,12 +238,21 @@ impl Verify {
             }
             st.in_flight.insert(task.id.clone(), Flight::Commands);
         }
+        self.saved.set(
+            &task.id,
+            Saved {
+                models: models.clone(),
+                ..Saved::default()
+            },
+        );
         let out = self.verify_inner(&task, models).await;
         if out.is_err() || out.as_ref().is_ok_and(|o| o.verdict.is_some()) {
             let mut st = self.lock();
             if matches!(st.in_flight.get(&task.id), Some(Flight::Commands)) {
                 st.in_flight.remove(&task.id);
             }
+            drop(st);
+            self.saved.done(&task.id, 0);
         }
         out
     }
@@ -241,6 +265,7 @@ impl Verify {
         self.supersede_fail_asks(&task.id)?;
         let worker = self.worker_of(&task.id)?;
         let place = self.worktrees.place(&task.id).await?;
+        self.merge_finished_kids(&task.id, &place).await;
         let (base_sha, repo) = match &place {
             TaskPlace::Git { base_sha, repo, .. } => (Some(base_sha.clone()), Some(repo.clone())),
             TaskPlace::Plain { .. } => (None, None),
@@ -293,7 +318,21 @@ impl Verify {
                 });
             }
         }
-        let brief = self.brief(task, base_sha.as_deref(), &commands)?;
+        // Dropped while the commands ran: the person spoke to the worker (#343).
+        if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands)) {
+            return Ok(VerifyOut {
+                verdict: None,
+                verifier_run_id: None,
+                verifier_run_ids: Vec::new(),
+            });
+        }
+        let mut brief = self.brief(task, base_sha.as_deref(), &commands)?;
+        if let Some(b) = &base_sha {
+            let lang = language_section(&self.worktrees, &task.id, place.path(), b).await;
+            if !lang.is_empty() {
+                brief = format!("{brief}\n\n{lang}");
+            }
+        }
         let runs = self.start_panel(&task.id, models, brief, false).await?;
         Ok(VerifyOut {
             verdict: None,
@@ -340,8 +379,18 @@ impl Verify {
         let task_id = task_id.to_owned();
         Box::pin(async move {
             let place = me.worktrees.place(&task_id).await?;
+            me.merge_finished_kids(&task_id, &place).await;
             let before = me.worktrees.state_of(&place).await;
             let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
+            me.saved.set(
+                &task_id,
+                Saved {
+                    panel: id,
+                    models: models.clone(),
+                    runs: Vec::new(),
+                    before: Some(before.clone()),
+                },
+            );
             me.lock().in_flight.insert(
                 task_id.clone(),
                 Flight::Panel(Box::new(Panel {
@@ -353,6 +402,7 @@ impl Verify {
                     brief: brief.clone(),
                     before,
                     retried,
+                    started: Instant::now(),
                     starting: true,
                 })),
             );
@@ -364,12 +414,14 @@ impl Verify {
                 match me.rt.run_control().start_run(req, "system").await {
                     Ok(run) => {
                         started.push(run.id.clone());
+                        me.saved.add_run(&task_id, id, &run.id);
                         if let Some(p) = me.panel_mut(&mut me.lock(), &task_id, id) {
                             p.runs.push(run.id);
                         }
                     }
                     Err(err) if started.is_empty() => {
                         me.lock().in_flight.remove(&task_id);
+                        me.saved.done(&task_id, id);
                         return Err(err);
                     }
                     // Verifiers already started still count; the panel is just smaller.
@@ -397,12 +449,30 @@ impl Verify {
         })
     }
 
+    /// A parent is verified once its last subtask is done, while that subtask's merge into the
+    /// parent's branch may still be running: the merge would move HEAD under the panel and void its
+    /// verdict. Merging here first (under the same per-parent lock) means the panel judges the
+    /// merged work and a late merge finds nothing left to do.
+    async fn merge_finished_kids(&self, task_id: &str, place: &TaskPlace) {
+        if !matches!(place, TaskPlace::Git { .. }) {
+            return;
+        }
+        if let Err(err) = self.worktrees.integrate(task_id).await {
+            tracing::warn!(task = task_id, error = %err, "could not merge finished subtasks before verifying");
+        }
+    }
+
     #[allow(clippy::unused_self)]
     fn panel_mut<'a>(&self, st: &'a mut State, task_id: &str, id: u64) -> Option<&'a mut Panel> {
         match st.in_flight.get_mut(task_id) {
             Some(Flight::Panel(p)) if p.id == id => Some(p),
             _ => None,
         }
+    }
+
+    /// Trial verifiers' verdicts go to their trial, not to the task (§21.2).
+    pub fn plug_trials(&self, trials: Arc<crate::domains::trials::Trials>) {
+        let _ = self.trials.set(trials);
     }
 
     /// verdict.record by the verifier itself (perm: own run).
@@ -412,6 +482,19 @@ impl Verify {
         p: &RecordParams,
     ) -> Result<Verdict, CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
+        if run.trial_id.is_some() && run.role == RunRole::Verifier {
+            let Some(trials) = self.trials.get() else {
+                return Err(CaptainError::new(
+                    ErrorCode::DaemonUnavailable,
+                    "trials are not running",
+                ));
+            };
+            let out = trials.record_verdict(&run, p).unwrap_or_else(|| {
+                Err(CaptainError::new(ErrorCode::Internal, "not a trial run"))
+            })?;
+            trials.after_verdict(&run.id);
+            return Ok(out);
+        }
         let Some(task_id) = run
             .task_id
             .clone()
@@ -702,8 +785,19 @@ impl Verify {
                 _ => return Ok(()),
             }
         };
+        let out = self.act_on(task_id, flight).await;
+        // A new panel started in its place has its own entry; that one stays.
+        self.saved.done(task_id, panel);
+        out
+    }
+
+    /// The whole panel has answered: check the worktree, retry once if needed, else judge.
+    async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
         if self.worktrees.state_of(&place).await != flight.before {
+            if self.worker_still_working(task_id, flight.started).await? {
+                return Ok(());
+            }
             // Undo it and check once more; a second offence, or a change that can't be undone
             // safely, goes to the person (#175).
             let restored = !flight.retried && self.worktrees.restore(&place, &flight.before).await;
@@ -731,13 +825,99 @@ impl Verify {
         self.judged(task_id, &flight).await
     }
 
+    /// Verifications the last daemon left unfinished (#245). Its verifiers are gone: the runs
+    /// reconciler marks them interrupted and does not resume them. A panel that had all answered
+    /// is judged on those verdicts; anything less starts over.
+    async fn recover(self: Arc<Self>, pending: HashMap<String, Saved>) {
+        for (task_id, saved) in pending {
+            if let Err(err) = self.recover_one(&task_id, saved).await {
+                tracing::warn!(task = task_id, error = %err, "could not finish a verification cut short by a restart");
+                let id = short_id(&task_id);
+                let _ = self.stuck(
+                    &task_id,
+                    format!(
+                        "Verification of {id} was cut short by a daemon restart and could not be finished or started again ({}). Verify it again: `capi task verify {id}`.",
+                        err.body.message
+                    ),
+                );
+            }
+        }
+    }
+
+    async fn recover_one(
+        self: &Arc<Self>,
+        task_id: &str,
+        saved: Saved,
+    ) -> Result<(), CaptainError> {
+        let Ok(got) = self.store.query(|c| c.task_get(task_id)) else {
+            self.saved.forget(task_id);
+            return Ok(());
+        };
+        let task = got.task.task;
+        if task.archived_at.is_some()
+            || matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled)
+            || self.lock().in_flight.contains_key(task_id)
+        {
+            self.saved.forget(task_id);
+            return Ok(());
+        }
+        let verdicts: HashMap<String, Verdict> = self
+            .store
+            .query(|c| c.verdict_list(task_id))?
+            .into_iter()
+            .filter_map(|v| {
+                let r = v.verifier_run_id.clone()?;
+                saved.runs.contains(&r).then_some((r, v))
+            })
+            .collect();
+        let answered =
+            !saved.runs.is_empty() && saved.runs.iter().all(|r| verdicts.contains_key(r));
+        if answered {
+            let place = self.worktrees.place(task_id).await?;
+            let unchanged = match &saved.before {
+                Some(b) => self.worktrees.state_of(&place).await == *b,
+                None => true,
+            };
+            if unchanged {
+                tracing::info!(
+                    task = task_id,
+                    "judging a verification a daemon restart cut short"
+                );
+                let panel = Panel {
+                    id: 0,
+                    runs: saved.runs,
+                    verdicts,
+                    silent: HashSet::new(),
+                    models: saved.models,
+                    brief: String::new(),
+                    before: saved.before.unwrap_or_default(),
+                    retried: true,
+                    started: Instant::now(),
+                    starting: false,
+                };
+                let out = self.judged(task_id, &panel).await;
+                self.saved.forget(task_id);
+                return out;
+            }
+        }
+        tracing::info!(
+            task = task_id,
+            "verifying again after a daemon restart cut it short"
+        );
+        self.saved.forget(task_id);
+        let models = (!saved.models.is_empty()).then_some(saved.models);
+        self.verify(task_id, None, models.as_deref())
+            .await
+            .map(|_| ())
+    }
+
     /// A verifier changed the worktree it was judging: its verdict counts for nothing.
     fn void(&self, task_id: &str) -> Result<(), CaptainError> {
         let id = short_id(task_id);
         self.stuck(
             task_id,
             format!(
-                "A verifier changed the worktree of {id} (its HEAD or files differ from when it started), so its verdict is void. Look at `git status` there, undo what it did, and verify again (`capi task verify {id}`)."
+                "The worktree of {id} changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at `git status` and `git log` there, undo what should not be there, and verify again (`capi task verify {id}`)."
             ),
         )
     }
@@ -982,23 +1162,32 @@ impl Verify {
         base_sha: Option<&str>,
         commands: &[String],
     ) -> Result<String, CaptainError> {
-        let (evidence, task_brief) = self.store.query(|c| {
+        let (evidence, typed, task_brief) = self.store.query(|c| {
             let history = c.task_history(&HistoryParams {
                 id: task.id.clone(),
                 limit: Some(200),
                 cursor: None,
             })?;
-            let evidence: Vec<String> = history
+            let logged: Vec<String> = history
                 .items
                 .into_iter()
                 .filter(|i| i.kind == "task.logged")
-                .filter_map(|i| {
-                    i.text
-                        .strip_prefix("evidence:")
+                .map(|i| i.text)
+                .collect();
+            let evidence: Vec<String> = logged
+                .iter()
+                .filter_map(|t| {
+                    t.strip_prefix("evidence:")
                         .map(|e| format!("- {}", e.trim()))
                 })
                 .collect();
-            Ok((evidence, c.task_brief(&task.id)?.brief))
+            let typed: Vec<String> = logged
+                .iter()
+                .filter_map(|t| t.strip_prefix("note: "))
+                .filter(|t| t.starts_with(TYPED_MARK))
+                .map(|t| format!("- {t}"))
+                .collect();
+            Ok((evidence, typed, c.task_brief(&task.id)?.brief))
         })?;
         let check = [
             "## How to check".to_owned(),
@@ -1009,7 +1198,8 @@ impl Verify {
             if base_sha.is_none() {
                 "- There is no repository, so no build or test commands.".to_owned()
             } else if commands.is_empty() {
-                "- No verify commands are configured for this repository.".to_owned()
+                // Dogfood #305: nobody ran the repository's own linters and the PR would fail them.
+                "- No verify commands are configured for this repository. If the worker's evidence names none of the repository's own checks (the linters, formatters and tests its config sets), run the ones that only read (e.g. a linter without --fix) and say in the summary what they report.".to_owned()
             } else {
                 format!(
                     "- These already passed here: {}.",
@@ -1044,9 +1234,22 @@ impl Verify {
                 "Another agent did this task in this directory (its git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned()
             },
             format!("## The task as the worker got it\n\n{task_brief}"),
+            // Dogfood #302: the person told the worker in its terminal to drop an example; the
+            // verifier never saw it and returned partial for the missing example.
+            if typed.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal while working on the task. Where it narrows or changes the brief or a criterion, judge against the person's words.\n{}",
+                    typed.join("\n")
+                )
+            },
             check,
             report,
         ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
         .join("\n\n"))
     }
 }
@@ -1094,6 +1297,10 @@ impl Domain for Verify {
             .bus
             .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
         self.lock().subs.extend([on_commit, on_run]);
+        let pending = self.saved.load();
+        if !pending.is_empty() {
+            tokio::spawn(Arc::clone(&self).recover(pending));
+        }
         Box::pin(async { Ok(()) })
     }
 
@@ -1147,6 +1354,7 @@ mod tests {
                 id: run_id.to_owned(),
                 role: captain_protocol::Role::Verifier,
                 task_id: Some(task.to_owned()),
+                trial_id: None,
             }),
         }
     }
@@ -1367,5 +1575,36 @@ mod tests {
             ["haiku", "sonnet", "opus"]
         );
         assert!(verifier_models(Some("a"), Some(&list), "x").is_err());
+    }
+
+    #[tokio::test]
+    async fn the_brief_quotes_what_the_person_typed_in_a_terminal() {
+        let h = Harness::new(true).await;
+        let t = task(&h).await;
+        let typed = format!("{TYPED_MARK} worker r_1 (take-over): one example is enough");
+        h.ok("task.log", json!({"id": t, "kind": "note", "text": typed}))
+            .await;
+        h.ok(
+            "task.log",
+            json!({"id": t, "kind": "note", "text": "other note"}),
+        )
+        .await;
+        let task = h.store.query(|c| c.task_get(&t)).unwrap().task.task;
+        let brief = h.domains.verify.brief(&task, Some("abc"), &[]).unwrap();
+        assert!(
+            brief.contains("## What the person told the agents directly"),
+            "{brief}"
+        );
+        assert!(brief.contains(&format!("- {typed}")), "{brief}");
+        assert!(!brief.contains("other note"), "{brief}");
+        let plain = task_without_notes(&h).await;
+        let brief = h.domains.verify.brief(&plain, Some("abc"), &[]).unwrap();
+        assert!(!brief.contains("told the agents directly"), "{brief}");
+        assert!(!brief.contains("\n\n\n"), "{brief}");
+    }
+
+    async fn task_without_notes(h: &Harness) -> Task {
+        let t = task(h).await;
+        h.store.query(|c| c.task_get(&t)).unwrap().task.task
     }
 }

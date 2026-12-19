@@ -5,6 +5,7 @@ pub mod launch;
 pub mod role_prompt;
 pub mod sandbox;
 pub mod screen;
+pub mod session_log;
 pub mod settings;
 pub mod tool_summary;
 pub mod translate;
@@ -14,7 +15,7 @@ use serde_json::json;
 use crate::types::{
     Adapter, ApprovalDecision, Approvals, Capabilities, InboxFrame, InboxMessage, LaunchKind,
     LaunchPlan, MessageSource, PlanError, Priority, RawSignal, RunContext, ScreenProbe, SendAction,
-    SignalSource, SpawnSpec,
+    SessionStep, SignalSource, SpawnSpec,
 };
 
 /// Strip ESC and other C0/C1 controls: an embedded `ESC[201~` would end a bracketed paste early.
@@ -167,5 +168,18 @@ impl Adapter for ClaudeCode {
 
     fn forget(&self, run_id: &str) {
         self.translator.forget(run_id);
+    }
+
+    fn session_log_paths(
+        &self,
+        env: &std::collections::BTreeMap<String, String>,
+        cwd: &str,
+        session_ref: &str,
+    ) -> Vec<std::path::PathBuf> {
+        session_log::log_paths(env, cwd, session_ref)
+    }
+
+    fn session_steps(&self, log: &str) -> Vec<SessionStep> {
+        session_log::steps(log)
     }
 }

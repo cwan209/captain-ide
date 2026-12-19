@@ -1,7 +1,8 @@
 // The plan review of the v2 task page (V2-RUST §4, old cases tui-plan-tab and tui-plan-comments):
 // PLAN.md rendered and as source, plan-tree facts only, Confluence-style comments on lines and
 // nodes, reply, resolve/reopen, orphaned threads, `y` twice approves and warns about open comments,
-// and a refused approval says what each node lacks. Tab 2 of `capi panel task <root>` in a real
+// and a leaf missing acceptance is named at the first `y`
+// (plan-approve-confirm.test.ts). Tab 2 of `capi panel task <root>` in a real
 // pty against a real daemon.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -76,6 +77,27 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await p.waitFor('**Done when**');
     });
 
+    test('w opens the prose in $EDITOR and saves what it wrote', async () => {
+      // Audit 12/19 (TUI.md §3): plan.setProse had no way in from the TUI.
+      const w = await world({ agents: { captain: 'idle' } });
+      const { root } = await draftTree(w);
+      const editor = join(w.home, 'editor.sh');
+      writeFileSync(editor, '#!/bin/sh\nprintf "先做接口，再做页面。\\n" > "$1"\n', {
+        mode: 0o755,
+      });
+      const p = await openPlan(
+        ptyCapi(w, ['panel', 'task', root.id], { cols: 120, rows: 40 }, { EDITOR: editor }),
+      );
+      await p.waitFor('还没有计划说明。');
+      p.write('w');
+      await p.waitFor('先做接口，再做页面。');
+      const plan = await until(async () => {
+        const g = await w.capJson<{ plan: { prose: string } | null }>`plan get ${root.id}`;
+        return g.plan?.prose.includes('先做接口') ? g.plan : undefined;
+      });
+      expect(plan.prose.trim()).toBe('先做接口，再做页面。');
+    });
+
     test('PLAN.md rendered and as source, plan tree facts, y y approves', async () => {
       const w = await world({ agents: { captain: 'idle' } });
       const { root, a } = await draftTree(w);
@@ -125,15 +147,23 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       p.kill();
     });
 
-    test('a refused approval lists what each node lacks', async () => {
+    test('a long Chinese comment wraps in the input and keeps its first characters', async () => {
+      // #307 (v2 dogfood r2): the one-row input scrolled its start out of sight.
       const w = await world({ agents: { captain: 'idle' } });
-      const { task: root } = await w.capJson<{ task: Task }>`task new ${'导出'} --phase draft`;
-      await w.capJson`task new ${'格式'} --parent ${root.id} --brief ${'csv'}`;
-      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 160, rows: 40 }));
-      await p.waitFor('📝 格式');
-      p.write('yy');
-      await p.waitFor('批准被拒：「格式」缺完成条件');
-      expect((await getTask(w, root.id)).phase).toBe('draft');
+      const { root } = await draftTree(w);
+      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 120, rows: 40 }));
+      await p.waitFor('重试三次再报错');
+      click(p, '重试三次再报错');
+      p.write('c');
+      await p.waitFor('评论「重试三次再报错」');
+      const long = `请改树：${'文档和示例不用等实现做完'.repeat(6)}`;
+      p.write(long);
+      const s = await p.waitFor((t) => t.includes('请改树：') && t.includes('实现做完'));
+      expect(s).toContain('评论「重试三次再报错」：请改树：');
+      p.write('\r');
+      await until(async () =>
+        (await threads(w, root.id)).some((t) => t.comments[0]?.body === long) ? true : undefined,
+      );
       p.kill();
     });
 

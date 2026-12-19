@@ -241,17 +241,17 @@ impl Code {
         Arc::new(Self { store, worktrees })
     }
 
-    fn opts(&self, timeout: Option<Duration>) -> GitOptions {
+    fn opts(&self, cwd: &str, timeout: Option<Duration>) -> GitOptions {
         GitOptions {
             timeout,
-            ..self.worktrees.git_options()
+            ..self.worktrees.git_options(Path::new(cwd))
         }
     }
 
     async fn g(&self, cwd: &str, args: &[&str]) -> Result<String, CaptainError> {
         let mut all = vec!["--literal-pathspecs"];
         all.extend_from_slice(args);
-        git_ok(Path::new(cwd), &all, &self.opts(None))
+        git_ok(Path::new(cwd), &all, &self.opts(cwd, None))
             .await
             .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))
     }
@@ -264,42 +264,13 @@ impl Code {
     ) -> crate::domains::proc::Output {
         let mut all = vec!["--literal-pathspecs"];
         all.extend_from_slice(args);
-        git(Path::new(cwd), &all, &self.opts(timeout)).await
+        git(Path::new(cwd), &all, &self.opts(cwd, timeout)).await
     }
 
-    /// `-c` overrides that switch off every filter driver the repository configures. Reading a
-    /// working tree may run a clean filter, and the agent can write the repository's config.
+    /// `-c` overrides that switch off every filter driver configured: reading a working tree may
+    /// run a clean filter.
     async fn no_filters(&self, cwd: &str) -> Vec<String> {
-        let r = git(
-            Path::new(cwd),
-            &["config", "--name-only", "--get-regexp", "^filter\\."],
-            &self.opts(None),
-        )
-        .await;
-        let mut names = BTreeSet::new();
-        for key in r.stdout.split('\n') {
-            let key = key.trim();
-            if let Some(rest) = key.strip_prefix("filter.")
-                && let Some((name, last)) = rest.rsplit_once('.')
-                && !name.is_empty()
-                && !last.is_empty()
-            {
-                names.insert(name.to_owned());
-            }
-        }
-        names
-            .into_iter()
-            .flat_map(|n| {
-                let mut out = Vec::new();
-                for k in ["clean", "smudge", "process"] {
-                    out.push("-c".to_owned());
-                    out.push(format!("filter.{n}.{k}="));
-                }
-                out.push("-c".to_owned());
-                out.push(format!("filter.{n}.required=false"));
-                out
-            })
-            .collect()
+        self.worktrees.no_filters(Path::new(cwd)).await
     }
 
     // --- code.diff -------------------------------------------------------------------------------
@@ -309,6 +280,11 @@ impl Code {
         let path = p.path.as_deref().map(clean_rel).transpose()?;
         let max = p.max_bytes.unwrap_or(CODE_DEFAULT_MAX_BYTES);
         if self.worktrees.is_plain(&task.id)? {
+            let dir = self.worktrees.plain_path_of(&task.id)?.unwrap_or_default();
+            let note = format!(
+                "this tree works in no repository, so there is no diff; its files are in {dir} (capi code tree {})",
+                task.id
+            );
             return Ok(CodeDiff {
                 task_id: task.id,
                 view: DiffView::None,
@@ -319,7 +295,7 @@ impl Code {
                 overlaps: Vec::new(),
                 patch: None,
                 truncated: false,
-                note: Some("this tree works in no repository: no diff; its files are in its directory (code.tree)".into()),
+                note: Some(note),
             });
         }
         // A tree lives in one repository (§15.1): the task's own.
@@ -352,6 +328,86 @@ impl Code {
             (out.patch, out.truncated) = self.patch_of(&c, &path, max).await?;
         }
         Ok(out)
+    }
+
+    /// A diff outside a task's own view, in the same shape (`trial.diff`, §21.3): `base` against
+    /// `head` in `cwd`, or against the working tree of `cwd` when `head` is `None`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn range_diff(
+        &self,
+        task_id: &str,
+        cwd: &str,
+        base: &str,
+        head: Option<&str>,
+        path: Option<&str>,
+        max_bytes: Option<usize>,
+        note: Option<String>,
+    ) -> Result<CodeDiff, CaptainError> {
+        let path = path.map(clean_rel).transpose()?;
+        let max = max_bytes.unwrap_or(CODE_DEFAULT_MAX_BYTES);
+        let (view, mut files) = match head {
+            Some(h) => (
+                DiffView::Branch,
+                self.list_files(cwd, &[base, h], false).await?,
+            ),
+            None => (
+                DiffView::Worktree,
+                self.list_files(cwd, &[base], true).await?,
+            ),
+        };
+        if head.is_none() {
+            files.extend(self.untracked(cwd).await?);
+        }
+        let c = Computed {
+            view,
+            cwd: cwd.to_owned(),
+            base: Some(base.to_owned()),
+            head: head.map(str::to_owned),
+            files,
+            note,
+        };
+        let mut out = CodeDiff {
+            task_id: task_id.to_owned(),
+            view: c.view,
+            base: c.base.clone(),
+            head: c.head.clone().or_else(|| Some("worktree".to_owned())),
+            files: c.files.clone(),
+            pending: Vec::new(),
+            overlaps: Vec::new(),
+            patch: None,
+            truncated: false,
+            note: c.note.clone(),
+        };
+        (out.patch, out.truncated) = match path {
+            Some(path) => self.patch_of(&c, &path, max).await?,
+            None => self.whole_patch(&c, max).await?,
+        };
+        Ok(out)
+    }
+
+    /// Every text file's patch, in file order, cut at `max` bytes: a trial comparison (§21.2) is
+    /// read whole, where a task's diff is read a file at a time.
+    async fn whole_patch(
+        &self,
+        c: &Computed,
+        max: usize,
+    ) -> Result<(Option<String>, bool), CaptainError> {
+        let mut out = String::new();
+        for f in c.files.iter().filter(|f| !f.binary) {
+            let left = max.saturating_sub(out.len());
+            if left == 0 {
+                return Ok((Some(out), true));
+            }
+            let (text, cut) = self.patch_of(c, &f.path, left).await?;
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(text.as_deref().unwrap_or_default());
+            if cut {
+                return Ok((Some(out), true));
+            }
+        }
+        Ok((Some(out), false))
     }
 
     /// The task's children that have had a worktree: the ones with a branch to show.
@@ -620,7 +676,7 @@ impl Code {
             args.push(fmt);
             args.push("-z");
             args.extend_from_slice(range);
-            let opts = self.opts(None);
+            let opts = self.opts(cwd, None);
             async move {
                 git_ok(Path::new(cwd), &args, &opts)
                     .await
@@ -721,7 +777,7 @@ impl Code {
                 &f.path,
             ]);
             // --no-index exits 1 when the files differ, which is the point here.
-            let r = git(Path::new(&c.cwd), &args, &self.opts(None)).await;
+            let r = git(Path::new(&c.cwd), &args, &self.opts(&c.cwd, None)).await;
             if r.code > 1 {
                 return Err(CaptainError::new(
                     ErrorCode::Internal,
@@ -748,7 +804,7 @@ impl Code {
                 args.push(old);
             }
             args.push(&f.path);
-            git_ok(Path::new(&c.cwd), &args, &self.opts(None))
+            git_ok(Path::new(&c.cwd), &args, &self.opts(&c.cwd, None))
                 .await
                 .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?
         };

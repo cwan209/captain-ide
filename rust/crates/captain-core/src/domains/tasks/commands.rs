@@ -303,7 +303,7 @@ fn cas_load(conn: &Connection, r: &str, expect_version: i64) -> Result<Task> {
     Ok(task)
 }
 
-fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Result<()> {
+pub(crate) fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Result<()> {
     let Some((b, a)) = diff(&to_obj(before)?, &to_obj(after)?) else {
         return Ok(());
     };
@@ -314,6 +314,34 @@ fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Res
         &before.id,
         object(json!({ "before": b, "after": a })),
     )?;
+    Ok(())
+}
+
+/// Still to be worked on: not done or cancelled.
+const fn is_open(i: TaskIntent) -> bool {
+    !matches!(i, TaskIntent::Done | TaskIntent::Cancelled)
+}
+
+/// A done task can't hold open work (#254: a subtask reopened under a done tree sat ⚪ forever, the
+/// root stayed ✅ and nothing scheduled it). Reopening or adding work under it reopens each done
+/// ancestor, so its leader and the scheduler pick the tree up again. Cancelled ones stay: someone
+/// decided against that work.
+fn reopen_done_ancestors(tx: &mut Tx<'_>, task: &Task) -> Result<()> {
+    let mut at = task.parent_id.clone();
+    while let Some(id) = at.take() {
+        let before = load_task(tx.conn, &id)?;
+        at.clone_from(&before.parent_id);
+        if before.intent != TaskIntent::Done {
+            continue;
+        }
+        let after = Task {
+            intent: TaskIntent::Todo,
+            version: before.version + 1,
+            updated_at: tx.now().to_owned(),
+            ..before.clone()
+        };
+        write_change(tx, "task.updated", &before, &after)?;
+    }
     Ok(())
 }
 
@@ -617,6 +645,9 @@ impl Core {
                 ..merged
             };
             write_change(tx, "task.updated", &before, &after)?;
+            if is_open(after.intent) && !is_open(before.intent) {
+                reopen_done_ancestors(tx, &after)?;
+            }
             Ok(UpdateResult {
                 task: after,
                 changed: true,
@@ -1257,6 +1288,7 @@ impl Core {
                 &[&tasks_json],
             )?;
             execute(conn, "DELETE FROM trials WHERE task_id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
+            crate::domains::wiki::forget_tasks(conn, &tasks_json)?;
             execute(conn, "DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
 
             let log_paths: Vec<String> = runs.iter().map(|r| r.log_path.clone()).collect();

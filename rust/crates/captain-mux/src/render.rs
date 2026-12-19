@@ -151,6 +151,11 @@ fn unicode_width(ch: char) -> u16 {
     if wide { 2 } else { 1 }
 }
 
+/// Cells `s` takes in the status bar.
+pub(crate) fn str_width(s: &str) -> u16 {
+    s.chars().map(unicode_width).fold(0, u16::saturating_add)
+}
+
 /// Grid sizes are bounded by the pane rectangle (u16), so saturating never changes a real value.
 pub(crate) fn sat_u16(v: usize) -> u16 {
     u16::try_from(v).unwrap_or(u16::MAX)

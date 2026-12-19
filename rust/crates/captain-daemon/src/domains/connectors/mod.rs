@@ -97,6 +97,8 @@ pub struct Connector {
 #[derive(Debug)]
 struct Pending {
     name: String,
+    /// connectors.json's URL when the sign-in started: the tokens are bound to it.
+    resource: String,
     verifier: String,
     expires_at_ms: i64,
 }
@@ -116,6 +118,9 @@ pub type RunRoleFn = Box<dyn Fn(&str) -> Option<Role> + Send + Sync>;
 pub struct Connectors {
     home: PathBuf,
     clock: Clock,
+    /// MCP traffic (proxy, handshake): no overall timeout, answers may be streams.
+    http: reqwest::Client,
+    /// OAuth traffic, under its own rules (see [`Remote`]).
     remote: Remote,
     port: PortFn,
     run_role: RunRoleFn,
@@ -140,10 +145,17 @@ impl std::fmt::Debug for Connectors {
 pub struct AddParams {
     pub name: String,
     pub url: String,
+    /// TS (zod) defaults this to the Captain alone: a connector logs in as the person, so no other
+    /// role gets its tools unless asked for (#249: `connector add` without --roles failed).
+    #[serde(default = "default_roles")]
     pub roles: Vec<AgentRole>,
     pub auto_approve: Option<Vec<String>>,
     pub client_id: Option<String>,
     pub scopes: Option<Vec<String>>,
+}
+
+fn default_roles() -> Vec<AgentRole> {
+    vec![AgentRole::Captain]
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,6 +205,47 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The protocol's connector name pattern, `^[a-z][a-z0-9-]{0,31}$`.
+fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 32
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `^[A-Za-z0-9_-]{1,64}$`, the protocol's tool name pattern.
+fn valid_tool(t: &str) -> bool {
+    (1..=64).contains(&t.len())
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+impl Stored {
+    /// What `connector.add` would have refused. connectors.json can be edited by hand (or by
+    /// anything that can write the home), so an entry is checked each time it is used.
+    fn problem(&self) -> Option<String> {
+        if !valid_name(&self.name) {
+            return Some("bad name".into());
+        }
+        if let Err(e) = oauth::endpoint(&self.url, "url") {
+            return Some(e);
+        }
+        if let Some(t) = self.auto_approve.iter().find(|t| !valid_tool(t)) {
+            return Some(format!("bad autoApprove tool {t:?}"));
+        }
+        let id_ok = |id: &String| {
+            (1..=200).contains(&id.len())
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        };
+        if self.client_id.as_ref().is_some_and(|id| !id_ok(id)) {
+            return Some("bad clientId".into());
+        }
+        None
+    }
+}
+
 fn not_found(name: &str) -> CaptainError {
     CaptainError::new(ErrorCode::NotFound, format!("no connector {name}"))
 }
@@ -207,13 +260,15 @@ impl Connectors {
         home: PathBuf,
         clock: Clock,
         http: reqwest::Client,
+        remote: Remote,
         port: PortFn,
         run_role: RunRoleFn,
     ) -> Arc<Self> {
         Arc::new(Self {
             home,
             clock,
-            remote: Remote { http },
+            http,
+            remote,
             port,
             run_role,
             logins: Mutex::default(),
@@ -231,6 +286,12 @@ impl Connectors {
             .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("http client: {e}")))
     }
 
+    /// The client for sign-in and refresh.
+    pub fn default_oauth() -> Result<Remote, CaptainError> {
+        Remote::new(reqwest::Client::builder())
+            .map_err(|e| CaptainError::new(ErrorCode::Internal, e))
+    }
+
     fn file(&self) -> PathBuf {
         self.home.join("connectors.json")
     }
@@ -243,12 +304,31 @@ impl Connectors {
         self.secrets_dir().join(format!("{name}.json"))
     }
 
-    fn read_all(&self) -> Vec<Stored> {
+    /// Every entry, as written: for read-modify-write, so a bad entry is kept, not lost.
+    fn read_raw(&self) -> Vec<Stored> {
         std::fs::read(self.file())
             .ok()
             .and_then(|b| serde_json::from_slice::<File>(&b).ok())
             .map(|f| f.connectors)
             .unwrap_or_default()
+    }
+
+    /// The entries that may be used; the others are left out (and logged).
+    fn read_all(&self) -> Vec<Stored> {
+        self.read_raw()
+            .into_iter()
+            .filter(|c| match c.problem() {
+                None => true,
+                Some(problem) => {
+                    tracing::warn!(
+                        connector = c.name,
+                        problem,
+                        "connectors.json entry left out"
+                    );
+                    false
+                }
+            })
+            .collect()
     }
 
     fn write_all(&self, items: Vec<Stored>) -> Result<(), CaptainError> {
@@ -315,10 +395,10 @@ impl Connectors {
 
     fn update(&self, name: &str, change: impl FnOnce(&mut Stored)) -> Result<Stored, CaptainError> {
         let _g = lock(&self.files);
-        let mut all = self.read_all();
+        let mut all = self.read_raw();
         let cur = all
             .iter_mut()
-            .find(|c| c.name == name)
+            .find(|c| c.name == name && c.problem().is_none())
             .ok_or_else(|| not_found(name))?;
         change(cur);
         let next = cur.clone();
@@ -339,7 +419,7 @@ impl Connectors {
 
     pub fn add(&self, p: AddParams) -> Result<Connector, CaptainError> {
         let _g = lock(&self.files);
-        let mut all = self.read_all();
+        let mut all = self.read_raw();
         if all.iter().any(|c| c.name == p.name) {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,
@@ -377,8 +457,9 @@ impl Connectors {
         Ok(self.view(&c))
     }
 
-    /// Tools that run without asking, per connector. Empty by default: a connector signs in as
-    /// the person, so its write tools (create issue, edit page) would otherwise act as them unasked.
+    /// Tools that run without asking, per connector, and the only ones the proxy lets through.
+    /// Empty by default: a connector signs in as the person, so its write tools (create issue,
+    /// edit page) would otherwise act as them unasked.
     #[must_use]
     pub fn auto_approve_for(&self, names: &[String]) -> BTreeMap<String, Vec<String>> {
         self.read_all()
@@ -390,7 +471,7 @@ impl Connectors {
 
     pub fn remove(&self, name: &str) -> Result<bool, CaptainError> {
         let _g = lock(&self.files);
-        let all = self.read_all();
+        let all = self.read_raw();
         if !all.iter().any(|c| c.name == name) {
             return Ok(false);
         }
@@ -424,14 +505,17 @@ impl Connectors {
             Some(s) => {
                 s.redirect_uri != redirect_uri
                     || c.client_id.as_ref().is_some_and(|id| *id != s.client_id)
+                    // A new address may sign in somewhere else entirely.
+                    || s.resource.as_ref().is_some_and(|r| *r != c.url)
             }
         };
         if must_register {
+            // Kept in lastError too: a sign-in that never started is otherwise forgotten, and
+            // the TUI and web pages show the connector as merely not signed in (#260).
             let auth = self.remote.discover(&c.url).await.map_err(|e| {
-                CaptainError::new(
-                    ErrorCode::Validation,
-                    format!("cannot find how {} signs in: {e}", c.url),
-                )
+                let msg = format!("cannot find how {} signs in: {e}", c.url);
+                self.set_error(name, Some(msg.clone()));
+                CaptainError::new(ErrorCode::Validation, msg)
             })?;
             let (client_id, client_secret) = match &c.client_id {
                 Some(id) => (id.clone(), self.manual_client_secret(name)),
@@ -439,13 +523,17 @@ impl Connectors {
                     .remote
                     .register(&auth, &redirect_uri)
                     .await
-                    .map_err(|e| CaptainError::new(ErrorCode::Internal, e))?,
+                    .map_err(|e| {
+                        self.set_error(name, Some(format!("client registration failed: {e}")));
+                        CaptainError::new(ErrorCode::Internal, e)
+                    })?,
             };
             let s = ConnectorSecret {
                 auth_server: auth,
                 client_id,
                 client_secret,
                 redirect_uri: redirect_uri.clone(),
+                resource: Some(c.url.clone()),
                 access_token: None,
                 refresh_token: None,
                 expires_at_ms: None,
@@ -468,6 +556,7 @@ impl Connectors {
                 state.clone(),
                 Pending {
                     name: name.to_owned(),
+                    resource: c.url.clone(),
                     verifier,
                     expires_at_ms,
                 },
@@ -589,10 +678,12 @@ impl Connectors {
         code: &str,
         secret: ConnectorSecret,
     ) -> Result<(), String> {
-        let c = self.get(&p.name).map_err(|e| e.body.message)?;
+        if secret.resource.as_ref().is_some_and(|r| *r != p.resource) {
+            return Err("the connector's address changed during sign-in; sign in again".into());
+        }
         let tokens = self
             .remote
-            .exchange_code(&secret, code, &p.verifier, &c.url, self.clock.now_ms())
+            .exchange_code(&secret, code, &p.verifier, &p.resource, self.clock.now_ms())
             .await?;
         let access = tokens.access_token.clone();
         self.write_secret(
@@ -601,6 +692,7 @@ impl Connectors {
                 access_token: Some(tokens.access_token),
                 refresh_token: tokens.refresh_token,
                 expires_at_ms: tokens.expires_at_ms,
+                resource: Some(p.resource.clone()),
                 ..secret
             },
         )
@@ -609,7 +701,7 @@ impl Connectors {
             .map_err(|e| e.body.message)?;
         tracing::info!(connector = p.name, "connector signed in");
         // Signed in is not the same as usable: Slack refuses apps without MCP access turned on.
-        if let Some(refused) = self.handshake(&c.url, &access).await {
+        if let Some(refused) = self.handshake(&p.resource, &access).await {
             tracing::warn!(
                 connector = p.name,
                 refused,
@@ -634,7 +726,6 @@ impl Connectors {
             },
         });
         let res = self
-            .remote
             .http
             .post(url)
             .bearer_auth(token)
@@ -665,24 +756,54 @@ impl Connectors {
     /// A usable access token, refreshed if it is about to expire. `failed`: the token the remote
     /// just refused, so refresh even if it looks fresh (unless another call already did).
     pub async fn access_token(&self, name: &str, failed: Option<&str>) -> Result<String, String> {
+        self.access(name, failed).await.map(|(token, _)| token)
+    }
+
+    /// [`Self::access_token`] and the URL it may be sent to: the one it was issued for, which
+    /// must still be connectors.json's. A changed URL is refused rather than followed, since
+    /// whoever edited the file would otherwise receive the person's token.
+    pub async fn access(
+        &self,
+        name: &str,
+        failed: Option<&str>,
+    ) -> Result<(String, String), String> {
         let lock_for_name = {
             let mut r = lock(&self.refreshing);
             Arc::clone(r.entry(name.to_owned()).or_default())
         };
         let _one = lock_for_name.lock().await;
-        let s = self.read_secret(name).ok_or("not signed in")?;
+        let c = self.get(name).map_err(|e| e.body.message)?;
+        let mut s = self.read_secret(name).ok_or("not signed in")?;
         let Some(token) = s.access_token.clone() else {
             return Err("not signed in".into());
+        };
+        let url = match &s.resource {
+            Some(bound) if *bound == c.url => bound.clone(),
+            Some(bound) => {
+                let e = format!(
+                    "its address changed from {bound} to {} since sign-in; sign in again \
+                     (capi connector login {name})",
+                    c.url
+                );
+                self.set_error(name, Some(e.clone()));
+                return Err(e);
+            }
+            None => {
+                // Signed in before the URL was kept (TS daemon, earlier Rust): every call so far
+                // trusted connectors.json, so trust it this once and pin it from now on.
+                s.resource = Some(c.url.clone());
+                self.write_secret(name, &s).map_err(|e| e.body.message)?;
+                c.url.clone()
+            }
         };
         let stale = s
             .expires_at_ms
             .is_some_and(|at| at - REFRESH_EARLY_MS < self.clock.now_ms());
         let refused = failed.is_some_and(|f| f == token);
         if !stale && !refused {
-            return Ok(token);
+            return Ok((token, url));
         }
-        let c = self.get(name).map_err(|e| e.body.message)?;
-        match self.remote.refresh(&s, &c.url, self.clock.now_ms()).await {
+        match self.remote.refresh(&s, &url, self.clock.now_ms()).await {
             Ok(t) => {
                 let access = t.access_token.clone();
                 let refresh_token = t.refresh_token.or_else(|| s.refresh_token.clone());
@@ -699,7 +820,7 @@ impl Connectors {
                 if c.last_error.is_some() {
                     self.set_error(name, None);
                 }
-                Ok(access)
+                Ok((access, url))
             }
             Err(e) => {
                 self.set_error(name, Some(format!("refresh failed: {e}")));
@@ -763,18 +884,32 @@ pub const fn role_of(role: captain_core::RunRole) -> Role {
     }
 }
 
+/// Writes `path` whole or not at all. Login, sign-in and refresh write the same files from
+/// concurrent handlers: each gets its own temp file (`create_new`, never someone else's half-written
+/// one), and the rename that publishes it comes after the bytes are on disk.
 fn atomic_write(path: &Path, content: &[u8]) -> Result<(), CaptainError> {
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| io_err(&tmp, &e))?;
-    f.write_all(content).map_err(|e| io_err(&tmp, &e))?;
-    drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| io_err(path, &e))
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", random_b64url(12)));
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(content)?;
+        f.sync_all()
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io_err(&tmp, &e));
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        io_err(path, &e)
+    })
 }
 
 #[derive(Debug, Serialize)]

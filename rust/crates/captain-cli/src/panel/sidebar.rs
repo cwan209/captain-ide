@@ -5,9 +5,10 @@
 
 use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use captain_client::CallOptions;
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -16,7 +17,11 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
+use super::buttons::Bar;
 use super::model::{Data, Node, icon_of};
+use std::fmt::Write as _;
+
+mod buttons;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -26,6 +31,7 @@ pub enum Action {
     StopRun,
     Archive,
     Delete,
+    ArchiveForce,
 }
 
 impl Action {
@@ -37,6 +43,7 @@ impl Action {
             Self::StopRun => "停止 agent",
             Self::Archive => "归档（整棵，可恢复）",
             Self::Delete => "删除（整棵，不可恢复）",
+            Self::ArchiveForce => "归档，丢弃没提交的改动",
         }
     }
 }
@@ -69,6 +76,10 @@ pub enum Effect {
     },
     /// Show the task's window (the mux does it; without one, the tree expands here).
     OpenTask(String),
+    /// Open the new-main-task form in a window of its own (what `^b c` does).
+    NewTask,
+    /// Answer this ask here: it belongs to no task, so no window has it.
+    Answer(String),
     Quit,
 }
 
@@ -80,7 +91,17 @@ pub struct Sidebar {
     pub notice: Option<Notice>,
     /// Row y → task id, from the last draw (mouse hits).
     hits: Vec<(u16, String)>,
+    /// The 🙋 等你 row selected (an ask id): ↓ past the last task goes into that list (#263).
+    ask_sel: Option<String>,
+    /// Row y → ask id, from the last draw.
+    ask_hits: Vec<(u16, String)>,
+    /// The last left click: row, time, and whether it folded or unfolded a tree.
+    last_click: Option<(u16, Instant, bool)>,
     watch: Watch,
+    /// The button rows of the last draw.
+    bars: [Bar; 2],
+    /// The menu's top border row, from the last draw.
+    menu_y: u16,
 }
 
 /// What the person has already been told about: new asks and finished main tasks ring the
@@ -160,9 +181,34 @@ fn rows<'a>(d: &'a Data, expanded: &HashSet<String>) -> Vec<(usize, &'a Node)> {
     out
 }
 
+/// Marks a notice about the lost daemon: it goes away by itself once the panel is connected again.
+pub const OFFLINE: &str = "没连上 captaind";
+
+/// A notice that only said the daemon was gone is stale once the panel is connected again (#264).
+#[must_use]
+pub fn stale_offline(n: Option<&Notice>, d: &Data) -> bool {
+    d.connected && n.is_some_and(|n| n.lines.iter().any(|l| l.contains(OFFLINE)))
+}
+
 /// Error text, whole: message, hint, then each failing field on its own line.
 #[must_use]
 pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
+    if e.body.code == ErrorCode::DaemonUnavailable {
+        // The client's own English ("not connected to captaind") is not for the person (#264).
+        return vec![format!(
+            "{label}失败：{OFFLINE}。页面上是断开前的数据，连上后会自动刷新。"
+        )];
+    }
+    if let Some(dirty) = e
+        .body
+        .data
+        .as_ref()
+        .and_then(|d| d.get("dirtyWorktrees"))
+        .and_then(Value::as_array)
+        .filter(|d| !d.is_empty())
+    {
+        return dirty_lines(label, dirty);
+    }
     let mut lines = vec![format!("{label}失败：{}", e.body.message)];
     if let Some(h) = &e.body.hint {
         lines.push(format!("提示：{h}"));
@@ -198,9 +244,38 @@ pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
     lines
 }
 
+/// Archive or delete refused for uncommitted work (§5.9): say it in the person's words, what would
+/// be lost, and the TUI's way forward (the CLI's "pass --force" means nothing here, #253).
+fn dirty_lines(label: &str, dirty: &[Value]) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{label}失败：{} 个工作区有没提交的改动，归档会删掉工作区，这些改动会丢：",
+        dirty.len()
+    )];
+    for d in dirty {
+        let path = d.get("path").and_then(Value::as_str).unwrap_or("");
+        let files: Vec<&str> = d
+            .get("files")
+            .and_then(Value::as_array)
+            .map(|f| f.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let shown = files.iter().take(5).copied().collect::<Vec<_>>().join("、");
+        let more = if files.len() > 5 {
+            format!(" 等 {} 个", files.len())
+        } else {
+            String::new()
+        };
+        lines.push(format!("· {shown}{more}（{path}）"));
+    }
+    lines.push("要留着：先让 agent 提交。不要了：m 菜单选「归档，丢弃没提交的改动」".into());
+    lines
+}
+
 impl Sidebar {
     /// Desktop notifications for what changed in `d` (the host writes them to the terminal).
     pub fn notifications(&mut self, d: &Data) -> Vec<String> {
+        if stale_offline(self.notice.as_ref(), d) {
+            self.notice = None;
+        }
         self.watch.update(d)
     }
 
@@ -214,17 +289,53 @@ impl Sidebar {
     }
 
     fn move_sel(&mut self, d: &Data, delta: isize) {
-        let rs = rows(d, &self.expanded);
-        if rs.is_empty() {
+        let asks: Vec<&str> = d.asks().map(|a| a.id.as_str()).collect();
+        if let Some(at) = self
+            .ask_sel
+            .as_deref()
+            .and_then(|s| asks.iter().position(|a| *a == s))
+        {
+            match at.checked_add_signed(delta) {
+                Some(i) if i < asks.len() => self.ask_sel = Some(asks[i].to_owned()),
+                Some(_) => {}
+                // Up from the first ask: back to the last task.
+                None => self.ask_sel = None,
+            }
             return;
         }
+        self.ask_sel = None;
+        let rs = rows(d, &self.expanded);
         let cur = self
             .sel
             .as_ref()
             .and_then(|s| rs.iter().position(|(_, n)| &n.id == s))
             .unwrap_or(0);
+        if delta > 0
+            && cur + 1 >= rs.len()
+            && let Some(first) = asks.first()
+        {
+            self.ask_sel = Some((*first).to_owned());
+            return;
+        }
+        if rs.is_empty() {
+            return;
+        }
         let next = cur.saturating_add_signed(delta).min(rs.len() - 1);
         self.sel = Some(rs[next].1.id.clone());
+    }
+
+    /// The ask row selected, while it is still open.
+    fn selected_ask<'a>(&self, d: &'a Data) -> Option<&'a super::model::Ask> {
+        let id = self.ask_sel.as_deref()?;
+        d.asks().find(|a| a.id == id)
+    }
+
+    /// Opens the ask's tree in its window, on the ask's card.
+    fn open_ask(a: &super::model::Ask) -> Effect {
+        if let Some(t) = &a.task_id {
+            return Effect::OpenTask(t.clone());
+        }
+        Effect::Answer(a.id.clone())
     }
 
     fn menu_for(d: &Data, n: &Node) -> Vec<Action> {
@@ -242,6 +353,7 @@ impl Sidebar {
             items.push(Action::StopRun);
         }
         items.push(Action::Archive);
+        items.push(Action::ArchiveForce);
         items.push(Action::Delete);
         items
     }
@@ -251,10 +363,33 @@ impl Sidebar {
             match key {
                 Key::Up => menu.sel = menu.sel.saturating_sub(1),
                 Key::Down => menu.sel = (menu.sel + 1).min(menu.items.len().saturating_sub(1)),
-                Key::Esc | Key::Menu | Key::Left => self.menu = None,
+                Key::Esc | Key::Menu | Key::Left => {
+                    // An armed delete's warning goes with the menu (Mac mini 12/19: it stayed).
+                    if menu.armed {
+                        self.notice = None;
+                    }
+                    self.menu = None;
+                }
                 Key::Enter | Key::Right => return self.choose(d),
                 Key::Quit => return Effect::Quit,
                 Key::Char(_) => {}
+            }
+            return Effect::None;
+        }
+        let on_ask = self.selected_ask(d);
+        if on_ask.is_none() {
+            self.ask_sel = None;
+        }
+        if let Some(a) = on_ask
+            && !matches!(key, Key::Char(']'))
+        {
+            match key {
+                Key::Enter | Key::Right => return Self::open_ask(a),
+                Key::Up | Key::Char('k') => self.move_sel(d, -1),
+                Key::Down | Key::Char('j') => self.move_sel(d, 1),
+                Key::Quit => return Effect::Quit,
+                Key::Esc => self.notice = None,
+                _ => {}
             }
             return Effect::None;
         }
@@ -303,6 +438,7 @@ impl Sidebar {
                     error: false,
                 });
             }
+            Key::Char('n') => return Effect::NewTask,
             Key::Esc => self.notice = None,
             Key::Quit => return Effect::Quit,
             Key::Char(_) => {}
@@ -343,6 +479,24 @@ impl Sidebar {
                 params: json!({"id": n.id, "stopRuns": true}),
                 confirmed: false,
             },
+            Action::ArchiveForce => {
+                if !menu.armed {
+                    menu.armed = true;
+                    self.notice = Some(Notice {
+                        lines: vec![format!(
+                            "再按一次 ⏎ 归档「{title}」：工作区里没提交的改动会删掉，不能恢复（任务能恢复）。Esc 取消。"
+                        )],
+                        error: true,
+                    });
+                    return Effect::None;
+                }
+                Effect::Call {
+                    label: format!("归档「{title}」"),
+                    method: "task.archive",
+                    params: json!({"id": n.id, "stopRuns": true, "force": true}),
+                    confirmed: true,
+                }
+            }
             Action::Delete => {
                 if !menu.armed {
                     menu.armed = true;
@@ -366,19 +520,46 @@ impl Sidebar {
         effect
     }
 
-    pub fn click(&mut self, d: &Data, y: u16) -> Effect {
+    /// A click selects; one on the selected task folds or unfolds its tree; a double click opens
+    /// the task, like ⏎, and leaves its tree as it was.
+    pub fn click(&mut self, d: &Data, y: u16, now: Instant) -> Effect {
+        // A 🙋 row opens its tree on the card in one click: there is nothing else to do with it.
+        if let Some((_, id)) = self.ask_hits.iter().find(|(row, _)| *row == y).cloned() {
+            self.ask_sel = Some(id.clone());
+            if let Some(a) = d.asks().find(|a| a.id == id) {
+                return Self::open_ask(a);
+            }
+            return Effect::None;
+        }
         let Some((_, id)) = self.hits.iter().find(|(row, _)| *row == y).cloned() else {
+            self.last_click = None;
             return Effect::None;
         };
-        if self.sel.as_deref() == Some(id.as_str()) {
-            // A second click on the selected task folds or unfolds its tree.
-            if !self.expanded.remove(&id) && d.children(&id).next().is_some() {
-                self.expanded.insert(id);
+        self.ask_sel = None;
+        let first = self.last_click.take();
+        if let Some((_, _, folded)) = first.filter(|(row, at, _)| {
+            *row == y && now.saturating_duration_since(*at) < super::task::DOUBLE_CLICK
+        }) {
+            if folded {
+                self.fold(d, &id);
             }
+            self.sel = Some(id.clone());
+            return Effect::OpenTask(id);
+        }
+        let folded = self.sel.as_deref() == Some(id.as_str());
+        if folded {
+            self.fold(d, &id);
         } else {
             self.sel = Some(id);
         }
+        self.last_click = Some((y, now, folded));
         Effect::None
+    }
+
+    fn fold(&mut self, d: &Data, id: &str) {
+        if !self.expanded.remove(id) && d.children(id).next().is_some() {
+            self.expanded.insert(id.to_owned());
+        }
     }
 
     pub fn wheel(&mut self, d: &Data, down: bool) {
@@ -400,7 +581,9 @@ impl Sidebar {
         } else {
             u16::try_from(asks.len().min(6) + 1).unwrap_or(7)
         };
-        let notice_h = self.notice.as_ref().map_or(0, |n| {
+        // The panel's own notice wins; otherwise a lost daemon says why here, in full (#261).
+        let notice = self.notice.clone().or_else(|| disconnected_notice(d));
+        let notice_h = notice.as_ref().map_or(0, |n| {
             let w = area.width.saturating_sub(2).max(1) as usize;
             let lines: usize = n.lines.iter().map(|l| l.width().div_ceil(w).max(1)).sum();
             u16::try_from(lines + 2)
@@ -415,23 +598,29 @@ impl Sidebar {
         let captain_h = captain
             .as_ref()
             .map_or(0, |c| u16::try_from(c.len().min(3)).unwrap_or(1));
-        let [list_r, asks_r, notice_r, captain_r, keys_r] = Layout::vertical([
+        let buttons_h = self.buttons_height(area);
+        let [list_r, asks_r, notice_r, captain_r, buttons_r, keys_r] = Layout::vertical([
             Constraint::Min(3),
             Constraint::Length(asks_h),
             Constraint::Length(notice_h),
             Constraint::Length(captain_h),
-            Constraint::Length(1),
+            Constraint::Length(buttons_h),
+            Constraint::Length(2),
         ])
         .areas(area);
+        self.draw_buttons(f, buttons_r);
         if let Some(c) = captain {
             let lines: Vec<Line<'_>> = c.into_iter().map(Line::raw).collect();
             f.render_widget(Paragraph::new(lines), captain_r);
         }
         self.draw_list(f, d, list_r);
-        if asks_h > 0 {
-            draw_asks(f, d, &asks, asks_r);
-        }
-        if let Some(n) = &self.notice {
+        let ask_sel = self.selected_ask(d).map(|a| a.id.clone());
+        self.ask_hits = if asks_h > 0 {
+            draw_asks(f, d, &asks, ask_sel.as_deref(), asks_r)
+        } else {
+            Vec::new()
+        };
+        if let Some(n) = &notice {
             let style = if n.error {
                 Style::default().fg(Color::Red)
             } else {
@@ -450,14 +639,19 @@ impl Sidebar {
         }
         let keys = if self.menu.is_some() {
             "↑↓ 选  ⏎ 执行  Esc 关"
+        } else if ask_sel.is_some() {
+            "↑↓ 选  ⏎ 去处理（在它的任务窗口）  ↑ 回到任务"
         } else {
-            "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你"
+            "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你  n 新"
         };
+        // The keys here move in the list; talking to Captain is in the pane to the right.
+        let keys = format!("{keys}\n^b → Captain（跟它说话）");
         f.render_widget(
             Paragraph::new(keys).style(Style::default().fg(Color::DarkGray)),
             keys_r,
         );
         if let Some(menu) = &self.menu {
+            self.menu_y = list_r.y + 1;
             draw_menu(f, menu, list_r);
         }
     }
@@ -466,10 +660,8 @@ impl Sidebar {
         let title = if d.connected {
             " 主任务 ".to_owned()
         } else {
-            format!(
-                " 主任务 · 未连接 {} ",
-                d.error.as_deref().unwrap_or("captaind")
-            )
+            // 32 columns: the raw error was cut mid-word here; it goes to the notice instead.
+            " 主任务 · 未连接，重试中… ".to_owned()
         };
         let block = Block::default().borders(Borders::BOTTOM).title(title);
         let inner = block.inner(area);
@@ -499,7 +691,7 @@ impl Sidebar {
         for (i, (depth, n)) in rs.iter().enumerate().skip(top).take(h) {
             let y = inner.y + u16::try_from(i - top).unwrap_or(0);
             self.hits.push((y, n.id.clone()));
-            let is_sel = sel.as_deref() == Some(n.id.as_str());
+            let is_sel = sel.as_deref() == Some(n.id.as_str()) && self.ask_sel.is_none();
             let open = self.expanded.contains(&n.id);
             // Selecting a finished task counts as seeing it.
             if is_sel {
@@ -507,10 +699,11 @@ impl Sidebar {
             }
             let unseen = self.watch.unseen.contains(&n.id);
             let line = task_line(d, n, *depth, (is_sel, open, unseen), inner.width as usize);
+            let base = if d.connected { Style::default() } else { dim() };
             let style = if is_sel {
-                Style::default().add_modifier(Modifier::REVERSED)
+                base.add_modifier(Modifier::REVERSED)
             } else {
-                Style::default()
+                base
             };
             f.render_widget(
                 Paragraph::new(line).style(style),
@@ -518,6 +711,17 @@ impl Sidebar {
             );
         }
     }
+}
+
+fn disconnected_notice(d: &Data) -> Option<Notice> {
+    if d.connected {
+        return None;
+    }
+    let mut lines = vec!["每秒自动重试，列表停在断开前".to_owned()];
+    if let Some(e) = &d.error {
+        lines.push(e.clone());
+    }
+    Some(Notice { lines, error: true })
 }
 
 fn dim() -> Style {
@@ -545,11 +749,18 @@ fn task_line(
         "  ".repeat(depth),
         if unseen { "🔵" } else { icon_of(d, n) }
     );
-    let mut right = if n.badges.total > 0 {
-        format!(" {}/{}", n.badges.done, n.badges.total)
-    } else {
-        String::new()
-    };
+    let mut right = String::new();
+    // What the tree needs from the person, rolled up onto its main task: folded, the subtasks
+    // that ask or failed are not on screen (DECISIONS §1).
+    if depth == 0 && n.badges.asks_for_user > 0 {
+        let _ = write!(right, " 🙋{}", n.badges.asks_for_user);
+    }
+    if depth == 0 && n.badges.failed > 0 {
+        let _ = write!(right, " ❌{}", n.badges.failed);
+    }
+    if n.badges.total > 0 {
+        let _ = write!(right, " {}/{}", n.badges.done, n.badges.total);
+    }
     // The tree's spend, on main tasks: the list is where a runaway cost is seen first.
     if depth == 0 && n.badges.cost_usd > 0.0 {
         right.push(' ');
@@ -591,31 +802,80 @@ pub fn fit(s: &str, w: usize) -> String {
     out
 }
 
-fn draw_asks(f: &mut Frame<'_>, d: &Data, asks: &[&super::model::Ask], r: Rect) {
-    let w = r.width as usize;
+/// The 🙋 list under the tasks, with a count per kind; returns row y → ask id for clicks.
+fn draw_asks(
+    frame: &mut Frame<'_>,
+    data: &Data,
+    asks: &[&super::model::Ask],
+    sel: Option<&str>,
+    area: Rect,
+) -> Vec<(u16, String)> {
+    let width = area.width as usize;
+    let mut kinds: Vec<(&str, usize)> = Vec::new();
+    for ask in asks {
+        let kind = match ask.kind.as_str() {
+            "permission" => "权限",
+            "question" => "提问",
+            "review" => "评审",
+            _ => "其他",
+        };
+        match kinds.iter_mut().find(|(n, _)| *n == kind) {
+            Some((_, c)) => *c += 1,
+            None => kinds.push((kind, 1)),
+        }
+    }
+    let mut by_kind = String::new();
+    for (k, c) in &kinds {
+        let _ = write!(by_kind, " · {k} {c}");
+    }
     let mut lines = vec![Line::styled(
-        format!("🙋 等你 {}", asks.len()),
+        fit(&format!("🙋 等你 {}{by_kind}", asks.len()), width),
         Style::default().add_modifier(Modifier::BOLD),
     )];
-    for a in asks.iter().take(r.height.saturating_sub(1) as usize) {
+    let rows = area.height.saturating_sub(1) as usize;
+    // Keep the selected ask in view when there are more than fit.
+    let at = sel
+        .and_then(|s| asks.iter().position(|a| a.id == s))
+        .unwrap_or(0);
+    let top = (at + 1).saturating_sub(rows);
+    let mut hits = Vec::new();
+    for (i, a) in asks.iter().enumerate().skip(top).take(rows) {
         let task = a
             .task_id
             .as_deref()
-            .and_then(|t| d.node(t))
+            .and_then(|t| data.node(t))
             .map_or(String::new(), |n| format!("{}：", n.title));
-        let body = a.body.lines().next().unwrap_or("");
-        lines.push(Line::raw(fit(&format!(" · {task}{body}"), w)));
+        let said = super::task::askview::person_text(a);
+        let body = said
+            .as_deref()
+            .unwrap_or(&a.body)
+            .lines()
+            .next()
+            .unwrap_or("");
+        let style = if sel == Some(a.id.as_str()) {
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+        };
+        hits.push((
+            area.y + u16::try_from(i - top + 1).unwrap_or(0),
+            a.id.clone(),
+        ));
+        lines.push(Line::styled(fit(&format!(" · {task}{body}"), width), style));
     }
-    f.render_widget(Paragraph::new(lines), r);
+    frame.render_widget(Paragraph::new(lines), area);
+    hits
 }
 
 fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
     let w = menu
         .items
         .iter()
-        .map(|a| a.label().width() + 4)
+        .map(|a| a.label().width() + 7)
         .max()
         .unwrap_or(10)
+        // As wide as the list: a narrower box left the selected row's highlight showing at its right.
+        .max(within.width as usize)
         .min(within.width as usize);
     let h = menu.items.len() + 2;
     let r = Rect::new(
@@ -640,7 +900,7 @@ fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
             } else {
                 Style::default()
             };
-            Line::styled(format!(" {} ", a.label()), style)
+            Line::styled(format!(" {} {} ", a.emoji(), a.label()), style)
         })
         .collect();
     f.render_widget(Clear, r);
@@ -716,146 +976,4 @@ fn now_s() -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn captain_line_breaks_between_parts() {
-        let parts: Vec<String> = ["captain 💤", "opus", "checkpoint 刚刚"]
-            .iter()
-            .map(|p| (*p).to_owned())
-            .collect();
-        assert_eq!(
-            super::pack(&parts, 32),
-            ["captain 💤 · opus", "checkpoint 刚刚"]
-        );
-        assert_eq!(
-            super::pack(&parts, 80),
-            ["captain 💤 · opus · checkpoint 刚刚"]
-        );
-    }
-
-    use super::*;
-    use crate::panel::model::{Badges, Node};
-    use captain_protocol::ErrorCode;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    fn data() -> Data {
-        let n = |id: &str, parent: Option<&str>, title: &str| Node {
-            id: id.into(),
-            title: title.into(),
-            parent_id: parent.map(Into::into),
-            display_state: "todo".into(),
-            intent: "todo".into(),
-            version: 2,
-            ..Node::default()
-        };
-        let mut root = n("t_1", None, "上线个人博客");
-        root.badges = Badges {
-            done: 1,
-            total: 3,
-            ..Badges::default()
-        };
-        Data {
-            nodes: vec![
-                root,
-                n("t_2", Some("t_1"), "写文章"),
-                n("t_3", None, "Fix CI"),
-            ],
-            loaded: true,
-            connected: true,
-            ..Data::default()
-        }
-    }
-
-    fn screen(side: &mut Sidebar, data: &Data, w: u16, h: u16) -> String {
-        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-        term.draw(|f| side.draw(f, data)).unwrap();
-        let buf = term.backend().buffer().clone();
-        (0..h)
-            .map(|y| {
-                let mut line = String::new();
-                let mut x = 0;
-                while x < w {
-                    let sym = buf[(x, y)].symbol();
-                    line.push_str(sym);
-                    // A wide glyph's second cell is padding.
-                    x += u16::try_from(sym.width().max(1)).unwrap();
-                }
-                line.trim_end().to_owned()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    #[test]
-    fn lists_top_level_tasks_with_progress_and_keys() {
-        let d = data();
-        let mut s = Sidebar::default();
-        let out = screen(&mut s, &d, 32, 8);
-        assert!(out.contains("主任务"), "{out}");
-        assert!(out.contains("上线个人博客"), "{out}");
-        assert!(out.contains("1/3"), "{out}");
-        assert!(!out.contains("写文章"), "children stay folded: {out}");
-        assert!(out.contains("m 操作"), "{out}");
-        s.key(&d, &Key::Right);
-        assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
-    }
-
-    #[test]
-    fn menu_marks_done_with_the_current_version() {
-        let d = data();
-        let mut s = Sidebar::default();
-        assert_eq!(s.key(&d, &Key::Char('m')), Effect::None);
-        s.key(&d, &Key::Down);
-        let Effect::Call { method, params, .. } = s.key(&d, &Key::Enter) else {
-            panic!("expected a call")
-        };
-        assert_eq!(method, "task.update");
-        assert_eq!(params["expectVersion"], 2);
-        assert_eq!(params["patch"]["intent"], "done");
-    }
-
-    #[test]
-    fn delete_needs_a_second_press() {
-        let d = data();
-        let mut s = Sidebar::default();
-        s.key(&d, &Key::Char('m'));
-        for _ in 0..5 {
-            s.key(&d, &Key::Down);
-        }
-        assert_eq!(s.key(&d, &Key::Enter), Effect::None);
-        assert!(s.notice.as_ref().unwrap().lines[0].contains("再按一次"));
-        let Effect::Call {
-            method, confirmed, ..
-        } = s.key(&d, &Key::Enter)
-        else {
-            panic!("expected a call")
-        };
-        assert_eq!((method, confirmed), ("task.delete", true));
-    }
-
-    #[test]
-    fn refused_approval_lists_every_missing_field() {
-        let e = CaptainError::new(ErrorCode::Validation, "9 leaves are not ready").with_data(
-            json!({"issues": [
-                {"path": "写文章", "message": "missing brief"},
-                {"path": "配域名", "message": "missing acceptance"}
-            ]}),
-        );
-        let lines = error_lines("批准", &e);
-        assert_eq!(lines.len(), 3);
-        assert_eq!(lines[1], "· 写文章：missing brief");
-        let mut s = Sidebar {
-            notice: Some(Notice { lines, error: true }),
-            ..Sidebar::default()
-        };
-        let out = screen(&mut s, &data(), 24, 14);
-        assert!(out.contains("acceptance"), "wraps, never cut: {out}");
-    }
-
-    #[test]
-    fn fit_cuts_wide_text_by_cells() {
-        assert_eq!(fit("上线个人博客", 7), "上线个…");
-        assert_eq!(fit("abc", 3), "abc");
-    }
-}
+mod tests;

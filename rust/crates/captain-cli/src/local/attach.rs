@@ -163,6 +163,17 @@ impl Tty {
         }
     }
 
+    /// Wait up to `d` for the next input, for a view that reads keys itself (a replay's arrows).
+    /// `None` when nothing came; a closed channel reads as [`Input::Eof`].
+    #[must_use]
+    pub fn next(&self, d: Duration) -> Option<Input> {
+        match self.rx.recv_timeout(d) {
+            Ok(i) => Some(i),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Input::Eof),
+        }
+    }
+
     /// Wait up to `d`, swallowing keys; false once input has closed.
     #[must_use]
     pub fn idle(&self, d: Duration) -> bool {
@@ -197,14 +208,24 @@ impl Tty {
         });
         let mut out = std::io::stdout();
         let mut run_wants_focus = false;
-        // What the run turns on or off lands on this terminal too: keep focus reports on.
-        let show = |out: &mut std::io::Stdout, bytes: &[u8], run_wants_focus: &mut bool| {
+        // Where the run's output stream is, across chunks: a write of ours in the middle of one
+        // of its escape sequences would cut it and draw the tail as text.
+        let mut esc = EscState::default();
+        // The run turned focus reports off: turn them back on at the next point between
+        // sequences, since this pane needs them to know when the person comes and goes.
+        let mut reassert = false;
+        let mut show = |out: &mut std::io::Stdout, bytes: &[u8], run_wants_focus: &mut bool| {
             let _ = out.write_all(bytes);
             if focus {
                 if let Some(on) = focus_mode(bytes) {
                     *run_wants_focus = on;
+                    reassert |= !on;
                 }
-                let _ = out.write_all(FOCUS_ON);
+                esc.feed(bytes);
+                if reassert && esc.ground() {
+                    let _ = out.write_all(FOCUS_ON);
+                    reassert = false;
+                }
             }
             let _ = out.flush();
         };
@@ -230,19 +251,25 @@ impl Tty {
                 }
                 Input::Term(_, TermEvent::Error(m)) => break End::Error(m),
                 Input::Bytes(b) => {
-                    let b = if focus {
+                    // Only keys count as typing: a focus report the run also asked for is
+                    // passed on, but leaving the pane must not read as coming back (#250).
+                    let (b, typed) = if focus {
                         let (rest, heard) = split_focus(&b);
                         for h in heard {
                             keys(h);
                         }
-                        if run_wants_focus { b } else { rest }
+                        let typed = !rest.is_empty() && !only_terminal_replies(&rest);
+                        (if run_wants_focus { b } else { rest }, typed)
                     } else {
-                        b
+                        let typed = !b.is_empty() && !only_terminal_replies(&b);
+                        (b, typed)
                     };
                     if b.is_empty() {
                         continue;
                     }
-                    keys(Heard::Typed);
+                    if typed {
+                        keys(Heard::Typed);
+                    }
                     if let Some(at) = detach.and_then(|d| b.iter().position(|x| *x == d)) {
                         if at > 0 {
                             term.input(&b[..at]);
@@ -270,6 +297,52 @@ impl Tty {
 }
 
 const FOCUS_ON: &[u8] = b"\x1b[?1004h";
+
+/// Just enough of a VT parser to tell whether a byte stream sits between escape sequences.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum EscState {
+    #[default]
+    Ground,
+    /// After ESC.
+    Esc,
+    /// After ESC and an intermediate byte (`ESC ( B`, `ESC # 8`).
+    EscInter,
+    /// In a CSI (`ESC [` … final byte).
+    Csi,
+    /// In a string (OSC, DCS, APC, PM, SOS) until BEL or ST.
+    Str,
+    /// ESC inside a string: `\` ends it (ST).
+    StrEsc,
+}
+
+impl EscState {
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            *self = match (*self, b) {
+                (Self::Str, 0x07) | (Self::StrEsc, b'\\') => Self::Ground,
+                (Self::Str, 0x1b) => Self::StrEsc,
+                (Self::Str | Self::StrEsc, _) | (Self::Esc, b']' | b'P' | b'_' | b'^' | b'X') => {
+                    Self::Str
+                }
+                (_, 0x1b) => Self::Esc,
+                // CAN and SUB abort a sequence.
+                (_, 0x18 | 0x1a) => Self::Ground,
+                (Self::Esc, b'[') => Self::Csi,
+                (Self::Esc | Self::EscInter, 0x20..=0x2f) => Self::EscInter,
+                (Self::Csi, 0x40..=0x7e) | (Self::Esc | Self::EscInter, 0x30..=0x7e) => {
+                    Self::Ground
+                }
+                (Self::Csi, _) => Self::Csi,
+                (state, _) => state,
+            };
+        }
+    }
+
+    #[must_use]
+    pub fn ground(self) -> bool {
+        self == Self::Ground
+    }
+}
 
 /// What the person did, as a relay hears it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +377,49 @@ pub fn split_focus(b: &[u8]) -> (Vec<u8>, Vec<Heard>) {
         }
     }
     (rest, heard)
+}
+
+/// Whether `b` is only the terminal answering the program's own queries: device attributes
+/// (`ESC[?6c`, `ESC[>0;1c`), cursor and status reports (`…R`, `…n`), mode and keyboard-flag reports
+/// (`…$y`, `ESC[?0u`), window reports (`…t`), colour answers (OSC) and XTVERSION (DCS). The mux
+/// writes these on the pane's input; they are not the person typing (#345: counting them took a
+/// run over as it started, with the person on the page).
+#[must_use]
+pub fn only_terminal_replies(b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < b.len() {
+        let Some(n) = reply_len(&b[i..]) else {
+            return false;
+        };
+        i += n;
+    }
+    true
+}
+
+fn reply_len(b: &[u8]) -> Option<usize> {
+    match b {
+        [0x1b, b'[', rest @ ..] => {
+            let end = rest.iter().position(|c| (0x40..=0x7e).contains(c))?;
+            let params = &rest[..end];
+            let ok = match rest[end] {
+                b'c' => matches!(params.first(), Some(b'?' | b'>')),
+                b'u' => params.first() == Some(&b'?'),
+                b'y' => params.ends_with(b"$"),
+                b'R' | b'n' | b't' => params.iter().all(|c| c.is_ascii_digit() || *c == b';'),
+                _ => false,
+            };
+            ok.then_some(end + 3)
+        }
+        [0x1b, b']' | b'P', rest @ ..] => {
+            let bel = rest.iter().position(|c| *c == 0x07).map(|p| p + 3);
+            let st = rest.windows(2).position(|w| w == b"\x1b\\").map(|p| p + 4);
+            match (bel, st) {
+                (Some(a), Some(c)) => Some(a.min(c)),
+                (a, c) => a.or(c),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The last DECSET/DECRST 1004 in a chunk of output: whether the program wants focus reports.
@@ -375,6 +491,32 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_sequence_split_across_chunks_is_not_cut() {
+        use super::EscState;
+        let mut e = EscState::default();
+        e.feed(b"text \x1b[");
+        assert!(!e.ground(), "mid CSI: nothing of ours may go in here");
+        e.feed(b"1B more");
+        assert!(e.ground());
+        e.feed(b"\x1b]0;title");
+        assert!(!e.ground());
+        e.feed(b"\x07");
+        assert!(e.ground());
+        e.feed(b"\x1b]8;;u\x1b");
+        assert!(!e.ground());
+        e.feed(b"\\x");
+        assert!(e.ground());
+        e.feed(b"\x1b(");
+        assert!(!e.ground());
+        e.feed(b"B");
+        assert!(e.ground());
+        e.feed(b"\x1b");
+        assert!(!e.ground());
+        e.feed(b"7");
+        assert!(e.ground());
+    }
+
+    #[test]
     fn a_line_is_typed_edited_and_sent() {
         use super::{Typed, edit_line};
         let mut l = String::new();
@@ -403,5 +545,20 @@ mod tests {
         assert_eq!(focus_mode(b"\x1b[?1004h..\x1b[?1004l"), Some(false));
         assert_eq!(focus_mode(b"\x1b[?1004l..\x1b[?1004h"), Some(true));
         assert_eq!(focus_mode(b"plain"), None);
+    }
+
+    #[test]
+    fn terminal_answers_are_not_typing() {
+        use super::only_terminal_replies as r;
+        assert!(r(b"\x1b[?6c\x1b[>0;10;1c\x1b[?0u"));
+        assert!(r(b"\x1b[12;40R\x1b[0n\x1b[?2004;1$y\x1b[8;30;100t"));
+        assert!(r(
+            b"\x1b]11;rgb:0000/0000/0000\x1b\\\x1bP>|capi-mux\x1b\\\x1b]10;rgb:ffff/ffff/ffff\x07"
+        ));
+        assert!(!r(b"hi"));
+        assert!(!r(b"\x1b[A"));
+        assert!(!r(b"\x1b[97u"));
+        assert!(!r(b"\x1b[?6cx"));
+        assert!(!r(b"\x1b]11;rgb:0"));
     }
 }

@@ -35,6 +35,8 @@ pub struct StartRunRequest {
     pub resume: Option<Resume>,
     /// A pty even for a headless role.
     pub interactive: bool,
+    /// Headless even for a role that gets a pty (a trial variant's worker, §21.2).
+    pub headless: bool,
     /// Set when the run is one variant of a model trial (§21).
     pub trial: Option<captain_core::domains::runs::RunTrial>,
 }
@@ -54,6 +56,7 @@ impl StartRunRequest {
             adapter: None,
             resume: None,
             interactive: false,
+            headless: false,
             trial: None,
         }
     }
@@ -93,6 +96,18 @@ pub trait RunControl: Send + Sync {
         text: &'a str,
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>>;
+
+    /// Interrupt a headless run's turn, so it reports what it spent (a trial stop, §21.4). True
+    /// when delivered. Default: nothing to interrupt.
+    fn interrupt_run<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// The person answered the trust card of a run held at the trust check: start it again (#342).
+    /// False when the run is not held there. Default: nothing held.
+    fn start_again_after_trust<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
 
     /// A permission ask whose hook still waits for the person's decision (TS
     /// `RunsService.isAwaitingApproval`).
@@ -163,6 +178,15 @@ impl RunControl for NoRuns {
 /// A run's row changed (state, session, usage …). Emitted by the runs domain after the commit.
 #[derive(Debug, Clone)]
 pub struct RunChanged(pub Run);
+
+/// A line the person submitted in a run's taken-over terminal (from their keys, never the daemon's).
+#[derive(Debug, Clone)]
+pub struct PersonTyped {
+    pub run_id: String,
+    pub text: String,
+    /// Sent with `run.send` (the TUI message box) rather than typed in a taken-over terminal.
+    pub sent: bool,
+}
 
 /// A neutral agent event of a run (TS `run.agent_event`).
 #[derive(Debug, Clone)]

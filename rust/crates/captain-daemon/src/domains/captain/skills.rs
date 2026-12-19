@@ -1,35 +1,103 @@
 //! How Captain sizes new work, as a skill file the person edits (Luke 12/16: "write it as a skill,
 //! do it with a prompt"), not rules in code. The daemon writes this default once and never
-//! overwrites it; Captain reads the file each time new work arrives, so an edit applies at once.
+//! overwrites a file the person changed; Captain reads the file each time new work arrives, so an
+//! edit applies at once. A file still byte-for-byte an earlier default is nobody's edit, so it is
+//! brought up to date: otherwise a rule added later (the person's run-or-plan word, 12/19) never
+//! reaches an install made before it.
 
 use std::path::{Path, PathBuf};
 
 pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
+
+/// SHA-256 of every default this file shipped before, TS included (git history of
+/// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
+const EARLIER_DEFAULTS: &[&str] = &[
+    "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
+    "55b357a14390ece821654e6a19ecd13b833e12b813ebe7708bc2e9b671c82c43",
+    "82a4c98f213ed7388b2c546b6a6f3c1957c1eb1ed232f042bac09dfd97233e43",
+    "908f408e0db4a7a24fab45d8a2581406be4c95f5bf71b47c96191fcd4095788a",
+    "a1cbaf24400df99fefca1af336c72eff059154ceeb41327ad1daf8648adbd282",
+    "b5c1adf838fa63312bc054e0303cbdf4f10e83c1d071d7a9d711ec526284f8f9",
+    "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26",
+];
+
+fn sha256_hex(text: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    super::checkpoint::hex_prefix(&Sha256::digest(text), 32)
+}
 
 #[must_use]
 pub fn task_sizing_path(home: &Path) -> PathBuf {
     home.join("skills").join("task-sizing").join("SKILL.md")
 }
 
-/// Writes the default skill unless the person already has one.
+/// Writes the default skill unless the person already has one. The file appears whole or not at
+/// all: a tokio file write can still be in flight when `write_all` returns, and Captain's first
+/// message read an empty skill right after the file appeared (blackbox, under load, 12/19).
 pub async fn ensure_task_sizing_skill(home: &Path) -> PathBuf {
     let path = task_sizing_path(home);
-    if tokio::fs::metadata(&path).await.is_err() {
-        if let Some(dir) = path.parent() {
-            let _ = tokio::fs::create_dir_all(dir).await;
+    if let Ok(old) = tokio::fs::read(&path).await {
+        if EARLIER_DEFAULTS.contains(&sha256_hex(&old).as_str()) {
+            let target = path.clone();
+            let swapped =
+                tokio::task::spawn_blocking(move || replace(&target, TASK_SIZING_SKILL)).await;
+            if let Ok(Err(e)) = swapped {
+                tracing::warn!(error = %e, "task-sizing skill not updated");
+            }
         }
-        // create_new: a skill the person wrote meanwhile is never overwritten.
-        if let Ok(mut f) = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .await
-        {
-            use tokio::io::AsyncWriteExt;
-            let _ = f.write_all(TASK_SIZING_SKILL.as_bytes()).await;
-        }
+        return path;
+    }
+    if tokio::fs::metadata(&path).await.is_ok() {
+        return path;
+    }
+    let target = path.clone();
+    let wrote = tokio::task::spawn_blocking(move || write_once(&target, TASK_SIZING_SKILL)).await;
+    if let Ok(Err(e)) = wrote {
+        tracing::warn!(error = %e, "task-sizing skill not written");
     }
     path
+}
+
+/// Writes `text` to `path` unless something is there already: into a temporary file first, then
+/// hard-linked into place, which fails rather than replace a skill the person wrote meanwhile.
+fn write_once(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let Some(dir) = path.parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(dir)?;
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".SKILL.md.{}.{n}.tmp", std::process::id()));
+    let linked = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        match std::fs::hard_link(&tmp, path) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+            _ => Ok(()),
+        }
+    })();
+    let _ = std::fs::remove_file(&tmp);
+    linked
+}
+
+/// Swaps in `text` whole (a rename), so a reader sees the old file or the new one, never a part.
+fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let Some(dir) = path.parent() else {
+        return Ok(());
+    };
+    let tmp = dir.join(format!(".SKILL.md.{}.upgrade.tmp", std::process::id()));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// The line in Captain's system prompt that points at the skill.
@@ -39,4 +107,85 @@ pub fn task_sizing_pointer(path: &Path) -> String {
         "Before you create tasks for new work, read the skill file {} with the Read tool and follow it. The person edits that file; read it fresh each time.",
         path.display()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_default_skill_reads_whole_the_moment_it_exists() {
+        for _ in 0..50 {
+            let home = tempfile::tempdir().unwrap();
+            let p = task_sizing_path(home.path());
+            // Readers racing the first write must see nothing or the whole file, never a part.
+            let readers: Vec<_> = (0..4)
+                .map(|_| {
+                    let p = p.clone();
+                    tokio::spawn(async move {
+                        for _ in 0..200 {
+                            if let Ok(t) = tokio::fs::read_to_string(&p).await {
+                                return t;
+                            }
+                            tokio::task::yield_now().await;
+                        }
+                        TASK_SIZING_SKILL.to_owned()
+                    })
+                })
+                .collect();
+            let path = ensure_task_sizing_skill(home.path()).await;
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), TASK_SIZING_SKILL);
+            for r in readers {
+                assert_eq!(r.await.unwrap(), TASK_SIZING_SKILL);
+            }
+            // Nothing left behind beside it.
+            let n = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+            assert_eq!(n, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_skill_the_person_wrote_is_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let p = task_sizing_path(home.path());
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "mine").unwrap();
+        ensure_task_sizing_skill(home.path()).await;
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
+        assert!(write_once(&p, "default").is_ok());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
+    }
+
+    #[tokio::test]
+    async fn an_untouched_earlier_default_is_brought_up_to_date() {
+        assert!(
+            !EARLIER_DEFAULTS.contains(&sha256_hex(TASK_SIZING_SKILL.as_bytes()).as_str()),
+            "the current default must not be listed as an earlier one"
+        );
+        let home = tempfile::tempdir().unwrap();
+        let p = task_sizing_path(home.path());
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        // The default as shipped until 12/19.
+        let start = TASK_SIZING_SKILL
+            .find("## The person's word comes first")
+            .unwrap();
+        let end = start + TASK_SIZING_SKILL[start..].find("## Simple").unwrap();
+        let old = format!(
+            "{}{}",
+            &TASK_SIZING_SKILL[..start],
+            &TASK_SIZING_SKILL[end..]
+        );
+        assert_eq!(
+            sha256_hex(old.as_bytes()),
+            "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26"
+        );
+        std::fs::write(&p, &old).unwrap();
+        ensure_task_sizing_skill(home.path()).await;
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), TASK_SIZING_SKILL);
+        // One changed byte makes it the person's: kept.
+        std::fs::write(&p, format!("{old} ")).unwrap();
+        ensure_task_sizing_skill(home.path()).await;
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), format!("{old} "));
+        assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
+    }
 }

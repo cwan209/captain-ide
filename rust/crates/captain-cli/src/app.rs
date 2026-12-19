@@ -239,6 +239,15 @@ fn call_method(
     cmd: &Command,
     rest: &[String],
 ) -> Result<i32, CaptainError> {
+    // `capi wiki edit <page>` and nothing else: edit the body in $EDITOR (§9.5).
+    if cmd.method == "wiki.edit" && rest.len() == 1 && !rest[0].starts_with('-') && !globals.json {
+        if let Some(r) = crate::wiki::edit_in_editor(&ctx.env, &connect(&ctx.env)?, &rest[0])? {
+            print_result(ctx.out, &r, false, None);
+        } else {
+            let _ = ctx.err.write_all(b"no change; nothing saved\n");
+        }
+        return Ok(0);
+    }
     let api = Api::get()?;
     let params = parse_params(cmd, rest, globals, ctx.files)?;
     validate_params(api, cmd, &params)?;
@@ -254,12 +263,24 @@ fn call_method(
             "--idempotency-key applies only to commands that change state",
         ));
     }
+    let previewable = captain_protocol::api::has_dry_run(&cmd.method);
+    if globals.dry_run && !previewable {
+        // Same code the daemon would answer with; refused here so the message can say what to do.
+        return Err(CaptainError::new(
+            ErrorCode::Validation,
+            format!("{} has no dry run; run it without --dry-run", cmd.method),
+        ));
+    }
     if cmd.spec.destructive && !globals.yes && !globals.dry_run {
         return Err(CaptainError::new(
             ErrorCode::ConfirmRequired,
             format!("{} is destructive and needs --yes", cmd.method),
         )
-        .with_hint("preview with --dry-run first, then repeat with --yes"));
+        .with_hint(if previewable {
+            "preview with --dry-run first, then repeat with --yes"
+        } else {
+            "repeat with --yes"
+        }));
     }
     let opts = CallOptions {
         dry_run: globals.dry_run,
@@ -268,11 +289,53 @@ fn call_method(
     };
     let conn = connect(&ctx.env)?;
     let result = conn.call(&cmd.method, &params, &opts)?;
-    print_result(ctx.out, &result, globals.json, globals.fields.as_deref());
+    if cmd.method == "task.report"
+        && !globals.json
+        && globals.fields.is_none()
+        && let Ok(r) = crate::report::Report::parse(&result)
+    {
+        let _ = writeln!(ctx.out, "{}", report_text(&ctx.env, &r));
+    } else if let (false, None, Some(text)) = (
+        globals.json,
+        &globals.fields,
+        crate::wiki::render(&cmd.method, &result),
+    ) {
+        let _ = writeln!(ctx.out, "{text}");
+    } else {
+        print_result(ctx.out, &result, globals.json, globals.fields.as_deref());
+    }
+    if globals.dry_run && !globals.json {
+        // A preview prints the would-be record, ids included; say so, or it reads as created (#259).
+        let _ = ctx
+            .err
+            .write_all(b"dry run: nothing was changed; repeat without --dry-run to do it\n");
+    }
     if !globals.dry_run
         && let Some(next) = next_step(&cmd.method, &result)
     {
         let _ = ctx.err.write_all(next.as_bytes());
     }
     Ok(exit_code_for_result(&result))
+}
+
+/// `capi task report` for a person: the timeline as text, coloured only on a terminal that wants it.
+fn report_text(env: &Env, r: &crate::report::Report) -> String {
+    use std::io::IsTerminal;
+    let tty = std::io::stdout().is_terminal();
+    let cols = env
+        .get("COLUMNS")
+        .and_then(|c| c.parse::<usize>().ok())
+        .or_else(|| {
+            tty.then(crossterm::terminal::size)
+                .and_then(Result::ok)
+                .map(|(w, _)| usize::from(w))
+        })
+        .unwrap_or(100);
+    let color = tty && env.get("NO_COLOR").is_none();
+    let lines = crate::report::render(r, cols, color);
+    if color {
+        crate::report::ansi(&lines)
+    } else {
+        crate::report::plain(&lines)
+    }
 }

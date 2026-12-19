@@ -308,25 +308,42 @@ impl Tasks {
         let dir = self.worktrees.plain_path_of(&p.id)?;
         // A tree without a repository keeps its work only in its directory (§15.2): files there
         // count like uncommitted work.
-        if let Some(plain) = state.plain.clone().filter(|pl| !pl.files.is_empty()) {
+        if let Some(plain) = state
+            .plain
+            .clone()
+            .filter(|pl| !pl.files.is_empty() && !self.worktrees.is_persons(Path::new(&pl.path)))
+        {
             state.dirty.push(plain);
         }
         if !dry {
             Worktrees::refuse_dirty(&state, p.force == Some(true))?;
         }
-        // Merged branches hold nothing the default branch lacks; unmerged ones only with
-        // --delete-branches.
+        // Only --delete-branches removes branches, merged too: they are the person's (12/19).
         let all_branches = p.delete_branches == Some(true);
-        let mut branches = state.merged.clone();
-        if all_branches {
-            branches.extend(state.unmerged.iter().cloned());
-        }
+        let branches = if all_branches {
+            [state.merged.as_slice(), &state.unmerged].concat()
+        } else {
+            Vec::new()
+        };
+        // Trials go with their task (§21.6): every variant's worktree, and its branch, which only
+        // ever held an experiment.
+        let trials = self.trials_in(&p.id)?;
+        let trial_repo = match (&state.repo, trials.is_empty()) {
+            (Some(r), _) => Some(r.clone()),
+            (None, false) => self.worktrees.repo_for(Some(&p.id)).await.ok(),
+            (None, true) => None,
+        };
         let core_p = DeleteParams {
             id: p.id.clone(),
             delete_branches: Some(
                 branches
                     .iter()
                     .map(|b| branch_target(state.repo.as_deref(), b))
+                    .chain(
+                        trials
+                            .iter()
+                            .map(|(_, b)| branch_target(trial_repo.as_deref(), b)),
+                    )
                     .collect(),
             ),
             extra: Map::new(),
@@ -337,10 +354,25 @@ impl Tasks {
         let runs_dir = &self.rt.config.runs_dir;
         let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
         if !dry {
+            // Before the job: git refuses to delete a branch a worktree still has checked out.
+            // Their rows are gone now, so these are found through the repository, not pinned by
+            // row (`remove` does that).
+            for (path, _) in &trials {
+                let path = Path::new(path);
+                if path.exists()
+                    && let Err(e) = self.worktrees.remove(path, true).await
+                {
+                    tracing::warn!(path = %path.display(), error = %e, "trial worktree not removed");
+                }
+            }
             if let Some(job) = &r.cleanup_job_id {
                 cleanup::run_cleanups(&self.store, &self.worktrees, runs_dir, Some(job)).await?;
             }
-            if let Some(plain) = &state.plain {
+            if let Some(plain) = state
+                .plain
+                .as_ref()
+                .filter(|pl| !self.worktrees.is_persons(Path::new(&pl.path)))
+            {
                 self.worktrees.remove_plain(Path::new(&plain.path)).await?;
             }
         }
@@ -381,6 +413,32 @@ impl Tasks {
             }
         }
         Ok(json!({ "removed": removed, "skipped": skipped }))
+    }
+
+    /// Every trial variant's (worktree path, branch) in a task's subtree. Trials are few, so a
+    /// walk up from each one is cheaper than listing the subtree.
+    fn trials_in(&self, task_ref: &str) -> Result<Vec<(String, String)>, CaptainError> {
+        use crate::permissions::ScopeLookup;
+        let root = self.store.task(task_ref)?.id;
+        let all = self
+            .store
+            .query(|c| c.trial_list(&captain_core::domains::trials::TrialListParams::default()))?;
+        let mut out = Vec::new();
+        for t in all {
+            let mut cur = Some(t.trial.task_id.clone());
+            let mut inside = false;
+            while let Some(id) = cur {
+                if id == root {
+                    inside = true;
+                    break;
+                }
+                cur = self.store.task(&id).ok().and_then(|x| x.parent_id);
+            }
+            if inside {
+                out.extend(t.variants.into_iter().map(|v| (v.worktree_path, v.branch)));
+            }
+        }
+        Ok(out)
     }
 
     /// Startup after recovery: the cleanup jobs a crash left pending (§5.9 step 3), then the
@@ -570,205 +628,4 @@ impl Domain for Tasks {
 }
 
 #[cfg(test)]
-#[allow(clippy::many_single_char_names)]
-mod tests {
-    use std::path::Path;
-
-    use captain_core::RunRole;
-    use captain_protocol::ErrorCode;
-    use serde_json::json;
-
-    use crate::domain::CallOptions;
-    use crate::testkit::{Harness, commit_file};
-
-    #[tokio::test]
-    async fn create_needs_a_place_to_run() {
-        // §15.2 / PR #155: a workspace that is not a repository needs --repo or --no-repo.
-        let h = Harness::new(false).await;
-        let e = h
-            .user("task.create", json!({"title": "x"}))
-            .await
-            .unwrap_err();
-        assert_eq!(e.code, ErrorCode::Validation);
-        assert!(e.hint.unwrap().contains("--no-repo"));
-        let t = h
-            .ok("task.create", json!({"title": "x", "noRepo": true}))
-            .await;
-        assert_eq!(t["task"]["noRepo"], true);
-        // A draft may settle it later; approving it then names the fix.
-        let d = h
-            .ok("task.create", json!({"title": "d", "phase": "draft"}))
-            .await;
-        let id = d["task"]["id"].as_str().unwrap();
-        let v = d["task"]["version"].as_i64().unwrap();
-        let e = h
-            .user("plan.approve", json!({"id": id, "expectVersion": v}))
-            .await
-            .unwrap_err();
-        assert!(e.hint.unwrap().contains(&format!("capi task set {id}")));
-        let e = h
-            .user("task.create", json!({"title": "y", "repo": "nope"}))
-            .await
-            .unwrap_err();
-        assert_eq!(e.code, ErrorCode::Validation);
-    }
-
-    #[tokio::test]
-    async fn captain_plans_drafts_and_leaders_cannot_approve_their_own() {
-        let h = Harness::new(true).await;
-        let captain = h.agent(RunRole::Captain, None);
-        let t = h
-            .call_as(
-                &captain,
-                "task.create",
-                json!({"title": "plan", "brief": "do it", "acceptance": "it is done"}),
-                CallOptions::default(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            t["task"]["phase"], "draft",
-            "Luke 12/16: Captain's tree is a plan"
-        );
-        let root = t["task"]["id"].as_str().unwrap().to_owned();
-        let v = t["task"]["version"].as_i64().unwrap();
-        let leader = h.agent(RunRole::Leader, Some(&root));
-        let e = h
-            .call_as(
-                &leader,
-                "plan.approve",
-                json!({"id": root, "expectVersion": v}),
-                CallOptions::default(),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(e.code, ErrorCode::Forbidden);
-        let ok = h
-            .ok("plan.approve", json!({"id": root, "expectVersion": v}))
-            .await;
-        assert_eq!(ok["task"]["phase"], "approved");
-    }
-
-    #[tokio::test]
-    async fn agents_are_limited_in_depth() {
-        let h = Harness::new(true).await;
-        let mut parent = h.ok("task.create", json!({"title": "0"})).await["task"]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        for i in 1..5 {
-            parent = h
-                .ok(
-                    "task.create",
-                    json!({"title": format!("{i}"), "parentId": parent}),
-                )
-                .await["task"]["id"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-        }
-        let leader = h.agent(RunRole::Leader, Some(&parent));
-        let e = h
-            .call_as(
-                &leader,
-                "task.create",
-                json!({"title": "deep", "parentId": parent}),
-                CallOptions::default(),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(e.code, ErrorCode::Forbidden);
-        assert_eq!(e.data.unwrap()["limit"], "maxTreeDepth");
-    }
-
-    #[tokio::test]
-    async fn archive_refuses_dirty_worktrees_and_delete_cleans_up() {
-        let h = Harness::new(true).await;
-        let t = h.ok("task.create", json!({"title": "root"})).await;
-        let id = t["task"]["id"].as_str().unwrap().to_owned();
-        let w = h.domains.worktrees.ensure(&id).await.unwrap();
-        std::fs::write(Path::new(&w.path).join("wip.txt"), "x").unwrap();
-        let e = h.user("task.archive", json!({"id": id})).await.unwrap_err();
-        assert_eq!(e.code, ErrorCode::Forbidden);
-        assert_eq!(e.data.unwrap()["dirtyWorktrees"][0]["files"][0], "wip.txt");
-        commit_file(Path::new(&w.path), "wip.txt", "x");
-        let a = h.ok("task.archive", json!({"id": id})).await;
-        assert_eq!(a, json!({"archived": 1, "worktreesRemoved": 1}));
-        assert!(!Path::new(&w.path).exists());
-        h.ok("task.unarchive", json!({"id": id})).await;
-        // Unmerged branch: kept unless asked.
-        let dry = h
-            .call_as(
-                &crate::caller::Caller::user(),
-                "task.delete",
-                json!({"id": id}),
-                CallOptions {
-                    dry_run: true,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(dry["unmergedBranches"], json!([format!("captain/{id}")]));
-        let d = h
-            .ok("task.delete", json!({"id": id, "deleteBranches": true}))
-            .await;
-        assert_eq!(d["tasks"], 1);
-        assert!(h.store.query(|c| c.task_get(&id)).is_err());
-        let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "captain/*"]);
-        assert!(branches.is_empty(), "{branches}");
-    }
-
-    #[tokio::test]
-    async fn comments_plan_and_commits_answer_in_protocol_shape() {
-        let h = Harness::new(true).await;
-        let t = h
-            .ok(
-                "task.create",
-                json!({"title": "root", "brief": "do the thing"}),
-            )
-            .await;
-        let id = t["task"]["id"].as_str().unwrap().to_owned();
-        let c = h
-            .ok("comment.add", json!({"taskId": id, "field": "brief", "quote": "the thing", "body": "which thing?"}))
-            .await;
-        let thread = c["thread"]["id"].as_str().unwrap().to_owned();
-        h.ok(
-            "comment.reply",
-            json!({"threadId": thread, "body": "this one"}),
-        )
-        .await;
-        h.ok("comment.resolve", json!({"threadId": thread})).await;
-        let l = h.ok("comment.list", json!({"rootId": id})).await;
-        assert_eq!(l["threads"][0]["state"], "resolved");
-        h.ok("plan.get", json!({"id": id})).await;
-        let commits = h.ok("task.commits", json!({"id": id})).await;
-        assert_eq!(commits["items"], json!([]));
-        h.ok("verdict.list", json!({"taskId": id})).await;
-        let repos = h.ok("system.repos", json!({})).await;
-        assert_eq!(repos["workspaceIsRepo"], true);
-        let o = h.ok("system.orphans", json!({})).await;
-        assert_eq!(o, json!({"runDirs": [], "worktrees": []}));
-    }
-
-    #[tokio::test]
-    async fn startup_asks_once_about_orphans_and_deletes_nothing() {
-        let h = Harness::new(true).await;
-        let stray =
-            h.rt.config
-                .runs_dir
-                .join("r_0123456789abcdef0123456789abcdef");
-        std::fs::create_dir_all(&stray).unwrap();
-        h.domains.tasks.run_pending_cleanups().await.unwrap();
-        h.domains.tasks.run_pending_cleanups().await.unwrap();
-        let asks = h
-            .store
-            .query(|c| c.ask_list(&captain_core::AskListParams::default()))
-            .unwrap()
-            .items;
-        assert_eq!(asks.len(), 1);
-        assert!(asks[0].body.starts_with(super::ORPHAN_ASK));
-        assert!(asks[0].body.contains(stray.to_str().unwrap()));
-        assert!(stray.exists());
-    }
-}
+mod tests;

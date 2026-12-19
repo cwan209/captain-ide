@@ -78,3 +78,72 @@ fn perm_tables_parse() {
     assert_eq!(api.cli_path("task.get").unwrap(), ["task", "get"]);
     assert!(create.perm.contains_key(&captain_protocol::Role::Worker));
 }
+
+#[allow(clippy::unwrap_used)]
+fn issues(method: &str, params: &serde_json::Value) -> Vec<String> {
+    let e = Api::get()
+        .unwrap()
+        .check_params(method, params)
+        .unwrap_err();
+    e.body
+        .data
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+// #258: the CLI showed raw regexes and "or 2 other candidates".
+#[test]
+fn validation_messages_say_the_rule_in_words() {
+    let url = issues(
+        "connector.add",
+        &json!({"name": "d", "url": "http://127.0.0.1:9/mcp"}),
+    );
+    assert_eq!(
+        url,
+        [r#""http://127.0.0.1:9/mcp" must be an https:// address (plain http is not accepted)"#]
+    );
+    let name = issues(
+        "connector.add",
+        &json!({"name": "bad name!", "url": "https://x.example/mcp"}),
+    );
+    assert!(name[0].contains("lowercase letter"), "{name:?}");
+    let roles = issues(
+        "connector.add",
+        &json!({"name": "d", "url": "https://x.example/mcp", "roles": ["admin"]}),
+    );
+    assert_eq!(
+        roles,
+        [r#""admin" is not one of: captain, leader, worker, verifier"#]
+    );
+}
+
+#[test]
+fn every_param_pattern_has_words() {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(serde_json::Value::String(p)) = m.get("pattern") {
+                    out.push(p.clone());
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let snap: serde_json::Value =
+        serde_json::from_str(captain_protocol::api::SNAPSHOT_JSON).unwrap();
+    let mut patterns = Vec::new();
+    for m in snap["methods"].as_object().unwrap().values() {
+        walk(&m["params"], &mut patterns);
+    }
+    let missing: Vec<&String> = patterns
+        .iter()
+        .filter(|p| captain_protocol::api::pattern_rule(p).is_none())
+        .collect();
+    assert!(missing.is_empty(), "patterns without words: {missing:?}");
+}

@@ -2,7 +2,8 @@
 //! its plan was approved (a one-step draft, ^b c then y y): approving said "run it". A top-level
 //! task created approved is a card the person runs. A task is started at most once: one with any
 //! earlier worker run (failed, or ended without being marked done) waits for a person or its
-//! leader, so a failing task can't loop and a daemon restart can't start it twice.
+//! leader, so a failing task can't loop and a daemon restart can't start it twice. A person
+//! reopening a finished task (done → todo) is that person asking for it again (#254).
 //!
 //! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
 
@@ -170,12 +171,18 @@ impl Scheduler {
             }
             let mut out = Vec::new();
             for n in c.task_nodes()?.into_values() {
+                let fresh = match &n.current_run_id {
+                    None => true,
+                    Some(run) => c.reopened_since_run(&n.task.id, run)?,
+                };
                 let eligible = n.ready
                     && (n.task.parent_id.is_some()
                         || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
-                    && n.current_run_id.is_none()
+                    && fresh
                     && failed.get(&n.task.id) != Some(&n.task.version)
-                    && !start_blocked(c, &n.task.id, &n.task.updated_at)?;
+                    && !start_blocked(c, &n.task.id, &n.task.updated_at)?
+                    // Its variants compete for it until one is picked (§21.2).
+                    && !c.trial_active_for_task(&n.task.id)?;
                 if eligible {
                     out.push(n);
                 }
@@ -537,6 +544,56 @@ mod tests {
         assert!(asks[0].body.contains("ended its turn twice"));
         wh.on_turn_ended(&worker, "x").await.unwrap();
         assert_eq!(open_asks(&h, &a).len(), 1, "once per run");
+    }
+
+    #[tokio::test]
+    async fn a_main_task_worker_is_left_alone_until_the_person_denied_it_something() {
+        let h = Harness::new(true).await;
+        let task = h
+            .ok(
+                "task.create",
+                json!({"title": "solo", "brief": "b", "acceptance": "a"}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let worker = h.agent(RunRole::Worker, Some(&task)).run.unwrap().id;
+        let wh = &h.domains.worker_handover;
+        // A conversation in its terminal: quiet turns are normal.
+        wh.on_turn_ended(&worker, "Anything else?").await.unwrap();
+        assert!(sent(&h).is_empty());
+        let p = captain_core::CreateAskParams {
+            body: "Write outside the worktree?".into(),
+            task_id: Some(task.clone()),
+            run_id: Some(worker.clone()),
+            kind: Some(AskKind::Permission),
+            route_to: Some("user".into()),
+            request_id: None,
+        };
+        let ask = h
+            .store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap()
+            .ask
+            .id;
+        // Decided in the core: the fake agent here has no dialog waiting.
+        let d = captain_core::domains::asks::DecideParams {
+            id: ask,
+            decision: captain_core::domains::asks::Decision::Deny,
+            message: Some("not outside".into()),
+        };
+        h.store
+            .command_as("user", |c, ctx| c.ask_decide(ctx, &d))
+            .unwrap();
+        // Denied, it logs a note and stops (#251): reminded, then the person is asked.
+        wh.on_turn_ended(&worker, "Logged a note.").await.unwrap();
+        assert!(sent(&h)[0].1.contains("is still todo"));
+        wh.on_turn_ended(&worker, "Logged a note.").await.unwrap();
+        let asks = open_asks(&h, &task);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].kind, AskKind::Stuck);
+        assert_eq!(asks[0].route_to, "user");
     }
 
     #[tokio::test]

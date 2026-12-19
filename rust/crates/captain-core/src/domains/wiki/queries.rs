@@ -1,0 +1,230 @@
+//! Reading the wiki: list, one page with its links both ways, and search.
+
+use captain_protocol::IdKind;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use super::{Link, WikiPage, find_page, select_pages};
+use crate::Core;
+use crate::Result;
+use crate::domains::tasks::find_task;
+use crate::error::{OrInternal, not_found};
+use crate::sql::{is_id_ref, query, resolve_id, scalar, select};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WikiListParams {
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+/// One link seen from a page (wire `LinkView`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkView {
+    pub direction: String,
+    pub role: String,
+    pub kind: String,
+    pub id: String,
+    pub title: Option<String>,
+    pub state: Option<String>,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiShow {
+    pub page: WikiPage,
+    pub links: Vec<LinkView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub page: WikiPage,
+    pub snippet: String,
+}
+
+/// A page by id, unique short id, or slug.
+pub(crate) fn resolve_page(conn: &Connection, r: &str) -> Result<WikiPage> {
+    let id = if r.starts_with("w_") && is_id_ref(r) {
+        resolve_id(conn, IdKind::Wiki, r)?
+    } else {
+        let v = scalar(conn, "SELECT id FROM wiki_pages WHERE slug = ?1", &[&r])?;
+        v.as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| not_found(format!("no wiki page {r}")))?
+    };
+    find_page(conn, &id)?.ok_or_else(|| not_found(format!("no wiki page {r}")))
+}
+
+/// A list leaves the body out (the wire summary has none).
+fn summary(mut p: WikiPage) -> WikiPage {
+    p.body.clear();
+    p
+}
+
+/// What a page's link points at, as it is now.
+fn view(conn: &Connection, l: Link, page_id: &str) -> Result<LinkView> {
+    let out = l.src_kind == "wiki" && l.src_id == page_id;
+    let (kind, id) = if out {
+        (l.dst_kind, l.dst_id)
+    } else {
+        (l.src_kind, l.src_id)
+    };
+    let (title, state, deleted) = match kind.as_str() {
+        "task" => match find_task(conn, &id)? {
+            Some(t) => (Some(t.title), Some(t.intent.as_str().to_owned()), false),
+            None => (l.task_title, None, true),
+        },
+        "wiki" => match find_page(conn, &id)? {
+            Some(p) => (Some(p.title), Some(p.state), false),
+            None => (None, None, true),
+        },
+        _ => {
+            let row: Vec<(Option<String>, String)> = query(
+                conn,
+                "SELECT title, state FROM artifacts WHERE id = ?1",
+                &[&id],
+                |r| Ok((r.get(0).or_internal()?, r.get(1).or_internal()?)),
+            )?;
+            match row.into_iter().next() {
+                Some((t, s)) => (t, Some(s), false),
+                None => (None, None, true),
+            }
+        }
+    };
+    Ok(LinkView {
+        direction: if out { "out" } else { "in" }.to_owned(),
+        role: l.role,
+        kind,
+        id,
+        title,
+        state,
+        deleted,
+    })
+}
+
+/// Search terms for FTS5: each a quoted phrase, so user text is never query syntax.
+fn fts_query(terms: &[&str]) -> String {
+    terms
+        .iter()
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Text around the first term, for terms too short for trigrams.
+fn excerpt(page: &WikiPage, term: &str) -> String {
+    let body = &page.body;
+    let lower = body.to_lowercase();
+    // Lowercasing can change byte lengths; then only an exact-case hit can be placed.
+    let at = body.find(term).or_else(|| {
+        (lower.len() == body.len())
+            .then(|| lower.find(&term.to_lowercase()))
+            .flatten()
+    });
+    let Some(at) = at else {
+        return body.chars().take(80).collect();
+    };
+    let start = body[..at]
+        .char_indices()
+        .rev()
+        .nth(30)
+        .map_or(0, |(i, _)| i);
+    let text: String = body[start..].chars().take(90).collect();
+    if start > 0 {
+        format!("…{text}")
+    } else {
+        text
+    }
+}
+
+impl Core {
+    pub fn wiki_list(&self, p: &WikiListParams) -> Result<Vec<WikiPage>> {
+        // A deleted task's full id still finds the pages linked to it.
+        let task = p
+            .task_id
+            .as_ref()
+            .map(|r| resolve_id(&self.conn, IdKind::Task, r).unwrap_or(r.clone()));
+        let pages = select_pages(
+            &self.conn,
+            "WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR state = ?2)
+               AND (?3 IS NULL OR EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?3))
+               AND (?4 IS NULL OR id IN (
+                 SELECT src_id FROM links WHERE src_kind = 'wiki' AND dst_kind = 'task' AND dst_id = ?4
+                 UNION SELECT dst_id FROM links WHERE dst_kind = 'wiki' AND src_kind = 'task' AND src_id = ?4))
+             ORDER BY updated_at DESC, id DESC",
+            &[&p.kind, &p.state, &p.label, &task],
+        )?;
+        Ok(pages.into_iter().map(summary).collect())
+    }
+
+    pub fn wiki_get(&self, r: &str) -> Result<WikiPage> {
+        resolve_page(&self.conn, r)
+    }
+
+    pub fn wiki_show(&self, r: &str) -> Result<WikiShow> {
+        let page = resolve_page(&self.conn, r)?;
+        let links: Vec<Link> = select(
+            &self.conn,
+            "SELECT * FROM links WHERE (src_kind = 'wiki' AND src_id = ?1)
+               OR (dst_kind = 'wiki' AND dst_id = ?1) ORDER BY created_at, role",
+            &[&page.id],
+        )?;
+        let links = links
+            .into_iter()
+            .map(|l| view(&self.conn, l, &page.id))
+            .collect::<Result<_>>()?;
+        Ok(WikiShow { page, links })
+    }
+
+    /// Superseded pages are found too (§5.6); the caller greys them. Trigram FTS finds substrings
+    /// of three characters or more in any script; a shorter term (two-character Chinese words are
+    /// common) falls back to a plain scan, which a personal wiki can afford.
+    pub fn wiki_search(&self, text: &str, limit: Option<i64>) -> Result<Vec<SearchHit>> {
+        let limit = limit.unwrap_or(20).clamp(1, 50);
+        let terms: Vec<&str> = text.split_whitespace().collect();
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        if terms.iter().all(|t| t.chars().count() >= 3) {
+            let hits: Vec<(String, String)> = query(
+                &self.conn,
+                "SELECT page_id, snippet(wiki_fts, -1, '[', ']', '…', 12) FROM wiki_fts
+                 WHERE wiki_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+                &[&fts_query(&terms), &limit],
+                |r| Ok((r.get(0).or_internal()?, r.get(1).or_internal()?)),
+            )?;
+            return hits
+                .into_iter()
+                .filter_map(|(id, snippet)| match find_page(&self.conn, &id) {
+                    Ok(Some(p)) => Some(Ok(SearchHit {
+                        page: summary(p),
+                        snippet,
+                    })),
+                    Ok(None) => None,
+                    Err(e) => Some(Err(e)),
+                })
+                .collect();
+        }
+        let pages = select_pages(&self.conn, "ORDER BY updated_at DESC, id DESC", &[])?;
+        let found = |p: &WikiPage, t: &str| {
+            let t = t.to_lowercase();
+            p.title.to_lowercase().contains(&t) || p.body.to_lowercase().contains(&t)
+        };
+        Ok(pages
+            .into_iter()
+            .filter(|p| terms.iter().all(|t| found(p, t)))
+            .take(usize::try_from(limit).unwrap_or(20))
+            .map(|p| SearchHit {
+                snippet: excerpt(&p, terms[0]),
+                page: summary(p),
+            })
+            .collect())
+    }
+}

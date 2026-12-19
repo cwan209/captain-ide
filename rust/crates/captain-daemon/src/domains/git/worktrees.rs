@@ -4,26 +4,22 @@
 //! task that waits on another starts with that work (Mac mini 12/16: without it, workers
 //! cherry-picked from each other and no branch held the whole result). A run's cwd is its worktree.
 //!
-//! A tree without a repository (§15.2) runs in one plain directory where the root's worktree would
-//! be, so trust, orphan scans and removal treat it like one.
+//! A tree without a repository (§15.2) runs in one plain directory in `<workspace>/Artifacts`
+//! (`artifacts`, #252). Trees from before keep `<worktreesDir>/<root>`, treated like a worktree.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use captain_core::domains::worktrees::{CommitsParams, MergedParams};
-use captain_core::{
-    CleanupItemKind, CleanupJob, RecordWorktreeParams, Task, TaskIntent, TaskTreeParams,
-    WorktreeRecord,
-};
+use captain_core::{RecordWorktreeParams, Task, TaskIntent, TaskTreeParams, WorktreeRecord};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
-use serde_json::json;
 
-use super::cmd::{GitOptions, git, git_ok};
+use super::cmd::{GitOptions, GitPin, git, git_ok};
 use crate::domain::BoxFuture;
 use crate::domains::proc::Output;
 use crate::store::Store;
+use pin::{check_registered, pin_repo, pin_worktree, pin_worktree_as};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -122,6 +118,18 @@ pub fn branch_of(task_id: &str) -> String {
     format!("captain/{task_id}")
 }
 
+/// A trial variant's branch (§21.2): `captain/<task>-try-<k>`, beside the task's own branch rather
+/// than under it, since git cannot hold `captain/<task>` and `captain/<task>/try-1` at once.
+#[must_use]
+pub fn is_trial_branch(name: &str) -> bool {
+    let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+    name.strip_prefix("captain/")
+        .and_then(|rest| rest.rsplit_once("-try-"))
+        .is_some_and(|(task, k)| {
+            !task.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 /// A cleanup item for a task branch: the branch name alone is ambiguous across repositories.
 #[must_use]
 pub fn branch_target(repo: Option<&str>, branch: &str) -> String {
@@ -163,9 +171,15 @@ pub struct Worktrees {
     ensuring: Locks,
     /// Merges into one parent branch run one at a time.
     merging: Locks,
+    /// `git worktree` commands on one repository run one at a time: git reads every worktree's
+    /// admin directory, and one that another `worktree add` is still writing fails it (`failed to
+    /// read …/worktrees/<other>/commondir`) when two tasks start together.
+    admin: Locks,
     /// Told about a finished subtask that could not be merged (an ask, set at startup).
     on_merge_problem: OnceLock<OnMergeProblem>,
     reported: Mutex<HashSet<String>>,
+    /// How a new worktree is prepared (config.json `setup`), set at startup.
+    setup: OnceLock<SetupOf>,
 }
 
 impl std::fmt::Debug for Worktrees {
@@ -219,9 +233,16 @@ impl Worktrees {
             d: deps,
             ensuring: Mutex::default(),
             merging: Mutex::default(),
+            admin: Mutex::default(),
             on_merge_problem: OnceLock::new(),
             reported: Mutex::default(),
+            setup: OnceLock::new(),
         })
+    }
+
+    /// Set once at startup.
+    pub fn set_setup(&self, f: SetupOf) {
+        let _ = self.setup.set(f);
     }
 
     /// Set once at startup.
@@ -234,21 +255,77 @@ impl Worktrees {
         &self.d.workspace
     }
 
-    /// The options git runs with, for other read-only git callers (code.*).
+    /// The options git runs with in `cwd`, for every git caller (code.*, ship): pinned to the
+    /// repository the daemon recorded when `cwd` is a task's directory or a repository's top level.
     #[must_use]
-    pub fn git_options(&self) -> GitOptions {
+    pub fn git_options(&self, cwd: &Path) -> GitOptions {
         GitOptions {
             env: self.d.git_env.clone(),
-            timeout: None,
+            pin: self.pin_for(cwd),
+            ..GitOptions::default()
         }
     }
 
+    /// We pin rather than check the `.git` and `commondir` files and refuse: a check reads files
+    /// the agent can rewrite between the check and git's own read, a pin never reads them.
+    fn pin_for(&self, cwd: &Path) -> Option<GitPin> {
+        if self.is_owned(cwd) {
+            return Some(self.pin_worktree(cwd).unwrap_or_else(GitPin::Refused));
+        }
+        // A directory the person named (the workspace, a task's `repo`): its own `.git`.
+        pin_repo(cwd).ok()
+    }
+
+    /// A task directory's repository comes from its worktree row, never from the directory.
+    fn pin_worktree(&self, path: &Path) -> Result<GitPin, String> {
+        let task_id = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(rec) = self
+            .record_of(&task_id)
+            .map_err(|e| e.body.message)?
+            .filter(|r| Path::new(&r.path) == path)
+        {
+            let repo = Path::new(&rec.repo);
+            return match self.picked_admin_name(&task_id) {
+                // A picked trial variant moved here: git still knows it by its first name.
+                Some(alt) if pin_worktree(repo, path).is_err() => {
+                    pin_worktree_as(repo, path, std::ffi::OsStr::new(&alt))
+                }
+                _ => pin_worktree(repo, path),
+            };
+        }
+        // A trial variant's worktree (§21.2): recorded on its trial, not as a task's.
+        if let Some(repo) = self.trial_variant_repo(&task_id, path) {
+            return pin_worktree(Path::new(&repo), path);
+        }
+        Err("no task worktree is recorded there".to_owned())
+    }
+
     async fn g(&self, cwd: &Path, args: &[&str]) -> Result<String, CaptainError> {
-        Ok(Box::pin(git_ok(cwd, args, &self.git_options())).await?)
+        let _held = self.admin_turn(cwd, args).await;
+        Ok(Box::pin(git_ok(cwd, args, &self.git_options(cwd))).await?)
     }
 
     async fn raw(&self, cwd: &Path, args: &[&str]) -> Output {
-        Box::pin(git(cwd, args, &self.git_options())).await
+        let _held = self.admin_turn(cwd, args).await;
+        Box::pin(git(cwd, args, &self.git_options(cwd))).await
+    }
+
+    /// Held for one `git worktree …` command; other commands need none. Held only while one git
+    /// process runs, so it can never be held across another lock's wait.
+    async fn admin_turn(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        if args.first() != Some(&"worktree") {
+            return None;
+        }
+        let key = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+        let lock = lock_for(&self.admin, &key.to_string_lossy());
+        Some(lock.lock_owned().await)
     }
 
     fn store(&self) -> &Store {
@@ -264,7 +341,8 @@ impl Worktrees {
     }
 
     /// The repository's common git directory for a working directory, absolute; `None` outside a
-    /// repository. The agent sandbox needs it: a worktree commits into it (§22.2).
+    /// repository. The agent sandbox needs it: a worktree commits into it (§22.2). Pinned, so an
+    /// agent that rewrote its `.git` file cannot choose the next run's writable directory.
     pub async fn common_dir(&self, cwd: &Path) -> Option<String> {
         let r = self
             .raw(
@@ -342,7 +420,7 @@ impl Worktrees {
     pub fn tree_dirs(&self, task_id: &str) -> Result<Vec<String>, CaptainError> {
         let root = self.root_of(task_id)?;
         if root.no_repo {
-            return Ok(vec![self.path_for(&root.id)]);
+            return Ok(vec![self.plain_dir(&root)]);
         }
         let tree = self.store().query(|c| {
             c.task_tree(&TaskTreeParams {
@@ -379,9 +457,9 @@ impl Worktrees {
                 repo,
             });
         }
-        let path = self.path_for(&root.id);
-        mkdir_private(&self.d.worktrees_dir)?;
-        mkdir_private(Path::new(&path))?;
+        let path = self.plain_dir(&root);
+        // The person's own folder, readable like the rest of their workspace.
+        std::fs::create_dir_all(&path).map_err(|e| internal(format!("mkdir {path}: {e}")))?;
         Ok(TaskPlace::Plain {
             path,
             root_id: root.id,
@@ -450,6 +528,15 @@ impl Worktrees {
             .await?;
             sha
         };
+        // git names the admin directory after the path, with a number added when the name is
+        // taken (an agent can make `<common>/worktrees/<future task>`): every later call pins
+        // the plain name, so it must be this worktree's.
+        if let Err(e) = check_registered(Path::new(&path), repo_p) {
+            let _ = self
+                .raw(repo_p, &["worktree", "remove", "--force", &path])
+                .await;
+            return Err(CaptainError::new(ErrorCode::Conflict, e));
+        }
         let p = RecordWorktreeParams {
             task_id: task_id.to_owned(),
             repo: repo.clone(),
@@ -459,6 +546,8 @@ impl Worktrees {
         };
         self.store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?;
+        self.prepare(task_id, Path::new(&path), repo_p, &base_sha)
+            .await;
         tracing::info!(task_id, path, branch, base_sha, "worktree ready");
         Ok(EnsuredWorktree {
             path,
@@ -493,899 +582,6 @@ impl Worktrees {
         )
         .await
     }
-
-    /// Merge every finished (done) child of `parent_id` that is not on the parent's branch yet, in
-    /// its worktree, one merge commit each (§19.3). A conflict is aborted and reported, never
-    /// resolved here.
-    pub fn integrate<'a>(
-        &'a self,
-        parent_id: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<MergeProblem>, CaptainError>> {
-        Box::pin(async move {
-            let lock = lock_for(&self.merging, parent_id);
-            let _held = lock.lock().await;
-            self.do_integrate(parent_id).await
-        })
-    }
-
-    async fn do_integrate(&self, parent_id: &str) -> Result<Vec<MergeProblem>, CaptainError> {
-        if self.mode() == IntegrationMode::Direct {
-            return Ok(Vec::new());
-        }
-        let all = self.store().query(captain_core::Core::worktrees_all)?;
-        let mut children = Vec::new();
-        for w in all {
-            let t = self.task(&w.task_id)?;
-            if t.parent_id.as_deref() == Some(parent_id) && t.intent == TaskIntent::Done {
-                children.push((w, t));
-            }
-        }
-        if children.is_empty() {
-            return Ok(Vec::new());
-        }
-        let parent = self.ensure(parent_id).await?;
-        let repo = self.repo_for(Some(parent_id)).await?;
-        let repo_p = Path::new(&repo);
-        let parent_path = Path::new(&parent.path);
-        let mut problems = Vec::new();
-        for (child, task) in children {
-            if !self.branch_exists(repo_p, &child.branch).await {
-                continue;
-            }
-            let contained = self
-                .raw(
-                    repo_p,
-                    &[
-                        "merge-base",
-                        "--is-ancestor",
-                        &format!("refs/heads/{}", child.branch),
-                        &format!("refs/heads/{}", parent.branch),
-                    ],
-                )
-                .await;
-            if contained.code == 0 {
-                continue;
-            }
-            match self
-                .merge_one(parent_path, &child.branch, &task.title)
-                .await
-            {
-                None => {
-                    let sha = self.g(parent_path, &["rev-parse", "HEAD"]).await?;
-                    let p = MergedParams {
-                        task_id: child.task_id.clone(),
-                        merged_sha: sha.clone(),
-                    };
-                    self.store()
-                        .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))?;
-                    tracing::info!(
-                        task = child.task_id,
-                        into = parent.branch,
-                        sha,
-                        "subtask merged into its parent branch"
-                    );
-                }
-                Some((conflicts, detail)) => {
-                    let p = MergeProblem {
-                        task_id: child.task_id.clone(),
-                        parent_id: parent_id.to_owned(),
-                        branch: child.branch.clone(),
-                        into: parent.branch.clone(),
-                        conflicts,
-                        detail,
-                    };
-                    let head = self
-                        .g(
-                            repo_p,
-                            &["rev-parse", &format!("refs/heads/{}", child.branch)],
-                        )
-                        .await?;
-                    let into = self
-                        .g(
-                            repo_p,
-                            &["rev-parse", &format!("refs/heads/{}", parent.branch)],
-                        )
-                        .await?;
-                    let key = format!("{}:{head}:{into}", child.task_id);
-                    let fresh = self
-                        .reported
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(key);
-                    if fresh && let Some(f) = self.on_merge_problem.get() {
-                        f(&p);
-                    }
-                    problems.push(p);
-                }
-            }
-        }
-        Ok(problems)
-    }
-
-    /// One `git merge --no-ff`; `None` when it merged, else the conflicting files and git's output
-    /// (the merge is aborted).
-    async fn merge_one(
-        &self,
-        cwd: &Path,
-        branch: &str,
-        title: &str,
-    ) -> Option<(Vec<String>, String)> {
-        // The person's identity when git has one, else a plain Captain one: the merge must not
-        // fail for want of user.name on a fresh machine.
-        let ident = self.raw(cwd, &["var", "GIT_COMMITTER_IDENT"]).await;
-        let mut args: Vec<String> = if ident.code == 0 {
-            vec![]
-        } else {
-            [
-                "-c",
-                "user.name=Captain",
-                "-c",
-                "user.email=captain@localhost",
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        };
-        args.extend([
-            "merge".into(),
-            "--no-ff".into(),
-            "--no-edit".into(),
-            "-m".into(),
-            format!("Merge {branch}: {title}"),
-            format!("refs/heads/{branch}"),
-        ]);
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let r = self.raw(cwd, &arg_refs).await;
-        if r.code == 0 {
-            return None;
-        }
-        let unmerged = self
-            .raw(cwd, &["diff", "--name-only", "--diff-filter=U"])
-            .await;
-        let conflicts = unmerged
-            .stdout
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(str::to_owned)
-            .collect();
-        let merging = self
-            .raw(cwd, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])
-            .await;
-        if merging.code == 0 {
-            self.raw(cwd, &["merge", "--abort"]).await;
-        }
-        Some((
-            conflicts,
-            format!("{}{}", r.stdout, r.stderr).trim().to_owned(),
-        ))
-    }
-
-    /// Record the commits on a task's own line of work: first-parent, without merges, from its
-    /// base. On a parent's branch that leaves its own commits, not the subtasks merged into it.
-    pub async fn scan_commits(
-        &self,
-        task_id: &str,
-        run_id: Option<&str>,
-    ) -> Result<i64, CaptainError> {
-        let Some(rec) = self.live_record(task_id).await? else {
-            return Ok(0);
-        };
-        let r = self
-            .raw(
-                Path::new(&rec.path),
-                &[
-                    "rev-list",
-                    "--reverse",
-                    "--first-parent",
-                    "--no-merges",
-                    &format!("{}..HEAD", rec.base_sha),
-                ],
-            )
-            .await;
-        if r.code != 0 {
-            return Ok(0);
-        }
-        let shas: Vec<String> = r
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|l| is_sha(l))
-            .map(str::to_owned)
-            .collect();
-        if shas.is_empty() {
-            return Ok(0);
-        }
-        let p = CommitsParams {
-            task_id: task_id.to_owned(),
-            run_id: run_id.map(str::to_owned),
-            shas,
-        };
-        Ok(self
-            .store()
-            .command_as("system", |c, ctx| c.task_commits_scanned(ctx, &p))?
-            .added)
-    }
-
-    async fn live_record(&self, task_id: &str) -> Result<Option<WorktreeRecord>, CaptainError> {
-        Ok(match self.record_of(task_id)? {
-            Some(r) if r.removed_at.is_none() && self.is_worktree(Path::new(&r.path)).await => {
-                Some(r)
-            }
-            _ => None,
-        })
-    }
-
-    /// The task worktree's HEAD, or `None` without a live worktree.
-    pub async fn head(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
-        let Some(rec) = self.live_record(task_id).await? else {
-            return Ok(None);
-        };
-        let r = self.raw(Path::new(&rec.path), &["rev-parse", "HEAD"]).await;
-        Ok((r.code == 0).then(|| r.stdout.trim().to_owned()))
-    }
-
-    /// What a verifier must not change: for a worktree, HEAD and `git status --porcelain`; for a
-    /// plain directory, every file's path, size and modification time.
-    pub async fn state_of(&self, place: &TaskPlace) -> String {
-        match place {
-            TaskPlace::Git { path, .. } => self.state(Path::new(path)).await,
-            TaskPlace::Plain { path, .. } => plain_state(Path::new(path)),
-        }
-    }
-
-    /// Undo what a verifier changed in a worktree, given `before` from [`Worktrees::state_of`]
-    /// (#175: `xxd a b` overwrote b). Only paths that were clean before are touched, so a worker's
-    /// uncommitted work is never thrown away; a moved HEAD or a path that was already dirty is left
-    /// for the person. True when the worktree is back to `before`.
-    pub async fn restore(&self, place: &TaskPlace, before: &str) -> bool {
-        let TaskPlace::Git { path, .. } = place else {
-            return false;
-        };
-        let dir = Path::new(path);
-        let now = self.state(dir).await;
-        if now == before {
-            return true;
-        }
-        let mut was = before.split('\n');
-        let mut is = now.split('\n');
-        if was.next() != is.next() {
-            return false;
-        }
-        let was: Vec<&str> = was.filter(|l| !l.is_empty()).collect();
-        let path_of = |line: &str| -> String {
-            line.get(3..)
-                .unwrap_or("")
-                .split('\t')
-                .next()
-                .unwrap_or("")
-                .to_owned()
-        };
-        let dirty_before: HashSet<String> = was.iter().map(|l| path_of(l)).collect();
-        let mut tracked = Vec::new();
-        let mut untracked = Vec::new();
-        for line in is.filter(|l| !l.is_empty() && !was.contains(l)) {
-            let p = path_of(line);
-            // A rename, a path dirty before, or one outside the tree: not ours to undo.
-            if p.contains(" -> ")
-                || p.starts_with('"')
-                || dirty_before.contains(&p)
-                || p.starts_with("..")
-            {
-                return false;
-            }
-            if line.starts_with("??") {
-                untracked.push(p);
-            } else {
-                tracked.push(p);
-            }
-        }
-        if !tracked.is_empty() {
-            let mut args = vec!["checkout", "HEAD", "--"];
-            args.extend(tracked.iter().map(String::as_str));
-            if self.raw(dir, &args).await.code != 0 {
-                return false;
-            }
-        }
-        for p in untracked {
-            let full = dir.join(&p);
-            let _ = if full.is_dir() {
-                std::fs::remove_dir_all(&full)
-            } else {
-                std::fs::remove_file(&full)
-            };
-        }
-        self.state(dir).await == before
-    }
-
-    /// HEAD and `git status --porcelain` (ignored files left out). Each dirty file also carries its
-    /// content hash: a file already modified stays ` M` whatever is appended to it, so status alone
-    /// missed a verifier's edit to it (#177).
-    pub async fn state(&self, path: &Path) -> String {
-        let head = self.raw(path, &["rev-parse", "HEAD"]).await;
-        let status = self
-            .raw(path, &["status", "--porcelain", "--untracked-files=all"])
-            .await;
-        let lines: Vec<&str> = status
-            .stdout
-            .split('\n')
-            .filter(|l| !l.is_empty())
-            .collect();
-        let hashable: Vec<&str> = lines
-            .iter()
-            .filter(|l| !is_deletion(l))
-            .filter_map(|l| status_path(l))
-            .take(HASHED_PATHS_LIMIT)
-            .collect();
-        let mut hashes: HashMap<&str, String> = HashMap::new();
-        for batch in hashable.chunks(HASH_BATCH) {
-            let mut args = vec!["hash-object", "--no-filters", "--"];
-            args.extend(batch.iter().copied());
-            let r = self.raw(path, &args).await;
-            if r.code == 0 {
-                for (p, h) in batch
-                    .iter()
-                    .zip(r.stdout.split('\n').filter(|h| !h.is_empty()))
-                {
-                    hashes.insert(p, h.to_owned());
-                }
-                continue;
-            }
-            // One path git can't hash (gone since status, or a link to a directory) fails the
-            // whole call; the TS daemon then compared every file by status alone, so an append to
-            // an already modified file slipped past. Hash the rest one by one instead.
-            for p in batch {
-                let r = self
-                    .raw(path, &["hash-object", "--no-filters", "--", p])
-                    .await;
-                if r.code == 0 {
-                    hashes.insert(p, r.stdout.trim().to_owned());
-                }
-            }
-        }
-        let mut out = format!("{}\n", head.stdout.trim());
-        for l in lines {
-            out.push_str(l);
-            if let Some(h) = status_path(l).and_then(|p| hashes.get(p)) {
-                out.push('\t');
-                out.push_str(h);
-            }
-            out.push('\n');
-        }
-        out
-    }
-
-    /// The repository a task's tree works in (§15.1): where its worktree was made, else its
-    /// top-level task's `repo` resolved against the workspace. `None`: the workspace itself.
-    pub async fn repo_for(&self, task_id: Option<&str>) -> Result<String, CaptainError> {
-        let Some(task_id) = task_id else {
-            return self.resolve_repo(None).await;
-        };
-        if let Some(rec) = self.record_of(task_id)? {
-            return Ok(rec.repo);
-        }
-        let root = self.root_of(task_id)?;
-        if root.no_repo {
-            return Err(
-                validation(format!("task {task_id}'s tree works in no repository")).with_hint(
-                    "it has no branch, diff or commits; its files are in its plain directory",
-                ),
-            );
-        }
-        // The person reads this error in a stuck ask: it names the command that fixes it.
-        self.require_repo(RepoOf::Task(task_id)).await?;
-        self.resolve_repo(root.repo.as_deref()).await
-    }
-
-    /// A tree's repository must be settled before its work can run (§15.2; Luke 12/17: a tree
-    /// approved in a workspace of repositories failed only when its first subtask started).
-    pub async fn require_repo(&self, of: RepoOf<'_>) -> Result<(), CaptainError> {
-        let (root, title, repo, no_repo) = match of {
-            RepoOf::Task(id) => {
-                let r = self.root_of(id)?;
-                let (t, repo, nr) = (r.title.clone(), r.repo.clone(), r.no_repo);
-                (Some(r), t, repo, nr)
-            }
-            RepoOf::New {
-                title,
-                repo,
-                no_repo,
-            } => (None, title.to_owned(), repo.map(str::to_owned), no_repo),
-        };
-        if no_repo {
-            return Ok(());
-        }
-        match self.resolve_repo(repo.as_deref()).await {
-            Ok(_) => Ok(()),
-            Err(e) if e.code() == ErrorCode::Validation => {
-                let name = root.as_ref().map_or_else(
-                    || format!("\"{title}\""),
-                    |r| format!("\"{}\" ({})", r.title, r.id),
-                );
-                let hint = root.as_ref().map_or_else(
-                    || "give it --repo <directory under the workspace>, or --no-repo when the work is not code in a repository (`capi repos` lists them)".to_owned(),
-                    |r| format!("capi task set {} --repo <directory under the workspace> --expect-version {}, or --no-repo when the work is not code in a repository (`capi repos` lists them)", r.id, r.version),
-                );
-                Err(validation(format!(
-                    "{name} has no repository to run in: {}",
-                    e.body.message
-                ))
-                .with_hint(hint))
-            }
-            Err(e) => Err(e),
-        }
-    }
-
-    /// The workspace and the repositories directly under it (system.repos).
-    pub async fn repos(&self) -> Repos {
-        let ws = &self.d.workspace;
-        let mut names: Vec<String> = std::fs::read_dir(ws)
-            .map(|rd| {
-                rd.filter_map(Result::ok)
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .filter(|n| !n.starts_with('.'))
-                    .collect()
-            })
-            .unwrap_or_default();
-        names.sort();
-        let mut repos = Vec::new();
-        for name in names {
-            if self.is_repo(&ws.join(&name)).await {
-                repos.push(name);
-            }
-        }
-        Repos {
-            workspace: ws.to_string_lossy().into_owned(),
-            workspace_is_repo: self.is_repo(ws).await,
-            repos,
-        }
-    }
-
-    async fn is_repo(&self, dir: &Path) -> bool {
-        if self.raw(dir, &["rev-parse", "--git-dir"]).await.code != 0 {
-            return false;
-        }
-        // A directory inside the workspace's own repository is not a repository of its own.
-        let top = self.raw(dir, &["rev-parse", "--show-toplevel"]).await;
-        if top.code == 0 && !top.stdout.trim().is_empty() {
-            return same_path(Path::new(top.stdout.trim()), dir);
-        }
-        let bare = self.raw(dir, &["rev-parse", "--is-bare-repository"]).await;
-        bare.code == 0 && bare.stdout.trim() == "true"
-    }
-
-    /// A repository's top level, or its git directory when it is bare. A name is a directory under
-    /// the workspace.
-    pub async fn resolve_repo(&self, repo: Option<&str>) -> Result<String, CaptainError> {
-        let dir = match repo {
-            None => self.d.workspace.clone(),
-            Some(r) if r.starts_with('/') => PathBuf::from(r),
-            Some(r) => self.d.workspace.join(r),
-        };
-        let top = self.raw(&dir, &["rev-parse", "--show-toplevel"]).await;
-        if top.code == 0 && !top.stdout.trim().is_empty() {
-            return Ok(top.stdout.trim().to_owned());
-        }
-        let bare = self.raw(&dir, &["rev-parse", "--is-bare-repository"]).await;
-        if bare.code == 0 && bare.stdout.trim() == "true" {
-            return self.g(&dir, &["rev-parse", "--absolute-git-dir"]).await;
-        }
-        if repo.is_none() {
-            return Err(validation(format!(
-                "workspace {} is not a git repository",
-                self.d.workspace.display()
-            ))
-            .with_hint("give the top-level task the repository to work in: capi task set <id> --repo <directory under the workspace>"));
-        }
-        Err(validation(format!("{} is not a git repository", dir.display())).with_hint(
-            "repo is a directory under the workspace, or an absolute path, holding a git repository",
-        ))
-    }
-
-    /// The repository a worktree directory belongs to: its row, else git's own record in it.
-    async fn repo_of_worktree(&self, path: &Path) -> Result<Option<String>, CaptainError> {
-        let all = self.store().query(captain_core::Core::worktrees_all)?;
-        if let Some(r) = all.iter().find(|w| Path::new(&w.path) == path) {
-            return Ok(Some(r.repo.clone()));
-        }
-        if !exists(path) {
-            return Ok(None);
-        }
-        Ok(match self.common_dir(path).await {
-            Some(c) if !same_path(Path::new(&c), &path.join(".git")) => Some(c),
-            _ => None,
-        })
-    }
-
-    /// The default branch: origin/HEAD's name when set, else main/master, else HEAD. Local first.
-    pub async fn default_ref(&self, repo: &Path) -> String {
-        let head = self
-            .raw(
-                repo,
-                &[
-                    "symbolic-ref",
-                    "--quiet",
-                    "--short",
-                    "refs/remotes/origin/HEAD",
-                ],
-            )
-            .await;
-        let origin_head = head.stdout.trim();
-        let mut names = Vec::new();
-        if head.code == 0 {
-            names.push(
-                origin_head
-                    .strip_prefix("origin/")
-                    .unwrap_or(origin_head)
-                    .to_owned(),
-            );
-        }
-        names.extend(["main".to_owned(), "master".to_owned()]);
-        for name in names {
-            if self.branch_exists(repo, &name).await {
-                return format!("refs/heads/{name}");
-            }
-        }
-        if head.code == 0 {
-            return origin_head.to_owned();
-        }
-        "HEAD".to_owned()
-    }
-
-    async fn default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
-        let r#ref = self.default_ref(repo).await;
-        let r = self
-            .raw(
-                repo,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    &format!("{ref}^{{commit}}"),
-                ],
-            )
-            .await;
-        if r.code != 0 {
-            return Err(validation(format!(
-                "{} has no commit on its default branch to start a worktree from",
-                repo.display()
-            )));
-        }
-        Ok(r.stdout.trim().to_owned())
-    }
-
-    pub async fn branch_exists(&self, repo: &Path, name: &str) -> bool {
-        self.raw(
-            repo,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{name}"),
-            ],
-        )
-        .await
-        .code
-            == 0
-    }
-
-    /// The directory exists and is the top level of a git worktree (not a leftover folder).
-    pub async fn is_worktree(&self, path: &Path) -> bool {
-        if !exists(path) {
-            return false;
-        }
-        let r = self.raw(path, &["rev-parse", "--show-toplevel"]).await;
-        r.code == 0 && !r.stdout.trim().is_empty() && same_path(Path::new(r.stdout.trim()), path)
-    }
-
-    /// Uncommitted and untracked files in a worktree; empty when it is gone.
-    pub async fn dirty_files(&self, path: &Path) -> Result<Vec<String>, CaptainError> {
-        if !exists(path) {
-            return Ok(Vec::new());
-        }
-        let out = self
-            .g(path, &["status", "--porcelain=v1", "--untracked-files=all"])
-            .await?;
-        Ok(if out.is_empty() {
-            Vec::new()
-        } else {
-            out.lines()
-                .map(|l| l.get(3..).unwrap_or("").to_owned())
-                .collect()
-        })
-    }
-
-    pub async fn inspect(&self, task_ref: &str) -> Result<SubtreeWorktrees, CaptainError> {
-        let recs = self.store().query(|c| c.worktrees_in_subtree(task_ref))?;
-        let mut out = SubtreeWorktrees::default();
-        let task = self.task(task_ref)?;
-        let own = self.path_for(&task.id);
-        if task.parent_id.is_none() && task.no_repo && exists(Path::new(&own)) {
-            out.plain = Some(DirtyDir {
-                files: plain_files(Path::new(&own), 20),
-                path: own,
-            });
-        }
-        let Some(first) = recs.first() else {
-            return Ok(out);
-        };
-        // A tree has one repository (core refuses changing it once a worktree exists).
-        let repo = first.repo.clone();
-        out.repo = Some(repo.clone());
-        let repo_p = Path::new(&repo);
-        let base = self.default_ref(repo_p).await;
-        // A subtask's branch merged into its parent's branch is safe to drop with it: the parent
-        // keeps those commits (#255: "2 个分支未合并" after the daemon had merged both).
-        let mut bases = vec![base];
-        let parent_wt = match &task.parent_id {
-            Some(parent) => self.record_of(parent)?,
-            None => None,
-        };
-        if let Some(pw) = parent_wt
-            && self.branch_exists(repo_p, &pw.branch).await
-        {
-            bases.push(format!("refs/heads/{}", pw.branch));
-        }
-        for w in recs {
-            if w.removed_at.is_none() && exists(Path::new(&w.path)) {
-                let files = self.dirty_files(Path::new(&w.path)).await?;
-                if !files.is_empty() {
-                    out.dirty.push(DirtyDir {
-                        path: w.path.clone(),
-                        files,
-                    });
-                }
-                out.live.push(w.clone());
-            }
-            if !self.branch_exists(repo_p, &w.branch).await {
-                continue;
-            }
-            let mut merged = false;
-            for b in &bases {
-                let anc = self
-                    .raw(
-                        repo_p,
-                        &[
-                            "merge-base",
-                            "--is-ancestor",
-                            &format!("refs/heads/{}", w.branch),
-                            b,
-                        ],
-                    )
-                    .await;
-                if anc.code == 0 {
-                    merged = true;
-                    break;
-                }
-            }
-            if merged {
-                out.merged.push(w.branch);
-            } else {
-                out.unmerged.push(w.branch);
-            }
-        }
-        Ok(out)
-    }
-
-    /// Refuse unless clean or forced (§5.9): uncommitted work is never removed silently.
-    pub fn refuse_dirty(state: &SubtreeWorktrees, force: bool) -> Result<(), CaptainError> {
-        if force || state.dirty.is_empty() {
-            return Ok(());
-        }
-        let paths: Vec<&str> = state.dirty.iter().map(|d| d.path.as_str()).collect();
-        Err(CaptainError::new(
-            ErrorCode::Forbidden,
-            format!(
-                "{} worktree(s) have uncommitted changes: {}",
-                state.dirty.len(),
-                paths.join(", ")
-            ),
-        )
-        .with_hint("commit or stash them, or pass --force to remove them anyway")
-        .with_data(json!({ "dirtyWorktrees": state.dirty })))
-    }
-
-    fn require_owned(&self, path: &Path) -> Result<(), CaptainError> {
-        if self.is_owned(path) {
-            Ok(())
-        } else {
-            Err(internal(format!(
-                "{} is not under {}",
-                path.display(),
-                self.d.worktrees_dir.display()
-            )))
-        }
-    }
-
-    async fn removed(&self, path: &Path) {
-        if let Some(f) = &self.d.on_removed {
-            f(path.to_path_buf()).await;
-        }
-    }
-
-    /// Remove a tree's plain directory (§15.2): no git is involved, whatever encloses it.
-    pub async fn remove_plain(&self, path: &Path) -> Result<(), CaptainError> {
-        self.require_owned(path)?;
-        remove_all(path)?;
-        self.removed(path).await;
-        tracing::info!(path = %path.display(), "plain directory removed");
-        Ok(())
-    }
-
-    /// The repository a task's tree works in, for showing it (task.delete --dry-run): `None` for
-    /// a tree without one, or when its repository doesn't resolve.
-    pub async fn repo_of_tree(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
-        let root = self.root_of(task_id)?;
-        if root.no_repo {
-            return Ok(None);
-        }
-        Ok(self.resolve_repo(root.repo.as_deref()).await.ok())
-    }
-
-    /// A task's tree's plain directory, when the tree works in no repository; not made here.
-    pub fn plain_path_of(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
-        let root = self.root_of(task_id)?;
-        Ok(root.no_repo.then(|| self.path_for(&root.id)))
-    }
-
-    /// Files under a plain directory, relative and sorted, at most `limit` (code.tree).
-    #[must_use]
-    pub fn list_plain(path: &Path, limit: usize) -> Vec<String> {
-        plain_files(path, limit)
-    }
-
-    /// `path` is the plain directory of a tree without a repository (§15.2).
-    #[must_use]
-    pub fn is_plain_path(&self, path: &Path) -> bool {
-        self.is_owned(path)
-            && path
-                .file_name()
-                .is_some_and(|n| self.is_plain_dir_of(&n.to_string_lossy()))
-    }
-
-    /// Remove one worktree directory (archive or a delete's cleanup). The branch stays.
-    pub async fn remove(&self, path: &Path, force: bool) -> Result<(), CaptainError> {
-        self.require_owned(path)?;
-        let Some(repo) = self.repo_of_worktree(path).await? else {
-            // Neither a row nor git knows it: only a directory is left.
-            remove_all(path)?;
-            self.removed(path).await;
-            return Ok(());
-        };
-        let repo_p = Path::new(&repo);
-        if exists(path) {
-            let p = path.to_string_lossy();
-            let mut args = vec!["worktree", "remove"];
-            if force {
-                args.push("--force");
-            }
-            args.push(&p);
-            let r = self.raw(repo_p, &args).await;
-            if r.code != 0 && exists(path) {
-                return Err(CaptainError::new(
-                    ErrorCode::Conflict,
-                    format!("git could not remove {p}: {}", r.stderr.trim()),
-                ));
-            }
-        }
-        self.g(repo_p, &["worktree", "prune"]).await?;
-        self.removed(path).await;
-        tracing::info!(path = %path.display(), "worktree removed");
-        Ok(())
-    }
-
-    /// Archive: every live worktree of the subtree goes; rows stay with their branches.
-    pub async fn remove_subtree(
-        &self,
-        state: &SubtreeWorktrees,
-        force: bool,
-    ) -> Result<usize, CaptainError> {
-        for w in &state.live {
-            self.remove(Path::new(&w.path), force).await?;
-            self.store()
-                .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;
-        }
-        Ok(state.live.len())
-    }
-
-    /// `<repo>::<branch>` from [`branch_target`], or a bare branch name of the workspace's
-    /// repository.
-    pub async fn delete_branch(&self, target: &str) -> Result<(), CaptainError> {
-        let (repo, name) = match target.rsplit_once("::") {
-            Some((r, n)) => (r.to_owned(), n),
-            None => (self.repo_for(None).await?, target),
-        };
-        let repo_p = Path::new(&repo);
-        if !self.branch_exists(repo_p, name).await {
-            return Ok(());
-        }
-        self.g(repo_p, &["branch", "-D", name]).await?;
-        Ok(())
-    }
-
-    /// Worktree and branch items of a delete's cleanup job (§5.9 step 3); files are the runs
-    /// domain's.
-    pub async fn purge(&self, job: &CleanupJob) -> Vec<PurgeResult> {
-        let mut out = Vec::new();
-        for item in &job.items {
-            if item.done {
-                continue;
-            }
-            let r = match item.kind {
-                CleanupItemKind::Worktree => self.remove(Path::new(&item.target), true).await,
-                CleanupItemKind::Branch => self.delete_branch(&item.target).await,
-                _ => continue,
-            };
-            out.push(PurgeResult {
-                target: item.target.clone(),
-                error: r.err().map(|e| e.body.message),
-            });
-        }
-        out
-    }
-
-    /// Remove one orphaned worktree directory, after checking again that it still is one.
-    pub async fn remove_orphan(&self, path: &Path) -> Result<bool, CaptainError> {
-        if !self.orphans()?.iter().any(|p| Path::new(p) == path) {
-            return Ok(false);
-        }
-        let repo = self.repo_of_worktree(path).await?;
-        let p = path.to_string_lossy();
-        // Registered with the repository: let git drop it; otherwise it is just a directory.
-        if let Some(r) = &repo {
-            self.raw(Path::new(r), &["worktree", "remove", "--force", &p])
-                .await;
-        }
-        remove_all(path)?;
-        if let Some(r) = &repo {
-            self.raw(Path::new(r), &["worktree", "prune"]).await;
-        }
-        self.removed(path).await;
-        Ok(true)
-    }
-
-    /// Directories under the worktrees directory no task accounts for (§5.9 step 4). Listed,
-    /// never deleted: a wrong guess would destroy work.
-    pub fn orphans(&self) -> Result<Vec<String>, CaptainError> {
-        let Ok(rd) = std::fs::read_dir(&self.d.worktrees_dir) else {
-            return Ok(Vec::new());
-        };
-        let mut names: Vec<String> = rd
-            .filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        let known: HashSet<String> = self
-            .store()
-            .query(captain_core::Core::worktrees_all)?
-            .into_iter()
-            .filter(|w| w.removed_at.is_none())
-            .map(|w| w.path)
-            .collect();
-        Ok(names
-            .into_iter()
-            .filter(|n| !self.is_plain_dir_of(n))
-            .map(|n| self.path_for(&n))
-            .filter(|p| !known.contains(p))
-            .collect())
-    }
-
-    /// `name` is a top-level task without a repository: the directory is its tree's (§15.2).
-    fn is_plain_dir_of(&self, name: &str) -> bool {
-        self.task(name)
-            .is_ok_and(|t| t.id == name && t.parent_id.is_none() && t.no_repo)
-    }
-}
-
-/// What a tree's repository is checked for: an existing task's tree, or a top-level task about
-/// to be created.
-#[derive(Debug, Clone, Copy)]
-pub enum RepoOf<'a> {
-    Task(&'a str),
-    New {
-        title: &'a str,
-        repo: Option<&'a str>,
-        no_repo: bool,
-    },
 }
 
 /// An empty leftover directory is removed; anything else is the person's to look at.
@@ -1408,20 +604,6 @@ fn clear_stale_dir(path: &Path) -> Result<(), CaptainError> {
     .with_hint("move it away; Captain does not delete directories it cannot account for"))
 }
 
-fn remove_all(path: &Path) -> Result<(), CaptainError> {
-    match std::fs::remove_dir_all(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(internal(format!("rm {}: {e}", path.display()))),
-    }
-}
-
-fn is_sha(s: &str) -> bool {
-    (40..=64).contains(&s.len())
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -1441,341 +623,23 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The path of a porcelain v1 line, or `None` for a rename or a quoted (unusual) path.
-fn status_path(line: &str) -> Option<&str> {
-    let p = line.get(3..)?;
-    (!p.contains(" -> ") && !p.starts_with('"')).then_some(p)
-}
+mod artifacts;
+mod cleanup;
+mod language;
+mod merge;
+mod pin;
+mod prepare;
+mod repos;
+mod state;
 
-fn is_deletion(line: &str) -> bool {
-    line.starts_with('D') || line.as_bytes().get(1) == Some(&b'D')
-}
-
-const HASH_BATCH: usize = 200;
-/// A worktree with more dirty files than this compares the rest by status only.
-const HASHED_PATHS_LIMIT: usize = 5_000;
-const PLAIN_STATE_LIMIT: usize = 50_000;
-
-/// Up to `limit` files under a directory, relative, sorted; empty when it is gone.
-fn plain_files(dir: &Path, limit: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    walk(dir, "", &mut |rel, _| {
-        out.push(rel.to_owned());
-        out.len() < limit
-    });
-    out.sort();
-    out
-}
-
-/// Every file's path, size and mtime under a plain directory: changes when any file does.
-fn plain_state(dir: &Path) -> String {
-    let mut lines = Vec::new();
-    walk(dir, "", &mut |rel, m| {
-        let mtime = m
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
-        lines.push(format!("{rel}\t{}\t{mtime}", m.len()));
-        lines.len() < PLAIN_STATE_LIMIT
-    });
-    lines.sort();
-    lines.join("\n")
-}
-
-/// Depth-first over files (links are not followed); `visit` returns false to stop.
-fn walk(dir: &Path, rel: &str, visit: &mut dyn FnMut(&str, &std::fs::Metadata) -> bool) -> bool {
-    let Ok(rd) = std::fs::read_dir(dir.join(rel)) else {
-        return true;
-    };
-    let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    for e in entries {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let r = if rel.is_empty() {
-            name
-        } else {
-            format!("{rel}/{name}")
-        };
-        let Ok(ft) = e.file_type() else { continue };
-        if ft.is_dir() {
-            if !walk(dir, &r, visit) {
-                return false;
-            }
-            continue;
-        }
-        if let Ok(m) = std::fs::symlink_metadata(dir.join(&r))
-            && !visit(&r, &m)
-        {
-            return false;
-        }
-    }
-    true
-}
+pub use artifacts::ARTIFACTS;
+pub use language::{NOT_CHINESE_REPO, has_han};
+pub use pin::filter_overrides;
+pub use prepare::{SetupOf, SetupPlan};
+pub use repos::RepoOf;
+pub use state::is_build_junk;
 
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
-mod tests {
-    use std::path::Path;
-
-    use serde_json::json;
-
-    use super::*;
-    use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
-
-    struct Fx {
-        _dir: tempfile::TempDir,
-        store: Arc<Store>,
-        wt: Arc<Worktrees>,
-        problems: Arc<Mutex<Vec<MergeProblem>>>,
-    }
-
-    fn fx() -> Fx {
-        let dir = tempfile::tempdir().unwrap();
-        let ws = dir.path().join("ws");
-        init_repo(&ws);
-        let rt = runtime_at(&dir.path().join("home"));
-        let store = store(&rt);
-        let wt = Worktrees::new(WorktreeDeps {
-            store: Arc::clone(&store),
-            workspace: ws.clone(),
-            worktrees_dir: dir.path().join("home/worktrees"),
-            git_env: None,
-            on_removed: None,
-            integration: None,
-        });
-        let problems = Arc::new(Mutex::new(Vec::new()));
-        let p2 = Arc::clone(&problems);
-        wt.set_on_merge_problem(Arc::new(move |p| p2.lock().unwrap().push(p.clone())));
-        Fx {
-            _dir: dir,
-            store,
-            wt,
-            problems,
-        }
-    }
-
-    #[tokio::test]
-    async fn state_sees_an_append_to_a_dirty_file_beside_an_unhashable_path() {
-        let f = fx();
-        let t = create(&f.store, json!({"title": "t"}));
-        let w = f.wt.ensure(&t.id).await.unwrap();
-        let p = Path::new(&w.path);
-        std::fs::write(p.join("README.md"), "hello\nwip\n").unwrap();
-        // git hash-object refuses a link to a directory.
-        std::os::unix::fs::symlink(std::env::temp_dir(), p.join("leak")).unwrap();
-        let before = f.wt.state(p).await;
-        std::fs::write(p.join("README.md"), "hello\nwip\nverifier\n").unwrap();
-        assert_ne!(f.wt.state(p).await, before);
-    }
-
-    #[tokio::test]
-    async fn ensure_creates_once_and_records() {
-        let f = fx();
-        let root = create(&f.store, json!({"title": "root"}));
-        let a = f.wt.ensure(&root.id).await.unwrap();
-        assert!(a.created);
-        assert_eq!(a.branch, format!("captain/{}", root.id));
-        assert!(Path::new(&a.path).join("README.md").exists());
-        let b = f.wt.ensure(&root.id).await.unwrap();
-        assert!(!b.created);
-        assert_eq!(a.path, b.path);
-        let rec = f
-            .store
-            .query(|c| c.worktree_for_task(&root.id))
-            .unwrap()
-            .unwrap();
-        assert_eq!(rec.base_sha, a.base_sha);
-        // Two at once: one `worktree add`.
-        let child = create(&f.store, json!({"title": "c", "parentId": root.id}));
-        let (x, y) = tokio::join!(f.wt.ensure(&child.id), f.wt.ensure(&child.id));
-        assert_ne!(x.unwrap().created, y.unwrap().created);
-    }
-
-    #[tokio::test]
-    async fn subtask_starts_with_finished_siblings_merged() {
-        let f = fx();
-        let root = create(&f.store, json!({"title": "root"}));
-        let a = create(&f.store, json!({"title": "a", "parentId": root.id}));
-        let wa = f.wt.ensure(&a.id).await.unwrap();
-        commit_file(Path::new(&wa.path), "a.txt", "a\n");
-        assert_eq!(f.wt.scan_commits(&a.id, None).await.unwrap(), 1);
-        set_intent(&f.store, &a.id, TaskIntent::Done);
-        let b = create(&f.store, json!({"title": "b", "parentId": root.id}));
-        let wb = f.wt.ensure(&b.id).await.unwrap();
-        assert!(
-            Path::new(&wb.path).join("a.txt").exists(),
-            "b starts with a's work"
-        );
-        let rec = f
-            .store
-            .query(|c| c.worktree_for_task(&a.id))
-            .unwrap()
-            .unwrap();
-        assert!(rec.merged_sha.is_some());
-    }
-
-    #[tokio::test]
-    async fn conflict_is_aborted_and_reported_once() {
-        let f = fx();
-        let root = create(&f.store, json!({"title": "root"}));
-        let wr = f.wt.ensure(&root.id).await.unwrap();
-        let a = create(&f.store, json!({"title": "a", "parentId": root.id}));
-        let wa = f.wt.ensure(&a.id).await.unwrap();
-        commit_file(Path::new(&wa.path), "README.md", "from a\n");
-        commit_file(Path::new(&wr.path), "README.md", "from root\n");
-        set_intent(&f.store, &a.id, TaskIntent::Done);
-        let p = f.wt.integrate(&root.id).await.unwrap();
-        assert_eq!(p.len(), 1);
-        assert_eq!(p[0].conflicts, ["README.md"]);
-        assert_eq!(
-            f.wt.state(Path::new(&wr.path)).await.lines().count(),
-            1,
-            "merge aborted"
-        );
-        f.wt.integrate(&root.id).await.unwrap();
-        assert_eq!(
-            f.problems.lock().unwrap().len(),
-            1,
-            "same heads: reported once"
-        );
-    }
-
-    #[tokio::test]
-    async fn direct_mode_cuts_from_default_branch() {
-        let dir = tempfile::tempdir().unwrap();
-        let ws = dir.path().join("ws");
-        init_repo(&ws);
-        let rt = runtime_at(&dir.path().join("home"));
-        let store = store(&rt);
-        let wt = Worktrees::new(WorktreeDeps {
-            store: Arc::clone(&store),
-            workspace: ws.clone(),
-            worktrees_dir: dir.path().join("home/worktrees"),
-            git_env: None,
-            on_removed: None,
-            integration: Some(Arc::new(|| IntegrationMode::Direct)),
-        });
-        let root = create(&store, json!({"title": "root"}));
-        let wr = wt.ensure(&root.id).await.unwrap();
-        commit_file(Path::new(&wr.path), "r.txt", "r\n");
-        let c = create(&store, json!({"title": "c", "parentId": root.id}));
-        let wc = wt.ensure(&c.id).await.unwrap();
-        assert!(!Path::new(&wc.path).join("r.txt").exists());
-        assert_eq!(wc.base_sha, sh_git(&ws, &["rev-parse", "main"]));
-    }
-
-    #[tokio::test]
-    async fn restore_undoes_only_what_was_clean() {
-        let f = fx();
-        let root = create(&f.store, json!({"title": "root"}));
-        let w = f.wt.ensure(&root.id).await.unwrap();
-        let p = Path::new(&w.path);
-        std::fs::write(p.join("wip.txt"), "worker's\n").unwrap();
-        let place = f.wt.place(&root.id).await.unwrap();
-        let before = f.wt.state_of(&place).await;
-        std::fs::write(p.join("README.md"), "verifier wrote\n").unwrap();
-        std::fs::write(p.join("junk.txt"), "x").unwrap();
-        assert!(f.wt.restore(&place, &before).await);
-        assert_eq!(
-            std::fs::read_to_string(p.join("README.md")).unwrap(),
-            "hello\n"
-        );
-        assert!(p.join("wip.txt").exists() && !p.join("junk.txt").exists());
-        // #177: an already-dirty file edited again is noticed and left alone.
-        let before = f.wt.state_of(&place).await;
-        std::fs::write(p.join("wip.txt"), "worker's\nmore\n").unwrap();
-        assert_ne!(f.wt.state_of(&place).await, before);
-        assert!(!f.wt.restore(&place, &before).await);
-    }
-
-    #[tokio::test]
-    async fn inspect_dirty_merged_and_orphans() {
-        let f = fx();
-        let root = create(&f.store, json!({"title": "root"}));
-        let w = f.wt.ensure(&root.id).await.unwrap();
-        std::fs::write(Path::new(&w.path).join("x.txt"), "x").unwrap();
-        let s = f.wt.inspect(&root.id).await.unwrap();
-        assert_eq!(s.live.len(), 1);
-        assert_eq!(s.dirty[0].files, ["x.txt"]);
-        assert_eq!(
-            s.merged,
-            std::slice::from_ref(&w.branch),
-            "no commits yet: main contains it"
-        );
-        let e = Worktrees::refuse_dirty(&s, false).unwrap_err();
-        assert_eq!(e.code(), ErrorCode::Forbidden);
-        assert!(Worktrees::refuse_dirty(&s, true).is_ok());
-        assert_eq!(f.wt.remove_subtree(&s, true).await.unwrap(), 1);
-        assert!(!Path::new(&w.path).exists());
-        // A stray directory is an orphan; a no-repo tree's dir is not.
-        let stray = f.wt.path_for("t_stray");
-        std::fs::create_dir_all(&stray).unwrap();
-        let plain = create(&f.store, json!({"title": "notes", "noRepo": true}));
-        let place = f.wt.place(&plain.id).await.unwrap();
-        assert!(matches!(place, TaskPlace::Plain { .. }));
-        assert_eq!(f.wt.orphans().unwrap(), std::slice::from_ref(&stray));
-        assert!(f.wt.remove_orphan(Path::new(&stray)).await.unwrap());
-        assert!(f.wt.orphans().unwrap().is_empty());
-        assert!(f.wt.ensure(&plain.id).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn require_repo_names_the_fix() {
-        let dir = tempfile::tempdir().unwrap();
-        let ws = dir.path().join("ws");
-        init_repo(&ws.join("app"));
-        let rt = runtime_at(&dir.path().join("home"));
-        let store = store(&rt);
-        let wt = Worktrees::new(WorktreeDeps {
-            store: Arc::clone(&store),
-            workspace: ws.clone(),
-            worktrees_dir: dir.path().join("home/worktrees"),
-            git_env: None,
-            on_removed: None,
-            integration: None,
-        });
-        let r = wt.repos().await;
-        assert!(!r.workspace_is_repo);
-        assert_eq!(r.repos, ["app"]);
-        let e = wt
-            .require_repo(RepoOf::New {
-                title: "x",
-                repo: None,
-                no_repo: false,
-            })
-            .await
-            .unwrap_err();
-        assert!(
-            e.body
-                .message
-                .starts_with("\"x\" has no repository to run in")
-        );
-        assert!(e.body.hint.unwrap().contains("--repo"));
-        wt.require_repo(RepoOf::New {
-            title: "x",
-            repo: Some("app"),
-            no_repo: false,
-        })
-        .await
-        .unwrap();
-        let t = create(&store, json!({"title": "y", "phase": "draft"}));
-        let e = wt.require_repo(RepoOf::Task(&t.id)).await.unwrap_err();
-        assert!(
-            e.body
-                .hint
-                .unwrap()
-                .contains(&format!("capi task set {}", t.id))
-        );
-    }
-
-    #[test]
-    fn helpers() {
-        assert_eq!(percent_decode("/a%20b"), "/a b");
-        assert_eq!(branch_target(Some("/r"), "captain/t_1"), "/r::captain/t_1");
-        assert!(is_sha(&"a".repeat(40)));
-        assert!(!is_sha("abc"));
-        assert_eq!(status_path("R  a -> b"), None);
-        assert_eq!(status_path("?? x y"), Some("x y"));
-    }
-}
+mod tests;
+mod trials;

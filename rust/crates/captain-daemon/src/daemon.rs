@@ -187,6 +187,14 @@ impl Daemon {
             }
         });
 
+        // Before the domains: their start resumes runs (and Captain), and an agent's MCP config
+        // names the connector proxy on this port. Started after, the first agents of every
+        // restart launched without their connectors (Luke's install, 12/19).
+        if let Some(port) = rt.config.web_port
+            && !rt.shutdown.is_cancelled()
+        {
+            self.start_web(port, web_dispatcher, http).await;
+        }
         let mut started = Vec::new();
         for (d, background) in self.domains.iter().zip(&self.background) {
             if rt.shutdown.is_cancelled() {
@@ -201,11 +209,6 @@ impl Daemon {
                 break;
             }
             started.push(Arc::clone(d));
-        }
-        if let Some(port) = rt.config.web_port
-            && !rt.shutdown.is_cancelled()
-        {
-            self.start_web(port, web_dispatcher, http).await;
         }
         if !rt.shutdown.is_cancelled() && rt.phase() == Phase::Starting {
             if self.safe_mode {
@@ -368,11 +371,12 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
     // and the reply style policy keeps checking (as in TS).
-    let always: [Arc<dyn Domain>; 4] = [
+    let always: [Arc<dyn Domain>; 5] = [
         Arc::clone(&tasks.asks) as Arc<dyn Domain>,
         Arc::clone(&tasks.tasks) as Arc<dyn Domain>,
         Arc::clone(&tasks.code) as Arc<dyn Domain>,
         Arc::clone(&tasks.reply_style) as Arc<dyn Domain>,
+        Arc::clone(&tasks.report) as Arc<dyn Domain>,
     ];
     let names: Vec<&str> = always.iter().map(|d| d.name()).collect();
     for d in tasks.domains() {
@@ -383,6 +387,12 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     for d in always {
         daemon.add(d);
     }
+    // Not in safe mode: a browser is work, like an agent run.
+    daemon.add_background(crate::domains::browser::Browser::new(
+        Arc::clone(rt),
+        Arc::clone(&store),
+        crate::domains::browser::BrowserOptions::from_config(&rt.config),
+    ));
     let connectors = connectors(rt, &store)?;
     runs.runs.plug_mcp_servers(
         Arc::clone(&connectors) as Arc<dyn crate::domains::runs::agent_setup::McpServerSource>
@@ -404,6 +414,7 @@ fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, 
         rt.config.home.clone(),
         rt.clock.clone(),
         Connectors::default_http()?,
+        Connectors::default_oauth()?,
         Box::new(move || weak.upgrade().and_then(|rt| rt.web_port())),
         Box::new(move |token| {
             use subtle::ConstantTimeEq;

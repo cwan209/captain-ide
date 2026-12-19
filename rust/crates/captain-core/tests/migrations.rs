@@ -148,7 +148,24 @@ fn newer_database_is_refused() {
 }
 
 #[test]
-fn v17_adds_only_the_trial_tables() {
+fn database_files_are_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    fs::write(&path, b"").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let (_core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
+    for name in ["captain.db", "captain.db-wal", "captain.db-shm"] {
+        let mode = fs::metadata(dir.path().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+}
+
+#[test]
+fn rust_only_migrations_add_only_their_tables() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("captain.db");
     drop(Core::open(&path, &OpenOptions::default()).unwrap());
@@ -168,6 +185,22 @@ fn v17_adds_only_the_trial_tables() {
             "trial_variants",
             "trials",
             "trials_task",
+            // v18: the wiki and artifacts.
+            "artifacts",
+            "artifacts_task",
+            "links",
+            "links_dst",
+            "wiki_fts",
+            "wiki_fts_config",
+            "wiki_fts_content",
+            "wiki_fts_data",
+            "wiki_fts_delete",
+            "wiki_fts_docsize",
+            "wiki_fts_idx",
+            "wiki_fts_insert",
+            "wiki_fts_update",
+            "wiki_pages",
+            "wiki_pages_updated",
         ]
         .map(String::from),
     );

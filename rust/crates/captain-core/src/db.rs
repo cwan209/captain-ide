@@ -49,6 +49,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(16, "run_purpose", "0016_run_purpose.sql"),
     // Rust only from here: the TS daemon refuses v17+ (rollback = restore the pre-switch backup).
     migration!(17, "trials", "0017_trials.sql"),
+    migration!(18, "wiki", "0018_wiki.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.
@@ -91,6 +92,12 @@ pub(crate) fn migrate(conn: &mut Connection, migrations: &[Migration]) -> Result
     Ok((from, from.max(latest)))
 }
 
+/// Only the user reads the database: it holds every task, message and secret reference.
+fn private_file(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).or_internal()
+}
+
 impl Core {
     /// Open (or create) the database and bring its schema up to date. The daemon is the only
     /// process that opens the file (§3), so WAL plus a short busy timeout is enough; the timeout
@@ -99,7 +106,19 @@ impl Core {
     /// Returns the copy taken before migrating, if one was.
     pub fn open(path: &Path, opts: &OpenOptions) -> Result<(Self, Option<BackupInfo>)> {
         let conn = Connection::open(path).or_internal()?;
-        Self::init(conn, opts)
+        // Before anything is written: SQLite gives the -wal and -shm files the database's mode.
+        private_file(path)?;
+        let opened = Self::init(conn, opts)?;
+        // Files left by an older build that made them 0644.
+        for suffix in ["-wal", "-shm"] {
+            let mut side = path.as_os_str().to_owned();
+            side.push(suffix);
+            let side = PathBuf::from(side);
+            if side.exists() {
+                private_file(&side)?;
+            }
+        }
+        Ok(opened)
     }
 
     /// A fresh in-memory database with every migration applied. For tests.
@@ -155,7 +174,9 @@ impl Core {
     pub fn dump_tables(&self) -> Result<BTreeMap<String, Vec<Obj>>> {
         let names = crate::sql::pluck_strings(
             &self.conn,
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            // Plain tables only: the wiki's FTS index and its shadow tables are derived data.
+            "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'
+             AND name NOT LIKE 'sqlite_%' ORDER BY name",
             &[],
         )?;
         let mut out = BTreeMap::new();

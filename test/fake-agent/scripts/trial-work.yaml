@@ -1,0 +1,15 @@
+# A trial variant's worker (§21.2): tries to hand its task over (a trial run must be refused, and
+# writes down what happened), commits its work in its own worktree, spends a little and ends its turn.
+- sh: |
+    set -e
+    TASK="$CAPTAIN_TASK_ID"
+    if capi task set "$TASK" --intent verify --json > /dev/null 2>&1; then
+      echo allowed > guard.txt
+    else
+      echo refused > guard.txt
+    fi
+    printf 'work for %s\nline two\n' "$TASK" > work.txt
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work on $TASK"
+- spend: 0.2
+- stop: 'Committed.'

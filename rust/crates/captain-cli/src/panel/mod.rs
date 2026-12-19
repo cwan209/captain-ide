@@ -5,14 +5,23 @@
 //! - `captain`: Captain's own terminal, following it across checkpoints and restarts.
 //! - `agent <task>`: the terminal of whichever run is working on a task, following it as runs change.
 //! - `task <root> [--select <node>]`: the task page (tree, detail, plan, code), left of the agent.
+//! - `new`, `archived`, `connectors`, `wiki`: the windows `^b c`, `^b h`, `^b k` and `^b w` open.
+//! - `web`: opens the browser version at the page the key was pressed on, then closes (`^b B`).
+//! - `next-ask`: goes to the first thing waiting on the person, then closes (`^b a`).
 
 pub mod archived;
+pub mod brief;
+pub mod buttons;
+pub mod connectors;
+pub mod edit;
 pub mod follow;
+pub mod loose;
 pub mod model;
 pub mod newtask;
 pub mod sidebar;
 pub mod store;
 pub mod task;
+pub mod wiki;
 pub mod wrap;
 
 use std::time::{Duration, Instant};
@@ -38,7 +47,7 @@ use crate::args::{GlobalOpts, usage};
 use sidebar::{Effect, Key, Notice, Pending, Sidebar, call_options, error_lines};
 use store::Store;
 
-pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>] | new | archived   (run inside capi tui panes)";
+pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>] | new | archived | connectors | web | next-ask | wiki   (run inside capi tui panes)";
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
@@ -51,7 +60,11 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             follow::follow(&ctx.env, &follow::Place::Agent(task.clone()))
         }
         Some("archived") => archived::run(&ctx.env),
+        Some("connectors") => connectors::run(&ctx.env),
+        Some("wiki") => wiki::run(&ctx.env),
         Some("new") => newtask::run(&ctx.env),
+        Some("web") => brief::web(&ctx.env),
+        Some("next-ask") => brief::next_ask(&ctx.env),
         Some("task") => match &args[1..] {
             [root] => task::run(ctx.env.clone(), root.clone(), None),
             [root, flag, node] if flag == "--select" => {
@@ -135,6 +148,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
     let mut dirty = true;
     let mut shown: Option<Notice> = None;
     let mut shown_at = Instant::now();
+    let mut answering: Option<loose::Answer> = None;
     loop {
         while let Ok(d) = store.updates.try_recv() {
             data = d;
@@ -155,18 +169,29 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             dirty = true;
         }
         if dirty {
-            term.draw(|f| ui.draw(f, &data)).map_err(|e| io_err(&e))?;
+            term.draw(|f| {
+                ui.draw(f, &data);
+                if let Some(a) = &answering {
+                    a.draw(f, f.area());
+                }
+            })
+            .map_err(|e| io_err(&e))?;
             dirty = false;
         }
         if !event::poll(Duration::from_millis(50)).map_err(|e| io_err(&e))? {
             continue;
         }
         let effect = match event::read().map_err(|e| io_err(&e))? {
+            Event::Key(k) if k.kind != KeyEventKind::Release && answering.is_some() => {
+                answer_key(&mut answering, &k)
+            }
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 key_of(k.code, k.modifiers).map_or(Effect::None, |key| ui.key(&data, &key))
             }
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => ui.click(&data, m.row),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    ui.click_at(&data, m.column, m.row, Instant::now())
+                }
                 MouseEventKind::ScrollDown => {
                     ui.wheel(&data, true);
                     Effect::None
@@ -184,6 +209,10 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             Effect::None => {}
             Effect::Quit => return Ok(0),
             Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id),
+            Effect::NewTask => new_task(mux.as_deref(), &mut ui),
+            Effect::Answer(id) => {
+                answering = data.asks().find(|a| a.id == id).map(loose::Answer::new);
+            }
             Effect::Call {
                 label,
                 method,
@@ -202,6 +231,29 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
     }
 }
 
+/// A key while the answer box is open: it takes every key; ⏎ sends through the sidebar's calls.
+fn answer_key(answering: &mut Option<loose::Answer>, k: &crossterm::event::KeyEvent) -> Effect {
+    let Some(a) = answering else {
+        return Effect::None;
+    };
+    match a.key(k) {
+        loose::Step::Stay => Effect::None,
+        loose::Step::Cancel => {
+            *answering = None;
+            Effect::None
+        }
+        loose::Step::Send { ask, text } => {
+            *answering = None;
+            Effect::Call {
+                label: "回答".into(),
+                method: "ask.answer",
+                params: serde_json::json!({"id": ask, "text": text}),
+                confirmed: false,
+            }
+        }
+    }
+}
+
 /// BEL, then an OSC 9 desktop notification per message; the mux passes both to the terminal.
 fn ring(messages: &[String]) {
     use std::io::Write as _;
@@ -216,6 +268,23 @@ fn ring(messages: &[String]) {
         let _ = write!(out, "\x1b]9;{m}\x07");
     }
     let _ = out.flush();
+}
+
+/// `n` or 🆕: the new-main-task form in its own window, as `^b c` opens it.
+fn new_task(mux: Option<&std::path::Path>, ui: &mut Sidebar) {
+    let Some(socket) = mux else {
+        ui.notice = Some(Notice {
+            lines: vec!["单独运行时开不了窗口：用 capi panel new。".into()],
+            error: false,
+        });
+        return;
+    };
+    if let Err(e) = crate::local::tui::open_new_task_window(socket) {
+        ui.notice = Some(Notice {
+            lines: vec![format!("打不开新任务窗口：{e}")],
+            error: true,
+        });
+    }
 }
 
 /// ⏎ on a task: its main task's window, with a subtask selected there.

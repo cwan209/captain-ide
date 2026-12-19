@@ -1,0 +1,455 @@
+//! The reaper and recovery after a daemon restart.
+
+use std::collections::{HashMap, HashSet};
+
+use captain_core::{AskKind, Confidence, Run, RunRecord, RunRole, RunState};
+use serde_json::Value;
+
+use super::super::reaper::stuck_runs;
+use crate::run_control::StartRunRequest;
+use crate::supervisor;
+
+use super::{
+    InterruptedRun, RESUME_NOTE_BACKGROUND, RESUME_NOTE_LOSSLESS, RESUME_NOTE_LOSSY,
+    RecoveryReport, Runs, lock, run_trial, task_brief,
+};
+
+impl Runs {
+    // ---- reaper and recovery -----------------------------------------------------------------
+
+    /// Daemon shutdown: every run goes, but as a crash would take it (§7.5, #246).
+    pub async fn stop_for_shutdown(&self) {
+        lock(&self.st).shutdown_stops.extend(self.sup.active());
+        self.sup.stop_all().await;
+    }
+
+    /// One reaper round (§6.3): `working` silent too long, or `starting` too long → `stuck`
+    /// (guessed) and a `stuck` ask. A later hook signal moves the run on again.
+    pub fn reap(&self) -> Vec<String> {
+        let limits = self.opts.reaper;
+        let active = self
+            .store
+            .query(captain_core::Core::runs_active)
+            .unwrap_or_default();
+        let outputs: HashMap<String, i64> = lock(&self.st)
+            .last_output
+            .iter()
+            .map(|(k, v)| (k.clone(), v.0))
+            .collect();
+        let stuck: Vec<RunRecord> = stuck_runs(&active, self.rt.clock.now_ms(), limits, |id| {
+            outputs.get(id).copied()
+        })
+        .into_iter()
+        .cloned()
+        .collect();
+        let mut out = Vec::new();
+        for r in stuck {
+            let id = r.run.id.clone();
+            if self
+                .transition(
+                    &id,
+                    RunState::Stuck,
+                    Confidence::Guessed,
+                    "reaper:silent",
+                    None,
+                )
+                .is_none()
+            {
+                continue;
+            }
+            let starting = r.run.state == RunState::Starting;
+            let ms = if starting {
+                limits.starting_ms
+            } else {
+                limits.silent_ms
+            };
+            let mins = (ms + 30_000) / 60_000;
+            let body = if starting {
+                format!(
+                    "Run {id} has not started its session after {} min; its terminal may show a dialog. Take over the terminal to look, or stop it.",
+                    mins.max(1)
+                )
+            } else {
+                format!(
+                    "Run {id} has shown no activity (no hook signal, no terminal output) for {mins} min. Look at its terminal, send it a message, or stop it."
+                )
+            };
+            self.ask(&id, r.run.task_id.clone(), AskKind::Stuck, body, None);
+            tracing::warn!(run_id = id, was = %r.run.state, "run looks stuck");
+            out.push(id);
+        }
+        out
+    }
+
+    /// Resume what a daemon crash interrupted (§7.5): every run whose adapter can resume gets a
+    /// new run on the same session. Lossless only if it was idle with nothing in the background;
+    /// any other state resumes with an `interrupted` ask. Archived tasks stay down.
+    #[allow(clippy::too_many_lines)]
+    pub async fn recover(
+        &self,
+        items: Vec<InterruptedRun>,
+        killed_children: &HashSet<String>,
+    ) -> RecoveryReport {
+        let mut report = RecoveryReport::default();
+        for InterruptedRun { run: rec, was } in items {
+            let run = rec.run;
+            let ask = |body: String| {
+                self.ask(
+                    &run.id,
+                    run.task_id.clone(),
+                    AskKind::Interrupted,
+                    body,
+                    None,
+                );
+                // Not resumed: what waited on this leader goes to the person.
+                if run.role == RunRole::Leader {
+                    self.reroute_from_leader(&run.id);
+                }
+            };
+            // The process that asked is gone, so nobody can act on an answer (Mac mini 12/16).
+            self.close_stale_permissions(
+                &run.id,
+                "its run was interrupted by a Captain restart",
+                None,
+            );
+            let task = run
+                .task_id
+                .as_ref()
+                .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
+                .map(|g| g.task.task);
+            if task.as_ref().is_some_and(|t| t.archived_at.is_some()) {
+                continue;
+            }
+            // A trial variant is not resumed: its turn was cut, so its numbers would not compare
+            // with the other variants'. The trials domain ends it as failed (§21.2). A verifier's
+            // panel (who answered, what the worktree looked like) is the verify domain's: it
+            // finishes or restarts the verification itself (#245); resumed here, the verifier's
+            // verdict would reach no panel.
+            if run.trial_id.is_some() || run.role == RunRole::Verifier {
+                continue;
+            }
+            let resumable = self
+                .adapters
+                .get(&run.adapter)
+                .is_some_and(|a| a.capabilities().resume);
+            if run.session_ref.is_none() || !resumable {
+                ask(format!(
+                    "Run {} was {was} when the Captain daemon stopped and cannot be resumed. Start it again.",
+                    run.id
+                ));
+                report.asked.push(run.id.clone());
+                continue;
+            }
+            // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15).
+            let background = self.had_background_work(&run.id) || killed_children.contains(&run.id);
+            let lossless = was == RunState::Idle && !background;
+            let brief = task
+                .as_ref()
+                .map(|t| task_brief(&t.title, &t.brief, &t.acceptance))
+                .unwrap_or_default();
+            let note = if lossless {
+                RESUME_NOTE_LOSSLESS
+            } else if was == RunState::Idle {
+                RESUME_NOTE_BACKGROUND
+            } else {
+                RESUME_NOTE_LOSSY
+            };
+            let req = StartRunRequest {
+                task_id: run.task_id.clone(),
+                role: run.role,
+                purpose: run.purpose,
+                brief: brief.clone(),
+                model: run.model.clone(),
+                effort: run.effort.clone(),
+                // A trial variant lives in its own worktree, not the task's place.
+                cwd: run.trial_id.is_some().then(|| run.cwd.clone()),
+                policy: None,
+                adapter: None,
+                resume: Some(crate::run_control::Resume {
+                    from: run.id.clone(),
+                    note: Some(note.to_owned()),
+                }),
+                interactive: false,
+                headless: run.trial_id.is_some(),
+                trial: run_trial(run.trial_id.as_ref(), run.variant),
+            };
+            match self.start_run(req, "system").await {
+                Ok(next) => {
+                    if next.state == RunState::Exited {
+                        // Gone before start_run even returned: the session could not be opened.
+                        self.resume_failed(next.clone(), brief).await;
+                    } else {
+                        let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
+                        lock(&self.st)
+                            .resuming
+                            .insert(next.id.clone(), (deadline, brief));
+                    }
+                    report.resumed.push(next.id.clone());
+                    if run.role == RunRole::Leader {
+                        self.reroute_leader(&run.id, &next.id);
+                    }
+                    if !lossless {
+                        ask(if was == RunState::Idle {
+                            format!(
+                                "Run {} was idle with background work running when the Captain daemon stopped. Its session was resumed as {}; the background processes are gone.",
+                                run.id, next.id
+                            )
+                        } else {
+                            format!(
+                                "Run {} was {was} when the Captain daemon stopped. Its session was resumed as {}, but the step in progress may not have finished.",
+                                run.id, next.id
+                            )
+                        });
+                        report.lossy.push(next.id.clone());
+                    }
+                    tracing::info!(from = run.id, to = next.id, %was, "run resumed after daemon restart");
+                }
+                Err(e) => {
+                    ask(format!(
+                        "Run {} was {was} when the Captain daemon stopped; resuming it failed. Start it again.",
+                        run.id
+                    ));
+                    report.asked.push(run.id.clone());
+                    tracing::error!(run_id = run.id, error = %e, "resume failed");
+                }
+            }
+        }
+        report
+    }
+
+    /// The session could not be resumed (gone, corrupt): start fresh from the brief, and say so.
+    pub(super) async fn resume_failed(&self, run: Run, brief: String) {
+        tracing::warn!(
+            run_id = run.id,
+            "resumed run exited at once; starting a fresh session"
+        );
+        let req = StartRunRequest {
+            task_id: run.task_id.clone(),
+            role: run.role,
+            purpose: run.purpose,
+            brief,
+            model: run.model.clone(),
+            effort: run.effort.clone(),
+            cwd: Some(run.cwd.clone()),
+            policy: None,
+            adapter: None,
+            resume: None,
+            interactive: false,
+            headless: run.trial_id.is_some(),
+            trial: run_trial(run.trial_id.as_ref(), run.variant),
+        };
+        match Box::pin(self.start_run(req, "system")).await {
+            Ok(fresh) => self.ask(
+                &fresh.id,
+                run.task_id.clone(),
+                AskKind::Interrupted,
+                format!("Run {} could not resume its session, so {} started a fresh one from the task brief. Earlier conversation is not in its context.", run.id, fresh.id),
+                None,
+            ),
+            Err(e) => {
+                self.ask(
+                    &run.id,
+                    run.task_id.clone(),
+                    AskKind::Interrupted,
+                    format!("Run {} could not resume its session, and a fresh start failed too. Start it again.", run.id),
+                    None,
+                );
+                tracing::error!(error = %e, "fresh start after failed resume failed");
+            }
+        }
+    }
+
+    /// Runs the DB still calls live all belong to an earlier daemon (§7.3): this one has spawned
+    /// nothing yet. Whatever survives is killed (pid and start time checked) and the run is
+    /// marked `interrupted`; what happens next is [`Runs::recover`]'s call.
+    #[allow(clippy::similar_names)]
+    pub async fn interrupt_previous_runs(&self) -> Vec<InterruptedRun> {
+        let mut out = Vec::new();
+        let active = self
+            .store
+            .query(captain_core::Core::runs_active)
+            .unwrap_or_default();
+        for rec in active {
+            let id = rec.run.id.clone();
+            if rec.run.state == RunState::Queued {
+                // Never spawned (the daemon stopped between the row and the spawn).
+                self.transition(
+                    &id,
+                    RunState::Killed,
+                    Confidence::Certain,
+                    "reconciler:never_started",
+                    None,
+                );
+                tracing::warn!(run_id = id, "queued run dropped at daemon restart");
+                continue;
+            }
+            if let (Some(pid), Some(start)) = (rec.pid, rec.pid_start.clone()) {
+                let pid = i32::try_from(pid).unwrap_or(0);
+                let pgid = rec.pgid.and_then(|g| i32::try_from(g).ok()).unwrap_or(pid);
+                let proc = supervisor::proc_tree::ProcRef { pid, start };
+                match self.ownership(&id, &proc).await {
+                    supervisor::proc_tree::Ownership::Ours => {
+                        supervisor::proc_tree::signal_group(
+                            pgid,
+                            nix::sys::signal::Signal::SIGTERM,
+                        );
+                        supervisor::proc_tree::kill_recorded(
+                            &[proc],
+                            self.opts.grace,
+                            supervisor::proc_tree::list_processes,
+                        )
+                        .await;
+                    }
+                    supervisor::proc_tree::Ownership::Foreign => {
+                        tracing::warn!(
+                            run_id = id,
+                            pid,
+                            "recorded process is not this home's run (a copied database?); left alone"
+                        );
+                    }
+                    supervisor::proc_tree::Ownership::Gone => {}
+                }
+            }
+            if let Some(after) = self.transition(
+                &id,
+                RunState::Interrupted,
+                Confidence::Certain,
+                "reconciler:daemon_restart",
+                None,
+            ) {
+                tracing::warn!(run_id = id, was = %rec.run.state, "run interrupted by daemon restart");
+                out.push(InterruptedRun {
+                    run: after,
+                    was: rec.run.state,
+                });
+            }
+        }
+        out
+    }
+
+    /// Whether a recorded process is this home's run `run_id` (see `owned_by_run_dir`).
+    async fn ownership(
+        &self,
+        run_id: &str,
+        proc: &supervisor::proc_tree::ProcRef,
+    ) -> supervisor::proc_tree::Ownership {
+        let proc = proc.clone();
+        let run_dir = self.opts.runs_dir.join(run_id);
+        tokio::task::spawn_blocking(move || {
+            // A listing can fail under load; try again before giving up and leaving the
+            // process alone, which on this home's own restart would keep an orphan running.
+            let mut listed = supervisor::proc_tree::list_processes();
+            for _ in 0..2 {
+                if matches!(&listed, Ok(rows) if !rows.is_empty()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                listed = supervisor::proc_tree::list_processes();
+            }
+            supervisor::proc_tree::ownership_now(
+                &proc,
+                &run_dir,
+                listed,
+                supervisor::proc_tree::command_line,
+            )
+        })
+        .await
+        .unwrap_or(supervisor::proc_tree::Ownership::Foreign)
+    }
+
+    /// Startup cleanup without the DB (§7.3 step 3): a proc.json left in a run directory belongs
+    /// to a previous daemon. Whatever of it is still alive is killed. Returns the runs whose
+    /// recorded children (not only the root) were still running.
+    pub async fn reap_orphans(&self) -> (usize, HashSet<String>) {
+        let Ok(entries) = std::fs::read_dir(&self.opts.runs_dir) else {
+            return (0, HashSet::new());
+        };
+        let mut count = 0;
+        let mut with_children = HashSet::new();
+        for e in entries.filter_map(Result::ok) {
+            let path = e.path().join("proc.json");
+            let Some(rec) = supervisor::proc_tree::read_proc_record(&path) else {
+                continue;
+            };
+            // A live root that is not this run's means runs/ was copied from another home: its
+            // whole tree belongs to that install. A dead root leaves only true orphans behind.
+            let owner = self.ownership(&rec.run_id, &rec.root).await;
+            if owner == supervisor::proc_tree::Ownership::Foreign {
+                tracing::warn!(
+                    run_id = rec.run_id,
+                    pid = rec.root.pid,
+                    "proc.json names another home's live run (a copied runs directory?); left alone"
+                );
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            if owner == supervisor::proc_tree::Ownership::Ours {
+                // The record's tree is up to 30 s old: the group catches what started since.
+                supervisor::proc_tree::signal_group(rec.pgid, nix::sys::signal::Signal::SIGTERM);
+            }
+            let mut refs = vec![rec.root.clone()];
+            refs.extend(rec.tree.iter().cloned());
+            let killed = supervisor::proc_tree::kill_recorded(
+                &refs,
+                self.opts.grace,
+                supervisor::proc_tree::list_processes,
+            )
+            .await;
+            if !killed.is_empty() {
+                tracing::warn!(run_id = rec.run_id, pids = ?killed, "killed orphaned run processes");
+            }
+            if killed.iter().any(|p| *p != rec.root.pid) {
+                with_children.insert(rec.run_id.clone());
+            }
+            count += 1;
+            let _ = std::fs::remove_file(&path);
+        }
+        (count, with_children)
+    }
+
+    /// Startup (§7.2 step 4): spooled hooks, then orphans, then runs the DB still calls live.
+    /// Those are resumed unless the daemon is in safe mode, where each gets an ask instead.
+    /// Captain's run is the Captain domain's to resume.
+    pub async fn reconcile(&self) -> Value {
+        let spooled = super::spool::take_spool(&self.opts.spool_dir);
+        let replayed = spooled.len();
+        for l in spooled {
+            self.ingest_hook(&l.run_id, &l.event, l.payload, Some(l.at));
+        }
+        let (orphans, killed_children) = self.reap_orphans().await;
+        let (captain, interrupted): (Vec<InterruptedRun>, Vec<InterruptedRun>) = self
+            .interrupt_previous_runs()
+            .await
+            .into_iter()
+            .partition(|i| i.run.run.role == RunRole::Captain);
+        // Captain's run is resumed by the Captain domain right after this report: name it here so
+        // a reader checking that Captain survived a restart is not misled by its absence (S 12/19).
+        let captain: Vec<String> = captain.into_iter().map(|i| i.run.run.id).collect();
+        let n = interrupted.len();
+        let recovery = if self.opts.safe_mode {
+            let mut report = RecoveryReport::default();
+            for InterruptedRun { run, was } in interrupted {
+                self.ask(
+                    &run.run.id,
+                    run.run.task_id.clone(),
+                    AskKind::Interrupted,
+                    format!("Run {} was {was} when the Captain daemon stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with `capi daemon restart` once the cause is fixed.", run.run.id),
+                    None,
+                );
+                report.asked.push(run.run.id);
+            }
+            report
+        } else {
+            self.recover(interrupted, &killed_children).await
+        };
+        let out = serde_json::json!({
+            "spooledSignals": replayed,
+            "orphanedProcs": orphans,
+            "interruptedRuns": n,
+            "recovery": recovery,
+            "captainInterrupted": captain,
+        });
+        tracing::info!(report = %out, "reconciled");
+        out
+    }
+}

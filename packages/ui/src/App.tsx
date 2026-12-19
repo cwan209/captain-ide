@@ -3,6 +3,7 @@ import { useTransportStatus } from './api/useStatus.ts';
 import { ConnectorsPage } from './features/connectors/ConnectorsPage.tsx';
 import { HomePage } from './features/home/HomePage.tsx';
 import { TaskDetail } from './features/task-detail/TaskDetail.tsx';
+import { WikiPage } from './features/wiki/WikiPage.tsx';
 import { useRoute } from './routes.ts';
 
 export function App() {
@@ -21,6 +22,9 @@ export function App() {
           <a className={route.page === 'connectors' ? 'nav on' : 'nav'} href="#/connectors">
             Connectors
           </a>
+          <a className={route.page === 'wiki' ? 'nav on' : 'nav'} href="#/wiki">
+            Wiki
+          </a>
         </nav>
         {route.page === 'task' ? (
           <span className="crumb mono">
@@ -35,6 +39,8 @@ export function App() {
           <HomePage />
         ) : route.page === 'connectors' ? (
           <ConnectorsPage />
+        ) : route.page === 'wiki' ? (
+          <WikiPage key={route.pageId ?? ''} pageId={route.pageId} />
         ) : (
           <TaskDetail key={route.taskId} taskId={route.taskId} />
         )}

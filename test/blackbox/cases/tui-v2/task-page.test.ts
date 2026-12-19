@@ -91,30 +91,34 @@ function selectedRow(tui: PtyCapi): string {
   );
 }
 
-/** m, then click the menu item (it must be on screen first). */
+/**
+ * m, then the item by keyboard: ↓ until the menu's ▸ is on it, ⏎. Keys reach the page in order
+ * with everything else, and the marker is read back after each step, so items that change while
+ * the page catches up (启动 run comes and goes) cannot make it land on a neighbour.
+ */
 async function pick(tui: PtyCapi, label: string): Promise<void> {
   tui.write('m');
-  await tui.waitFor(label);
-  click(tui, label);
+  const marked = (s: string): string => {
+    const lines = s.split('\n');
+    const top = lines.findIndex((l) => l.includes('┌ 操作'));
+    return top < 0 ? '' : (lines.slice(top + 1).find((l) => l.includes('│▸')) ?? '');
+  };
+  await tui.waitFor((s) => s.includes('┌ 操作') && s.includes(label));
+  const end = Date.now() + 15_000;
+  for (;;) {
+    const now = marked(tui.screen());
+    if (now.includes(label)) break;
+    if (Date.now() > end) throw new Error(`could not reach ${label}; screen:\n${tui.screen()}`);
+    tui.write('\x1b[B');
+    await tui.waitFor((s) => marked(s) !== now, 5_000);
+  }
+  tui.write('\r');
 }
 
-/**
- * pick an item that asks twice and wait for its question. A notice that comes or goes while the
- * menu is open can move it under the click, which then lands outside and closes the menu: open it
- * again (the first press only asks, so a retry changes nothing).
- */
+/** pick an item that asks twice, and wait for its question; the caller presses ⏎ again. */
 async function pickArmed(tui: PtyCapi, label: string, armed: string): Promise<void> {
-  for (let i = 0; ; i++) {
-    await pick(tui, label);
-    try {
-      await tui.waitFor(armed, 4_000);
-      return;
-    } catch (e) {
-      if (i >= 2) throw e;
-      tui.write('\x1b');
-      await new Promise((r) => setTimeout(r, 300));
-    }
-  }
+  await pick(tui, label);
+  await tui.waitFor(armed);
 }
 
 /** `capi tui`, then ⏎ on the sidebar's selected task: its window, with the page focused. */
@@ -326,6 +330,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
+      // The page has seen it too: otherwise its next menu still warns about a live run.
+      await tui.waitFor('· 已结束');
 
       // Rerun on another model.
       await pick(tui, '换模型重跑…');
@@ -340,6 +346,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
+      // The page has seen it too: otherwise its next menu still warns about a live run.
+      await tui.waitFor('· 已结束');
+      // The question the second ⏎ answered gives way to its result.
+      await tui.waitFor((s) => !s.includes('再按 enter 停掉'));
 
       // Done, reopen, blocked.
       await pick(tui, '标为完成');
@@ -491,12 +501,24 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor((s) => !s.includes('换模型重跑…'));
 
       // Double-click: the keyboard goes to the agent pane; the page shows the selection.
-      click(tui, 'Beta 子任务');
-      click(tui, 'Beta 子任务');
-      await sleep(500);
+      // Both clicks in one write, as a fast double click arrives: written apart, a starved machine
+      // can space them past the 400 ms a double click may take.
+      const at = tui.at('Beta 子任务');
+      const pos = `${String(at.x + 1)};${String(at.y + 1)}`;
+      tui.write(`\x1b[<0;${pos}M\x1b[<0;${pos}m`.repeat(2));
+      // The focus moves through the mux, which under load took longer than the fixed 500 ms this
+      // waited before. `z` means nothing to the page, so type it until the agent pane echoes it.
+      const typed = (s: string) => /^> *z+ *$/m.test(s);
+      const end = Date.now() + 15_000;
+      while (!typed(tui.screen())) {
+        if (Date.now() > end)
+          throw new Error(`keys never reached the agent pane:\n${tui.screen()}`);
+        tui.write('z');
+        await sleep(300);
+      }
       // Keys now reach the agent pane, not the page: m opens no menu.
       tui.write('m');
-      await sleep(500);
+      await tui.waitFor((s) => /^> *z+m *$/m.test(s));
       expect(tui.screen()).not.toContain('换模型重跑…');
       await detach(tui);
     });
@@ -527,7 +549,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect((await getTask(w, old.id)).archivedAt).toBeNull();
       tui.write('q');
       // The window closes with the program; Home shows the task again.
-      await tui.waitFor((s) => s.includes('Old 任务') && !s.includes('已归档'));
+      await tui.waitFor((s) => s.includes('Old 任务') && !s.includes('已归档 ('));
 
       await w.capJson`task archive ${old.id}`;
       await tui.waitFor((s) => !s.includes('Old 任务'));
@@ -546,6 +568,35 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await detach(tui);
     });
 
+    test('^b h from Home: Esc takes back a D, q goes back to Home, not to a task window', async () => {
+      const w = await world();
+      const { task: open } = await w.capJson<{ task: Task }>`task new ${'Open 任务'}`;
+      const { task: old } = await w.capJson<{ task: Task }>`task new ${'Gone 任务'}`;
+      await w.capJson`task archive ${old.id}`;
+      servers.push(`${w.home}/mux/sock`);
+      const tui = ptyCapi(w, ['tui'], SIZE);
+      await tui.waitFor('Open 任务');
+      await tui.waitFor('m 操作');
+      // A task window (window 1), then back to Home (window 0).
+      tui.write('\r');
+      await tui.waitFor('1 任务');
+      tui.write(`${PREFIX}0`);
+      await tui.waitFor('m 操作');
+      tui.write(`${PREFIX}h`);
+      await tui.waitFor('▸ Gone 任务');
+      tui.write('D');
+      await tui.waitFor('再按一次 D 彻底删除');
+      tui.write('\x1b');
+      // Esc disarms; the list stays open (#264).
+      await tui.waitFor((s) => s.includes('▸ Gone 任务') && !s.includes('再按一次'));
+      expect((await getTask(w, old.id)).archivedAt).not.toBeNull();
+      tui.write('q');
+      await tui.waitFor((s) => s.includes('m 操作') && !s.includes('已归档 ('));
+      expect(tui.screen()).not.toContain('1 任务');
+      expect(open.id).toBeTruthy();
+      await detach(tui);
+    });
+
     test('^b c makes a one-step draft and opens it: nothing runs until approved', async () => {
       const w = await world();
       servers.push(`${w.home}/mux/sock`);
@@ -553,16 +604,41 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('还没有任务');
       tui.write(`${PREFIX}c`);
       await tui.waitFor('新主任务');
-      tui.write('Solo 任务\r');
+      // Each answer is typed, seen, then confirmed: on a loaded CI runner a line and its ⏎ sent in
+      // one write once left the title in the field with the ⏎ gone.
+      const answer = async (text: string) => {
+        tui.write(text);
+        await tui.waitFor(`> ${text}`);
+        tui.write('\r');
+      };
+      // ← moves the cursor: a typo mid-title is fixed in place (#264).
+      tui.write('Solo任务');
+      await tui.waitFor('> Solo任务');
+      tui.write('\x1b[D\x1b[D ');
+      await tui.waitFor('> Solo 任务');
+      tui.write('\r');
+      // How it starts: 先做计划 is preselected (直接跑 is tui-v2/new-task-mode).
+      await tui.waitFor('▸ 1 先做计划');
+      tui.write('\r');
+      // #248: approving needs a brief and acceptance criteria, so the form asks for them.
+      await tui.waitFor('要做什么（brief');
+      await answer('写一个脚本');
+      await tui.waitFor('怎样算完成（验收标准');
+      await answer('脚本能跑');
       // Its window opens on the page, the draft selected.
       await tui.waitFor('▸ 📝 Solo 任务');
       await tui.waitFor('1 任务');
       const solo = (await tree(w)).nodes.find((t) => t.title === 'Solo 任务');
       if (!solo) throw new Error('Solo 任务 was not created');
       expect(solo.phase).toBe('draft');
+      const full = await getTask(w, solo.id);
+      expect([full.brief, full.acceptance]).toEqual(['写一个脚本', '脚本能跑']);
 
+      // The page says where a draft is approved: y here and t both point to the plan tab.
+      tui.write('y');
+      await tui.waitFor('草稿在 plan 页批准：按 2，再按 y 两次');
       tui.write('t');
-      await tui.waitFor('草稿还没批准，先按 y 批准');
+      await tui.waitFor('草稿还没批准：按 2 到 plan 页，y 按两次批准');
       tui.write('m');
       const menu = await tui.waitFor('加子任务…');
       expect(menu).not.toContain('启动 run');

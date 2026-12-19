@@ -4,7 +4,8 @@
 //!
 //! In a main task's window the agent pane shows the node selected on the task page, not only the
 //! root: the page names it with [`point_at`] and the pane switches within a moment (TS TUI showed
-//! the selected node's terminal; a subtask's permission dialog is answered there).
+//! the selected node's terminal; a subtask's permission dialog is answered there). With nothing
+//! live there either, the node's last ended run shows as a read-only replay ([`replay`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,11 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use captain_client::{CallOptions, ClientOptions, Connection, Env};
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use crate::app::connect;
 use crate::local::attach::{End, Heard, Tty, Typed};
+
+mod replay;
+mod stream;
 
 #[derive(Debug, Clone)]
 pub enum Place {
@@ -52,6 +56,14 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
         }
         Place::Agent(root) => {
             let task = pointed(env, root);
+            // A tab pinned the pane to one run (a trial variant's): that run, live or replayed.
+            if is_run(&task) {
+                return Ok(if alive(&conn, &task)? {
+                    Ok(task)
+                } else {
+                    Err(NO_AGENT.to_owned())
+                });
+            }
             if let Some(run) = live_run(&conn, &task)? {
                 return Ok(Ok(run));
             }
@@ -169,6 +181,44 @@ fn pointed(env: &Env, root: &str) -> String {
         .unwrap_or_else(|| root.to_owned())
 }
 
+/// The pane with nothing live: the node's (or pinned run's) last ended run as a read-only
+/// replay (§5.3), else the prompt to start an agent. Same answers as `compose`.
+fn ended(
+    env: &Env,
+    tty: &Tty,
+    place: &Place,
+    root: &str,
+    why: &str,
+    line: &mut String,
+) -> Option<bool> {
+    // A node whose runs all ended shows the last one, read-only (§5.3).
+    let target = pointed(env, root);
+    let pinned = is_run(&target);
+    let (task, ended) = if pinned {
+        connect(env)
+            .and_then(|c| replay::ended_run(&c, &target))
+            .ok()
+            .flatten()
+            .map_or_else(|| (root.to_owned(), None), |(t, p)| (t, Some(p)))
+    } else {
+        let ended = connect(env)
+            .and_then(|c| replay::last_ended(&c, &target))
+            .ok()
+            .flatten();
+        (target, ended)
+    };
+    let nothing_live = || matches!(current_run(env, place), Ok(Err(w)) if w == NO_AGENT);
+    match ended {
+        Some(run) => replay::show(env, tty, &task, &run, pinned, line, &nothing_live),
+        None => compose(env, tty, root, why, line),
+    }
+}
+
+/// The page points the pane at a run rather than a node (a trial variant's, from the trial tab).
+fn is_run(target: &str) -> bool {
+    target.starts_with("r_")
+}
+
 /// How often the agent pane looks at where the page points it.
 const POINTER_POLL: Duration = Duration::from_millis(200);
 
@@ -245,6 +295,34 @@ impl Holder {
     }
 }
 
+/// Carries out what the holder wants about `run` after the person did `h`.
+fn hold(env: &Env, holder: &mut Holder, run: &str, h: Heard) {
+    match holder.heard(run, h) {
+        Hold::Take => {
+            if let Some(old) = holder.taken.clone().filter(|o| o != run) {
+                let _ = takeover(env, &old, false);
+            }
+            if takeover(env, run, true).is_ok() {
+                holder.took(run);
+            }
+        }
+        Hold::Release => {
+            if let Some(old) = holder.taken.clone() {
+                let _ = takeover(env, &old, false);
+            }
+            holder.released();
+        }
+        Hold::Check => {
+            let ours = taken_over(env, run).unwrap_or(true);
+            holder.checked(ours);
+            if !ours && takeover(env, run, true).is_ok() {
+                holder.took(run);
+            }
+        }
+        Hold::Nothing => {}
+    }
+}
+
 /// Sets `flag` on every run event, on a connection of its own, for as long as the pane lives.
 fn watch_runs(env: &Env, flag: &Arc<AtomicBool>) {
     let (env, flag) = (env.clone(), Arc::clone(flag));
@@ -292,66 +370,61 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
     }
     let mut holder = Holder::default();
     let run_events = Arc::new(AtomicBool::new(false));
-    watch_runs(env, &run_events);
+    if agent {
+        watch_runs(env, &run_events);
+    }
     // What the person is typing to a task with no agent, kept while the pane looks again.
     let mut line = String::new();
     let result = loop {
         let waiting = match current_run(env, place) {
+            Ok(Ok(run)) if agent && connect(env).is_ok_and(|c| stream::is_stream(&c, &run)) => {
+                // A headless run has no terminal to relay: follow its stream as text.
+                match stream::follow(env, &tty, &run) {
+                    None => break Ok(0),
+                    Some(_) => continue,
+                }
+            }
             Ok(Ok(run)) => {
                 let mut keys = |h: Heard| {
+                    if !agent {
+                        return;
+                    }
                     if run_events.swap(false, Ordering::SeqCst) {
                         holder.run_changed();
                     }
-                    match holder.heard(&run, h) {
-                        // Captain's terminal stays the person's once taken: Captain hears agents
-                        // through its inbox either way, and handing it back would only move its
-                        // permission prompts out of the terminal the person is looking at.
-                        Hold::Release if !agent => {}
-                        Hold::Take => {
-                            if let Some(old) = holder.taken.clone().filter(|o| o != &run) {
-                                let _ = takeover(env, &old, false);
-                            }
-                            if takeover(env, &run, true).is_ok() {
-                                holder.took(&run);
-                            }
-                        }
-                        Hold::Release => {
-                            if let Some(old) = holder.taken.clone() {
-                                let _ = takeover(env, &old, false);
-                            }
+                    hold(env, &mut holder, &run, h);
+                };
+                match tty.relay(&opts, &run, None, agent, &mut keys) {
+                    Ok(End::Eof) => break Ok(0),
+                    Ok(End::Ended { state, .. }) => {
+                        // An ended run is nobody's to hold: say so rather than leave it marked.
+                        if holder.taken.as_deref() == Some(run.as_str()) {
+                            let _ = takeover(env, &run, false);
                             holder.released();
                         }
-                        Hold::Check => {
-                            let ours = taken_over(env, &run).unwrap_or(true);
-                            holder.checked(ours);
-                            if !ours && takeover(env, &run, true).is_ok() {
-                                holder.took(&run);
-                            }
-                        }
-                        Hold::Nothing => {}
+                        format!("会话结束（{state}），等下一个…")
                     }
-                };
-                // Captain too: a run the daemon started by itself (crash resume, rotation, a
-                // message while the pane was away) is not taken over, and the daemon drops keys
-                // for it (#244, Mac mini retest).
-                match tty.relay(&opts, &run, None, true, &mut keys) {
-                    Ok(End::Eof) => break Ok(0),
-                    Ok(End::Ended { state, .. }) => format!("会话结束（{state}），等下一个…"),
                     Ok(End::Error(m)) => format!("终端断了：{m}，重连中…"),
                     Ok(End::Detached | End::Retarget) => String::new(),
+                    // The run ended between the lookup and the attach: its socket is gone. Look
+                    // again at once rather than show a connection error for a run that is over.
+                    Err(_) if !connect(env).and_then(|c| alive(&c, &run)).unwrap_or(true) => {
+                        String::new()
+                    }
                     Err(e) => format!("连不上终端：{}，重试中…", e.body.message),
                 }
             }
             Ok(Err(why)) => {
                 if let (Place::Agent(root), true) = (place, why == NO_AGENT) {
-                    match compose(env, &tty, root, &why, &mut line) {
+                    let shown = ended(env, &tty, place, root, &why, &mut line);
+                    match shown {
                         None => break Ok(0),
                         Some(_) => continue,
                     }
                 }
                 why
             }
-            Err(e) => format!("连不上 captaind：{}，重试中…", e.body.message),
+            Err(e) => unreachable_text(&e),
         };
         if waiting.is_empty() {
             // Pointed elsewhere: attach to the new place at once.
@@ -366,6 +439,18 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
         let _ = takeover(env, &run, false);
     }
     result
+}
+
+/// Only a failed connection is "can't reach captaind"; anything else the daemon refused says what
+/// to do (#348: an untrusted workspace read as a dead daemon, and its hint was dropped).
+fn unreachable_text(e: &CaptainError) -> String {
+    if e.body.code == ErrorCode::DaemonUnavailable {
+        return format!("连不上 captaind：{}，重试中…", e.body.message);
+    }
+    match &e.body.hint {
+        Some(h) => format!("{}（{h}），重试中…", e.body.message),
+        None => format!("{}，重试中…", e.body.message),
+    }
 }
 
 fn takeover(env: &Env, run: &str, on: bool) -> Result<Value, CaptainError> {
@@ -387,6 +472,22 @@ fn taken_over(env: &Env, run: &str) -> Result<bool, CaptainError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_dead_daemon_reads_as_unreachable() {
+        let down = CaptainError::new(ErrorCode::DaemonUnavailable, "no socket");
+        assert_eq!(
+            unreachable_text(&down),
+            "连不上 captaind：no socket，重试中…"
+        );
+        let untrusted =
+            CaptainError::new(ErrorCode::Conflict, "Claude has not been trusted in /ws")
+                .with_hint("open `claude` there once and trust the folder");
+        assert_eq!(
+            unreachable_text(&untrusted),
+            "Claude has not been trusted in /ws（open `claude` there once and trust the folder），重试中…"
+        );
+    }
 
     #[test]
     fn comes_in_takes_leaves_hands_back() {

@@ -128,9 +128,49 @@ pub fn owned_by_run_dir(
         // Exited already: nothing to signal, and its argv is gone. Its recorded tree is still
         // checked by pid and start time as before.
         Some(cmd) if cmd == DEFUNCT => Ownership::Gone,
-        Some(cmd) if cmd.contains(&format!("{marker}/")) => Ownership::Ours,
+        Some(cmd) if names_settings_in(&cmd, &marker) => Ownership::Ours,
         _ => Ownership::Foreign,
     }
+}
+
+/// [`owned_by_run_dir`] on a fresh process listing. A listing that failed or came back empty says
+/// nothing about the process: it is `Foreign`, never `Gone`. `Gone` lets the caller go on to kill
+/// the recorded tree by pid and start time, and a copied home's records match the original's live
+/// agents exactly (12/19: under load `ps` came back empty once and a copy killed the original's
+/// agent).
+#[must_use]
+pub fn ownership_now(
+    proc: &ProcRef,
+    run_dir: &Path,
+    listed: std::io::Result<Vec<ProcRow>>,
+    command: impl Fn(i32) -> Option<String>,
+) -> Ownership {
+    match listed {
+        Ok(rows) if !rows.is_empty() => owned_by_run_dir(proc, run_dir, &rows, command),
+        Ok(_) => {
+            tracing::warn!(
+                pid = proc.pid,
+                "process list came back empty; leaving it alone"
+            );
+            Ownership::Foreign
+        }
+        Err(e) => {
+            tracing::warn!(pid = proc.pid, error = %e, "could not list processes; leaving it alone");
+            Ownership::Foreign
+        }
+    }
+}
+
+/// Whether `cmd` has the token `--settings <run_dir>/…` or `--settings=<run_dir>/…`, as the
+/// adapters launch every agent. A bare mention of the path is not enough: the same path under
+/// another root (`/Volumes/Backup/<home>/runs/r_1/`) or a `tail -f <run_dir>/output.log` would
+/// otherwise pass for the agent.
+fn names_settings_in(cmd: &str, run_dir: &str) -> bool {
+    [" ", "="].iter().any(|sep| {
+        let token = format!("--settings{sep}{run_dir}/");
+        cmd.match_indices(&token)
+            .any(|(i, _)| cmd[..i].chars().next_back().is_none_or(char::is_whitespace))
+    })
 }
 
 /// See [`owned_by_run_dir`].
@@ -209,7 +249,8 @@ pub fn signal_group(pgid: i32, sig: Signal) {
 }
 
 /// Kill recorded processes that are still the same processes (pid and start time match):
-/// SIGTERM, wait, then SIGKILL whatever is left. Returns the pids that were still alive.
+/// SIGTERM, wait up to `grace` for them to go, then SIGKILL whatever is left. Returns the pids that
+/// were still alive.
 pub async fn kill_recorded<F>(refs: &[ProcRef], grace: Duration, list: F) -> Vec<i32>
 where
     F: Fn() -> std::io::Result<Vec<ProcRow>> + Send + Sync + Clone + 'static,
@@ -236,12 +277,22 @@ where
     for pid in &first {
         signal(*pid, Signal::SIGTERM);
     }
-    tokio::time::sleep(grace).await;
-    for pid in alive(list).await {
+    // Startup waits on this (reconcile after a crash), so stop waiting once they are gone: a fixed
+    // sleep held every restart with live agents for the whole grace.
+    let deadline = tokio::time::Instant::now() + grace;
+    let mut left = first.clone();
+    while !left.is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(KILL_POLL.min(grace)).await;
+        left = alive(list.clone()).await;
+    }
+    for pid in left {
         signal(pid, Signal::SIGKILL);
     }
     first
 }
+
+/// How often `kill_recorded` looks whether the processes it sent SIGTERM have gone.
+const KILL_POLL: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 mod tests {
@@ -272,6 +323,26 @@ mod tests {
         assert_eq!(
             owned_by_run_dir(&r, dir, &rows, sibling),
             Ownership::Foreign
+        );
+        for foreign in [
+            // The same path under another root (a mounted backup of this home).
+            "claude --settings /Volumes/Backup/h/runs/r_1/claude-settings.json",
+            // Something else that names the run directory.
+            "tail -f /h/runs/r_1/output.log",
+            "claude --settings /tmp/x --add-dir /h/runs/r_1/",
+            "claude x--settings /h/runs/r_1/claude-settings.json",
+        ] {
+            assert_eq!(
+                owned_by_run_dir(&r, dir, &rows, |_| Some(foreign.to_owned())),
+                Ownership::Foreign,
+                "{foreign}"
+            );
+        }
+        assert_eq!(
+            owned_by_run_dir(&r, dir, &rows, |_| Some(
+                "node claude --settings=/h/runs/r_1/claude-settings.json".to_owned()
+            )),
+            Ownership::Ours
         );
         assert_eq!(
             owned_by_run_dir(&r, dir, &rows, |_| None),
@@ -350,6 +421,28 @@ mod tests {
         assert_eq!(read_proc_record(&dir.path().join("none")), None);
     }
 
+    #[test]
+    fn a_failed_or_empty_listing_is_never_gone() {
+        let r = ProcRef {
+            pid: 42,
+            start: "x".into(),
+        };
+        let dir = Path::new("/h/runs/r_1");
+        let ours = |_: i32| Some("claude --settings /h/runs/r_1/settings.json".to_owned());
+        assert_eq!(
+            ownership_now(&r, dir, Err(std::io::Error::other("ps")), ours),
+            Ownership::Foreign
+        );
+        assert_eq!(ownership_now(&r, dir, Ok(vec![]), ours), Ownership::Foreign);
+        let others = vec![ProcRow {
+            pid: 7,
+            ppid: 1,
+            pgid: 7,
+            start: "y".into(),
+        }];
+        assert_eq!(ownership_now(&r, dir, Ok(others), ours), Ownership::Gone);
+    }
+
     #[tokio::test]
     async fn kills_only_matching_start_times() {
         let mut child = std::process::Command::new("sleep")
@@ -371,5 +464,27 @@ mod tests {
         let killed = kill_recorded(&[me], Duration::from_millis(10), list_processes).await;
         assert_eq!(killed, vec![pid]);
         assert!(!child.wait().unwrap().success());
+    }
+
+    #[tokio::test]
+    async fn returns_once_the_processes_are_gone_not_after_the_whole_grace() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let rows = list_processes().unwrap();
+        let me = rows.iter().find(|r| r.pid == pid).unwrap().as_ref();
+        // Reaped as soon as it exits, as the orphans of a crashed daemon are.
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+        let started = std::time::Instant::now();
+        let killed = kill_recorded(&[me], Duration::from_secs(20), list_processes).await;
+        assert_eq!(killed, vec![pid]);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(!reaper.join().unwrap().success());
     }
 }

@@ -29,7 +29,7 @@ use crate::caller::{CallerRun, RunTokens};
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
-use crate::run_control::{RunControl, SendOutcome, StartRunRequest, StopOptions};
+use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
 use crate::runtime::{RunRegistry, Runtime};
 use crate::store::Store;
 use crate::supervisor::keyframes;
@@ -88,7 +88,12 @@ impl RunsOptions {
             Some(_) => Some(Duration::from_secs_f64(
                 cfg.seconds("CAPTAIN_KEYFRAME_EVERY_MIN", 5.0) * 60.0,
             )),
-            None => None,
+            // The environment wins; else config.json, as TS `keyframeEveryMsFrom`. Read once at
+            // start: the supervisor's tick is fixed for the daemon's life.
+            None => super::workspace_config::load(&cfg.home)
+                .terminal
+                .keyframe_every_min
+                .map(|m| Duration::from_secs_f64(m * 60.0)),
         };
         Self {
             home: cfg.home.clone(),
@@ -410,6 +415,14 @@ impl Domain for RunsDomain {
                 Origin::Agent
             };
             let outcome = me.runs.send_to_run(&p.id, &p.text, origin).await?;
+            // Dogfood #302/#343: noted on the task, and a check of the task stops.
+            if origin == Origin::User {
+                me.store_rt().bus.emit(&PersonTyped {
+                    run_id: p.id.clone(),
+                    text: p.text.clone(),
+                    sent: true,
+                });
+            }
             Ok::<_, CaptainError>(json!({ "outcome": outcome }))
         });
         async_handler!(reg, self, "run.stop", |me, p: StopParams, _call| {
@@ -497,7 +510,7 @@ impl Domain for RunsDomain {
             {
                 h.abort();
             }
-            self.runs.supervisor().stop_all().await;
+            self.runs.stop_for_shutdown().await;
         })
     }
 }
@@ -532,6 +545,14 @@ impl RunControl for RunsDomain {
         self.runs.is_awaiting_approval(ask_id)
     }
 
+    fn start_again_after_trust<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(self.runs.start_again_after_trust(run_id))
+    }
+
+    fn interrupt_run<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
+        Box::pin(self.runs.interrupt_run(run_id))
+    }
+
     fn relay_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
         Box::pin(async move {
             match self.captain.get() {
@@ -564,6 +585,7 @@ impl RunTokens for RunsDomain {
             id: rec.run.id,
             role,
             task_id: rec.run.task_id,
+            trial_id: rec.run.trial_id,
         })
     }
 }
@@ -583,5 +605,49 @@ impl TerminalHost for RunsDomain {
         sink: Box<dyn TerminalSink>,
     ) -> Option<Attached> {
         self.runs.supervisor().attach(run_id, cols, rows, sink)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn keyframe_every(home: &std::path::Path, env: Option<&str>) -> Option<Duration> {
+        let mut vars = vec![
+            ("CAPTAIN_HOME".to_owned(), home.display().to_string()),
+            ("CAPTAIN_TEST".to_owned(), "1".to_owned()),
+        ];
+        if let Some(v) = env {
+            vars.push(("CAPTAIN_KEYFRAME_EVERY_MIN".to_owned(), v.to_owned()));
+        }
+        let cfg = DaemonConfig::from_vars(vars, std::path::Path::new("/")).unwrap();
+        RunsOptions::from_config(&cfg, BTreeMap::new()).keyframe_every
+    }
+
+    #[test]
+    fn keyframe_interval_from_env_then_config_json() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(keyframe_every(d.path(), None), None);
+        std::fs::write(
+            d.path().join("config.json"),
+            r#"{"terminal": {"keyframeEveryMin": 2}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            keyframe_every(d.path(), None),
+            Some(Duration::from_secs(120))
+        );
+        assert_eq!(
+            keyframe_every(d.path(), Some("1")),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(keyframe_every(d.path(), Some("off")), Some(Duration::ZERO));
+        std::fs::write(
+            d.path().join("config.json"),
+            r#"{"terminal": {"keyframeEveryMin": 0}}"#,
+        )
+        .unwrap();
+        assert_eq!(keyframe_every(d.path(), None), Some(Duration::ZERO));
     }
 }

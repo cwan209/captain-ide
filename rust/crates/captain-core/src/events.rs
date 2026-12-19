@@ -170,6 +170,25 @@ impl Core {
         Ok(!v.is_null())
     }
 
+    /// Whether someone other than the daemon reopened a task (done or cancelled back to todo)
+    /// after the run was created. A task's agents start at most once (§13), so an ended run
+    /// otherwise holds the task for good; a person reopening it is the person asking for the work
+    /// again (#254).
+    pub fn reopened_since_run(&self, task_id: &str, run_id: &str) -> Result<bool> {
+        let v = crate::sql::scalar(
+            &self.conn,
+            "SELECT 1 FROM events WHERE entity = 'task' AND entity_id = ?1 AND type = 'task.updated'
+               AND actor <> 'system'
+               AND json_extract(payload, '$.before.intent') IN ('done', 'cancelled')
+               AND json_extract(payload, '$.after.intent') = 'todo'
+               AND seq > coalesce((SELECT seq FROM events
+                                   WHERE entity = 'run' AND entity_id = ?2 AND type = 'run.created'), 0)
+             LIMIT 1",
+            &[&task_id, &run_id],
+        )?;
+        Ok(!v.is_null())
+    }
+
     /// Tasks an actor created since a time that started approved (Captain's limit, §10.4).
     pub fn count_approved_created_since(&self, actor: &str, since: &str) -> Result<i64> {
         self.conn
@@ -290,6 +309,9 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
         "task.logged" | "plan.picked" | "task.deleted" | "source.observed"
         | "subscription.fired" => Ok(()),
         k if k.starts_with("trial.") => crate::domains::trials::replay(conn, k, p),
+        k if k.starts_with("wiki.") || k.starts_with("artifact.") => {
+            crate::domains::wiki::replay(conn, k, p)
+        }
         "plan.prose_set" => execute(
             conn,
             "INSERT INTO plans (task_id, prose, version, updated_at) VALUES (?1, ?2, ?3, ?4)

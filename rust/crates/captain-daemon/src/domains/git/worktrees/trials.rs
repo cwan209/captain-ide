@@ -1,0 +1,344 @@
+//! Model trials (§21.2, §21.6): variant worktrees beside the tasks', and the pick that makes one
+//! of them a task's own.
+
+use std::path::{Path, PathBuf};
+
+use captain_core::RecordWorktreeParams;
+use captain_protocol::{CaptainError, ErrorCode};
+use serde_json::json;
+
+use super::pin::{check_registered, check_registered_as, pin_repo};
+use super::{
+    EnsuredWorktree, Worktrees, branch_of, clear_stale_dir, is_trial_branch, lock_for,
+    mkdir_private, validation,
+};
+
+impl Worktrees {
+    /// The admin name of a picked variant's worktree, now the task's: `<task>-try-<k>`.
+    pub(super) fn picked_admin_name(&self, task_id: &str) -> Option<String> {
+        let trials = self.store().query(|c| c.trials_of_task(task_id)).ok()?;
+        trials
+            .iter()
+            .find(|t| t.trial.state == captain_core::TrialState::Picked)
+            .and_then(|t| t.trial.picked_variant)
+            .map(|k| format!("{task_id}-try-{k}"))
+    }
+
+    /// The repository of the trial variant whose worktree `name` (`<task>-try-<k>`) is at `path`:
+    /// the task's recorded one, else its tree's as configured. Never read from the directory.
+    pub(super) fn trial_variant_repo(&self, name: &str, path: &Path) -> Option<String> {
+        let (task_id, k) = name.rsplit_once("-try-")?;
+        if k.is_empty() || !k.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let trials = self.store().query(|c| c.trials_of_task(task_id)).ok()?;
+        let known = trials
+            .iter()
+            .flat_map(|t| &t.variants)
+            .any(|v| Path::new(&v.worktree_path) == path);
+        if !known {
+            return None;
+        }
+        if let Ok(Some(rec)) = self.record_of(task_id) {
+            return Some(rec.repo);
+        }
+        let root = self.root_of(task_id).ok()?;
+        if root.no_repo {
+            return None;
+        }
+        let dir = match root.repo.as_deref() {
+            None => self.d.workspace.clone(),
+            Some(r) if r.starts_with('/') => PathBuf::from(r),
+            Some(r) => self.d.workspace.join(r),
+        };
+        pin_repo(&dir).ok()?;
+        Some(dir.to_string_lossy().into_owned())
+    }
+
+    /// Trial pick (§21.6): the picked variant's work becomes the task's own. Its worktree moves to
+    /// the task's path (or is re-made there from its branch when it was already removed) and its
+    /// branch is renamed to `captain/<task>`, so integration, the code view and shipping see an
+    /// ordinary task. A task worktree or branch that holds work of its own is never replaced.
+    /// Repeating a pick that already went through changes nothing.
+    pub async fn adopt_variant(
+        &self,
+        task_id: &str,
+        from_path: &Path,
+        from_branch: &str,
+        base_sha: &str,
+    ) -> Result<EnsuredWorktree, CaptainError> {
+        let lock = lock_for(&self.ensuring, task_id);
+        let _held = lock.lock().await;
+        if !is_trial_branch(from_branch) {
+            return Err(validation(format!("{from_branch} is not a trial branch")));
+        }
+        self.require_owned(from_path)?;
+        let rec = self.record_of(task_id)?;
+        let repo = match &rec {
+            Some(r) => r.repo.clone(),
+            None => self.repo_for(Some(task_id)).await?,
+        };
+        let repo_p = Path::new(&repo);
+        let path = self.path_for(task_id);
+        let branch = branch_of(task_id);
+        let from_exists = self.branch_exists(repo_p, from_branch).await;
+        if !from_exists {
+            if self.branch_exists(repo_p, &branch).await && self.is_worktree(Path::new(&path)).await
+            {
+                // Done before: git went through, the caller's bookkeeping did not.
+                return self.record_adopted(task_id, &repo, &path, &branch, base_sha);
+            }
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!("branch {from_branch} is gone: its variant was cleaned up"),
+            ));
+        }
+        // The task's own place must be empty of work: nothing committed past the trial's base and
+        // nothing uncommitted.
+        let own_live = rec
+            .as_ref()
+            .is_some_and(|r| r.removed_at.is_none() && r.path == path)
+            && self.is_worktree(Path::new(&path)).await;
+        if own_live {
+            let dirty = self.dirty_files(Path::new(&path)).await?;
+            if !dirty.is_empty() {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "task {task_id}'s own worktree has uncommitted changes ({}); a pick would replace it",
+                        dirty.len()
+                    ),
+                )
+                .with_data(json!({ "dirtyFiles": dirty })));
+            }
+        }
+        if self.branch_exists(repo_p, &branch).await {
+            let ahead = self
+                .g(
+                    repo_p,
+                    &[
+                        "rev-list",
+                        "--count",
+                        &format!("{base_sha}..refs/heads/{branch}"),
+                    ],
+                )
+                .await?;
+            if ahead != "0" {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "{branch} has {ahead} commit(s) of its own beyond the trial's base; a pick would replace them"
+                    ),
+                )
+                .with_hint("pick again after moving that work elsewhere, or delete the branch"));
+            }
+        }
+        if own_live {
+            self.g(repo_p, &["worktree", "remove", &path]).await?;
+            self.removed(Path::new(&path)).await;
+        }
+        if self.branch_exists(repo_p, &branch).await {
+            self.g(repo_p, &["branch", "-D", &branch]).await?;
+        }
+        self.g(repo_p, &["worktree", "prune"]).await?;
+        clear_stale_dir(Path::new(&path))?;
+        mkdir_private(&self.d.worktrees_dir)?;
+        if self.is_worktree(from_path).await {
+            let from = from_path.to_string_lossy();
+            self.g(repo_p, &["worktree", "move", &from, &path]).await?;
+            self.removed(from_path).await;
+        } else {
+            self.g(repo_p, &["worktree", "add", "--quiet", &path, from_branch])
+                .await?;
+        }
+        // Renaming a branch checked out in a worktree moves that worktree's HEAD with it.
+        self.g(repo_p, &["branch", "-m", from_branch, &branch])
+            .await?;
+        // A moved worktree keeps its first admin name; one re-made here gets the path's own. Either
+        // way it must be this directory's, or later pinned calls would use another's.
+        let moved_as = from_path.file_name().unwrap_or_default();
+        if check_registered(Path::new(&path), repo_p).is_err()
+            && let Err(e) = check_registered_as(Path::new(&path), repo_p, moved_as)
+        {
+            return Err(CaptainError::new(ErrorCode::Conflict, e));
+        }
+        tracing::info!(task_id, from_branch, path, "trial variant adopted");
+        self.record_adopted(task_id, &repo, &path, &branch, base_sha)
+    }
+
+    pub(super) fn record_adopted(
+        &self,
+        task_id: &str,
+        repo: &str,
+        path: &str,
+        branch: &str,
+        base_sha: &str,
+    ) -> Result<EnsuredWorktree, CaptainError> {
+        let p = RecordWorktreeParams {
+            task_id: task_id.to_owned(),
+            repo: repo.to_owned(),
+            path: path.to_owned(),
+            branch: branch.to_owned(),
+            base_sha: base_sha.to_owned(),
+        };
+        let rec = self
+            .store()
+            .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?
+            .worktree;
+        Ok(EnsuredWorktree {
+            path: rec.path,
+            branch: rec.branch,
+            base_sha: rec.base_sha,
+            created: true,
+        })
+    }
+
+    /// Re-pick (§21.3: the person may change a pick): the task's current work goes back to the
+    /// variant branch it came from, so nothing is lost and the other variant can be adopted. The
+    /// task's worktree must be clean; its directory is removed, the branch is kept.
+    pub async fn release_to_variant(
+        &self,
+        task_id: &str,
+        to_branch: &str,
+    ) -> Result<(), CaptainError> {
+        let lock = lock_for(&self.ensuring, task_id);
+        let _held = lock.lock().await;
+        if !is_trial_branch(to_branch) {
+            return Err(validation(format!("{to_branch} is not a trial branch")));
+        }
+        let Some(rec) = self.record_of(task_id)? else {
+            return Ok(());
+        };
+        let repo_p = Path::new(&rec.repo);
+        let live = rec.removed_at.is_none() && self.is_worktree(Path::new(&rec.path)).await;
+        if live {
+            let dirty = self.dirty_files(Path::new(&rec.path)).await?;
+            if !dirty.is_empty() {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "task {task_id}'s worktree has uncommitted changes ({}); commit them before picking again",
+                        dirty.len()
+                    ),
+                )
+                .with_data(json!({ "dirtyFiles": dirty })));
+            }
+        }
+        if self.branch_exists(repo_p, to_branch).await {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!("{to_branch} exists already; the earlier pick can't go back to it"),
+            ));
+        }
+        if self.branch_exists(repo_p, &rec.branch).await {
+            self.g(repo_p, &["branch", "-m", &rec.branch, to_branch])
+                .await?;
+        }
+        if live {
+            self.g(repo_p, &["worktree", "remove", &rec.path]).await?;
+            self.removed(Path::new(&rec.path)).await;
+        }
+        self.store()
+            .command_as("system", |c, ctx| c.worktree_removed(ctx, task_id))?;
+        Ok(())
+    }
+
+    /// Where every variant of a trial on `task_id` starts: the task worktree's HEAD when it has one
+    /// (its earlier commits are the task's work), else where its worktree would be cut. A task
+    /// worktree with uncommitted files is refused: the variants would silently start without them.
+    pub async fn trial_base(&self, task_id: &str) -> Result<(String, String), CaptainError> {
+        if self.is_plain(task_id)? {
+            return Err(validation(format!(
+                "task {task_id}'s tree works in no repository: a trial compares git branches"
+            )));
+        }
+        if let Some(rec) = self.live_record(task_id).await? {
+            let dirty = self.dirty_files(Path::new(&rec.path)).await?;
+            if !dirty.is_empty() {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "task {task_id}'s worktree has uncommitted files ({}): commit or discard them first",
+                        dirty.join(", ")
+                    ),
+                ));
+            }
+            let head = self.g(Path::new(&rec.path), &["rev-parse", "HEAD"]).await?;
+            return Ok((rec.repo, head.trim().to_owned()));
+        }
+        let repo = self.repo_for(Some(task_id)).await?;
+        let sha = self.cut_point(&repo, task_id).await?;
+        Ok((repo, sha))
+    }
+
+    /// A variant's worktree on a new branch at `sha`. Not recorded as the task's worktree: only
+    /// the picked variant becomes that.
+    pub async fn add_trial_worktree(
+        &self,
+        task_id: &str,
+        repo: &str,
+        path: &str,
+        branch: &str,
+        sha: &str,
+    ) -> Result<(), CaptainError> {
+        let repo_p = Path::new(repo);
+        self.g(repo_p, &["worktree", "prune"]).await?;
+        clear_stale_dir(Path::new(path))?;
+        mkdir_private(&self.d.worktrees_dir)?;
+        if self.branch_exists(repo_p, branch).await {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!("branch {branch} already exists (an earlier trial's variant)"),
+            )
+            .with_hint("pick or clean up the earlier trial first"));
+        }
+        self.g(
+            repo_p,
+            &["worktree", "add", "--quiet", "-b", branch, path, sha],
+        )
+        .await?;
+        // As for a task's worktree: the admin directory must be this one's, not one an agent made
+        // ahead of it.
+        if let Err(e) = check_registered(Path::new(path), repo_p) {
+            let _ = self
+                .raw(repo_p, &["worktree", "remove", "--force", path])
+                .await;
+            let _ = self.raw(repo_p, &["branch", "-D", branch]).await;
+            return Err(CaptainError::new(ErrorCode::Conflict, e));
+        }
+        // Like a task's worktree (#346): hooks and dependencies, so a variant does not install
+        // them itself from inside its sandbox (dogfood r4: pnpm then put a 160 MB `.pnpm-store`
+        // in the worktree, and the trial counted its 8k files as the variant's changes).
+        self.prepare(task_id, Path::new(path), repo_p, sha).await;
+        Ok(())
+    }
+
+    /// Files changed, lines added and removed in `dir` since `base`, uncommitted work and new
+    /// files included (what a verifier sees with `git diff <base>`).
+    pub async fn diff_size(&self, dir: &Path, base: &str) -> (i64, i64, i64) {
+        let mut files = 0;
+        let mut ins = 0;
+        let mut del = 0;
+        let numstat = self.raw(dir, &["diff", "--numstat", base]).await;
+        for line in numstat.stdout.lines() {
+            let mut parts = line.split('\t');
+            let (Some(a), Some(d)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            files += 1;
+            // Binary files show `-`.
+            ins += a.parse::<i64>().unwrap_or(0);
+            del += d.parse::<i64>().unwrap_or(0);
+        }
+        let untracked = self
+            .raw(dir, &["ls-files", "--others", "--exclude-standard"])
+            .await;
+        for f in untracked.stdout.lines().filter(|l| !l.is_empty()) {
+            files += 1;
+            if let Ok(text) = std::fs::read_to_string(dir.join(f)) {
+                ins += i64::try_from(text.lines().count()).unwrap_or(0);
+            }
+        }
+        (files, ins, del)
+    }
+}

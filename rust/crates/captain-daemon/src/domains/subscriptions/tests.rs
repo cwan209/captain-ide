@@ -432,10 +432,65 @@ async fn watch_methods_through_the_protocol() {
         hits,
         json!({"hits": [{"subscriptionId": id, "taskId": t.id, "actions": ["ask_user", "notify"]}]})
     );
+    // Trust is opt-in: a change that doesn't say it is trusted wakes no one either.
+    for (data, first) in [
+        (json!({}), "ask_user"),
+        (json!({"trusted": "yes"}), "ask_user"),
+        (json!({"trusted": true}), "wake_run"),
+    ] {
+        let hits = h
+            .ok(
+                "watch.test",
+                json!({"source": "gh", "event": {"kind": "pr.ci_failed", "data": data}}),
+            )
+            .await;
+        assert_eq!(
+            hits["hits"][0]["actions"],
+            json!([first, "notify"]),
+            "{data}"
+        );
+    }
     let list = h.ok("watch.list", json!({"taskId": t.id})).await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     assert_eq!(
         h.ok("watch.remove", json!({"id": id})).await,
         json!({"removed": true})
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_storm_asks_once_and_wakes_no_one() {
+    let h = H::new().await;
+    let t = create(&h.store, json!({"title": "fix", "noRepo": true}));
+    live_run(&h.store, Some(&t.id), RunRole::Worker);
+    h.watch(json!({"taskId": t.id, "source": "gh", "match": {"kind": {"eq": "pr.ci_failed"}}, "actions": [{"do": "wake_run"}]}));
+    let keys: Vec<String> = (1..=11).map(|n| format!("acme/app#{n}")).collect();
+    let items: Vec<(&str, Value)> = keys
+        .iter()
+        .map(|k| (k.as_str(), json!({"state": "OPEN"})))
+        .collect();
+    let changes: Vec<(&str, Value)> = keys
+        .iter()
+        .map(|k| {
+            (
+                k.as_str(),
+                change("pr.ci_failed", "ci_failed@abc", "CI failed", json!({})),
+            )
+        })
+        .collect();
+    h.observe(&items, &changes);
+    wait().await;
+    assert!(h.sends().is_empty(), "{:?}", h.sends());
+    let asks = h.open_asks();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0]
+            .body
+            .starts_with("gh reported 11 changes in one poll.")
+    );
+    // The hint must be a command that parses: events.tail filters by entity, not by type.
+    assert!(asks[0].body.ends_with(&format!(
+        "capi events tail --entity source --entity-id {}.",
+        h.source
+    )));
 }

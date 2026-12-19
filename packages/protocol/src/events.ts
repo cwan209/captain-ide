@@ -68,6 +68,28 @@ export const EVENT_TYPES = [
   'trial.done',
   'trial.stopped',
   'trial.picked',
+  /**
+   * The shared browser (§20), since 1.21. Entity: the tree's top-level task. Payload { tabId, url, … }:
+   * opened/closed a tab, acted (action: click | type | goto | back | reload, never the typed text),
+   * control_changed { control }, hosts_changed { allowHosts }.
+   */
+  'browser.opened',
+  'browser.acted',
+  'browser.closed',
+  'browser.control_changed',
+  'browser.hosts_changed',
+  /**
+   * The wiki (§5.6), since 1.22. Entity `wiki`, the page. Payload { page } (the whole row, so a
+   * replay rebuilds it); linked/unlinked carry { link } instead.
+   */
+  'wiki.created',
+  'wiki.edited',
+  'wiki.superseded',
+  'wiki.linked',
+  'wiki.unlinked',
+  /** Artifacts (§5.6), since 1.22. Entity: the artifact's task. Payload { artifact }. */
+  'artifact.added',
+  'artifact.updated',
 ] as const;
 
 export const EventTypeSchema = z.enum(EVENT_TYPES);
@@ -81,6 +103,8 @@ export const EntityKindSchema = z.enum([
   'daemon',
   'source',
   'subscription',
+  /** Since 1.22. Not a subscription topic: follow the wiki with an untopiced events.tail. */
+  'wiki',
 ]);
 export type EntityKind = z.infer<typeof EntityKindSchema>;
 

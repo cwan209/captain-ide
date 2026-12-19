@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
+import { z } from 'zod';
 
 /**
  * Stops the `capi tui` mux server on `sock` by the pid it wrote next to the socket. Never by name
@@ -70,3 +72,37 @@ export function muxProcesses(sock: string): number[] {
     .map(([pid]) => pid ?? 0);
   return [server, ...children];
 }
+
+/** The tag of the focused pane in the window tagged `window`, read over the mux's control socket. */
+export async function focusedPaneTag(sock: string, window: string): Promise<string | undefined> {
+  const body = Buffer.from(JSON.stringify({ op: 'list' }));
+  const head = Buffer.alloc(5);
+  head[0] = 4; // CONTROL
+  head.writeUInt32BE(body.length, 1);
+  const reply = await new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const s = connect(sock, () => s.end(Buffer.concat([head, body])));
+    s.on('data', (d: Buffer) => chunks.push(d));
+    s.on('error', reject);
+    s.on('close', () => {
+      resolve(Buffer.concat(chunks));
+    });
+  });
+  // One CONTROL_REPLY frame: kind, u32 length, JSON `{"Ok": {"kind": "list", "windows": [...]}}`.
+  const json: unknown = JSON.parse(reply.subarray(5, 5 + reply.readUInt32BE(1)).toString('utf8'));
+  const parsed = ListReply.safeParse(json);
+  if (!parsed.success) return undefined;
+  const win = parsed.data.Ok.windows.find((w) => w.tag === window);
+  return win?.panes.find((p) => p.focused)?.tag ?? undefined;
+}
+
+const ListReply = z.object({
+  Ok: z.object({
+    windows: z.array(
+      z.object({
+        tag: z.string().nullable(),
+        panes: z.array(z.object({ focused: z.boolean(), tag: z.string().nullable() })),
+      }),
+    ),
+  }),
+});

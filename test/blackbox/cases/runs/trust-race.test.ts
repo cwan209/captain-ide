@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -117,4 +117,41 @@ describe.skipIf(!realDaemonAvailable())('workspace trust under parallel starts',
     await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
     expect(await open()).toEqual([]);
   });
+  // §8.2 / §5.9: trust written for a worktree goes when the worktree does, so a later directory at
+  // the same path does not inherit it. Rust daemon only: the TS packages are frozen.
+  test.skipIf(IMPL !== 'rust')(
+    "archive and delete drop the worktree's trust entry, nothing else",
+    async () => {
+      const w = await world({ agents: { worker: 'idle' }, env: TRUST });
+      const config = join(w.env['HOME'] ?? '', '.claude.json');
+      const mine = { hasTrustDialogAccepted: true, allowedTools: ['x'] };
+      writeFileSync(config, JSON.stringify({ numStartups: 3, projects: { '/repos/mine': mine } }), {
+        mode: 0o600,
+      });
+      const read = () =>
+        JSON.parse(readFileSync(config, 'utf8')) as {
+          numStartups: number;
+          projects: Record<string, unknown>;
+        };
+      const entriesFor = (id: string) =>
+        Object.keys(read().projects).filter((k) => k.endsWith(`/worktrees/${id}`));
+      const ids: string[] = [];
+      for (const title of ['Archived', 'Deleted']) {
+        const { task } = await w.capJson<{ task: Task }>`task new ${title}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
+        await w.cap`run stop ${run.id} --yes`;
+        await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+        expect(entriesFor(task.id)).not.toEqual([]);
+        ids.push(task.id);
+      }
+      const [archived = '', deleted = ''] = ids;
+      await w.capJson`task archive ${archived}`;
+      expect(entriesFor(archived)).toEqual([]);
+      expect(entriesFor(deleted)).not.toEqual([]);
+      await w.capJson`task delete ${deleted} --yes`;
+      expect(entriesFor(deleted)).toEqual([]);
+      expect(read()).toEqual({ numStartups: 3, projects: { '/repos/mine': mine } });
+    },
+  );
 });

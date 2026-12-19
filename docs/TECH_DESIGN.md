@@ -893,7 +893,7 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
 | worktree | 删除（`git worktree remove`）。有未提交改动的拒绝并列出来，`--force` 才删 | 同左 |
-| 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 已合并的删除；未合并的保留并列出，`--delete-branches` 才删 |
+| 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 都保留；未合并的在摘要里列出。`--delete-branches` 才删（合并的、未合并的都删）。v2 12/19 改：原来合并的直接删，在 Luke 的真仓库里删分支失败留下了要处理的清理任务 |
 | run 日志、关键帧、settings 文件 | 保留（回放要用） | 删除 |
 | 浏览器 profile（§20.2） | 关掉浏览器，保留 profile | 删除 |
 | 远端分支、PR | 不碰 | 不碰（外部副作用，只在摘要里列出，Luke 自己决定） |
@@ -2130,6 +2130,16 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
   ```json
   { "verify": { "commands": ["make check"], "repos": { "captain-ide": ["pnpm verify"], "api": ["go test ./..."] } } }
   ```
+- 新 worktree 的准备（12/19，dogfood #346：JS worktree 没有 node_modules 和 husky hooks，worker 到沙箱外装依赖，pre-commit 没跑）：
+  daemon 建好 worktree 后，(1) `core.hooksPath` 是相对路径、目录在人自己的 checkout 里有而 worktree 里没有（husky 的 `.husky/_`）时，
+  拷过去（只拷普通文件，拷完若出现在 git status 里就删掉）；(2) `setup.repos` 有这个仓库的命令就照跑（人写的，同 verify）；
+  否则按顶层 lockfile 跑包管理器安装，**关掉生命周期脚本**，并且只在决定安装行为的文件（package.json、各 lockfile、.npmrc、
+  .pnpmfile.cjs、.yarnrc*、.yarn/ 等，任意深度）和默认分支一样时才跑：daemon 在沙箱外，树的分支是 agent 写的（§22.5）。
+  改过就不装，记一条 task note 让 worker 自己装。`setup.auto: false` 关掉自动安装。每步结果写 task note，失败不影响 worktree。
+
+  ```json
+  { "setup": { "auto": true, "repos": { "web": ["pnpm install --frozen-lockfile"] } } }
+  ```
 
 ### 15.2 不用仓库的任务（12/17，Luke 同意）
 
@@ -2148,6 +2158,10 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
 - `code.*`：`code.diff` 返回 `view: none` 并说明原因；`code.tree`/`code.read`/`code.search` 直接读这个目录
   （search 的 `engine` 是 `scan`）。
 - 归档不动这个目录（里面是唯一一份产出）；删除时目录非空就像有未提交改动一样拒绝，`--force` 才删。
+- **12/19 改（Luke，#252，Rust v2）**：目录改到人的 workspace 里：`<workspace>/Artifacts/<标题>-<顶层任务 id 末 8 位>/`。
+  dogfood 里“在 notes/ 写 todo.md”PASS 了，人却找不到文件（在 `~/.captain` 下的私有目录）。名字在第一次建时取标题，
+  之后按 id 末尾找回，改名不搬家。这个目录是人的：删除任务**不删**它，也不因为里面有文件拒绝删除；归档照旧不动。
+  12/19 以前建的树已经在 `~/.captain/worktrees/<id>/` 的，继续用老位置和老规则。TUI 代码页显示目录路径和文件列表。
 - **仓库在任务能跑之前就要定下来**，不再等到启动时失败：
   - 建一个批准态的顶层任务（人在 TUI/CLI 建的默认就是批准态）、在批准态的树下建子任务、`plan.approve`，
     都要求树的位置能解析：`noRepo`，或 `repo`/workspace 是 git 仓库。否则报 validation 错误，提示里给出
@@ -2912,7 +2926,8 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 ### 21.4 预算和权限
 
 - **每个 trial 必须给预算**（`--budget`，单位美元）。daemon 把预算平分成每个变体的 `--max-budget-usd`；超了的变体标 `over_budget`
-  停掉，不影响其他变体。全局另有每天的实验预算上限（配置 `trials.dailyBudgetUsd`），用完了新的 trial 直接拒绝（退出码 7）。
+  停掉，不影响其他变体。Claude 只在一轮结束时检查 `--max-budget-usd`，所以变体可能多花一轮才停；每个变体的上限不能低于 $0.10
+  （12/19 实测：$0.025 的上限，sonnet 第一轮的缓存写入就花了 $0.045），花费按实际报。全局另有每天的实验预算上限（配置 `trials.dailyBudgetUsd`），用完了新的 trial 直接拒绝（退出码 7）。
 - 变体数上限默认 4。
 - 谁能发起：`user`；`captain`；`leader` 只能在自己的任务树里发起，且单次预算不超过配置的 `trials.agentMaxBudgetUsd`，
   超过的变成 ask 让 Luke 批准。worker 不能发起（防止递归实验）。`pick` 的权限同发起。
@@ -2964,7 +2979,8 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
   `CAPTAIN_SANDBOX=0` 只用于调试。
 - 沙箱只管 Bash 命令。Read / Edit 工具不在沙箱里，所以同样的秘密文件再用权限规则（`Read(//…)`、`Edit(//…)`）禁一遍。
 - 规则（已实测生效）：
-  - 禁止读：`~/.captain/user.key`、钥匙串 helper；
+  - 禁止读：`~/.captain/user.key`、钥匙串 helper、`captain.db`（含 -wal/-shm）、`runs/`、`spool/`、`logs/`、`backups/`、`secrets/`
+    （DB 和每个 run 的 mcp.json 里有明文 run token，拿到 Captain 的就能冒充 Captain；Rust v2 起）；禁止编辑 `config.json`、`connectors.json`；
   - 禁止写：`~/.captain` 下除 `worktrees/` 以外的东西（`captain.db`、`runs/`、`config.json` 等）、`~/Library/LaunchAgents`、
     `~/.claude`、`~/.claude.json`、shell 的 rc 文件、`~/.gitconfig`、`~/.ssh`，仓库的 `.git/hooks` 和 `.git/config`；
   - 写权限只给该 run 的 cwd（worktree）、临时目录和仓库的公共 `.git`（worktree 的 commit 写在这里）；

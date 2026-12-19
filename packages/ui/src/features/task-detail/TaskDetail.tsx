@@ -1,6 +1,7 @@
 import type { Run, TaskNode } from '@captain/protocol';
 import { useState, type ReactNode } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
+import { Artifacts } from './Artifacts.tsx';
 import { useQuery } from '../../api/useQuery.ts';
 import {
   DISPLAY_LABEL,
@@ -15,10 +16,13 @@ import { planCheckRuns } from '../../shared/streamJson.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { useHotkeys } from '../../shared/ui/useHotkeys.ts';
+import { BrowserPane } from '../browser/BrowserPane.tsx';
 import { CodePanels } from '../code/CodePanels.tsx';
 import { PlanPanel } from './PlanPanel.tsx';
 import { RunsTable } from './RunsTable.tsx';
+import { TaskActions } from './TaskActions.tsx';
 import { TerminalPane } from './TerminalPane.tsx';
+import { Emoji } from '../../shared/ui/Emoji.tsx';
 
 export function TaskDetail(props: { taskId: string }) {
   const { taskId } = props;
@@ -57,6 +61,7 @@ export function TaskDetail(props: { taskId: string }) {
           </Section>
           <Deps blockers={got.data?.blockers ?? []} blocks={got.data?.blocks ?? []} />
           <Subtasks task={task} />
+          <Artifacts task={task} />
           <PlanPanel key={`plan-${task.id}`} task={task} />
           <CodePanels key={task.id} task={task} />
           <History taskId={task.id} />
@@ -72,6 +77,7 @@ export function TaskDetail(props: { taskId: string }) {
             planChecks={planChecks}
           />
           {selected === undefined ? null : <TerminalPane run={selected} />}
+          <BrowserPane key={`browser-${task.id}`} taskId={task.id} />
         </div>
       </div>
     </div>
@@ -132,10 +138,12 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
           {/* A draft is approved first (Plan below), never run by hand: both showed side by side on the Mac mini. */}
           {task.phase === 'draft' && liveRun === undefined ? null : liveRun === undefined ? (
             <button className="btn primary" disabled={start.pending} onClick={runIt}>
+              <Emoji e="🚀" />
               Run <Kbd>r</Kbd>
             </button>
           ) : (
             <button className="btn danger" disabled={stop.pending} onClick={stopIt}>
+              <Emoji e="🛑" />
               Stop run
             </button>
           )}
@@ -151,11 +159,13 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
                 })
               }
             >
+              <Emoji e="✅" />
               Mark done
             </button>
           )}
         </div>
       </div>
+      <TaskActions task={task} />
       <p className="prose brief">{task.brief === '' ? 'No brief yet.' : task.brief}</p>
       <ErrorLine error={start.error ?? stop.error ?? update.error} />
     </header>
@@ -197,6 +207,7 @@ function Verdict(props: { task: TaskNode }) {
         disabled={verify.pending}
         onClick={() => void verify.mutate({ id: props.task.id })}
       >
+        <Emoji e="🔍" />
         {v === null ? 'Verify' : 'Verify again'}
       </button>
       <ErrorLine error={verify.error} />

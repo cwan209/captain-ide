@@ -1,5 +1,7 @@
 import type { z } from 'zod';
+import { artifactMethods } from './artifact.ts';
 import { askMethods } from './ask.ts';
+import { browserMethods } from './browser.ts';
 import { captainMethods } from './captain.ts';
 import { codeMethods } from './code.ts';
 import { commentMethods } from './comment.ts';
@@ -15,6 +17,7 @@ import { trialMethods } from './trial.ts';
 import { verdictMethods } from './verdict.ts';
 import { watchMethods } from './watch.ts';
 import { webMethods } from './web.ts';
+import { wikiMethods } from './wiki.ts';
 
 export * from './define.ts';
 export {
@@ -26,6 +29,14 @@ export {
   type Identity,
 } from './system.ts';
 export { WebSessionSchema, type WebSession } from './web.ts';
+export {
+  BrowserControlSchema,
+  BrowserInputSchema,
+  BrowserSessionSchema,
+  BrowserTabIdSchema,
+  BrowserTabSchema,
+  type BrowserTab,
+} from './browser.ts';
 export { ConnectorNameSchema, ConnectorSchema, type Connector } from './connector.ts';
 export { VerifyStartedSchema } from './verdict.ts';
 export { DbBackupSchema, type DbBackup } from './db.ts';
@@ -71,6 +82,9 @@ export const METHODS = {
   ...dbMethods,
   ...codeMethods,
   ...trialMethods,
+  ...browserMethods,
+  ...wikiMethods,
+  ...artifactMethods,
 };
 
 export type Methods = typeof METHODS;

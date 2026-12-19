@@ -98,7 +98,22 @@ class FakeAgent {
   /** Terminal output. Headless runs have no terminal: what the TUI would print is not sent. */
   out(text: string): void {
     if (this.headless) return;
-    process.stdout.write(text.replace(/\r?\n/g, '\r\n'));
+    try {
+      process.stdout.write(text.replace(/\r?\n/g, '\r\n'));
+    } catch (e) {
+      this.terminalGone(e);
+    }
+  }
+
+  /**
+   * A closed terminal (its daemon died) fails writes with EIO, thrown or emitted depending on the
+   * stream. An agent meant to outlive its terminal keeps working without it, as a real one that
+   * ignores SIGHUP does; any other agent dies of it.
+   */
+  terminalGone(e: unknown): void {
+    const closed = e instanceof Error && 'code' in e && e.code === 'EIO';
+    if (!closed || this.script.on_sighup !== 'ignore') throw e;
+    this.log({ t: 'terminal_gone' });
   }
 
   /** One stream-json line on stdout (headless only). */
@@ -110,8 +125,19 @@ class FakeAgent {
   }
 
   /** Assistant text: the TUI prints it, headless streams it as an assistant message. */
-  say(text: string): void {
+  say(text: string, stopReason: 'end_turn' | null = null): void {
     this.out(`${text}\n`);
+    this.claudeLog({
+      type: 'assistant',
+      message: {
+        id: `msg_${randomUUID()}`,
+        role: 'assistant',
+        model: this.args.model ?? 'fake',
+        content: [{ type: 'text', text }],
+        stop_reason: stopReason,
+        usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
+      },
+    });
     this.emit({
       type: 'assistant',
       message: {
@@ -122,6 +148,38 @@ class FakeAgent {
         usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
       },
     });
+  }
+
+  /**
+   * With `FAKE_AGENT_CLAUDE_LOG=1`, a transcript shaped like Claude Code 2.1.353's, where Claude
+   * keeps it, so `task.report` can read it back. Opt-in: Claude's location is under `$HOME`, and
+   * only the black-box harness runs the fake with a throwaway HOME.
+   */
+  private claudeLogPath(): string | null {
+    const env = process.env;
+    if (env['FAKE_AGENT_CLAUDE_LOG'] !== '1') return null;
+    // An empty value counts as unset, as in Claude.
+    const configDir = env['CLAUDE_CONFIG_DIR'] === '' ? undefined : env['CLAUDE_CONFIG_DIR'];
+    const home = env['HOME'] === '' ? undefined : env['HOME'];
+    const base = configDir ?? (home === undefined ? null : join(home, '.claude'));
+    if (!base) return null;
+    const project = process.cwd().replace(/[^a-zA-Z0-9]/g, '-');
+    return join(base, 'projects', project, `${this.sessionId}.jsonl`);
+  }
+
+  claudeLog(rec: Record<string, unknown>): void {
+    const path = this.claudeLogPath();
+    if (!path) return;
+    mkdirSync(dirname(path), { recursive: true });
+    const line = {
+      isSidechain: false,
+      uuid: randomUUID(),
+      timestamp: new Date().toISOString(),
+      cwd: process.cwd(),
+      sessionId: this.sessionId,
+      ...rec,
+    };
+    appendFileSync(path, `${JSON.stringify(line)}\n`);
   }
 
   private transcriptPath(): string {
@@ -200,11 +258,24 @@ class FakeAgent {
   private async statusLine(): Promise<void> {
     const command = this.settings.statusLine?.command;
     if (this.headless || command === undefined) return;
-    const payload = { session_id: this.sessionId, cost: { total_cost_usd: this.costUsd } };
+    // The same context use the headless stream reports (20k of 200k), as Claude's statusLine has it.
+    const payload = {
+      session_id: this.sessionId,
+      cost: { total_cost_usd: this.costUsd },
+      context_window: {
+        total_input_tokens: 20000,
+        context_window_size: 200000,
+        used_percentage: 10,
+      },
+    };
     const r = await runHook(command, payload, {
       cwd: process.cwd(),
       env: process.env,
       timeoutMs: 10_000,
+      onStart: (group) => {
+        this.log({ t: 'hook_start', event: 'statusLine', group });
+      },
+      logTo: this.logPath,
     });
     this.log({ t: 'statusline', costUsd: this.costUsd, exitCode: r.exitCode });
   }
@@ -230,6 +301,12 @@ class FakeAgent {
         env: { ...process.env, CLAUDE_PROJECT_DIR: process.cwd() },
         timeoutMs,
         ...(kill === undefined ? {} : { kill }),
+        // The hook leads its own group, so killing the agent's group misses it; the harness reads
+        // this to kill it too (a hook outliving its agent spooled into a world being deleted).
+        onStart: (group) => {
+          this.log({ t: 'hook_start', event, group });
+        },
+        logTo: this.logPath,
       });
       this.log({ t: 'hook', event, command, exitCode: r.exitCode, timedOut: r.timedOut, payload });
       outs.push(r.stdout);
@@ -384,6 +461,7 @@ class FakeAgent {
           this.transcriptPath(),
           `${JSON.stringify({ type: 'user', text: next.text })}\n`,
         );
+        this.claudeLog({ type: 'user', message: { role: 'user', content: next.text } });
         if (this.headless) this.openInput = next;
         // `sh` steps can act on what they were sent (captain-exec.yaml runs it).
         process.env['FAKE_AGENT_INPUT'] = next.text;
@@ -478,6 +556,9 @@ class FakeAgent {
         // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
         // Headless runs get their first message on stdin, and the steps answer that one.
         const first = this.args.prompt !== null || this.headless ? await this.nextInput() : null;
+        // An interactive session's prompt opens its first turn just as a headless first message
+        // does: a script that branches must see it, not wait for a second message (v2 Captain).
+        if (first && !this.headless) this.openInput = first;
         await this.steps(this.script.steps);
         // Headless: every message gets a result, even when the script never says `stop`.
         if (this.headless && this.inTurn)
@@ -528,7 +609,7 @@ class FakeAgent {
   private async stop(message: string): Promise<void> {
     await this.checkInterrupt();
     this.lastMessage = message;
-    this.say(message);
+    this.say(message, 'end_turn');
     await this.hook('Stop', {
       last_assistant_message: message,
       stop_hook_active: false,
@@ -537,10 +618,13 @@ class FakeAgent {
     if (this.headless) {
       // Cumulative for the session, as Claude reports it (spike §3).
       this.addCost(this.script.turn_cost_usd);
+      // `--max-budget-usd`: Claude ends the turn with this subtype once the session spent it.
+      const cap = Number(this.args.other['--max-budget-usd'] ?? Number.NaN);
+      const over = Number.isFinite(cap) && this.costUsd >= cap;
       this.emit({
         type: 'result',
-        subtype: 'success',
-        is_error: false,
+        subtype: over ? 'error_max_budget_usd' : 'success',
+        is_error: over,
         result: message,
         num_turns: 1,
         total_cost_usd: this.costUsd,
@@ -569,6 +653,17 @@ class FakeAgent {
   ): Promise<number> {
     // One id for both hooks, as Claude sends it.
     const toolUseId = `toolu_${randomUUID()}`;
+    this.claudeLog({
+      type: 'assistant',
+      message: {
+        id: `msg_${randomUUID()}`,
+        role: 'assistant',
+        model: this.args.model ?? 'fake',
+        content: [{ type: 'tool_use', id: toolUseId, name, input }],
+        stop_reason: 'tool_use',
+        usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
+      },
+    });
     this.emit({
       type: 'assistant',
       message: {
@@ -614,6 +709,21 @@ class FakeAgent {
           },
         ],
       },
+    });
+    this.claudeLog({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: toolUseId,
+            content: output,
+            is_error: exitCode !== 0,
+          },
+        ],
+      },
+      toolUseResult: result,
     });
     const base = { tool_name: name, tool_input: input, tool_use_id: toolUseId };
     // A failed call gets PostToolUseFailure instead of PostToolUse (recorded from Claude 2.1.347).
@@ -809,6 +919,25 @@ async function main(): Promise<void> {
     if (sig === 'SIGHUP' && parseScript(text, source).on_sighup === 'ignore') return;
     void agent.shutdown(sig === 'SIGHUP' ? 129 : 143, 'other');
   };
+  // A closed terminal (the daemon that owned the pty died) fails stdin with EIO and stdout with
+  // EIO/EPIPE. Node would throw that as an uncaught 'error' and exit without logging, racing the
+  // SIGHUP handler; Claude itself exits on SIGHUP, which on_sighup decides, not this race.
+  const onStreamError = (stream: string) => (err: Error) => {
+    agent.log({ t: 'stream_error', stream, error: err.message });
+  };
+  process.stdin.on('error', onStreamError('stdin'));
+  process.stdout.on('error', onStreamError('stdout'));
+  // Every way out leaves a line, also the ones that skip shutdown (a crash, an uncaught error): a
+  // case that finds its agent gone can then tell "exited" from "killed" (SIGKILL leaves none).
+  process.on('uncaughtExceptionMonitor', (e) => {
+    agent.log({ t: 'crash', error: e instanceof Error ? (e.stack ?? e.message) : String(e) });
+  });
+  process.on('exit', (code) => {
+    agent.log({ t: 'process_exit', code });
+  });
+  process.stdout.on('error', (e) => {
+    agent.terminalGone(e);
+  });
   process.on('SIGHUP', onSignal);
   process.on('SIGTERM', onSignal);
   process.on('SIGINT', onSignal);
