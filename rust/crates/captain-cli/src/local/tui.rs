@@ -107,11 +107,12 @@ pub fn focus_names() -> Vec<(String, String)> {
 /// Captain's own prefix keys, on top of the mux's tmux-like ones: `^b c` makes a new main task
 /// (a draft, as in the TS TUI; a plain shell is one `^b %` away), `^b h` lists archived tasks,
 /// `^b k` manages connectors (#260), `^b B` opens the browser version at the current page (§9.5),
-/// `^b w` opens the wiki (§9.5).
+/// `^b a` goes to the next ask, `^b w` opens the wiki (§9.5).
 #[must_use]
 pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::server::Binding> {
     let bind = |name: &str, word: &str| captain_mux::server::Binding {
         name: Some(name.to_owned()),
+        bar_rank: 3,
         pane: PaneSpec {
             argv: vec![exe.to_owned(), "panel".to_owned(), word.to_owned()],
             ..PaneSpec::default()
@@ -122,7 +123,21 @@ pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::serv
         ('h', bind("已归档", "archived")),
         ('k', bind("连接器", "connectors")),
         ('B', bind("网页版", "web")),
-        ('w', bind("Wiki", "wiki")),
+        // At 120 columns the status bar fits c, h, k and B with detach; ^b a and ^b w are the ones it drops.
+        (
+            'a',
+            captain_mux::server::Binding {
+                bar_rank: 2,
+                ..bind("下一件等你", "next-ask")
+            },
+        ),
+        (
+            'w',
+            captain_mux::server::Binding {
+                bar_rank: 2,
+                ..bind("Wiki", "wiki")
+            },
+        ),
     ]
     .into_iter()
     .collect()
@@ -465,6 +480,7 @@ mod tests {
         assert_eq!(b[&'k'].pane.argv, ["/c", "panel", "connectors"]);
         assert_eq!(b[&'B'].pane.argv, ["/c", "panel", "web"]);
         assert_eq!(b[&'w'].pane.argv, ["/c", "panel", "wiki"]);
+        assert_eq!(b[&'a'].pane.argv, ["/c", "panel", "next-ask"]);
     }
 
     #[test]

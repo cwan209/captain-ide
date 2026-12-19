@@ -2926,7 +2926,8 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 ### 21.4 预算和权限
 
 - **每个 trial 必须给预算**（`--budget`，单位美元）。daemon 把预算平分成每个变体的 `--max-budget-usd`；超了的变体标 `over_budget`
-  停掉，不影响其他变体。全局另有每天的实验预算上限（配置 `trials.dailyBudgetUsd`），用完了新的 trial 直接拒绝（退出码 7）。
+  停掉，不影响其他变体。Claude 只在一轮结束时检查 `--max-budget-usd`，所以变体可能多花一轮才停；每个变体的上限不能低于 $0.10
+  （12/19 实测：$0.025 的上限，sonnet 第一轮的缓存写入就花了 $0.045），花费按实际报。全局另有每天的实验预算上限（配置 `trials.dailyBudgetUsd`），用完了新的 trial 直接拒绝（退出码 7）。
 - 变体数上限默认 4。
 - 谁能发起：`user`；`captain`；`leader` 只能在自己的任务树里发起，且单次预算不超过配置的 `trials.agentMaxBudgetUsd`，
   超过的变成 ask 让 Luke 批准。worker 不能发起（防止递归实验）。`pick` 的权限同发起。

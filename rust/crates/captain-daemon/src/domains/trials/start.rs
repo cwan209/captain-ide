@@ -110,6 +110,11 @@ impl Trials {
         let since = iso_from_ms(self.rt.clock.now_ms() - budget::DAY_MS);
         let spent = self.store.query(|c| c.trial_spent_since(&since))?;
         budget::check_daily(&cfg, spent, resolved.budget_usd)?;
+        budget::check_estimate(
+            &estimate,
+            resolved.budget_usd,
+            budget::remaining(&cfg, spent),
+        )?;
         if call.caller.kind == Role::Leader && resolved.budget_usd > cfg.agent_max_budget_usd + 1e-9
         {
             let ask = self.ask_for_budget(&task_id, &resolved, call, cfg.agent_max_budget_usd)?;
