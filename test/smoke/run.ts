@@ -39,6 +39,7 @@ import {
 } from '../runs/runs.ts';
 import { runWebCheck } from './journey.ts';
 import { runTuiJourney } from './journey-tui.ts';
+import { runTuiJourneyV2, TUI_V2_SIZE } from './journey-tui-v2.ts';
 import { runCliJourney } from './journey-cli.ts';
 import { reportIssue, writeReport } from './report.ts';
 import { Recorder } from './steps.ts';
@@ -217,17 +218,21 @@ async function fullJourney(rec: Recorder): Promise<void> {
     ...(executablePath === undefined ? {} : { executablePath }),
   });
   try {
-    // The TUI's screenshots: its screen drawn into a page sized to 160×45 cells.
-    const shots = await browser.newContext({ viewport: { width: 1420, height: 980 } });
+    // The TUI's screenshots: its screen drawn into a page sized to the terminal (160×45 cells for
+    // v1, 200×50 for v2, whose task page takes only part of the window).
+    const size = rust ? TUI_V2_SIZE : { cols: 160, rows: 45 };
+    const shots = await browser.newContext({
+      viewport: rust ? { width: 1780, height: 1090 } : { width: 1420, height: 980 },
+    });
     const shotPage = await shots.newPage();
-    const { sc, parentId } = await runTuiJourney(rec, {
+    const { sc, parentId } = await (rust ? runTuiJourneyV2 : runTuiJourney)(rec, {
       capi,
       workerModel: values['worker-model'],
       startTui: () =>
         ptyProcess(capiPath(), ['tui'], {
           cwd: R().workspace,
           env: cliEnv({ TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }),
-          size: { cols: 160, rows: 45 },
+          size,
         }),
       showTui: (tui) => {
         rec.attachPage(
@@ -336,7 +341,13 @@ async function main(): Promise<number> {
     log,
   });
   const release = async () => {
-    if (!values.keep) await R().release();
+    if (values.keep) return;
+    // v2's `capi tui` leaves its mux server running on purpose (detach and come back); it is
+    // detached from the test's pty, so stop it by its socket before the run's files go.
+    await run('pkill', ['-f', '--', `--mux-server ${join(R().home, 'mux', 'sock')}`]).catch(
+      () => undefined,
+    );
+    await R().release();
   };
   for (const sig of ['SIGINT', 'SIGTERM'] as const)
     process.once(sig, () => {

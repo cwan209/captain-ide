@@ -1,0 +1,421 @@
+// The full tier's TUI journeys on the v2 TUI (docs/proposals/V2-RUST.md §4): `capi tui` is a mux
+// session. Home is the sidebar beside Captain's real terminal; every main task opens its own window
+// with the task page (`capi panel task`) left of the agent's terminal. Keys follow the v2 layout:
+// `^b c` makes a draft main task, `^b 0`/`^b 1` switch windows, `^b ←/→` move between panes, the
+// page's `m` menu runs, stops and finishes tasks, `y` approves, a double-click hands the keyboard to
+// the agent pane. The v1 journey (journey-tui.ts) stays for `--impl ts`.
+import { z } from 'zod';
+import type { PtyProcess } from '../blackbox/pty.ts';
+import {
+  AGENT_REPLY_MS,
+  answerPattern,
+  CAPTAIN_PLAN_MS,
+  echoMessage,
+  envelope,
+  newScenario,
+  pickChildren,
+  planMessage,
+  type Scenario,
+} from './scenario.ts';
+import type { InstalledTui } from './journey-tui.ts';
+import type { Recorder, StepContext } from './steps.ts';
+
+/** The v2 page takes 38 % of the window; this keeps its tree and notices readable. */
+export const TUI_V2_SIZE = { cols: 200, rows: 50 } as const;
+
+const PREFIX = '\x02'; // Ctrl+b
+const ENTER = '\r';
+const LEFT = '\x1b[D';
+const RIGHT = '\x1b[C';
+
+const HistorySchema = envelope(
+  z.object({ items: z.array(z.object({ kind: z.string(), body: z.string() }).loose()) }),
+);
+const CaptainStatusSchema = envelope(
+  z.object({ run: z.object({ state: z.string() }).loose().nullable(), pendingTurns: z.int() }),
+);
+const TreeNodesSchema = envelope(
+  z.object({ nodes: z.array(z.object({ id: z.string(), title: z.string() }).loose()) }),
+);
+const TaskSchema = envelope(
+  z.object({
+    task: z.object({ version: z.int(), phase: z.string(), title: z.string() }).loose(),
+  }),
+);
+const RunsSchema = envelope(
+  z.object({
+    items: z.array(
+      z.object({ id: z.string(), state: z.string(), endedAt: z.string().nullable() }).loose(),
+    ),
+  }),
+);
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function until<T>(
+  what: string,
+  ms: number,
+  check: () => Promise<{ done: T } | { seen: string }>,
+): Promise<T> {
+  const deadline = Date.now() + ms;
+  let seen = '';
+  while (Date.now() < deadline) {
+    const r = await check();
+    if ('done' in r) return r.done;
+    seen = r.seen;
+    await sleep(1500);
+  }
+  throw new Error(
+    `timed out after ${String(ms / 1000)} s waiting for ${what}; last seen:\n${seen}`,
+  );
+}
+
+/** Type slowly enough that the panes see keys, not one paste. */
+async function type(tui: PtyProcess, text: string): Promise<void> {
+  for (const ch of text) {
+    tui.write(ch);
+    await sleep(4);
+  }
+}
+
+/** A mux key: ^b, then the key. The mux needs a moment after a focus or window change. */
+async function mux(tui: PtyProcess, key: string): Promise<void> {
+  tui.write(PREFIX);
+  await sleep(150);
+  tui.write(key);
+  await sleep(800);
+}
+
+/** A left click (SGR 1006) on the first place `text` shows on screen. */
+async function click(tui: PtyProcess, text: string): Promise<void> {
+  const { x, y } = tui.at(text);
+  const pos = `${String(x + 1)};${String(y + 1)}`;
+  tui.write(`\x1b[<0;${pos}M\x1b[<0;${pos}m`);
+  await sleep(300);
+}
+
+/** The tree row marked as selected on the task page. */
+const selectedRow = (tui: PtyProcess) =>
+  tui
+    .screen()
+    .split('\n')
+    .find((l) => l.includes('▸')) ?? '';
+
+/** Select a node by clicking its title in the page's tree. */
+async function select(tui: PtyProcess, title: string): Promise<void> {
+  await tui.waitFor(title, 15_000);
+  await click(tui, title);
+  await until(`"${title}" selected`, 10_000, () =>
+    Promise.resolve(selectedRow(tui).includes(title) ? { done: true } : { seen: tui.screen() }),
+  );
+}
+
+/** The page's `m` menu, then a click on one of its items. */
+async function menu(tui: PtyProcess, ctx: StepContext, label: string): Promise<void> {
+  tui.write('m');
+  await tui.waitFor(label, 10_000);
+  ctx.note(`m menu:\n${tui.screen()}`);
+  await click(tui, label);
+  await sleep(1000);
+}
+
+async function captainIdle(app: InstalledTui, ms: number): Promise<void> {
+  await until('Captain idle with no pending turns', ms, async () => {
+    const st = CaptainStatusSchema.parse(
+      JSON.parse(await app.capi(['captain', 'status', '--json'])),
+    ).data;
+    return st.run?.state === 'idle' && st.pendingTurns === 0
+      ? { done: true }
+      : { seen: JSON.stringify(st) };
+  });
+}
+
+async function captainReplied(
+  app: InstalledTui,
+  marker: string,
+  ms: number,
+): Promise<{ kind: string; body: string }[]> {
+  let turn: { kind: string; body: string }[] = [];
+  await until(`a Captain reply with ${marker}`, ms, async () => {
+    const history = await app.capi(['captain', 'history', '--limit', '50', '--json']);
+    const items = HistorySchema.parse(JSON.parse(history)).data.items;
+    const start = items.findLastIndex((i) => i.kind === 'user_text' && i.body.includes(marker));
+    turn = start < 0 ? [] : items.slice(start + 1);
+    return turn.some((i) => i.kind === 'assistant_text' && i.body.includes(marker))
+      ? { done: true }
+      : { seen: history.slice(-1500) };
+  });
+  await captainIdle(app, 60_000);
+  return turn;
+}
+
+export async function runTuiJourneyV2(
+  rec: Recorder,
+  app: InstalledTui,
+): Promise<{ sc: Scenario; parentId: string }> {
+  const sc = newScenario();
+  const { nonce, parentTitle, hello, echo } = sc;
+  let tui: PtyProcess | undefined;
+  let parentId = '';
+  let helloId = '';
+  let otherId = '';
+  let lastId = '';
+  let runId = '';
+  const screen = () => tui?.screen() ?? '';
+  const need = (): PtyProcess => {
+    if (tui === undefined) throw new Error('the TUI is not running');
+    return tui;
+  };
+  const titleOf = async (id: string) =>
+    TaskSchema.parse(JSON.parse(await app.capi(['task', 'get', id, '--json']))).data.task.title;
+  const runsOf = async () =>
+    RunsSchema.parse(JSON.parse(await app.capi(['run', 'list', '--task-id', helloId, '--json'])))
+      .data.items;
+
+  try {
+    await rec.step(
+      {
+        id: 'open-tui',
+        journey: 'Open Captain',
+        title: 'Start `capi tui` in a terminal',
+        expect:
+          "The Captain TUI home window: a narrow sidebar on the left saying there are no tasks yet (fresh install) with key hints, and Captain's terminal (Claude Code) filling the rest.",
+      },
+      ['install', 'daemon-up'],
+      async () => {
+        tui = app.startTui();
+        app.showTui(tui);
+        await tui.waitFor('还没有任务', 30_000);
+        await tui.waitFor('^b d detach', 15_000);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'create-task',
+        journey: 'Create a main task',
+        title: `\`^b c\`, type "${parentTitle}", Enter: a draft main task opens in its own window`,
+        expect: `The task's own window: the task page on the left with its tree showing "${parentTitle}" (it may be cut short with …) selected and marked 📝 as a draft, and the agent terminal on the right saying no agent is running.`,
+      },
+      ['open-tui'],
+      async (ctx) => {
+        const t = need();
+        await mux(t, 'c');
+        await t.waitFor('新主任务', 10_000);
+        await type(t, parentTitle);
+        t.write(ENTER);
+        await t.waitFor((s) => s.includes('▸ 📝 Smoke') && s.includes('1 任务'), 15_000);
+        const tree = TreeNodesSchema.parse(JSON.parse(await app.capi(['task', 'tree', '--json'])));
+        parentId = tree.data.nodes.find((n) => n.title === parentTitle)?.id ?? '';
+        ctx.note(`task id from \`capi task tree\`: ${parentId}`);
+        if (parentId === '') throw new Error('the new task is not in `capi task tree`');
+        const phase = TaskSchema.parse(
+          JSON.parse(await app.capi(['task', 'get', parentId, '--json'])),
+        ).data.task.phase;
+        if (phase !== 'draft') throw new Error(`^b c made a ${phase} task, not a draft`);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'captain-plan',
+        journey: 'Captain plans the task into a tree',
+        title:
+          "`^b 0` home, `^b →` into Captain's terminal, type a request to plan the task into three subtasks, Enter",
+        expect: `Captain's terminal (Claude Code) on the home window shows the person's request and Captain's answer containing PLAN-DONE-${nonce}; the sidebar lists the task.`,
+      },
+      ['create-task'],
+      async (ctx) => {
+        const t = need();
+        await mux(t, '0');
+        await t.waitFor('^b d detach', 10_000);
+        // Captain's terminal must be at its prompt before the request is typed into it.
+        await captainIdle(app, 120_000);
+        await mux(t, RIGHT);
+        await type(t, planMessage(sc, parentId, app.workerModel));
+        await sleep(500);
+        t.write(ENTER);
+        try {
+          const turn = await captainReplied(app, `PLAN-DONE-${nonce}`, CAPTAIN_PLAN_MS);
+          ctx.note(`Captain's turn:\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`);
+          // The request holds the marker once; Captain's answer is the second.
+          await t.waitFor((s) => s.split(`PLAN-DONE-${nonce}`).length > 2, 30_000);
+        } finally {
+          ctx.note(`screen:\n${screen()}`);
+        }
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'tree-cli',
+        journey: 'Captain plans the task into a tree',
+        title: `\`capi task tree ${parentId}\`: the parent has three subtasks`,
+        expect:
+          'The evidence is `capi task tree` output: the parent task with exactly three child tasks under it, one of them titled "Say hello".',
+        textOnly: true,
+      },
+      ['captain-plan'],
+      async (ctx) => {
+        ctx.note(await app.capi(['task', 'tree', parentId]));
+        ({ helloId, otherId, lastId } = pickChildren(
+          await app.capi(['task', 'tree', parentId, '--json']),
+          parentId,
+        ));
+        // Approving lets the scheduler start every ready subtask: the third waits on "Say hello",
+        // which is stopped rather than finished, so only "Say hello" runs.
+        ctx.note(await app.capi(['task', 'block', helloId, lastId]));
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'tree-tui',
+        journey: 'Interact with the task tree',
+        title: "`^b 1`: the task's window; its page's tree shows the three subtasks",
+        expect:
+          'The task window: the page on the left with the task and a progress of 0/3, and a tree with the parent and three subtasks under it, one of them "Say hello"; key hints at the bottom.',
+      },
+      ['tree-cli'],
+      async () => {
+        const t = need();
+        await mux(t, '1');
+        await t.waitFor((s) => s.includes('Say hello') && s.includes('0/3'), 20_000);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'node-done',
+        journey: 'Interact with the task tree',
+        title: 'Select another subtask, `m` → 标为完成 (mark done)',
+        expect: 'The task page: that subtask now shows as done (✅) and the progress reads 1/3.',
+      },
+      ['tree-tui'],
+      async (ctx) => {
+        const t = need();
+        await select(t, await titleOf(otherId));
+        await menu(t, ctx, '标为完成');
+        await t.waitFor('1/3', 15_000);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'approve-plan',
+        journey: 'Interact with the task tree',
+        title:
+          'Select the main task and press `y` (again if the page asks to confirm): approve the draft plan',
+        expect:
+          'The task page: a notice says the plan was approved (已批准), and the tree no longer shows draft (📝) markers.',
+      },
+      ['node-done'],
+      async (ctx) => {
+        const t = need();
+        await select(t, parentTitle.slice(0, 20));
+        const phase = async () =>
+          TaskSchema.parse(JSON.parse(await app.capi(['task', 'get', helloId, '--json']))).data.task
+            .phase;
+        for (let i = 0; i < 3 && (await phase()) === 'draft'; i++) {
+          t.write('y');
+          await sleep(1500);
+          ctx.note(`after y #${String(i + 1)}:\n${screen()}`);
+        }
+        await until('the plan to be approved', 15_000, async () =>
+          (await phase()) === 'approved' ? { done: true } : { seen: screen() },
+        );
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'run-node',
+        journey: 'Run a task node and talk to its agent',
+        title:
+          'Select "Say hello"; its run starts (the scheduler starts it after the approval, else `m` → 启动 run): a real Claude Code fills the agent pane',
+        expect: `The task window with "Say hello" selected on the page and the agent pane on the right running Claude Code; the agent has answered ${hello.want}.`,
+      },
+      ['approve-plan'],
+      async (ctx) => {
+        const t = need();
+        await select(t, 'Say hello');
+        // The scheduler starts an approved, ready subtask by itself; start it only if it did not.
+        const auto = Date.now() + 30_000;
+        while (Date.now() < auto && (await runsOf()).length === 0) await sleep(1500);
+        if ((await runsOf()).length === 0) await menu(t, ctx, '启动 run');
+        else ctx.note('the scheduler started "Say hello" after the approval');
+        runId = (await runsOf())[0]?.id ?? '';
+        if (runId === '') throw new Error('no run started for "Say hello"');
+        await t.waitFor((s) => answerPattern(hello).test(s), AGENT_REPLY_MS);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'message-agent',
+        journey: 'Run a task node and talk to its agent',
+        title: `Double-click "Say hello" (the keyboard goes to the agent pane) and type: "${echo.ask}"`,
+        expect: `The agent pane shows the typed message and the agent's answer ${echo.want}.`,
+      },
+      ['run-node'],
+      async () => {
+        const t = need();
+        await click(t, 'Say hello');
+        await click(t, 'Say hello');
+        await sleep(800);
+        await type(t, echoMessage(sc));
+        await sleep(300);
+        t.write(ENTER);
+        await t.waitFor((s) => answerPattern(echo).test(s), AGENT_REPLY_MS);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'stop-run',
+        journey: 'Run a task node and talk to its agent',
+        title: 'Back to the page (`^b ←`), `m` → 停止 run',
+        expect:
+          'The task page: "Say hello" is no longer running (not 🔄), and the agent pane shows the run ended or that no agent is running.',
+      },
+      ['run-node'],
+      async (ctx) => {
+        const t = need();
+        await mux(t, LEFT);
+        await select(t, 'Say hello');
+        await menu(t, ctx, '停止 run');
+        // A live run asks to confirm the stop.
+        if (/enter.*确认|确认.*enter/i.test(t.screen())) t.write(ENTER);
+        await until('the run to end', 60_000, async () => {
+          const r = (await runsOf()).find((x) => x.id === runId);
+          return r?.endedAt ? { done: true } : { seen: `${JSON.stringify(r)}\n${screen()}` };
+        });
+        await sleep(1500);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'quit-tui',
+        journey: 'Open Captain',
+        title: '`^b d` leaves the TUI; agents and Captain keep running in the daemon',
+        expect:
+          'The evidence: the TUI client exited with code 0, and `capi status` still answers afterwards.',
+        textOnly: true,
+      },
+      ['open-tui'],
+      async (ctx) => {
+        const t = need();
+        await mux(t, 'd');
+        const code = await Promise.race([t.exited, sleep(10_000).then(() => -1)]);
+        ctx.note(`capi tui exit code: ${String(code)}`);
+        if (code !== 0) throw new Error(`capi tui exited with ${String(code)}`);
+        ctx.note(`$ capi status\n${await app.capi(['status'])}`);
+      },
+    );
+  } finally {
+    app.showTui(undefined);
+    tui?.kill();
+  }
+  return { sc, parentId };
+}
