@@ -589,7 +589,7 @@ impl Sidebar {
             Constraint::Length(asks_h),
             Constraint::Length(notice_h),
             Constraint::Length(captain_h),
-            Constraint::Length(1),
+            Constraint::Length(2),
         ])
         .areas(area);
         if let Some(c) = captain {
@@ -627,6 +627,8 @@ impl Sidebar {
         } else {
             "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你"
         };
+        // The keys here move in the list; talking to Captain is in the pane to the right.
+        let keys = format!("{keys}\n^b → Captain（跟它说话）");
         f.render_widget(
             Paragraph::new(keys).style(Style::default().fg(Color::DarkGray)),
             keys_r,
@@ -729,11 +731,18 @@ fn task_line(
         "  ".repeat(depth),
         if unseen { "🔵" } else { icon_of(d, n) }
     );
-    let mut right = if n.badges.total > 0 {
-        format!(" {}/{}", n.badges.done, n.badges.total)
-    } else {
-        String::new()
-    };
+    let mut right = String::new();
+    // What the tree needs from the person, rolled up onto its main task: folded, the subtasks
+    // that ask or failed are not on screen (DECISIONS §1).
+    if depth == 0 && n.badges.asks_for_user > 0 {
+        let _ = write!(right, " 🙋{}", n.badges.asks_for_user);
+    }
+    if depth == 0 && n.badges.failed > 0 {
+        let _ = write!(right, " ❌{}", n.badges.failed);
+    }
+    if n.badges.total > 0 {
+        let _ = write!(right, " {}/{}", n.badges.done, n.badges.total);
+    }
     // The tree's spend, on main tasks: the list is where a runaway cost is seen first.
     if depth == 0 && n.badges.cost_usd > 0.0 {
         right.push(' ');
@@ -818,7 +827,13 @@ fn draw_asks(
             .as_deref()
             .and_then(|t| data.node(t))
             .map_or(String::new(), |n| format!("{}：", n.title));
-        let body = a.body.lines().next().unwrap_or("");
+        let said = super::task::askview::person_text(a);
+        let body = said
+            .as_deref()
+            .unwrap_or(&a.body)
+            .lines()
+            .next()
+            .unwrap_or("");
         let style = if sel == Some(a.id.as_str()) {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
