@@ -269,6 +269,9 @@ pub fn run_uninstall(
             return Err(usage(format!("unknown option {a}")).with_hint(uninstall::UNINSTALL_USAGE));
         }
     }
+    if purge {
+        uninstall::check_purge_home(&ctx.env)?;
+    }
     let plan = uninstall::plan_uninstall(&ctx.env, purge, cfg!(target_os = "macos"));
     if g.json && (g.dry_run || !g.yes) {
         if !g.dry_run {
