@@ -98,13 +98,13 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       const id = started.trial?.id ?? '';
       expect(id).toMatch(/^tr_/);
 
-      await until(
-        'the trial to be done',
-        async () => (await show(w, id)).state === 'done',
-        120_000,
-      );
+      // How a leader waits for its trial (§21.3): events.wait on the trial, woken by its events.
+      // JSON form: the `tr_x:done` shorthand is the CLI's business.
+      const cond = JSON.stringify({ kind: 'trial', id, states: ['done', 'stopped'] });
+      const waited = await w.capArgv(['wait', '--any', cond, '--timeout', '90s', '--json']);
+      expect(waited.envelope).toMatchObject({ ok: true, data: { outcome: 'met', index: 0 } });
       const view = await show(w, id);
-      expect(view).toMatchObject({ task: task.id, budgetUsd: 2, verifier: 'opus' });
+      expect(view).toMatchObject({ task: task.id, state: 'done', budgetUsd: 2, verifier: 'opus' });
 
       const [a, b] = view.variants;
       expect(a).toMatchObject({
