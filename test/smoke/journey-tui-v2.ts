@@ -453,7 +453,7 @@ export async function runTuiJourneyV2(
         journey: 'Run a task node and talk to its agent',
         title: 'Back to the page (`^b ↑`), `m` → 停止 run',
         expect:
-          'The task page: "Say hello" is no longer running (not 🔄), and the agent pane below shows the run ended (killed) or that no agent is running.',
+          'The task page: "Say hello" is no longer running (not 🔄; its run line says 已结束), and the evidence shows its run killed. The agent pane below no longer shows "Say hello"\'s worker: it may say the run ended, that no agent is running, or show the main task\'s lead (another agent, which may be busy).',
       },
       ['run-node'],
       async (ctx) => {
@@ -477,6 +477,10 @@ export async function runTuiJourneyV2(
             ? { done: true }
             : { seen: `${JSON.stringify(r)}\n${screen()}` };
         });
+        const ended = (await runsOf()).find((x) => x.id === runId);
+        ctx.note(
+          `"Say hello" run ${runId}: state ${String(ended?.state)}, ended ${String(ended?.endedAt)}`,
+        );
         await sleep(1500);
       },
     );
