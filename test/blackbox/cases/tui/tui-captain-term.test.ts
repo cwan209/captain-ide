@@ -25,7 +25,7 @@ async function until<T>(fn: () => Promise<T | undefined> | T | undefined, ms = 3
   }
 }
 
-// The old TS TUI's chat ⇄ terminal switch. The Rust capi has no chat: Captain is a terminal pane.
+// The Rust capi's Captain is a real terminal from the start: tui-v2/captain-term.test.ts.
 describe.skipIf(!realDaemonAvailable() || CLI_IMPL === 'rust')(
   'capi tui: Captain terminal',
   { timeout: 120_000 },
