@@ -19,6 +19,7 @@ use super::tasks::Tasks;
 use super::trials::TrialPicks;
 use super::trials::Trials;
 use super::verify::Verify;
+use super::wiki::Wiki;
 use super::workspace_config;
 use crate::daemon::Daemon;
 use crate::domain::Domain;
@@ -48,6 +49,7 @@ pub struct TaskDomains {
     pub trials: Arc<Trials>,
     pub typed_input: Arc<TypedInputNotes>,
     pub report: Arc<Report>,
+    pub wiki: Arc<Wiki>,
 }
 
 impl TaskDomains {
@@ -109,6 +111,7 @@ impl TaskDomains {
         verify.plug_trials(Arc::clone(&trials));
         let typed_input = TypedInputNotes::new(Arc::clone(rt), Arc::clone(store));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
+        let wiki = Wiki::new(Arc::clone(store));
         Self {
             worktrees,
             asks,
@@ -130,6 +133,7 @@ impl TaskDomains {
             trials,
             typed_input,
             report,
+            wiki,
         }
     }
 
@@ -155,6 +159,7 @@ impl TaskDomains {
             Arc::clone(&self.trials) as Arc<dyn Domain>,
             Arc::clone(&self.typed_input) as Arc<dyn Domain>,
             Arc::clone(&self.report) as Arc<dyn Domain>,
+            Arc::clone(&self.wiki) as Arc<dyn Domain>,
         ]
     }
 
