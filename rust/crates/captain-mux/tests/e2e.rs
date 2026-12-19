@@ -196,6 +196,38 @@ impl Outer {
             .collect()
     }
 
+    /// Like `wait_for`, but only fails once the screen has stopped changing for 10 s: for output that
+    /// is slow to produce (a forking shell loop on a busy macOS runner took over 10 s in all) but must
+    /// never stall, which is what the case is about.
+    fn wait_while_moving(&mut self, what: &str, f: impl Fn(&[String]) -> bool) -> Vec<String> {
+        let hard = Instant::now() + Duration::from_secs(90);
+        let mut quiet = Instant::now() + Duration::from_secs(10);
+        let mut last = Vec::new();
+        loop {
+            self.pump();
+            let s = self.screen();
+            if f(&s) {
+                return s;
+            }
+            if s != last {
+                last.clone_from(&s);
+                quiet = Instant::now() + Duration::from_secs(10);
+            }
+            let now = Instant::now();
+            assert!(
+                now <= quiet && now <= hard,
+                "{} waiting for {what}; {}",
+                if now > hard {
+                    "timed out"
+                } else {
+                    "output stalled"
+                },
+                self.diag()
+            );
+            thread::sleep(Duration::from_millis(30));
+        }
+    }
+
     fn wait_for(&mut self, what: &str, f: impl Fn(&[String]) -> bool) -> Vec<String> {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -337,7 +369,7 @@ fn a_client_that_stops_reading_does_not_block_others() {
     o.send(
         "i=0; while [ $i -lt 150 ]; do seq -f '%090.0f' $i $((i+40)); i=$((i+1)); sleep 0.01; done; echo DONE-WITH-STUCK\r",
     );
-    o.wait_for("repaints finished despite the stuck client", |s| {
+    o.wait_while_moving("repaints finished despite the stuck client", |s| {
         s.iter().any(|l| l == "DONE-WITH-STUCK")
     });
     drop(stuck);

@@ -4,8 +4,8 @@
 //! task that waits on another starts with that work (Mac mini 12/16: without it, workers
 //! cherry-picked from each other and no branch held the whole result). A run's cwd is its worktree.
 //!
-//! A tree without a repository (§15.2) runs in one plain directory where the root's worktree would
-//! be, so trust, orphan scans and removal treat it like one.
+//! A tree without a repository (§15.2) runs in one plain directory in `<workspace>/Artifacts`
+//! (`artifacts`, #252). Trees from before keep `<worktreesDir>/<root>`, treated like a worktree.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -365,7 +365,7 @@ impl Worktrees {
     pub fn tree_dirs(&self, task_id: &str) -> Result<Vec<String>, CaptainError> {
         let root = self.root_of(task_id)?;
         if root.no_repo {
-            return Ok(vec![self.path_for(&root.id)]);
+            return Ok(vec![self.plain_dir(&root)]);
         }
         let tree = self.store().query(|c| {
             c.task_tree(&TaskTreeParams {
@@ -402,9 +402,9 @@ impl Worktrees {
                 repo,
             });
         }
-        let path = self.path_for(&root.id);
-        mkdir_private(&self.d.worktrees_dir)?;
-        mkdir_private(Path::new(&path))?;
+        let path = self.plain_dir(&root);
+        // The person's own folder, readable like the rest of their workspace.
+        std::fs::create_dir_all(&path).map_err(|e| internal(format!("mkdir {path}: {e}")))?;
         Ok(TaskPlace::Plain {
             path,
             root_id: root.id,
@@ -566,14 +566,17 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+mod artifacts;
 mod cleanup;
 mod merge;
 mod pin;
 mod repos;
 mod state;
 
+pub use artifacts::ARTIFACTS;
 pub use pin::filter_overrides;
 pub use repos::RepoOf;
+pub use state::is_build_junk;
 
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
