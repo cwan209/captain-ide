@@ -382,7 +382,7 @@ async function smoke(startedAt: number): Promise<number> {
       title: `Run install.sh (${mode}) into an empty HOME and Captain home`,
       expect: values.launchd
         ? 'install.sh prints "signature OK", installs a build, registers and starts the daemon under launchd, prints the daemon status and "done", with no error.'
-        : 'install.sh prints "signature OK", installs a build and prints "done", with no error; then the installed daemon starts in the foreground.',
+        : 'install.sh prints "signature OK", installs a build and prints "done", with no error. (The test then starts the installed daemon in the foreground; whether it answers is the next step.)',
     },
     values.release === undefined ? ['build'] : [],
     async (ctx) => {
@@ -420,7 +420,12 @@ async function smoke(startedAt: number): Promise<number> {
       const out = await sh('sh', args, env);
       ctx.note(out);
       if (!out.includes('signature OK')) throw new Error('no "signature OK" in the install output');
-      if (!values.launchd) daemon = startDaemon();
+      if (!values.launchd) {
+        daemon = startDaemon();
+        ctx.note(
+          `started \`${join(R().home, 'daemon', 'current', 'bin', 'capi')} daemon run\` in the foreground (pid ${String(daemon.pid ?? '?')})`,
+        );
+      }
     },
   );
 
