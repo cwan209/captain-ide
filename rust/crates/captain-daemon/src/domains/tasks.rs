@@ -420,12 +420,25 @@ impl Tasks {
         if all_branches {
             branches.extend(state.unmerged.iter().cloned());
         }
+        // Trials go with their task (§21.6): every variant's worktree, and its branch, which only
+        // ever held an experiment.
+        let trials = self.trials_in(&p.id)?;
+        let trial_repo = match (&state.repo, trials.is_empty()) {
+            (Some(r), _) => Some(r.clone()),
+            (None, false) => self.worktrees.repo_for(Some(&p.id)).await.ok(),
+            (None, true) => None,
+        };
         let core_p = DeleteParams {
             id: p.id.clone(),
             delete_branches: Some(
                 branches
                     .iter()
                     .map(|b| branch_target(state.repo.as_deref(), b))
+                    .chain(
+                        trials
+                            .iter()
+                            .map(|(_, b)| branch_target(trial_repo.as_deref(), b)),
+                    )
                     .collect(),
             ),
             extra: Map::new(),
@@ -436,6 +449,17 @@ impl Tasks {
         let runs_dir = &self.rt.config.runs_dir;
         let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
         if !dry {
+            // Before the job: git refuses to delete a branch a worktree still has checked out.
+            // Their rows are gone now, so these are found through the repository, not pinned by
+            // row (`remove` does that).
+            for (path, _) in &trials {
+                let path = Path::new(path);
+                if path.exists()
+                    && let Err(e) = self.worktrees.remove(path, true).await
+                {
+                    tracing::warn!(path = %path.display(), error = %e, "trial worktree not removed");
+                }
+            }
             if let Some(job) = &r.cleanup_job_id {
                 cleanup::run_cleanups(&self.store, &self.worktrees, runs_dir, Some(job)).await?;
             }
@@ -484,6 +508,32 @@ impl Tasks {
             }
         }
         Ok(json!({ "removed": removed, "skipped": skipped }))
+    }
+
+    /// Every trial variant's (worktree path, branch) in a task's subtree. Trials are few, so a
+    /// walk up from each one is cheaper than listing the subtree.
+    fn trials_in(&self, task_ref: &str) -> Result<Vec<(String, String)>, CaptainError> {
+        use crate::permissions::ScopeLookup;
+        let root = self.store.task(task_ref)?.id;
+        let all = self
+            .store
+            .query(|c| c.trial_list(&captain_core::domains::trials::TrialListParams::default()))?;
+        let mut out = Vec::new();
+        for t in all {
+            let mut cur = Some(t.trial.task_id.clone());
+            let mut inside = false;
+            while let Some(id) = cur {
+                if id == root {
+                    inside = true;
+                    break;
+                }
+                cur = self.store.task(&id).ok().and_then(|x| x.parent_id);
+            }
+            if inside {
+                out.extend(t.variants.into_iter().map(|v| (v.worktree_path, v.branch)));
+            }
+        }
+        Ok(out)
     }
 
     /// Startup after recovery: the cleanup jobs a crash left pending (§5.9 step 3), then the

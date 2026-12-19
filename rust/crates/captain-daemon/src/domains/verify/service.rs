@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use captain_adapters::{Origin, PermissionMode, RunPolicy};
@@ -171,6 +171,7 @@ pub struct Verify {
     model: String,
     next_panel: AtomicU64,
     state: Mutex<State>,
+    trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
 }
 
@@ -196,6 +197,7 @@ impl Verify {
             model,
             next_panel: AtomicU64::new(1),
             state: Mutex::new(State::default()),
+            trials: OnceLock::new(),
             saved,
         })
     }
@@ -247,22 +249,8 @@ impl Verify {
         out
     }
 
-    /// The worker's sandbox for the verify commands (§22.5), unless `CAPTAIN_SANDBOX=0` turned
-    /// every sandbox off for debugging.
     async fn jail(&self, cwd: &Path) -> Jail {
-        let cfg = &self.rt.config;
-        let host = cfg.vars();
-        if cfg.var("CAPTAIN_SANDBOX") == Some("0") {
-            return Jail::new(host, None);
-        }
-        let paths = JailPaths {
-            captain_home: cfg.home.clone(),
-            socket_path: cfg.socket_path.clone(),
-            git_common_dir: self.worktrees.common_dir(cwd).await,
-            cwd: cwd.to_path_buf(),
-            tmp_dirs: tmp_dirs(host),
-        };
-        Jail::new(host, Some(&paths))
+        worker_jail(&self.rt.config, &self.worktrees, cwd).await
     }
 
     async fn verify_inner(
@@ -453,6 +441,11 @@ impl Verify {
         }
     }
 
+    /// Trial verifiers' verdicts go to their trial, not to the task (§21.2).
+    pub fn plug_trials(&self, trials: Arc<crate::domains::trials::Trials>) {
+        let _ = self.trials.set(trials);
+    }
+
     /// verdict.record by the verifier itself (perm: own run).
     pub fn record_from_verifier(
         &self,
@@ -460,6 +453,19 @@ impl Verify {
         p: &RecordParams,
     ) -> Result<Verdict, CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
+        if run.trial_id.is_some() && run.role == RunRole::Verifier {
+            let Some(trials) = self.trials.get() else {
+                return Err(CaptainError::new(
+                    ErrorCode::DaemonUnavailable,
+                    "trials are not running",
+                ));
+            };
+            let out = trials.record_verdict(&run, p).unwrap_or_else(|| {
+                Err(CaptainError::new(ErrorCode::Internal, "not a trial run"))
+            })?;
+            trials.after_verdict(&run.id);
+            return Ok(out);
+        }
         let Some(task_id) = run
             .task_id
             .clone()
@@ -1271,6 +1277,27 @@ impl Domain for Verify {
     }
 }
 
+/// The worker's sandbox for verify commands (§22.5), also used by trials, unless
+/// `CAPTAIN_SANDBOX=0` turned every sandbox off for debugging.
+pub(crate) async fn worker_jail(
+    cfg: &crate::config::DaemonConfig,
+    worktrees: &Worktrees,
+    cwd: &Path,
+) -> Jail {
+    let host = cfg.vars();
+    if cfg.var("CAPTAIN_SANDBOX") == Some("0") {
+        return Jail::new(host, None);
+    }
+    let paths = JailPaths {
+        captain_home: cfg.home.clone(),
+        socket_path: cfg.socket_path.clone(),
+        git_common_dir: worktrees.common_dir(cwd).await,
+        cwd: cwd.to_path_buf(),
+        tmp_dirs: tmp_dirs(host),
+    };
+    Jail::new(host, Some(&paths))
+}
+
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
 mod tests {
@@ -1315,6 +1342,7 @@ mod tests {
                 id: run_id.to_owned(),
                 role: captain_protocol::Role::Verifier,
                 task_id: Some(task.to_owned()),
+                trial_id: None,
             }),
         }
     }

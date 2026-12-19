@@ -19,7 +19,7 @@ use super::cmd::{GitOptions, GitPin, git, git_ok};
 use crate::domain::BoxFuture;
 use crate::domains::proc::Output;
 use crate::store::Store;
-use pin::{check_registered, pin_repo, pin_worktree};
+use pin::{check_registered, pin_repo, pin_worktree, pin_worktree_as};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -116,6 +116,18 @@ pub struct PurgeResult {
 #[must_use]
 pub fn branch_of(task_id: &str) -> String {
     format!("captain/{task_id}")
+}
+
+/// A trial variant's branch (§21.2): `captain/<task>-try-<k>`, beside the task's own branch rather
+/// than under it, since git cannot hold `captain/<task>` and `captain/<task>/try-1` at once.
+#[must_use]
+pub fn is_trial_branch(name: &str) -> bool {
+    let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+    name.strip_prefix("captain/")
+        .and_then(|rest| rest.rsplit_once("-try-"))
+        .is_some_and(|(task, k)| {
+            !task.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())
+        })
 }
 
 /// A cleanup item for a task branch: the branch name alone is ambiguous across repositories.
@@ -257,12 +269,25 @@ impl Worktrees {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let rec = self
+        if let Some(rec) = self
             .record_of(&task_id)
             .map_err(|e| e.body.message)?
             .filter(|r| Path::new(&r.path) == path)
-            .ok_or_else(|| "no task worktree is recorded there".to_owned())?;
-        pin_worktree(Path::new(&rec.repo), path)
+        {
+            let repo = Path::new(&rec.repo);
+            return match self.picked_admin_name(&task_id) {
+                // A picked trial variant moved here: git still knows it by its first name.
+                Some(alt) if pin_worktree(repo, path).is_err() => {
+                    pin_worktree_as(repo, path, std::ffi::OsStr::new(&alt))
+                }
+                _ => pin_worktree(repo, path),
+            };
+        }
+        // A trial variant's worktree (§21.2): recorded on its trial, not as a task's.
+        if let Some(repo) = self.trial_variant_repo(&task_id, path) {
+            return pin_worktree(Path::new(&repo), path);
+        }
+        Err("no task worktree is recorded there".to_owned())
     }
 
     async fn g(&self, cwd: &Path, args: &[&str]) -> Result<String, CaptainError> {
@@ -581,3 +606,4 @@ pub use state::is_build_junk;
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
 mod tests;
+mod trials;

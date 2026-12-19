@@ -91,6 +91,7 @@ mod tests {
                 id: "r_1".into(),
                 role: Role::Leader,
                 task_id: None,
+                trial_id: None,
             }),
         };
         let body = body(&caller, "t_1", "x", Path::new("/tmp/a b"), Path::new("/ws"));

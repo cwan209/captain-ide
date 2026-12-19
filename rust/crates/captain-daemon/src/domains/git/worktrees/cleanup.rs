@@ -138,7 +138,7 @@ impl Worktrees {
         .with_data(json!({ "dirtyWorktrees": state.dirty })))
     }
 
-    fn require_owned(&self, path: &Path) -> Result<(), CaptainError> {
+    pub(super) fn require_owned(&self, path: &Path) -> Result<(), CaptainError> {
         if self.is_owned(path) {
             Ok(())
         } else {
@@ -150,7 +150,7 @@ impl Worktrees {
         }
     }
 
-    async fn removed(&self, path: &Path) {
+    pub(super) async fn removed(&self, path: &Path) {
         if let Some(f) = &self.d.on_removed {
             f(path.to_path_buf()).await;
         }
@@ -315,13 +315,22 @@ impl Worktrees {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        let known: HashSet<String> = self
+        let mut known: HashSet<String> = self
             .store()
             .query(captain_core::Core::worktrees_all)?
             .into_iter()
             .filter(|w| w.removed_at.is_none())
             .map(|w| w.path)
             .collect();
+        // A trial's variants (§21.2) live beside the tasks' worktrees until pick or delete.
+        known.extend(
+            self.store()
+                .query(|c| {
+                    c.trial_list(&captain_core::domains::trials::TrialListParams::default())
+                })?
+                .into_iter()
+                .flat_map(|t| t.variants.into_iter().map(|v| v.worktree_path)),
+        );
         Ok(names
             .into_iter()
             .filter(|n| !self.is_plain_dir_of(n))

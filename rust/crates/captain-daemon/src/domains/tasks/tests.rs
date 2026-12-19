@@ -146,6 +146,54 @@ async fn archive_refuses_dirty_worktrees_and_delete_cleans_up() {
 }
 
 #[tokio::test]
+async fn delete_takes_its_trials_worktrees_and_branches() {
+    use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant};
+    let h = Harness::new(true).await;
+    let t = h.ok("task.create", json!({"title": "leaf"})).await;
+    let id = t["task"]["id"].as_str().unwrap().to_owned();
+    let base = crate::testkit::sh_git(&h.ws, &["rev-parse", "HEAD"]);
+    let mut variants = Vec::new();
+    for k in [1, 2] {
+        let path = format!("{}-try-{k}", h.domains.worktrees.path_for(&id));
+        let branch = format!("captain/{id}-try-{k}");
+        crate::testkit::sh_git(
+            &h.ws,
+            &["worktree", "add", "-q", "-b", &branch, &path, &base],
+        );
+        std::fs::write(Path::new(&path).join("wip.txt"), "x").unwrap();
+        variants.push(NewTrialVariant {
+            model: "haiku".into(),
+            effort: None,
+            branch,
+            worktree_path: path,
+        });
+    }
+    let p = CreateTrialParams {
+        task_id: id.clone(),
+        brief_snapshot: "b".into(),
+        brief_hash: "h".into(),
+        base_sha: base,
+        budget_usd: 1.0,
+        verifier_model: "haiku".into(),
+        variants: variants.clone(),
+        id: None,
+    };
+    h.store
+        .command_as("user", |c, ctx| c.trial_create(ctx, &p))
+        .unwrap();
+    // Live variants are not orphans.
+    assert!(h.domains.worktrees.orphans().unwrap().is_empty());
+    h.ok("task.delete", json!({"id": id})).await;
+    for v in &variants {
+        assert!(!Path::new(&v.worktree_path).exists(), "{}", v.worktree_path);
+    }
+    let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "captain/*"]);
+    assert!(branches.is_empty(), "{branches}");
+    let stats = h.ok("trial.stats", json!({"since": "30d"})).await;
+    assert_eq!(stats, json!({"groups": []}));
+}
+
+#[tokio::test]
 async fn comments_plan_and_commits_answer_in_protocol_shape() {
     let h = Harness::new(true).await;
     let t = h
