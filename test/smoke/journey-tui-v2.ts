@@ -235,7 +235,7 @@ export async function runTuiJourneyV2(
         journey: 'Captain plans the task into a tree',
         title:
           "`^b 0` home, `^b →` into Captain's terminal, type a request to plan the task into three subtasks, Enter",
-        expect: `Captain's terminal (Claude Code) on the home window shows the person's request and Captain's answer containing PLAN-DONE-${nonce}; the sidebar lists the task.`,
+        expect: `Captain's terminal (Claude Code) on the home window shows Captain's answer containing PLAN-DONE-${nonce} (the typed request itself may have scrolled out of the pane; it is in the evidence); the sidebar lists the task with 0/3.`,
       },
       ['create-task'],
       async (ctx) => {
