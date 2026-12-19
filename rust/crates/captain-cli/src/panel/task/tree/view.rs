@@ -1,7 +1,7 @@
 //! The tree tab as a [`View`]: draw, keys, hints, mouse and replies.
 
 use captain_protocol::CaptainError;
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::super::{Cx, Effect, Mouse, View};
 use super::TreeView;
+use super::diagram::MIN_BOX_W;
 use super::draw::{detail_lines, draw_menu, node_line};
 use crate::panel::buttons::Button;
 use crate::panel::task::ship::Link;
@@ -48,11 +49,8 @@ impl View for TreeView {
 
     fn draw(&mut self, f: &mut Frame<'_>, area: Rect, cx: &Cx<'_>) {
         let rows = self.rows(cx);
-        // Rows, plus the title line and the bottom border; at most half, so the detail shows.
-        let tree_h = u16::try_from(rows.len() + 2)
-            .unwrap_or(u16::MAX)
-            .min(area.height / 2)
-            .max(area.height.min(4));
+        let graph = self.graph && area.width >= MIN_BOX_W;
+        let tree_h = tree_height(graph, &rows, area);
         let [tree_r, detail_r] =
             Layout::vertical([Constraint::Length(tree_h), Constraint::Min(0)]).areas(area);
         let title = match &self.mark {
@@ -60,16 +58,21 @@ impl View for TreeView {
                 " 树 · 📌 {} ",
                 cx.data.node(&m.id).map_or("?", |n| n.title.as_str())
             ),
+            None if graph => " 树 · 图 ".into(),
             None => " 树 ".into(),
         };
         let block = Block::default().borders(Borders::BOTTOM).title(title);
         let inner = block.inner(tree_r);
         f.render_widget(block, tree_r);
         self.hits.clear();
+        if graph {
+            self.draw_graph(f, tree_r, inner, cx, &rows);
+        }
         let pos = rows.iter().position(|(_, n)| n.id == cx.sel).unwrap_or(0);
         let h = inner.height as usize;
         let top = (pos + 1).saturating_sub(h);
-        for (i, (depth, n)) in rows.iter().enumerate().skip(top).take(h) {
+        let listed = if graph { 0 } else { h };
+        for (i, (depth, n)) in rows.iter().enumerate().skip(top).take(listed) {
             let y = inner.y + u16::try_from(i - top).unwrap_or(0);
             self.hits.push((y, n.id.clone()));
             let sel = n.id == cx.sel;
@@ -138,7 +141,9 @@ impl View for TreeView {
                 .hits
                 .iter()
                 .find(|(_, id)| *id == menu.task)
-                .map_or(area.y, |(y, _)| *y + 1);
+                .map(|(y, _)| *y + 1)
+                .or_else(|| graph.then(|| self.diagram.below(&menu.task)).flatten())
+                .unwrap_or(area.y);
             draw_menu(f, menu, area, at);
         }
     }
@@ -151,6 +156,15 @@ impl View for TreeView {
             return e;
         }
         if let Some(e) = self.asks.key_cx(k, cx) {
+            return e;
+        }
+        if k.code == KeyCode::Char('v') {
+            self.graph = !self.graph;
+            return Effect::None;
+        }
+        if self.graph
+            && let Some(e) = self.graph_key(k, cx)
+        {
             return e;
         }
         self.node_key(k, cx)
@@ -168,6 +182,7 @@ impl View for TreeView {
         out.extend(
             [
                 "↑↓ 选",
+                "v 图/列表",
                 "m 操作",
                 "⏎ agent",
                 "+ 子任务",
@@ -214,11 +229,14 @@ impl View for TreeView {
                 _ => Effect::None,
             };
         }
-        let hit = self
-            .hits
-            .iter()
-            .find(|(row, _)| *row == y)
-            .map(|(_, id)| id.clone());
+        let hit = if self.graph {
+            self.diagram.hit(x, y)
+        } else {
+            self.hits
+                .iter()
+                .find(|(row, _)| *row == y)
+                .map(|(_, id)| id.clone())
+        };
         match (m, hit) {
             (Mouse::Click, Some(id)) => Effect::Select(id),
             (Mouse::Double, Some(id)) => Effect::Many(vec![Effect::Select(id), Effect::FocusAgent]),
@@ -288,6 +306,86 @@ impl TreeView {
                 Style::default().fg(Color::Yellow),
             ));
             lines.splice(at..at, card);
+        }
+    }
+}
+
+/// Four rows a leaf: a parent shares its first child's band.
+fn diagram_height(rows: &[(usize, &crate::panel::model::Node)]) -> usize {
+    let leaves = rows
+        .iter()
+        .enumerate()
+        .filter(|(i, (d, _))| rows.get(i + 1).is_none_or(|(n, _)| n <= d))
+        .count();
+    leaves * 4
+}
+
+impl TreeView {
+    /// Arrows move as the boxes lie: ↑↓ within a column, ← to the parent, → to the first child.
+    fn graph_key(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Option<Effect> {
+        let sel = cx.sel;
+        Some(match k.code {
+            KeyCode::Up | KeyCode::Char('k') => self
+                .diagram
+                .vertical(sel, true)
+                .map_or_else(|| self.step(cx, -1), Effect::Select),
+            KeyCode::Down | KeyCode::Char('j') => self
+                .diagram
+                .vertical(sel, false)
+                .map_or_else(|| self.step(cx, 1), Effect::Select),
+            KeyCode::Left | KeyCode::Char('h') => cx
+                .sel_node()
+                .and_then(|n| n.parent_id.clone())
+                .map_or(Effect::None, Effect::Select),
+            KeyCode::Right | KeyCode::Char('l') => {
+                self.folded.remove(sel);
+                cx.data
+                    .children(sel)
+                    .next()
+                    .map_or(Effect::None, |c| Effect::Select(c.id.clone()))
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// Rows, plus the title line and the bottom border; at most half, so the detail shows. Boxes
+/// take four rows a leaf: the diagram may have all but a quarter.
+fn tree_height(graph: bool, rows: &[(usize, &crate::panel::model::Node)], area: Rect) -> u16 {
+    let (want, cap) = if graph {
+        (
+            diagram_height(rows),
+            area.height.saturating_sub((area.height / 4).max(6)),
+        )
+    } else {
+        (rows.len(), area.height / 2)
+    };
+    u16::try_from(want + 2)
+        .unwrap_or(u16::MAX)
+        .min(cap)
+        .max(area.height.min(4))
+}
+
+impl TreeView {
+    fn draw_graph(
+        &mut self,
+        f: &mut Frame<'_>,
+        tree_r: Rect,
+        inner: Rect,
+        cx: &Cx<'_>,
+        rows: &[(usize, &crate::panel::model::Node)],
+    ) {
+        let folded = |id: &str| self.folded.contains(id);
+        self.diagram.draw(f, inner, cx, rows, &folded);
+        // Which way there is more to see, at the title line's right end.
+        let more = self.diagram.more(inner);
+        if !more.is_empty() {
+            let w = u16::try_from(more.chars().count()).unwrap_or(0);
+            let x = tree_r.right().saturating_sub(w + 1).max(tree_r.x);
+            f.render_widget(
+                Paragraph::new(more).style(Style::default().fg(Color::DarkGray)),
+                Rect::new(x, tree_r.y, w.min(tree_r.width), 1),
+            );
         }
     }
 }

@@ -219,6 +219,9 @@ pub struct TreeView {
     card: super::review::ReviewCard,
     /// What shipping the finished tree did, from the root's history (#266).
     shipped: super::ship::Shipped,
+    /// `v`: the tree as boxes and lines instead of the indented list.
+    graph: bool,
+    diagram: diagram::Diagram,
 }
 
 /// Eval opens the trial tab's preset chooser on the task, default preset first (§21.3's
@@ -240,6 +243,7 @@ fn eval_item(task: &str, parent: bool) -> Effect {
 }
 
 mod buttons;
+mod diagram;
 mod draw;
 mod edit;
 mod helpers;
