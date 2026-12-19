@@ -816,12 +816,24 @@ impl Core {
     /// Mean cost of one finished variant on tasks of this size, and how many it averages:
     /// the `--dry-run` estimate (§21.3). `None` size averages every size.
     pub fn trial_avg_cost(&self, size: Option<Size>) -> Result<(Option<f64>, i64)> {
+        self.trial_avg_cost_for(None, None, size)
+    }
+
+    /// Mean cost of finished variants that match every given filter (`None` = any): a haiku
+    /// variant priced from opus runs would be off by an order of magnitude.
+    pub fn trial_avg_cost_for(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        size: Option<Size>,
+    ) -> Result<(Option<f64>, i64)> {
         let size = size.map(Size::as_str);
         let rows = query(
             &self.conn,
             "SELECT avg(cost_usd), count(*) FROM trial_results
-             WHERE outcome = 'finished' AND cost_usd IS NOT NULL AND (?1 IS NULL OR size = ?1)",
-            &[&size],
+             WHERE outcome = 'finished' AND cost_usd IS NOT NULL AND (?1 IS NULL OR size = ?1)
+               AND (?2 IS NULL OR model = ?2) AND (?3 IS NULL OR effort = ?3)",
+            &[&size, &model, &effort],
             |r| {
                 Ok((
                     r.get::<_, Option<f64>>(0).or_internal()?,

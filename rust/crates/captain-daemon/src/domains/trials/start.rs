@@ -6,13 +6,13 @@ use std::sync::Arc;
 use captain_adapters::{Origin, RunPolicy};
 use captain_core::domains::runs::{RunListParams, RunTrial};
 use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant, VariantRunParams};
-use captain_core::{AskKind, CreateAskParams, RunRole, TrialState};
+use captain_core::{AskKind, CreateAskParams, RunRole, Size, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::budget::{self, Resolved};
+use super::budget::{self, Resolved, VariantSpec};
 use super::{Live, Phase, Trials, variant_branch, variant_path};
 use crate::clock::iso_from_ms;
 use crate::domain::Call;
@@ -70,6 +70,38 @@ pub(crate) fn is_yes(answer: &str) -> bool {
 }
 
 impl Trials {
+    /// Each variant's estimate from the closest history: same model, effort and task size; then
+    /// same model and size; same model; finally any model on tasks of this size.
+    fn estimate_for(
+        &self,
+        variants: &[VariantSpec],
+        size: Option<Size>,
+    ) -> Result<budget::Estimate, CaptainError> {
+        let mut found = Vec::with_capacity(variants.len());
+        for v in variants {
+            let m = Some(v.model.as_str());
+            let e = v.effort.as_deref();
+            let tries = [
+                (m, e, size),
+                (m, None, size),
+                (m, None, None),
+                (None, None, size),
+            ];
+            let mut best = (None, 0);
+            for (model, effort, size) in tries {
+                let got = self
+                    .store
+                    .query(|c| c.trial_avg_cost_for(model, effort, size))?;
+                if got.1 > 0 {
+                    best = got;
+                    break;
+                }
+            }
+            found.push(best);
+        }
+        Ok(budget::estimate_each(&found))
+    }
+
     pub async fn start_trial(
         self: &Arc<Self>,
         p: StartParams,
@@ -101,8 +133,7 @@ impl Trials {
             ));
         }
         let task_id = node.task.id.clone();
-        let (avg, samples) = self.store.query(|c| c.trial_avg_cost(node.task.size))?;
-        let estimate = budget::estimate(avg, samples, resolved.variants.len());
+        let estimate = self.estimate_for(&resolved.variants, node.task.size)?;
         // `--dry-run` only estimates: no IO, no row, no ask.
         if call.opts.dry_run {
             return Ok(json!({ "trial": null, "estimate": estimate, "ask": null }));

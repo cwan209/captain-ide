@@ -40,6 +40,8 @@ interface VariantView {
     total: number | null;
   };
   costUsd: number | null;
+  capUsd: number;
+  overCap: boolean;
   durationSec: number | null;
   turns: number | null;
   asks: number | null;
@@ -85,7 +87,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         agents: {
           worker_sonnet: 'trial-work',
           worker_haiku: 'trial-overspend',
-          verifier: 'verify-pass',
+          verifier: 'trial-verify-lingers',
         },
       });
       config(w, { verify: { commands: ['test -f work.txt'] } });
@@ -124,7 +126,10 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         model: 'haiku',
         outcome: 'over_budget',
         branch: `captain/${task.id}-try-2`,
+        capUsd: 1,
+        overCap: true,
       });
+      expect(a).toMatchObject({ capUsd: 1, overCap: false });
       expect(b?.verify.verdict).toBeNull();
       // The budget is split: each variant is capped at $1, and the spend adds up across variants.
       expect(view.spentUsd).toBeGreaterThan(1);
@@ -151,6 +156,8 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         .items;
       const verifiers = runs.filter((r) => r.role === 'verifier');
       expect(verifiers.map((r) => r.model)).toEqual(['opus']);
+      // Stopped after its verdict, the verifier still reported what it spent.
+      expect(verifiers[0]?.costUsd).toBeGreaterThan(0.02);
 
       const listed = await w.capJson<{
         items: { id: string; state: string }[];

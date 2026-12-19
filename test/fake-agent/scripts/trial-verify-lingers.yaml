@@ -1,0 +1,8 @@
+# A trial verifier that records its verdict and keeps working, as real Claude does after the call:
+# the daemon has to end its turn so the verifier's cost is reported.
+- spend: 0.03
+- sh: |
+    set -e
+    capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+- sleep: 60s
+- stop: 'Verdict recorded.'
