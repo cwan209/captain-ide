@@ -1,0 +1,214 @@
+//! `capi uninstall` (§7.8): the `LaunchAgent`, the shims install.sh wrote, the installed builds and
+//! the pinned Node of a TS install. The data directory (DB, run logs, worktrees, checkpoints) stays
+//! unless `--purge`. A file with our shim's name that install.sh did not write is never touched.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use captain_protocol::{CaptainError, ErrorCode};
+use serde::Serialize;
+
+use super::Env;
+use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, install_layout, is_our_shim};
+
+pub const UNINSTALL_USAGE: &str = "capi uninstall [--purge] --yes   (preview with --dry-run)";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UninstallPlan {
+    /// Paths removed, in order.
+    pub remove: Vec<PathBuf>,
+    /// Kept on purpose (data), or left because they are not ours.
+    pub keep: Vec<String>,
+    /// Worktrees under the data directory: agents' uncommitted work goes with `--purge`.
+    pub worktrees: Vec<PathBuf>,
+    pub launchd: bool,
+}
+
+#[must_use]
+pub fn plan_uninstall(env: &Env, purge: bool, macos: bool) -> UninstallPlan {
+    let l = install_layout(env);
+    let mut remove = Vec::new();
+    let mut keep = Vec::new();
+    for name in std::iter::once(CLI_NAME).chain(LEGACY_CLI_NAMES) {
+        let p = l.bin_dir.join(name);
+        if is_our_shim(&p) {
+            remove.push(p);
+        } else if p.exists() {
+            keep.push(format!("{} (not written by Captain)", p.display()));
+        }
+    }
+    let wt = l.home.join("worktrees");
+    let mut worktrees: Vec<PathBuf> = std::fs::read_dir(&wt)
+        .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    worktrees.sort();
+    if purge {
+        if l.home.exists() {
+            remove.push(l.home.clone());
+        }
+    } else {
+        for p in [&l.daemon_dir, &l.runtime_dir] {
+            if p.exists() {
+                remove.push(p.clone());
+            }
+        }
+        if l.home.exists() {
+            keep.push(format!(
+                "{} (data: DB, run logs, worktrees; --purge removes)",
+                l.home.display()
+            ));
+        }
+    }
+    UninstallPlan {
+        remove,
+        keep,
+        worktrees,
+        launchd: macos,
+    }
+}
+
+/// What `--dry-run` (or a run without `--yes`) prints.
+#[must_use]
+pub fn describe(plan: &UninstallPlan, purge: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if plan.launchd {
+        out.push("would stop the daemon and remove its LaunchAgent".to_owned());
+    }
+    out.extend(
+        plan.remove
+            .iter()
+            .map(|p| format!("would remove {}", p.display())),
+    );
+    out.extend(plan.keep.iter().map(|p| format!("would keep   {p}")));
+    if plan.remove.is_empty() && !plan.launchd {
+        out.push("nothing to remove: Captain is not installed here".into());
+    }
+    if purge && !plan.worktrees.is_empty() {
+        out.push(format!(
+            "WARNING: {} worktree(s) with agents' work would be deleted; commit or push what you want first, then run `git worktree prune` in your repository",
+            plan.worktrees.len()
+        ));
+    }
+    out
+}
+
+#[must_use]
+pub fn confirm_error(plan: &UninstallPlan, purge: bool) -> CaptainError {
+    let data = serde_json::to_value(plan).unwrap_or_default();
+    CaptainError::new(
+        ErrorCode::ConfirmRequired,
+        "uninstall removes files and needs --yes",
+    )
+    .with_hint(format!(
+        "the list is what would go; repeat with: {CLI_NAME} uninstall{} --yes",
+        if purge { " --purge" } else { "" }
+    ))
+    .with_data(data)
+}
+
+/// rm -r that survives a process still writing into the tree (a daemon that outlived the launchd
+/// wait, an agent flushing on exit): "directory not empty" means a file appeared mid-walk, so walk
+/// again.
+pub fn remove_tree(path: &Path) -> std::io::Result<()> {
+    remove_tree_with(path, |p| {
+        if p.is_dir() && !p.is_symlink() {
+            std::fs::remove_dir_all(p)
+        } else {
+            std::fs::remove_file(p)
+        }
+    })
+}
+
+pub fn remove_tree_with(
+    path: &Path,
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    const TRIES: u32 = 5;
+    for i in 1..=TRIES {
+        match remove(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e)
+                if i < TRIES
+                    && matches!(
+                        e.kind(),
+                        std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::ResourceBusy
+                    ) =>
+            {
+                std::thread::sleep(Duration::from_millis(200 * u64::from(i)));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(home: &Path) -> Env {
+        let h = home.display().to_string();
+        let c = home.join(".captain").display().to_string();
+        Env::from_pairs([("HOME", h.as_str()), ("CAPTAIN_HOME", c.as_str())])
+    }
+
+    #[test]
+    fn keeps_data_and_foreign_files_unless_purge() {
+        let d = tempfile::tempdir().unwrap();
+        let h = d.path();
+        let bin = h.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(
+            bin.join("capi"),
+            format!(
+                "#!/bin/sh\nCAPTAIN_HOME=\"{0}/.captain\" exec \"{0}/.captain/daemon/current/bin/capi\" \"$@\"\n",
+                h.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(bin.join("cap"), "#!/bin/sh\necho someone else's\n").unwrap();
+        std::fs::create_dir_all(h.join(".captain/daemon/abc")).unwrap();
+        std::fs::create_dir_all(h.join(".captain/worktrees/t1")).unwrap();
+        let p = plan_uninstall(&env(h), false, false);
+        assert_eq!(p.remove, vec![bin.join("capi"), h.join(".captain/daemon")]);
+        assert_eq!(p.keep.len(), 2);
+        assert!(p.keep[0].ends_with("cap (not written by Captain)"));
+        let p = plan_uninstall(&env(h), true, true);
+        assert_eq!(p.remove, vec![bin.join("capi"), h.join(".captain")]);
+        assert_eq!(p.worktrees, vec![h.join(".captain/worktrees/t1")]);
+        let lines = describe(&p, true);
+        assert_eq!(lines[0], "would stop the daemon and remove its LaunchAgent");
+        assert!(lines.last().unwrap().starts_with("WARNING: 1 worktree(s)"));
+    }
+
+    #[test]
+    fn nothing_installed() {
+        let d = tempfile::tempdir().unwrap();
+        let p = plan_uninstall(&env(d.path()), false, false);
+        assert_eq!(
+            describe(&p, false),
+            ["nothing to remove: Captain is not installed here"]
+        );
+        assert_eq!(confirm_error(&p, false).code(), ErrorCode::ConfirmRequired);
+    }
+
+    #[test]
+    fn remove_retries_a_tree_that_grew_mid_walk() {
+        let mut calls = 0;
+        remove_tree_with(Path::new("/x"), |_| {
+            calls += 1;
+            if calls < 3 {
+                Err(std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 3);
+        let e = remove_tree_with(Path::new("/x"), |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+        assert!(e.is_err());
+    }
+}

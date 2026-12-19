@@ -5,6 +5,7 @@
 pub mod attach;
 pub mod daemon;
 pub mod hook;
+pub mod open;
 pub mod tui;
 
 use captain_protocol::CaptainError;
@@ -42,6 +43,12 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         run: attach::run,
     },
     LocalCommand {
+        path: &["open"],
+        summary: "Open the browser version with a one-time login link (--print only prints it).",
+        usage: open::USAGE,
+        run: open::run,
+    },
+    LocalCommand {
         path: &["panel"],
         summary: "A TUI pane program: the sidebar, Captain's terminal, or a task's agent terminal.",
         usage: crate::panel::USAGE,
@@ -52,5 +59,23 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         summary: "Open the TUI: sidebar, Captain's terminal and a window per task, all real panes (^b d detaches).",
         usage: tui::USAGE,
         run: tui::run,
+    },
+    LocalCommand {
+        path: &["self-update"],
+        summary: "Update this install to the latest (or a given) signed release.",
+        usage: crate::upkeep::self_update::SELF_UPDATE_USAGE,
+        run: crate::upkeep::run_self_update,
+    },
+    LocalCommand {
+        path: &["uninstall"],
+        summary: "Remove the LaunchAgent, the capi shim and the installed builds; data stays unless --purge.",
+        usage: crate::upkeep::uninstall::UNINSTALL_USAGE,
+        run: crate::upkeep::run_uninstall,
+    },
+    LocalCommand {
+        path: &["doctor"],
+        summary: "Check what stops Captain from working on this machine, with a fix for each.",
+        usage: crate::upkeep::doctor::DOCTOR_USAGE,
+        run: crate::upkeep::doctor::run,
     },
 ];

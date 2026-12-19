@@ -1,0 +1,98 @@
+name: Release build
+
+# Builds the v2 install tarballs (scripts/release/build-rust.ts) for every platform Captain ships to,
+# installs each one with the real install.sh (throwaway key) and starts its daemon, then keeps them
+# as artifacts. It never signs or publishes: the signing key is offline, so a release is made on
+# the Mac that holds it (scripts/release/release.ts --from-run <this run's id>).
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/install.sh
+      - scripts/release/**
+      - .github/workflows/release-build.yml
+      - rust/crates/captain-daemon/src/config.rs
+      - rust/crates/captain-client/src/env.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              runner: macos-latest,
+              target: aarch64-apple-darwin,
+              asset: captain-darwin-arm64,
+              native: true,
+            }
+          - {
+              runner: macos-latest,
+              target: x86_64-apple-darwin,
+              asset: captain-darwin-x64,
+              native: false,
+            }
+          - {
+              runner: ubuntu-latest,
+              target: x86_64-unknown-linux-gnu,
+              asset: captain-linux-x64,
+              native: true,
+            }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # rustup reads rust/rust-toolchain.toml; the cross target is added to that toolchain.
+      - run: rustup show active-toolchain || rustup toolchain install
+        working-directory: rust
+      - run: rustup target add ${{ matrix.target }}
+        working-directory: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target/release-tarball
+          key: ${{ matrix.target }}
+      - run: node scripts/release/build-rust.ts --out dist/release --target ${{ matrix.target }}
+      - name: Install it with install.sh and start its daemon
+        if: matrix.native
+        run: |
+          set -eu
+          work=$(mktemp -d)
+          cp dist/release/captain-*.tar.gz "$work/captain.tar.gz"
+          node --input-type=module -e '
+            import { generateKeyPairSync } from "node:crypto";
+            import { readFileSync, writeFileSync } from "node:fs";
+            import { sshsig } from "./scripts/release/sshsig.ts";
+            const f = process.argv[1];
+            const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+            writeFileSync(f + ".sshsig", sshsig(privateKey, readFileSync(f)));
+            writeFileSync(process.argv[2], publicKey.export({ type: "spki", format: "der" }).toString("base64"));
+          ' "$work/captain.tar.gz" "$work/pub"
+          export HOME="$work/home" CAPTAIN_INSTALL_TEST=1 CAPTAIN_INSTALL_TEST_PUBKEY="$(cat "$work/pub")"
+          mkdir -p "$HOME"
+          # No Node on PATH for install.sh: v2 must install without it.
+          env PATH=/usr/bin:/bin sh scripts/install.sh --from "$work/captain.tar.gz" --no-launchd
+          export CAPTAIN_HOME="$HOME/.captain" CAPTAIN_WEB_PORT=4990
+          "$CAPTAIN_HOME/daemon/current/bin/capi" daemon run >"$work/daemon.log" 2>&1 &
+          daemon=$!
+          for i in $(seq 1 40); do "$HOME/.local/bin/capi" status && break; sleep 0.5; done
+          "$HOME/.local/bin/capi" status | grep -q "buildHash: $(cat "$CAPTAIN_HOME/daemon/current/BUILD_HASH")"
+          curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4990/ || true
+          kill "$daemon"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/release/captain-*.tar.gz
+          retention-days: 14
