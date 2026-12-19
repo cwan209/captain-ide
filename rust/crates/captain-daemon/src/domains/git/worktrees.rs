@@ -178,6 +178,8 @@ pub struct Worktrees {
     /// Told about a finished subtask that could not be merged (an ask, set at startup).
     on_merge_problem: OnceLock<OnMergeProblem>,
     reported: Mutex<HashSet<String>>,
+    /// How a new worktree is prepared (config.json `setup`), set at startup.
+    setup: OnceLock<SetupOf>,
 }
 
 impl std::fmt::Debug for Worktrees {
@@ -234,7 +236,13 @@ impl Worktrees {
             admin: Mutex::default(),
             on_merge_problem: OnceLock::new(),
             reported: Mutex::default(),
+            setup: OnceLock::new(),
         })
+    }
+
+    /// Set once at startup.
+    pub fn set_setup(&self, f: SetupOf) {
+        let _ = self.setup.set(f);
     }
 
     /// Set once at startup.
@@ -538,6 +546,8 @@ impl Worktrees {
         };
         self.store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?;
+        self.prepare(task_id, Path::new(&path), repo_p, &base_sha)
+            .await;
         tracing::info!(task_id, path, branch, base_sha, "worktree ready");
         Ok(EnsuredWorktree {
             path,
@@ -618,12 +628,14 @@ mod cleanup;
 mod language;
 mod merge;
 mod pin;
+mod prepare;
 mod repos;
 mod state;
 
 pub use artifacts::ARTIFACTS;
 pub use language::{NOT_CHINESE_REPO, has_han};
 pub use pin::filter_overrides;
+pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
 pub use state::is_build_junk;
 
