@@ -160,6 +160,7 @@ pub struct Server {
     /// The pane last told it has focus (xterm focus reporting, DECSET 1004), and whether it had
     /// asked to be told.
     focus_told: (Option<PaneId>, bool),
+    bindings: BTreeMap<char, Binding>,
 }
 
 /// Server settings beyond the socket.
@@ -167,6 +168,17 @@ pub struct Server {
 pub struct Options {
     /// Save the layout here and restore it when the server starts.
     pub state: Option<PathBuf>,
+    /// Prefix keys the caller binds, before the built-in ones: `^b <key>` opens the program in a
+    /// window of its own, which closes when it exits (like tmux `bind-key … new-window cmd`).
+    pub bindings: BTreeMap<char, Binding>,
+}
+
+/// What a bound prefix key opens. The program gets `CAPTAIN_MUX_FROM`: the tag (or else the
+/// index) of the window the key was pressed in, so it can act on what the person was looking at.
+#[derive(Debug, Clone, Default)]
+pub struct Binding {
+    pub name: Option<String>,
+    pub pane: PaneSpec,
 }
 
 #[must_use]
@@ -259,6 +271,7 @@ pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
         hold_save: false,
         restored: BTreeSet::new(),
         focus_told: (None, false),
+        bindings: opts.bindings.clone(),
     };
     if let Some(saved) = opts.state.as_deref().and_then(persist::load) {
         server.restore(saved);
@@ -1194,6 +1207,12 @@ impl Server {
     }
 
     fn prefix_command(&mut self, cid: ClientId, key: PrefixKey) {
+        if let PrefixKey::Char(c) = key
+            && let Some(b) = self.bindings.get(&c).cloned()
+        {
+            self.run_binding(b);
+            return;
+        }
         match key {
             PrefixKey::Char('%') => self.split_focused(Split::Horizontal),
             PrefixKey::Char('"') => self.split_focused(Split::Vertical),
@@ -1266,6 +1285,23 @@ impl Server {
     }
 
     /// A login shell in the focused pane's current directory, for `^b %`, `^b "` and `^b c`.
+    fn run_binding(&mut self, b: Binding) {
+        let mut spec = b.pane;
+        if spec.cwd.is_none() {
+            spec.cwd = self.here().cwd;
+        }
+        let from = self
+            .windows
+            .get(self.active)
+            .map(|w| w.tag.clone().unwrap_or_else(|| self.active.to_string()));
+        if let Some(from) = from {
+            spec.env.insert("CAPTAIN_MUX_FROM".into(), from);
+        }
+        if let Err(e) = self.new_window(b.name, None, &LayoutSpec::Pane(spec), true) {
+            log(&format!("binding: {e}"));
+        }
+    }
+
     fn here(&self) -> PaneSpec {
         PaneSpec {
             cwd: self

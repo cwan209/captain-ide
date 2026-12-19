@@ -184,7 +184,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const tui = tuiIn(w);
       await tui.waitFor('Wiki import');
       tui.write('\r');
-      await tui.waitFor('i 发消息');
+      // The sidebar's own row reads the same: wait for the page's tree, which shows once loaded.
+      await tui.waitFor((s) => s.includes(' 树 ') && s.includes('▸ ⚪ Wiki import'));
       tui.write('i');
       tui.write('先导入 Confluence 吧');
       await tui.waitFor('先导入 Confluence 吧');

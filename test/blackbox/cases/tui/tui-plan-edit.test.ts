@@ -4,7 +4,7 @@
 // in the TUI's words. Real pty, real daemon; runs with CAPTAIN_BLACKBOX_REAL=1.
 import type { Task, TaskDep, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { type PtyCapi, ptyCapi } from '../../pty.ts';
 
 afterEach(closeAllWorlds);
@@ -53,7 +53,8 @@ async function newTask(w: World, title: string, parent?: string): Promise<Task> 
   return r.task;
 }
 
-describe.skipIf(!realDaemonAvailable())(
+// The Rust capi has the v2 TUI instead: tui-v2/task-page.test.ts covers this there.
+describe.skipIf(!realDaemonAvailable() || CLI_IMPL === 'rust')(
   'capi tui: editing the plan tree',
   { timeout: 150_000 },
   () => {

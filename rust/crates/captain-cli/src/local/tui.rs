@@ -31,6 +31,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             let socket = Path::new(path);
             let opts = captain_mux::server::Options {
                 state: Some(socket.with_file_name("layout.json")),
+                bindings: bindings(&current_exe()?),
             };
             captain_mux::server::run_with(socket, &opts)
                 .map_err(|e| internal(&format!("{e:#}")))?;
@@ -70,6 +71,25 @@ fn current_exe() -> Result<String, CaptainError> {
 
 fn internal(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("mux: {msg}"))
+}
+
+/// Captain's own prefix keys, on top of the mux's tmux-like ones: `^b c` makes a new main task
+/// (a draft, as in the TS TUI; a plain shell is one `^b %` away), `^b h` lists archived tasks.
+#[must_use]
+pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::server::Binding> {
+    let bind = |name: &str, word: &str| captain_mux::server::Binding {
+        name: Some(name.to_owned()),
+        pane: PaneSpec {
+            argv: vec![exe.to_owned(), "panel".to_owned(), word.to_owned()],
+            ..PaneSpec::default()
+        },
+    };
+    [
+        ('c', bind("新主任务", "new")),
+        ('h', bind("已归档", "archived")),
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// Home window: the sidebar at a fixed width on the left, Captain's terminal on the right.
@@ -374,6 +394,13 @@ mod tests {
         assert_eq!(page.argv, ["/c", "panel", "task", "t_1", "--select", "t_2"]);
         assert_eq!(page.tag.as_deref(), Some("page:t_1"));
         assert_eq!(agent.tag.as_deref(), Some("agent:t_1"));
+    }
+
+    #[test]
+    fn captain_binds_new_task_and_archive_keys() {
+        let b = bindings("/c");
+        assert_eq!(b[&'c'].pane.argv, ["/c", "panel", "new"]);
+        assert_eq!(b[&'h'].pane.argv, ["/c", "panel", "archived"]);
     }
 
     #[test]

@@ -97,21 +97,17 @@ pub fn leader_for(d: &Data, n: &Node) -> Option<String> {
 /// `PASS`, `PARTIAL 10/12`, `FAIL`; a failed verify command reads `FAIL 检查`.
 #[must_use]
 pub fn verdict_text(n: &Node) -> Option<String> {
-    let v = n.verdict.as_ref().filter(|v| !v.is_null())?;
-    let result = v.get("result").and_then(|r| r.as_str()).unwrap_or("?");
-    let score = match (
-        v.get("passed").and_then(serde_json::Value::as_u64),
-        v.get("total").and_then(serde_json::Value::as_u64),
-    ) {
+    let v = n.verdict.as_ref()?;
+    let score = match (v.passed, v.total) {
         (Some(p), Some(t)) => format!(" {p}/{t}"),
         _ => String::new(),
     };
-    let stage = if v.get("stage").and_then(|s| s.as_str()) == Some("commands") && result != "pass" {
+    let stage = if v.stage == "commands" && v.result != "pass" {
         " 检查"
     } else {
         ""
     };
-    Some(format!("{}{score}{stage}", result.to_uppercase()))
+    Some(format!("{}{score}{stage}", v.result.to_uppercase()))
 }
 
 /// A permission only the terminal can answer ends with why and where; collapsed, the card cut
@@ -896,13 +892,22 @@ mod tests {
 
     #[test]
     fn verdicts_read_like_the_tree() {
+        use crate::panel::model::Verdict;
         let mut n = node("t_1", None, "x");
-        n.verdict = Some(json!({"result": "fail", "stage": "commands"}));
+        n.verdict = Some(Verdict {
+            stage: "commands".into(),
+            result: "fail".into(),
+            ..Verdict::default()
+        });
         assert_eq!(verdict_text(&n).as_deref(), Some("FAIL 检查"));
-        n.verdict =
-            Some(json!({"result": "partial", "passed": 10, "total": 12, "stage": "review"}));
+        n.verdict = Some(Verdict {
+            stage: "review".into(),
+            result: "partial".into(),
+            passed: Some(10),
+            total: Some(12),
+        });
         assert_eq!(verdict_text(&n).as_deref(), Some("PARTIAL 10/12"));
-        n.verdict = Some(serde_json::Value::Null);
+        n.verdict = None;
         assert_eq!(verdict_text(&n), None);
     }
 }

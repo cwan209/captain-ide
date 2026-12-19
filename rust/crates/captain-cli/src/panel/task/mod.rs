@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use captain_client::Env;
+use captain_client::{CallOptions, Env};
 use captain_protocol::{CaptainError, ErrorCode};
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
@@ -58,8 +58,14 @@ pub enum Effect {
         confirmed: bool,
         then: Option<String>,
     },
-    /// Read something for the view: the result goes only to [`View::reply`], errors as a notice.
+    /// Read something for the view: the result, error included, goes only to [`View::reply`].
     Fetch {
+        tag: String,
+        method: &'static str,
+        params: Value,
+    },
+    /// A dry run of a call (what a delete would remove): the result goes to [`View::reply`].
+    Preview {
         tag: String,
         method: &'static str,
         params: Value,
@@ -238,7 +244,9 @@ pub enum Out {
         method: &'static str,
         params: Value,
         confirmed: bool,
-        /// View index and tag to hand the result to.
+        dry_run: bool,
+        /// View index and tag to hand the result to; the view then says what happened, the
+        /// frame shows no notice of its own.
         reply: Option<(usize, String)>,
     },
     OpenElsewhere {
@@ -313,6 +321,12 @@ impl Page {
         if let Some(p) = &mut self.prompt {
             match k.code {
                 KeyCode::Esc => self.prompt = None,
+                // ⌥⏎ (or ^J) keeps a line break in multi-line fields; it is saved as one.
+                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => p.text.push_str(" ⏎ "),
+                KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    p.text.push_str(" ⏎ ");
+                }
+                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => p.text.clear(),
                 KeyCode::Enter => {
                     if let Some(p) = self.prompt.take() {
                         let sel = self.sel(d).to_owned();
@@ -466,6 +480,7 @@ impl Page {
                 method,
                 params,
                 confirmed,
+                dry_run: false,
                 reply: then.map(|t| (view, t)),
             }),
             Effect::Fetch {
@@ -477,6 +492,19 @@ impl Page {
                 method,
                 params,
                 confirmed: false,
+                dry_run: false,
+                reply: Some((view, tag)),
+            }),
+            Effect::Preview {
+                tag,
+                method,
+                params,
+            } => out.push(Out::Call {
+                label: None,
+                method,
+                params,
+                confirmed: false,
+                dry_run: true,
                 reply: Some((view, tag)),
             }),
             Effect::Select(id) => {
@@ -699,17 +727,22 @@ fn draw_overlay(f: &mut Frame<'_>, o: &Overlay, r: Rect) {
 #[must_use]
 pub fn progress_text(n: &Node) -> String {
     const W: u32 = 5;
-    if n.badges.total == 0 {
-        return String::new();
+    let mut out = String::new();
+    if n.badges.total > 0 {
+        let done = (n.badges.done * W).div_ceil(n.badges.total.max(1)).min(W);
+        out = format!(
+            " · {}{} {}/{}",
+            "█".repeat(done as usize),
+            "░".repeat((W - done) as usize),
+            n.badges.done,
+            n.badges.total
+        );
     }
-    let done = (n.badges.done * W).div_ceil(n.badges.total.max(1)).min(W);
-    format!(
-        " · {}{} {}/{}",
-        "█".repeat(done as usize),
-        "░".repeat((W - done) as usize),
-        n.badges.done,
-        n.badges.total
-    )
+    if n.badges.cost_usd > 0.0 {
+        out.push_str(" · ");
+        out.push_str(&tree::usd(n.badges.cost_usd, n.badges.cost_is_estimate));
+    }
+    out
 }
 
 /// The last `w` cells of `s`.
@@ -905,6 +938,8 @@ impl Host {
         let any = !done.is_empty();
         for (label, reply, r) in done {
             match (&label, &r) {
+                // The view that asked for the answer says what happened.
+                _ if reply.is_some() => {}
                 (Some(l), Ok(_)) => {
                     page.notice = Some(Notice {
                         lines: vec![format!("{l}：好了")],
@@ -917,7 +952,13 @@ impl Host {
                         error: true,
                     });
                 }
-                (None, _) => {}
+                (None, Err(e)) => {
+                    page.notice = Some(Notice {
+                        lines: error_lines("读取", e),
+                        error: true,
+                    });
+                }
+                (None, Ok(_)) => {}
             }
             if let Some((view, tag)) = reply {
                 outs.extend(page.reply(view, &tag, r, d));
@@ -935,8 +976,16 @@ impl Host {
                 method,
                 params,
                 confirmed,
+                dry_run,
                 reply,
-            } => match self.store.call(method, &params, &call_options(confirmed)) {
+            } => match self.store.call(
+                method,
+                &params,
+                &CallOptions {
+                    dry_run,
+                    ..call_options(confirmed)
+                },
+            ) {
                 Ok(rx) => {
                     self.waiting.push((label, reply, rx));
                     None

@@ -6,8 +6,10 @@
 //! - `agent <task>`: the terminal of whichever run is working on a task, following it as runs change.
 //! - `task <root> [--select <node>]`: the task page (tree, detail, plan, code), left of the agent.
 
+pub mod archived;
 pub mod follow;
 pub mod model;
+pub mod newtask;
 pub mod sidebar;
 pub mod store;
 pub mod task;
@@ -35,7 +37,7 @@ use crate::args::{GlobalOpts, usage};
 use sidebar::{Effect, Key, Notice, Pending, Sidebar, call_options, error_lines};
 use store::Store;
 
-pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>]   (run inside capi tui panes)";
+pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>] | new | archived   (run inside capi tui panes)";
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
@@ -47,6 +49,8 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 .ok_or_else(|| usage("which task?").with_hint(USAGE))?;
             follow::follow(&ctx.env, &follow::Place::Agent(task.clone()))
         }
+        Some("archived") => archived::run(&ctx.env),
+        Some("new") => newtask::run(&ctx.env),
         Some("task") => match &args[1..] {
             [root] => task::run(ctx.env.clone(), root.clone(), None),
             [root, flag, node] if flag == "--select" => {
@@ -58,7 +62,26 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     }
 }
 
-struct TermGuard;
+/// Raw mode, alternate screen and mouse until dropped.
+#[derive(Debug)]
+pub struct TermGuard;
+
+pub type Term = Terminal<CrosstermBackend<std::io::Stdout>>;
+
+/// Takes the pane's terminal for a ratatui panel.
+pub fn enter() -> Result<(TermGuard, Term), CaptainError> {
+    enable_raw_mode().map_err(|e| io_err(&e))?;
+    let guard = TermGuard;
+    execute!(
+        std::io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        crossterm::cursor::Hide
+    )
+    .map_err(|e| io_err(&e))?;
+    let term = Terminal::new(CrosstermBackend::new(std::io::stdout())).map_err(|e| io_err(&e))?;
+    Ok((guard, term))
+}
 
 impl Drop for TermGuard {
     fn drop(&mut self) {
@@ -72,7 +95,8 @@ impl Drop for TermGuard {
     }
 }
 
-fn io_err(e: &std::io::Error) -> CaptainError {
+#[must_use]
+pub fn io_err(e: &std::io::Error) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("terminal: {e}"))
 }
 
@@ -114,6 +138,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
         while let Ok(d) = store.updates.try_recv() {
             data = d;
             dirty = true;
+            ring(&ui.notifications(&data));
         }
         for n in pending.poll() {
             ui.notice = Some(n);
@@ -174,6 +199,22 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             },
         }
     }
+}
+
+/// BEL, then an OSC 9 desktop notification per message; the mux passes both to the terminal.
+fn ring(messages: &[String]) {
+    use std::io::Write as _;
+    if messages.is_empty() {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(b"\x07");
+    for m in messages {
+        // A notification body must not end the sequence early.
+        let m: String = m.chars().filter(|c| !c.is_control()).collect();
+        let _ = write!(out, "\x1b]9;{m}\x07");
+    }
+    let _ = out.flush();
 }
 
 /// ⏎ on a task: its main task's window, with a subtask selected there.

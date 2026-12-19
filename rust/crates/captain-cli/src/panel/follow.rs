@@ -54,7 +54,6 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
             let task = pointed(env, root);
             let t = conn.call("task.get", &json!({"id": task}), &none)?;
             let t = t.get("task").cloned().unwrap_or(Value::Null);
-            let title = t.get("title").and_then(Value::as_str).unwrap_or(&task);
             if let Some(run) = t.get("currentRunId").and_then(Value::as_str) {
                 return Ok(Ok(run.to_owned()));
             }
@@ -69,7 +68,9 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
                     return Ok(Ok(leader.to_owned()));
                 }
             }
-            Ok(Err(format!("「{title}」现在没有 agent 在跑。")))
+            // No title: the page beside it names the node, and a second copy of a title on screen
+            // only confuses (a click aimed at the tree row could land here).
+            Ok(Err("选中的节点现在没有 agent 在跑。".to_owned()))
         }
     }
 }
