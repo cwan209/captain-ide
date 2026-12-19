@@ -37,4 +37,13 @@ test('wiki: list, search in Chinese, a superseded page points at its replacement
   );
   await app.getByRole('status').getByRole('link').click();
   await expect(app.getByRole('heading', { name: '缓存方案 v2' })).toBeVisible();
+
+  // The task page lists the page among its artifacts.
+  await app.goto(`${origin(app)}/#/task/${task.id}`);
+  const arts = app.locator('section.artifacts');
+  await expect(arts).toContainText('Wiki');
+  await expect(arts.getByRole('link', { name: '缓存方案' })).toHaveAttribute(
+    'href',
+    `#/wiki/${old.id}`,
+  );
 });

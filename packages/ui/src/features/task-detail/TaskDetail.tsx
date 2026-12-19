@@ -1,6 +1,7 @@
 import type { Run, TaskNode } from '@captain/protocol';
 import { useState, type ReactNode } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
+import { Artifacts } from './Artifacts.tsx';
 import { useQuery } from '../../api/useQuery.ts';
 import {
   DISPLAY_LABEL,
@@ -58,6 +59,7 @@ export function TaskDetail(props: { taskId: string }) {
           </Section>
           <Deps blockers={got.data?.blockers ?? []} blocks={got.data?.blocks ?? []} />
           <Subtasks task={task} />
+          <Artifacts task={task} />
           <PlanPanel key={`plan-${task.id}`} task={task} />
           <CodePanels key={task.id} task={task} />
           <History taskId={task.id} />
