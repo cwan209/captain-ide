@@ -12,7 +12,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::model::{Ask, AskTree, Data, Node, Run};
+use super::model::{Ask, AskTree, Data, Dep, Node, Run};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
@@ -28,11 +28,15 @@ pub struct Store {
     conn: Shared,
 }
 
+// Four independent "refetch this" flags, not a state machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone, Copy)]
 struct Dirty {
     tree: bool,
     runs: bool,
     asks: bool,
+    /// An event only counted in `bumps`: send, nothing to fetch.
+    other: bool,
 }
 
 impl Dirty {
@@ -40,10 +44,11 @@ impl Dirty {
         tree: true,
         runs: true,
         asks: true,
+        other: false,
     };
 
     const fn any(self) -> bool {
-        self.tree || self.runs || self.asks
+        self.tree || self.runs || self.asks || self.other
     }
 }
 
@@ -53,9 +58,10 @@ impl Store {
         let (tx, rx) = mpsc::channel();
         let conn: Shared = Arc::new(Mutex::new(None));
         let shared = Arc::clone(&conn);
+        let topics: Vec<String> = TOPICS.iter().map(|t| (*t).to_owned()).collect();
         let _ = thread::Builder::new()
             .name("store".into())
-            .spawn(move || run(&env, &tx, &shared));
+            .spawn(move || run(&env, &topics, &tx, &shared));
         Self { updates: rx, conn }
     }
 
@@ -78,10 +84,10 @@ impl Store {
     }
 }
 
-fn run(env: &Env, tx: &Sender<Data>, shared: &Shared) {
+fn run(env: &Env, topics: &[String], tx: &Sender<Data>, shared: &Shared) {
     let mut data = Data::default();
     loop {
-        match session(env, tx, shared, &mut data) {
+        match session(env, topics, tx, shared, &mut data) {
             Ok(()) => return, // the panel went away
             Err(e) => {
                 *shared.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -99,13 +105,13 @@ fn run(env: &Env, tx: &Sender<Data>, shared: &Shared) {
 /// One connection's life. `Ok` only when nobody listens any more.
 fn session(
     env: &Env,
+    topics: &[String],
     tx: &Sender<Data>,
     shared: &Shared,
     data: &mut Data,
 ) -> Result<(), CaptainError> {
     let conn = Arc::new(Connection::connect(&ClientOptions::from_env(env)?)?);
-    let topics: Vec<String> = TOPICS.iter().map(|t| (*t).to_owned()).collect();
-    let sub = conn.subscribe(&topics, None)?;
+    let sub = conn.subscribe(topics, None)?;
     *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&conn));
     refresh(&conn, data, Dirty::ALL)?;
     data.connected = true;
@@ -122,6 +128,14 @@ fn session(
         });
         match sub.events.recv_timeout(wait) {
             Ok(ev) => {
+                let entity = ev.get("entity").and_then(Value::as_str).unwrap_or("");
+                // Views that fetch their own data (plan docs, comments, diffs) refetch on this.
+                *data.bumps.entry(entity.to_owned()).or_default() += 1;
+                // By type too: comments, plans and verdicts all arrive as `task` events.
+                if let Some(t) = ev.get("type").and_then(Value::as_str) {
+                    *data.bumps.entry(t.to_owned()).or_default() += 1;
+                }
+                dirty.other = true;
                 match ev.get("entity").and_then(Value::as_str) {
                     Some("task") => dirty.tree = true,
                     // A run's state shows in its node's display state and icon.
@@ -172,6 +186,8 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
     #[derive(serde::Deserialize)]
     struct Tree {
         nodes: Vec<Node>,
+        #[serde(default)]
+        deps: Vec<Dep>,
     }
     #[derive(serde::Deserialize)]
     struct Runs {
@@ -183,7 +199,9 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         loose: Vec<Ask>,
     }
     if dirty.tree {
-        data.nodes = call::<Tree>(conn, "task.tree", &json!({"depth": 32}))?.nodes;
+        let tree = call::<Tree>(conn, "task.tree", &json!({"depth": 32}))?;
+        data.nodes = tree.nodes;
+        data.deps = tree.deps;
     }
     if dirty.runs {
         let runs: Runs = call(conn, "run.list", &json!({"limit": 500}))?;
