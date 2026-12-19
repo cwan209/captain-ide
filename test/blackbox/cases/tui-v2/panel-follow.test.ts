@@ -3,7 +3,7 @@
 // Only the Rust capi has panels, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
 import type { Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { CLI_IMPL, IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
 
 afterEach(closeAllWorlds);
@@ -72,7 +72,9 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
         const s = await w.capJson<{ run: Run | null; mode: string }>`captain status`;
         return s.mode === 'terminal' && s.run?.state === 'idle' ? s.run : undefined;
       }, 60_000);
-      expect(term.takenOver).toBe(true);
+      // The TS daemon takes Captain's terminal over; the Rust one takes the person's keys
+      // directly, so agents' messages aren't held while the cursor sits there.
+      expect(term.takenOver).toBe(IMPL === 'ts');
       await pane.waitFor((s) => s.trim().length > 0 && !s.includes('连不上'));
       pane.write('typed into captain\r');
       await until(() =>

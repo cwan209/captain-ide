@@ -280,7 +280,15 @@ fn call_method(
     };
     let conn = connect(&ctx.env)?;
     let result = conn.call(&cmd.method, &params, &opts)?;
-    print_result(ctx.out, &result, globals.json, globals.fields.as_deref());
+    if cmd.method == "task.report"
+        && !globals.json
+        && globals.fields.is_none()
+        && let Ok(r) = crate::report::Report::parse(&result)
+    {
+        let _ = writeln!(ctx.out, "{}", report_text(&ctx.env, &r));
+    } else {
+        print_result(ctx.out, &result, globals.json, globals.fields.as_deref());
+    }
     if globals.dry_run && !globals.json {
         // A preview prints the would-be record, ids included; say so, or it reads as created (#259).
         let _ = ctx
@@ -293,4 +301,26 @@ fn call_method(
         let _ = ctx.err.write_all(next.as_bytes());
     }
     Ok(exit_code_for_result(&result))
+}
+
+/// `capi task report` for a person: the timeline as text, coloured only on a terminal that wants it.
+fn report_text(env: &Env, r: &crate::report::Report) -> String {
+    use std::io::IsTerminal;
+    let tty = std::io::stdout().is_terminal();
+    let cols = env
+        .get("COLUMNS")
+        .and_then(|c| c.parse::<usize>().ok())
+        .or_else(|| {
+            tty.then(crossterm::terminal::size)
+                .and_then(Result::ok)
+                .map(|(w, _)| usize::from(w))
+        })
+        .unwrap_or(100);
+    let color = tty && env.get("NO_COLOR").is_none();
+    let lines = crate::report::render(r, cols, color);
+    if color {
+        crate::report::ansi(&lines)
+    } else {
+        crate::report::plain(&lines)
+    }
 }

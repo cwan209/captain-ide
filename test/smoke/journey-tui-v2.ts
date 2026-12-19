@@ -228,7 +228,7 @@ export async function runTuiJourneyV2(
       {
         id: 'create-task',
         journey: 'Create a main task',
-        title: `\`^b c\`, type "${parentTitle}", Enter: a draft main task opens in its own window`,
+        title: `\`^b c\`, type "${parentTitle}", Enter three times (brief and acceptance left empty): a draft main task opens in its own window`,
         expect: `The task's own window: the task page on the left with its tree showing "${parentTitle}" (it may be cut short with …) selected and marked 📝 as a draft, and the agent terminal below it saying no agent is running.`,
       },
       ['open-tui'],
@@ -237,6 +237,11 @@ export async function runTuiJourneyV2(
         await mux(t, 'c');
         await t.waitFor('新主任务', 10_000);
         await type(t, parentTitle);
+        t.write(ENTER);
+        // Brief and acceptance (#248) stay empty: Captain splits this task into subtasks next.
+        await t.waitFor('要做什么（brief', 10_000);
+        t.write(ENTER);
+        await t.waitFor('怎样算完成（验收标准', 10_000);
         t.write(ENTER);
         await t.waitFor((s) => s.includes('▸ 📝 Smoke') && s.includes('1 任务'), 15_000);
         const tree = TreeNodesSchema.parse(JSON.parse(await app.capi(['task', 'tree', '--json'])));
