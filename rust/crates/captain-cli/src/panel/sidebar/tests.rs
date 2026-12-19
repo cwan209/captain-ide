@@ -35,21 +35,49 @@ fn double_click_opens_the_task_and_leaves_its_tree_as_it_was() {
     assert_eq!(s.click(&d, y, t0), Effect::None);
     assert_eq!(s.click(&d, y, ms(150)), Effect::OpenTask("t_1".into()));
     assert!(
-        !screen(&mut s, &d, 32, 8).contains("写文章"),
-        "still folded"
+        screen(&mut s, &d, 32, 8).contains("写文章"),
+        "the current task's tree stays unfolded"
     );
     // Clicks apart still select, then fold or unfold.
     assert_eq!(s.click(&d, y, ms(1000)), Effect::None);
-    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
-    // A double click on the selected task opens it and keeps it unfolded.
+    assert!(!screen(&mut s, &d, 32, 8).contains("写文章"));
+    // A double click on the selected task opens it and keeps it folded.
     assert_eq!(s.click(&d, y, ms(2000)), Effect::None);
     assert_eq!(s.click(&d, y, ms(2100)), Effect::OpenTask("t_1".into()));
-    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+    assert!(!screen(&mut s, &d, 32, 8).contains("写文章"));
     // Two quick clicks on different rows are two selections.
     let other = row(&mut s, "Fix CI");
     assert_eq!(s.click(&d, other, ms(3000)), Effect::None);
     assert_eq!(s.click(&d, y, ms(3100)), Effect::None);
     assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_1"));
+}
+
+#[test]
+fn the_current_main_task_shows_its_subtasks() {
+    let d = data();
+    let mut s = Sidebar::default();
+    // Before any pick, the first task is the current one.
+    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+    // Down into its subtask keeps the tree open; down again to the next main task folds it.
+    s.key(&d, &Key::Down);
+    assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_2"));
+    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+    s.key(&d, &Key::Down);
+    assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_3"));
+    assert!(!screen(&mut s, &d, 32, 8).contains("写文章"));
+    // Back on it, it unfolds again; ← folds it and it stays folded while current; → reopens.
+    s.key(&d, &Key::Up);
+    assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_1"));
+    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+    s.key(&d, &Key::Left);
+    assert!(!screen(&mut s, &d, 32, 8).contains("写文章"));
+    s.key(&d, &Key::Right);
+    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+    // A tree unfolded by hand stays open when the person moves on.
+    s.key(&d, &Key::Down);
+    s.key(&d, &Key::Down);
+    assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_3"));
+    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
 }
 
 fn data() -> Data {
@@ -189,8 +217,13 @@ fn lists_top_level_tasks_with_progress_and_keys() {
     assert!(out.contains("主任务"), "{out}");
     assert!(out.contains("上线个人博客"), "{out}");
     assert!(out.contains("1/3"), "{out}");
-    assert!(!out.contains("写文章"), "children stay folded: {out}");
+    assert!(
+        out.contains("写文章"),
+        "the current task is unfolded: {out}"
+    );
     assert!(out.contains("m 操作"), "{out}");
+    s.key(&d, &Key::Left);
+    assert!(!screen(&mut s, &d, 32, 8).contains("写文章"));
     s.key(&d, &Key::Right);
     assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
 }

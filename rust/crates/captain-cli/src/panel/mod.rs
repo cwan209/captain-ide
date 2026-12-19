@@ -311,7 +311,7 @@ fn open_task(
         }
     } else {
         // Without the mux there is no window to open: the tree unfolds here instead.
-        ui.toggle_tree(id);
+        ui.toggle_tree(data, id);
         ui.notice = Some(Notice {
             lines: vec!["单独运行时 ⏎ 只展开树；在 capi tui 里会打开任务窗口。".into()],
             error: false,
