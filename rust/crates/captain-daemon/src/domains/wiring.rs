@@ -109,7 +109,8 @@ impl TaskDomains {
         );
         let trials = Trials::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
         verify.plug_trials(Arc::clone(&trials));
-        let typed_input = TypedInputNotes::new(Arc::clone(rt), Arc::clone(store));
+        let typed_input =
+            TypedInputNotes::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&verify));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
         let wiki = Wiki::new(Arc::clone(store));
         Self {
