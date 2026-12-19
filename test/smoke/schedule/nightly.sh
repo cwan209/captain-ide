@@ -7,7 +7,13 @@
 # The checkout must be one nobody edits: it is reset to origin/main every time.
 set -eu
 cd "$(dirname "$0")/../../.."
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# launchd starts this with a bare PATH: add where rustup puts cargo (the Rust build needs it), Node
+# and Homebrew.
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "smoke: cargo not found (install rustup); the nightly builds the Rust v2 tarball" >&2
+  exit 2
+fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "smoke: $(pwd) has local changes; refusing to reset it" >&2
   exit 2
@@ -25,6 +31,8 @@ if [ -z "${PW_CHROMIUM_PATH:-}" ]; then
     done
   done
 fi
-# The nightly guards what Luke runs today: the v1 (TS) build under launchd. It moves to the Rust
-# build (drop both flags) at the switch (docs/proposals/V2-RUST.md §7).
-exec node test/smoke/run.ts --impl ts --launchd --report-issue "$@"
+# The nightly guards what Luke runs today: the v2 (Rust) build, full tier (the TUI v2 journey and the
+# light web check), with the daemon under launchd as `capi daemon install` sets it up. The frozen v1
+# (TS) build no longer runs nightly: a second full run doubles the time and the Claude cost for code
+# that only changes when Luke asks for a fix; run `node test/smoke/run.ts --impl ts` by hand then.
+exec node test/smoke/run.ts --impl rust --launchd --report-issue "$@"
