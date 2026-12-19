@@ -211,9 +211,10 @@ pub(super) fn render(
     rows: u16,
 ) -> (Frame, u16) {
     let mut f = Frame::new(cols, rows);
+    // A quiet grey: a replay is not a warning (colour rules, Luke 12/20).
     let bar = Style {
-        fg: Col::Idx(0),
-        bg: Col::Idx(3),
+        fg: Col::Idx(252),
+        bg: Col::Idx(238),
         attrs: 0,
     };
     f.text(0, 0, &" ".repeat(usize::from(cols)), bar);

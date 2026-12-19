@@ -26,7 +26,7 @@ impl TreeView {
                 at,
                 Line::styled(
                     format!("发布 {text}"),
-                    Style::default().fg(if *bad { Color::Red } else { Color::Green }),
+                    Style::default().fg(if *bad { Color::Yellow } else { Color::Green }),
                 ),
             );
         }

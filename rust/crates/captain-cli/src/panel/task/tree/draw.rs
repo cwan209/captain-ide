@@ -8,10 +8,10 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 use super::super::{Cx, dim};
+use super::Menu;
 use super::helpers::{
     cost_line, is_plan_check, is_plan_checking, is_verifying, live, usd, verdict_text,
 };
-use super::{Item, Menu};
 use crate::panel::model::{Data, Node, icon_of};
 use crate::panel::sidebar::fit;
 use crate::panel::task::askview::voided;
@@ -35,7 +35,7 @@ pub(super) fn detail_lines(d: &Data, n: &Node) -> Vec<Line<'static>> {
         out.push(Line::styled(
             format!("批次 {}{crit}", w + 1),
             if n.on_critical_path {
-                Style::default().fg(Color::Red)
+                Style::default().add_modifier(Modifier::BOLD)
             } else {
                 dim()
             },
@@ -77,7 +77,8 @@ pub(super) fn detail_lines(d: &Data, n: &Node) -> Vec<Line<'static>> {
         out.push(Line::from(vec![
             Span::styled(
                 format!("证据 {v}"),
-                Style::default().fg(if bad { Color::Red } else { Color::Green }),
+                // A failed check is shown, not asked: its Needs-you card is the red one.
+                Style::default().fg(if bad { Color::Yellow } else { Color::Green }),
             ),
             Span::styled("  t 重验", dim()),
         ]));
@@ -226,8 +227,6 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
             }
         } else if i == menu.sel {
             Style::default().add_modifier(Modifier::REVERSED)
-        } else if matches!(a, Item::Delete) {
-            Style::default().fg(Color::Red)
         } else {
             Style::default()
         };

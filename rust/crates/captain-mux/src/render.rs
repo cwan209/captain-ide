@@ -313,7 +313,7 @@ pub fn draw_borders(frame: &mut Frame, borders: &[(Rect, Split)], focus: Rect) {
                     Split::Horizontal => '│',
                     Split::Vertical => '─',
                 };
-                let fg = if near(x, y) { Col::Idx(2) } else { Col::Idx(8) };
+                let fg = if near(x, y) { Col::Idx(6) } else { Col::Idx(8) };
                 frame.put(
                     x,
                     y,

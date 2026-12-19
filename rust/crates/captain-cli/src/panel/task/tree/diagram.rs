@@ -255,7 +255,8 @@ fn face_of(cx: &Cx<'_>, n: Option<&Node>, folded: bool, waits: usize) -> Face {
             .add_modifier(Modifier::BOLD)
     } else {
         match icon {
-            "🙋" | "❌" => Style::default().fg(Color::Red),
+            "🙋" => Style::default().fg(Color::Red),
+            "❌" => Style::default().fg(Color::Yellow),
             "🔄" | "🔍" | "💤" => Style::default().fg(Color::Cyan),
             "✅" => Style::default().fg(Color::Green),
             "📝" | "🔀" | "⛔" | "📦" => dim,
