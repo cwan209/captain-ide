@@ -10,6 +10,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
+use super::super::buttons::{Bar, Button};
 use super::super::model::{Data, icon_of};
 use super::super::sidebar::fit;
 use super::{
@@ -40,6 +41,7 @@ impl Page {
             overlay: None,
             tab_hits: Vec::new(),
             body: Rect::default(),
+            bar: Bar::default(),
         }
     }
 
@@ -159,6 +161,14 @@ impl Page {
     }
 
     pub fn mouse(&mut self, kind: Mouse, col: u16, row: u16, d: &Data) -> Vec<Out> {
+        // Before the disarm below: the second click of a two-step button lands here too. A quick
+        // second click reads as a double click; on a button it is just another press (the next
+        // button can sit where the last one was, as ✅ after 📝 去批准).
+        if matches!(kind, Mouse::Click | Mouse::Double)
+            && let Some(k) = self.bar.hit(col, row)
+        {
+            return self.key(&k, d);
+        }
         let mut out = Vec::new();
         if !self.body.contains(Position::new(col, row)) {
             self.disarm();
@@ -364,14 +374,24 @@ impl Page {
                 .min(area.height / 2)
         });
         let prompt_h = u16::from(self.prompt.is_some());
-        let [top_r, body_r, notice_r, prompt_r, keys_r] = Layout::vertical([
+        let buttons = self.buttons(d);
+        // A page too short for the tree keeps its rows; the keys still work.
+        let bar_h = u16::from(!buttons.is_empty() && area.height >= 8);
+        let [top_r, body_r, notice_r, prompt_r, bar_r, keys_r] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(notice_h),
             Constraint::Length(prompt_h),
+            Constraint::Length(bar_h),
             Constraint::Length(1),
         ])
         .areas(area);
+        if bar_h == 0 {
+            self.bar.clear();
+        } else {
+            let line = self.bar.layout(buttons, bar_r);
+            f.render_widget(Paragraph::new(line), bar_r);
+        }
         self.body = body_r;
         self.draw_top(f, d, top_r);
         let sel = self.sel(d).to_owned();
@@ -437,11 +457,44 @@ impl Page {
         );
     }
 
+    /// The bar's buttons now: the prompt's or overlay's while one is open, else the tab's.
+    fn buttons(&self, d: &Data) -> Vec<Button> {
+        if self.prompt.is_some() {
+            return vec![
+                Button::new("✅", "确定", "⏎", KeyCode::Enter),
+                Button::new("❌", "取消", "Esc", KeyCode::Esc),
+            ];
+        }
+        if self.overlay.is_some() {
+            return vec![
+                Button::new("🔼", "上翻", "PgUp", KeyCode::PageUp),
+                Button::new("🔽", "下翻", "空格", KeyCode::PageDown),
+                Button::ch("❌", "关", "q", 'q'),
+            ];
+        }
+        if !d.loaded {
+            return Vec::new();
+        }
+        let sel = self.sel(d).to_owned();
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel: &sel,
+        };
+        if cx.root_node().is_none() {
+            return Vec::new();
+        }
+        self.views
+            .get(self.tab)
+            .map(|v| v.buttons(&cx))
+            .unwrap_or_default()
+    }
+
     fn draw_top(&mut self, f: &mut Frame<'_>, d: &Data, r: Rect) {
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut tabs = Vec::new();
         for (i, v) in self.views.iter().enumerate() {
-            let label = format!(" {} {} ", i + 1, v.title());
+            let label = format!(" {}{} {} ", tab_emoji(v.title()), i + 1, v.title());
             let style = if i == self.tab {
                 Style::default()
                     .fg(Color::Cyan)
@@ -475,5 +528,18 @@ impl Page {
             spans.push(Span::styled(right, dim()));
         }
         f.render_widget(Paragraph::new(Line::from(spans)), r);
+    }
+}
+
+/// Tabs read as buttons: an emoji before the number (the number stays next to the name, which
+/// `1 任务` searches rely on).
+fn tab_emoji(title: &str) -> &'static str {
+    match title {
+        "任务" => "🌳",
+        "plan" => "📝",
+        "代码" => "💻",
+        "报告" => "📊",
+        "试验" => "🧪",
+        _ => "",
     }
 }

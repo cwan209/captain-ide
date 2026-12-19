@@ -222,7 +222,9 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         } else {
             Style::default()
         };
-        let label = format!(" {} ", a.label());
+        // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
+        let mark = if i == menu.sel { '▸' } else { ' ' };
+        let label = format!("{mark}{} ", a.label());
         let pad = " ".repeat(cell.saturating_sub(label.width()));
         if let Some(line) = lines.get_mut(row) {
             line.push(Span::styled(label, style));
