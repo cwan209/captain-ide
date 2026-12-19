@@ -106,7 +106,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       const w = await world({ agents: { worker: 'idle' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Typed into'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      await w.capJson`wait --any ${run.id}:working,idle --timeout 60s`;
 
       const outsider = await terminalHello(w);
       attachWithKeys(outsider, run.id, 'injected\r');

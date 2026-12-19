@@ -55,7 +55,7 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
     }>`task new ${'Search API'} --parent ${parent.id}`;
     const { run: leader } = await w.capJson<{ run: Run }>`run start ${parent.id} --role leader`;
     const { run: worker } = await w.capJson<{ run: Run }>`run start ${child.id}`;
-    await w.capJson`wait --any ${worker.id}:idle --timeout 30s`;
+    await w.capJson`wait --any ${worker.id}:working,idle --timeout 30s`;
 
     await failCi(w, child.id, 11);
     await until('the worker to hear CI failed', async () =>
@@ -116,7 +116,7 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
     const w = await world({ github: { viewer: 'luke' }, env: FAST, agents: { worker: 'idle' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+    await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
 
     await failCi(w, task.id, 12);
     await until('the person to be asked', async () => {
