@@ -12,7 +12,7 @@ use captain_core::{Size, TrialOutcome, TrialState, VerdictResult};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use super::carry_on::carry_on;
+use super::carry_on::{carry_on, refuse_moved_on};
 use super::cleanup::{self, Unpicked};
 use super::pick::{self, TrialPlace, VariantPlace};
 use super::stats::{self, Sample, Stats};
@@ -198,6 +198,7 @@ impl TrialPicks {
                 branch: branch_of(&full.trial.task_id),
             });
         }
+        refuse_moved_on(&self.store, &self.worktrees, &full).await?;
         let w = pick::apply(&self.worktrees, &place_of(&full), p.variant).await?;
         let out = self.store.command(call, |c, ctx| {
             c.trial_pick(
@@ -666,23 +667,21 @@ mod tests {
         );
 
         carried_on(&f, &full);
+        let out = repicked_a_failure(&f, &full, &user).await;
 
         assert_eq!(f.picks.sweep().await, 0);
         f.rt.clock.advance(cleanup::KEEP_UNPICKED_MS + 1000);
         assert_eq!(f.picks.sweep().await, 1);
         assert!(!f.wt.branch_exists(&ws, &full.variants[1].branch).await);
         assert!(f.wt.branch_exists(&ws, &out.branch).await);
-        let e = f
-            .picks
-            .diff(DiffIn {
-                trial_id: full.trial.id.clone(),
-                a: 2,
-                b: None,
-                path: None,
-                max_bytes: None,
-            })
-            .await
-            .unwrap_err();
+        let gone = DiffIn {
+            trial_id: full.trial.id.clone(),
+            a: 2,
+            b: None,
+            path: None,
+            max_bytes: None,
+        };
+        let e = f.picks.diff(gone).await.unwrap_err();
         assert_eq!(e.body.code, ErrorCode::NotFound);
     }
 
@@ -699,6 +698,36 @@ mod tests {
             verdicts.first().map(|v| v.result),
             Some(VerdictResult::Pass)
         );
+    }
+
+    /// Re-picking variant 2, which failed its verification, takes the pass back: the task is
+    /// todo again, its newest verdict is the failure, and only variant 2's commits are its own.
+    /// Then back to variant 1.
+    async fn repicked_a_failure(f: &Fx, full: &TrialFull, user: &Call) -> PickOut {
+        let id = &full.trial.task_id;
+        let p = PickIn {
+            trial_id: full.trial.id.clone(),
+            variant: 2,
+            reason: "try the other".into(),
+        };
+        f.picks.pick(p, user).await.unwrap();
+        let task = f.store.query(|c| c.task_get(id)).unwrap().task.task;
+        assert_eq!(task.picked_run_id, full.variants[1].run_id);
+        assert_eq!(task.intent, captain_core::TaskIntent::Todo);
+        let commits = f.store.query(|c| c.task_commits(id)).unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].run_id, full.variants[1].run_id);
+        let verdicts = f.store.query(|c| c.verdict_list(id)).unwrap();
+        assert_eq!(
+            verdicts.first().map(|v| v.result),
+            Some(VerdictResult::Fail)
+        );
+        let p = PickIn {
+            trial_id: full.trial.id.clone(),
+            variant: 1,
+            reason: "back to the one that passed".into(),
+        };
+        f.picks.pick(p, user).await.unwrap()
     }
 
     #[tokio::test]
