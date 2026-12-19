@@ -1,8 +1,8 @@
 // The plan review of the v2 task page (V2-RUST §4, old cases tui-plan-tab and tui-plan-comments):
 // PLAN.md rendered and as source, plan-tree facts only, Confluence-style comments on lines and
 // nodes, reply, resolve/reopen, orphaned threads, `y` twice approves and warns about open comments,
-// and a refused approval says what each node lacks. Runs `capi panel plan <root>` in a real pty
-// against a real daemon; the task page frame hosts the same view as its tab 2.
+// and a refused approval says what each node lacks. Tab 2 of `capi panel task <root>` in a real
+// pty against a real daemon.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CommentThread, Task } from '@captain/protocol';
@@ -44,8 +44,16 @@ async function draftTree(w: World) {
   return { root, a, b };
 }
 
+/** Tab 2 of the task page. */
+async function openPlan(p: PtyCapi): Promise<PtyCapi> {
+  await p.waitFor('1 任务');
+  p.write('2');
+  await p.waitFor('PLAN.md');
+  return p;
+}
+
 describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
-  'capi panel plan',
+  'task page plan tab',
   { timeout: 120_000 },
   () => {
     test('PLAN.md rendered and as source, plan tree facts, y y approves', async () => {
@@ -56,7 +64,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       writeFileSync(prose, '## 目标\n\n- **先**做接口\n- 再做页面\n\n```\n[api] --> [page]\n```\n');
       await w.capJson`plan prose ${root.id} --prose-file ${prose} --expect-version 0`;
 
-      const p = ptyCapi(w, ['panel', 'plan', root.id], { cols: 160, rows: 44 });
+      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 160, rows: 44 }));
       let s = await p.waitFor('• 先做接口');
       // Rendered: no markup, the diagram as it is, the generated task part with its facts.
       expect(s).toContain('[api] --> [page]');
@@ -96,7 +104,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const w = await world({ agents: { captain: 'idle' } });
       const { task: root } = await w.capJson<{ task: Task }>`task new ${'导出'} --phase draft`;
       await w.capJson`task new ${'格式'} --parent ${root.id} --brief ${'csv'}`;
-      const p = ptyCapi(w, ['panel', 'plan', root.id], { cols: 160, rows: 40 });
+      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 160, rows: 40 }));
       await p.waitFor('📝 格式');
       p.write('yy');
       await p.waitFor('批准被拒：「格式」缺完成条件');
@@ -107,7 +115,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
     test('line and node comments, reply, resolve/reopen, orphaned, approve warns', async () => {
       const w = await world({ agents: { captain: 'idle' } });
       const { root, a, b } = await draftTree(w);
-      const p = ptyCapi(w, ['panel', 'plan', root.id], { cols: 170, rows: 46 });
+      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 170, rows: 46 }));
       await p.waitFor('重试三次再报错');
 
       // c on a brief line: the thread quotes that field's text.

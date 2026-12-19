@@ -155,6 +155,8 @@ pub struct PlanData {
     pub threads: Vec<Thread>,
     /// Open `plan_review` asks on the tree.
     pub reviews: Vec<ReviewAsk>,
+    /// Every open ask as last read, kept so a refetched tree re-filters them.
+    pub all_reviews: Vec<ReviewAsk>,
     pub runs: HashMap<String, RunInfo>,
     pub loaded: bool,
     pub error: Option<String>,

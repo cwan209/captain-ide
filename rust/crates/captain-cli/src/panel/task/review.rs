@@ -190,6 +190,124 @@ impl Card {
     }
 }
 
+/// The plan review card for the task page's node detail (tab 1): reads its own plan data through
+/// the frame, says what the review is about, and takes `y`/`n`/`x`/`2` on the reviewed node and
+/// `p` twice on a split option. Each method returns `None` when the key, tag or node is not its.
+#[derive(Debug)]
+pub struct ReviewCard {
+    feed: super::planfetch::Feed,
+    tags: super::plan::Tags,
+    card: Card,
+}
+
+impl Default for ReviewCard {
+    fn default() -> Self {
+        Self {
+            feed: super::planfetch::Feed::new("rc:"),
+            tags: super::plan::Tags::new("rc:"),
+            card: Card::default(),
+        }
+    }
+}
+
+/// What the card shows: its body lines and the key line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardView {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub keys: &'static str,
+}
+
+impl ReviewCard {
+    /// Call from the view's `changed`.
+    pub fn changed(&mut self, cx: &super::Cx<'_>) -> super::Effect {
+        self.feed.changed(cx)
+    }
+
+    /// Call from the view's `reply` first; `Some` means the tag was the card's.
+    pub fn reply(
+        &mut self,
+        tag: &str,
+        result: Result<Value, CaptainError>,
+    ) -> Option<super::Effect> {
+        if let Some(e) = self.tags.reply(tag, &result) {
+            return Some(e);
+        }
+        self.feed.reply(tag, result).then_some(super::Effect::None)
+    }
+
+    /// Call from the view's `prompted` first.
+    pub fn prompted(&mut self, tag: &str, text: &str) -> Option<super::Effect> {
+        self.tags.prompted(tag, text)
+    }
+
+    /// The open plan review on the selected node.
+    #[must_use]
+    pub fn ask(&self, cx: &super::Cx<'_>) -> Option<&ReviewAsk> {
+        self.feed
+            .data
+            .reviews
+            .iter()
+            .find(|a| a.task_id.as_deref() == Some(cx.sel))
+    }
+
+    /// The card for the selected node, when a plan review waits on it.
+    #[must_use]
+    pub fn view(&self, cx: &super::Cx<'_>) -> Option<CardView> {
+        let ask = self.ask(cx)?;
+        Some(CardView {
+            title: "needs you · 计划评审".into(),
+            lines: card_lines(&self.feed.data, ask),
+            keys: card_keys(ask),
+        })
+    }
+
+    /// The options to pick on the selected node (#108), for the detail: what `p` does there.
+    #[must_use]
+    pub fn option_hint(&self, cx: &super::Cx<'_>) -> Option<String> {
+        let d = &self.feed.data;
+        let n = d.node(cx.sel)?;
+        if n.is_option && n.archived_at.is_none() {
+            return Some("p 两次选这个方案（其他方案归档）".into());
+        }
+        let options = d
+            .live()
+            .filter(|k| k.parent_id.as_deref() == Some(cx.sel) && k.is_option)
+            .count();
+        (n.phase == "draft" && options > 0).then(|| {
+            format!("{options} 个拆法待选：选中一个 🔀 方案，按 p 两次用它，其余方案归档。")
+        })
+    }
+
+    /// A key on tab 1. `None` leaves it to the view.
+    pub fn key(
+        &mut self,
+        key: &crossterm::event::KeyEvent,
+        cx: &super::Cx<'_>,
+    ) -> Option<super::Effect> {
+        let crossterm::event::KeyCode::Char(c) = key.code else {
+            self.card.armed = None;
+            return None;
+        };
+        let d = &self.feed.data;
+        let sel = d.node(cx.sel)?.clone();
+        let ask = self.ask(cx).cloned();
+        let mine = match c {
+            'y' | 'n' | 'x' | '2' => ask.is_some(),
+            'p' => sel.is_option,
+            _ => false,
+        };
+        if !mine {
+            self.card.armed = None;
+            return None;
+        }
+        Some(match self.card.key(d, &sel, ask.as_ref(), c) {
+            CardEffect::OpenPlan => super::Effect::Tab(1),
+            e => self.tags.effect(e.into()),
+        })
+    }
+}
+
 /// `plan.approve`'s refusal in the TUI's language: each leaf and what it lacks (§9 #10).
 #[must_use]
 pub fn refusal(e: &CaptainError) -> String {
@@ -324,6 +442,40 @@ mod tests {
             card.key(&d, &opt, None, 'p'),
             CardEffect::Flash { .. }
         ));
+    }
+
+    #[test]
+    fn review_card_shows_on_the_reviewed_node_and_takes_its_keys() {
+        use super::super::testing::key;
+        use super::super::{Cx, Effect};
+        let mut rc = ReviewCard::default();
+        rc.feed.data = tree();
+        rc.feed.data.reviews.push(ask("captain", SEND_BACK));
+        let data = crate::panel::model::Data::default();
+        let on_root = Cx {
+            data: &data,
+            root: "t_r",
+            sel: "t_r",
+        };
+        let card = rc.view(&on_root).unwrap();
+        assert_eq!(card.lines[0], "📝 计划草稿 · 2 个子任务");
+        let Some(Effect::Prompt { tag, .. }) = rc.key(&key('n'), &on_root) else {
+            panic!("n asks for a note");
+        };
+        let Some(Effect::Call { method, .. }) = rc.prompted(&tag, "要设计稿") else {
+            panic!("the note answers the review");
+        };
+        assert_eq!(method, "ask.answer");
+        assert_eq!(rc.key(&key('2'), &on_root), Some(Effect::Tab(1)));
+        // Another node has no card, and its keys are the view's.
+        let on_leaf = Cx {
+            data: &data,
+            root: "t_r",
+            sel: "t_a",
+        };
+        assert!(rc.view(&on_leaf).is_none());
+        assert_eq!(rc.key(&key('y'), &on_leaf), None);
+        assert_eq!(rc.key(&key('p'), &on_leaf), None);
     }
 
     #[test]

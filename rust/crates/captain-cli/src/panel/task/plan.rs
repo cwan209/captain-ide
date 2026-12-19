@@ -16,6 +16,10 @@ use super::comments::{PlanRow, Quote, Tone, truncate, with_comments};
 use super::markdown::{MdStyle, render_markdown, render_source, text_width};
 use super::plandata::{PlanData, plan_facts, plan_icon};
 use super::review::{Card, CardEffect};
+use super::{Cx, Effect, Mouse, View};
+use captain_protocol::{CaptainError, ErrorCode};
+use crossterm::event::KeyEvent;
+use std::collections::HashMap;
 
 const ACCENT: Color = Color::Rgb(0xE8, 0xA8, 0x4C);
 const DIM: Color = Color::Rgb(0x8B, 0x93, 0x9E);
@@ -175,6 +179,17 @@ impl PlanView {
             render_markdown(&doc.markdown, width)
         };
         with_comments(d, doc, &md, width)
+    }
+
+    /// Take the page's selection (shared by every tab).
+    pub fn follow(&mut self, sel: &str) {
+        self.tree_sel = Some(sel.to_owned());
+    }
+
+    /// The node the plan tree has selected now.
+    #[must_use]
+    pub fn tree_sel(&self) -> Option<&str> {
+        self.tree_sel.as_deref()
     }
 
     /// The selected tree node: kept by id across refreshes, else the root.
@@ -692,6 +707,183 @@ impl PlanView {
             },
             PromptFor::SendBack(_) => PlanEffect::None,
         }
+    }
+}
+
+/// A refusal in the TUI's words: approve lists what each node lacks (§9 #10), a plan check says
+/// why it did not start, anything else gives the daemon's message with its hint.
+#[must_use]
+pub fn refusal(label: &str, method: &str, e: &CaptainError) -> Vec<String> {
+    match (method, e.body.code) {
+        ("plan.approve", _) => vec![super::review::refusal(e)],
+        ("plan.check", ErrorCode::Conflict) => {
+            vec!["这棵树已经在检查了，等它的意见出来再按 K".into()]
+        }
+        ("plan.check", ErrorCode::Validation) => vec!["这里没有可检查的拆分：先加子任务".into()],
+        _ => crate::panel::sidebar::error_lines(label, e),
+    }
+}
+
+/// Calls and prompts a plan view sent through the frame, by tag, so their answers come back to it.
+#[derive(Debug, Default)]
+pub struct Tags {
+    prefix: &'static str,
+    prompts: HashMap<String, PromptFor>,
+    /// Call tag → (label, notice on success, method).
+    calls: HashMap<String, (String, String, &'static str)>,
+    seq: u64,
+}
+
+impl Tags {
+    #[must_use]
+    pub fn new(prefix: &'static str) -> Self {
+        Self {
+            prefix,
+            ..Self::default()
+        }
+    }
+
+    fn tag(&mut self, kind: &str) -> String {
+        self.seq += 1;
+        format!("{}{kind}:{}", self.prefix, self.seq)
+    }
+
+    /// The frame's effect for a plan effect.
+    pub fn effect(&mut self, e: PlanEffect) -> Effect {
+        match e {
+            PlanEffect::None | PlanEffect::Unhandled { .. } => Effect::None,
+            PlanEffect::Flash { text, error } => {
+                if error {
+                    Effect::error(vec![text])
+                } else {
+                    Effect::info(text)
+                }
+            }
+            PlanEffect::Call {
+                label,
+                ok,
+                method,
+                params,
+            } => {
+                let tag = self.tag("call");
+                self.calls.insert(tag.clone(), (label.clone(), ok, method));
+                Effect::Call {
+                    label,
+                    method,
+                    params,
+                    confirmed: false,
+                    then: Some(tag),
+                }
+            }
+            PlanEffect::Prompt { label, purpose } => {
+                let tag = self.tag("prompt");
+                self.prompts.insert(tag.clone(), purpose);
+                Effect::Prompt {
+                    label,
+                    tag,
+                    initial: String::new(),
+                }
+            }
+            PlanEffect::Back => Effect::Tab(0),
+        }
+    }
+
+    /// The outcome of one of our calls, in words; `None` when the tag is not ours.
+    pub fn reply(&mut self, tag: &str, result: &Result<Value, CaptainError>) -> Option<Effect> {
+        let (label, ok, method) = self.calls.remove(tag)?;
+        Some(match result {
+            Ok(_) => Effect::info(ok),
+            Err(e) => Effect::error(refusal(&label, method, e)),
+        })
+    }
+
+    /// The text typed into one of our prompts; `None` when the tag is not ours.
+    pub fn prompted(&mut self, tag: &str, text: &str) -> Option<Effect> {
+        let purpose = self.prompts.remove(tag)?;
+        let e = PlanView::submit(&purpose, text);
+        Some(self.effect(e))
+    }
+}
+
+/// Tab 2 of the task page: [`PlanView`] on the tree's own plan data, which it reads through the
+/// frame whenever the daemon's state moves.
+#[derive(Debug)]
+pub struct PlanTab {
+    view: PlanView,
+    feed: super::planfetch::Feed,
+    tags: Tags,
+}
+
+impl Default for PlanTab {
+    fn default() -> Self {
+        Self {
+            view: PlanView::default(),
+            feed: super::planfetch::Feed::new("tab:"),
+            tags: Tags::new("plan:"),
+        }
+    }
+}
+
+impl PlanTab {
+    fn effect(&mut self, e: PlanEffect, sel_before: &str) -> Effect {
+        let out = self.tags.effect(e);
+        // A node picked in the plan tree is the page's selection: tab 1 shows it too.
+        match self.view.tree_sel() {
+            Some(now) if now != sel_before => {
+                Effect::Many(vec![Effect::Select(now.to_owned()), out])
+            }
+            _ => out,
+        }
+    }
+}
+
+impl View for PlanTab {
+    fn title(&self) -> &'static str {
+        "plan"
+    }
+
+    fn draw(&mut self, f: &mut Frame<'_>, area: Rect, _cx: &Cx<'_>) {
+        self.view.draw(f, area, &self.feed.data);
+    }
+
+    fn key(&mut self, key: &KeyEvent, cx: &Cx<'_>) -> Effect {
+        self.view.follow(cx.sel);
+        let e = self.view.key(&self.feed.data, key.code);
+        self.effect(e, cx.sel)
+    }
+
+    fn hints(&self, _cx: &Cx<'_>) -> Vec<String> {
+        vec![self.view.hint().trim().to_owned()]
+    }
+
+    fn mouse(&mut self, m: Mouse, x: u16, y: u16, cx: &Cx<'_>) -> Effect {
+        self.view.follow(cx.sel);
+        match m {
+            Mouse::Click | Mouse::Double => {
+                self.view.click(x, y);
+            }
+            Mouse::WheelDown => self.view.wheel(true),
+            Mouse::WheelUp => self.view.wheel(false),
+            Mouse::Right => {}
+        }
+        self.effect(PlanEffect::None, cx.sel)
+    }
+
+    fn changed(&mut self, cx: &Cx<'_>) -> Effect {
+        self.view.follow(cx.sel);
+        self.feed.changed(cx)
+    }
+
+    fn reply(&mut self, tag: &str, result: Result<Value, CaptainError>, _cx: &Cx<'_>) -> Effect {
+        if let Some(e) = self.tags.reply(tag, &result) {
+            return e;
+        }
+        self.feed.reply(tag, result);
+        Effect::None
+    }
+
+    fn prompted(&mut self, tag: &str, text: String, _cx: &Cx<'_>) -> Effect {
+        self.tags.prompted(tag, &text).unwrap_or(Effect::None)
     }
 }
 
