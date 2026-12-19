@@ -491,15 +491,25 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor((s) => !s.includes('换模型重跑…'));
 
       // Double-click: the keyboard goes to the agent pane; the page shows the selection.
-      click(tui, 'Beta 子任务');
-      click(tui, 'Beta 子任务');
+      const double = () => {
+        click(tui, 'Beta 子任务');
+        click(tui, 'Beta 子任务');
+      };
+      double();
       // The focus moves through the mux, which under load took longer than the fixed 500 ms this
       // waited before. `z` means nothing to the page, so type it until the agent pane echoes it.
+      // The page times a click when it reads it, so a page busy past 400 ms between the two reads
+      // two single clicks (seen once in CI): double-click again then, at most twice.
       const typed = (s: string) => /^> *z+ *$/m.test(s);
-      const end = Date.now() + 15_000;
+      const start = Date.now();
+      let doubles = 1;
       while (!typed(tui.screen())) {
-        if (Date.now() > end)
+        if (Date.now() > start + 15_000)
           throw new Error(`keys never reached the agent pane:\n${tui.screen()}`);
+        if (doubles < 3 && Date.now() > start + doubles * 5_000) {
+          double();
+          doubles += 1;
+        }
         tui.write('z');
         await sleep(300);
       }
