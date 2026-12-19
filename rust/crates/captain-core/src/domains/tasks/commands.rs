@@ -1288,6 +1288,7 @@ impl Core {
                 &[&tasks_json],
             )?;
             execute(conn, "DELETE FROM trials WHERE task_id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
+            crate::domains::wiki::forget_tasks(conn, &tasks_json)?;
             execute(conn, "DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
 
             let log_paths: Vec<String> = runs.iter().map(|r| r.log_path.clone()).collect();
