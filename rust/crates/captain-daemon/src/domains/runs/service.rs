@@ -258,6 +258,7 @@ impl SupervisorHooks for Hooks {
             r.rt.bus.emit(&crate::run_control::PersonTyped {
                 run_id: run_id.to_owned(),
                 text: line,
+                sent: false,
             });
         }
     }
