@@ -1,0 +1,6 @@
+# Asks its terminal what it is a moment after start, as Claude Code does (DA1, XTVERSION, kitty
+# keyboard): by then the agent pane has attached, and the mux answers on the pane's input, which
+# is not the person typing (#345).
+- sleep: 3s
+- print: "\e[c\e[>0q\e[?u"
+- stop: 'Ready.'
