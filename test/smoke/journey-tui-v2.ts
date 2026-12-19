@@ -340,7 +340,7 @@ export async function runTuiJourneyV2(
         id: 'run-node',
         journey: 'Run a task node and talk to its agent',
         title:
-          'Select "Say hello"; its run starts (the scheduler starts it after the approval, else `m` → 启动 run): a real Claude Code fills the agent pane',
+          'Select "Say hello"; its run starts (the scheduler starts it after the approval, else `m` → 启动 run); double-click it: its agent pane shows that run, a real Claude Code',
         expect: `The task window with "Say hello" selected on the page and the agent pane on the right running Claude Code; the agent has answered ${hello.want}.`,
       },
       ['node-done'],
@@ -354,7 +354,18 @@ export async function runTuiJourneyV2(
         else ctx.note('the scheduler started "Say hello" after the approval');
         runId = (await runsOf())[0]?.id ?? '';
         if (runId === '') throw new Error('no run started for "Say hello"');
-        await t.waitFor((s) => answerPattern(hello).test(s), AGENT_REPLY_MS);
+        // The window's agent pane follows the main task (its lead) until a node is double-clicked:
+        // then it shows that node's run and takes the keyboard.
+        await click(t, 'Say hello');
+        await click(t, 'Say hello');
+        await until('"Say hello" to answer in its agent pane', AGENT_REPLY_MS, async () => {
+          const r = (await runsOf()).find((x) => x.id === runId);
+          const sc2 = t.screen();
+          return answerPattern(hello).test(sc2) && r?.state !== 'queued'
+            ? { done: true }
+            : { seen: `${JSON.stringify(r)}\n${sc2}` };
+        });
+        ctx.note(`screen:\n${t.screen()}`);
       },
     );
 
@@ -362,15 +373,12 @@ export async function runTuiJourneyV2(
       {
         id: 'message-agent',
         journey: 'Run a task node and talk to its agent',
-        title: `Double-click "Say hello" (the keyboard goes to the agent pane) and type: "${echo.ask}"`,
+        title: `In its agent pane (the keyboard is there since the double-click), type: "${echo.ask}"`,
         expect: `The agent pane shows the typed message and the agent's answer ${echo.want}.`,
       },
       ['run-node'],
       async () => {
         const t = need();
-        await click(t, 'Say hello');
-        await click(t, 'Say hello');
-        await sleep(800);
         await type(t, echoMessage(sc));
         await sleep(300);
         t.write(ENTER);
