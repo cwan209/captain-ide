@@ -105,5 +105,25 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust' || IMPL !== 'rust'
       expect(all[mine]).not.toContain('from elsewhere');
       pane.kill();
     });
+
+    test('asking for the dock leaves the terminal Captain alone', async () => {
+      // Production's mode: Captain is a terminal from the start (test mode defaults to the dock).
+      const w = await world({
+        agents: { captain: 'captain' },
+        env: { CAPTAIN_CAPTAIN_TERMINAL: '1' },
+      });
+      await w.capJson`captain send ${'hello'}`;
+      const run = await terminal(w);
+      // A client that still asks for the dock (the web did) used to kill the pane's session and
+      // resume it headless. In terminal mode there is no dock: nothing changes.
+      const r = await w.capJson<Status>`captain terminal --no-on`;
+      expect(r.mode).toBe('terminal');
+      expect(r.run?.id).toBe(run.id);
+      await new Promise((res) => setTimeout(res, 1000));
+      const s = await w.capJson<Status>`captain status`;
+      expect(s.mode).toBe('terminal');
+      expect(s.run?.id).toBe(run.id);
+      expect(s.run?.endedAt).toBeNull();
+    });
   },
 );

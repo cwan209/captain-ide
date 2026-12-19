@@ -1063,6 +1063,12 @@ impl Captain {
             // messages are not held while the cursor sits in its pane (supervisor `direct`).
             return Ok(json!({ "run": self.runs.get(&run.id)?, "mode": self.mode() }));
         }
+        // Captain always lives in its terminal here: no dock to go back to. Leaving the state as
+        // it is keeps the TUI's Captain pane alive when some client still asks for the dock
+        // (the web dock did, and killed the pane's session).
+        if self.opts.terminal_default {
+            return Ok(json!({ "run": live, "mode": self.mode() }));
+        }
         if let Some(l) = &live
             && self.mode() == Mode::Headless
         {
