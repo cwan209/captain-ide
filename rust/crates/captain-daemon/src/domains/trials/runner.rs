@@ -424,6 +424,8 @@ impl Trials {
         let me = Arc::clone(self);
         let verifier_run = verifier_run.to_owned();
         tokio::spawn(async move {
+            // Mid-turn after its verdict: stopped outright, it would never report its cost.
+            me.wind_down(&verifier_run).await;
             me.stop_quietly(&verifier_run).await;
             let res = async {
                 let full = me.trial(&trial_id)?;

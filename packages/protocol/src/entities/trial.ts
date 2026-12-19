@@ -68,6 +68,10 @@ export const TrialVariantViewSchema = TrialVariantSchema.extend({
     })
     .nullable(),
   costUsd: z.number().nonnegative().nullable(),
+  /** The variant's share of the budget, its `--max-budget-usd` (1.23.0). */
+  capUsd: z.number().nonnegative().optional(),
+  /** Spent past its cap: Claude checks the cap only when a turn ends (1.23.0, §21.4). */
+  overCap: z.boolean().optional(),
   durationSec: z.number().nonnegative().nullable(),
   turns: z.int().nonnegative().nullable(),
   asks: z.int().nonnegative(),

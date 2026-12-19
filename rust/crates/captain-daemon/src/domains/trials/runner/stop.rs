@@ -9,7 +9,7 @@ use super::{
 impl Trials {
     /// A working headless run reports its cost only when its turn ends: interrupt it and give it
     /// a moment to do so, or a stopped variant would count as free against the daily cap.
-    async fn wind_down(&self, run_id: &str) {
+    pub(super) async fn wind_down(&self, run_id: &str) {
         let working = |me: &Self| {
             me.store
                 .query(|c| c.run_get(run_id))
