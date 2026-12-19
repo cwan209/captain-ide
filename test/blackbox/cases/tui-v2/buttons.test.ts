@@ -44,14 +44,14 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       // The menu's items are buttons too; its prompt is answered with the bar's ✅.
       await press(p, '[🧰 操作 m]');
-      await press(p, '➕ 加子任务…');
+      await press(p, '🌱 加子任务…');
       await p.waitFor('下加子任务');
       p.write('点出来的子任务');
       await press(p, '[✅ 确定 ⏎]');
       await p.waitFor('点出来的子任务');
 
       // ❌ drops a prompt like Esc.
-      await press(p, '[➕ 子任务 +]');
+      await press(p, '[🌱 子任务 +]');
       await p.waitFor('下加子任务');
       p.write('不要了');
       await press(p, '[❌ 取消 Esc]');
