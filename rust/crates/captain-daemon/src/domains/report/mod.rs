@@ -2,15 +2,30 @@
 //! (runs, asks, worktree events) give the frame; each run's session log, read back through its
 //! adapter, gives the model turns and tool calls inside it.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+pub mod build;
+pub mod hints;
+pub mod model;
+#[cfg(test)]
+mod tests;
 
-use captain_adapters::{Adapter, ClaudeCode};
-use captain_protocol::{CaptainError, ErrorCode};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use captain_adapters::{Adapter, ClaudeCode, SessionStep};
+use captain_core::domains::asks::AskListParams;
+use captain_core::domains::runs::RunListParams;
+use captain_core::domains::tasks::TaskTreeParams;
+use captain_core::{Ask, Run, Task};
+use captain_protocol::CaptainError;
 use serde::Deserialize;
-use serde_json::Value;
 
-use crate::domain::{Call, Domain, Registry};
+use self::build::{DEFAULT_MAX_SEGMENTS, RunInput, TaskInput, build_run, build_tasks};
+use self::hints::{RunView, hints};
+use self::model::TaskReport;
+use crate::bus::Subscription;
+use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -21,13 +36,15 @@ pub struct ReportParams {
     pub max_segments_per_run: Option<usize>,
 }
 
+/// Where an ended run's steps are kept, so the report outlives the agent's own log cleanup.
+const STEPS_FILE: &str = "steps.json";
+const PAGE: i64 = 200;
+
 pub struct Report {
-    #[allow(dead_code)]
     rt: Arc<Runtime>,
-    #[allow(dead_code)]
     store: Arc<Store>,
-    #[allow(dead_code)]
     adapters: BTreeMap<String, Arc<dyn Adapter>>,
+    subs: Mutex<Vec<Subscription>>,
 }
 
 impl std::fmt::Debug for Report {
@@ -45,14 +62,182 @@ impl Report {
             rt,
             store,
             adapters,
+            subs: Mutex::new(Vec::new()),
         })
     }
 
-    pub fn report(&self, _p: &ReportParams) -> Result<Value, CaptainError> {
-        Err(CaptainError::new(
-            ErrorCode::Internal,
-            "task.report is not built yet",
-        ))
+    /// Keep an ended run's steps now: the agent's own log may be cleaned up before anyone asks.
+    fn on_run_changed(self: &Arc<Self>, run: &Run) {
+        if run.ended_at.is_none() || run.session_ref.is_none() {
+            return;
+        }
+        let me = Arc::clone(self);
+        let run = run.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = me.steps_of(&run);
+        });
+    }
+
+    pub fn report(&self, p: &ReportParams) -> Result<TaskReport, CaptainError> {
+        let now = self.rt.clock.now_ms();
+        let tasks = self.subtree(&p.id)?;
+        let root_id = tasks.first().map(|t| t.task.id.clone()).unwrap_or_default();
+        let mut inputs = Vec::new();
+        for t in &tasks {
+            let asks = self.asks_of(&t.task.id)?;
+            for run in self.runs_of(&t.task.id)? {
+                let steps = self.steps_of(&run);
+                let mine = asks
+                    .iter()
+                    .filter(|a| a.run_id.as_deref() == Some(run.id.as_str()))
+                    .cloned()
+                    .collect();
+                inputs.push(RunInput {
+                    run,
+                    steps,
+                    asks: mine,
+                });
+            }
+        }
+        inputs.sort_by(|a, b| a.run.created_at.cmp(&b.run.created_at));
+        let max = p.max_segments_per_run.unwrap_or(DEFAULT_MAX_SEGMENTS);
+        let built: Vec<_> = inputs.iter().map(|i| build_run(i, now, max)).collect();
+        let runs: Vec<_> = built.iter().map(|(r, _)| r.clone()).collect();
+        let report_tasks = build_tasks(&tasks, &runs, now);
+        let by_id: HashMap<&str, &Task> = tasks
+            .iter()
+            .map(|t| (t.task.id.as_str(), &t.task))
+            .collect();
+        let views: Vec<RunView<'_>> = built
+            .iter()
+            .map(|(r, segs)| RunView {
+                run: r,
+                segs,
+                task: r.task_id.as_deref().and_then(|id| by_id.get(id).copied()),
+            })
+            .collect();
+        let hints = hints(&views, report_tasks.first());
+        Ok(TaskReport {
+            root_id,
+            generated_at: crate::clock::iso_from_ms(now),
+            tasks: report_tasks,
+            runs,
+            hints,
+        })
+    }
+
+    /// The task and its descendants, depth first, parents before children.
+    fn subtree(&self, id: &str) -> Result<Vec<TaskInput>, CaptainError> {
+        let root = self.store.query(|c| c.task_get(id))?;
+        let root_id = root.task.task.id.clone();
+        let tree = self.store.query(|c| {
+            c.task_tree(&TaskTreeParams {
+                root_id: Some(root_id.clone()),
+                depth: None,
+                include_archived: Some(true),
+            })
+        })?;
+        let mut kids: HashMap<Option<String>, Vec<Task>> = HashMap::new();
+        for n in tree.nodes {
+            kids.entry(n.task.parent_id.clone())
+                .or_default()
+                .push(n.task);
+        }
+        for v in kids.values_mut() {
+            v.sort_by(|a, b| a.ord.total_cmp(&b.ord));
+        }
+        let mut out = Vec::new();
+        let mut stack = vec![(root.task.task, 0u64)];
+        while let Some((t, depth)) = stack.pop() {
+            if let Some(children) = kids.remove(&Some(t.id.clone())) {
+                for c in children.into_iter().rev() {
+                    stack.push((c, depth + 1));
+                }
+            }
+            out.push(TaskInput { task: t, depth });
+        }
+        Ok(out)
+    }
+
+    fn runs_of(&self, task_id: &str) -> Result<Vec<Run>, CaptainError> {
+        let mut out = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = self.store.query(|c| {
+                c.run_list(&RunListParams {
+                    task_id: Some(task_id.to_owned()),
+                    cursor: cursor.clone(),
+                    limit: Some(PAGE),
+                    ..RunListParams::default()
+                })
+            })?;
+            out.extend(page.items);
+            match page.next_cursor {
+                Some(c) => cursor = Some(c),
+                None => return Ok(out),
+            }
+        }
+    }
+
+    fn asks_of(&self, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
+        let mut out = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = self.store.query(|c| {
+                c.ask_list(&AskListParams {
+                    task_id: Some(task_id.to_owned()),
+                    cursor: cursor.clone(),
+                    limit: Some(PAGE),
+                    ..AskListParams::default()
+                })
+            })?;
+            out.extend(page.items);
+            match page.next_cursor {
+                Some(c) => cursor = Some(c),
+                None => return Ok(out),
+            }
+        }
+    }
+
+    /// The run's session steps: kept ones for an ended run, else read from the agent's log (and
+    /// kept once the run has ended).
+    fn steps_of(&self, run: &Run) -> Option<Vec<SessionStep>> {
+        let dir = self.rt.config.runs_dir.join(&run.id);
+        let kept = dir.join(STEPS_FILE);
+        if run.ended_at.is_some()
+            && let Ok(text) = std::fs::read_to_string(&kept)
+            && let Ok(steps) = serde_json::from_str::<Vec<SessionStep>>(&text)
+        {
+            return Some(steps);
+        }
+        let adapter = self.adapters.get(&run.adapter)?;
+        let session = run.session_ref.as_deref()?;
+        // The agent sees the resolved directory (macOS: /var → /private/var).
+        let mut paths = Vec::new();
+        if let Ok(real) = std::fs::canonicalize(&run.cwd) {
+            let real = real.display().to_string();
+            paths.extend(adapter.session_log_paths(self.rt.config.vars(), &real, session));
+        }
+        paths.extend(adapter.session_log_paths(self.rt.config.vars(), &run.cwd, session));
+        let text = paths.iter().find_map(|p| std::fs::read_to_string(p).ok())?;
+        let steps = adapter.session_steps(&text);
+        if run.ended_at.is_some() {
+            keep(&dir, &kept, &steps);
+        }
+        Some(steps)
+    }
+}
+
+fn keep(dir: &Path, file: &PathBuf, steps: &[SessionStep]) {
+    if !dir.is_dir() {
+        return;
+    }
+    let Ok(text) = serde_json::to_string(steps) else {
+        return;
+    };
+    let tmp = file.with_extension("json.tmp");
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -67,5 +252,26 @@ impl Domain for Report {
             me.report(&p)
         })?;
         Ok(())
+    }
+
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let me = Arc::clone(&self);
+        let sub = self
+            .rt
+            .bus
+            .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
+        self.subs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sub);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        self.subs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        Box::pin(async {})
     }
 }
