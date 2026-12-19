@@ -232,6 +232,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       ]),
     ),
     ...ghEnv,
+    // The Rust daemon runs Captain as interactive Claude in a pty (V2-RUST §5), which test mode
+    // turns off unless asked. Test what ships; a case that still needs the old dock sets it to 0.
+    ...(IMPL === 'rust' ? { CAPTAIN_CAPTAIN_TERMINAL: '1' } : {}),
     ...opts.env,
   };
 

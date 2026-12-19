@@ -478,6 +478,9 @@ class FakeAgent {
         // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
         // Headless runs get their first message on stdin, and the steps answer that one.
         const first = this.args.prompt !== null || this.headless ? await this.nextInput() : null;
+        // An interactive session's prompt opens its first turn just as a headless first message
+        // does: a script that branches must see it, not wait for a second message (v2 Captain).
+        if (first && !this.headless) this.openInput = first;
         await this.steps(this.script.steps);
         // Headless: every message gets a result, even when the script never says `stop`.
         if (this.headless && this.inTurn)

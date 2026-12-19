@@ -30,7 +30,13 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 20_000)
 
 describe.skipIf(!realDaemonAvailable())('captain dock', () => {
   test('first message starts Captain; it says something through the CLI; kill -9 → resumed, history intact', async () => {
-    const w = await world({ agents: { captain: 'captain', worker: 'complete-task' } });
+    // The headless dock: v2 Captain is a terminal (terminal-default.test.ts), so this pins the old
+    // mode until its recovery and `captain say` checks are rewritten for the terminal
+    // (test/blackbox/V2-REVIEW.md).
+    const w = await world({
+      agents: { captain: 'captain', worker: 'complete-task' },
+      env: { CAPTAIN_CAPTAIN_TERMINAL: '0' },
+    });
     expect((await w.capJson<Status>`captain status`).mode).toBe('off');
 
     const sent = await w.capJson<{ runId: string; outcome: string }>`captain send ${'hello'}`;

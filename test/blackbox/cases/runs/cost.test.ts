@@ -34,7 +34,12 @@ const runCost = async (w: World, id: string) =>
 
 describe.skipIf(!realDaemonAvailable())('cost per task and tree', { timeout: 90_000 }, () => {
   test("two children's runs add up on the parent; Captain's spend stays apart", async () => {
-    const w = await world({ agents: { captain: 'captain', worker: 'spend' } });
+    // Pinned to the headless dock: its Captain cost is exact, from stream-json. A terminal Captain's
+    // is an estimate from its statusLine and has no case yet (test/blackbox/V2-REVIEW.md).
+    const w = await world({
+      agents: { captain: 'captain', worker: 'spend' },
+      env: { CAPTAIN_CAPTAIN_TERMINAL: '0' },
+    });
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;
     const kids: Task[] = [];
     for (const title of ['Pick a store', 'Wire it in']) {
