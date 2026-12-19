@@ -35,6 +35,8 @@ pub struct StartRunRequest {
     pub resume: Option<Resume>,
     /// A pty even for a headless role.
     pub interactive: bool,
+    /// Headless even for a role that gets a pty (a trial variant's worker, §21.2).
+    pub headless: bool,
     /// Set when the run is one variant of a model trial (§21).
     pub trial: Option<captain_core::domains::runs::RunTrial>,
 }
@@ -54,6 +56,7 @@ impl StartRunRequest {
             adapter: None,
             resume: None,
             interactive: false,
+            headless: false,
             trial: None,
         }
     }
@@ -93,6 +96,12 @@ pub trait RunControl: Send + Sync {
         text: &'a str,
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>>;
+
+    /// Interrupt a headless run's turn, so it reports what it spent (a trial stop, §21.4). True
+    /// when delivered. Default: nothing to interrupt.
+    fn interrupt_run<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
+        Box::pin(async { Ok(false) })
+    }
 
     /// A permission ask whose hook still waits for the person's decision (TS
     /// `RunsService.isAwaitingApproval`).

@@ -46,9 +46,23 @@ impl Adapter for FakeAgent {
             .ok()
             .and_then(|v| v.as_str().map(str::to_uppercase))
             .unwrap_or_default();
+        // A script per model first (`FAKE_AGENT_SCRIPT_WORKER_SONNET`), so the variants of one
+        // trial can behave differently.
+        let model: String = spec
+            .model
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         let script = self
             .host_env
-            .get(&format!("FAKE_AGENT_SCRIPT_{role}"))
+            .get(&format!("FAKE_AGENT_SCRIPT_{role}_{model}"))
+            .or_else(|| self.host_env.get(&format!("FAKE_AGENT_SCRIPT_{role}")))
             .cloned()
             .unwrap_or_else(|| "default".to_owned());
         let mut args = vec![self.entry.clone(), "--script".into(), script];

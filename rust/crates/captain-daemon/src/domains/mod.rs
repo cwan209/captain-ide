@@ -20,6 +20,7 @@ pub mod subscriptions;
 pub mod system;
 pub mod tasks;
 pub mod text;
+pub mod trials;
 pub mod verify;
 pub mod wiring;
 pub mod workspace_config;

@@ -15,6 +15,7 @@ use super::scheduler::{
 };
 use super::system::AgentLimits;
 use super::tasks::Tasks;
+use super::trials::Trials;
 use super::verify::Verify;
 use super::workspace_config;
 use crate::daemon::Daemon;
@@ -41,6 +42,7 @@ pub struct TaskDomains {
     pub worker_handover: Arc<WorkerHandover>,
     pub code: Arc<Code>,
     pub reply_style: Arc<ReplyStylePolicy>,
+    pub trials: Arc<Trials>,
 }
 
 impl TaskDomains {
@@ -105,6 +107,8 @@ impl TaskDomains {
         let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
         let code = Code::new(Arc::clone(store), Arc::clone(&worktrees));
         let reply_style = ReplyStylePolicy::new(Arc::clone(rt), Arc::clone(store));
+        let trials = Trials::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
+        verify.plug_trials(Arc::clone(&trials));
         Self {
             worktrees,
             asks,
@@ -122,6 +126,7 @@ impl TaskDomains {
             worker_handover,
             code,
             reply_style,
+            trials,
         }
     }
 
@@ -143,6 +148,7 @@ impl TaskDomains {
             Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
             Arc::clone(&self.code) as Arc<dyn Domain>,
             Arc::clone(&self.reply_style) as Arc<dyn Domain>,
+            Arc::clone(&self.trials) as Arc<dyn Domain>,
         ]
     }
 

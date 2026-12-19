@@ -1,0 +1,265 @@
+// M5 #41 line D1: a trial runs one leaf task as N variants (model × effort) from the same frozen
+// brief and commit, each headless in its own worktree and branch, each checked by the same verify
+// commands and verifier model; the task itself is untouched until a variant is picked (§21.2–§21.4).
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Ask, Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { checkInvariants } from '../../invariants.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+async function until(what: string, fn: () => Promise<boolean>, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+/** Git with no GIT_* from the caller: a hook's GIT_DIR must never point this at the real repo. */
+function git(cwd: string, ...args: string[]): string {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+  ) as Record<string, string>;
+  return execFileSync('git', args, { cwd, stdio: 'pipe', env }).toString().trim();
+}
+
+interface VariantView {
+  variant: number;
+  model: string;
+  effort: string | null;
+  run: string | null;
+  outcome: string;
+  verify: {
+    commands: string | null;
+    verdict: string | null;
+    passed: number | null;
+    total: number | null;
+  };
+  costUsd: number | null;
+  durationSec: number | null;
+  turns: number | null;
+  asks: number | null;
+  diff: { files: number | null; insertions: number | null; deletions: number | null };
+  branch: string;
+}
+
+interface TrialView {
+  trial: string;
+  task: string;
+  state: string;
+  budgetUsd: number;
+  spentUsd: number;
+  verifier: string;
+  variants: VariantView[];
+}
+
+interface Started {
+  trial: { id: string; state: string } | null;
+  estimate: { basis: string; samples: number };
+  ask: Ask | null;
+}
+
+const show = (w: World, id: string) => w.capJson<TrialView>`trial show ${id}`;
+
+async function leafTask(w: World, title = 'Add a greeting'): Promise<Task> {
+  const { task } = await w.capJson<{
+    task: Task;
+  }>`task new ${title} --brief ${'write work.txt'} --acceptance ${'work.txt exists'}`;
+  return task;
+}
+
+function config(w: World, cfg: Record<string, unknown>): void {
+  writeFileSync(join(w.home, 'config.json'), JSON.stringify(cfg));
+}
+
+describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
+  'trial lifecycle',
+  { timeout: 180_000 },
+  () => {
+    test('variants run apart, are verified by one verifier, and the task stays as it was', async () => {
+      const w = await world({
+        agents: {
+          worker_sonnet: 'trial-work',
+          worker_haiku: 'trial-overspend',
+          verifier: 'verify-pass',
+        },
+      });
+      config(w, { verify: { commands: ['test -f work.txt'] } });
+      const task = await leafTask(w);
+
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet:medium,haiku'} --budget ${'2'} --verifier ${'opus'}`;
+      expect(started.ask).toBeNull();
+      expect(started.estimate.basis).toBe('none');
+      const id = started.trial?.id ?? '';
+      expect(id).toMatch(/^tr_/);
+
+      await until(
+        'the trial to be done',
+        async () => (await show(w, id)).state === 'done',
+        120_000,
+      );
+      const view = await show(w, id);
+      expect(view).toMatchObject({ task: task.id, budgetUsd: 2, verifier: 'opus' });
+
+      const [a, b] = view.variants;
+      expect(a).toMatchObject({
+        variant: 1,
+        model: 'sonnet',
+        effort: 'medium',
+        outcome: 'finished',
+        verify: { commands: 'pass', verdict: 'pass', passed: 2, total: 2 },
+        branch: `captain/${task.id}-try-1`,
+      });
+      // work.txt and guard.txt, committed on the variant's own branch.
+      expect(a?.diff.files).toBe(2);
+      expect(a?.costUsd).toBeGreaterThan(0.19);
+      expect(a?.turns).toBeGreaterThanOrEqual(1);
+      expect(b).toMatchObject({
+        variant: 2,
+        model: 'haiku',
+        outcome: 'over_budget',
+        branch: `captain/${task.id}-try-2`,
+      });
+      expect(b?.verify.verdict).toBeNull();
+      // The budget is split: each variant is capped at $1, and the spend adds up across variants.
+      expect(view.spentUsd).toBeGreaterThan(1);
+
+      // The worker ran headless, in its variant worktree, with the trial on its run.
+      const worker = (
+        await w.capJson<{
+          run: Run & { trialId?: string; variant?: number };
+        }>`run get ${a?.run ?? ''}`
+      ).run;
+      expect(worker).toMatchObject({ trialId: id, variant: 1, role: 'worker', model: 'sonnet' });
+      expect(worker.cwd.endsWith(`${task.id}-try-1`)).toBe(true);
+
+      // A variant may not change its task: the hand-over it tried was refused.
+      expect(git(w.repo, 'show', `captain/${task.id}-try-1:guard.txt`)).toBe('refused');
+      expect(git(w.repo, 'show', `captain/${task.id}-try-1:work.txt`)).toContain(task.id);
+      const after = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+      expect(after.intent).toBe(task.intent);
+      // The verifier's verdict is the variant's, not the task's.
+      expect((await w.capJson<{ items: unknown[] }>`verdict list ${task.id}`).items).toEqual([]);
+
+      // The verifier was the trial's model for both checks, and saw no model name.
+      const runs = (await w.capJson<{ items: Run[] }>`run list --task-id ${task.id} --limit 20`)
+        .items;
+      const verifiers = runs.filter((r) => r.role === 'verifier');
+      expect(verifiers.map((r) => r.model)).toEqual(['opus']);
+
+      const listed = await w.capJson<{
+        items: { id: string; state: string }[];
+      }>`trial list --task-id ${task.id}`;
+      expect(listed.items.map((t) => [t.id, t.state])).toEqual([[id, 'done']]);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
+    test('dry run estimates; caps, presets and leaf-only are enforced', async () => {
+      const w = await world({ agents: { worker: 'trial-work' } });
+      config(w, {
+        trials: { dailyBudgetUsd: 3, presets: { solo: { variants: ['haiku'], budgetUsd: 1 } } },
+      });
+      const task = await leafTask(w);
+
+      const dry = await w.capJson<Started>`trial start ${task.id} --preset ${'solo'} --dry-run`;
+      expect(dry).toMatchObject({
+        trial: null,
+        ask: null,
+        estimate: { basis: 'none', samples: 0 },
+      });
+      expect((await w.capJson<{ items: unknown[] }>`trial list`).items).toEqual([]);
+
+      const over =
+        await w.cap`trial start ${task.id} --variants ${'sonnet'} --budget ${'5'} --json`;
+      expect(over.code).toBe(7);
+      expect(over.envelope?.ok).toBe(false);
+      if (over.envelope?.ok === false) {
+        expect(over.envelope.error.data).toMatchObject({ reason: 'daily_budget', remainingUsd: 3 });
+      }
+
+      const five =
+        await w.cap`trial start ${task.id} --variants ${'a,b,c,d,e'} --budget ${'1'} --json`;
+      expect(five.code).toBe(7);
+      const noBudget = await w.cap`trial start ${task.id} --variants ${'sonnet'} --json`;
+      expect(noBudget.code).toBe(7);
+
+      await w.capJson`task new ${'Child'} --parent ${task.id}`;
+      const parent = await w.cap`trial start ${task.id} --preset ${'solo'} --json`;
+      expect(parent.code).toBe(7);
+
+      const presets = await w.capJson<{
+        presets: Record<string, unknown>;
+        spentTodayUsd: number;
+        remainingUsd: number;
+      }>`trial presets`;
+      expect(Object.keys(presets.presets)).toEqual(['solo']);
+      expect(presets).toMatchObject({ spentTodayUsd: 0, remainingUsd: 3 });
+    });
+
+    test('stop ends the running variants as stopped and keeps what they spent', async () => {
+      const w = await world({ agents: { worker: 'trial-slow' } });
+      const task = await leafTask(w);
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet,haiku'} --budget ${'2'}`;
+      const id = started.trial?.id ?? '';
+      // Headless Claude reports its cost only when a turn ends, so wait for both to be at work.
+      await until('both variants to work', async () => {
+        const runs = (await show(w, id)).variants.map((v) => v.run);
+        if (runs.some((r) => r === null)) return false;
+        for (const r of runs) {
+          const run = (await w.capJson<{ run: Run }>`run get ${r ?? ''}`).run;
+          if (run.state !== 'working') return false;
+        }
+        return true;
+      });
+      const stopped = await w.capJson<{ trial: { state: string } }>`trial stop ${id}`;
+      expect(stopped.trial.state).toBe('stopped');
+      const view = await show(w, id);
+      expect(view.variants.map((v) => v.outcome)).toEqual(['stopped', 'stopped']);
+      expect(view.spentUsd).toBeGreaterThanOrEqual(0.2);
+      for (const v of view.variants) {
+        await w.capJson`wait --any ${v.run ?? ''}:exited,killed --timeout 30s`;
+      }
+      // A stopped trial no longer holds the task: a new one may start.
+      const again =
+        await w.cap`trial start ${task.id} --variants ${'sonnet'} --budget ${'1'} --dry-run --json`;
+      expect(again.code).toBe(0);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
+    test("a variant's question names its trial and holds the variant until answered", async () => {
+      const w = await world({ agents: { worker: 'trial-asks' } });
+      const task = await leafTask(w);
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet'} --budget ${'1'}`;
+      const id = started.trial?.id ?? '';
+      let ask: Ask | undefined;
+      await until('the variant to ask', async () => {
+        ask = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items[0];
+        return ask !== undefined;
+      });
+      expect(ask?.body).toMatch(/^\[trial tr_[0-9a-f]{8}\] Which port/);
+      // Idle with its question open, the variant is not over.
+      await new Promise((r) => setTimeout(r, 1500));
+      expect((await show(w, id)).state).toBe('running');
+      await w.capJson`trial stop ${id}`;
+      expect((await show(w, id)).variants[0]?.outcome).toBe('stopped');
+    });
+
+    test('a running trial refuses a second one on the same task', async () => {
+      const w = await world({ agents: { worker: 'trial-slow' } });
+      const task = await leafTask(w);
+      const first =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet'} --budget ${'1'}`;
+      const second =
+        await w.cap`trial start ${task.id} --variants ${'haiku'} --budget ${'1'} --json`;
+      expect(second.code).toBe(4);
+      await w.capJson`trial stop ${first.trial?.id ?? ''}`;
+    });
+  },
+);
