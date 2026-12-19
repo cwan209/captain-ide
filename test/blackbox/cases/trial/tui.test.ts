@@ -103,6 +103,11 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust' || CLI_IMPL !== 'rust'
       ).toHaveLength(0);
       tui.write('\r');
       await tui.waitFor('开始了');
+      // Agents wait on a trial the same way (§21.3): `capi wait --any tr_x:done`.
+      const started = await w.capJson<{ items: { id: string }[] }>`trial list --task-id ${task.id}`;
+      const trialId = started.items[0]?.id ?? '';
+      expect(trialId).toMatch(/^tr_/);
+      await w.capJson`wait --any ${`${trialId}:done`} --timeout 90s`;
 
       // Both variants end, are verified, and show side by side.
       s = await tui.waitFor((x) => x.includes('跑完了，待选'), 120_000);
