@@ -88,7 +88,10 @@ Luke 现在的安装不是发布包，而是 LaunchAgent `dev.captain.daemon` �
 ## 4.2 风险
 
 - **副本上启动 daemon 会杀真进程**：两个实现的 reconcile 都会按库里记录的 pid + 启动时间去杀上一个 daemon 的 agent。
-  副本里记的就是正在跑的进程。演练脚本清空了这些列、去掉了 `proc.json`；**任何人手工拷库起 daemon 都必须先做同样的事**。
+  副本里记的就是正在跑的进程。演练脚本清空了这些列、去掉了 `proc.json`。
+  Rust daemon 现在另有一道防护：只对命令行里带着**本 home 下这个 run 目录**的进程发信号（每个 agent 都带 `--settings <runDir>/…`，
+  TS 起的也一样，所以真切换时 Rust 仍能收拾 TS 留下的 agent），对不上就记一条 warn、不杀（黑盒 `runs/copied-home`）。
+  冻结的 TS daemon 没有这道防护，**用 TS 跑副本前必须先清 pid**。
 - **connectors 的 token 不能拷**：refresh token 会轮换，副本刷新一次真安装就要重新登录。脚本不拷 `secrets/`。
 
 ## 4. 演练结果
