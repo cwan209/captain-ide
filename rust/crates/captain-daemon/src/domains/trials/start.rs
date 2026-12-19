@@ -60,7 +60,7 @@ fn hash(text: &str) -> String {
 }
 
 /// Yes, in the words a person types into an ask.
-fn is_yes(answer: &str) -> bool {
+pub(crate) fn is_yes(answer: &str) -> bool {
     let a = answer.trim().to_lowercase();
     [
         "yes", "y", "ok", "okay", "allow", "approve", "approved", "go", "是", "好", "可以",
