@@ -138,6 +138,12 @@ fn variants_end_then_trial_is_done_and_recorded() {
     );
     let (avg, n) = core.trial_avg_cost(None).unwrap();
     assert_eq!((avg, n), (Some(1.0), 2));
+    // Split by model: a cheap model is not priced like an expensive one.
+    let by = |m, e| core.trial_avg_cost_for(m, e, None).unwrap();
+    assert_eq!(by(Some("opus"), None), (Some(1.5), 1));
+    assert_eq!(by(Some("sonnet"), Some("high")), (Some(0.5), 1));
+    assert_eq!(by(Some("sonnet"), Some("low")), (None, 0));
+    assert_eq!(by(Some("haiku"), None), (None, 0));
     assert!((core.trial_spent_since("2026-12-19T00:00:00.000Z").unwrap() - 2.0).abs() < 1e-9);
 
     let picked = core

@@ -10,6 +10,7 @@ impl Trials {
         let full = self.trial(r)?;
         let mut spent = 0.0;
         let mut variants = Vec::new();
+        let cap = budget::per_variant_cap(full.trial.budget_usd, full.variants.len());
         for v in &full.variants {
             // A running variant's cost is its run's so far.
             let cost = v.cost_usd.or_else(|| {
@@ -33,6 +34,9 @@ impl Trials {
                     "total": v.total,
                 })),
                 "costUsd": cost,
+                "capUsd": cap,
+                // A cent of slack: Claude's figure and the cap are both rounded.
+                "overCap": cost.is_some_and(|c| c > cap + 0.005),
                 "durationSec": v.duration_sec,
                 "turns": v.turns,
                 "asks": v.asks,

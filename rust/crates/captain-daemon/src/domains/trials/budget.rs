@@ -260,8 +260,8 @@ pub fn remaining(cfg: &TrialsConfig, spent_usd: f64) -> f64 {
     (cfg.daily_budget_usd - spent_usd).max(0.0)
 }
 
-/// The dry-run estimate (§21.3): average cost per variant of finished trials on tasks of the same
-/// size, else nothing to go on. One entry per variant: history is not split by model yet.
+/// The dry-run estimate (§21.3): each variant's average cost in finished trials, matched as
+/// closely as history allows (`Trials::estimate_for`), else nothing to go on.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Estimate {
@@ -271,28 +271,43 @@ pub struct Estimate {
     pub basis: &'static str,
 }
 
+/// One average for every variant.
 #[must_use]
 pub fn estimate(avg: Option<f64>, samples: i64, variants: usize) -> Estimate {
-    match avg {
-        Some(a) if samples > 0 => {
-            // The total is the sum of the per-variant figures as shown, so the card's numbers
-            // add up (1.23 × 3 is 3.69, not round(3.702) = 3.70).
-            let each = round_cents(a);
-            #[allow(clippy::cast_precision_loss)]
-            let total = each * variants as f64;
-            Estimate {
-                per_variant_usd: vec![Some(each); variants],
-                total_usd: Some(round_cents(total)),
-                samples,
-                basis: "history",
-            }
-        }
-        _ => Estimate {
-            per_variant_usd: vec![None; variants],
+    estimate_each(&vec![(avg, samples); variants])
+}
+
+/// `(average, samples)` per variant. The total is the sum of the per-variant figures as shown,
+/// so the card's numbers add up (1.23 × 3 is 3.69, not round(3.702) = 3.70); it is known only
+/// when every variant has history.
+#[must_use]
+pub fn estimate_each(found: &[(Option<f64>, i64)]) -> Estimate {
+    let per: Vec<Option<f64>> = found
+        .iter()
+        .map(|&(a, n)| a.filter(|_| n > 0).map(round_cents))
+        .collect();
+    let samples = found
+        .iter()
+        .filter(|(a, _)| a.is_some())
+        .map(|(_, n)| *n)
+        .sum();
+    if per.iter().all(Option::is_none) {
+        return Estimate {
+            per_variant_usd: per,
             total_usd: None,
             samples: 0,
             basis: "none",
-        },
+        };
+    }
+    let total = per
+        .iter()
+        .try_fold(0.0, |t, v| v.map(|v| t + v))
+        .map(round_cents);
+    Estimate {
+        per_variant_usd: per,
+        total_usd: total,
+        samples,
+        basis: "history",
     }
 }
 
@@ -396,6 +411,12 @@ mod tests {
         let err = check_estimate(&past, 2.0, 10.0).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Validation);
         assert!(check_estimate(&past, 5.0, 2.5).is_err());
+        let mixed = estimate_each(&[(Some(1.0), 3), (Some(0.004), 2)]);
+        assert_eq!(mixed.per_variant_usd, vec![Some(1.0), Some(0.0)]);
+        assert_eq!(mixed.total_usd, Some(1.0));
+        assert_eq!(mixed.samples, 5);
+        let partial = estimate_each(&[(Some(1.0), 3), (None, 0)]);
+        assert_eq!((partial.total_usd, partial.basis), (None, "history"));
         let e = estimate(Some(1.234), 4, 3);
         assert_eq!(e.per_variant_usd, [Some(1.23); 3]);
         assert_eq!(e.total_usd, Some(3.69));
