@@ -173,7 +173,7 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
     let width = menu
         .items
         .iter()
-        .map(|a| a.label().width() + 4)
+        .map(|a| a.label().width() + 7)
         .max()
         .unwrap_or(10)
         .min(within.width as usize);
@@ -200,7 +200,10 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         } else {
             Style::default()
         };
-        lines.push(Line::styled(format!(" {} ", a.label()), style));
+        lines.push(Line::styled(
+            format!(" {} {} ", a.emoji(), a.label()),
+            style,
+        ));
     }
     f.render_widget(Clear, r);
     f.render_widget(
