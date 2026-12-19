@@ -20,6 +20,8 @@ pub struct TreeView {
     folded: HashSet<String>,
     /// Row y → node id, from the last draw.
     hits: Vec<(u16, String)>,
+    /// The plan review card (T2) on the reviewed node.
+    card: super::review::ReviewCard,
 }
 
 impl TreeView {
@@ -89,18 +91,36 @@ impl View for TreeView {
             );
         }
         if let Some(n) = cx.sel_node() {
-            let lines = vec![
+            let mut lines = vec![
                 Line::styled(
                     format!("{} {}", icon_of(cx.data, n), n.title),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
                 Line::styled(format!("{} · {}", n.display_state, n.id), dim()),
             ];
+            if let Some(c) = self.card.view(cx) {
+                lines.push(Line::raw(""));
+                lines.push(Line::styled(
+                    c.title,
+                    Style::default().add_modifier(Modifier::BOLD),
+                ));
+                lines.extend(c.lines.into_iter().map(Line::raw));
+                lines.push(Line::styled(
+                    c.keys,
+                    Style::default().fg(ratatui::style::Color::Yellow),
+                ));
+            }
+            if let Some(h) = self.card.option_hint(cx) {
+                lines.push(Line::raw(h));
+            }
             f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), detail_r);
         }
     }
 
     fn key(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Effect {
+        if let Some(e) = self.card.key(k, cx) {
+            return e;
+        }
         match k.code {
             KeyCode::Up | KeyCode::Char('k') => self.step(cx, -1),
             KeyCode::Down | KeyCode::Char('j') => self.step(cx, 1),
@@ -122,6 +142,23 @@ impl View for TreeView {
 
     fn hints(&self, _cx: &Cx<'_>) -> Vec<String> {
         vec!["↑↓ 选".into(), "←→ 折叠".into()]
+    }
+
+    fn changed(&mut self, cx: &Cx<'_>) -> Effect {
+        self.card.changed(cx)
+    }
+
+    fn reply(
+        &mut self,
+        tag: &str,
+        result: Result<serde_json::Value, captain_protocol::CaptainError>,
+        _cx: &Cx<'_>,
+    ) -> Effect {
+        self.card.reply(tag, result).unwrap_or(Effect::None)
+    }
+
+    fn prompted(&mut self, tag: &str, text: String, _cx: &Cx<'_>) -> Effect {
+        self.card.prompted(tag, &text).unwrap_or(Effect::None)
     }
 
     fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {

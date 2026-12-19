@@ -85,7 +85,7 @@ pub fn apply(d: &mut PlanData, tag: &str, v: Value) -> Result<bool, CaptainError
 #[derive(Debug, Default)]
 pub struct Feed {
     pub data: PlanData,
-    seen: Option<(String, u64)>,
+    seen: Option<(String, u64, bool)>,
     prefix: &'static str,
 }
 
@@ -99,7 +99,12 @@ impl Feed {
     }
 
     pub fn changed(&mut self, cx: &Cx<'_>) -> Effect {
-        let now = (cx.root.to_owned(), cx.data.bumps.values().sum::<u64>());
+        // Before the page's store connects, reads fail: the first state that is loaded reads again.
+        let now = (
+            cx.root.to_owned(),
+            cx.data.bumps.values().sum::<u64>(),
+            cx.data.loaded && cx.data.connected,
+        );
         if self.seen.as_ref() == Some(&now) {
             return Effect::None;
         }
@@ -131,6 +136,8 @@ impl Feed {
             Ok(ours) => ours,
             Err(e) => {
                 self.data.error = Some(e.body.message);
+                // Read again at the next change instead of keeping a hole.
+                self.seen = None;
                 true
             }
         }
