@@ -99,6 +99,17 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
       // The agent carries on through all of it.
       expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.endedAt).toBeNull();
+
+      // #302/#344: the lines the person typed are on the task, and nothing the daemon typed
+      // itself (the run's first prompt) is.
+      const h = await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`;
+      const said = h.items
+        .map((i) => i.text)
+        .filter((t) => t.includes('the person typed in the terminal of'));
+      expect(said).toEqual([
+        `note: the person typed in the terminal of worker ${run.id} (take-over): hello from the pane`,
+        `note: the person typed in the terminal of worker ${run.id} (take-over): typed after enter`,
+      ]);
     });
 
     test('a run that asks for focus reports is still handed back when focus leaves (#250)', async () => {
