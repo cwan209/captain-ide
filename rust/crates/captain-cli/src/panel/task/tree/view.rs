@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::super::{Cx, Effect, Mouse, View};
 use super::TreeView;
 use super::draw::{detail_lines, draw_menu, node_line};
+use crate::panel::buttons::Button;
 use crate::panel::wrap::{wrap_line, wrap_lines};
 
 impl View for TreeView {
@@ -178,6 +179,10 @@ impl View for TreeView {
             out.push("t 验收".into());
         }
         out
+    }
+
+    fn buttons(&self, cx: &Cx<'_>) -> Vec<Button> {
+        self.button_list(cx)
     }
 
     fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {
