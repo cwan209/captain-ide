@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use captain_client::CallOptions;
 use captain_protocol::{CaptainError, ErrorCode};
@@ -87,6 +88,8 @@ pub struct Sidebar {
     ask_sel: Option<String>,
     /// Row y → ask id, from the last draw.
     ask_hits: Vec<(u16, String)>,
+    /// The last left click: row, time, and whether it folded or unfolded a tree.
+    last_click: Option<(u16, Instant, bool)>,
     watch: Watch,
 }
 
@@ -503,7 +506,9 @@ impl Sidebar {
         effect
     }
 
-    pub fn click(&mut self, d: &Data, y: u16) -> Effect {
+    /// A click selects; one on the selected task folds or unfolds its tree; a double click opens
+    /// the task, like ⏎, and leaves its tree as it was.
+    pub fn click(&mut self, d: &Data, y: u16, now: Instant) -> Effect {
         // A 🙋 row opens its tree on the card in one click: there is nothing else to do with it.
         if let Some((_, id)) = self.ask_hits.iter().find(|(row, _)| *row == y).cloned() {
             self.ask_sel = Some(id.clone());
@@ -513,18 +518,34 @@ impl Sidebar {
             return Effect::None;
         }
         let Some((_, id)) = self.hits.iter().find(|(row, _)| *row == y).cloned() else {
+            self.last_click = None;
             return Effect::None;
         };
         self.ask_sel = None;
-        if self.sel.as_deref() == Some(id.as_str()) {
-            // A second click on the selected task folds or unfolds its tree.
-            if !self.expanded.remove(&id) && d.children(&id).next().is_some() {
-                self.expanded.insert(id);
+        let first = self.last_click.take();
+        if let Some((_, _, folded)) = first.filter(|(row, at, _)| {
+            *row == y && now.saturating_duration_since(*at) < super::task::DOUBLE_CLICK
+        }) {
+            if folded {
+                self.fold(d, &id);
             }
+            self.sel = Some(id.clone());
+            return Effect::OpenTask(id);
+        }
+        let folded = self.sel.as_deref() == Some(id.as_str());
+        if folded {
+            self.fold(d, &id);
         } else {
             self.sel = Some(id);
         }
+        self.last_click = Some((y, now, folded));
         Effect::None
+    }
+
+    fn fold(&mut self, d: &Data, id: &str) {
+        if !self.expanded.remove(id) && d.children(id).next().is_some() {
+            self.expanded.insert(id.to_owned());
+        }
     }
 
     pub fn wheel(&mut self, d: &Data, down: bool) {

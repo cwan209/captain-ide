@@ -20,6 +20,38 @@ use captain_protocol::ErrorCode;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+#[test]
+fn double_click_opens_the_task_and_leaves_its_tree_as_it_was() {
+    let d = data();
+    let mut s = Sidebar::default();
+    let row = |s: &mut Sidebar, label: &str| {
+        let out = screen(s, &d, 32, 8);
+        let y = out.lines().position(|l| l.contains(label));
+        u16::try_from(y.unwrap_or_default()).unwrap_or_default()
+    };
+    let t0 = Instant::now();
+    let ms = |n: u64| t0 + std::time::Duration::from_millis(n);
+    let y = row(&mut s, "上线个人博客");
+    assert_eq!(s.click(&d, y, t0), Effect::None);
+    assert_eq!(s.click(&d, y, ms(150)), Effect::OpenTask("t_1".into()));
+    assert!(
+        !screen(&mut s, &d, 32, 8).contains("写文章"),
+        "still folded"
+    );
+    // Clicks apart still select, then fold or unfold.
+    assert_eq!(s.click(&d, y, ms(1000)), Effect::None);
+    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+    // A double click on the selected task opens it and keeps it unfolded.
+    assert_eq!(s.click(&d, y, ms(2000)), Effect::None);
+    assert_eq!(s.click(&d, y, ms(2100)), Effect::OpenTask("t_1".into()));
+    assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+    // Two quick clicks on different rows are two selections.
+    let other = row(&mut s, "Fix CI");
+    assert_eq!(s.click(&d, other, ms(3000)), Effect::None);
+    assert_eq!(s.click(&d, y, ms(3100)), Effect::None);
+    assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_1"));
+}
+
 fn data() -> Data {
     let n = |id: &str, parent: Option<&str>, title: &str| Node {
         id: id.into(),
@@ -103,7 +135,10 @@ fn asks_rows_take_the_cursor_and_a_click_and_say_their_kinds() {
     // A click on a 🙋 row opens it in one go.
     screen(&mut s, &d, 50, 14);
     let (y, _) = s.ask_hits[1].clone();
-    assert_eq!(s.click(&d, y), Effect::OpenTask("t_2".into()));
+    assert_eq!(
+        s.click(&d, y, std::time::Instant::now()),
+        Effect::OpenTask("t_2".into())
+    );
     assert_eq!(s.ask_sel.as_deref(), Some("a_2"));
 }
 

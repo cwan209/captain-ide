@@ -893,7 +893,7 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
 | worktree | 删除（`git worktree remove`）。有未提交改动的拒绝并列出来，`--force` 才删 | 同左 |
-| 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 已合并的删除；未合并的保留并列出，`--delete-branches` 才删 |
+| 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 都保留；未合并的在摘要里列出。`--delete-branches` 才删（合并的、未合并的都删）。v2 12/19 改：原来合并的直接删，在 Luke 的真仓库里删分支失败留下了要处理的清理任务 |
 | run 日志、关键帧、settings 文件 | 保留（回放要用） | 删除 |
 | 浏览器 profile（§20.2） | 关掉浏览器，保留 profile | 删除 |
 | 远端分支、PR | 不碰 | 不碰（外部副作用，只在摘要里列出，Luke 自己决定） |

@@ -400,6 +400,28 @@ fn stopping_and_cancelling_from_the_menu_ask_twice() {
 }
 
 #[test]
+fn a_run_ending_between_the_two_presses_keeps_the_question_armed() {
+    let live = with_run("working");
+    let mut p = page();
+    menu_on(&mut p, &live, "取消任务");
+    assert!(calls(&p.key(&code(KeyCode::Enter), &live)).is_empty());
+    // The run ends (a verifier finishing): 停止 run turns into 启动 run.
+    let ended = with_run("exited");
+    p.changed(&ended);
+    let _ = screen(60, 30, |f| p.draw(f, &ended));
+    let o = p.key(&code(KeyCode::Enter), &ended);
+    assert_eq!(calls(&o)[0].0, "task.update");
+    assert_eq!(calls(&o)[0].1["patch"]["intent"], "cancelled");
+    // A run that starts in between asks again: the first press did not warn about it.
+    let idle = with_run("exited");
+    let mut p = page();
+    menu_on(&mut p, &idle, "取消任务");
+    p.key(&code(KeyCode::Enter), &idle);
+    let _ = screen(60, 30, |f| p.draw(f, &live));
+    assert!(calls(&p.key(&code(KeyCode::Enter), &live)).is_empty());
+}
+
+#[test]
 fn stray_typing_on_the_page_starts_and_stops_nothing() {
     let d = with_run("working");
     let mut p = page();

@@ -90,6 +90,22 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(await restored.exited).toBe(0);
     });
 
+    test('a double click on a sidebar task opens it, like ⏎', async () => {
+      const w = await world({});
+      servers.push(`${w.home}/mux/sock`);
+      await w.capJson`task new ${'上线个人博客'}`;
+      const tui = ptyCapi(w, ['tui'], { cols: 120, rows: 30 });
+      await tui.waitFor('上线个人博客');
+      const at = tui.at('上线个人博客');
+      const pos = `${String(at.x + 1)};${String(at.y + 1)}`;
+      // Both clicks in one write, as a fast double click arrives.
+      tui.write(`\x1b[<0;${pos}M\x1b[<0;${pos}m`.repeat(2));
+      await tui.waitFor('1 任务');
+      await tui.waitFor('▸ ⚪ 上线个人博客');
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
     test('refuses to nest inside its own pane', async () => {
       const w = await world({});
       const r = await w.capArgv(['tui'], { CAPTAIN_MUX_SOCKET: '/tmp/x' });

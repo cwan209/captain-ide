@@ -176,12 +176,60 @@ fn conditional_zai(text: &str) -> bool {
     false
 }
 
+/// An offer to go on ("要我继续吗？", "Shall I continue?"): a leader's subtasks run without it, so
+/// it decides nothing. A lead relaying a worker's progress ended on one, and the person got a
+/// Needs-you item that was only a status update (Mac mini 12/19).
+static OFFER: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(要|需要|让)我(继续|接着|往下)|继续(吗|么|嘛)|还有(什么|别的|其他)|有(什么|其他|别的)(要|需要)|(shall|should|can) i (continue|proceed|go on|keep going)|want me to (continue|proceed|go on|keep going)|anything else",
+    )
+    .ok()
+});
+
+/// What the leader says in its own voice: quoted words (a worker's message it relays, `> …`
+/// lines, 「…」 or “…”) ask the person nothing, and neither do offers to go on.
+fn own_words(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for line in text.lines() {
+        if line.trim_start().starts_with('>') {
+            continue;
+        }
+        for ch in line.chars() {
+            match ch {
+                '「' | '“' | '『' => depth += 1,
+                '」' | '”' | '』' => depth = depth.saturating_sub(1),
+                _ if depth == 0 => out.push(ch),
+                _ => {}
+            }
+        }
+        out.push('\n');
+    }
+    let offer = |s: &str| OFFER.as_ref().is_some_and(|r| r.is_match(s));
+    sentences(&out).filter(|s| !offer(s)).collect()
+}
+
+/// Sentences with their closing mark.
+fn sentences(text: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0;
+    let mut cuts = Vec::new();
+    for (i, ch) in text.char_indices() {
+        if matches!(ch, '。' | '！' | '!' | '？' | '?' | '\n' | '.') {
+            cuts.push((start, i + ch.len_utf8()));
+            start = i + ch.len_utf8();
+        }
+    }
+    cuts.push((start, text.len()));
+    cuts.into_iter().filter_map(move |(a, b)| text.get(a..b))
+}
+
 /// The last paragraph of a turn asks the person something: a question mark, or a request to
-/// decide.
+/// decide, in the leader's own words.
 #[must_use]
 pub fn asks_the_person(text: &str) -> bool {
     let trimmed = text.trim();
-    let last = paragraphs(trimmed).last().copied().unwrap_or_default();
+    let last = own_words(paragraphs(trimmed).last().copied().unwrap_or_default());
+    let last = last.as_str();
     if last.contains('?') || last.contains('？') {
         return true;
     }
@@ -260,5 +308,32 @@ mod tests {
         assert!(!asks_the_person(
             "I will ask if you need to decide, let me know"
         ));
+    }
+
+    #[test]
+    fn a_relayed_status_or_an_offer_to_go_on_asks_nothing() {
+        // The lead passing on a worker's progress, ending on an offer (Mac mini 12/19).
+        assert!(!asks_the_person(
+            "worker 汇报：参数解析写完了，测试在跑。\n\n要我继续盯着吗？"
+        ));
+        assert!(!asks_the_person(
+            "Tests pass on the worker's branch. Shall I continue?"
+        ));
+        assert!(!asks_the_person("Step 2 is done. Anything else?"));
+        // The worker's own question, quoted: the lead answers those itself or routes them.
+        assert!(!asks_the_person(
+            "worker 说：「用 clap 还是手写解析？」我让它用 clap。"
+        ));
+        assert!(!asks_the_person(
+            "Worker update:\n> Should I add a CHANGELOG?\nTold it yes."
+        ));
+        // A real question to the person still counts, next to an offer too.
+        assert!(asks_the_person(
+            "要加一个子任务补 CHANGELOG，还是去掉这条要求？"
+        ));
+        assert!(asks_the_person(
+            "Should I merge it, or wait for review? Shall I continue?"
+        ));
+        assert!(asks_the_person("参数解析写完了。要不要也支持 --json？"));
     }
 }

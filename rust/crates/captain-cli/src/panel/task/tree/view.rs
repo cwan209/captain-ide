@@ -93,30 +93,7 @@ impl View for TreeView {
             if n.parent_id.is_none() {
                 self.ship_line(&n.id, &mut lines);
             }
-            // The review card goes under the title and meta, above the brief it is about.
-            if let Some(c) = self.card.view(cx) {
-                let at = lines.len().min(2);
-                let mut card = vec![
-                    Line::raw(""),
-                    Line::styled(
-                        format!("┌ {}", c.title),
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ];
-                let w = usize::from(detail_r.width);
-                card.extend(
-                    c.lines
-                        .into_iter()
-                        .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
-                );
-                card.push(Line::styled(
-                    format!("└ {}", c.keys),
-                    Style::default().fg(Color::Yellow),
-                ));
-                lines.splice(at..at, card);
-            }
+            self.review_card(cx, &mut lines, usize::from(detail_r.width));
             let lines = wrap_lines(&lines, usize::from(detail_r.width));
             f.render_widget(Paragraph::new(lines), detail_r);
         }
@@ -130,8 +107,20 @@ impl View for TreeView {
                     menu.sel = cur
                         .and_then(|c| items.iter().position(|i| *i == c))
                         .unwrap_or(0);
+                    // A second ⏎ confirms what the first one said or less: a run that has
+                    // ended since (a verifier finishing) keeps it, one that started does not.
+                    let still = menu.armed.is_some_and(|a| {
+                        items.contains(&a)
+                            && menu.armed_text.as_ref().is_some_and(|said| {
+                                *said == Self::consequence(cx.data, n, a)
+                                    || Self::live_in(cx.data, n, a) == 0
+                            })
+                    });
+                    if !still {
+                        menu.armed = None;
+                        menu.armed_text = None;
+                    }
                     menu.items = items;
-                    menu.armed = None;
                 }
             }
             let at = self
@@ -250,5 +239,33 @@ impl View for TreeView {
             return e;
         }
         self.answer_prompt(tag, &text, cx)
+    }
+}
+
+impl TreeView {
+    /// The review card goes under the title and meta, above the brief it is about.
+    fn review_card(&self, cx: &Cx<'_>, lines: &mut Vec<Line<'static>>, w: usize) {
+        if let Some(c) = self.card.view(cx) {
+            let at = lines.len().min(2);
+            let mut card = vec![
+                Line::raw(""),
+                Line::styled(
+                    format!("┌ {}", c.title),
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ];
+            card.extend(
+                c.lines
+                    .into_iter()
+                    .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
+            );
+            card.push(Line::styled(
+                format!("└ {}", c.keys),
+                Style::default().fg(Color::Yellow),
+            ));
+            lines.splice(at..at, card);
+        }
     }
 }
