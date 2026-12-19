@@ -887,6 +887,14 @@ async function main(): Promise<void> {
     if (sig === 'SIGHUP' && parseScript(text, source).on_sighup === 'ignore') return;
     void agent.shutdown(sig === 'SIGHUP' ? 129 : 143, 'other');
   };
+  // A closed terminal (the daemon that owned the pty died) fails stdin with EIO and stdout with
+  // EIO/EPIPE. Node would throw that as an uncaught 'error' and exit without logging, racing the
+  // SIGHUP handler; Claude itself exits on SIGHUP, which on_sighup decides, not this race.
+  const onStreamError = (stream: string) => (err: Error) => {
+    agent.log({ t: 'stream_error', stream, error: err.message });
+  };
+  process.stdin.on('error', onStreamError('stdin'));
+  process.stdout.on('error', onStreamError('stdout'));
   process.on('SIGHUP', onSignal);
   process.on('SIGTERM', onSignal);
   process.on('SIGINT', onSignal);
