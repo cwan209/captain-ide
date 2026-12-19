@@ -53,7 +53,7 @@ pub struct TaskDomains {
 impl TaskDomains {
     #[must_use]
     pub fn build(rt: &Arc<Runtime>, store: &Arc<Store>, limits: AgentLimits) -> Self {
-        let worktrees = worktrees(rt, store);
+        let worktrees = build_worktrees(rt, store);
         let asks = Asks::new(Arc::clone(rt), Arc::clone(store));
         let limits = Arc::new(Limiter::new(limits, rt.clock.clone()));
         let tasks = Tasks::new(
@@ -165,8 +165,8 @@ impl TaskDomains {
     }
 }
 
-/// The worktrees domain with its config hooks: integration mode and setup read at use time.
-fn worktrees(rt: &Arc<Runtime>, store: &Arc<Store>) -> Arc<Worktrees> {
+/// Worktrees with their trust revoker, integration mode and per-repo setup read from config.
+fn build_worktrees(rt: &Arc<Runtime>, store: &Arc<Store>) -> Arc<Worktrees> {
     let home = rt.config.home.clone();
     let worktrees = Worktrees::new(WorktreeDeps {
         store: Arc::clone(store),

@@ -82,12 +82,10 @@ impl Core {
         })?;
         let tables: Vec<String> = pluck_strings(
             &self.conn,
-            // A virtual table's shadow tables (fts5 `<name>_data`, …) hold its index as blobs:
-            // the virtual table itself is compared, its storage is not.
-            "SELECT name FROM sqlite_master m WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
-             AND NOT EXISTS (SELECT 1 FROM sqlite_master v WHERE v.type = 'table' \
-             AND v.sql LIKE 'CREATE VIRTUAL TABLE%' AND m.name LIKE v.name || '\\_%' ESCAPE '\\') \
-             ORDER BY name",
+            // pragma_table_list types full-text indexes 'virtual' and their storage 'shadow': both are
+            // rebuilt by triggers from their source table, which is compared itself.
+            "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' \
+             AND name NOT LIKE 'sqlite_%' ORDER BY name",
             &[],
         )?
         .into_iter()
