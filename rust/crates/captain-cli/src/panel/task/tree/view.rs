@@ -1,0 +1,240 @@
+//! The tree tab as a [`View`]: draw, keys, hints, mouse and replies.
+
+use captain_protocol::CaptainError;
+use crossterm::event::KeyEvent;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Borders, Paragraph};
+use serde_json::Value;
+
+use super::super::{Cx, Effect, Mouse, View};
+use super::TreeView;
+use super::draw::{detail_lines, draw_menu, node_line};
+use crate::panel::wrap::{wrap_line, wrap_lines};
+
+impl View for TreeView {
+    fn title(&self) -> &'static str {
+        "任务"
+    }
+
+    fn disarm(&mut self) {
+        self.armed = None;
+        if let Some(m) = &mut self.menu {
+            m.armed = None;
+        }
+        self.card.disarm();
+        self.asks.disarm();
+    }
+
+    fn draw(&mut self, f: &mut Frame<'_>, area: Rect, cx: &Cx<'_>) {
+        let rows = self.rows(cx);
+        // Rows, plus the title line and the bottom border; at most half, so the detail shows.
+        let tree_h = u16::try_from(rows.len() + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height / 2)
+            .max(area.height.min(4));
+        let [tree_r, detail_r] =
+            Layout::vertical([Constraint::Length(tree_h), Constraint::Min(0)]).areas(area);
+        let title = match &self.mark {
+            Some(m) => format!(
+                " 树 · 📌 {} ",
+                cx.data.node(&m.id).map_or("?", |n| n.title.as_str())
+            ),
+            None => " 树 ".into(),
+        };
+        let block = Block::default().borders(Borders::BOTTOM).title(title);
+        let inner = block.inner(tree_r);
+        f.render_widget(block, tree_r);
+        self.hits.clear();
+        let pos = rows.iter().position(|(_, n)| n.id == cx.sel).unwrap_or(0);
+        let h = inner.height as usize;
+        let top = (pos + 1).saturating_sub(h);
+        for (i, (depth, n)) in rows.iter().enumerate().skip(top).take(h) {
+            let y = inner.y + u16::try_from(i - top).unwrap_or(0);
+            self.hits.push((y, n.id.clone()));
+            let sel = n.id == cx.sel;
+            let line = node_line(cx, n, *depth, sel, self.folded.contains(&n.id), inner.width);
+            let style = if sel {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            };
+            f.render_widget(
+                Paragraph::new(line).style(style),
+                Rect::new(inner.x, y, inner.width, 1),
+            );
+        }
+        let card = self.asks.draw_cx(f, detail_r, cx);
+        let detail_r = Rect {
+            y: detail_r.y + card,
+            height: detail_r.height.saturating_sub(card),
+            ..detail_r
+        };
+        if let Some(n) = cx.sel_node() {
+            let mut lines = detail_lines(cx.data, n);
+            // The review card goes under the title and meta, above the brief it is about.
+            if let Some(c) = self.card.view(cx) {
+                let at = lines.len().min(2);
+                let mut card = vec![
+                    Line::raw(""),
+                    Line::styled(
+                        format!("┌ {}", c.title),
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ];
+                let w = usize::from(detail_r.width);
+                card.extend(
+                    c.lines
+                        .into_iter()
+                        .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
+                );
+                card.push(Line::styled(
+                    format!("└ {}", c.keys),
+                    Style::default().fg(Color::Yellow),
+                ));
+                lines.splice(at..at, card);
+            }
+            let lines = wrap_lines(&lines, usize::from(detail_r.width));
+            f.render_widget(Paragraph::new(lines), detail_r);
+        }
+        if let Some(menu) = &mut self.menu {
+            // Items follow the node as it changes (a run starts, a task is marked done) while
+            // the menu is open, so what is offered is what can be done now.
+            if let Some(n) = cx.data.node(&menu.task) {
+                let items = Self::items(cx.data, n);
+                if items != menu.items {
+                    let cur = menu.items.get(menu.sel).copied();
+                    menu.sel = cur
+                        .and_then(|c| items.iter().position(|i| *i == c))
+                        .unwrap_or(0);
+                    // A second ⏎ confirms what the first one said or less: a run that has
+                    // ended since (a verifier finishing) keeps it, one that started does not.
+                    let still = menu.armed.is_some_and(|a| {
+                        items.contains(&a)
+                            && menu.armed_text.as_ref().is_some_and(|said| {
+                                *said == Self::consequence(cx.data, n, a)
+                                    || Self::live_in(cx.data, n, a) == 0
+                            })
+                    });
+                    if !still {
+                        menu.armed = None;
+                        menu.armed_text = None;
+                    }
+                    menu.items = items;
+                }
+            }
+            let at = self
+                .hits
+                .iter()
+                .find(|(_, id)| *id == menu.task)
+                .map_or(area.y, |(y, _)| *y + 1);
+            draw_menu(f, menu, area, at);
+        }
+    }
+
+    fn key(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Effect {
+        if self.menu.is_some() {
+            return self.menu_key(k, cx);
+        }
+        if let Some(e) = self.card.key(k, cx) {
+            return e;
+        }
+        if let Some(e) = self.asks.key_cx(k, cx) {
+            return e;
+        }
+        self.node_key(k, cx)
+    }
+
+    fn hints(&self, cx: &Cx<'_>) -> Vec<String> {
+        if self.menu.is_some() {
+            return vec!["↑↓ 选".into(), "⏎ 执行".into(), "Esc 关".into()];
+        }
+        let mut out: Vec<String> = Vec::new();
+        // First, so a narrow page does not cut it off (#248).
+        if cx.sel_node().is_some_and(|n| n.phase == "draft") {
+            out.push("2 计划页 y×2 批准".into());
+        }
+        out.extend(
+            [
+                "↑↓ 选",
+                "m 操作",
+                "⏎ agent",
+                "+ 子任务",
+                "s/o/E 大小/模型/effort",
+                "M 移动",
+                "b 依赖",
+                "d d 删",
+                "i 发消息",
+                "] 下一件",
+                "} 下一棵树",
+            ]
+            .map(String::from),
+        );
+        if cx.sel_node().is_some_and(|n| n.phase != "draft") {
+            out.push("t 验收".into());
+        }
+        out
+    }
+
+    fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {
+        if let Some(menu) = &mut self.menu {
+            let hit = menu.hits.iter().find(|(row, _)| *row == y).map(|(_, i)| *i);
+            return match (m, hit) {
+                (Mouse::Click | Mouse::Double, Some(i)) => {
+                    if menu.sel != i {
+                        menu.sel = i;
+                        menu.armed = None;
+                    }
+                    self.choose(cx)
+                }
+                (Mouse::Click | Mouse::Right, None) => {
+                    self.menu = None;
+                    Effect::None
+                }
+                _ => Effect::None,
+            };
+        }
+        let hit = self
+            .hits
+            .iter()
+            .find(|(row, _)| *row == y)
+            .map(|(_, id)| id.clone());
+        match (m, hit) {
+            (Mouse::Click, Some(id)) => Effect::Select(id),
+            (Mouse::Double, Some(id)) => Effect::Many(vec![Effect::Select(id), Effect::FocusAgent]),
+            (Mouse::Right, Some(id)) => {
+                self.open_menu(cx.data, &id);
+                Effect::Select(id)
+            }
+            (Mouse::WheelDown, _) => self.step(cx, 1),
+            (Mouse::WheelUp, _) => self.step(cx, -1),
+            _ => Effect::None,
+        }
+    }
+
+    fn changed(&mut self, cx: &Cx<'_>) -> Effect {
+        self.card.changed(cx)
+    }
+
+    fn reply(&mut self, tag: &str, r: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
+        if let Some(e) = self.card.reply(tag, r.clone()) {
+            return e;
+        }
+        self.answer(tag, r, cx)
+    }
+
+    fn typing(&self) -> bool {
+        self.asks.typing()
+    }
+
+    fn prompted(&mut self, tag: &str, text: String, cx: &Cx<'_>) -> Effect {
+        if let Some(e) = self.card.prompted(tag, &text) {
+            return e;
+        }
+        self.answer_prompt(tag, &text, cx)
+    }
+}

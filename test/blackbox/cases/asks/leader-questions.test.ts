@@ -70,7 +70,7 @@ describe.skipIf(!realDaemonAvailable())('leader questions', { timeout: 60_000 },
     }>`task new ${'发布 greet'} --brief ${'b'} --acceptance ${'a'}`;
     await w.capJson`task new ${'参数解析'} --parent ${root.id}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
-    await w.capJson`wait --any ${run.id}:idle --timeout 20s`;
+    await w.capJson`wait --any ${run.id}:working,idle --timeout 20s`;
     await w.capJson`task verify ${root.id}`;
 
     const open = async () =>

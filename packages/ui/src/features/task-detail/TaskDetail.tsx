@@ -15,6 +15,7 @@ import { planCheckRuns } from '../../shared/streamJson.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 import { Kbd } from '../../shared/ui/Kbd.tsx';
 import { useHotkeys } from '../../shared/ui/useHotkeys.ts';
+import { BrowserPane } from '../browser/BrowserPane.tsx';
 import { CodePanels } from '../code/CodePanels.tsx';
 import { PlanPanel } from './PlanPanel.tsx';
 import { RunsTable } from './RunsTable.tsx';
@@ -72,6 +73,7 @@ export function TaskDetail(props: { taskId: string }) {
             planChecks={planChecks}
           />
           {selected === undefined ? null : <TerminalPane run={selected} />}
+          <BrowserPane key={`browser-${task.id}`} taskId={task.id} />
         </div>
       </div>
     </div>

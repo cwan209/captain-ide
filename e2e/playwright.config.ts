@@ -9,6 +9,8 @@ const executablePath = process.env['PW_CHROMIUM_PATH'];
 
 export default defineConfig({
   testDir: '.',
+  // The real-daemon suite has its own config (real/playwright.config.ts).
+  testIgnore: 'real/**',
   timeout: 20_000,
   fullyParallel: true,
   forbidOnly: process.env['CI'] !== undefined,

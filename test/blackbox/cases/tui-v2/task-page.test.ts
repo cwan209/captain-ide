@@ -12,7 +12,7 @@ import type { Ask, Run, Task, TaskDep, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { type PtyCapi, ptyCapi } from '../../pty.ts';
-import { focusedPaneTag, stopMuxServer } from '../../mux.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
@@ -504,15 +504,19 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const at = tui.at('Beta 子任务');
       const pos = `${String(at.x + 1)};${String(at.y + 1)}`;
       tui.write(`\x1b[<0;${pos}M\x1b[<0;${pos}m`.repeat(2));
-      // The page asks the mux to move focus: wait until the mux says so, not for a fixed time.
-      await until(async () =>
-        (await focusedPaneTag(`${w.home}/mux/sock`, `task:${beta.id}`))?.startsWith('agent:')
-          ? true
-          : undefined,
-      );
+      // The focus moves through the mux, which under load took longer than the fixed 500 ms this
+      // waited before. `z` means nothing to the page, so type it until the agent pane echoes it.
+      const typed = (s: string) => /^> *z+ *$/m.test(s);
+      const end = Date.now() + 15_000;
+      while (!typed(tui.screen())) {
+        if (Date.now() > end)
+          throw new Error(`keys never reached the agent pane:\n${tui.screen()}`);
+        tui.write('z');
+        await sleep(300);
+      }
       // Keys now reach the agent pane, not the page: m opens no menu.
       tui.write('m');
-      await sleep(500);
+      await tui.waitFor((s) => /^> *z+m *$/m.test(s));
       expect(tui.screen()).not.toContain('换模型重跑…');
       await detach(tui);
     });

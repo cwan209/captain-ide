@@ -142,7 +142,9 @@ impl Form {
                 } else {
                     repos.join(" / ")
                 };
-                format!("「{title}」在哪个仓库（{names}；- = 不用仓库）")
+                format!(
+                    "「{title}」在哪个仓库（{names}；- = 不用仓库，文件放在 workspace 的 Artifacts/）"
+                )
             }
             Step::Brief { title, .. } => {
                 format!("「{title}」要做什么（brief；⏎ 留空 = 先不写，交给 Captain 拆）")

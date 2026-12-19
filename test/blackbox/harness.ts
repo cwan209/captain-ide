@@ -234,6 +234,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       ]),
     ),
     ...ghEnv,
+    // The Rust daemon runs Captain as interactive Claude in a pty (V2-RUST §5), which test mode
+    // turns off unless asked. Test what ships; a case that still needs the old dock sets it to 0.
+    ...(IMPL === 'rust' ? { CAPTAIN_CAPTAIN_TERMINAL: '1' } : {}),
     ...opts.env,
   };
 
@@ -252,10 +255,16 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     capArgv,
     cap: (strings, ...values) => capArgv(tokens(strings, values)),
     async capJson<T>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T> {
-      const r = await capArgv([...tokens(strings, values), '--json']);
+      const argv = tokens(strings, values);
+      const r = await capArgv([...argv, '--json']);
       if (r.envelope === null)
         throw new Error(`capi printed no JSON envelope (exit ${r.code}): ${r.stdout}${r.stderr}`);
       if (!r.envelope.ok) throw CaptainError.fromBody(r.envelope.error);
+      // A `wait` that runs out still exits 0. Unchecked, it hid waits for states that never came:
+      // each cost its whole timeout and proved nothing (12/19: 11 of them, ~5 min of the suite).
+      // A case that expects the timeout reads it through `cap`.
+      if (argv[0] === 'wait' && isTimeout(r.envelope.data))
+        throw new Error(`timed out: capi ${argv.join(' ')}`);
       return r.envelope.data as T;
     },
     daemon,
@@ -281,7 +290,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     async close() {
       worlds.delete(w);
       await daemon.stop();
-      await killAgents(readAgentLogs(logs));
+      await killAgents(() => readAgentLogs(logs));
       try {
         rmSync(root, { recursive: true, force: true });
       } catch (e) {
@@ -493,13 +502,13 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
  * Agents lead their own group: pty children are session leaders, headless ones are detached.
  * Hooks lead their own group too (as under Claude), so their groups are logged and killed as well.
  */
-async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
-  const groups = new Set<number>();
-  for (const e of log) {
-    const pid =
-      e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
-    if (typeof pid === 'number' && pid !== process.pid) groups.add(pid);
-  }
+async function killAgents(readLog: () => readonly AgentLogEntry[]): Promise<void> {
+  const groupsIn = (log: readonly AgentLogEntry[]): number[] =>
+    log.flatMap((e) => {
+      const pid =
+        e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
+      return typeof pid === 'number' && pid !== process.pid ? [pid] : [];
+    });
   const alive = (pid: number): boolean => {
     try {
       process.kill(-pid, 0);
@@ -513,14 +522,24 @@ async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
       }
     }
   };
-  for (const pid of groups) {
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, 'SIGKILL');
-      } catch {
-        // already gone
+  const groups = new Set<number>();
+  // An agent read as alive can start a hook (SessionEnd after the daemon stopped) before its
+  // group is killed; that hook leads a group the first read did not see. So kill, read the log
+  // again, and repeat until a read finds no new group.
+  for (let round = 0; round < 10; round++) {
+    const fresh = groupsIn(readLog()).filter((g) => !groups.has(g));
+    if (fresh.length === 0 && round > 0) break;
+    for (const pid of fresh) {
+      groups.add(pid);
+      for (const target of [-pid, pid]) {
+        try {
+          process.kill(target, 'SIGKILL');
+        } catch {
+          // already gone
+        }
       }
     }
+    await new Promise((r) => setTimeout(r, 20));
   }
   const end = Date.now() + 5_000;
   while ([...groups].some(alive) && Date.now() < end) {
@@ -545,4 +564,8 @@ export async function asCaptain(w: World, sh: string, ms = 30_000): Promise<void
     if (Date.now() > end) throw new Error(`Captain did not run: ${sh}`);
     await new Promise((r) => setTimeout(r, 200));
   }
+}
+
+function isTimeout(data: unknown): boolean {
+  return z.object({ outcome: z.literal('timeout') }).safeParse(data).success;
 }
