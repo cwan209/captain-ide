@@ -1,7 +1,7 @@
 // The full tier's TUI journeys on the v2 TUI (docs/proposals/V2-RUST.md §4): `capi tui` is a mux
 // session. Home is the sidebar beside Captain's real terminal; every main task opens its own window
 // with the task page (`capi panel task`) left of the agent's terminal. Keys follow the v2 layout:
-// `^b c` makes a draft main task, `^b 0`/`^b 1` switch windows, `^b ←/→` move between panes, the
+// `^b c` makes a draft main task, `^b 0`/`^b 1` switch windows, `^b ←/→` (home) and `^b ↑/↓` (task window) move between panes, the
 // page's `m` menu runs, stops and finishes tasks, `y` approves, a double-click hands the keyboard to
 // the agent pane. The v1 journey (journey-tui.ts) stays for `--impl ts`.
 import { z } from 'zod';
@@ -21,13 +21,13 @@ import {
 import type { InstalledTui } from './journey-tui.ts';
 import type { Recorder, StepContext } from './steps.ts';
 
-/** The v2 page takes 38 % of the window; this keeps its tree and notices readable. */
+/** A task window: the page on top (45 % of the rows), its agent terminal below, full width. */
 export const TUI_V2_SIZE = { cols: 200, rows: 50 } as const;
 
 const PREFIX = '\x02'; // Ctrl+b
 const ENTER = '\r';
-const LEFT = '\x1b[D';
 const RIGHT = '\x1b[C';
+const UP = '\x1b[A';
 
 const HistorySchema = envelope(
   z.object({ items: z.array(z.object({ kind: z.string(), body: z.string() }).loose()) }),
@@ -114,28 +114,15 @@ function replyPattern(a: Answer): RegExp {
 }
 
 /**
- * Whether `re` shows in the agent pane: right of the page, which takes the left 38 % of the window.
+ * Whether `re` shows in the agent pane: below the page, which takes the top 45 % of the window.
  * The page itself can quote a run's last words, so a match there proves nothing about the pane.
  */
 function inAgentPane(screen: string, re: RegExp): boolean {
-  const from = Math.floor(TUI_V2_SIZE.cols * 0.38);
-  const g = new RegExp(re.source, `${re.flags.replace('g', '')}g`);
+  const from = Math.ceil(TUI_V2_SIZE.rows * 0.45);
   return screen
     .split('\n')
-    .some((line) => [...line.matchAll(g)].some((m) => cells(line.slice(0, m.index)) >= from));
-}
-
-/** Terminal cells a string takes: CJK and emoji take two. */
-function cells(s: string): number {
-  let n = 0;
-  for (const { segment } of new Intl.Segmenter().segment(s))
-    n +=
-      /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/u.test(
-        segment,
-      )
-        ? 2
-        : 1;
-  return n;
+    .slice(from)
+    .some((line) => re.test(line));
 }
 
 /** The tree row marked as selected on the task page. */
@@ -242,7 +229,7 @@ export async function runTuiJourneyV2(
         id: 'create-task',
         journey: 'Create a main task',
         title: `\`^b c\`, type "${parentTitle}", Enter: a draft main task opens in its own window`,
-        expect: `The task's own window: the task page on the left with its tree showing "${parentTitle}" (it may be cut short with …) selected and marked 📝 as a draft, and the agent terminal on the right saying no agent is running.`,
+        expect: `The task's own window: the task page on the left with its tree showing "${parentTitle}" (it may be cut short with …) selected and marked 📝 as a draft, and the agent terminal below it saying no agent is running.`,
       },
       ['open-tui'],
       async (ctx) => {
@@ -402,7 +389,7 @@ export async function runTuiJourneyV2(
         journey: 'Run a task node and talk to its agent',
         title:
           'Select "Say hello"; its run starts (the scheduler starts it after the approval, else `m` → 启动 run); double-click it: its agent pane shows that run, a real Claude Code',
-        expect: `The task window with "Say hello" selected on the page and the agent pane on the right running Claude Code; the agent has answered ${hello.want}.`,
+        expect: `The task window with "Say hello" selected on the page and the agent pane below the page running Claude Code; the agent has answered ${hello.want}.`,
       },
       ['node-done'],
       async (ctx) => {
@@ -464,14 +451,14 @@ export async function runTuiJourneyV2(
       {
         id: 'stop-run',
         journey: 'Run a task node and talk to its agent',
-        title: 'Back to the page (`^b ←`), `m` → 停止 run',
+        title: 'Back to the page (`^b ↑`), `m` → 停止 run',
         expect:
           'The task page: "Say hello" is no longer running (not 🔄), and the agent pane shows the run ended or that no agent is running.',
       },
       ['run-node'],
       async (ctx) => {
         const t = need();
-        await mux(t, LEFT);
+        await mux(t, UP);
         await select(t, 'Say hello');
         await menu(t, ctx, '停止 run');
         // A live run asks to confirm the stop.

@@ -5,14 +5,18 @@
 import type { CodeDiff, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
-import { stopMuxServer } from '../../mux.ts';
 import { ptyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
-    stopMuxServer(sock);
+    try {
+      stopMuxServer(sock);
+    } catch {
+      // already gone
+    }
   }
   await closeAllWorlds();
 });

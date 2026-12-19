@@ -8,14 +8,18 @@ import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
-import { stopMuxServer } from '../../mux.ts';
 import { ptyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
-    stopMuxServer(sock);
+    try {
+      stopMuxServer(sock);
+    } catch {
+      // already gone
+    }
   }
   await closeAllWorlds();
 });
@@ -80,6 +84,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       // t on 复现 bug: its old ask is closed, the check runs again and fails again.
       const before = (await failAsks(w, repro.id)).map((a) => a.id);
+      tui.write('t');
+      await tui.waitFor('再按一次 t 让 verifier 重验「复现 bug」');
       tui.write('t');
       await tui.waitFor('重验「复现 bug」：好了');
       const after = await until(async () => {
