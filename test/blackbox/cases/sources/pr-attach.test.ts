@@ -90,7 +90,7 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
     await w.capJson`source poll gh-mine`;
     const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+    await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
     gh.set([
       {
         repo: 'acme/app',

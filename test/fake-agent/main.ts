@@ -243,7 +243,16 @@ class FakeAgent {
   private async statusLine(): Promise<void> {
     const command = this.settings.statusLine?.command;
     if (this.headless || command === undefined) return;
-    const payload = { session_id: this.sessionId, cost: { total_cost_usd: this.costUsd } };
+    // The same context use the headless stream reports (20k of 200k), as Claude's statusLine has it.
+    const payload = {
+      session_id: this.sessionId,
+      cost: { total_cost_usd: this.costUsd },
+      context_window: {
+        total_input_tokens: 20000,
+        context_window_size: 200000,
+        used_percentage: 10,
+      },
+    };
     const r = await runHook(command, payload, {
       cwd: process.cwd(),
       env: process.env,
@@ -530,6 +539,9 @@ class FakeAgent {
         // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
         // Headless runs get their first message on stdin, and the steps answer that one.
         const first = this.args.prompt !== null || this.headless ? await this.nextInput() : null;
+        // An interactive session's prompt opens its first turn just as a headless first message
+        // does: a script that branches must see it, not wait for a second message (v2 Captain).
+        if (first && !this.headless) this.openInput = first;
         await this.steps(this.script.steps);
         // Headless: every message gets a result, even when the script never says `stop`.
         if (this.headless && this.inTurn)
@@ -589,10 +601,13 @@ class FakeAgent {
     if (this.headless) {
       // Cumulative for the session, as Claude reports it (spike §3).
       this.addCost(this.script.turn_cost_usd);
+      // `--max-budget-usd`: Claude ends the turn with this subtype once the session spent it.
+      const cap = Number(this.args.other['--max-budget-usd'] ?? Number.NaN);
+      const over = Number.isFinite(cap) && this.costUsd >= cap;
       this.emit({
         type: 'result',
-        subtype: 'success',
-        is_error: false,
+        subtype: over ? 'error_max_budget_usd' : 'success',
+        is_error: over,
         result: message,
         num_turns: 1,
         total_cost_usd: this.costUsd,
@@ -887,6 +902,14 @@ async function main(): Promise<void> {
     if (sig === 'SIGHUP' && parseScript(text, source).on_sighup === 'ignore') return;
     void agent.shutdown(sig === 'SIGHUP' ? 129 : 143, 'other');
   };
+  // Every way out leaves a line, also the ones that skip shutdown (a crash, an uncaught error): a
+  // case that finds its agent gone can then tell "exited" from "killed" (SIGKILL leaves none).
+  process.on('uncaughtExceptionMonitor', (e) => {
+    agent.log({ t: 'crash', error: e instanceof Error ? (e.stack ?? e.message) : String(e) });
+  });
+  process.on('exit', (code) => {
+    agent.log({ t: 'process_exit', code });
+  });
   process.on('SIGHUP', onSignal);
   process.on('SIGTERM', onSignal);
   process.on('SIGINT', onSignal);

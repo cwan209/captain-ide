@@ -381,6 +381,22 @@ fn rerun_does_not_offer_to_stop_an_interrupted_run() {
 }
 
 #[test]
+fn rerun_on_a_done_task_reopens_it_first() {
+    let mut d = with_run("exited");
+    d.nodes[1].intent = "done".into();
+    let mut p = page();
+    menu_on(&mut p, &d, "换模型重跑…");
+    p.key(&code(KeyCode::Enter), &d);
+    let s = screen(60, 30, |f| p.draw(f, &d));
+    assert!(s.contains("重新打开，用这个模型重跑"), "{s}");
+    let o = p.key(&code(KeyCode::Enter), &d);
+    let c = calls(&o);
+    assert_eq!(c[0].0, "task.update");
+    assert_eq!(c[0].1["patch"], json!({"intent": "todo", "model": "opus"}));
+    assert_eq!(reply_tag(&o), "rerun:t_2:opus");
+}
+
+#[test]
 fn stopping_and_cancelling_from_the_menu_ask_twice() {
     let d = with_run("working");
     for (label, method) in [("停止 run", "run.stop"), ("取消任务", "task.update")] {

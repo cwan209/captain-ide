@@ -61,7 +61,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
     });
 
     test('captain: switches the TS Captain to its terminal, typing reaches it', async () => {
-      const w = await world({ agents: { captain: 'captain' } });
+      // The dock → terminal switch only exists with the old dock; v2 Captain starts in a terminal.
+      const w = await world({
+        agents: { captain: 'captain' },
+        env: { CAPTAIN_CAPTAIN_TERMINAL: '0' },
+      });
       await w.capJson`captain send ${'hello'}`;
       await until(async () => {
         const s = await w.capJson<{ run: Run | null }>`captain status`;

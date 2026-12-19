@@ -2,6 +2,7 @@
 
 pub mod asks;
 pub mod backup;
+pub mod browser;
 pub mod captain;
 pub mod cleanup;
 pub mod code;
@@ -21,6 +22,7 @@ pub mod subscriptions;
 pub mod system;
 pub mod tasks;
 pub mod text;
+pub mod trials;
 pub mod verify;
 pub mod wiring;
 pub mod workspace_config;

@@ -387,6 +387,12 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     for d in always {
         daemon.add(d);
     }
+    // Not in safe mode: a browser is work, like an agent run.
+    daemon.add_background(crate::domains::browser::Browser::new(
+        Arc::clone(rt),
+        Arc::clone(&store),
+        crate::domains::browser::BrowserOptions::from_config(&rt.config),
+    ));
     let connectors = connectors(rt, &store)?;
     runs.runs.plug_mcp_servers(
         Arc::clone(&connectors) as Arc<dyn crate::domains::runs::agent_setup::McpServerSource>

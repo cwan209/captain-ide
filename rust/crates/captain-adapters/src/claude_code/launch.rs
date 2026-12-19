@@ -82,8 +82,11 @@ fn js_number(n: f64) -> String {
 
 #[allow(clippy::too_many_lines)] // one flag list in the order Claude gets it; split, it reads worse
 pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
-    let kind = if spec.interactive != Some(true)
-        && matches!(spec.role, AgentRole::Captain | AgentRole::Verifier)
+    // `Some(false)`: headless whatever the role (a trial variant's worker, §21.2), so its cost is
+    // exact and `--max-budget-usd` caps it.
+    let kind = if spec.interactive == Some(false)
+        || (spec.interactive != Some(true)
+            && matches!(spec.role, AgentRole::Captain | AgentRole::Verifier))
     {
         LaunchKind::Headless
     } else {

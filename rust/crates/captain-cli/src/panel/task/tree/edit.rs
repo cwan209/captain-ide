@@ -12,6 +12,34 @@ use crate::panel::model::{Data, Node};
 use crate::panel::sidebar::error_lines;
 
 impl TreeView {
+    /// `task:model`.
+    fn rerun_start(rest: &str) -> Effect {
+        let (task, model) = rest.split_once(':').unwrap_or((rest, ""));
+        Effect::Call {
+            label: format!("用 {model} 重跑"),
+            method: "run.start",
+            params: json!({"taskId": task, "model": model}),
+            confirmed: false,
+            then: Some(format!("rerunstarted:{task}:{model}")),
+        }
+    }
+
+    /// Forced: uncommitted work in the subtree's worktrees goes with them (#253).
+    pub(super) fn archive_call(n: &Node, force: bool) -> Effect {
+        let title = &n.title;
+        Effect::Call {
+            label: format!("归档「{title}」"),
+            method: "task.archive",
+            params: if force {
+                json!({"id": n.id, "stopRuns": true, "force": true})
+            } else {
+                json!({"id": n.id, "stopRuns": true})
+            },
+            confirmed: force,
+            then: Some(format!("done:已归档「{title}」（侧边栏 h 能恢复）")),
+        }
+    }
+
     /// The version to write against: the one this view just wrote, when newer than the screen.
     pub(super) fn latest(&self, n: &Node) -> Written {
         match self.written.get(&n.id) {
@@ -369,13 +397,16 @@ impl TreeView {
                     (Ok(_), None) => Effect::None,
                 }
             }
-            ("rerun", Ok(_)) => {
-                let (task, model) = rest.split_once(':').unwrap_or((rest, ""));
-                Effect::call(
-                    format!("用 {model} 重跑"),
-                    "run.start",
-                    json!({"taskId": task, "model": model}),
-                )
+            ("rerun", Ok(_)) => Self::rerun_start(rest),
+            ("rerunstarted", Ok(_)) => {
+                let (_, model) = rest.split_once(':').unwrap_or((rest, ""));
+                Effect::info(format!("用 {model} 重跑：好了"))
+            }
+            // A reopened task is the scheduler's to start too: it may have been first, with the
+            // model the task now names.
+            ("rerunstarted", Err(e)) if e.body.message.contains("already has a worker running") => {
+                let (_, model) = rest.split_once(':').unwrap_or((rest, ""));
+                Effect::info(format!("已重新打开，用 {model} 重跑：好了"))
             }
             ("done", Ok(_)) => Effect::info(rest),
             (_, Err(e)) => Effect::error(error_lines("操作", &e)),
@@ -404,6 +435,20 @@ impl TreeView {
                 let Some(n) = cx.data.node(a) else {
                     return Effect::None;
                 };
+                // A finished task is reopened first (#265): a worker on a ✅ task idled forever,
+                // since finished-task cleanup only fires on the change to done. Done again, its
+                // worker is stopped as usual. The model goes on the task so the scheduler, which
+                // may start the reopened task first, uses it too.
+                if matches!(n.intent.as_str(), "done" | "cancelled") {
+                    return Effect::Call {
+                        label: format!("重新打开「{}」", n.title),
+                        method: "task.update",
+                        params: json!({"id": n.id, "expectVersion": self.latest(n).version,
+                            "patch": {"intent": "todo", "model": text}}),
+                        confirmed: false,
+                        then: Some(format!("rerun:{a}:{text}")),
+                    };
+                }
                 match live_run(cx.data, n) {
                     Some(r) => Effect::Call {
                         label: "停掉现在的 run".into(),
@@ -412,11 +457,7 @@ impl TreeView {
                         confirmed: true,
                         then: Some(format!("rerun:{a}:{text}")),
                     },
-                    None => Effect::call(
-                        format!("用 {text} 重跑"),
-                        "run.start",
-                        json!({"taskId": a, "model": text}),
-                    ),
+                    None => Self::rerun_start(&format!("{a}:{text}")),
                 }
             }
             "title" | "brief" | "acceptance" | "model" => {

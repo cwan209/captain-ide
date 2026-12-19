@@ -2148,6 +2148,10 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
 - `code.*`：`code.diff` 返回 `view: none` 并说明原因；`code.tree`/`code.read`/`code.search` 直接读这个目录
   （search 的 `engine` 是 `scan`）。
 - 归档不动这个目录（里面是唯一一份产出）；删除时目录非空就像有未提交改动一样拒绝，`--force` 才删。
+- **12/19 改（Luke，#252，Rust v2）**：目录改到人的 workspace 里：`<workspace>/Artifacts/<标题>-<顶层任务 id 末 8 位>/`。
+  dogfood 里“在 notes/ 写 todo.md”PASS 了，人却找不到文件（在 `~/.captain` 下的私有目录）。名字在第一次建时取标题，
+  之后按 id 末尾找回，改名不搬家。这个目录是人的：删除任务**不删**它，也不因为里面有文件拒绝删除；归档照旧不动。
+  12/19 以前建的树已经在 `~/.captain/worktrees/<id>/` 的，继续用老位置和老规则。TUI 代码页显示目录路径和文件列表。
 - **仓库在任务能跑之前就要定下来**，不再等到启动时失败：
   - 建一个批准态的顶层任务（人在 TUI/CLI 建的默认就是批准态）、在批准态的树下建子任务、`plan.approve`，
     都要求树的位置能解析：`noRepo`，或 `repo`/workspace 是 git 仓库。否则报 validation 错误，提示里给出
