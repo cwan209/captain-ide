@@ -48,6 +48,12 @@
   T3 的 `tui-v2/captain-term` 没测到，因为那里 Captain 是面板自己起的。`tui-v2/panel-follow` 的 Captain 用例仍固定在旧对话坞
   （它测的就是 dock→终端切换）。
 
+- **网页版对 Rust daemon（手动跑）**：现有 e2e 全绑在 mock 数据上（行数、标题），不能直接对真 daemon 跑。改用真 UI 构建
+  （`build:web`）+ Playwright 对两个 daemon 跑同一个脚本：一次性链接登录、首页、Needs you 回答、任务详情实时终端、
+  给 agent 发消息、接管打字、批准计划、连接器页，Rust 和 TS 结果一致，无控制台报错。唯一的分歧就是上面那个 bug：
+  Rust 下网页的 Captain 坞只有终端（没有输入框，符合 §5），但往里打字到不了 Captain。**现在在 Rust 上，网页和
+  `capi panel captain` 都没法跟 daemon 起的 Captain 说话，只有 `capi captain send` 能。切换前必须修。**
+
 ## 2. 缺口：v2 的关键路径没有用例
 
 | #   | 缺什么                                                                                                                          | 为什么要紧                                                                                                                                                                                                      | 建议                                                                               |
@@ -57,7 +63,7 @@
 | G3  | ✅ 已补（`tui-v2/daemon-restart`）。**`capi tui` 开着时 daemon 崩溃/重启**                                                      | mux 是独立进程，Captain pane 和 agent pane 要跟上 resume 出来的新 run。这是 v2 最典型的真机场景，目前零覆盖（tui-v2 里没有一个 kill9）                                                                          | 新用例：tui 开着 → kill -9 → start → 两个 pane 都重新连上、能打字                  |
 | G4  | **TS 写的 home 交给 Rust daemon**（里程碑 C）                                                                                   | 迁移只在 Mac mini 手动演练（line M）。仓库里两套实现都在，黑盒能自动做：TS daemon 建任务/ask/评论/中断的 run → 停 → Rust daemon 起同一个 home → 迁移跑完、东西都在、run 被 resume；再验 TS 打开迁移后的库会拒绝 | 一个跨实现用例，只在 `IMPL=rust` 跑                                                |
 | G5  | ✅ 已补（`runs/cost`）。**终端 Captain 的花费和上下文**                                                                         | `runs/cost` 只断言 headless 的精确值；v2 是 statusLine 估算，没测过                                                                                                                                             | 改写 cost 第 1 个用例（假 Captain 脚本加 `spend`）                                 |
-| G6  | **网页版对 Rust daemon**                                                                                                        | e2e 是 mock 后端；黑盒只碰了网页端口的连接器回调。Rust 的 WS/网页服务没有自动化覆盖，只有 Mac mini 冒烟的"轻量网页检查"                                                                                         | 至少一个黑盒用例：网页端口握手 + 读任务 + 回答 ask（不需要浏览器，走 WS）          |
+| G6  | 已查（没进 CI，见 §1）。**网页版对 Rust daemon**                                                                                | e2e 是 mock 后端；黑盒只碰了网页端口的连接器回调。Rust 的 WS/网页服务没有自动化覆盖，只有 Mac mini 冒烟的"轻量网页检查"                                                                                         | 至少一个黑盒用例：网页端口握手 + 读任务 + 回答 ask（不需要浏览器，走 WS）          |
 | G7  | ✅ 已补（`tui-v2/stale-edit`）。**TUI 里的 CAS 冲突**（"刚被别处改过，已刷新"）                                                 | 旧 `tui-plan-edit` 有，tui-v2 改写时丢了；PR #189 修过的回归                                                                                                                                                    | 加回 task-page                                                                     |
 | G8  | Captain 回复并解决评论后在 plan 页折叠显示                                                                                      | 旧 `tui-plan-comments` 第 2 个，tui-v2 没有                                                                                                                                                                     | 小，可加进 panel-plan                                                              |
 | G9  | `^b a`（下一件等你的事）、`^b 1–9`、任务窗口里分屏的 shell 落在任务 worktree                                                    | V2-RUST §4 的键位；mux 自己的 e2e 测了分屏/拖动/布局持久化，但"和任务挂钩"的部分没有                                                                                                                            | tui-v2 里补                                                                        |
