@@ -274,6 +274,8 @@ pub struct Page {
     overlay: Option<Overlay>,
     /// Tab label x ranges in the top bar, from the last draw.
     tab_hits: Vec<(u16, u16)>,
+    /// The top bar's 🏠 button, from the last draw.
+    home_hit: (u16, u16),
     body: Rect,
     /// The button bar of the last draw.
     bar: Bar,
@@ -297,6 +299,8 @@ pub enum Out {
         select: Option<String>,
     },
     FocusAgent,
+    /// Show Home (the sidebar and Captain).
+    Home,
     Edit {
         reply: (usize, String),
         text: String,
