@@ -302,7 +302,13 @@ impl Sidebar {
             match key {
                 Key::Up => menu.sel = menu.sel.saturating_sub(1),
                 Key::Down => menu.sel = (menu.sel + 1).min(menu.items.len().saturating_sub(1)),
-                Key::Esc | Key::Menu | Key::Left => self.menu = None,
+                Key::Esc | Key::Menu | Key::Left => {
+                    // An armed delete's warning goes with the menu (Mac mini 12/19: it stayed).
+                    if menu.armed {
+                        self.notice = None;
+                    }
+                    self.menu = None;
+                }
                 Key::Enter | Key::Right => return self.choose(d),
                 Key::Quit => return Effect::Quit,
                 Key::Char(_) => {}
@@ -720,6 +726,8 @@ fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
         .map(|a| a.label().width() + 7)
         .max()
         .unwrap_or(10)
+        // As wide as the list: a narrower box left the selected row's highlight showing at its right.
+        .max(within.width as usize)
         .min(within.width as usize);
     let h = menu.items.len() + 2;
     let r = Rect::new(

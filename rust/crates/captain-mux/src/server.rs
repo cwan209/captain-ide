@@ -125,6 +125,9 @@ struct Window {
     layout: Node,
     focus: PaneId,
     zoom: bool,
+    /// The pane that had focus when this window was opened and shown: closing the window goes
+    /// back there (a form opened from Home returns Home, not to the window listed before it).
+    opener: Option<PaneId>,
 }
 
 #[allow(missing_debug_implementations)] // owns panes, which have no useful Debug
@@ -423,6 +426,7 @@ impl Server {
                 layout,
                 focus,
                 zoom: sw.zoom,
+                opener: None,
             });
         }
         if !self.windows.is_empty() {
@@ -889,12 +893,14 @@ impl Server {
                 )
         });
         let focus = leaves.first().map_or(0, |(id, _)| *id);
+        let opener = select.then(|| self.win().map(|w| w.focus)).flatten();
         self.windows.push(Window {
             name,
             tag,
             layout,
             focus,
             zoom: false,
+            opener,
         });
         let index = self.windows.len() - 1;
         if select || self.windows.len() == 1 {
@@ -956,9 +962,13 @@ impl Server {
         if let Some(wi) = self.window_of(id) {
             let w = &mut self.windows[wi];
             if w.layout == Node::Leaf(id) {
+                let opener = w.opener.filter(|_| wi == self.active);
                 self.windows.remove(wi);
                 if self.active > wi || self.active >= self.windows.len() {
                     self.active = self.active.saturating_sub(1);
+                }
+                if let Some(back) = opener.and_then(|p| self.window_of(p)) {
+                    self.active = back;
                 }
                 for c in self.clients.values_mut() {
                     c.prev = None;

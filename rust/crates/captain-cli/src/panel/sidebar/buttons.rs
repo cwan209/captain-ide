@@ -173,6 +173,26 @@ mod tests {
                 ..
             }
         ));
+        // ❌ 关 closes the menu and the armed warning with it.
+        let _ = draw(&mut s, &d);
+        s.click_at(&d, 1, 18, Instant::now());
+        let _ = draw(&mut s, &d);
+        assert_eq!(s.click_at(&d, 4, del, Instant::now()), Effect::None);
+        assert!(s.notice.is_some());
+        let rows = draw(&mut s, &d);
+        let close = rows
+            .iter()
+            .position(|r| r.contains("[❌ 关 Esc]"))
+            .and_then(|y| u16::try_from(y).ok())
+            .unwrap_or(0);
+        let col = u16::try_from(
+            rows[usize::from(close)]
+                .find("[❌")
+                .map_or(0, |i| rows[usize::from(close)][..i].width()),
+        )
+        .unwrap_or(0);
+        s.click_at(&d, col + 1, close, Instant::now());
+        assert!(s.menu.is_none() && s.notice.is_none());
         // A click off the menu closes it.
         s.click_at(&d, 1, 18, Instant::now());
         let _ = draw(&mut s, &d);
