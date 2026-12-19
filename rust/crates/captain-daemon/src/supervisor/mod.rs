@@ -27,6 +27,8 @@ pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
 use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
 
 pub const DEFAULT_SCROLLBACK: usize = 5000;
+/// The largest side a client may give a run's terminal: the attach schema's bound.
+pub const MAX_TERMINAL_SIZE: u16 = 1000;
 
 /// How a run's process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -820,6 +822,11 @@ fn apply_size_locked(m: &Managed, v: &mut View, exact: Option<(u16, u16)>) {
             .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
     });
     let Some((cols, rows)) = want else { return };
+    // Binary resize frames carry any u16; a screen allocates cols x rows cells.
+    let (cols, rows) = (
+        cols.clamp(1, MAX_TERMINAL_SIZE),
+        rows.clamp(1, MAX_TERMINAL_SIZE),
+    );
     if v.screen.size() == (cols, rows) {
         return;
     }

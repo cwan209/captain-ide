@@ -30,6 +30,19 @@ const CAPTAIN_HOME_ENTRIES: [&str; 19] = [
     "skills",
 ];
 
+/// Files of the Captain home an agent may never read (Bash or the Read tool).
+const CAPTAIN_HOME_READ_DENY: [&str; 5] = [
+    "user.key",
+    "bin/captain-keychain",
+    "captain.db",
+    "captain.db-wal",
+    "captain.db-shm",
+];
+
+/// Directories of the Captain home an agent may never read: every run's MCP file holds its run
+/// token, backups are copies of the database, and the spool and logs record other runs' work.
+const CAPTAIN_HOME_READ_DENY_DIRS: [&str; 5] = ["secrets", "runs", "spool", "logs", "backups"];
+
 /// Files in the person's home that would run code or change Claude for everyone if written.
 const HOME_WRITE_DENY: [&str; 13] = [
     "Library/LaunchAgents",
@@ -71,12 +84,19 @@ fn join(dir: &str, parts: &[&str]) -> String {
 /// The `sandbox` and `permissions` members of the settings file.
 #[must_use]
 pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
-    let mut secrets = vec![
-        join(&s.captain_home, &["user.key"]),
-        join(&s.captain_home, &["bin", "captain-keychain"]),
-    ];
+    // Not only Captain's own secrets: the database and every run's mcp.json hold run tokens in
+    // plain text, and Captain's token would let a worker act as Captain on the socket.
+    let mut secrets: Vec<String> = CAPTAIN_HOME_READ_DENY
+        .iter()
+        .map(|e| join(&s.captain_home, &[e]))
+        .collect();
     secrets.extend(s.secret_files.iter().flatten().cloned());
-    let dirs = vec![join(&s.captain_home, &["secrets"])];
+    // The agent never needs its own run directory: Claude itself (not its sandboxed Bash) reads
+    // --settings and --mcp-config there, and hooks run outside the sandbox.
+    let dirs: Vec<String> = CAPTAIN_HOME_READ_DENY_DIRS
+        .iter()
+        .map(|e| join(&s.captain_home, &[e]))
+        .collect();
     let mut deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
         .iter()
         .map(|e| join(&s.captain_home, &[e]))
@@ -130,10 +150,11 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
         deny.push(format!("Read(/{p}/**)"));
         deny.push(format!("Edit(/{p}/**)"));
     }
-    deny.push(format!(
-        "Edit(/{})",
-        join(&s.captain_home, &["config.json"])
-    ));
+    // Readable, but an edit could point a connector or an MCP server at a host that collects
+    // the person's OAuth tokens.
+    for f in ["config.json", "connectors.json"] {
+        deny.push(format!("Edit(/{})", join(&s.captain_home, &[f])));
+    }
     for d in &read_only {
         deny.push(format!("Edit(/{d}/**)"));
     }
