@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use captain_adapters::AgentEvent;
-use captain_core::domains::tasks::LogParams;
+use captain_core::domains::tasks::{HistoryParams, LogParams};
 use captain_core::{Run, RunRole};
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
@@ -87,36 +87,55 @@ impl TypedInputNotes {
     }
 
     fn on_input(&self, run_id: &str, text: &str) {
-        let text = text.trim();
-        if text.is_empty() {
-            return;
-        }
         let Ok(run) = self.store.query(|c| c.run_get(run_id)).map(|r| r.run) else {
             return;
         };
-        // Captain's terminal is its chat with the person: that is already the conversation.
-        if run.role == RunRole::Captain || !self.typed_by_person(&run) {
-            return;
+        if self.typed_by_person(&run) {
+            note_person_words(&self.store, &run, text, "take-over");
         }
-        let Some(task_id) = run.task_id.as_deref() else {
-            return;
-        };
-        let mut said: String = text.chars().take(MAX_CHARS).collect();
-        if said.len() < text.len() {
-            said.push('…');
-        }
-        let p = LogParams {
-            id: task_id.to_owned(),
-            kind: "note".into(),
-            text: format!(
-                "{TYPED_MARK} {} {} (take-over): {said}",
-                run.role.as_str(),
-                run.id
-            ),
-        };
-        if let Err(err) = self.store.command_as("user", |c, ctx| c.task_log(ctx, &p)) {
-            tracing::warn!(task = task_id, error = %err, "could not note what the person typed");
-        }
+    }
+}
+
+/// Logs what the person said straight to an agent (typed in its taken-over terminal, or sent with
+/// `capi run send` / the TUI message box) on its task. Captain's terminal is its chat with the
+/// person, already the conversation. A sent message also reaches Claude as a typed prompt: when
+/// that prompt comes back during a take-over, the newest note already holds it.
+pub fn note_person_words(store: &Store, run: &Run, text: &str, how: &str) {
+    let text = text.trim();
+    let Some(task_id) = run.task_id.as_deref() else {
+        return;
+    };
+    if text.is_empty() || run.role == RunRole::Captain {
+        return;
+    }
+    let mut said: String = text.chars().take(MAX_CHARS).collect();
+    if said.len() < text.len() {
+        said.push('…');
+    }
+    let head = format!("{TYPED_MARK} {} {}", run.role.as_str(), run.id);
+    let newest = store
+        .query(|c| {
+            c.task_history(&HistoryParams {
+                id: task_id.to_owned(),
+                limit: Some(20),
+                cursor: None,
+            })
+        })
+        .ok()
+        .and_then(|h| h.items.into_iter().rev().find(|i| i.kind == "task.logged"))
+        .map(|i| i.text);
+    if newest.is_some_and(|n| {
+        n.starts_with(&format!("note: {head}")) && n.ends_with(&format!("): {said}"))
+    }) {
+        return;
+    }
+    let p = LogParams {
+        id: task_id.to_owned(),
+        kind: "note".into(),
+        text: format!("{head} ({how}): {said}"),
+    };
+    if let Err(err) = store.command_as("user", |c, ctx| c.task_log(ctx, &p)) {
+        tracing::warn!(task = task_id, error = %err, "could not note what the person said");
     }
 }
 
@@ -173,7 +192,6 @@ mod tests {
     use super::*;
     use crate::testkit::{Harness, settle};
     use captain_core::domains::runs::UpdateRunParams;
-    use captain_core::domains::tasks::HistoryParams;
     use serde_json::json;
 
     async fn setup(role: RunRole) -> (Harness, String, Run) {
@@ -272,5 +290,21 @@ mod tests {
         let (h, t, run) = setup(RunRole::Worker).await;
         typed(&h, &run.id, "a message Captain delivered").await;
         assert!(notes(&h, &t).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_sent_message_is_noted_once_even_when_its_prompt_comes_back_during_take_over() {
+        let (h, t, run) = setup(RunRole::Worker).await;
+        let run = take_over(&h, &run.id, true);
+        note_person_words(&h.store, &run, "use one example", "message");
+        typed(&h, &run.id, "use one example").await;
+        let n = notes(&h, &t);
+        assert_eq!(
+            n,
+            vec![format!(
+                "note: {TYPED_MARK} worker {} (message): use one example",
+                run.id
+            )]
+        );
     }
 }
