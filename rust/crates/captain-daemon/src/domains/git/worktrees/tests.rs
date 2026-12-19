@@ -92,6 +92,21 @@ async fn ensure_creates_once_and_records() {
     assert_ne!(x.unwrap().created, y.unwrap().created);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tasks_started_together_each_get_a_worktree() {
+    // A batch the scheduler dispatches at once: each task's `worktree add` must not trip over the
+    // admin directory another one is still writing (CI: `failed to read …/commondir`).
+    let f = fx();
+    let tasks: Vec<Task> = (0..12)
+        .map(|i| create(&f.store, json!({"title": format!("t{i}")})))
+        .collect();
+    let all = futures_util::future::join_all(tasks.iter().map(|t| f.wt.ensure(&t.id))).await;
+    for (t, r) in tasks.iter().zip(all) {
+        let w = r.unwrap_or_else(|e| panic!("{}: {}", t.id, e.body.message));
+        assert!(Path::new(&w.path).join("README.md").exists());
+    }
+}
+
 #[tokio::test]
 async fn subtask_starts_with_finished_siblings_merged() {
     let f = fx();
@@ -624,4 +639,115 @@ async fn orphans_skip_links() {
     assert!(f.wt.orphans().unwrap().is_empty());
     assert!(!f.wt.remove_orphan(Path::new(&link)).await.unwrap());
     assert!(outside.join("keep").exists());
+}
+
+#[tokio::test]
+async fn merges_and_language_follow_the_repository_not_the_title() {
+    let f = fx();
+    let ws = f.wt.workspace().to_path_buf();
+    for n in 0..5 {
+        commit_file(&ws, &format!("f{n}.txt"), "x\n");
+    }
+    let root = create(&f.store, json!({"title": "根任务"}));
+    let a = create(
+        &f.store,
+        json!({"title": "解析复合时长", "parentId": root.id}),
+    );
+    let wa = f.wt.ensure(&a.id).await.unwrap();
+    assert_eq!(f.wt.repo_writes_chinese(&a.id).await, Some(false));
+    std::fs::write(
+        Path::new(&wa.path).join("a.ts"),
+        "// 复合时长\nconst a = 1;\n",
+    )
+    .unwrap();
+    sh_git(Path::new(&wa.path), &["add", "."]);
+    sh_git(
+        Path::new(&wa.path),
+        &["commit", "-q", "-m", "feat: 新增解析"],
+    );
+    let found =
+        f.wt.chinese_added(Path::new(&wa.path), &wa.base_sha, 10)
+            .await;
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("commit ") && found[1] == "a.ts: // 复合时长");
+    set_intent(&f.store, &a.id, TaskIntent::Done);
+    assert!(f.wt.integrate(&root.id).await.unwrap().is_empty());
+    let wr = f.wt.ensure(&root.id).await.unwrap();
+    let msg = sh_git(Path::new(&wr.path), &["log", "-1", "--format=%B"]);
+    assert!(
+        msg.starts_with(&format!("Merge captain/{}\n", a.id)),
+        "{msg}"
+    );
+    assert!(!msg.contains("解析复合时长"), "{msg}");
+}
+
+#[tokio::test]
+async fn a_new_worktree_gets_the_persons_setup_and_ignored_hooks() {
+    let f = fx();
+    let ws = f.wt.workspace().to_path_buf();
+    // husky 9: hooksPath in the local config, `.husky/_` made by its install script, ignored.
+    std::fs::create_dir_all(ws.join(".husky/_")).unwrap();
+    std::fs::write(ws.join(".husky/_/.gitignore"), "*\n").unwrap();
+    std::fs::write(ws.join(".husky/_/pre-commit"), "#!/bin/sh\n").unwrap();
+    sh_git(&ws, &["config", "core.hooksPath", ".husky/_"]);
+    f.wt.set_setup(Arc::new(|_| SetupPlan {
+        commands: Some(vec!["echo ok > setup-ran".into()]),
+        auto: true,
+    }));
+    let t = create(&f.store, json!({"title": "t"}));
+    let w = f.wt.ensure(&t.id).await.unwrap();
+    let p = Path::new(&w.path);
+    assert!(p.join(".husky/_/pre-commit").is_file());
+    assert!(p.join("setup-ran").is_file());
+    let notes = f
+        .store
+        .query(|c| {
+            c.task_history(&captain_core::domains::tasks::HistoryParams {
+                id: t.id.clone(),
+                limit: Some(20),
+                cursor: None,
+            })
+        })
+        .unwrap();
+    let text: Vec<String> = notes.items.into_iter().map(|i| i.text).collect();
+    assert!(
+        text.iter()
+            .any(|t| t.contains("Worktree setup: copied 2 hook files")
+                && t.contains("`echo ok > setup-ran`")),
+        "{text:?}"
+    );
+}
+
+#[tokio::test]
+async fn no_install_when_an_agent_changed_what_steers_it() {
+    let f = fx();
+    let root = create(&f.store, json!({"title": "root"}));
+    let a = create(&f.store, json!({"title": "a", "parentId": root.id}));
+    let wa = f.wt.ensure(&a.id).await.unwrap();
+    commit_file(Path::new(&wa.path), "package.json", "{}\n");
+    commit_file(Path::new(&wa.path), "package-lock.json", "{}\n");
+    set_intent(&f.store, &a.id, TaskIntent::Done);
+    let b = create(&f.store, json!({"title": "b", "parentId": root.id}));
+    let wb = f.wt.ensure(&b.id).await.unwrap();
+    assert!(Path::new(&wb.path).join("package.json").exists());
+    assert!(!Path::new(&wb.path).join("node_modules").exists());
+    let text = f
+        .store
+        .query(|c| {
+            c.task_history(&captain_core::domains::tasks::HistoryParams {
+                id: b.id.clone(),
+                limit: Some(20),
+                cursor: None,
+            })
+        })
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|i| i.text)
+        .collect::<Vec<_>>();
+    assert!(
+        text.iter()
+            .any(|t| t.contains("differs from the default branch")),
+        "{text:?}"
+    );
 }

@@ -30,6 +30,9 @@ enum Condition {
 }
 
 #[derive(Debug, Deserialize)]
+struct CheckStateParams {}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WaitParams {
     any: Vec<Condition>,
@@ -121,6 +124,14 @@ impl Domain for Events {
         reg.method("events.wait", move |p: WaitParams, call: Call| {
             let me = Arc::clone(&me);
             async move { me.wait(p, &call).await }
+        })?;
+        // Test builds only (§17.5): the black-box invariants check the database after every case,
+        // chaos kills included, without opening the file themselves. Here, not in `system`, because
+        // it needs the store; it holds the store's lock while it replays the whole log.
+        let me = Arc::clone(&self);
+        reg.test_only("system.checkState", move |_: CheckStateParams, _: Call| {
+            let out = me.store.query(captain_core::Core::check_state);
+            async move { out }
         })
     }
 }

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
 use super::{Cx, Effect, Mouse, View, dim};
+use crate::panel::buttons::Button;
 use crate::panel::sidebar::fit;
 
 /// A diff is a few git calls: while agents work, refresh it at most this often.
@@ -393,6 +394,18 @@ impl View for CodeView {
             "u 刷新".into(),
             "⚠ 多个子任务改过".into(),
             "⏳ 未合并".into(),
+        ]
+    }
+
+    fn buttons(&self, cx: &Cx<'_>) -> Vec<Button> {
+        let open = if self.is_plain(cx.sel) {
+            "看内容"
+        } else {
+            "看 diff"
+        };
+        vec![
+            Button::new("📖", open, "⏎", KeyCode::Enter),
+            Button::ch("🔄", "刷新", "u", 'u'),
         ]
     }
 

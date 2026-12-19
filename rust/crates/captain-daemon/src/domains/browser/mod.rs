@@ -14,6 +14,7 @@
 pub mod cdp;
 pub mod chrome;
 pub mod guards;
+pub mod host_ask;
 pub mod session;
 pub mod snapshot;
 
@@ -136,8 +137,10 @@ pub struct Browser {
     store: Arc<Store>,
     opts: BrowserOptions,
     sessions: tokio::sync::Mutex<HashMap<String, Arc<Session>>>,
-    sub: Mutex<Option<crate::bus::Subscription>>,
+    subs: Mutex<Vec<crate::bus::Subscription>>,
     timers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// Held while looking for an open allow-host ask and filing one.
+    asking: Mutex<()>,
 }
 
 impl std::fmt::Debug for Browser {
@@ -284,8 +287,9 @@ impl Browser {
             store,
             opts,
             sessions: tokio::sync::Mutex::new(HashMap::new()),
-            sub: Mutex::new(None),
+            subs: Mutex::new(Vec::new()),
             timers: Mutex::new(Vec::new()),
+            asking: Mutex::new(()),
         })
     }
 
@@ -493,6 +497,7 @@ impl Browser {
         if let Ok(u) = url::Url::parse(&url)
             && !guards::agent_may_act_on(&u, &s.allow_hosts())
         {
+            self.ask_to_allow(call, &s.root, host_ask::refused_host(&url));
             return Err(err(
                 ErrorCode::Forbidden,
                 format!(
@@ -500,13 +505,13 @@ impl Browser {
                     u.host_str().unwrap_or(&url)
                 ),
             )
-            .with_hint("ask the person to run `capi browser allow <task> <host>`"));
+            .with_hint(host_ask::HINT));
         }
         s.mark_agent_action();
         Ok(())
     }
 
-    fn check_url(call: &Call, s: &Session, url: &str) -> Result<(), CaptainError> {
+    fn check_url(&self, call: &Call, s: &Session, url: &str) -> Result<(), CaptainError> {
         let r = if is_agent(call) {
             guards::check_agent_url(url, &s.allow_hosts(), s.ports())
         } else {
@@ -517,7 +522,8 @@ impl Browser {
             let host_refusal = e.0.contains("allowed hosts");
             let mut ce = err(ErrorCode::Forbidden, e.0);
             if is_agent(call) && host_refusal {
-                ce = ce.with_hint("ask the person to run `capi browser allow <task> <host>`");
+                self.ask_to_allow(call, &s.root, host_ask::refused_host(url));
+                ce = ce.with_hint(host_ask::HINT);
             }
             ce
         })
@@ -533,7 +539,13 @@ impl Browser {
             guards::check_user_url(&p.url, &ports)
         };
         if let Err(e) = pre {
-            return Err(err(ErrorCode::Forbidden, e.0));
+            let host_refusal = e.0.contains("allowed hosts");
+            let mut ce = err(ErrorCode::Forbidden, e.0);
+            if is_agent(call) && host_refusal {
+                self.ask_to_allow(call, &root, host_ask::refused_host(&p.url));
+                ce = ce.with_hint(host_ask::HINT);
+            }
+            return Err(ce);
         }
         let s = self.session(&root).await?;
         if is_agent(call) && s.control() == Control::User {
@@ -723,7 +735,7 @@ impl Browser {
 
     async fn goto(&self, p: GotoParams, call: &Call) -> Result<Value, CaptainError> {
         let s = self.tab_session(call, &p.tab).await?;
-        Self::check_url(call, &s, &p.url)?;
+        self.check_url(call, &s, &p.url)?;
         self.agent_may_act_control(call, &s)?;
         let at = s.navigate(&p.tab, &p.url).await?;
         Ok(self.acted(call, &s, &p.tab, "goto", at))
@@ -1084,7 +1096,21 @@ impl Domain for Browser {
                 .rt
                 .bus
                 .on(move |b: &Committed| Self::on_committed(b, &tx));
-            *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+            let weak = Arc::downgrade(&self);
+            let answered = self.rt.bus.on(move |b: &Committed| {
+                let ids = host_ask::answered_by_user(b);
+                if let (false, Some(me)) = (ids.is_empty(), weak.upgrade()) {
+                    tokio::spawn(async move {
+                        for id in ids {
+                            me.on_answered(&id).await;
+                        }
+                    });
+                }
+            });
+            self.subs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend([sub, answered]);
             let weak = Arc::downgrade(&self);
             let gone = tokio::spawn(async move {
                 while let Some((a, d)) = rx.recv().await {
@@ -1117,10 +1143,10 @@ impl Domain for Browser {
     /// Every Chrome closes with the daemon (§20.1): profiles stay, tabs do not.
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
         Box::pin(async move {
-            self.sub
+            self.subs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .take();
+                .clear();
             for t in
                 std::mem::take(&mut *self.timers.lock().unwrap_or_else(PoisonError::into_inner))
             {

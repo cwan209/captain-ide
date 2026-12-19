@@ -173,7 +173,7 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
     let width = menu
         .items
         .iter()
-        .map(|a| a.label().width() + 4)
+        .map(|a| a.label().width() + 7)
         .max()
         .unwrap_or(10)
         .min(within.width as usize);
@@ -202,7 +202,10 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         };
         // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
         let mark = if i == menu.sel { '▸' } else { ' ' };
-        lines.push(Line::styled(format!("{mark}{} ", a.label()), style));
+        lines.push(Line::styled(
+            format!("{mark}{} {} ", a.emoji(), a.label()),
+            style,
+        ));
     }
     f.render_widget(Clear, r);
     f.render_widget(

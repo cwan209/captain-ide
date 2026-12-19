@@ -5,12 +5,14 @@
 //! - `captain`: Captain's own terminal, following it across checkpoints and restarts.
 //! - `agent <task>`: the terminal of whichever run is working on a task, following it as runs change.
 //! - `task <root> [--select <node>]`: the task page (tree, detail, plan, code), left of the agent.
+//! - `new`, `archived`, `connectors`: the windows `^b c`, `^b h` and `^b k` open.
 //! - `web`: opens the browser version at the page the key was pressed on, then closes (`^b B`).
 //! - `next-ask`: goes to the first thing waiting on the person, then closes (`^b a`).
 
 pub mod archived;
 pub mod brief;
 pub mod buttons;
+pub mod connectors;
 pub mod follow;
 pub mod model;
 pub mod newtask;
@@ -42,7 +44,7 @@ use crate::args::{GlobalOpts, usage};
 use sidebar::{Effect, Key, Notice, Pending, Sidebar, call_options, error_lines};
 use store::Store;
 
-pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>] | new | archived | web | next-ask   (run inside capi tui panes)";
+pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>] | new | archived | connectors | web | next-ask   (run inside capi tui panes)";
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
@@ -55,6 +57,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             follow::follow(&ctx.env, &follow::Place::Agent(task.clone()))
         }
         Some("archived") => archived::run(&ctx.env),
+        Some("connectors") => connectors::run(&ctx.env),
         Some("new") => newtask::run(&ctx.env),
         Some("web") => brief::web(&ctx.env),
         Some("next-ask") => brief::next_ask(&ctx.env),
