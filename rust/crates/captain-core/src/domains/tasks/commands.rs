@@ -1247,6 +1247,14 @@ impl Core {
                 )?;
             }
             execute(conn, "DELETE FROM runs WHERE id IN (SELECT value FROM json_each(?1))", &[&runs_json])?;
+            // After the runs that point at them; trial_results stay as history (§21.5).
+            execute(
+                conn,
+                "DELETE FROM trial_variants WHERE trial_id IN
+                   (SELECT id FROM trials WHERE task_id IN (SELECT value FROM json_each(?1)))",
+                &[&tasks_json],
+            )?;
+            execute(conn, "DELETE FROM trials WHERE task_id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
             execute(conn, "DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
 
             let log_paths: Vec<String> = runs.iter().map(|r| r.log_path.clone()).collect();

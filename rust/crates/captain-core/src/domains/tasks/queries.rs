@@ -25,8 +25,9 @@ fn derive_input(conn: &Connection) -> Result<DeriveInput> {
     for (task, id, state) in query(
         conn,
         "SELECT r.task_id, r.id, r.state FROM runs r
-         WHERE r.task_id IS NOT NULL AND r.role <> 'verifier'
-           AND r.id = (SELECT max(id) FROM runs x WHERE x.task_id = r.task_id AND x.role <> 'verifier')",
+         WHERE r.task_id IS NOT NULL AND r.role <> 'verifier' AND r.trial_id IS NULL
+           AND r.id = (SELECT max(id) FROM runs x
+                       WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL)",
         &[],
         |r| {
             Ok((
