@@ -9,6 +9,7 @@
 //! diffs) fetches it from [`View::changed`], which runs whenever the daemon's state moved.
 
 pub mod asks;
+pub mod code;
 pub mod tree;
 
 use std::path::PathBuf;
@@ -736,7 +737,10 @@ pub fn dim() -> Style {
 /// The tabs, in order. T2 and T3 add theirs here.
 #[must_use]
 pub fn default_views() -> Vec<Box<dyn View>> {
-    vec![Box::new(tree::TreeView::default())]
+    vec![
+        Box::new(tree::TreeView::default()),
+        Box::new(code::CodeView::default()),
+    ]
 }
 
 // --- the host: terminal and daemon -----------------------------------------------------------
