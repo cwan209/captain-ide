@@ -43,37 +43,45 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust' || IMPL !== 'rust'
   'v2 Captain pane keys',
   { timeout: 90_000 },
   () => {
-    test('a Captain the daemon started still takes what is typed in its pane', async () => {
-      const w = await world({ agents: { captain: 'captain' } });
-      await w.capJson`captain send ${'hello'}`;
-      const pane = ptyCapi(w, ['panel', 'captain'], { cols: 100, rows: 30 });
-      const first = await terminal(w);
-      await pane.waitFor('Hello, I am Captain');
-      // A restart: recovery starts the next Captain itself, in the terminal, and the pane
-      // reattaches to a run nobody took over.
-      await w.daemon.stop();
-      await pane.waitFor((s) => s.includes('captaind') || s.includes('连不上'));
-      await w.daemon.start();
-      const run = await until(async () => {
-        const s = await w.capJson<Status>`captain status`;
-        return s.mode === 'terminal' && s.run?.state === 'idle' && s.run.id !== first.id
-          ? s.run
-          : undefined;
-      }, 60_000);
-      await pane.waitFor((s) => !s.includes('captaind') && !s.includes('连不上'));
-      await new Promise((r) => setTimeout(r, 1000));
-      pane.write('typed into captain\r');
-      await until(() =>
-        w
-          .agentLog()
-          .some((e) => e.t === 'input' && String(e['text']).includes('typed into captain'))
-          ? true
-          : undefined,
-      );
-      // Not by taking it over: agents' messages must not wait on the person's cursor.
-      expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.takenOver).toBe(false);
-      pane.kill();
-    });
+    // #244: after a graceful (SIGTERM) restart the pane took no keys, in production's mode where
+    // Captain is a terminal from the start and nobody ever takes it over.
+    test.each(['SIGTERM', 'SIGKILL'] as const)(
+      'a Captain the daemon started still takes what is typed in its pane (%s restart)',
+      async (signal) => {
+        const w = await world({
+          agents: { captain: 'captain' },
+          env: { CAPTAIN_CAPTAIN_TERMINAL: '1' },
+        });
+        await w.capJson`captain send ${'hello'}`;
+        const pane = ptyCapi(w, ['panel', 'captain'], { cols: 100, rows: 30 });
+        const first = await terminal(w);
+        await pane.waitFor('Hello, I am Captain');
+        // A restart: recovery starts the next Captain itself, in the terminal, and the pane
+        // reattaches to a run nobody took over.
+        await (signal === 'SIGTERM' ? w.daemon.stop() : w.daemon.kill9());
+        await pane.waitFor((s) => s.includes('captaind') || s.includes('连不上'));
+        await w.daemon.start();
+        const run = await until(async () => {
+          const s = await w.capJson<Status>`captain status`;
+          return s.mode === 'terminal' && s.run?.state === 'idle' && s.run.id !== first.id
+            ? s.run
+            : undefined;
+        }, 60_000);
+        await pane.waitFor((s) => !s.includes('captaind') && !s.includes('连不上'));
+        await new Promise((r) => setTimeout(r, 1000));
+        pane.write('typed into captain\r');
+        await until(() =>
+          w
+            .agentLog()
+            .some((e) => e.t === 'input' && String(e['text']).includes('typed into captain'))
+            ? true
+            : undefined,
+        );
+        // Not by taking it over: agents' messages must not wait on the person's cursor.
+        expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.takenOver).toBe(false);
+        pane.kill();
+      },
+    );
 
     test('a message that arrives while a line is half typed lands after Enter', async () => {
       const w = await world({ agents: { captain: 'captain' } });
