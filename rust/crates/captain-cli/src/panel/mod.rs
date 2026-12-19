@@ -6,6 +6,7 @@
 //! - `agent <task>`: the terminal of whichever run is working on a task, following it as runs change.
 //! - `task <root> [--select <node>]`: the task page (tree, detail, plan, code), left of the agent.
 //! - `web`: opens the browser version at the page the key was pressed on, then closes (`^b B`).
+//! - `next-ask`: goes to the first thing waiting on the person, then closes (`^b a`).
 
 pub mod archived;
 pub mod brief;
@@ -41,7 +42,7 @@ use crate::args::{GlobalOpts, usage};
 use sidebar::{Effect, Key, Notice, Pending, Sidebar, call_options, error_lines};
 use store::Store;
 
-pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>] | new | archived | web   (run inside capi tui panes)";
+pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>] | new | archived | web | next-ask   (run inside capi tui panes)";
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
@@ -56,6 +57,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         Some("archived") => archived::run(&ctx.env),
         Some("new") => newtask::run(&ctx.env),
         Some("web") => brief::web(&ctx.env),
+        Some("next-ask") => brief::next_ask(&ctx.env),
         Some("task") => match &args[1..] {
             [root] => task::run(ctx.env.clone(), root.clone(), None),
             [root, flag, node] if flag == "--select" => {
