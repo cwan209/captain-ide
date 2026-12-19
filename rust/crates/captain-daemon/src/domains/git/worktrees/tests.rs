@@ -93,6 +93,29 @@ async fn ensure_creates_once_and_records() {
 }
 
 #[tokio::test]
+async fn a_batch_started_together_all_get_worktrees() {
+    // CI 12/19: `worktree add` beside another task's half-made one failed reading its commondir.
+    // Children first need their parent's worktree (same repository, ensured from inside).
+    let f = fx();
+    let root = create(&f.store, json!({"title": "root"}));
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        ids.push(create(&f.store, json!({"title": format!("r{i}")})).id);
+        ids.push(
+            create(
+                &f.store,
+                json!({"title": format!("c{i}"), "parentId": root.id}),
+            )
+            .id,
+        );
+    }
+    let all = futures_util::future::join_all(ids.iter().map(|id| f.wt.ensure(id))).await;
+    for (id, r) in ids.iter().zip(all) {
+        assert!(r.is_ok(), "{id}: {r:?}");
+    }
+}
+
+#[tokio::test]
 async fn subtask_starts_with_finished_siblings_merged() {
     let f = fx();
     let root = create(&f.store, json!({"title": "root"}));

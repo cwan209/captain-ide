@@ -171,6 +171,10 @@ pub struct Worktrees {
     ensuring: Locks,
     /// Merges into one parent branch run one at a time.
     merging: Locks,
+    /// One `worktree prune`/`add` per repository at a time: git reads every registered worktree's
+    /// admin files, so a prune or add beside another task's half-made `worktree add` fails
+    /// ("failed to read …/commondir") when a batch of runs starts together.
+    adding: Locks,
     /// Told about a finished subtask that could not be merged (an ask, set at startup).
     on_merge_problem: OnceLock<OnMergeProblem>,
     reported: Mutex<HashSet<String>>,
@@ -227,6 +231,7 @@ impl Worktrees {
             d: deps,
             ensuring: Mutex::default(),
             merging: Mutex::default(),
+            adding: Mutex::default(),
             on_merge_problem: OnceLock::new(),
             reported: Mutex::default(),
         })
@@ -473,31 +478,39 @@ impl Worktrees {
             None => self.repo_for(Some(task_id)).await?,
         };
         let repo_p = Path::new(&repo);
-        // A worktree directory deleted by hand leaves a registration that blocks `worktree add`.
-        self.g(repo_p, &["worktree", "prune"]).await?;
-        clear_stale_dir(Path::new(&path))?;
-        mkdir_private(&self.d.worktrees_dir)?;
-        let base_sha = if self.branch_exists(repo_p, &branch).await {
+        // The cut point may ensure the parent's worktree (same repository): find it before
+        // taking the repository's lock.
+        let existing = self.branch_exists(repo_p, &branch).await;
+        let base_sha = if existing {
             // Unarchived (or the row was lost): the branch holds the task's work.
-            let sha = match &rec {
+            match &rec {
                 Some(r) => r.base_sha.clone(),
                 None => {
                     self.g(repo_p, &["rev-parse", &format!("refs/heads/{branch}")])
                         .await?
                 }
-            };
+            }
+        } else {
+            self.cut_point(&repo, task_id).await?
+        };
+        let repo_lock = lock_for(&self.adding, &repo);
+        let _repo_held = repo_lock.lock().await;
+        // A worktree directory deleted by hand leaves a registration that blocks `worktree add`.
+        self.g(repo_p, &["worktree", "prune"]).await?;
+        clear_stale_dir(Path::new(&path))?;
+        mkdir_private(&self.d.worktrees_dir)?;
+        if existing {
             self.g(repo_p, &["worktree", "add", "--quiet", &path, &branch])
                 .await?;
-            sha
         } else {
-            let sha = self.cut_point(&repo, task_id).await?;
             self.g(
                 repo_p,
-                &["worktree", "add", "--quiet", "-b", &branch, &path, &sha],
+                &[
+                    "worktree", "add", "--quiet", "-b", &branch, &path, &base_sha,
+                ],
             )
             .await?;
-            sha
-        };
+        }
         // git names the admin directory after the path, with a number added when the name is
         // taken (an agent can make `<common>/worktrees/<future task>`): every later call pins
         // the plain name, so it must be this worktree's.
