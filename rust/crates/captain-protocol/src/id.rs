@@ -23,10 +23,11 @@ pub enum IdKind {
     CleanupJob,
     Checkpoint,
     Token,
+    Trial,
 }
 
 impl IdKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Task,
         Self::Run,
         Self::Ask,
@@ -42,6 +43,7 @@ impl IdKind {
         Self::CleanupJob,
         Self::Checkpoint,
         Self::Token,
+        Self::Trial,
     ];
 
     /// The name the snapshot's `idPrefixes` uses.
@@ -63,6 +65,7 @@ impl IdKind {
             Self::CleanupJob => "cleanupJob",
             Self::Checkpoint => "checkpoint",
             Self::Token => "token",
+            Self::Trial => "trial",
         }
     }
 
@@ -84,6 +87,7 @@ impl IdKind {
             Self::CleanupJob => "cj",
             Self::Checkpoint => "ck",
             Self::Token => "tk",
+            Self::Trial => "tr",
         }
     }
 
