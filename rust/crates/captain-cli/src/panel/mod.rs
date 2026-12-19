@@ -208,7 +208,8 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
         match effect {
             Effect::None => {}
             Effect::Quit => return Ok(0),
-            Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id),
+            Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id, false),
+            Effect::OpenAsk(id) => open_task(mux.as_deref(), &data, &mut ui, &id, true),
             Effect::NewTask => new_task(mux.as_deref(), &mut ui),
             Effect::Answer(id) => {
                 answering = data.asks().find(|a| a.id == id).map(loose::Answer::new);
@@ -288,11 +289,19 @@ fn new_task(mux: Option<&std::path::Path>, ui: &mut Sidebar) {
 }
 
 /// ⏎ on a task: its main task's window, with a subtask selected there.
-fn open_task(mux: Option<&std::path::Path>, data: &model::Data, ui: &mut Sidebar, id: &str) {
+fn open_task(
+    mux: Option<&std::path::Path>,
+    data: &model::Data,
+    ui: &mut Sidebar,
+    id: &str,
+    on_card: bool,
+) {
     if let Some(socket) = mux {
-        // A window per main task: a subtask opens its tree's window with it selected.
+        // A window per main task: a subtask opens its tree's window with it selected. An ask
+        // always names its node, even the root: that restarts the page on its first tab, where
+        // the card is, instead of the tab the window was left on.
         let root = data.root_of(id).to_owned();
-        let select = (root != id).then_some(id);
+        let select = (root != id || on_card).then_some(id);
         let title = data.node(&root).map_or(root.as_str(), |n| n.title.as_str());
         if let Err(e) = crate::local::tui::open_task_window(socket, &root, title, select) {
             ui.notice = Some(Notice {
