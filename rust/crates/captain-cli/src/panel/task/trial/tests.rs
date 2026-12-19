@@ -470,3 +470,57 @@ fn the_agent_pane_follows_the_cursor_variant() {
     let _ = v.key(&key('j'), &ctx);
     assert_eq!(v.agent_run(&ctx).as_deref(), Some("r_52"));
 }
+
+#[test]
+fn a_worker_that_ended_shows_before_its_verdict() {
+    let d = data();
+    let ctx = cx(&d, "t_2");
+    let mut v = TrialTab::default();
+    loaded(&mut v, &ctx);
+    let mut t = shown();
+    t["state"] = json!("running");
+    t["variants"][1]["outcome"] = json!("running");
+    t["variants"][1]["verify"] = json!(null);
+    v.reply("show:x", Ok(t), &ctx);
+    let s = screen(110, 20, |f| v.draw(f, f.area(), &ctx));
+    let row = s
+        .lines()
+        .find(|l| l.contains("sonnet:high"))
+        .unwrap_or_default();
+    assert!(
+        row.contains("跑完") && row.contains("验收中…") && row.contains("$0.94"),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_change_while_a_fetch_is_out_fetches_again_when_it_is_answered() {
+    let d = data();
+    let ctx = cx(&d, "t_2");
+    let mut v = TrialTab::default();
+    // The first change fetches; a second one while that is out only marks the task.
+    let Effect::Many(first) = v.changed(&ctx) else {
+        panic!("many")
+    };
+    assert!(
+        first
+            .iter()
+            .any(|e| matches!(e, Effect::Fetch { tag, .. } if tag == "list:t_2"))
+    );
+    let Effect::Many(second) = v.changed(&ctx) else {
+        panic!("many")
+    };
+    assert!(
+        !second
+            .iter()
+            .any(|e| matches!(e, Effect::Fetch { tag, .. } if tag == "list:t_2"))
+    );
+    // The answer comes: the marked change is fetched now, not lost.
+    let again = v.reply("show:x", Ok(shown()), &ctx);
+    assert!(
+        matches!(&again, Effect::Fetch { tag, .. } if tag == "list:t_2"),
+        "{again:?}"
+    );
+    // Answered and nothing pending: the next change fetches at once.
+    assert_eq!(v.reply("show:x", Ok(shown()), &ctx), Effect::None);
+}

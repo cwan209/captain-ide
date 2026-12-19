@@ -169,6 +169,12 @@ pub(super) fn state_label(s: &str) -> &'static str {
 }
 
 /// `通过 12/12`, `部分 10/12`, `命令挂`, or `—` before the verifier has spoken.
+/// The worker ended and the verify commands or the verifier are still at it: the daemon keeps
+/// the outcome `running` until the verdict, but already gives the worker's time.
+pub(super) fn verifying(var: &Variant) -> bool {
+    var.outcome == "running" && var.duration_sec.is_some()
+}
+
 pub(super) fn verdict_label(v: Option<&Verify>) -> (String, Style) {
     let Some(v) = v else {
         return ("—".into(), dim());

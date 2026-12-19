@@ -292,7 +292,11 @@ pub(super) fn cell(s: &str, width: usize) -> String {
 }
 
 pub(super) fn variant_cells(var: &Variant, suggested: bool) -> Vec<Span<'static>> {
-    let (verdict, vstyle) = verdict_label(var.verify.as_ref());
+    let (verdict, vstyle) = if super::data::verifying(var) {
+        ("验收中…".to_owned(), Style::default().fg(Color::Cyan))
+    } else {
+        verdict_label(var.verify.as_ref())
+    };
     let outcome_style = match var.outcome.as_str() {
         "failed" | "over_budget" => Style::default().fg(Color::Red),
         "asked" => Style::default().fg(Color::Yellow),
@@ -309,7 +313,17 @@ pub(super) fn variant_cells(var: &Variant, suggested: bool) -> Vec<Span<'static>
     vec![
         Span::raw(cell(&var.variant.to_string(), COLS[0])),
         Span::raw(cell(&model_effort(var), COLS[1])),
-        Span::styled(cell(outcome_label(&var.outcome), COLS[2]), outcome_style),
+        Span::styled(
+            cell(
+                if super::data::verifying(var) {
+                    "跑完"
+                } else {
+                    outcome_label(&var.outcome)
+                },
+                COLS[2],
+            ),
+            outcome_style,
+        ),
         Span::styled(cell(&verdict, COLS[3]), vstyle),
         Span::styled(cell(&cost, COLS[4]), cost_style),
         Span::raw(cell(&duration(var.duration_sec), COLS[5])),
