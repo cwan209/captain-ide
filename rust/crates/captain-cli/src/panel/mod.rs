@@ -157,24 +157,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
         match effect {
             Effect::None => {}
             Effect::Quit => return Ok(0),
-            Effect::OpenTask(id) => {
-                if let Some(socket) = &mux {
-                    let title = data.node(&id).map_or(id.as_str(), |n| n.title.as_str());
-                    if let Err(e) = crate::local::tui::open_task_window(socket, &id, title, None) {
-                        ui.notice = Some(Notice {
-                            lines: vec![format!("打不开任务窗口：{e}")],
-                            error: true,
-                        });
-                    }
-                } else {
-                    // Without the mux there is no window to open: the tree unfolds here instead.
-                    ui.toggle_tree(&id);
-                    ui.notice = Some(Notice {
-                        lines: vec!["单独运行时 ⏎ 只展开树；在 capi tui 里会打开任务窗口。".into()],
-                        error: false,
-                    });
-                }
-            }
+            Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id),
             Effect::Call {
                 label,
                 method,
@@ -190,5 +173,28 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
                 }
             },
         }
+    }
+}
+
+/// ⏎ on a task: its main task's window, with a subtask selected there.
+fn open_task(mux: Option<&std::path::Path>, data: &model::Data, ui: &mut Sidebar, id: &str) {
+    if let Some(socket) = mux {
+        // A window per main task: a subtask opens its tree's window with it selected.
+        let root = data.root_of(id).to_owned();
+        let select = (root != id).then_some(id);
+        let title = data.node(&root).map_or(root.as_str(), |n| n.title.as_str());
+        if let Err(e) = crate::local::tui::open_task_window(socket, &root, title, select) {
+            ui.notice = Some(Notice {
+                lines: vec![format!("打不开任务窗口：{e}")],
+                error: true,
+            });
+        }
+    } else {
+        // Without the mux there is no window to open: the tree unfolds here instead.
+        ui.toggle_tree(id);
+        ui.notice = Some(Notice {
+            lines: vec!["单独运行时 ⏎ 只展开树；在 capi tui 里会打开任务窗口。".into()],
+            error: false,
+        });
     }
 }

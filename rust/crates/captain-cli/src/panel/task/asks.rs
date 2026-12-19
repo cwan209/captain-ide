@@ -409,13 +409,23 @@ impl NeedsYou {
                         json!({"id": run.id, "text": text}),
                     );
                 }
-                // No agent yet: Captain routes it, with the task's id to find the work.
+                // No agent yet: Captain routes it, with the task's id to find the work. In v2
+                // Captain is a real terminal, where captain.send is refused ("open in a
+                // terminal"): the message is typed into its terminal as the person's own.
                 let short = &node.id[node.id.len().saturating_sub(8)..];
-                Effect::call(
-                    "发给 captain",
-                    "captain.send",
-                    json!({"text": format!("[关于任务「{}」({short})] {text}", node.title)}),
-                )
+                let msg = format!("[关于任务「{}」({short})] {text}", node.title);
+                match d
+                    .runs
+                    .values()
+                    .find(|r| r.role == "captain" && r.ended_at.is_none())
+                {
+                    Some(captain) => Effect::call(
+                        "发给 captain",
+                        "run.send",
+                        json!({"id": captain.id, "text": msg}),
+                    ),
+                    None => Effect::call("发给 captain", "captain.send", json!({"text": msg})),
+                }
             }
         }
     }

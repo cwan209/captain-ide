@@ -44,7 +44,7 @@ const NOTICE_FOR: Duration = Duration::from_secs(5);
 /// Two clicks on the same cell within this are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Topics the page listens to beyond the store's own (task, run, ask), so views can refetch.
-const EXTRA_TOPICS: [&str; 3] = ["comment", "plan", "verdict"];
+const EXTRA_TOPICS: [&str; 0] = [];
 
 /// What a view asks the frame to do.
 #[derive(Debug, Clone, PartialEq)]
