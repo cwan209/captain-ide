@@ -250,10 +250,16 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     capArgv,
     cap: (strings, ...values) => capArgv(tokens(strings, values)),
     async capJson<T>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T> {
-      const r = await capArgv([...tokens(strings, values), '--json']);
+      const argv = tokens(strings, values);
+      const r = await capArgv([...argv, '--json']);
       if (r.envelope === null)
         throw new Error(`capi printed no JSON envelope (exit ${r.code}): ${r.stdout}${r.stderr}`);
       if (!r.envelope.ok) throw CaptainError.fromBody(r.envelope.error);
+      // A `wait` that runs out still exits 0. Unchecked, it hid waits for states that never came:
+      // each cost its whole timeout and proved nothing (12/19: 11 of them, ~5 min of the suite).
+      // A case that expects the timeout reads it through `cap`.
+      if (argv[0] === 'wait' && isTimeout(r.envelope.data))
+        throw new Error(`timed out: capi ${argv.join(' ')}`);
       return r.envelope.data as T;
     },
     daemon,
@@ -543,4 +549,8 @@ export async function asCaptain(w: World, sh: string, ms = 30_000): Promise<void
     if (Date.now() > end) throw new Error(`Captain did not run: ${sh}`);
     await new Promise((r) => setTimeout(r, 200));
   }
+}
+
+function isTimeout(data: unknown): boolean {
+  return z.object({ outcome: z.literal('timeout') }).safeParse(data).success;
 }

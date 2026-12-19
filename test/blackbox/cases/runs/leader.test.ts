@@ -93,7 +93,7 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
       leader = t.leaderRunId ?? '';
       return leader !== '';
     });
-    await w.capJson`wait --any ${leader}:idle --timeout 30s`;
+    await w.capJson`wait --any ${leader}:working,idle --timeout 30s`;
     await w.capJson`task verify ${root.id}`;
     let ask: Ask | undefined;
     await until('the verify_fail ask', async () => {
@@ -136,7 +136,7 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
         .leaderRunId;
     await until('a leader', async () => (await leaderOf()) !== null);
     const first = (await leaderOf()) ?? '';
-    await w.capJson`wait --any ${first}:idle --timeout 30s`;
+    await w.capJson`wait --any ${first}:working,idle --timeout 30s`;
     const { ask } = await w.capJson<{
       ask: Ask;
     }>`ask create ${'Which store?'} --task-id ${child.id} --route-to ${`leader:${first}`}`;

@@ -218,7 +218,7 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
       task: Task;
     }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
     const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
-    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    await w.capJson`wait --any ${leader.id}:working,idle --timeout 30s`;
     const routes: string[] = [];
     for (let round = 1; round <= 3; round++) {
       await w.capJson`task verify ${task.id}`;
@@ -267,7 +267,7 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
       task: Task;
     }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
     const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
-    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    await w.capJson`wait --any ${leader.id}:working,idle --timeout 30s`;
     await w.capJson`task verify ${task.id}`;
     await until('a failed check', async () =>
       (await asksOf(w, task.id)).some((a) => a.kind === 'verify_fail' && a.state === 'open'),
