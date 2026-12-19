@@ -29,7 +29,8 @@ async function devServer(): Promise<{ server: Server; url: string }> {
 test.describe('browser panel', () => {
   test.skip(!RUST, 'only the Rust daemon has the shared browser');
   test.skip(!existsSync(CHROME), `no Chrome at ${CHROME}`);
-  test.use({ worldOptions: { env: { CAPTAIN_CHROME: CHROME } } });
+  // Like Playwright's own launch: GitHub's Ubuntu 24.04 runners refuse Chrome's sandbox (AppArmor).
+  test.use({ worldOptions: { env: { CAPTAIN_CHROME: CHROME, CAPTAIN_BROWSER_SANDBOX: '0' } } });
 
   test('shows the live tab; take over sends keys to the page until handed back', async ({
     app,

@@ -158,6 +158,7 @@ pub struct StartSpec<'a> {
     pub exe: &'a Path,
     pub dirs: &'a SessionDirs,
     pub headed: bool,
+    pub sandbox: bool,
     pub allow: Vec<String>,
     pub ports: Vec<u16>,
     pub now_iso: Arc<dyn Fn() -> String + Send + Sync>,
@@ -170,6 +171,7 @@ impl Session {
             profile: &spec.dirs.chrome,
             downloads: &spec.dirs.downloads,
             headed: spec.headed,
+            sandbox: spec.sandbox,
             log: &spec.dirs.log,
             host_rules: spec.host_rules,
         })?;
@@ -238,11 +240,27 @@ impl Session {
         {
             me.stop().await;
             let log = std::fs::read_to_string(&spec.dirs.log).unwrap_or_default();
-            let tail: String = log.lines().rev().take(5).collect::<Vec<_>>().join(" | ");
-            return Err(err(
+            // A crash ends the log in a register dump: the FATAL line says why.
+            let fatal: Vec<&str> = log
+                .lines()
+                .filter(|l| l.contains("FATAL"))
+                .take(2)
+                .collect();
+            let why = if fatal.is_empty() {
+                log.lines().rev().take(5).collect::<Vec<_>>().join(" | ")
+            } else {
+                fatal.join(" | ")
+            };
+            let mut ce = err(
                 ErrorCode::Internal,
-                format!("starting the browser: {e} ({tail})"),
-            ));
+                format!("starting the browser: {e} ({why})"),
+            );
+            if why.contains("sandbox") {
+                ce = ce.with_hint(
+                    "this system refuses Chrome's sandbox: set \"browser\": {\"sandbox\": false} in config.json",
+                );
+            }
+            return Err(ce);
         }
         Ok(me)
     }
