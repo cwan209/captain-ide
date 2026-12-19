@@ -8,6 +8,7 @@
 pub mod model;
 pub mod sidebar;
 pub mod store;
+pub mod task;
 
 use std::time::{Duration, Instant};
 
