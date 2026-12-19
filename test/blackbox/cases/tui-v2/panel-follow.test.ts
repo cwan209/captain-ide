@@ -47,7 +47,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.takenOver).toBe(true);
 
       await w.capJson`run stop ${run.id} --yes`;
-      await pane.waitFor((s) => s.includes('会话结束') || s.includes('现在没有 agent'));
+      await pane.waitFor((s) => s.includes('现在没有 agent'));
+      // The task still names its ended run; attaching to it is refused, which used to show as
+      // "连不上终端：cannot configure the socket" on macOS for as long as the task stayed done.
+      await new Promise((r) => setTimeout(r, 3000));
+      expect(pane.screen()).not.toContain('连不上');
       const { run: again } = await w.capJson<{ run: Run }>`run start ${task.id}`;
       expect(again.id).not.toBe(run.id);
       await w.capJson`wait --any ${again.id}:idle --timeout 60s`;
@@ -82,6 +86,39 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
           ? true
           : undefined,
       );
+      pane.kill();
+    });
+
+    test('captain: the pane comes back after the daemon restarts, and typing reaches Captain', async () => {
+      const w = await world({ agents: { captain: 'captain' } });
+      const pane = ptyCapi(w, ['panel', 'captain'], { cols: 100, rows: 30 });
+      const first = await until(async () => {
+        const s = await w.capJson<{ run: Run | null; mode: string }>`captain status`;
+        return s.mode === 'terminal' && s.run?.state === 'idle' ? s.run : undefined;
+      }, 60_000);
+      await pane.waitFor((s) => s.trim().length > 0 && !s.includes('连不上'));
+
+      // A restart closes every attach without an `ended` frame; the pane used to keep relaying
+      // keys into the dead socket, silently, until the mux server was killed.
+      await w.daemon.stop();
+      await pane.waitFor((s) => s.includes('captaind') || s.includes('连不上'));
+      await w.daemon.start();
+      const second = await until(async () => {
+        const s = await w.capJson<{ run: Run | null; mode: string }>`captain status`;
+        return s.mode === 'terminal' && s.run?.state === 'idle' && s.run.id !== first.id
+          ? s.run
+          : undefined;
+      }, 60_000);
+      await pane.waitFor((s) => !s.includes('captaind') && !s.includes('连不上'));
+      pane.write('typed after restart\r');
+      await until(() =>
+        w
+          .agentLog()
+          .some((e) => e.t === 'input' && String(e['text']).includes('typed after restart'))
+          ? true
+          : undefined,
+      );
+      expect(second.id).not.toBe(first.id);
       pane.kill();
     });
   },

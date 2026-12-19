@@ -214,6 +214,9 @@ class FakeAgent {
       cwd: process.cwd(),
       env: process.env,
       timeoutMs: 10_000,
+      onStart: (group) => {
+        this.log({ t: 'hook_start', event: 'statusLine', group });
+      },
     });
     this.log({ t: 'statusline', costUsd: this.costUsd, exitCode: r.exitCode });
   }
@@ -239,6 +242,11 @@ class FakeAgent {
         env: { ...process.env, CLAUDE_PROJECT_DIR: process.cwd() },
         timeoutMs,
         ...(kill === undefined ? {} : { kill }),
+        // The hook leads its own group, so killing the agent's group misses it; the harness reads
+        // this to kill it too (a hook outliving its agent spooled into a world being deleted).
+        onStart: (group) => {
+          this.log({ t: 'hook_start', event, group });
+        },
       });
       this.log({ t: 'hook', event, command, exitCode: r.exitCode, timedOut: r.timedOut, payload });
       outs.push(r.stdout);

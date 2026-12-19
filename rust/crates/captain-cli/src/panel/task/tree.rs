@@ -14,7 +14,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
@@ -22,6 +22,7 @@ use super::asks::NeedsYou;
 use super::{Cx, Effect, Mouse, View, dim};
 use crate::panel::model::{Data, Node, Run, icon_of};
 use crate::panel::sidebar::{error_lines, fit};
+use crate::panel::wrap::{wrap_line, wrap_lines};
 
 /// Plan-time fields edited in place: each key steps to the next value; past the last comes back
 /// to null, the default (config or the parent's).
@@ -999,10 +1000,10 @@ impl TreeView {
                     .as_ref()
                     .is_some_and(|m| m.armed == Some(Item::Delete))
                 {
-                    Effect::error(vec![format!(
-                        "{}，不能恢复。再按 enter 确认彻底删除，Esc 取消",
-                        delete_summary(&v)
-                    )])
+                    Effect::error(vec![
+                        format!("{}，不能恢复。", delete_summary(&v)),
+                        "再按 enter 确认彻底删除，Esc 取消".to_owned(),
+                    ])
                 } else {
                     Effect::None
                 }
@@ -1160,14 +1161,20 @@ impl View for TreeView {
                             .add_modifier(Modifier::BOLD),
                     ),
                 ];
-                card.extend(c.lines.into_iter().map(|l| Line::raw(format!("│ {l}"))));
+                let w = usize::from(detail_r.width);
+                card.extend(
+                    c.lines
+                        .into_iter()
+                        .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
+                );
                 card.push(Line::styled(
                     format!("└ {}", c.keys),
                     Style::default().fg(Color::Yellow),
                 ));
                 lines.splice(at..at, card);
             }
-            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), detail_r);
+            let lines = wrap_lines(&lines, usize::from(detail_r.width));
+            f.render_widget(Paragraph::new(lines), detail_r);
         }
         if let Some(menu) = &mut self.menu {
             // Items follow the node as it changes (a run starts, a task is marked done) while
@@ -1359,8 +1366,14 @@ fn detail_lines(d: &Data, n: &Node) -> Vec<Line<'static>> {
         } else {
             "已结束"
         };
+        // Taken over = keys go to its terminal from the pane below, not to Captain (#250).
+        let in_term = if r.taken_over && live(r) {
+            " · 你在它的终端里"
+        } else {
+            ""
+        };
         out.push(Line::styled(
-            format!("run {} · {} · {state}", r.role, r.model),
+            format!("run {} · {} · {state}{in_term}", r.role, r.model),
             dim(),
         ));
     }
