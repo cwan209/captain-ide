@@ -1,0 +1,12 @@
+# Commits its work, then runs "the tests", which leave untracked __pycache__/ behind as Python does
+# (#253: archive refused every Python task for it).
+- sh: |
+    set -e
+    mkdir -p src
+    echo "print('hi')" > src/wc.py
+    git add src/wc.py
+    git -c user.name=fake -c user.email=fake@captain.invalid commit -q -m 'add wc.py'
+    mkdir -p src/__pycache__ .pytest_cache/v
+    echo junk > src/__pycache__/wc.cpython-312.pyc
+    echo '{}' > .pytest_cache/v/nodeids
+- stop: 'Committed wc.py and ran the tests.'
