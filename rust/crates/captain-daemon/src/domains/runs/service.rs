@@ -892,7 +892,14 @@ impl Runs {
             self.trust_tree(task, &plan).await;
         }
         let result = match self.sup.start(&id, &plan).await {
-            Ok(r) => r,
+            Ok(r) => {
+                // Captain's terminal takes the person's keys as they come (no take-over):
+                // agent messages then wait only while a line is half typed.
+                if req.role == RunRole::Captain && plan.kind == LaunchKind::Pty {
+                    self.sup.set_direct_input(&id, true);
+                }
+                r
+            }
             Err(e) => {
                 self.started(&id, false);
                 // No process was ever created. queued → killed is the only way out of `queued`;
