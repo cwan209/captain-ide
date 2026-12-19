@@ -720,7 +720,9 @@ impl TreeView {
                     .map(|r| r.model.clone())
                     .or_else(|| n.model.clone())
                     .unwrap_or_default();
-                let label = if live_run(cx.data, &n).is_some() {
+                let label = if matches!(n.intent.as_str(), "done" | "cancelled") {
+                    "重新打开，用这个模型重跑"
+                } else if live_run(cx.data, &n).is_some() {
                     "停掉现在的 run，用这个模型重跑"
                 } else {
                     "用这个模型重跑"
@@ -761,6 +763,18 @@ impl TreeView {
         };
         self.menu = None;
         effect
+    }
+
+    /// `task:model`.
+    fn rerun_start(rest: &str) -> Effect {
+        let (task, model) = rest.split_once(':').unwrap_or((rest, ""));
+        Effect::Call {
+            label: format!("用 {model} 重跑"),
+            method: "run.start",
+            params: json!({"taskId": task, "model": model}),
+            confirmed: false,
+            then: Some(format!("rerunstarted:{task}:{model}")),
+        }
     }
 
     /// Forced: uncommitted work in the subtree's worktrees goes with them (#253).
@@ -1050,13 +1064,16 @@ impl TreeView {
                     (Ok(_), None) => Effect::None,
                 }
             }
-            ("rerun", Ok(_)) => {
-                let (task, model) = rest.split_once(':').unwrap_or((rest, ""));
-                Effect::call(
-                    format!("用 {model} 重跑"),
-                    "run.start",
-                    json!({"taskId": task, "model": model}),
-                )
+            ("rerun", Ok(_)) => Self::rerun_start(rest),
+            ("rerunstarted", Ok(_)) => {
+                let (_, model) = rest.split_once(':').unwrap_or((rest, ""));
+                Effect::info(format!("用 {model} 重跑：好了"))
+            }
+            // A reopened task is the scheduler's to start too: it may have been first, with the
+            // model the task now names.
+            ("rerunstarted", Err(e)) if e.body.message.contains("already has a worker running") => {
+                let (_, model) = rest.split_once(':').unwrap_or((rest, ""));
+                Effect::info(format!("已重新打开，用 {model} 重跑：好了"))
             }
             ("done", Ok(_)) => Effect::info(rest),
             (_, Err(e)) => Effect::error(error_lines("操作", &e)),
@@ -1085,6 +1102,20 @@ impl TreeView {
                 let Some(n) = cx.data.node(a) else {
                     return Effect::None;
                 };
+                // A finished task is reopened first (#265): a worker on a ✅ task idled forever,
+                // since finished-task cleanup only fires on the change to done. Done again, its
+                // worker is stopped as usual. The model goes on the task so the scheduler, which
+                // may start the reopened task first, uses it too.
+                if matches!(n.intent.as_str(), "done" | "cancelled") {
+                    return Effect::Call {
+                        label: format!("重新打开「{}」", n.title),
+                        method: "task.update",
+                        params: json!({"id": n.id, "expectVersion": self.latest(n).version,
+                            "patch": {"intent": "todo", "model": text}}),
+                        confirmed: false,
+                        then: Some(format!("rerun:{a}:{text}")),
+                    };
+                }
                 match live_run(cx.data, n) {
                     Some(r) => Effect::Call {
                         label: "停掉现在的 run".into(),
@@ -1093,11 +1124,7 @@ impl TreeView {
                         confirmed: true,
                         then: Some(format!("rerun:{a}:{text}")),
                     },
-                    None => Effect::call(
-                        format!("用 {text} 重跑"),
-                        "run.start",
-                        json!({"taskId": a, "model": text}),
-                    ),
+                    None => Self::rerun_start(&format!("{a}:{text}")),
                 }
             }
             "title" | "brief" | "acceptance" | "model" => {
@@ -1910,6 +1937,22 @@ mod tests {
             let want = if stops { "run.stop" } else { "run.start" };
             assert_eq!(calls(&o)[0].0, want, "{state}");
         }
+    }
+
+    #[test]
+    fn rerun_on_a_done_task_reopens_it_first() {
+        let mut d = with_run("exited");
+        d.nodes[1].intent = "done".into();
+        let mut p = page();
+        menu_on(&mut p, &d, "换模型重跑…");
+        p.key(&code(KeyCode::Enter), &d);
+        let s = screen(60, 30, |f| p.draw(f, &d));
+        assert!(s.contains("重新打开，用这个模型重跑"), "{s}");
+        let o = p.key(&code(KeyCode::Enter), &d);
+        let c = calls(&o);
+        assert_eq!(c[0].0, "task.update");
+        assert_eq!(c[0].1["patch"], json!({"intent": "todo", "model": "opus"}));
+        assert_eq!(reply_tag(&o), "rerun:t_2:opus");
     }
 
     #[test]

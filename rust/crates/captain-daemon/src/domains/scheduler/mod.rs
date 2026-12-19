@@ -2,7 +2,8 @@
 //! its plan was approved (a one-step draft, ^b c then y y): approving said "run it". A top-level
 //! task created approved is a card the person runs. A task is started at most once: one with any
 //! earlier worker run (failed, or ended without being marked done) waits for a person or its
-//! leader, so a failing task can't loop and a daemon restart can't start it twice.
+//! leader, so a failing task can't loop and a daemon restart can't start it twice. A person
+//! reopening a finished task (done → todo) is that person asking for it again (#254).
 //!
 //! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
 
@@ -170,10 +171,14 @@ impl Scheduler {
             }
             let mut out = Vec::new();
             for n in c.task_nodes()?.into_values() {
+                let fresh = match &n.current_run_id {
+                    None => true,
+                    Some(run) => c.reopened_since_run(&n.task.id, run)?,
+                };
                 let eligible = n.ready
                     && (n.task.parent_id.is_some()
                         || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
-                    && n.current_run_id.is_none()
+                    && fresh
                     && failed.get(&n.task.id) != Some(&n.task.version)
                     && !start_blocked(c, &n.task.id, &n.task.updated_at)?;
                 if eligible {
