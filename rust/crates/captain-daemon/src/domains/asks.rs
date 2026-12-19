@@ -179,6 +179,8 @@ impl Asks {
         if ask.kind == AskKind::Permission
             && ask.state == AskState::Open
             && !self.rt.run_control().is_awaiting_approval(&ask.id)
+            // The daemon's own repo ask waits on no run: the tasks domain applies its answer.
+            && super::repo_asks::parse(&ask).is_none()
         {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,

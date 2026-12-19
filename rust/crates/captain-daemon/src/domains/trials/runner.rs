@@ -22,6 +22,7 @@ use super::{ListParams, Live, Phase, Trials, not_found};
 use crate::clock::ms_from_iso;
 use crate::domain::Call;
 use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::verify::service::worker_jail;
 use crate::domains::verify::service::{RecordParams, verifier_policy};
 use crate::domains::verify::shell::shell_command;
 use crate::domains::workspace_config;
@@ -243,8 +244,9 @@ impl Trials {
             Path::new(&repo),
         );
         let mut failed = None;
+        let jail = worker_jail(&self.rt.config, &self.worktrees, path).await;
         for command in &commands {
-            let r = shell_command(command, path, self.command_timeout).await;
+            let r = shell_command(command, path, self.command_timeout, &jail).await;
             if !r.ok {
                 failed = Some(r);
                 break;

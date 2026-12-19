@@ -1,6 +1,6 @@
 import { CaptainError, FrameDecoder, PROTOCOL_VERSION, encodeFrame } from '@captain/protocol';
 import { describe, expect, test } from 'vitest';
-import { createWebSocketTransport } from '../src/transport/websocket.ts';
+import { adoptWsToken, createWebSocketTransport } from '../src/transport/websocket.ts';
 
 /** Just enough of a browser WebSocket for the transport; the test plays the daemon. */
 class FakeSocket {
@@ -14,7 +14,10 @@ class FakeSocket {
   onclose: ((e: { code: number }) => void) | null = null;
   private readonly decoder = new FrameDecoder();
 
-  constructor() {
+  readonly protocols: string[] | undefined;
+
+  constructor(_url: string, protocols?: string[]) {
+    this.protocols = protocols;
     FakeSocket.last = this;
   }
 
@@ -50,10 +53,11 @@ class FakeSocket {
   }
 }
 
-const transport = (connectWaitMs?: number) =>
+const transport = (connectWaitMs?: number, token: () => string | null = () => 'tok') =>
   createWebSocketTransport({
     url: 'ws://127.0.0.1/ws',
     buildHash: 'dev',
+    token,
     WebSocketImpl: FakeSocket as unknown as typeof WebSocket,
     ...(connectWaitMs === undefined ? {} : { connectWaitMs }),
   });
@@ -62,6 +66,47 @@ const socket = (): FakeSocket => {
   if (FakeSocket.last === undefined) throw new Error('no socket');
   return FakeSocket.last;
 };
+
+const ignore = (): void => undefined;
+
+describe('websocket token', () => {
+  test('the login redirect fragment is stored and removed from the address bar', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    const urls: string[] = [];
+    const loc = { hash: '#captain-ws-token=abc_-1', pathname: '/', search: '?x=1' };
+    expect(adoptWsToken(loc, storage, (u) => urls.push(u))).toBe('abc_-1');
+    expect(urls).toEqual(['/?x=1']);
+    // Later loads (no fragment) use the stored token; a new login replaces it.
+    expect(adoptWsToken({ ...loc, hash: '' }, storage, (u) => urls.push(u))).toBe('abc_-1');
+    expect(adoptWsToken({ ...loc, hash: '#captain-ws-token=new' }, storage, ignore)).toBe('new');
+    expect(urls).toEqual(['/?x=1']);
+  });
+
+  test('no stored token and no fragment: null', () => {
+    const storage = { getItem: () => null, setItem: ignore };
+    expect(adoptWsToken({ hash: '', pathname: '/', search: '' }, storage, ignore)).toBeNull();
+  });
+
+  test('the socket offers captain.v1 and the token as subprotocols', () => {
+    transport(undefined, () => 'sekret');
+    expect(socket().protocols).toEqual(['captain.v1', 'captain-token.sekret']);
+  });
+
+  test('without a token no socket is opened and calls fail at once', async () => {
+    FakeSocket.last = undefined;
+    const t = transport(undefined, () => null);
+    expect(FakeSocket.last).toBeUndefined();
+    const states: string[] = [];
+    t.onStatus((s) => states.push(s.state));
+    expect(states).toEqual(['disconnected']);
+    const err = await t.call('system.status', {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CaptainError);
+  });
+});
 
 describe('websocket transport', () => {
   test('a call made before the handshake waits for it instead of failing', async () => {

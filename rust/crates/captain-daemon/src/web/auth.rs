@@ -2,6 +2,11 @@
 //! `capi open` (user only) mints a 256-bit one-time code, valid 60 s, used once; redeeming it gives
 //! a session token in an `HttpOnly` cookie. Only hashes are kept, in a 0600 file, so sessions survive
 //! a daemon restart and a leaked file signs no one in.
+//!
+//! The cookie alone opens no WebSocket. Browsers send it to every port on the host, so a dev
+//! server an agent runs on 127.0.0.1 receives it when its preview is opened. Each session also has
+//! a WebSocket token, handed to the page only in the login redirect's fragment, which the page keeps
+//! in its own origin's storage (§22.6).
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -30,6 +35,10 @@ struct Stored {
     created_at: i64,
     last_seen_at: i64,
     expires_at: i64,
+    /// Hash of the session's WebSocket token. Sessions saved before it existed have none and
+    /// cannot open a WebSocket until `capi open` signs in again.
+    #[serde(default)]
+    ws_hash: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -120,8 +129,9 @@ impl WebAuth {
         (code, expires)
     }
 
-    /// Code → session token. A code works once, even if the first try loses the race.
-    pub fn redeem(&self, code: &str) -> Option<String> {
+    /// Code → (session token, WebSocket token). A code works once, even if the first try loses
+    /// the race.
+    pub fn redeem(&self, code: &str) -> Option<(String, String)> {
         let mut inner = self.lock();
         let exp = inner.codes.remove(&sha256_hex(code))?;
         let now = self.clock.now_ms();
@@ -129,18 +139,32 @@ impl WebAuth {
             return None;
         }
         let session = random_token(32);
+        let ws_token = random_token(32);
         inner.sessions.push(Stored {
             hash: sha256_hex(&session),
             created_at: now,
             last_seen_at: now,
             expires_at: now + SESSION_TTL_MS,
+            ws_hash: Some(sha256_hex(&ws_token)),
         });
         self.save(&inner);
-        Some(session)
+        Some((session, ws_token))
     }
 
     /// Is this cookie value a live session?
     pub fn verify(&self, session: Option<&str>) -> bool {
+        self.check(session, None)
+    }
+
+    /// Is this cookie value a live session, and `ws_token` that session's own WebSocket token?
+    pub fn verify_ws(&self, session: Option<&str>, ws_token: Option<&str>) -> bool {
+        match ws_token.filter(|t| !t.is_empty()) {
+            Some(t) => self.check(session, Some(t)),
+            None => false,
+        }
+    }
+
+    fn check(&self, session: Option<&str>, ws_token: Option<&str>) -> bool {
         let Some(session) = session.filter(|s| !s.is_empty()) else {
             return false;
         };
@@ -159,6 +183,15 @@ impl WebAuth {
         };
         if s.expires_at < now {
             return false;
+        }
+        if let Some(t) = ws_token {
+            let ok = s
+                .ws_hash
+                .as_deref()
+                .is_some_and(|h| same(h, &sha256_hex(t)));
+            if !ok {
+                return false;
+            }
         }
         if now.saturating_sub(s.last_seen_at) > TOUCH_EVERY_MS {
             s.last_seen_at = now;
@@ -254,9 +287,25 @@ mod tests {
         let a = auth(&dir, clock.clone());
         let (code, exp) = a.mint_code();
         assert_eq!(exp, 1_060_000);
-        let s = a.redeem(&code).unwrap();
+        let (s, tok) = a.redeem(&code).unwrap();
         assert!(a.redeem(&code).is_none());
         assert!(a.verify(Some(&s)));
+        assert!(a.verify_ws(Some(&s), Some(&tok)));
+        assert!(!a.verify_ws(Some(&s), None));
+        assert!(!a.verify_ws(Some(&s), Some("")));
+        assert!(
+            !a.verify_ws(Some(&s), Some(&s)),
+            "the cookie is not the token"
+        );
+        assert!(!a.verify_ws(None, Some(&tok)));
+        let (code2, _) = a.mint_code();
+        let (s2, t2) = a.redeem(&code2).unwrap();
+        assert!(a.verify_ws(Some(&s2), Some(&t2)));
+        assert!(!a.verify_ws(Some(&s), Some(&t2)), "another session's token");
+        assert!(
+            !a.verify_ws(Some(&s2), Some(&tok)),
+            "another session's token"
+        );
         assert!(!a.verify(Some("nope")));
         assert!(!a.verify(None));
 
@@ -271,9 +320,10 @@ mod tests {
         let clock = Clock::fixed(5_000);
         let a = auth(&dir, clock.clone());
         let (code, _) = a.mint_code();
-        let s = a.redeem(&code).unwrap();
+        let (s, tok) = a.redeem(&code).unwrap();
         let raw = std::fs::read_to_string(dir.path().join("web-sessions.json")).unwrap();
         assert!(!raw.contains(&s), "only hashes are stored");
+        assert!(!raw.contains(&tok), "only hashes are stored");
         let meta = std::fs::metadata(dir.path().join("web-sessions.json")).unwrap();
         assert_eq!(
             std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777,
@@ -282,6 +332,7 @@ mod tests {
 
         let b = auth(&dir, clock.clone());
         assert!(b.verify(Some(&s)));
+        assert!(b.verify_ws(Some(&s), Some(&tok)));
         assert_eq!(b.list().len(), 1);
         let watch = b.revoked();
         assert_eq!(b.revoke_all(), 1);
@@ -291,9 +342,24 @@ mod tests {
 
         let c = auth(&dir, clock.clone());
         let (code, _) = c.mint_code();
-        let s = c.redeem(&code).unwrap();
+        let (s, tok) = c.redeem(&code).unwrap();
         clock.advance(SESSION_TTL_MS + 1);
         assert!(!c.verify(Some(&s)));
+        assert!(!c.verify_ws(Some(&s), Some(&tok)));
         assert!(c.list().is_empty());
+    }
+
+    #[test]
+    fn sessions_saved_without_a_ws_token_open_no_websocket() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = "old-session";
+        let file = format!(
+            "{{\"sessions\":[{{\"hash\":\"{}\",\"createdAt\":1,\"lastSeenAt\":1,\"expiresAt\":9999999999999}}]}}",
+            sha256_hex(s)
+        );
+        std::fs::write(dir.path().join("web-sessions.json"), file).unwrap();
+        let a = auth(&dir, Clock::fixed(5_000));
+        assert!(a.verify(Some(s)));
+        assert!(!a.verify_ws(Some(s), Some("anything")));
     }
 }

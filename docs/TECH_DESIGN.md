@@ -1182,6 +1182,13 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
     → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
     所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
     保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - **不降级**（2026-12-19）：签名只覆盖 tarball 字节，tag 来自未签名的 release 列表，所以重放一个更老的已签名包也能过验签。
+    release 包里现在带 `VERSION`（tag，`build-rust.ts --version`，release.ts 传入）和 `PLATFORM`（`darwin-arm64`），都在签名范围内；
+    装好后留在 `daemon/<hash>/VERSION`。self-update 以包里的 `VERSION` 为准（semver 比较，`0.2.0-pre.3 < 0.2.0 < 0.3.0-pre.1`）：
+    比已装的旧、或已装有版本而新包没有/不可比较，都拒绝，除非 `--allow-downgrade`；相同版本按"已安装"处理；
+    `PLATFORM` 与本机不符、或包里的 `VERSION` 与下载用的 tag 不符，一律拒绝。挑 release 时只看比已装版本新的：
+    已装预发布版就在所有更新的 release（含预发布）里取最新，不会被退回上一个稳定版；已装稳定版（或旧安装没有 `VERSION`）
+    取最新的稳定版，仓库里没有稳定版时才取预发布。tag 进 URL 前按 install.sh 的 `[A-Za-z0-9._-]` 校验。
   - **和 §7.6 的差距（如实）**：daemon 还没有 drain 模式。现在的做法是：有存活 run 时拒绝升级，`--force` 才继续；升级会重启 daemon，
     run 按崩溃恢复（§7.5）的路径用 `--resume` 接上，不是无损的 drain。drain 留到后面做。
   - `cap daemon install` 现在会保留旧 plist 里的 `CAPTAIN_WORKSPACE`，否则不带 `--workspace` 重跑 install.sh 或 self-update 会把 workspace 丢掉。
@@ -2123,6 +2130,12 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
 - 建任务和改 repo 时，daemon 当场检查路径是不是 git 仓库；workspace 不是仓库、任务又没给 repo 时，报错里会提示加 `--repo`。
   12/17 起这个检查提前到建批准态任务和批准计划时（§15.2）。
 - Captain 的提示要求它给每个顶层任务定 repo，定不了就问人。
+- agent 只能把树指向 workspace 下的仓库（12/19，Luke 同意；仅 Rust daemon）：`git worktree add` 以人的身份跑仓库自己的
+  filter 和 hook。调用者不是人（Captain、leader、worker）时，`repo` 解开软链接、`..` 之后不在 workspace 下（或所在仓库的顶层不在
+  workspace 下）就不生效：`task.update` 返回 `forbidden`（提示“已在 Needs you 问人”，`data.askId`），并建一个给人的 permission ask
+  （作者 `system`、无 run），同一任务同一路径只建一个。人点 Allow，daemon 以人的身份设上 repo 并告诉发起的 agent；Deny 什么都不改。
+  `task.create` 直接拒（先建草稿再 `task set --repo`）。人自己设不受限制。`~/.captain` 下的路径谁都不能设。
+  建 worktree 和批准前再查一次：workspace 外的 repo 必须是人设的（看事件日志里最后一次改 repo 的 actor），否则 `forbidden`。
 - `verify` 可以按仓库分（12/16 Luke：缺口要补）：`config.json` 里 `verify.repos` 以仓库名（workspace 下的目录）或绝对路径为键，
   值是这个仓库自己的命令列表；没有条目的仓库用共用的 `verify.commands`。按 worktree 实际来自的仓库匹配（软链接先解开）。
   命令仍只来自 `~/.captain/config.json`，不读仓库里的文件：agent 能改自己的 worktree，不能让它决定 daemon 跑什么（§22.5）。
@@ -3027,6 +3040,15 @@ daemon 以 Luke 的身份运行，它在 agent 能写的目录里做的任何事
 
 - **git**：daemon 调用 git 一律带 `-c core.hooksPath=/dev/null -c core.fsmonitor=false`、`--no-ext-diff --no-textconv`，
   环境变量 `GIT_CONFIG_NOSYSTEM=1`，不读仓库里可被 agent 改的会执行代码的配置。集中在 `git/git.ts` 一处实现（§4.4）。
+- **verify 命令跑在 worker 的沙箱里**：命令是人写在 config.json 里的，但 `pnpm test`、`cargo test`、`make` 执行的是 worker
+  写的 package.json 脚本、build.rs、Makefile，所以不能以 daemon 的身份裸跑。macOS 上用
+  `/usr/bin/sandbox-exec -p <profile> /bin/sh -c <命令>`，profile 由 `captain-adapters` 的 `seatbelt_profile` 从和 Claude
+  settings 同一份路径表生成（§22.2：禁读 `user.key`、钥匙串 helper、`captain.db*`、`runs/`、`spool/`、`logs/`、`backups/`、
+  `secrets/`；只能写 worktree、临时目录、仓库公共 `.git`，`.git/hooks`、`.git/config`、`~/.captain` 其余部分、shell rc、
+  `~/Library/LaunchAgents`、`~/.claude` 禁写）。路径按 SBPL 字符串转义，命令只作为 argv 传，不拼进 profile。网络不限
+  （worker 有网络，测试常要下载依赖、起本地服务）。环境变量只给 agent 的白名单（HOME、PATH、TMPDIR、LANG 等），
+  绝不带 `CAPTAIN_*` 令牌。macOS 上找不到 `sandbox-exec` 就让 verify 失败，不退回裸跑；Linux（只用于开发和 CI）没有
+  Seatbelt，只清环境并打一次警告。`CAPTAIN_SANDBOX=0` 和 agent 一样关掉沙箱，只用于调试。
 - **分支租约是协作约定，不是强制**：agent 可以 `--no-verify` 或删 hook 绕过 pre-push 检查。真要强制，得让 push 凭据只在
   daemon 手里（agent 不能直接 push，只能请 daemon 代推）。v1 不做，§14.4 按约定描述。
 - **Dashboard 目录**只能通过 `capi` 修改，agent 不直接写（沙箱里禁写）；daemon 在该目录做 git 操作同样带上面的参数。
@@ -3053,6 +3075,14 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
 - **登录**：`capi open` 需要 `user` 身份（`user.key`），daemon 生成 256 位一次性码，60 秒有效、只能用一次，打开
   `http://127.0.0.1:<port>/auth?code=…`。daemon 换成会话 cookie（`HttpOnly`、`SameSite=Strict`、`Path=/`，30 天），
   然后重定向到 `/`，把码从地址栏和历史里去掉。`capi web sessions` 列出、`capi web logout` 全部吊销。没有 cookie 的请求一律 401。
+- **WebSocket token（v2，Rust daemon）**：cookie 不分端口，Luke 打开 agent 在 `127.0.0.1:3000` 跑的 dev server 预览时，
+  浏览器会把会话 cookie 发给它；agent 再用脚本伪造 `Host`/`Origin` 连 `/ws` 就成了 `user`。所以光有 cookie 不够：每个会话
+  另有一个随机 WebSocket token（文件里只存哈希）。`/auth` 重定向到 `/#captain-ws-token=<token>`——fragment 不会发给任何
+  服务器，index.html 里也没有它（有 cookie 的脚本拿得到 index.html），页面把它存进**本 origin** 的 `localStorage` 并用
+  `history.replaceState` 抹掉。握手时 UI 发 `Sec-WebSocket-Protocol: captain.v1, captain-token.<token>`，daemon 要求
+  cookie + 这个会话自己的 token（常数时间比较），否则 401，回显的只有 `captain.v1`。没有 token 的页面直接提示 `capi open`，
+  不连接。旧版本存下的会话没有 token，需要重新 `capi open`。其他 HTTP 路由都不改状态（静态 GET；`/mcp/*` 用 bearer；
+  确认页的 id 只能从 WebSocket 拿到）。
 - **防 DNS rebinding**：每个 HTTP 请求和 WebSocket 握手都校验 `Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`。
 - **防跨站**：WebSocket 握手和所有非 GET 请求校验 `Origin` 必须等于自己的 origin（浏览器不对 WebSocket 做同源限制，这一步
   不做就是 CSWSH）；不发任何 CORS 头；GET 不改状态。

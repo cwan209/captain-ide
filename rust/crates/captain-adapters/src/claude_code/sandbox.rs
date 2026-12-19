@@ -85,9 +85,24 @@ fn join(dir: &str, parts: &[&str]) -> String {
     out
 }
 
-/// The `sandbox` and `permissions` members of the settings file.
+/// The filesystem half of the sandbox, as path lists: Claude's settings file and the Seatbelt
+/// profile of the daemon's own verify commands (§22.5) are built from the same lists, so the two
+/// sandboxes cannot drift apart.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FsRules {
+    /// Exact files no sandboxed command may read.
+    pub secrets: Vec<String>,
+    /// Directories no sandboxed command may read.
+    pub secret_dirs: Vec<String>,
+    /// Writable besides the command's cwd and the temporary directories.
+    pub allow_write: Vec<String>,
+    /// Never writable, even inside `allow_write`.
+    pub deny_write: Vec<String>,
+    pub read_only: Vec<String>,
+}
+
 #[must_use]
-pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
+pub fn fs_rules(s: &SandboxSpec) -> FsRules {
     // Not only Captain's own secrets: the database and every run's mcp.json hold run tokens in
     // plain text, and Captain's token would let a worker act as Captain on the socket.
     let mut secrets: Vec<String> = CAPTAIN_HOME_READ_DENY
@@ -97,7 +112,7 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
     secrets.extend(s.secret_files.iter().flatten().cloned());
     // The agent never needs its own run directory: Claude itself (not its sandboxed Bash) reads
     // --settings and --mcp-config there, and hooks run outside the sandbox.
-    let dirs: Vec<String> = CAPTAIN_HOME_READ_DENY_DIRS
+    let secret_dirs: Vec<String> = CAPTAIN_HOME_READ_DENY_DIRS
         .iter()
         .map(|e| join(&s.captain_home, &[e]))
         .collect();
@@ -131,6 +146,84 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
         }
     }
     deny_write.extend(read_only.iter().cloned());
+    FsRules {
+        secrets,
+        secret_dirs,
+        allow_write,
+        deny_write,
+        read_only,
+    }
+}
+
+/// A Seatbelt (SBPL, a Scheme) string literal. Only `"` ends a literal and `\\` starts an escape,
+/// so escaping those two keeps any path, newlines included, inside its own literal: a path can
+/// never close it and add a rule of its own.
+#[must_use]
+pub fn sbpl_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        if c == '"' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+fn sbpl_rule(out: &mut String, action: &str, paths: &[String]) {
+    // A rule with no filter would apply to every path: an empty list writes nothing.
+    if paths.is_empty() {
+        return;
+    }
+    out.push_str(action);
+    for p in paths {
+        out.push_str("\n  (subpath ");
+        out.push_str(&sbpl_string(p));
+        out.push(')');
+    }
+    out.push_str(")\n");
+}
+
+/// A Seatbelt profile for `sandbox-exec -p` with the filesystem rules of [`fs_rules`]: the same
+/// secrets unreadable, writes only to `cwd`, the temporary directories and the rules' allowWrite,
+/// minus their denyWrite. Seatbelt matches resolved paths, so every path given here must already
+/// be canonical (`/private/tmp`, not `/tmp`). The last matching rule wins, hence the order.
+///
+/// Everything else is allowed, network included: a worker's Bash reaches its registries and
+/// GitHub, and build and test commands need the same (dependency downloads, test servers).
+#[must_use]
+pub fn seatbelt_profile(s: &SandboxSpec, cwd: &str, tmp_dirs: &[String]) -> String {
+    let rules = fs_rules(s);
+    let mut writable: Vec<String> = vec![cwd.to_owned()];
+    writable.extend(tmp_dirs.iter().cloned());
+    writable.extend(rules.allow_write.iter().cloned());
+    // /dev/null, /dev/tty and /dev/fd/N: a shell redirects to them all the time.
+    writable.push("/dev".to_owned());
+    let unreadable: Vec<String> = rules
+        .secrets
+        .iter()
+        .chain(rules.secret_dirs.iter())
+        .cloned()
+        .collect();
+    let mut out = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
+    sbpl_rule(&mut out, "(allow file-write*", &writable);
+    sbpl_rule(&mut out, "(deny file-write*", &rules.deny_write);
+    sbpl_rule(&mut out, "(deny file-read*", &unreadable);
+    out
+}
+
+/// The `sandbox` and `permissions` members of the settings file.
+#[must_use]
+pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
+    let FsRules {
+        secrets,
+        secret_dirs: dirs,
+        allow_write,
+        deny_write,
+        read_only,
+    } = fs_rules(s);
 
     let mut unix_sockets = vec![s.socket_path.clone()];
     unix_sockets.extend(s.ssh_agent_socket.iter().cloned());
@@ -183,4 +276,140 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
     );
     out.insert("permissions".into(), json!({ "deny": deny }));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> SandboxSpec {
+        SandboxSpec {
+            captain_home: "/Users/l/.captain".into(),
+            socket_path: "/Users/l/.captain/captaind.sock".into(),
+            user_home: "/Users/l".into(),
+            git_common_dir: Some("/Users/l/code/app/.git".into()),
+            push_dirs: None,
+            allowed_domains: Vec::new(),
+            secret_files: None,
+            allow_escape: None,
+            auto_allow: None,
+            read_only_dirs: None,
+            allow_local_binding: None,
+            ssh_agent_socket: None,
+        }
+    }
+
+    /// The paths of the rule that starts with `head`, in order.
+    fn rule<'a>(profile: &'a str, head: &str) -> Vec<&'a str> {
+        let Some(start) = profile.find(head) else {
+            return Vec::new();
+        };
+        profile[start + head.len()..]
+            .lines()
+            .skip(1)
+            .map_while(|l| l.trim().strip_prefix("(subpath \""))
+            .map(|l| {
+                l.trim_end_matches(')')
+                    .trim_end_matches(')')
+                    .trim_end_matches('"')
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sbpl_strings_escape_quotes_and_backslashes() {
+        assert_eq!(sbpl_string("/a b/c"), r#""/a b/c""#);
+        assert_eq!(sbpl_string(r#"/x"y\z"#), r#""/x\"y\\z""#);
+        // A newline stays inside the literal; it cannot start a rule of its own.
+        assert_eq!(
+            sbpl_string("/x\")\n(allow file-read*"),
+            "\"/x\\\")\n(allow file-read*\""
+        );
+    }
+
+    #[test]
+    fn profile_denies_secrets_and_confines_writes() {
+        let p = seatbelt_profile(
+            &spec(),
+            "/Users/l/.captain/worktrees/app-t1",
+            &["/private/tmp".to_owned()],
+        );
+        assert!(p.starts_with("(version 1)\n(allow default)\n(deny file-write*)\n"));
+        let writable = rule(&p, "(allow file-write*");
+        assert_eq!(
+            writable,
+            [
+                "/Users/l/.captain/worktrees/app-t1",
+                "/private/tmp",
+                "/Users/l/code/app/.git",
+                "/dev"
+            ]
+        );
+        let unwritable = rule(&p, "(deny file-write*\n");
+        for d in [
+            "/Users/l/code/app/.git/hooks",
+            "/Users/l/code/app/.git/config",
+            "/Users/l/.captain/runs",
+            "/Users/l/.zshrc",
+            "/Users/l/Library/LaunchAgents",
+            "/Users/l/.claude",
+        ] {
+            assert!(unwritable.contains(&d), "{d} writable");
+        }
+        let unreadable = rule(&p, "(deny file-read*");
+        for d in [
+            "/Users/l/.captain/user.key",
+            "/Users/l/.captain/bin/captain-keychain",
+            "/Users/l/.captain/captain.db",
+            "/Users/l/.captain/runs",
+            "/Users/l/.captain/secrets",
+            "/Users/l/.captain/backups",
+        ] {
+            assert!(unreadable.contains(&d), "{d} readable");
+        }
+        // Denies come after the allow: in SBPL the last matching rule wins.
+        let allow = p.find("(allow file-write*").unwrap_or(usize::MAX);
+        let deny = p.find("(deny file-write*\n").unwrap_or(0);
+        assert!(allow < deny);
+    }
+
+    #[test]
+    fn profile_paths_cannot_inject_rules() {
+        let mut s = spec();
+        s.captain_home = "/h\"))\n(allow file-read* (subpath \"/".into();
+        let p = seatbelt_profile(&s, "/w", &[]);
+        // What a Scheme reader sees outside string literals: the rules, never a path's text.
+        let mut code = String::new();
+        let (mut in_str, mut escaped) = (false, false);
+        for c in p.chars() {
+            match (in_str, escaped, c) {
+                (true, true, _) => escaped = false,
+                (true, false, '\\') => escaped = true,
+                (_, false, '"') => in_str = !in_str,
+                (false, _, c) => code.push(c),
+                _ => {}
+            }
+        }
+        assert!(!in_str);
+        assert!(!code.contains("(allow file-read*"), "{code}");
+        let r = fs_rules(&s);
+        let paths = 2 + r.allow_write.len() + r.deny_write.len() + r.secrets.len();
+        assert_eq!(
+            code.matches("(subpath )").count(),
+            paths + r.secret_dirs.len()
+        );
+        assert!(p.contains(r#"(subpath "/h\"))"#));
+    }
+
+    #[test]
+    fn same_rules_as_the_settings_file() {
+        let s = spec();
+        let settings = build_sandbox(&s);
+        let fs = &settings["sandbox"]["filesystem"];
+        let r = fs_rules(&s);
+        let deny_read: Vec<String> = r.secrets.iter().chain(&r.secret_dirs).cloned().collect();
+        assert_eq!(fs["denyRead"], json!(deny_read));
+        assert_eq!(fs["allowWrite"], json!(r.allow_write));
+        assert_eq!(fs["denyWrite"], json!(r.deny_write));
+    }
 }

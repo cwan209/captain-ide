@@ -41,7 +41,9 @@ const { values } = parseArgs({
   },
 });
 const tag = values.tag;
-if (tag === undefined || !/^v\d+\.\d+\.\d+(-[\w.]+)?$/.test(tag)) throw new Error('--tag vX.Y.Z');
+// Semver, so `capi self-update` can order releases (it refuses to go back to an older one).
+if (tag === undefined || !/^v\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/.test(tag))
+  throw new Error('--tag vX.Y.Z or vX.Y.Z-pre.N');
 if (values.impl !== 'rust' && values.impl !== 'ts') throw new Error('--impl rust|ts');
 const rust = values.impl === 'rust';
 const dirty =
@@ -55,6 +57,17 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 const node = (...args: string[]) =>
   execFileSync(process.execPath, args, { cwd: root, stdio: 'inherit' });
+
+/** The VERSION file inside a tarball, '' when it has none. */
+function versionIn(tarball: string): string {
+  const entry = execFileSync('tar', ['-tzf', tarball])
+    .toString()
+    .split('\n')
+    .find((e) => /^captain-[^/]+\/VERSION$/.test(e));
+  return entry === undefined
+    ? ''
+    : execFileSync('tar', ['-xzOf', tarball, entry]).toString().trim();
+}
 
 /** Copy a built tarball to its stable asset name. */
 function take(stage: string, asset: string): string {
@@ -93,6 +106,12 @@ if (values['from-run'] !== undefined) {
     const built = readdirSync(join(ci, artifact)).find((f) => f.endsWith('.tar.gz'));
     if (!built?.startsWith(`captain-${head}-`))
       throw new Error(`${artifact} was not built from HEAD ${head} (${built ?? 'empty'})`);
+    // The signed VERSION is what self-update trusts: run "Release build" with version=<tag>.
+    const inside = versionIn(join(ci, artifact, built));
+    if (inside !== tag)
+      throw new Error(
+        `${artifact} carries VERSION '${inside}', not ${tag}: rebuild with version=${tag}`,
+      );
     tarballs.push(take(join(ci, artifact), `${artifact}.tar.gz`));
   }
   rmSync(ci, { recursive: true, force: true });
@@ -102,7 +121,7 @@ if (values['from-run'] !== undefined) {
     ['x86_64-apple-darwin', 'captain-darwin-x64.tar.gz'],
   ] as const) {
     const stage = join(out, `build-${target}`);
-    node('scripts/release/build-rust.ts', '--out', stage, '--target', target);
+    node('scripts/release/build-rust.ts', '--out', stage, '--target', target, '--version', tag);
     tarballs.push(take(stage, asset));
     rmSync(stage, { recursive: true, force: true });
   }

@@ -3,7 +3,7 @@
 //! archive leaves to do on disk.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::domains::comments::{ReplyParams, ThreadIdParams};
 use captain_core::domains::plans::SetProseParams;
@@ -12,7 +12,7 @@ use captain_core::domains::tasks::{
     TaskTreeParams, UpdateParams,
 };
 use captain_core::{
-    AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams,
+    AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams, Task,
     TaskCreateParams, TaskPhase,
 };
 use captain_protocol::{CaptainError, ErrorCode, Role};
@@ -22,8 +22,10 @@ use serde_json::{Map, Value, json};
 use super::cleanup::{self, Cleanup};
 use super::git::{RepoOf, Worktrees, branch_target};
 use super::limits::Limiter;
-use crate::domain::{Call, Domain, Registry};
-use crate::run_control::StopOptions;
+use crate::bus::Subscription;
+use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::events::Committed;
+use crate::run_control::{StopOptions, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -33,6 +35,7 @@ pub struct Tasks {
     store: Arc<Store>,
     worktrees: Arc<Worktrees>,
     limits: Arc<Limiter>,
+    sub: Mutex<Option<Subscription>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,7 +104,94 @@ impl Tasks {
             store,
             worktrees,
             limits,
+            sub: Mutex::new(None),
         })
+    }
+
+    /// An agent may point a tree only at a repository under the workspace (Luke 12/19): `git
+    /// worktree add` runs the repository's own filters and hooks as the person. Anything else
+    /// becomes a Needs-you ask for the person, and the call is refused. The person is not limited
+    /// here; Captain's home is refused to everyone.
+    async fn guard_repo(
+        &self,
+        call: &Call,
+        task: Option<&Task>,
+        repo: &str,
+    ) -> Result<(), CaptainError> {
+        self.worktrees.refuse_home(repo)?;
+        if call.caller.kind == Role::User {
+            return Ok(());
+        }
+        if repo.chars().any(char::is_control) {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                "repo is a directory path, without control characters",
+            ));
+        }
+        let Some(real) = self.worktrees.outside_for_agent(repo).await? else {
+            return Ok(());
+        };
+        let ws = self.worktrees.workspace().display().to_string();
+        let msg = format!(
+            "{} is outside the workspace ({ws}): only the user points a task there",
+            real.display()
+        );
+        let Some(task) = task else {
+            return Err(forbidden(
+                &msg,
+                "create the task without repo (as a draft), then `capi task set <id> --repo <path>` asks the user in Needs you",
+            ));
+        };
+        if task.parent_id.is_some() {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                "a subtask works in its tree\u{2019}s repository; set repo on the top-level task",
+            ));
+        }
+        let ask_id = if call.opts.dry_run {
+            None
+        } else {
+            Some(self.ask_for_repo(&call.caller, task, &real)?)
+        };
+        let hint = ask_id.as_deref().map_or_else(
+            || "asks the user in Needs you when run for real".to_owned(),
+            |id| {
+                format!(
+                    "asked the user in Needs you (ask {}): the repo is set if they allow it; nothing else in this call was applied",
+                    short_id(id)
+                )
+            },
+        );
+        let mut e = forbidden(&msg, &hint);
+        if let Some(id) = ask_id {
+            e = e.with_data(json!({ "askId": id }));
+        }
+        Err(e)
+    }
+
+    /// Bus listener, under the store lock: picks the person's answers and handles them after.
+    fn on_committed(self: &Arc<Self>, batch: &Committed) {
+        let ids: Vec<String> = batch
+            .0
+            .iter()
+            .filter(|e| {
+                e.entity == "ask"
+                    && e.json.get("type").and_then(Value::as_str) == Some("ask.answered")
+                    && e.json.get("actor").and_then(Value::as_str) == Some("user")
+            })
+            .map(|e| e.entity_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            for id in ids {
+                if let Err(e) = me.on_repo_answer(&id).await {
+                    tracing::warn!(ask = id, error = %e, "could not handle a repo ask");
+                }
+            }
+        });
     }
 
     fn phase_of(&self, id: &str) -> Result<TaskPhase, CaptainError> {
@@ -117,6 +207,7 @@ impl Tasks {
         if p.parent_id.is_none()
             && let Some(repo) = &p.repo
         {
+            self.guard_repo(call, None, repo).await?;
             self.worktrees.resolve_repo(Some(repo)).await?;
         }
         // What Captain plans is a plan until the person approves it (Luke 12/16): that holds
@@ -161,6 +252,10 @@ impl Tasks {
 
     pub async fn update(&self, p: UpdateParams, call: &Call) -> Result<Value, CaptainError> {
         if let Some(Some(repo)) = &p.patch.repo {
+            let task = self.store.query(|c| c.task_get(&p.id))?.task.task;
+            if task.repo.as_deref() != Some(repo.as_str()) {
+                self.guard_repo(call, Some(&task), repo).await?;
+            }
             self.worktrees.resolve_repo(Some(repo)).await?;
         }
         // Taking an approved tree's place away (back to the workspace) must still leave it one.
@@ -524,6 +619,22 @@ impl Domain for Tasks {
         "tasks"
     }
 
+    /// The person's answer to a repo ask is applied however it was given (UI, TUI, CLI).
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let me = Arc::clone(&self);
+        let sub = self.rt.bus.on(move |b: &Committed| me.on_committed(b));
+        *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        self.sub
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        Box::pin(async {})
+    }
+
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
         async_method!(reg, self, "task.create", |me, p: TaskCreateParams, call| me
             .create(p, &call)
@@ -626,6 +737,8 @@ impl Domain for Tasks {
         Ok(())
     }
 }
+
+mod repo_outside;
 
 #[cfg(test)]
 mod tests;
