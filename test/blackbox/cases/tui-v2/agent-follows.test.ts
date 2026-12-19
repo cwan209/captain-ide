@@ -2,20 +2,20 @@
 // single click or an arrow onto a subtask switches it, no double click needed (Mac mini 12/19);
 // a node with nothing running shows its main task's lead instead of a blank pane.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import type { Task } from '@captain/protocol';
 
 type Live = Task & { currentRunId: string | null; leaderRunId: string | null };
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { ptyCapi, type PtyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
     try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+      stopMuxServer(sock);
     } catch {
       // already gone
     }

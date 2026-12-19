@@ -49,6 +49,9 @@ pub struct NeedsYou {
     /// The ask whose card is unfolded (`e`).
     pub expanded: Option<String>,
     pub input: Option<Input>,
+    /// `t` pressed once on this node: a second `t` starts the verifier (a run that costs money,
+    /// so stray typing on the page only asks).
+    pub verify_armed: Option<String>,
 }
 
 /// Where an ask sits in the review: `2/3` of its tree, and which tree of how many.
@@ -224,8 +227,10 @@ impl NeedsYou {
             return None;
         }
         let KeyCode::Char(c) = k.code else {
+            self.verify_armed = None;
             return (k.code == KeyCode::Enter).then_some(Effect::FocusAgent);
         };
+        let armed = self.verify_armed.take();
         let ask = self.card_ask(d, sel).cloned();
         let title = sel.title.clone();
         Some(match (c, ask) {
@@ -243,6 +248,11 @@ impl NeedsYou {
             ('t', _) => {
                 if sel.phase == "draft" {
                     Effect::error(vec!["草稿还没批准，先按 y 批准".into()])
+                } else if armed.as_deref() != Some(sel.id.as_str()) {
+                    self.verify_armed = Some(sel.id.clone());
+                    Effect::info(format!(
+                        "再按一次 t 让 verifier 重验「{title}」（会起一个 run）"
+                    ))
                 } else {
                     Effect::call(
                         format!("重验「{title}」"),
@@ -792,6 +802,11 @@ mod tests {
         let mut t2 = d.node("t_2").unwrap().clone();
         let mut ny = NeedsYou::default();
         assert!(screen(&ny, &d, &t2, 50, 6).contains("t 重验  a 回答  x 不处理"));
+        // The first t only asks: a verifier is a run.
+        assert!(matches!(
+            ny.key(&d, &t2, "t_1", &key('t')),
+            Some(Effect::Notice(n)) if !n.error
+        ));
         let Some(Effect::Call { method, label, .. }) = ny.key(&d, &t2, "t_1", &key('t')) else {
             panic!("verify")
         };
