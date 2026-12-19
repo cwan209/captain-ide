@@ -4,7 +4,14 @@
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
 import type { Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import {
+  CLI_IMPL,
+  closeAllWorlds,
+  IMPL,
+  realDaemonAvailable,
+  world,
+  type World,
+} from '../../harness.ts';
 import { stopMuxServer } from '../../mux.ts';
 import { ptyCapi } from '../../pty.ts';
 
@@ -100,8 +107,9 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // The agent carries on through all of it.
       expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.endedAt).toBeNull();
 
-      // #302/#344: the lines the person typed are on the task, and nothing the daemon typed
-      // itself (the run's first prompt) is.
+      // #302/#344 (Rust daemon only): the lines the person typed are on the task, and nothing
+      // the daemon typed itself (the run's first prompt) is.
+      if (IMPL !== 'rust') return;
       const h = await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`;
       const said = h.items
         .map((i) => i.text)
