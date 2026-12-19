@@ -159,6 +159,45 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
+    test("Captain hears the trial's end, not each run; a known-too-small budget is refused", async () => {
+      const w = await world({
+        agents: { captain: 'captain', worker_haiku: 'trial-work', verifier: 'verify-pass' },
+      });
+      config(w, { verify: { commands: ['test -f work.txt'] } });
+      await w.capJson`captain send ${'hello'}`;
+      const task = await leafTask(w);
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'haiku'} --budget ${'1'}`;
+      const id = started.trial?.id ?? '';
+      const cond = JSON.stringify({ kind: 'trial', id, states: ['done'] });
+      await w.capArgv(['wait', '--any', cond, '--timeout', '90s', '--json']);
+
+      const rows = async () =>
+        (await w.capJson<{ items: { body: string }[] }>`captain history --limit 200`).items.map(
+          (m) => m.body,
+        );
+      await until('the trial news', async () =>
+        (await rows()).some((b) => b.includes(`Trial ${id}`) && b.includes('is done')),
+      );
+      // The variant's worker and its verifier ended too: neither is news on its own.
+      expect((await rows()).filter((b) => /^Run \S+ \((worker|verifier)/.test(b))).toEqual([]);
+
+      // History now says one variant of this size costs about $0.20: three won't fit in $0.30.
+      const next = await leafTask(w, 'Add a farewell');
+      const dry =
+        await w.capJson<Started>`trial start ${next.id} --variants ${'a,b,c'} --budget ${'0.3'} --dry-run`;
+      expect(dry.estimate.basis).toBe('history');
+      const refused =
+        await w.cap`trial start ${next.id} --variants ${'a,b,c'} --budget ${'0.3'} --json`;
+      expect(refused.code).toBe(7);
+      if (refused.envelope?.ok === false) {
+        expect(refused.envelope.error.data).toMatchObject({ reason: 'estimate_over_budget' });
+      }
+      expect(
+        (await w.capJson<{ items: unknown[] }>`trial list --task-id ${next.id}`).items,
+      ).toEqual([]);
+    });
+
     test('dry run estimates; caps, presets and leaf-only are enforced', async () => {
       const w = await world({ agents: { worker: 'trial-work' } });
       config(w, {
@@ -185,6 +224,10 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       const five =
         await w.cap`trial start ${task.id} --variants ${'a,b,c,d,e'} --budget ${'1'} --json`;
       expect(five.code).toBe(7);
+      // A cap below one turn's cost only measures overspend: $0.05 over two is $0.025 each.
+      const tiny =
+        await w.cap`trial start ${task.id} --variants ${'sonnet,haiku'} --budget ${'0.05'} --json`;
+      expect(tiny.code).toBe(7);
       const noBudget = await w.cap`trial start ${task.id} --variants ${'sonnet'} --json`;
       expect(noBudget.code).toBe(7);
 
