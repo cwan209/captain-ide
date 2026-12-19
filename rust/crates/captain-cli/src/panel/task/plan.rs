@@ -4,6 +4,8 @@
 //! `x` resolves or reopens, `y` twice approves the draft part. Keys that edit the tree (o/E/s/+/d/M/b,
 //! `m`) are the frame's (T1): they come back as [`PlanEffect::Unhandled`] with the selected node.
 
+use std::time::{Duration, Instant};
+
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::comments::{PlanRow, Quote, Tone, truncate, with_comments};
 use super::markdown::{MdStyle, render_markdown, render_source, text_width};
-use super::plandata::{PlanData, plan_facts, plan_icon};
+use super::plandata::{PlanData, PlanNode, plan_facts, plan_icon};
 use super::review::{Card, CardEffect};
 use super::{Cx, Effect, Mouse, View};
 use captain_protocol::{CaptainError, ErrorCode};
@@ -107,13 +109,70 @@ pub struct PlanView {
     /// Where a `v` selection started.
     sel: Option<usize>,
     tree_sel: Option<String>,
-    approve_armed: Option<String>,
+    approve_armed: Option<Armed>,
     card: Card,
     /// The document as last drawn, for keys that act on a row.
     rows: Vec<PlanRow>,
     page: usize,
     md_area: Rect,
     tree_hits: Vec<(u16, String)>,
+}
+
+/// How long a first `y` waits for the second (#247): a `y` long after is a new first press.
+const ARMED_FOR: Duration = Duration::from_secs(5);
+
+/// A first `y`: on which tree, when, and what the person saw then. A second `y` approves only
+/// that: if the tree or its comments changed meanwhile (Captain editing it), it asks again.
+#[derive(Debug, Clone)]
+struct Armed {
+    root: String,
+    at: Instant,
+    seen: Seen,
+}
+
+/// What approving would be over: every node's version and phase, and the threads' states.
+type Seen = (Vec<(String, u64, String)>, Vec<(String, String, usize)>);
+
+fn seen(d: &PlanData) -> Seen {
+    (
+        d.live()
+            .map(|n| (n.id.clone(), n.version, n.phase.clone()))
+            .collect(),
+        d.threads
+            .iter()
+            .map(|t| (t.id.clone(), t.state.clone(), t.comments.len()))
+            .collect(),
+    )
+}
+
+/// Draft leaves `plan.approve` would refuse for a missing brief or acceptance criteria, said up
+/// front with where to fill them in (#248), instead of a refusal after the second `y`.
+fn missing(d: &PlanData) -> Option<String> {
+    let live: Vec<&PlanNode> = d.live().filter(|n| n.intent != "cancelled").collect();
+    let parents: std::collections::HashSet<&str> =
+        live.iter().filter_map(|n| n.parent_id.as_deref()).collect();
+    let mut parts = Vec::new();
+    for n in &live {
+        if n.phase != "draft" || parents.contains(n.id.as_str()) {
+            continue;
+        }
+        let what: Vec<&str> = [
+            (n.brief.trim().is_empty(), "brief"),
+            (n.acceptance.trim().is_empty(), "完成条件"),
+        ]
+        .into_iter()
+        .filter_map(|(lacks, w)| lacks.then_some(w))
+        .collect();
+        if !what.is_empty() {
+            parts.push(format!("「{}」缺{}", n.title, what.join("和")));
+        }
+    }
+    (!parts.is_empty()).then(|| {
+        format!(
+            "批准前要补上：{}。到 1 任务页选中它，m → 改验收标准… / 改 brief…",
+            parts.join("；")
+        )
+    })
 }
 
 /// The document's width on a pane this wide: the left panel, inside its border.
@@ -445,35 +504,62 @@ impl PlanView {
         }
     }
 
-    /// `y` twice: approve the tree's draft part as it stands. Twice, because unlike the review card
-    /// nothing on this page asked for a decision; and it says what it approves over.
+    /// Input this view did not see (#247): the next `y` only asks again.
+    pub fn disarm(&mut self) {
+        self.approve_armed = None;
+        self.card.disarm();
+    }
+
+    /// `y` twice in a row: approve the tree's draft part as it stands. Twice, because unlike the
+    /// review card nothing on this page asked for a decision; and it says what it approves over.
+    /// The second press counts only within a few seconds and while the plan is as it was shown.
     fn approve(&mut self, d: &PlanData) -> PlanEffect {
         let Some(root) = d.root() else {
             return PlanEffect::None;
         };
+        let armed = self.approve_armed.take();
         if !d.has_drafts() {
             return PlanEffect::Flash {
                 text: "这棵树没有草稿要批准".into(),
                 error: true,
             };
         }
-        if self.approve_armed.as_deref() != Some(root.id.as_str()) {
-            self.approve_armed = Some(root.id.clone());
-            let open = d.open_threads();
-            return PlanEffect::Flash {
-                text: if open > 0 {
-                    format!(
-                        "还有 {open} 条评论没解决。再按一次 y 照样批准「{}」的计划",
-                        root.title
-                    )
-                } else {
-                    format!("再按一次 y 批准「{}」的计划，开始按计划跑", root.title)
-                },
-                error: open > 0,
-            };
+        if let Some(text) = missing(d) {
+            return PlanEffect::Flash { text, error: true };
         }
-        self.approve_armed = None;
-        super::review::approve(root).into()
+        let now = seen(d);
+        let changed = match armed {
+            Some(a) if a.root == root.id && a.at.elapsed() < ARMED_FOR => {
+                if a.seen == now {
+                    return super::review::approve(root).into();
+                }
+                true
+            }
+            _ => false,
+        };
+        self.approve_armed = Some(Armed {
+            root: root.id.clone(),
+            at: Instant::now(),
+            seen: now,
+        });
+        let open = d.open_threads();
+        let again = if open > 0 {
+            format!(
+                "还有 {open} 条评论没解决。再按一次 y 照样批准「{}」的计划",
+                root.title
+            )
+        } else {
+            format!("再按一次 y 批准「{}」的计划，开始按计划跑", root.title)
+        };
+        let text = if changed {
+            format!("计划刚改过。{again}")
+        } else {
+            again
+        };
+        PlanEffect::Flash {
+            text,
+            error: open > 0 || changed,
+        }
     }
 
     /// `K` (#109): a reviewer checks the split under the selected node, or its parent when it has
@@ -845,6 +931,11 @@ impl View for PlanTab {
         "plan"
     }
 
+    fn disarm(&mut self) {
+        self.view.disarm();
+        self.edits.disarm();
+    }
+
     fn draw(&mut self, f: &mut Frame<'_>, area: Rect, _cx: &Cx<'_>) {
         self.view.draw(f, area, &self.feed.data);
     }
@@ -871,6 +962,7 @@ impl View for PlanTab {
 
     fn mouse(&mut self, m: Mouse, x: u16, y: u16, cx: &Cx<'_>) -> Effect {
         self.view.follow(cx.sel);
+        self.disarm();
         match m {
             Mouse::Click | Mouse::Double => {
                 self.view.click(x, y);
@@ -1090,6 +1182,60 @@ mod tests {
             v.key(&d, KeyCode::Char('y')),
             PlanEffect::Flash { .. }
         ));
+    }
+
+    #[test]
+    fn a_second_y_counts_only_soon_and_on_the_plan_it_armed_on() {
+        let mut d = data();
+        let mut v = PlanView::default();
+        let y = KeyCode::Char('y');
+        let arms = |e: PlanEffect| matches!(e, PlanEffect::Flash { .. });
+        // Disarmed by input the view never saw (#247).
+        assert!(arms(v.key(&d, y)));
+        v.disarm();
+        assert!(arms(v.key(&d, y)));
+        // Too late: the y only arms again.
+        if let Some(a) = &mut v.approve_armed {
+            a.at = Instant::now()
+                .checked_sub(ARMED_FOR + Duration::from_secs(1))
+                .unwrap_or_else(Instant::now);
+        }
+        assert!(arms(v.key(&d, y)));
+        // The tree changed in between: asks again, saying so.
+        d.nodes[1].version += 1;
+        let PlanEffect::Flash { text, error } = v.key(&d, y) else {
+            panic!("re-arms on a changed plan");
+        };
+        assert!(text.starts_with("计划刚改过。"), "{text}");
+        assert!(error);
+        assert!(matches!(
+            v.key(&d, y),
+            PlanEffect::Call {
+                method: "plan.approve",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_leaf_without_acceptance_is_named_at_the_first_y() {
+        let mut d = data();
+        let leaf = d
+            .nodes
+            .iter_mut()
+            .find(|n| n.parent_id.is_some() && n.child_count == 0)
+            .expect("a leaf");
+        leaf.acceptance.clear();
+        let title = leaf.title.clone();
+        let mut v = PlanView::default();
+        for _ in 0..2 {
+            let PlanEffect::Flash { text, error } = v.key(&d, KeyCode::Char('y')) else {
+                panic!("names what is missing");
+            };
+            assert!(error);
+            assert!(text.contains(&format!("「{title}」缺完成条件")), "{text}");
+            assert!(text.contains("改验收标准"), "{text}");
+        }
     }
 
     #[test]

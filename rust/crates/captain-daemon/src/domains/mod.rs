@@ -14,6 +14,7 @@ pub mod plans;
 pub mod policies;
 pub mod proc;
 pub mod repo_asks;
+pub mod report;
 pub mod runs;
 pub mod scheduler;
 pub mod sources;

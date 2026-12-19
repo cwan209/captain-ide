@@ -1,0 +1,204 @@
+//! The wire shape of `task.report` (packages/protocol/src/entities/report.ts).
+
+use captain_adapters::StepTokens;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentKind {
+    // Declared in precedence order: when stretches overlap, the earlier kind owns the time.
+    WaitPerson,
+    Llm,
+    Subagent,
+    Tool,
+    Captain,
+    Idle,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+impl Tokens {
+    pub fn add(&mut self, o: &Self) {
+        self.input += o.input;
+        self.output += o.output;
+        self.cache_read += o.cache_read;
+        self.cache_write += o.cache_write;
+    }
+
+    /// Price weight relative to plain input, the same for every Claude model so far: a run's
+    /// exact total shared out by it lands close to what each turn cost.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn weight(&self) -> f64 {
+        self.input as f64
+            + self.output as f64 * 5.0
+            + self.cache_write as f64 * 1.25
+            + self.cache_read as f64 * 0.1
+    }
+
+    #[must_use]
+    pub const fn total_in(&self) -> u64 {
+        self.input + self.cache_read + self.cache_write
+    }
+}
+
+impl From<StepTokens> for Tokens {
+    fn from(t: StepTokens) -> Self {
+        Self {
+            input: t.input,
+            output: t.output,
+            cache_read: t.cache_read,
+            cache_write: t.cache_write,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    pub kind: SegmentKind,
+    pub start: String,
+    pub end: String,
+    pub ms: u64,
+    pub label: String,
+    pub tool: Option<String>,
+    pub model: Option<String>,
+    pub tokens: Option<Tokens>,
+    pub cost_usd: Option<f64>,
+    pub ok: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Totals {
+    pub wall_ms: u64,
+    pub llm_ms: u64,
+    pub tool_ms: u64,
+    pub subagent_ms: u64,
+    pub wait_person_ms: u64,
+    pub idle_ms: u64,
+    pub captain_ms: u64,
+    pub tokens: Tokens,
+    pub cost_usd: f64,
+    pub cost_is_estimate: bool,
+    pub runs: u64,
+    pub llm_calls: u64,
+    pub tool_calls: u64,
+}
+
+impl Totals {
+    /// Everything but `wall_ms`, which is a span and does not add.
+    pub fn add(&mut self, o: &Self) {
+        self.llm_ms += o.llm_ms;
+        self.tool_ms += o.tool_ms;
+        self.subagent_ms += o.subagent_ms;
+        self.wait_person_ms += o.wait_person_ms;
+        self.idle_ms += o.idle_ms;
+        self.captain_ms += o.captain_ms;
+        self.tokens.add(&o.tokens);
+        self.cost_usd += o.cost_usd;
+        self.cost_is_estimate |= o.cost_is_estimate;
+        self.runs += o.runs;
+        self.llm_calls += o.llm_calls;
+        self.tool_calls += o.tool_calls;
+    }
+
+    pub fn add_kind(&mut self, kind: SegmentKind, ms: u64) {
+        match kind {
+            SegmentKind::WaitPerson => self.wait_person_ms += ms,
+            SegmentKind::Llm => self.llm_ms += ms,
+            SegmentKind::Subagent => self.subagent_ms += ms,
+            SegmentKind::Tool => self.tool_ms += ms,
+            SegmentKind::Captain => self.captain_ms += ms,
+            SegmentKind::Idle => self.idle_ms += ms,
+        }
+    }
+
+    /// Agent time: what the kinds add up to.
+    #[must_use]
+    pub const fn agent_ms(&self) -> u64 {
+        self.llm_ms
+            + self.tool_ms
+            + self.subagent_ms
+            + self.wait_person_ms
+            + self.idle_ms
+            + self.captain_ms
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Transcript,
+    Events,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportRun {
+    pub run_id: String,
+    pub task_id: Option<String>,
+    pub role: captain_core::RunRole,
+    pub model: String,
+    pub state: captain_core::RunState,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    pub source: Source,
+    pub totals: Totals,
+    pub segments: Vec<Segment>,
+    pub segments_merged: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportTask {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub depth: u64,
+    pub title: String,
+    pub intent: captain_core::TaskIntent,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub own: Totals,
+    pub subtree: Totals,
+    pub run_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Info,
+    Warn,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hint {
+    pub rule: &'static str,
+    pub severity: Severity,
+    pub message: String,
+    pub task_id: Option<String>,
+    pub run_id: Option<String>,
+    pub saving_ms: Option<u64>,
+    pub saving_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskReport {
+    pub root_id: String,
+    pub generated_at: String,
+    pub tasks: Vec<ReportTask>,
+    pub runs: Vec<ReportRun>,
+    pub hints: Vec<Hint>,
+}

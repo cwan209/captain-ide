@@ -645,14 +645,16 @@ fn count(n: u32) -> String {
 /// six to the person, asked "shall I?" and changed nothing; the plan was approved with five open
 /// and an empty top-level acceptance (M4 acceptance, 12/17). The person reviews after this, so
 /// fixing what it agrees with is Captain's job, not a question; what it rejects stays open with
-/// its reason.
+/// its reason. That is only the default: when the person already said how to treat these findings
+/// ("only report them, don't touch the tree"), an order to fix them "without asking" pushed Captain
+/// against the person's words (#256), so their words come first.
 fn own_draft_steps(check: &Check, who: &str) -> String {
     let root = &check.task_id;
     if check.findings == 0 {
         return format!("{who}No findings: nothing to change, and no need to reply.");
     }
     [
-        format!("{who}This is your own draft and the person has not reviewed it yet: act on the findings now, without asking them first."),
+        format!("{who}This is your own draft and the person has not reviewed it yet. If the person already told you how to handle check findings on this plan (for example: only report them, do not change the tree or submit again), do what they said instead of the steps below. Otherwise act on the findings now, without asking them first:"),
         format!("1. Read them: `capi comment list --root-id {root} --state open` (author = the checker run, label = kind; reply to the thread id)."),
         "2. Each finding you agree with: fix the tree now (`capi task set <id> --expect-version <v> --acceptance/--brief …`, <v> from `capi task get <id> --json`; `capi task block <first> <then>` for order, `capi task new … --parent <id>` to split), then `capi comment reply <thread> --body \"<what you changed>\"` and `capi comment resolve <thread>`.".to_owned(),
         "3. Each one you disagree with, or that only the person can decide: `capi comment reply <thread> --body \"<your reason, or the question for them>\"` and leave it open.".to_owned(),
