@@ -1,0 +1,296 @@
+//! Doctor's checks that read only files and PATH, so tests can run them against a temp home.
+
+use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Ok,
+    Warn,
+    Fail,
+    Skip,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Check {
+    pub id: String,
+    pub status: CheckStatus,
+    pub summary: String,
+    /// What to run or change, when it is not ok.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Check {
+    pub fn new(id: &str, status: CheckStatus, summary: impl Into<String>) -> Self {
+        Self {
+            id: id.to_owned(),
+            status,
+            summary: summary.into(),
+            fix: None,
+        }
+    }
+
+    #[must_use]
+    pub fn fix(mut self, fix: impl Into<String>) -> Self {
+        self.fix = Some(fix.into());
+        self
+    }
+}
+
+fn is_executable(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 == 0o111)
+}
+
+/// Every executable file named `name` on PATH, in order, without duplicate directories.
+#[must_use]
+pub fn on_path(name: &str, path_var: Option<&str>) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for dir in path_var.unwrap_or("").split(':') {
+        if dir.is_empty() || !seen.insert(dir) {
+            continue;
+        }
+        let p = Path::new(dir).join(name);
+        if is_executable(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlobalHook {
+    pub file: PathBuf,
+    pub event: String,
+    pub command: String,
+}
+
+/// Hooks from the person's own Claude Code settings. Claude merges them into every session it
+/// starts, Captain's agents included, so a global Stop or `PermissionRequest` hook can block or
+/// answer for them.
+#[must_use]
+pub fn global_claude_hooks(claude_dir: &Path) -> Vec<GlobalHook> {
+    let mut out = Vec::new();
+    for name in ["settings.json", "settings.local.json"] {
+        let file = claude_dir.join(name);
+        let Some(parsed) = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        else {
+            continue;
+        };
+        let Some(hooks) = parsed.get("hooks").and_then(Value::as_object) else {
+            continue;
+        };
+        for (event, groups) in hooks {
+            for g in groups.as_array().into_iter().flatten() {
+                for h in g
+                    .get("hooks")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    out.push(GlobalHook {
+                        file: file.clone(),
+                        event: event.clone(),
+                        command: h
+                            .get("command")
+                            .and_then(Value::as_str)
+                            .unwrap_or("(non-command hook)")
+                            .to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+#[must_use]
+pub fn short(s: &str, n: usize) -> String {
+    if s.chars().count() > n {
+        let mut t: String = s.chars().take(n.saturating_sub(1)).collect();
+        t.push('…');
+        t
+    } else {
+        s.to_owned()
+    }
+}
+
+#[must_use]
+pub fn claude_hooks_check(hooks: &[GlobalHook]) -> Check {
+    if hooks.is_empty() {
+        return Check::new(
+            "claude-hooks",
+            CheckStatus::Ok,
+            "no global Claude Code hooks",
+        );
+    }
+    let mut events: Vec<&str> = Vec::new();
+    for h in hooks {
+        if !events.contains(&h.event.as_str()) {
+            events.push(&h.event);
+        }
+    }
+    let shown: Vec<String> = hooks
+        .iter()
+        .take(3)
+        .map(|h| format!("{}: {}", h.event, short(&h.command, 50)))
+        .collect();
+    Check::new(
+        "claude-hooks",
+        CheckStatus::Warn,
+        format!(
+            "{} global hook(s) also run in every Captain agent ({}): {}",
+            hooks.len(),
+            events.join(", "),
+            shown.join("; ")
+        ),
+    )
+    .fix("make them exit early when CAPTAIN_RUN_ID is set, or move them to project settings")
+}
+
+/// The daemon writes `projects[<worktree>].hasTrustDialogAccepted` in `~/.claude.json` and refuses
+/// when it cannot parse the file; agents in new worktrees then stop at Claude's trust prompt (§8.2).
+#[must_use]
+pub fn claude_trust_file(file: &Path) -> Check {
+    let f = file.display();
+    let Ok(text) = std::fs::read(file) else {
+        return Check::new(
+            "claude-trust",
+            CheckStatus::Ok,
+            format!("{f} not there yet (claude creates it)"),
+        );
+    };
+    let Ok(parsed) = serde_json::from_slice::<Value>(&text) else {
+        return Check::new(
+            "claude-trust",
+            CheckStatus::Warn,
+            format!(
+                "{f} is not valid JSON: Captain will not record worktree trust, agents stop at the trust prompt"
+            ),
+        )
+        .fix("start claude once so it rewrites the file, or fix it by hand");
+    };
+    if parsed.get("projects").is_some_and(|p| !p.is_object()) {
+        return Check::new(
+            "claude-trust",
+            CheckStatus::Warn,
+            format!(
+                "{f} has an unexpected \"projects\" shape: Captain will not record worktree trust"
+            ),
+        );
+    }
+    Check::new("claude-trust", CheckStatus::Ok, format!("{f} readable"))
+}
+
+/// The workspace the daemon works in: one repository, or a directory of them (§15.1).
+#[must_use]
+pub fn workspace_check(ws: Option<&str>) -> Check {
+    match ws.filter(|w| !w.is_empty()) {
+        None => Check::new(
+            "workspace",
+            CheckStatus::Warn,
+            "no workspace set: the daemon works in its own directory",
+        )
+        .fix("install.sh --workspace <repo>, or set CAPTAIN_WORKSPACE and capi daemon install"),
+        Some(w) if !Path::new(w).exists() => Check::new(
+            "workspace",
+            CheckStatus::Fail,
+            format!("{w} does not exist"),
+        )
+        .fix("point --workspace at the repository, or the directory of repositories, Captain works in"),
+        Some(w) if !Path::new(w).join(".git").exists() => Check::new(
+            "workspace",
+            CheckStatus::Ok,
+            format!(
+                "{w} (not a repository itself: each top-level task picks one with --repo, or --no-repo)"
+            ),
+        ),
+        Some(w) => Check::new("workspace", CheckStatus::Ok, w),
+    }
+}
+
+/// The data directory holds the DB and user.key: nobody else may read it.
+#[must_use]
+pub fn home_check(home: &Path) -> Option<Check> {
+    let mode = std::fs::metadata(home).ok()?.permissions().mode() & 0o777;
+    let h = home.display();
+    Some(if mode.trailing_zeros() >= 6 {
+        Check::new("home", CheckStatus::Ok, format!("{h} (0{mode:o})"))
+    } else {
+        Check::new(
+            "home",
+            CheckStatus::Warn,
+            format!("{h} is readable by others (0{mode:o})"),
+        )
+        .fix(format!("chmod 700 '{h}'"))
+    })
+}
+
+const HOUR_MS: i64 = 3_600_000;
+
+fn age(ms: i64) -> String {
+    let h = ms / HOUR_MS;
+    if h < 1 {
+        "under an hour".into()
+    } else if h < 48 {
+        format!("{h}h")
+    } else {
+        format!("{}d", h / 24)
+    }
+}
+
+/// How old the newest daily DB backup is (§5.7), from `db.backups`: a schedule that stopped
+/// working warns.
+#[must_use]
+pub fn db_backup_check(backups: &Value, now_ms: i64) -> Option<Check> {
+    let dir = backups.get("dir")?.as_str()?;
+    let auto = backups.get("auto")?;
+    let enabled = auto.get("enabled")?.as_bool()?;
+    let interval_min = auto.get("intervalMinutes")?.as_i64()?;
+    let schedule = if enabled {
+        ""
+    } else {
+        " (daily backups are off: CAPTAIN_DB_BACKUP=0)"
+    };
+    let last = backups
+        .get("items")?
+        .as_array()?
+        .iter()
+        .find(|b| b.get("kind").and_then(Value::as_str) == Some("daily"));
+    let Some(last) = last else {
+        return Some(
+            Check::new(
+                "db-backup",
+                CheckStatus::Warn,
+                format!("no DB backup in {dir} yet{schedule}"),
+            )
+            .fix("capi db backup"),
+        );
+    };
+    let at = captain_daemon::clock::ms_from_iso(last.get("at")?.as_str()?)?;
+    let ms = now_ms - at;
+    // Two intervals: one missed run (a sleeping laptop) is normal, two is not.
+    let stale = ms > 2 * interval_min * 60_000;
+    let c = Check::new(
+        "db-backup",
+        if stale {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Ok
+        },
+        format!(
+            "last DB backup {} ago: {}{schedule}",
+            age(ms),
+            last.get("path")?.as_str()?
+        ),
+    );
+    Some(if stale { c.fix("capi db backup") } else { c })
+}

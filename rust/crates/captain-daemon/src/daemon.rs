@@ -10,7 +10,9 @@ use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::dispatch::Dispatcher;
 use crate::domain::{Domain, Registry};
+use crate::domains::connectors::{Connectors, role_of};
 use crate::domains::runs::{RunsDomain, RunsOptions};
+use crate::domains::sources::WatchDomains;
 use crate::domains::system::{AgentLimits, System};
 use crate::domains::wiring::TaskDomains;
 use crate::runtime::{Phase, Runtime};
@@ -381,7 +383,35 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     for d in always {
         daemon.add(d);
     }
+    let connectors = connectors(rt, &store)?;
+    runs.runs.plug_mcp_servers(
+        Arc::clone(&connectors) as Arc<dyn crate::domains::runs::agent_setup::McpServerSource>
+    );
+    daemon.add(connectors);
+    // Not in safe mode, as in TS: polling and waking agents are background work.
+    for d in WatchDomains::build(rt, &store, &tasks, None).domains() {
+        daemon.add_background(d);
+    }
     Ok((daemon, store))
+}
+
+/// Connectors over the browser shell's port (their OAuth redirect and MCP proxy live on it) and
+/// the runs table (the proxy takes a live run's token as its credential).
+fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, CaptainError> {
+    let weak = Arc::downgrade(rt);
+    let tokens = Arc::clone(store);
+    Ok(Connectors::new(
+        rt.config.home.clone(),
+        rt.clock.clone(),
+        Connectors::default_http()?,
+        Box::new(move || weak.upgrade().and_then(|rt| rt.web_port())),
+        Box::new(move |token| {
+            use subtle::ConstantTimeEq;
+            let rec = tokens.query(|c| c.run_by_token(token)).ok()??;
+            let same: bool = rec.run_token.as_bytes().ct_eq(token.as_bytes()).into();
+            (same && rec.run.state.is_live()).then(|| role_of(rec.run.role))
+        }),
+    ))
 }
 
 async fn wait_for_signal() {
