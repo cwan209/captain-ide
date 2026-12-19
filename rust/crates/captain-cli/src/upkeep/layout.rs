@@ -27,7 +27,7 @@ pub const REPO: &str = "cwan209/captain-ide";
 pub const RELEASE_PUBKEY: &str = "MCowBQYDK2VwAyEAJppXOyCRttCcuD5FHUOU2jbYEpNFksr2cMW1wBEEgNU=";
 
 /// SPKI DER of an Ed25519 key is this 12-byte header and the 32-byte key.
-const ED25519_SPKI_PREFIX: [u8; 12] = [
+pub(crate) const ED25519_SPKI_PREFIX: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
 ];
 

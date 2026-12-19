@@ -232,7 +232,9 @@ fn update_in(
     d: &mut Deps<'_>,
 ) -> Result<Outcome, CaptainError> {
     let tarball = work.join("captain.tar.gz");
-    let (bytes, sig, label) = if let Some(from) = &opts.from {
+    // The OpenSSH form of the same signature: a v2 install.sh checks it with `ssh-keygen -Y
+    // verify` (no Node there). Releases before it have none; their install.sh does not ask.
+    let (bytes, sig, sshsig, label) = if let Some(from) = &opts.from {
         let from = std::path::absolute(from).unwrap_or_else(|_| from.clone());
         let sig_path = PathBuf::from(format!("{}.sig", from.display()));
         if !sig_path.exists() {
@@ -244,9 +246,11 @@ fn update_in(
                 ),
             ));
         }
+        let sshsig_path = PathBuf::from(format!("{}.sshsig", from.display()));
         (
             std::fs::read(&from).map_err(|e| io_err(&from, &e))?,
             std::fs::read_to_string(&sig_path).map_err(|e| io_err(&sig_path, &e))?,
+            std::fs::read(&sshsig_path).ok(),
             from.display().to_string(),
         )
     } else {
@@ -262,9 +266,11 @@ fn update_in(
             .fetch
             .get(&format!("{base}/{asset}.sig"))
             .map_err(internal)?;
+        let sshsig = d.fetch.get(&format!("{base}/{asset}.sshsig")).ok();
         (
             bytes,
             String::from_utf8_lossy(&sig).into_owned(),
+            sshsig,
             format!("{REPO}@{tag}"),
         )
     };
@@ -278,6 +284,12 @@ fn update_in(
     }
     (d.say)("signature OK");
     std::fs::write(&tarball, &bytes).map_err(|e| io_err(&tarball, &e))?;
+    let sig_out = work.join("captain.tar.gz.sig");
+    std::fs::write(&sig_out, sig.as_bytes()).map_err(|e| io_err(&sig_out, &e))?;
+    if let Some(sshsig) = &sshsig {
+        let out = work.join("captain.tar.gz.sshsig");
+        std::fs::write(&out, sshsig).map_err(|e| io_err(&out, &e))?;
+    }
 
     let unpack = work.join("unpack");
     std::fs::create_dir_all(&unpack).map_err(|e| io_err(&unpack, &e))?;
@@ -446,5 +458,86 @@ mod tests {
         std::os::unix::fs::symlink("c", &l.current).unwrap();
         assert_eq!(prune(&l, &l.daemon_dir.join("b")), vec!["a".to_owned()]);
         assert!(l.daemon_dir.join("notabuild").exists());
+    }
+
+    struct Releases(std::collections::HashMap<String, Vec<u8>>);
+    impl Fetch for Releases {
+        fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+            self.0.get(url).cloned().ok_or_else(|| format!("404 {url}"))
+        }
+    }
+
+    /// A v2 install.sh verifies `<tarball>.sshsig` with ssh-keygen: the update must hand it over.
+    #[test]
+    fn hands_both_signatures_to_install_sh() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+        use ed25519_dalek::{Signer, SigningKey};
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let env_home = home.display().to_string();
+        // A signed release whose install.sh lists what sits next to the tarball it was given.
+        let src = d.path().join("src/captain-new");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("BUILD_HASH"), "new\n").unwrap();
+        std::fs::write(
+            src.join("install.sh"),
+            "ls \"$(dirname \"$2\")\" > \"$CAPTAIN_HOME/seen\"\n",
+        )
+        .unwrap();
+        let tgz = d.path().join("r.tgz");
+        let ok = Command::new("tar")
+            .arg("-czf")
+            .arg(&tgz)
+            .arg("-C")
+            .arg(d.path().join("src"))
+            .arg("captain-new")
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let bytes = std::fs::read(&tgz).unwrap();
+        let sk = SigningKey::from_bytes(&[9u8; 32]);
+        let mut der = super::super::layout::ED25519_SPKI_PREFIX.to_vec();
+        der.extend_from_slice(sk.verifying_key().as_bytes());
+        let pubkey = STANDARD.encode(der);
+        let sig = STANDARD.encode(sk.sign(&bytes).to_bytes());
+        let base = format!("https://github.com/{REPO}/releases/download/v9");
+        let asset = asset_name();
+        let fetch = Releases(
+            [
+                (format!("{base}/{asset}"), bytes),
+                (format!("{base}/{asset}.sig"), sig.into_bytes()),
+                (format!("{base}/{asset}.sshsig"), b"SSHSIG".to_vec()),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let env = Env::from_pairs([
+            ("HOME", d.path().to_str().unwrap()),
+            ("CAPTAIN_HOME", env_home.as_str()),
+            ("CAPTAIN_INSTALL_TEST", "1"),
+            ("CAPTAIN_INSTALL_TEST_PUBKEY", pubkey.as_str()),
+        ]);
+        let l = install_layout(&env);
+        std::fs::create_dir_all(l.daemon_dir.join("old")).unwrap();
+        std::fs::write(l.daemon_dir.join("old/BUILD_HASH"), "old").unwrap();
+        std::os::unix::fs::symlink("old", &l.current).unwrap();
+        let opts = parse(&["--version".into(), "v9".into()]).unwrap();
+        let mut said = Vec::new();
+        let mut say = |s: &str| said.push(s.to_owned());
+        let mut deps = Deps {
+            env: &env,
+            fetch: &fetch,
+            live_runs: &|| 0,
+            macos: false,
+            dry_run: false,
+            say: &mut say,
+        };
+        let out = run(&opts, &mut deps).unwrap();
+        assert!(matches!(out, Outcome::Updated { .. }), "{out:?}");
+        let seen = std::fs::read_to_string(home.join("seen")).unwrap();
+        let names: Vec<&str> = seen.lines().collect();
+        assert!(names.contains(&"captain.tar.gz.sig"), "{names:?}");
+        assert!(names.contains(&"captain.tar.gz.sshsig"), "{names:?}");
     }
 }
