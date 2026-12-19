@@ -332,12 +332,25 @@ impl Tasks {
         } else {
             Vec::new()
         };
+        // Trials go with their task (§21.6): every variant's worktree, and its branch, which only
+        // ever held an experiment.
+        let trials = self.trials_in(&p.id)?;
+        let trial_repo = match (&state.repo, trials.is_empty()) {
+            (Some(r), _) => Some(r.clone()),
+            (None, false) => self.worktrees.repo_for(Some(&p.id)).await.ok(),
+            (None, true) => None,
+        };
         let core_p = DeleteParams {
             id: p.id.clone(),
             delete_branches: Some(
                 branches
                     .iter()
                     .map(|b| branch_target(state.repo.as_deref(), b))
+                    .chain(
+                        trials
+                            .iter()
+                            .map(|(_, b)| branch_target(trial_repo.as_deref(), b)),
+                    )
                     .collect(),
             ),
             extra: Map::new(),
@@ -348,6 +361,17 @@ impl Tasks {
         let runs_dir = &self.rt.config.runs_dir;
         let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
         if !dry {
+            // Before the job: git refuses to delete a branch a worktree still has checked out.
+            // Their rows are gone now, so these are found through the repository, not pinned by
+            // row (`remove` does that).
+            for (path, _) in &trials {
+                let path = Path::new(path);
+                if path.exists()
+                    && let Err(e) = self.worktrees.remove(path, true).await
+                {
+                    tracing::warn!(path = %path.display(), error = %e, "trial worktree not removed");
+                }
+            }
             if let Some(job) = &r.cleanup_job_id {
                 cleanup::run_cleanups(&self.store, &self.worktrees, runs_dir, Some(job)).await?;
             }
@@ -396,6 +420,32 @@ impl Tasks {
             }
         }
         Ok(json!({ "removed": removed, "skipped": skipped }))
+    }
+
+    /// Every trial variant's (worktree path, branch) in a task's subtree. Trials are few, so a
+    /// walk up from each one is cheaper than listing the subtree.
+    fn trials_in(&self, task_ref: &str) -> Result<Vec<(String, String)>, CaptainError> {
+        use crate::permissions::ScopeLookup;
+        let root = self.store.task(task_ref)?.id;
+        let all = self
+            .store
+            .query(|c| c.trial_list(&captain_core::domains::trials::TrialListParams::default()))?;
+        let mut out = Vec::new();
+        for t in all {
+            let mut cur = Some(t.trial.task_id.clone());
+            let mut inside = false;
+            while let Some(id) = cur {
+                if id == root {
+                    inside = true;
+                    break;
+                }
+                cur = self.store.task(&id).ok().and_then(|x| x.parent_id);
+            }
+            if inside {
+                out.extend(t.variants.into_iter().map(|v| (v.worktree_path, v.branch)));
+            }
+        }
+        Ok(out)
     }
 
     /// Startup after recovery: the cleanup jobs a crash left pending (§5.9 step 3), then the
@@ -732,6 +782,54 @@ mod tests {
         assert!(h.store.query(|c| c.task_get(&id)).is_err());
         let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "captain/*"]);
         assert!(branches.is_empty(), "{branches}");
+    }
+
+    #[tokio::test]
+    async fn delete_takes_its_trials_worktrees_and_branches() {
+        use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant};
+        let h = Harness::new(true).await;
+        let t = h.ok("task.create", json!({"title": "leaf"})).await;
+        let id = t["task"]["id"].as_str().unwrap().to_owned();
+        let base = crate::testkit::sh_git(&h.ws, &["rev-parse", "HEAD"]);
+        let mut variants = Vec::new();
+        for k in [1, 2] {
+            let path = format!("{}-try-{k}", h.domains.worktrees.path_for(&id));
+            let branch = format!("captain/{id}-try-{k}");
+            crate::testkit::sh_git(
+                &h.ws,
+                &["worktree", "add", "-q", "-b", &branch, &path, &base],
+            );
+            std::fs::write(Path::new(&path).join("wip.txt"), "x").unwrap();
+            variants.push(NewTrialVariant {
+                model: "haiku".into(),
+                effort: None,
+                branch,
+                worktree_path: path,
+            });
+        }
+        let p = CreateTrialParams {
+            task_id: id.clone(),
+            brief_snapshot: "b".into(),
+            brief_hash: "h".into(),
+            base_sha: base,
+            budget_usd: 1.0,
+            verifier_model: "haiku".into(),
+            variants: variants.clone(),
+            id: None,
+        };
+        h.store
+            .command_as("user", |c, ctx| c.trial_create(ctx, &p))
+            .unwrap();
+        // Live variants are not orphans.
+        assert!(h.domains.worktrees.orphans().unwrap().is_empty());
+        h.ok("task.delete", json!({"id": id})).await;
+        for v in &variants {
+            assert!(!Path::new(&v.worktree_path).exists(), "{}", v.worktree_path);
+        }
+        let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "captain/*"]);
+        assert!(branches.is_empty(), "{branches}");
+        let stats = h.ok("trial.stats", json!({"since": "30d"})).await;
+        assert_eq!(stats, json!({"groups": []}));
     }
 
     #[tokio::test]
