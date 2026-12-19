@@ -25,4 +25,6 @@ if [ -z "${PW_CHROMIUM_PATH:-}" ]; then
     done
   done
 fi
-exec node test/smoke/run.ts --report-issue "$@"
+# The nightly guards what Luke runs today: the v1 (TS) build under launchd. It moves to the Rust
+# build (drop both flags) at the switch (docs/proposals/V2-RUST.md §7).
+exec node test/smoke/run.ts --impl ts --launchd --report-issue "$@"

@@ -18,15 +18,18 @@ the screen are real, the pixels are redrawn, because an unattended nightly run c
 Terminal.app window without a person granting Screen Recording.
 
 ```sh
-node test/smoke/run.ts --cli           # quick tier
+node test/smoke/run.ts --cli           # quick tier, v2 (Rust) build, daemon in the foreground
 node test/smoke/run.ts                 # full tier: this checkout's build, installed with a throwaway key
-node test/smoke/run.ts --release v0.1.0-pre.2   # the real install.sh and signed tarball of a release
-node test/smoke/run.ts --video --headed         # watch it; video lands in the report directory
+node test/smoke/run.ts --launchd       # …with the daemon registered under launchd (one such run at a time)
+node test/smoke/run.ts --impl ts       # the frozen v1 (TS) build instead
+node test/smoke/run.ts --release v0.2.0   # the real install.sh and signed tarball of a release
+node test/smoke/run.ts --video --headed   # watch it; video lands in the report directory
 ```
 
-Options: `--captain-model` (default `haiku`), `--worker-model` (`haiku`), `--verifier-model`
-(`haiku`), `--port` (`4891`), `--keep` (leave the install running to poke at it), `--no-verify`,
-`--report-issue` (open/comment/close the `smoke-test` GitHub issue).
+Options: `--impl` (`rust`, or `ts` for v1), `--launchd`, `--captain-model` (default `haiku`),
+`--worker-model` (`haiku`), `--verifier-model` (`haiku`), `--root` (`~/.captain-runs`), `--keep`
+(leave the install running to poke at it), `--no-verify`, `--report-issue` (open/comment/close the
+`smoke-test` GitHub issue).
 
 ## What it covers
 
@@ -60,16 +63,26 @@ if every step passed **and** the verifier agrees on every one. `report.md` shows
 - **Node download in install.sh**: checkout mode reuses this machine's Node (test mode); only
   `--release` runs the real download and the real signing key.
 
-## Isolation
+## Isolation and parallel runs
 
-Everything lives in `~/.captain-smoke` (wiped at the start of each run, reports kept in
-`~/.captain-smoke/reports/<time>/`). `install.sh` runs with `HOME=~/.captain-smoke/home`, so the
-real `~/.local/bin/capi` and `~/Library/LaunchAgents` are untouched; the daemon gets its own launchd
-label `dev.captain.daemon.captain-smoke`, port 4891 and `CAPTAIN_GITHUB_WATCH=0`. Under launchd it
-runs with the real HOME, because Claude Code's subscription login does not work with a temporary
-one; agents still skip the person's user settings (`--setting-sources project,local`). The daemon
-writes Claude trust for its worktrees into the real `~/.claude.json`; uninstall removes exactly those
-entries again.
+Each run takes one of four slots (docs/proposals/V2-RUST.md §13, `test/runs/`): it waits when four
+runs (smoke or any other acceptance script using `test/runs/cli.ts`) already hold one. Its id names
+everything it touches: `CAPTAIN_HOME=~/.captain-runs/<id>`, its own HOME, workspace and build in
+`~/.captain-runs/<id>.x/`, a web port from 4900 up (two per run: shell and confirm page), worktrees
+and run sockets inside its Captain home, reports in `~/.captain-runs/reports/<id>/` (kept, with the
+daemon's log). `install.sh` runs with the run's HOME, so the real `~/.local/bin/capi` and
+`~/Library/LaunchAgents` are untouched.
+
+The daemon runs in the foreground (`capi daemon run`; v1: its `captaind.mjs`) in its own process
+group, and the run kills it at the end. It keeps the real HOME, because Claude Code's subscription
+login does not work with a temporary one; agents still skip the person's user settings
+(`--setting-sources project,local`). With `--launchd`, install.sh registers it instead, under the
+label `dev.captain.daemon.<id>`, and the run takes the `launchd` lock so only one such run is
+registered at a time. The daemon writes Claude trust for its worktrees into the real
+`~/.claude.json`; the run removes exactly the entries under its own directories again.
+
+A run killed hard leaves its slot to the next one (a lock whose process is gone is stale) and its
+directories to `node test/runs/cli.ts gc`, which every smoke run calls first.
 
 ## Nightly
 
