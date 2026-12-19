@@ -171,7 +171,8 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
 
       const dry = await w.capJson<{ unmergedBranches: string[] }>`task delete ${a.id} --dry-run`;
       expect(dry.unmergedBranches).toEqual([]);
-      await w.cap`task delete ${a.id} --force --yes --json`;
+      // Only --delete-branches removes a branch, merged ones too (12/19).
+      await w.cap`task delete ${a.id} --force --yes --delete-branches --json`;
       const gone = () => {
         try {
           git(w, 'rev-parse', '--verify', '--quiet', `refs/heads/captain/${a.id}`);
