@@ -110,8 +110,19 @@ class FakeAgent {
   }
 
   /** Assistant text: the TUI prints it, headless streams it as an assistant message. */
-  say(text: string): void {
+  say(text: string, stopReason: 'end_turn' | null = null): void {
     this.out(`${text}\n`);
+    this.claudeLog({
+      type: 'assistant',
+      message: {
+        id: `msg_${randomUUID()}`,
+        role: 'assistant',
+        model: this.args.model ?? 'fake',
+        content: [{ type: 'text', text }],
+        stop_reason: stopReason,
+        usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
+      },
+    });
     this.emit({
       type: 'assistant',
       message: {
@@ -122,6 +133,38 @@ class FakeAgent {
         usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
       },
     });
+  }
+
+  /**
+   * With `FAKE_AGENT_CLAUDE_LOG=1`, a transcript shaped like Claude Code 2.1.353's, where Claude
+   * keeps it, so `task.report` can read it back. Opt-in: Claude's location is under `$HOME`, and
+   * only the black-box harness runs the fake with a throwaway HOME.
+   */
+  private claudeLogPath(): string | null {
+    const env = process.env;
+    if (env['FAKE_AGENT_CLAUDE_LOG'] !== '1') return null;
+    // An empty value counts as unset, as in Claude.
+    const configDir = env['CLAUDE_CONFIG_DIR'] === '' ? undefined : env['CLAUDE_CONFIG_DIR'];
+    const home = env['HOME'] === '' ? undefined : env['HOME'];
+    const base = configDir ?? (home === undefined ? null : join(home, '.claude'));
+    if (!base) return null;
+    const project = process.cwd().replace(/[^a-zA-Z0-9]/g, '-');
+    return join(base, 'projects', project, `${this.sessionId}.jsonl`);
+  }
+
+  claudeLog(rec: Record<string, unknown>): void {
+    const path = this.claudeLogPath();
+    if (!path) return;
+    mkdirSync(dirname(path), { recursive: true });
+    const line = {
+      isSidechain: false,
+      uuid: randomUUID(),
+      timestamp: new Date().toISOString(),
+      cwd: process.cwd(),
+      sessionId: this.sessionId,
+      ...rec,
+    };
+    appendFileSync(path, `${JSON.stringify(line)}\n`);
   }
 
   private transcriptPath(): string {
@@ -384,6 +427,7 @@ class FakeAgent {
           this.transcriptPath(),
           `${JSON.stringify({ type: 'user', text: next.text })}\n`,
         );
+        this.claudeLog({ type: 'user', message: { role: 'user', content: next.text } });
         if (this.headless) this.openInput = next;
         // `sh` steps can act on what they were sent (captain-exec.yaml runs it).
         process.env['FAKE_AGENT_INPUT'] = next.text;
@@ -528,7 +572,7 @@ class FakeAgent {
   private async stop(message: string): Promise<void> {
     await this.checkInterrupt();
     this.lastMessage = message;
-    this.say(message);
+    this.say(message, 'end_turn');
     await this.hook('Stop', {
       last_assistant_message: message,
       stop_hook_active: false,
@@ -569,6 +613,17 @@ class FakeAgent {
   ): Promise<number> {
     // One id for both hooks, as Claude sends it.
     const toolUseId = `toolu_${randomUUID()}`;
+    this.claudeLog({
+      type: 'assistant',
+      message: {
+        id: `msg_${randomUUID()}`,
+        role: 'assistant',
+        model: this.args.model ?? 'fake',
+        content: [{ type: 'tool_use', id: toolUseId, name, input }],
+        stop_reason: 'tool_use',
+        usage: { input_tokens: 1000, cache_read_input_tokens: 19000, output_tokens: 50 },
+      },
+    });
     this.emit({
       type: 'assistant',
       message: {
@@ -614,6 +669,21 @@ class FakeAgent {
           },
         ],
       },
+    });
+    this.claudeLog({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: toolUseId,
+            content: output,
+            is_error: exitCode !== 0,
+          },
+        ],
+      },
+      toolUseResult: result,
     });
     const base = { tool_name: name, tool_input: input, tool_use_id: toolUseId };
     // A failed call gets PostToolUseFailure instead of PostToolUse (recorded from Claude 2.1.347).
