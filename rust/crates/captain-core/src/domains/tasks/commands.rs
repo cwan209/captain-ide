@@ -303,7 +303,7 @@ fn cas_load(conn: &Connection, r: &str, expect_version: i64) -> Result<Task> {
     Ok(task)
 }
 
-fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Result<()> {
+pub(crate) fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Result<()> {
     let Some((b, a)) = diff(&to_obj(before)?, &to_obj(after)?) else {
         return Ok(());
     };

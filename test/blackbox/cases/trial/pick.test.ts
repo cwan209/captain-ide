@@ -64,6 +64,8 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout
     // One variant against the trial's start, then two side by side.
     const one = await w.capJson<Diff>`trial diff ${id} --a ${'1'}`;
     expect(one.files.map((f) => f.path).sort()).toEqual(['guard.txt', 'work.txt']);
+    // Without a path the whole patch comes back (Mac mini 12/19: it came back empty).
+    expect(one.patch ?? '').toContain('+++ b/work.txt');
     const both = await w.capJson<Diff>`trial diff ${id} --a ${'1'} --b ${'2'}`;
     // Same files, same content: nothing between them.
     expect(both.files).toEqual([]);
@@ -89,6 +91,18 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout
     // The reason is in the task's log.
     const log = await w.capJson<{ items: { text?: string }[] }>`task history ${task.id}`;
     expect(JSON.stringify(log)).toContain('cheapest that passed');
+    // The task carries on from the pick (Mac mini 12/19: it stayed todo with no commits): the
+    // variant passed the trial's verification, so the task is done with its run and commits.
+    const after = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    expect(after.pickedRunId).toBeTruthy();
+    expect(after.intent).toBe('done');
+    const commits = await w.capJson<{
+      branch: string | null;
+      items: { sha: string; runId: string | null }[];
+    }>`task commits ${task.id}`;
+    expect(commits.branch).toBe(`captain/${task.id}`);
+    expect(commits.items.length).toBeGreaterThan(0);
+    expect(commits.items.every((c) => c.runId === after.pickedRunId)).toBe(true);
 
     // Changing the pick: variant 2 goes back to its branch, variant 1 comes in.
     await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'second thoughts'}`;

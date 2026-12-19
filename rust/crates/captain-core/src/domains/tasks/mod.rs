@@ -14,4 +14,5 @@ pub use queries::{
     BriefResult, HistoryItem, HistoryPage, HistoryParams, TaskGet, TaskTree, TaskTreeParams,
 };
 
+pub(crate) use commands::write_change;
 pub(crate) use rows::{COLUMNS, all_tasks, depth_of, find_task, load_task, subtree_ids};
