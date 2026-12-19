@@ -20,7 +20,9 @@ import { BrowserPane } from '../browser/BrowserPane.tsx';
 import { CodePanels } from '../code/CodePanels.tsx';
 import { PlanPanel } from './PlanPanel.tsx';
 import { RunsTable } from './RunsTable.tsx';
+import { TaskActions } from './TaskActions.tsx';
 import { TerminalPane } from './TerminalPane.tsx';
+import { Emoji } from '../../shared/ui/Emoji.tsx';
 
 export function TaskDetail(props: { taskId: string }) {
   const { taskId } = props;
@@ -136,10 +138,12 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
           {/* A draft is approved first (Plan below), never run by hand: both showed side by side on the Mac mini. */}
           {task.phase === 'draft' && liveRun === undefined ? null : liveRun === undefined ? (
             <button className="btn primary" disabled={start.pending} onClick={runIt}>
+              <Emoji e="🚀" />
               Run <Kbd>r</Kbd>
             </button>
           ) : (
             <button className="btn danger" disabled={stop.pending} onClick={stopIt}>
+              <Emoji e="🛑" />
               Stop run
             </button>
           )}
@@ -155,11 +159,13 @@ function TaskHeader(props: { task: TaskNode; liveRun: Run | undefined }) {
                 })
               }
             >
+              <Emoji e="✅" />
               Mark done
             </button>
           )}
         </div>
       </div>
+      <TaskActions task={task} />
       <p className="prose brief">{task.brief === '' ? 'No brief yet.' : task.brief}</p>
       <ErrorLine error={start.error ?? stop.error ?? update.error} />
     </header>
@@ -201,6 +207,7 @@ function Verdict(props: { task: TaskNode }) {
         disabled={verify.pending}
         onClick={() => void verify.mutate({ id: props.task.id })}
       >
+        <Emoji e="🔍" />
         {v === null ? 'Verify' : 'Verify again'}
       </button>
       <ErrorLine error={verify.error} />
