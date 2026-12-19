@@ -568,10 +568,11 @@ impl Page {
 
     pub fn draw(&mut self, f: &mut Frame<'_>, d: &Data) {
         let area = f.area();
+        // Word wrap can take more rows than width / columns (a long path, CJK that can't split):
+        // measure it the way it is drawn, or the end of the notice ("再按 enter 确认…") is cut off.
         let notice_h = self.notice.as_ref().map_or(0, |n| {
-            let w = area.width.max(1) as usize;
-            let lines: usize = n.lines.iter().map(|l| l.width().div_ceil(w).max(1)).sum();
-            u16::try_from(lines + 1)
+            let lines = notice_paragraph(n).line_count(area.width.max(1));
+            u16::try_from(lines)
                 .unwrap_or(area.height / 2)
                 .min(area.height / 2)
         });
@@ -608,17 +609,7 @@ impl Page {
             draw_overlay(f, o, body_r);
         }
         if let Some(n) = &self.notice {
-            let style = Style::default().fg(if n.error { Color::Red } else { Color::Green });
-            let p = Paragraph::new(
-                n.lines
-                    .iter()
-                    .map(|l| Line::raw(l.clone()))
-                    .collect::<Vec<_>>(),
-            )
-            .style(style)
-            .wrap(Wrap { trim: false })
-            .block(Block::default().borders(Borders::TOP));
-            f.render_widget(p, notice_r);
+            f.render_widget(notice_paragraph(n), notice_r);
         }
         if let Some(p) = &self.prompt {
             let lead = format!("{}：", p.label);
@@ -1274,4 +1265,17 @@ mod tests {
         assert_eq!(progress_text(&d.nodes[0]), " · ██░░░ 1/3");
         assert_eq!(progress_text(&d.nodes[1]), "");
     }
+}
+
+fn notice_paragraph(n: &Notice) -> Paragraph<'_> {
+    let style = Style::default().fg(if n.error { Color::Red } else { Color::Green });
+    Paragraph::new(
+        n.lines
+            .iter()
+            .map(|l| Line::raw(l.as_str()))
+            .collect::<Vec<_>>(),
+    )
+    .style(style)
+    .wrap(Wrap { trim: false })
+    .block(Block::default().borders(Borders::TOP))
 }
