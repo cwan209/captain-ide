@@ -18,6 +18,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
+use super::asks::NeedsYou;
 use super::{Cx, Effect, Mouse, View, dim};
 use crate::panel::model::{Data, Node, Run, icon_of};
 use crate::panel::sidebar::{error_lines, fit};
@@ -174,6 +175,8 @@ pub struct TreeView {
     queue: VecDeque<(String, Field)>,
     /// Run stops still to come back before a subtree can be deleted: task id → count.
     stopping: HashMap<String, usize>,
+    /// What the selected node waits on, as a card above its detail (T3).
+    asks: NeedsYou,
     /// The plan review card (T2) on the reviewed node.
     card: super::review::ReviewCard,
 }
@@ -1096,6 +1099,12 @@ impl View for TreeView {
                 Rect::new(inner.x, y, inner.width, 1),
             );
         }
+        let card = self.asks.draw_cx(f, detail_r, cx);
+        let detail_r = Rect {
+            y: detail_r.y + card,
+            height: detail_r.height.saturating_sub(card),
+            ..detail_r
+        };
         if let Some(n) = cx.sel_node() {
             let mut lines = detail_lines(cx.data, n);
             // The review card goes under the title and meta, above the brief it is about.
@@ -1149,6 +1158,9 @@ impl View for TreeView {
         if let Some(e) = self.card.key(k, cx) {
             return e;
         }
+        if let Some(e) = self.asks.key_cx(k, cx) {
+            return e;
+        }
         self.node_key(k, cx)
     }
 
@@ -1165,6 +1177,9 @@ impl View for TreeView {
             "M 移动".into(),
             "b 依赖".into(),
             "d d 删".into(),
+            "i 发消息".into(),
+            "] 下一件".into(),
+            "} 下一棵树".into(),
         ];
         if cx.sel_node().is_some_and(|n| n.phase != "draft") {
             out.push("t 验收".into());
@@ -1217,6 +1232,10 @@ impl View for TreeView {
             return e;
         }
         self.answer(tag, r, cx)
+    }
+
+    fn typing(&self) -> bool {
+        self.asks.typing()
     }
 
     fn prompted(&mut self, tag: &str, text: String, cx: &Cx<'_>) -> Effect {
@@ -1497,6 +1516,19 @@ mod tests {
             panic!("no {text}: {s}")
         };
         u16::try_from(y).unwrap_or(0)
+    }
+
+    #[test]
+    fn i_opens_a_message_line_for_the_selected_node() {
+        let d = data();
+        let mut p = page();
+        screen(60, 30, |f| p.draw(f, &d));
+        p.key(&key('i'), &d);
+        for c in "先导入".chars() {
+            p.key(&key(c), &d);
+        }
+        let s = screen(60, 30, |f| p.draw(f, &d));
+        assert!(s.contains("先导入"), "{s}");
     }
 
     #[test]

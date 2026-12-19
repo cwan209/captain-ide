@@ -7,6 +7,7 @@
 //! - `task <root> [--select <node>]`: the task page (tree, detail, plan, code), left of the agent.
 
 pub mod archived;
+pub mod follow;
 pub mod model;
 pub mod newtask;
 pub mod sidebar;
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 /// How long a success notice stays.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 
-use captain_client::{CallOptions, ClientOptions, Env};
+use captain_client::Env;
 use captain_protocol::{CaptainError, ErrorCode};
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
@@ -30,11 +31,9 @@ use crossterm::terminal::{
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use serde_json::{Value, json};
 
-use crate::app::{Ctx, connect};
+use crate::app::Ctx;
 use crate::args::{GlobalOpts, usage};
-use crate::local::attach::{End, Tty};
 use sidebar::{Effect, Key, Notice, Pending, Sidebar, call_options, error_lines};
 use store::Store;
 
@@ -43,12 +42,12 @@ pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <tas
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
         Some("sidebar") => run_sidebar(ctx.env.clone()),
-        Some("captain") => follow(&ctx.env, &Place::Captain),
+        Some("captain") => follow::follow(&ctx.env, &follow::Place::Captain),
         Some("agent") => {
             let task = args
                 .get(1)
                 .ok_or_else(|| usage("which task?").with_hint(USAGE))?;
-            follow(&ctx.env, &Place::Agent(task.clone()))
+            follow::follow(&ctx.env, &follow::Place::Agent(task.clone()))
         }
         Some("archived") => archived::run(&ctx.env),
         Some("new") => newtask::run(&ctx.env),
@@ -183,24 +182,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
         match effect {
             Effect::None => {}
             Effect::Quit => return Ok(0),
-            Effect::OpenTask(id) => {
-                if let Some(socket) = &mux {
-                    let title = data.node(&id).map_or(id.as_str(), |n| n.title.as_str());
-                    if let Err(e) = crate::local::tui::open_task_window(socket, &id, title, None) {
-                        ui.notice = Some(Notice {
-                            lines: vec![format!("打不开任务窗口：{e}")],
-                            error: true,
-                        });
-                    }
-                } else {
-                    // Without the mux there is no window to open: the tree unfolds here instead.
-                    ui.toggle_tree(&id);
-                    ui.notice = Some(Notice {
-                        lines: vec!["单独运行时 ⏎ 只展开树；在 capi tui 里会打开任务窗口。".into()],
-                        error: false,
-                    });
-                }
-            }
+            Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id),
             Effect::Call {
                 label,
                 method,
@@ -235,130 +217,25 @@ fn ring(messages: &[String]) {
     let _ = out.flush();
 }
 
-#[derive(Debug, Clone)]
-enum Place {
-    Captain,
-    Agent(String),
-}
-
-/// The run that a place shows now, or why there is none.
-fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, CaptainError> {
-    let conn = connect(env)?;
-    let none = CallOptions::default();
-    match place {
-        Place::Captain => {
-            let status = conn.call("captain.status", &json!({}), &none)?;
-            let live = status.get("mode").and_then(Value::as_str) == Some("terminal");
-            let run = status
-                .get("run")
-                .and_then(|r| r.get("id"))
-                .and_then(Value::as_str);
-            if let Some(why) = status.get("run").and_then(trust_wait) {
-                return Ok(Err(why));
-            }
-            if let (true, Some(id)) = (live, run) {
-                return Ok(Ok(id.to_owned()));
-            }
-            // The TS daemon starts Captain headless; its pane wants the real terminal.
-            let r = conn.call("captain.terminal", &json!({"on": true}), &none)?;
-            Ok(r.get("run")
-                .and_then(|r| r.get("id"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| "Captain 还没起来".to_owned()))
+/// ⏎ on a task: its main task's window, with a subtask selected there.
+fn open_task(mux: Option<&std::path::Path>, data: &model::Data, ui: &mut Sidebar, id: &str) {
+    if let Some(socket) = mux {
+        // A window per main task: a subtask opens its tree's window with it selected.
+        let root = data.root_of(id).to_owned();
+        let select = (root != id).then_some(id);
+        let title = data.node(&root).map_or(root.as_str(), |n| n.title.as_str());
+        if let Err(e) = crate::local::tui::open_task_window(socket, &root, title, select) {
+            ui.notice = Some(Notice {
+                lines: vec![format!("打不开任务窗口：{e}")],
+                error: true,
+            });
         }
-        Place::Agent(task) => {
-            let t = conn.call("task.get", &json!({"id": task}), &none)?;
-            let t = t.get("task").cloned().unwrap_or(Value::Null);
-            let title = t.get("title").and_then(Value::as_str).unwrap_or(task);
-            Ok(t.get("currentRunId")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| format!("「{title}」现在没有 agent 在跑。")))
-        }
-    }
-}
-
-/// Claude refuses to start in a folder nobody trusted, and the daemon only trusts folders it
-/// made: Captain then waits, queued, on an ask to the person (L3). Saying so beats a retry loop.
-fn trust_wait(run: &Value) -> Option<String> {
-    let queued = run.get("state").and_then(Value::as_str) == Some("queued");
-    let blocked = run.get("lastSignal").and_then(Value::as_str) == Some("blocked:workspace_trust");
-    (queued && blocked).then(|| {
-        let dir = run
-            .get("cwd")
-            .and_then(Value::as_str)
-            .unwrap_or("它的工作目录");
-        format!("Captain 在等你确认信任 {dir}（侧边栏 🙋 等你）。")
-    })
-}
-
-/// A pane bound to a place, not a run (V2-RUST §4.3): when the run ends or is replaced (rotation,
-/// resume, rerun), the pane attaches to the next one by itself.
-///
-/// The TS daemon passes keys to an agent's pty only while the run is taken over (TECH_DESIGN §6.2),
-/// and a taken-over run is never reaped as idle. So an agent pane takes the run over at the first
-/// key the person types, and hands it back when the pane closes.
-fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
-    let opts = ClientOptions::from_env(env)?;
-    let mut tty = Tty::open()?;
-    let mut taken: Option<String> = None;
-    let result = loop {
-        let waiting = match current_run(env, place) {
-            Ok(Ok(run)) => {
-                let mut take = || {
-                    if matches!(place, Place::Agent(_))
-                        && taken.as_deref() != Some(run.as_str())
-                        && takeover(env, &run, true).is_ok()
-                    {
-                        taken = Some(run.clone());
-                    }
-                };
-                match tty.relay(&opts, &run, None, &mut take) {
-                    Ok(End::Eof) => break Ok(0),
-                    Ok(End::Ended { state, .. }) => format!("会话结束（{state}），等下一个…"),
-                    Ok(End::Error(m)) => format!("终端断了：{m}，重连中…"),
-                    Ok(End::Detached) => String::new(),
-                    Err(e) => format!("连不上终端：{}，重试中…", e.body.message),
-                }
-            }
-            Ok(Err(why)) => why,
-            Err(e) => format!("连不上 captaind：{}，重试中…", e.body.message),
-        };
-        Tty::message(&waiting);
-        if !tty.idle(Duration::from_secs(2)) {
-            break Ok(0);
-        }
-    };
-    if let Some(run) = taken {
-        let _ = takeover(env, &run, false);
-    }
-    result
-}
-
-fn takeover(env: &Env, run: &str, on: bool) -> Result<Value, CaptainError> {
-    connect(env)?.call(
-        "run.takeover",
-        &json!({"id": run, "on": on}),
-        &CallOptions::default(),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn captain_held_on_trust_says_so() {
-        let run = json!({"state": "queued", "lastSignal": "blocked:workspace_trust", "cwd": "/w"});
-        assert_eq!(
-            trust_wait(&run).as_deref(),
-            Some("Captain 在等你确认信任 /w（侧边栏 🙋 等你）。")
-        );
-        assert_eq!(trust_wait(&json!({"state": "queued"})), None);
-        assert_eq!(
-            trust_wait(&json!({"state": "running", "lastSignal": "blocked:workspace_trust"})),
-            None
-        );
+    } else {
+        // Without the mux there is no window to open: the tree unfolds here instead.
+        ui.toggle_tree(id);
+        ui.notice = Some(Notice {
+            lines: vec!["单独运行时 ⏎ 只展开树；在 capi tui 里会打开任务窗口。".into()],
+            error: false,
+        });
     }
 }

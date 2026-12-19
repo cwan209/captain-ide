@@ -157,6 +157,9 @@ pub struct Server {
     hold_save: bool,
     /// Panes put back from a saved layout that nobody has respawned yet.
     restored: BTreeSet<PaneId>,
+    /// The pane last told it has focus (xterm focus reporting, DECSET 1004), and whether it had
+    /// asked to be told.
+    focus_told: (Option<PaneId>, bool),
     bindings: BTreeMap<char, Binding>,
 }
 
@@ -267,6 +270,7 @@ pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
         last_save: Instant::now(),
         hold_save: false,
         restored: BTreeSet::new(),
+        focus_told: (None, false),
         bindings: opts.bindings.clone(),
     };
     if let Some(saved) = opts.state.as_deref().and_then(persist::load) {
@@ -311,6 +315,7 @@ impl Server {
             if !self.windows.is_empty() {
                 started = true;
             }
+            self.report_focus();
             if started && self.windows.is_empty() {
                 for c in self.clients.values_mut() {
                     let _ = c.stream.send(proto::EXIT, b"all panes closed");
@@ -625,6 +630,36 @@ impl Server {
 
     fn focus(&self) -> PaneId {
         self.win().map_or(0, |w| w.focus)
+    }
+
+    /// Tells panes that asked (DECSET 1004) when they gain or lose focus, as xterm does. With no
+    /// client attached nobody is looking, so no pane has focus: an agent pane hands its run back
+    /// when the person leaves it or detaches (V2-RUST §4.3). A pane that turns reporting on while
+    /// it has focus is told at once: a pane opened in a new window asks only after it started, and
+    /// would otherwise not learn it has focus until it lost it.
+    fn report_focus(&mut self) {
+        let now = (!self.clients.is_empty())
+            .then(|| self.focus())
+            .filter(|id| self.panes.contains_key(id));
+        let asks = |p: &Pane| p.screen.mode().contains(TermMode::FOCUS_IN_OUT);
+        let now_asks = now.and_then(|id| self.panes.get(&id)).is_some_and(asks);
+        if self.focus_told == (now, now_asks) {
+            return;
+        }
+        let (old, old_asked) = self.focus_told;
+        if old != now
+            && let Some(p) = old.and_then(|id| self.panes.get_mut(&id))
+            && asks(p)
+        {
+            p.write(b"\x1b[O");
+        }
+        if now_asks
+            && (old != now || !old_asked)
+            && let Some(p) = now.and_then(|id| self.panes.get_mut(&id))
+        {
+            p.write(b"\x1b[I");
+        }
+        self.focus_told = (now, now_asks);
     }
 
     fn zoomed(&self) -> bool {

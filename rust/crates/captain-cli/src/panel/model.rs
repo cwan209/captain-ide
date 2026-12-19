@@ -74,6 +74,7 @@ pub struct Ask {
     pub kind: String,
     pub body: String,
     pub state: String,
+    pub author: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -95,6 +96,7 @@ pub struct Run {
     /// `plan_check` for a verifier that reads a split rather than finished work.
     pub purpose: Option<String>,
     pub ended_at: Option<String>,
+    pub taken_over: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
