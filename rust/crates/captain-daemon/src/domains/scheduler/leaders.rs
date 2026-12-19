@@ -335,6 +335,22 @@ impl Leaders {
                 continue;
             };
             if !is_alive {
+                // A person reopened the finished tree, or work in it (#254): it needs its leader
+                // again to merge and verify. Once per reopen: the new leader is newer than it.
+                if root.task.intent == TaskIntent::Todo
+                    && root.task.phase == TaskPhase::Approved
+                    && !open.is_empty()
+                    && self
+                        .store
+                        .query(|c| c.reopened_since_run(&root.task.id, &leader.id))?
+                    && !self.blocked(root)?
+                {
+                    self.start(
+                        root,
+                        Some("## Reopened\n\nThis task was finished, then reopened: work in it is to be done again. Its open subtasks are started for you; merge and verify as before.".to_owned()),
+                    )
+                    .await;
+                }
                 continue;
             }
             // A task between the root and the leaves is never a ready leaf, so no worker takes

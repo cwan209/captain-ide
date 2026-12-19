@@ -2,5 +2,7 @@
 
 pub mod reply_style;
 pub mod service;
+pub mod typed_input;
 
 pub use service::ReplyStylePolicy;
+pub use typed_input::TypedInputNotes;

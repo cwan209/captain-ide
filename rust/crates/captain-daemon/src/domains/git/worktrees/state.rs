@@ -212,6 +212,35 @@ pub(super) fn is_sha(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Untracked files nobody wrote by hand: interpreter and tool caches that any test run recreates.
+/// Only ever applied to untracked files; a tracked file under such a name is still a change.
+#[must_use]
+pub fn is_build_junk(path: &str) -> bool {
+    const DIRS: &[&str] = &[
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".hypothesis",
+        ".tox",
+        ".nox",
+        "node_modules",
+    ];
+    let parts: Vec<&str> = path
+        .trim_matches('"')
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .collect();
+    let Some((file, dirs)) = parts.split_last() else {
+        return false;
+    };
+    dirs.iter().any(|d| DIRS.contains(d))
+        || *file == ".DS_Store"
+        || Path::new(file)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pyc") || e.eq_ignore_ascii_case("pyo"))
+}
+
 /// The path of a porcelain v1 line, or `None` for a rename or a quoted (unusual) path.
 pub(super) fn status_path(line: &str) -> Option<&str> {
     let p = line.get(3..)?;
