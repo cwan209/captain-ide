@@ -174,6 +174,9 @@ struct Menu {
     /// Archive, delete, stopping a run and cancelling ask twice: the first ⏎ arms the item and
     /// says what would happen.
     armed: Option<Item>,
+    /// What the first ⏎ warned about; the arming survives a change of the menu (a verifier run
+    /// ending flips 启动/停止, a cancel lands) while that is unchanged or no run is left to stop.
+    armed_text: Option<String>,
     /// Row y → item index, from the last draw.
     hits: Vec<(u16, usize)>,
 }
@@ -285,9 +288,29 @@ impl TreeView {
                 items: Self::items(d, n),
                 sel: 0,
                 armed: None,
+                armed_text: None,
                 hits: Vec::new(),
             });
         }
+    }
+
+    /// Live runs an armed item would stop: the node's own, or its subtree's for archive/delete.
+    fn live_in(d: &Data, n: &Node, item: Item) -> usize {
+        if matches!(item, Item::Archive | Item::Delete | Item::ArchiveForce) {
+            let ids: HashSet<&str> = subtree(d, &n.id).iter().map(|x| x.id.as_str()).collect();
+            d.runs
+                .values()
+                .filter(|r| live(r) && r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
+                .count()
+        } else {
+            usize::from(live_run(d, n).is_some())
+        }
+    }
+
+    /// What a first ⏎ warned about, to tell whether a second one still confirms the same thing.
+    fn consequence(d: &Data, n: &Node, item: Item) -> String {
+        Self::interrupt_text(d, n, item)
+            .unwrap_or_else(|| format!("{} live", Self::live_in(d, n, item)))
     }
 
     /// What the first ⏎ on an item that stops work says; None for the other items.
@@ -324,6 +347,7 @@ impl TreeView {
             && menu.armed != Some(item)
         {
             menu.armed = Some(item);
+            menu.armed_text = Some(Self::consequence(cx.data, &n, item));
             return Self::arm(cx, &n, item);
         }
         // Stray typing that reaches the page (text meant for the agent) must not stop work.
@@ -332,6 +356,7 @@ impl TreeView {
             && menu.armed != Some(item)
         {
             menu.armed = Some(item);
+            menu.armed_text = Some(Self::consequence(cx.data, &n, item));
             return Effect::error(vec![text]);
         }
         let title = n.title.clone();
@@ -413,12 +438,7 @@ impl TreeView {
             .iter()
             .map(|x| x.id.as_str())
             .collect();
-        let lives = cx
-            .data
-            .runs
-            .values()
-            .filter(|r| live(r) && r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
-            .count();
+        let lives = Self::live_in(cx.data, n, item);
         let stops = if lives > 0 {
             format!("，先停掉 {lives} 个 run")
         } else {

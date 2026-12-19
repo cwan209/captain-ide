@@ -167,7 +167,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
                 key_of(k.code, k.modifiers).map_or(Effect::None, |key| ui.key(&data, &key))
             }
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => ui.click(&data, m.row),
+                MouseEventKind::Down(MouseButton::Left) => ui.click(&data, m.row, Instant::now()),
                 MouseEventKind::ScrollDown => {
                     ui.wheel(&data, true);
                     Effect::None

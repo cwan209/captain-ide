@@ -112,8 +112,20 @@ impl View for TreeView {
                     menu.sel = cur
                         .and_then(|c| items.iter().position(|i| *i == c))
                         .unwrap_or(0);
+                    // A second ⏎ confirms what the first one said or less: a run that has
+                    // ended since (a verifier finishing) keeps it, one that started does not.
+                    let still = menu.armed.is_some_and(|a| {
+                        items.contains(&a)
+                            && menu.armed_text.as_ref().is_some_and(|said| {
+                                *said == Self::consequence(cx.data, n, a)
+                                    || Self::live_in(cx.data, n, a) == 0
+                            })
+                    });
+                    if !still {
+                        menu.armed = None;
+                        menu.armed_text = None;
+                    }
                     menu.items = items;
-                    menu.armed = None;
                 }
             }
             let at = self
