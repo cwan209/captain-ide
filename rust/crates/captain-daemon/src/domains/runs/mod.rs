@@ -29,7 +29,7 @@ use crate::caller::{CallerRun, RunTokens};
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
-use crate::run_control::{RunControl, SendOutcome, StartRunRequest, StopOptions};
+use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
 use crate::runtime::{RunRegistry, Runtime};
 use crate::store::Store;
 use crate::supervisor::keyframes;
@@ -415,6 +415,14 @@ impl Domain for RunsDomain {
                 Origin::Agent
             };
             let outcome = me.runs.send_to_run(&p.id, &p.text, origin).await?;
+            // Dogfood #302/#343: noted on the task, and a check of the task stops.
+            if origin == Origin::User {
+                me.store_rt().bus.emit(&PersonTyped {
+                    run_id: p.id.clone(),
+                    text: p.text.clone(),
+                    sent: true,
+                });
+            }
             Ok::<_, CaptainError>(json!({ "outcome": outcome }))
         });
         async_handler!(reg, self, "run.stop", |me, p: StopParams, _call| {

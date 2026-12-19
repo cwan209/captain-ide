@@ -134,7 +134,7 @@ impl Runs {
                 .is_some_and(|a| a.capabilities().resume);
             if run.session_ref.is_none() || !resumable {
                 ask(format!(
-                    "Run {} was {was} when Captain stopped and cannot be resumed. Start it again.",
+                    "Run {} was {was} when the Captain daemon stopped and cannot be resumed. Start it again.",
                     run.id
                 ));
                 report.asked.push(run.id.clone());
@@ -191,12 +191,12 @@ impl Runs {
                     if !lossless {
                         ask(if was == RunState::Idle {
                             format!(
-                                "Run {} was idle with background work running when Captain stopped. Its session was resumed as {}; the background processes are gone.",
+                                "Run {} was idle with background work running when the Captain daemon stopped. Its session was resumed as {}; the background processes are gone.",
                                 run.id, next.id
                             )
                         } else {
                             format!(
-                                "Run {} was {was} when Captain stopped. Its session was resumed as {}, but the step in progress may not have finished.",
+                                "Run {} was {was} when the Captain daemon stopped. Its session was resumed as {}, but the step in progress may not have finished.",
                                 run.id, next.id
                             )
                         });
@@ -206,7 +206,7 @@ impl Runs {
                 }
                 Err(e) => {
                     ask(format!(
-                        "Run {} was {was} when Captain stopped; resuming it failed. Start it again.",
+                        "Run {} was {was} when the Captain daemon stopped; resuming it failed. Start it again.",
                         run.id
                     ));
                     report.asked.push(run.id.clone());
@@ -336,11 +336,20 @@ impl Runs {
         let proc = proc.clone();
         let run_dir = self.opts.runs_dir.join(run_id);
         tokio::task::spawn_blocking(move || {
-            let rows = supervisor::proc_tree::list_processes().unwrap_or_default();
-            supervisor::proc_tree::owned_by_run_dir(
+            // A listing can fail under load; try again before giving up and leaving the
+            // process alone, which on this home's own restart would keep an orphan running.
+            let mut listed = supervisor::proc_tree::list_processes();
+            for _ in 0..2 {
+                if matches!(&listed, Ok(rows) if !rows.is_empty()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                listed = supervisor::proc_tree::list_processes();
+            }
+            supervisor::proc_tree::ownership_now(
                 &proc,
                 &run_dir,
-                &rows,
+                listed,
                 supervisor::proc_tree::command_line,
             )
         })
@@ -424,7 +433,7 @@ impl Runs {
                     &run.run.id,
                     run.run.task_id.clone(),
                     AskKind::Interrupted,
-                    format!("Run {} was {was} when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with `capi daemon restart` once the cause is fixed.", run.run.id),
+                    format!("Run {} was {was} when the Captain daemon stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with `capi daemon restart` once the cause is fixed.", run.run.id),
                     None,
                 );
                 report.asked.push(run.run.id);

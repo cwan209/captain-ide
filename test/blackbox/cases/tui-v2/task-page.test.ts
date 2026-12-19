@@ -549,7 +549,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect((await getTask(w, old.id)).archivedAt).toBeNull();
       tui.write('q');
       // The window closes with the program; Home shows the task again.
-      await tui.waitFor((s) => s.includes('Old 任务') && !s.includes('已归档'));
+      await tui.waitFor((s) => s.includes('Old 任务') && !s.includes('已归档 ('));
 
       await w.capJson`task archive ${old.id}`;
       await tui.waitFor((s) => !s.includes('Old 任务'));
@@ -568,6 +568,35 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await detach(tui);
     });
 
+    test('^b h from Home: Esc takes back a D, q goes back to Home, not to a task window', async () => {
+      const w = await world();
+      const { task: open } = await w.capJson<{ task: Task }>`task new ${'Open 任务'}`;
+      const { task: old } = await w.capJson<{ task: Task }>`task new ${'Gone 任务'}`;
+      await w.capJson`task archive ${old.id}`;
+      servers.push(`${w.home}/mux/sock`);
+      const tui = ptyCapi(w, ['tui'], SIZE);
+      await tui.waitFor('Open 任务');
+      await tui.waitFor('m 操作');
+      // A task window (window 1), then back to Home (window 0).
+      tui.write('\r');
+      await tui.waitFor('1 任务');
+      tui.write(`${PREFIX}0`);
+      await tui.waitFor('m 操作');
+      tui.write(`${PREFIX}h`);
+      await tui.waitFor('▸ Gone 任务');
+      tui.write('D');
+      await tui.waitFor('再按一次 D 彻底删除');
+      tui.write('\x1b');
+      // Esc disarms; the list stays open (#264).
+      await tui.waitFor((s) => s.includes('▸ Gone 任务') && !s.includes('再按一次'));
+      expect((await getTask(w, old.id)).archivedAt).not.toBeNull();
+      tui.write('q');
+      await tui.waitFor((s) => s.includes('m 操作') && !s.includes('已归档 ('));
+      expect(tui.screen()).not.toContain('1 任务');
+      expect(open.id).toBeTruthy();
+      await detach(tui);
+    });
+
     test('^b c makes a one-step draft and opens it: nothing runs until approved', async () => {
       const w = await world();
       servers.push(`${w.home}/mux/sock`);
@@ -582,7 +611,12 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
         await tui.waitFor(`> ${text}`);
         tui.write('\r');
       };
-      await answer('Solo 任务');
+      // ← moves the cursor: a typo mid-title is fixed in place (#264).
+      tui.write('Solo任务');
+      await tui.waitFor('> Solo任务');
+      tui.write('\x1b[D\x1b[D ');
+      await tui.waitFor('> Solo 任务');
+      tui.write('\r');
       // How it starts: 先做计划 is preselected (直接跑 is tui-v2/new-task-mode).
       await tui.waitFor('▸ 1 先做计划');
       tui.write('\r');

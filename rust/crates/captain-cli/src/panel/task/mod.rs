@@ -9,6 +9,7 @@
 //! diffs) fetches it from [`View::changed`], which runs whenever the daemon's state moved.
 
 pub mod asks;
+pub mod askview;
 pub mod code;
 pub mod comments;
 pub mod markdown;
@@ -17,7 +18,9 @@ pub mod plandata;
 pub mod planfetch;
 pub mod report;
 pub mod review;
+pub mod ship;
 pub mod tree;
+pub mod trial;
 
 mod host;
 mod page;
@@ -42,6 +45,9 @@ use serde_json::Value;
 use super::buttons::{Bar, Button};
 use super::model::{Data, Node};
 use super::sidebar::Notice;
+
+/// Rows a long prompt input may take before it scrolls.
+const PROMPT_ROWS: usize = 4;
 
 /// How long a success notice stays; errors stay until Esc.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
@@ -98,6 +104,12 @@ pub enum Effect {
     },
     /// Move the keyboard to the agent pane of this window.
     FocusAgent,
+    /// Show the tab with this title and hand it a command (the tree menu's Eval item opens the
+    /// trial tab's preset chooser).
+    Open {
+        tab: &'static str,
+        cmd: String,
+    },
     Many(Vec<Effect>),
     Quit,
 }
@@ -210,6 +222,10 @@ pub trait View: std::fmt::Debug {
     fn typing(&self) -> bool {
         false
     }
+    /// A command sent by another tab through [`Effect::Open`].
+    fn command(&mut self, _cmd: &str, _cx: &Cx<'_>) -> Effect {
+        Effect::None
+    }
     /// The frame took input the view never saw (Esc that only cleared a notice, another tab, a
     /// prompt or overlay): drop any half-done press-twice action (#247). A lone second press
     /// later must only ask again.
@@ -229,6 +245,8 @@ struct Prompt {
     label: String,
     tag: String,
     text: String,
+    /// Cursor, a byte offset into `text`.
+    cur: usize,
     view: usize,
 }
 
@@ -271,9 +289,13 @@ pub enum Out {
 }
 
 fn draw_overlay(f: &mut Frame<'_>, o: &Overlay, r: Rect) {
+    // The keys on the frame itself: the overlay hides the page's own hint row's meaning (#264).
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(format!(" {} ", o.title));
+        .title(format!(" {} ", o.title))
+        .title_bottom(
+            Line::styled(" ↑↓ 滚动  空格 翻页  g/G 首尾  Esc 关 ", dim()).right_aligned(),
+        );
     let inner = block.inner(r);
     let lines: Vec<Line<'_>> = o
         .lines
@@ -321,21 +343,6 @@ pub fn progress_text(n: &Node) -> String {
     out
 }
 
-/// The last `w` cells of `s`.
-fn tail(s: &str, w: usize) -> String {
-    let mut out: Vec<char> = Vec::new();
-    let mut used = 0;
-    for c in s.chars().rev() {
-        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + cw > w {
-            break;
-        }
-        used += cw;
-        out.push(c);
-    }
-    out.into_iter().rev().collect()
-}
-
 #[must_use]
 pub fn dim() -> Style {
     Style::default().fg(Color::DarkGray)
@@ -349,6 +356,7 @@ pub fn default_views() -> Vec<Box<dyn View>> {
         Box::new(plan::PlanTab::default()),
         Box::new(code::CodeView::default()),
         Box::new(report::ReportTab::default()),
+        Box::new(trial::TrialTab::default()),
     ]
 }
 

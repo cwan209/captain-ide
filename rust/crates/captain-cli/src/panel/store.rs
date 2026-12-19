@@ -12,7 +12,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::model::{Ask, AskTree, Data, Dep, Node, Run};
+use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
@@ -116,6 +116,8 @@ fn session(
     let sub = conn.subscribe(topics, None)?;
     *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&conn));
     refresh(&conn, data, Dirty::ALL)?;
+    let mut spend: Option<Answer> = None;
+    ask_spend(&conn, &mut spend);
     data.connected = true;
     data.loaded = true;
     data.error = None;
@@ -125,9 +127,15 @@ fn session(
     let mut dirty = Dirty::default();
     let mut since: Option<Instant> = None;
     loop {
-        let wait = since.map_or(Duration::from_secs(3600), |s| {
+        if take_spend(&mut spend, data) && tx.send(data.clone()).is_err() {
+            return Ok(());
+        }
+        let mut wait = since.map_or(Duration::from_secs(3600), |s| {
             DEBOUNCE.saturating_sub(s.elapsed())
         });
+        if spend.is_some() {
+            wait = wait.min(Duration::from_millis(200));
+        }
         match sub.events.recv_timeout(wait) {
             Ok(ev) => {
                 let entity = ev.get("entity").and_then(Value::as_str).unwrap_or("");
@@ -159,6 +167,9 @@ fn session(
             Err(RecvTimeoutError::Timeout) => {
                 if dirty.any() {
                     refresh(&conn, data, dirty)?;
+                    if dirty.tree || dirty.captain {
+                        ask_spend(&conn, &mut spend);
+                    }
                     if tx.send(data.clone()).is_err() {
                         return Ok(());
                     }
@@ -187,6 +198,60 @@ fn call<T: DeserializeOwned>(
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{method}: {e}")))
 }
 
+/// Set once the daemon refused `trial.presets`: it has no trials, ask no more.
+static NO_TRIALS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+type Answer = Receiver<Result<Value, CaptainError>>;
+
+/// Trial spend for the sidebar's Captain line (§21.6). Asked without waiting: a blocking call
+/// that the frozen TS daemon refuses held up the panels (blackbox-rust-cli, mouse case).
+fn ask_spend(conn: &Connection, pending: &mut Option<Answer>) {
+    if pending.is_none() && NO_TRIALS.get().is_none() {
+        *pending = conn
+            .start_call("trial.presets", &json!({}), &CallOptions::default())
+            .ok();
+    }
+}
+
+/// True when the spend came in and changed `data`.
+fn take_spend(pending: &mut Option<Answer>, data: &mut Data) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Spend {
+        spent_today_usd: Option<f64>,
+    }
+    let Some(rx) = pending else {
+        return false;
+    };
+    let answer = match rx.try_recv() {
+        Ok(a) => a,
+        Err(mpsc::TryRecvError::Empty) => return false,
+        Err(mpsc::TryRecvError::Disconnected) => {
+            *pending = None;
+            return false;
+        }
+    };
+    *pending = None;
+    let spent = answer
+        .and_then(|v| {
+            Api::get()?.check_result("trial.presets", &v)?;
+            serde_json::from_value::<Spend>(v)
+                .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))
+        })
+        .map(|s| s.spent_today_usd);
+    match (spent, data.captain.as_mut()) {
+        (Ok(s), Some(c)) if c.trial_spent_usd != s => {
+            c.trial_spent_usd = s;
+            true
+        }
+        (Ok(_), _) => false,
+        (Err(_), _) => {
+            let _ = NO_TRIALS.set(());
+            false
+        }
+    }
+}
+
 fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), CaptainError> {
     #[derive(serde::Deserialize)]
     struct Tree {
@@ -213,7 +278,11 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         data.runs = runs.items.into_iter().map(|r| (r.id.clone(), r)).collect();
     }
     if dirty.captain {
-        data.captain = Some(call(conn, "captain.status", &json!({}))?);
+        // Kept across refreshes: the spend arrives on its own (see `ask_spend`).
+        let spent = data.captain.as_ref().and_then(|c| c.trial_spent_usd);
+        let mut captain: Captain = call(conn, "captain.status", &json!({}))?;
+        captain.trial_spent_usd = spent;
+        data.captain = Some(captain);
     }
     if dirty.asks {
         let asks: Asks = call(conn, "ask.trees", &json!({"routeTo": "user"}))?;

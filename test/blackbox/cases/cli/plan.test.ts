@@ -1,6 +1,6 @@
 // plan.approve and task.brief (#99, §5.2, §12, §13) through `capi`.
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -46,6 +46,40 @@ describe.skipIf(!realDaemonAvailable())('plan approve and task brief', () => {
     expect(brief).toContain('Part of: Ship login › Page');
     expect(brief).toContain(`- API (${api.id}`);
   });
+
+  // §10.3: every state-changing command previews with --dry-run. TS refuses it for plan.*.
+  test.skipIf(IMPL !== 'rust')(
+    'plan approve --dry-run returns the would-be result and writes nothing',
+    async () => {
+      const w = await world();
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship it'} --phase draft`;
+      const { task: kid } = await w.capJson<{
+        task: Task;
+      }>`task new Kid --parent ${root.id} --brief ${'Do it'} --acceptance ${'Done'}`;
+
+      const preview = await w.capJson<{
+        approved: string[];
+        task: Task;
+      }>`plan approve ${root.id} --expect-version 0 --dry-run`;
+      expect(preview.approved.sort()).toEqual([root.id, kid.id].sort());
+      expect(preview.task.phase).toBe('approved');
+
+      const { task: after } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+      expect(after).toMatchObject({ phase: 'draft', version: 0 });
+      const { task: kidAfter } = await w.capJson<{ task: Task }>`task get ${kid.id}`;
+      expect(kidAfter.phase).toBe('draft');
+
+      // A refused plan is refused the same way in the preview.
+      const { task: bare } = await w.capJson<{ task: Task }>`task new Bare --parent ${root.id}`;
+      const refused = await w.cap`plan approve ${root.id} --expect-version 0 --dry-run --json`;
+      expect(refused.code).toBe(7);
+      expect(refused.envelope).toMatchObject({ ok: false, error: { code: 'validation' } });
+      const { problems } = (
+        refused.envelope as { error: { data: { problems: { taskId: string }[] } } }
+      ).error.data;
+      expect(problems.map((p) => p.taskId)).toContain(bare.id);
+    },
+  );
 
   test('a dependency that deadlocks with the tree is refused', async () => {
     const w = await world();

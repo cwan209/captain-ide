@@ -35,6 +35,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             let opts = captain_mux::server::Options {
                 state: Some(socket.with_file_name("layout.json")),
                 bindings: bindings(&current_exe()?),
+                focus_names: focus_names(),
             };
             let served = captain_mux::server::run_with(socket, &opts);
             let _ = std::fs::remove_file(&pid_file);
@@ -51,10 +52,22 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     // Fail here, with the daemon's own message, rather than in every pane at once.
     connect(&ctx.env)?;
     let exe = current_exe()?;
-    if list(&socket).is_err() {
+    let fresh = list(&socket).is_err();
+    if fresh {
         start_server(&exe, &socket)?;
     }
     respawn_restored(&exe, &socket);
+    if fresh {
+        // A saved layout may have left the keys in Captain's terminal, where arrows and ⏎ went to
+        // Claude and the task list looked dead (Luke 12/19). A new server has no windows yet: the
+        // home layout it makes focuses the sidebar, its first pane.
+        let _ = request(
+            &socket,
+            &Request::Focus {
+                target: Target::Tag("sidebar".into()),
+            },
+        );
+    }
     let reason = captain_mux::client::attach(&socket, Vec::new(), Some(home_layout(&exe)))
         .map_err(|e| internal(&format!("{e:#}")))?;
     let _ = writeln!(ctx.out, "[capi tui: {reason}]");
@@ -77,9 +90,23 @@ fn internal(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("mux: {msg}"))
 }
 
+/// What the status bar calls the focused pane, with the key to the pane next to it.
+#[must_use]
+pub fn focus_names() -> Vec<(String, String)> {
+    [
+        ("sidebar", "任务列表 · ^b → Captain"),
+        ("captain", "Captain · ^b ← 任务列表"),
+        ("page:", "任务页 · ^b ↓ agent"),
+        ("agent:", "agent · ^b ↑ 任务页"),
+    ]
+    .into_iter()
+    .map(|(t, n)| (t.to_owned(), n.to_owned()))
+    .collect()
+}
+
 /// Captain's own prefix keys, on top of the mux's tmux-like ones: `^b c` makes a new main task
 /// (a draft, as in the TS TUI; a plain shell is one `^b %` away), `^b h` lists archived tasks,
-/// `^b k` manages connectors (#260).
+/// `^b k` manages connectors (#260), `^b B` opens the browser version at the current page (§9.5).
 #[must_use]
 pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::server::Binding> {
     let bind = |name: &str, word: &str| captain_mux::server::Binding {
@@ -93,6 +120,7 @@ pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::serv
         ('c', bind("新主任务", "new")),
         ('h', bind("已归档", "archived")),
         ('k', bind("连接器", "connectors")),
+        ('B', bind("网页版", "web")),
     ]
     .into_iter()
     .collect()
@@ -305,6 +333,30 @@ pub fn open_task_window(
     .map(|_| ())
 }
 
+/// Closes a main task's window once the task is deleted or archived: home comes up if the person
+/// was looking at it, and the agent pane goes first. The caller, the page, then exits, which
+/// closes the window (Luke 12/19: windows of deleted tasks stayed, saying "找不到任务").
+pub fn close_task_window(socket: &Path, task: &str) {
+    let tag = format!("task:{task}");
+    let shown = matches!(list(socket), Ok(Reply::List { windows }) if windows
+        .iter()
+        .any(|w| w.active && w.tag.as_deref() == Some(tag.as_str())));
+    if shown {
+        let _ = request(
+            socket,
+            &Request::SelectWindow {
+                target: WindowTarget::Index(0),
+            },
+        );
+    }
+    let _ = request(
+        socket,
+        &Request::Kill {
+            target: Target::Tag(format!("agent:{task}")),
+        },
+    );
+}
+
 /// Moves the keyboard to the agent terminal of a main task's window.
 pub fn focus_agent(socket: &Path, task: &str) -> Result<(), String> {
     send(
@@ -409,6 +461,7 @@ mod tests {
         assert_eq!(b[&'c'].pane.argv, ["/c", "panel", "new"]);
         assert_eq!(b[&'h'].pane.argv, ["/c", "panel", "archived"]);
         assert_eq!(b[&'k'].pane.argv, ["/c", "panel", "connectors"]);
+        assert_eq!(b[&'B'].pane.argv, ["/c", "panel", "web"]);
     }
 
     #[test]

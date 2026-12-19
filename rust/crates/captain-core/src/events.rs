@@ -309,6 +309,9 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
         "task.logged" | "plan.picked" | "task.deleted" | "source.observed"
         | "subscription.fired" => Ok(()),
         k if k.starts_with("trial.") => crate::domains::trials::replay(conn, k, p),
+        k if k.starts_with("wiki.") || k.starts_with("artifact.") => {
+            crate::domains::wiki::replay(conn, k, p)
+        }
         "plan.prose_set" => execute(
             conn,
             "INSERT INTO plans (task_id, prose, version, updated_at) VALUES (?1, ?2, ?3, ?4)

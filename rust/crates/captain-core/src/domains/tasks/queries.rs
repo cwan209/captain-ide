@@ -402,6 +402,11 @@ impl Core {
                 threads.join("\n")
             ));
         }
+        let mut lineage: Vec<&str> = vec![task.task.id.as_str()];
+        lineage.extend(path.iter().rev().map(|n| n.task.id.as_str()));
+        if let Some(wiki) = crate::domains::wiki::brief_section(conn, &lineage)? {
+            out.push(wiki);
+        }
         Ok(BriefResult {
             brief: out.join("\n\n"),
         })

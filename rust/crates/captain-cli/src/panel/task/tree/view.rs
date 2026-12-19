@@ -15,6 +15,22 @@ use super::draw::{detail_lines, draw_menu, node_line};
 use crate::panel::buttons::Button;
 use crate::panel::wrap::{wrap_line, wrap_lines};
 
+impl TreeView {
+    /// 「发布 …」 under the root's title and meta: what shipping the finished tree did.
+    fn ship_line(&self, root: &str, lines: &mut Vec<Line<'static>>) {
+        if let Some((text, bad)) = self.shipped.of(root) {
+            let at = lines.len().min(2);
+            lines.insert(
+                at,
+                Line::styled(
+                    format!("发布 {text}"),
+                    Style::default().fg(if *bad { Color::Red } else { Color::Green }),
+                ),
+            );
+        }
+    }
+}
+
 impl View for TreeView {
     fn title(&self) -> &'static str {
         "任务"
@@ -75,30 +91,10 @@ impl View for TreeView {
         };
         if let Some(n) = cx.sel_node() {
             let mut lines = detail_lines(cx.data, n);
-            // The review card goes under the title and meta, above the brief it is about.
-            if let Some(c) = self.card.view(cx) {
-                let at = lines.len().min(2);
-                let mut card = vec![
-                    Line::raw(""),
-                    Line::styled(
-                        format!("┌ {}", c.title),
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ];
-                let w = usize::from(detail_r.width);
-                card.extend(
-                    c.lines
-                        .into_iter()
-                        .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
-                );
-                card.push(Line::styled(
-                    format!("└ {}", c.keys),
-                    Style::default().fg(Color::Yellow),
-                ));
-                lines.splice(at..at, card);
+            if n.parent_id.is_none() {
+                self.ship_line(&n.id, &mut lines);
             }
+            self.review_card(cx, &mut lines, usize::from(detail_r.width));
             let lines = wrap_lines(&lines, usize::from(detail_r.width));
             f.render_widget(Paragraph::new(lines), detail_r);
         }
@@ -127,6 +123,7 @@ impl View for TreeView {
                     }
                     menu.items = items;
                 }
+                menu.parent = cx.data.children(&n.id).next().is_some();
             }
             let at = self
                 .hits
@@ -185,9 +182,14 @@ impl View for TreeView {
         self.button_list(cx)
     }
 
-    fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {
+    fn mouse(&mut self, m: Mouse, x: u16, y: u16, cx: &Cx<'_>) -> Effect {
         if let Some(menu) = &mut self.menu {
-            let hit = menu.hits.iter().find(|(row, _)| *row == y).map(|(_, i)| *i);
+            let at = ratatui::layout::Position::new(x, y);
+            let hit = menu
+                .hits
+                .iter()
+                .find(|(r, _)| r.contains(at))
+                .map(|(_, i)| *i);
             return match (m, hit) {
                 (Mouse::Click | Mouse::Double, Some(i)) => {
                     if menu.sel != i {
@@ -222,10 +224,17 @@ impl View for TreeView {
     }
 
     fn changed(&mut self, cx: &Cx<'_>) -> Effect {
-        self.card.changed(cx)
+        let tasks = cx.data.bumps.get("task").copied().unwrap_or(0);
+        Effect::Many(vec![
+            self.card.changed(cx),
+            self.shipped.changed(cx.root, tasks),
+        ])
     }
 
     fn reply(&mut self, tag: &str, r: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
+        if tag.starts_with("ship:") {
+            return self.shipped.reply(tag, r).unwrap_or(Effect::None);
+        }
         if let Some(e) = self.card.reply(tag, r.clone()) {
             return e;
         }
@@ -241,5 +250,33 @@ impl View for TreeView {
             return e;
         }
         self.answer_prompt(tag, &text, cx)
+    }
+}
+
+impl TreeView {
+    /// The review card goes under the title and meta, above the brief it is about.
+    fn review_card(&self, cx: &Cx<'_>, lines: &mut Vec<Line<'static>>, w: usize) {
+        if let Some(c) = self.card.view(cx) {
+            let at = lines.len().min(2);
+            let mut card = vec![
+                Line::raw(""),
+                Line::styled(
+                    format!("┌ {}", c.title),
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ];
+            card.extend(
+                c.lines
+                    .into_iter()
+                    .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
+            );
+            card.push(Line::styled(
+                format!("└ {}", c.keys),
+                Style::default().fg(Color::Yellow),
+            ));
+            lines.splice(at..at, card);
+        }
     }
 }

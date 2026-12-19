@@ -311,8 +311,43 @@ async fn static_file(State(st): State<AppState>, method: Method, req: Request) -
     serve_file(&st, req.uri().path()).await
 }
 
+/// The built UI's directory. With no `CAPTAIN_UI_DIR` the default is looked up again while it is
+/// missing, so a `build:web` after the daemon started is served without a restart (#349).
+async fn ui_root(st: &AppState) -> Option<PathBuf> {
+    if let Ok(root) = tokio::fs::canonicalize(&st.deps.ui_dir).await {
+        return Some(root);
+    }
+    if st.deps.rt.config.var("CAPTAIN_UI_DIR").is_some() {
+        return None;
+    }
+    let found = tokio::task::spawn_blocking(crate::config::default_ui_dir)
+        .await
+        .ok()?;
+    tokio::fs::canonicalize(found).await.ok()
+}
+
+/// The browser's task page is a hash route (`#/task/<id>`); a typed or pasted `/task/<id>` or
+/// `/tasks/<id>` would otherwise land on the home page (#349).
+fn task_route(url_path: &str) -> Option<String> {
+    let rest = url_path
+        .strip_prefix("/tasks/")
+        .or_else(|| url_path.strip_prefix("/task/"))?
+        .trim_end_matches('/');
+    let ok = !rest.is_empty()
+        && rest.len() <= 40
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ok.then(|| format!("/#/task/{rest}"))
+}
+
 async fn serve_file(st: &AppState, url_path: &str) -> Response {
-    let Ok(root) = tokio::fs::canonicalize(&st.deps.ui_dir).await else {
+    if let Some(to) = task_route(url_path) {
+        let mut res = with_base(StatusCode::SEE_OTHER.into_response());
+        if let Ok(v) = HeaderValue::from_str(&to) {
+            res.headers_mut().insert(header::LOCATION, v);
+        }
+        return res;
+    }
+    let Some(root) = ui_root(st).await else {
         return text(
             StatusCode::SERVICE_UNAVAILABLE,
             "The browser UI is not built. Run: pnpm --filter @captain/ui build:web\n",
@@ -471,6 +506,22 @@ impl FrameWriter for WsWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_paths_go_to_the_task_route() {
+        assert_eq!(
+            task_route("/tasks/t_01a28e58").as_deref(),
+            Some("/#/task/t_01a28e58")
+        );
+        assert_eq!(
+            task_route("/task/t_01a28e58/").as_deref(),
+            Some("/#/task/t_01a28e58")
+        );
+        assert_eq!(task_route("/tasks/"), None);
+        assert_eq!(task_route("/tasks/a/b"), None);
+        assert_eq!(task_route("/tasks/%0d%0a"), None);
+        assert_eq!(task_route("/assets/x.js"), None);
+    }
 
     #[test]
     fn percent_decode_matches_decode_uri_component() {

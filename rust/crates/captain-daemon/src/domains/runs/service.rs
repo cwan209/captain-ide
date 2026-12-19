@@ -253,6 +253,15 @@ impl SupervisorHooks for Hooks {
             r.on_exited(run_id, info);
         }
     }
+    fn typed(&self, run_id: &str, line: String) {
+        if let Some(r) = self.0.upgrade() {
+            r.rt.bus.emit(&crate::run_control::PersonTyped {
+                run_id: run_id.to_owned(),
+                text: line,
+                sent: false,
+            });
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

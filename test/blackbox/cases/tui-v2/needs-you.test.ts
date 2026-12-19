@@ -47,6 +47,25 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
   'v2 Needs you',
   { timeout: 120_000 },
   () => {
+    test('a click on a 🙋 row opens its tree on the card; the list counts kinds', async () => {
+      // #263 (v2 dogfood): the rows could not be clicked or selected, `]` was the only way in.
+      const w = await world({ agents: { worker: 'ask-permission' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'点等你'}`;
+      const { task: child } = await w.capJson<{
+        task: Task;
+      }>`task new ${'要权限'} --parent ${root.id}`;
+      await w.capJson<{ run: Run }>`run start ${child.id}`;
+      await until(async () => (await openAsks(w))[0]);
+
+      const tui = tuiIn(w);
+      await tui.waitFor('🙋 等你 1 · 权限 1');
+      const { x, y } = tui.at('· 要权限：');
+      const at = `${String(x + 3)};${String(y + 1)}`;
+      tui.write(`\x1b[<0;${at}M\x1b[<0;${at}m`);
+      await tui.waitFor((s) => s.includes('等你 · 这棵树 1/1') && s.includes('y 允许'));
+      tui.write(`${PREFIX}d`);
+    });
+
     test('] opens the ask in its tree, y allows, n denies with a reason, the agent carries on', async () => {
       const w = await world({ agents: { worker: 'ask-permission' } });
       const { task: root } = await w.capJson<{ task: Task }>`task new ${'修登录重试'}`;
@@ -174,7 +193,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write('a');
       const answering = card(await tui.waitFor('enter 发送 · esc 取消'));
       expect(answering).toMatch(/第[一二]个问题：用 [AB] 吗？/);
-      expect(answering).toContain('> enter 发送');
+      expect(answering).toContain('>  enter 发送');
       tui.write('用 A');
       tui.write('\r');
       await tui.waitFor('回答：好了');
@@ -183,6 +202,30 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
         return items.find((a) => a.state === 'answered');
       });
       expect(answered.answer).toBe('用 A');
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
+    test('a voided verdict reads in Chinese, without ids or commands, and offers t (#303 #304)', async () => {
+      const w = await world();
+      const { task } = await w.capJson<{ task: Task }>`task new ${'作废的验收'}`;
+      const short = task.id.slice(-8);
+      // The daemon's own wording (verify/service.rs void): agents and `capi ask list` read it.
+      const body = `A verifier changed the worktree of t_${short} (its HEAD or files differ from when it started), so its verdict is void. Look at \`git status\` there, undo what it did, and verify again (\`capi task verify t_${short}\`).`;
+      await w.capJson`ask create --body ${body} --task-id ${task.id}`;
+
+      const tui = tuiIn(w);
+      // The sidebar row is in the person's words too.
+      const home = await tui.waitFor('验收作废');
+      expect(home).not.toContain('A verifier changed');
+      tui.write(']');
+      const page = await tui.waitFor('等你 · 这棵树');
+      const card = page.slice(page.indexOf('等你 · 这棵树'));
+      expect(card).toContain('t 重验');
+      expect(card).not.toContain('capi task verify');
+      expect(card).not.toContain(short);
+      // The node's evidence says void, not a verdict that no longer counts.
+      expect(page).toContain('验收作废（verifier 改了工作区）');
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
     });

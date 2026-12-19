@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.21.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.22.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -326,8 +326,10 @@ pub fn pattern_rule(pattern: &str) -> Option<&'static str> {
 /// daemon refuses (#257).
 #[must_use]
 pub fn has_dry_run(method: &str) -> bool {
-    // trial.start's dry run is its cost estimate (§21.3).
-    method == "trial.start"
+    // trial.start's dry run is its cost estimate (§21.3). plan.approve and plan.pick are core
+    // writes whose daemon side only checks the repository; reviews, the scheduler and runs react
+    // to published events, which a dry run never publishes (§10.3).
+    matches!(method, "trial.start" | "plan.approve" | "plan.pick")
         || ["task.", "ask.", "source.", "watch."]
             .iter()
             .any(|p| method.starts_with(p))

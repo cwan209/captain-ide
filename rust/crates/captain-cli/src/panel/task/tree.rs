@@ -97,6 +97,7 @@ enum Item {
     Cancel,
     Blocked,
     Verify,
+    Eval,
     Child,
     Rename,
     Brief,
@@ -120,6 +121,7 @@ impl Item {
             Self::Cancel => "取消任务",
             Self::Blocked => "标为卡住",
             Self::Verify => "验收（跑 verifier）",
+            Self::Eval => "Eval（模型试验）…",
             Self::Child => "加子任务…",
             Self::Rename => "改名…",
             Self::Brief => "改 brief…",
@@ -154,6 +156,7 @@ impl Item {
             Self::Archive => "📥",
             Self::Delete => "❌",
             Self::ArchiveForce => "💥",
+            Self::Eval => "🧪",
         }
     }
 
@@ -161,8 +164,19 @@ impl Item {
     const fn draft_hidden(self) -> bool {
         matches!(
             self,
-            Self::Start | Self::Rerun | Self::Done | Self::Verify | Self::Cancel | Self::Blocked
+            Self::Start
+                | Self::Rerun
+                | Self::Done
+                | Self::Verify
+                | Self::Cancel
+                | Self::Blocked
+                | Self::Eval
         )
+    }
+
+    /// Model trials (§21.4) are for leaves only: on a task with children they show greyed.
+    const fn eval(self) -> bool {
+        matches!(self, Self::Eval)
     }
 }
 
@@ -177,8 +191,10 @@ struct Menu {
     /// What the first ⏎ warned about; the arming survives a change of the menu (a verifier run
     /// ending flips 启动/停止, a cancel lands) while that is unchanged or no run is left to stop.
     armed_text: Option<String>,
-    /// Row y → item index, from the last draw.
-    hits: Vec<(u16, usize)>,
+    /// The task has children: Eval is greyed.
+    parent: bool,
+    /// Each item's cells → item index, from the last draw (the menu can have two columns).
+    hits: Vec<(ratatui::layout::Rect, usize)>,
 }
 
 #[derive(Debug, Default)]
@@ -201,6 +217,26 @@ pub struct TreeView {
     asks: NeedsYou,
     /// The plan review card (T2) on the reviewed node.
     card: super::review::ReviewCard,
+    /// What shipping the finished tree did, from the root's history (#266).
+    shipped: super::ship::Shipped,
+}
+
+/// Eval opens the trial tab's preset chooser on the task, default preset first (§21.3's
+/// "Eval（quick）" + other presets + "Eval…" as one list: a page under the agent's terminal is
+/// short, and three items pushed the menu's last ones off it). Greyed on a parent.
+fn eval_item(task: &str, parent: bool) -> Effect {
+    if parent {
+        return Effect::error(vec![
+            "Eval 只对叶子任务：有子任务的任务组合太多（§21.4）".into(),
+        ]);
+    }
+    Effect::Many(vec![
+        Effect::Select(task.to_owned()),
+        Effect::Open {
+            tab: super::trial::TITLE,
+            cmd: "presets".into(),
+        },
+    ])
 }
 
 mod buttons;
@@ -264,6 +300,7 @@ impl TreeView {
         }
         out.extend([
             Item::Verify,
+            Item::Eval,
             Item::Child,
             Item::Rename,
             Item::Brief,
@@ -289,6 +326,7 @@ impl TreeView {
                 sel: 0,
                 armed: None,
                 armed_text: None,
+                parent: d.children(&n.id).next().is_some(),
                 hits: Vec::new(),
             });
         }
@@ -343,6 +381,9 @@ impl TreeView {
             self.menu = None;
             return Effect::None;
         };
+        if item.eval() {
+            return eval_item(&n.id, self.menu.take().is_some_and(|m| m.parent));
+        }
         if matches!(item, Item::Archive | Item::Delete | Item::ArchiveForce)
             && menu.armed != Some(item)
         {
@@ -405,6 +446,7 @@ impl TreeView {
                 "task.verify",
                 json!({"id": n.id}),
             ),
+            Item::Eval => Effect::None,
             Item::Child => prompt(format!("「{title}」下加子任务"), "child", String::new()),
             Item::Rename => prompt("改名".into(), &format!("title:{version}"), title.clone()),
             Item::Brief => prompt(

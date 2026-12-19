@@ -106,6 +106,18 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
       // The agent carries on through all of it.
       expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.endedAt).toBeNull();
+
+      // #302/#344 (Rust daemon only): the lines the person typed are on the task, and nothing
+      // the daemon typed itself (the run's first prompt) is.
+      if (IMPL !== 'rust') return;
+      const h = await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`;
+      const said = h.items
+        .map((i) => i.text)
+        .filter((t) => t.includes('the person typed in the terminal of'));
+      expect(said).toEqual([
+        `note: the person typed in the terminal of worker ${run.id} (take-over): hello from the pane`,
+        `note: the person typed in the terminal of worker ${run.id} (take-over): typed after enter`,
+      ]);
     });
 
     // The TS daemon (frozen) delivers them anyway; blackbox-rust-cli runs this file against it.
@@ -177,6 +189,25 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(`${PREFIX}${UP}`);
       await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
       // And it stays handed back.
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(await takenOver(w, run.id)).toBe(false);
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
+    test("a run starting under the agent pane is not taken over by the terminal's answers (#345)", async () => {
+      // The pane follows the selected task, so it attaches to a run as it starts; the mux answers
+      // the run's startup queries on the pane's input while the person is on the page.
+      const w = await world({ agents: { worker: 'queries-terminal' } });
+      servers.push(`${w.home}/mux/sock`);
+      const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Query task'}`;
+      const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
+      await tui.waitFor('Query task');
+      tui.write('\r');
+      await tui.waitFor('m 操作');
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      await tui.waitFor('Ready.');
       await new Promise((r) => setTimeout(r, 1500));
       expect(await takenOver(w, run.id)).toBe(false);
       tui.write(`${PREFIX}d`);
