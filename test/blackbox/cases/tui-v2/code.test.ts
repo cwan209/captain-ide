@@ -77,7 +77,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(s).toContain('⏳ Readme');
 
       tui.write('\r');
-      s = await tui.waitFor('diff shared.txt');
+      // The overlay opens before the diff arrives: wait for its lines, not only its title.
+      s = await tui.waitFor((x) => x.includes('diff shared.txt') && x.includes(`+${a.id}`));
       expect(s).toContain(`+${a.id}`);
       tui.write('q');
       await tui.waitFor((x) => !x.includes('diff shared.txt'));
