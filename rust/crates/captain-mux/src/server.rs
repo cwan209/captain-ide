@@ -1686,11 +1686,17 @@ impl Server {
                 .cloned()
                 .collect();
             let h = join(&kept);
-            if crate::render::str_width(&h) <= room || drop_below == 3 {
+            if crate::render::str_width(&h) <= room {
                 return h;
             }
         }
-        join(&parts)
+        // Still too long: drop the caller's bindings from the last one, so `^b d detach` and the
+        // first windows stay; a bar that does not fit is not drawn at all.
+        let mut kept: Vec<(u8, String)> = parts.into_iter().filter(|(p, _)| *p >= 3).collect();
+        while kept.len() > 1 && crate::render::str_width(&join(&kept)) > room {
+            kept.remove(kept.len() - 2);
+        }
+        join(&kept)
     }
 
     fn outer_modes(&self) -> OuterModes {
