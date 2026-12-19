@@ -163,3 +163,45 @@ fn prompt_detection_matches() {
     };
     assert!(!cc.is_at_input_prompt(&off));
 }
+
+/// Every run's mcp.json and the database hold run tokens: with Captain's, a worker could act as
+/// Captain on the socket. Closed to Bash (denyRead) and to the Read tool.
+#[test]
+fn other_runs_and_the_database_are_unreadable() {
+    let g = golden();
+    let mut checked = 0;
+    for (name, plan) in plans(&g) {
+        let Some(file) = plan
+            .setup_files
+            .iter()
+            .find(|f| f.path.ends_with("/claude-settings.json"))
+        else {
+            continue;
+        };
+        let s: Value = serde_json::from_str(&file.content).unwrap();
+        let Some(deny_read) = s["sandbox"]["filesystem"]["denyRead"].as_array() else {
+            continue;
+        };
+        let deny = s["permissions"]["deny"].as_array().unwrap();
+        let h = "/Users/l/.captain";
+        for p in [
+            format!("{h}/runs"),
+            format!("{h}/captain.db"),
+            format!("{h}/captain.db-wal"),
+            format!("{h}/spool"),
+            format!("{h}/logs"),
+            format!("{h}/backups"),
+        ] {
+            assert!(deny_read.contains(&json!(p)), "{name}: denyRead lacks {p}");
+        }
+        for rule in [
+            format!("Read(/{h}/runs/**)"),
+            format!("Read(/{h}/captain.db)"),
+            format!("Edit(/{h}/connectors.json)"),
+        ] {
+            assert!(deny.contains(&json!(rule)), "{name}: deny lacks {rule}");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 3, "only {checked} sandboxed plans");
+}

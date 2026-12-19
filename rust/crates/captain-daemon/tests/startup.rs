@@ -62,3 +62,18 @@ async fn crash_loop_starts_in_safe_mode() {
     // A clean stop, even in safe mode, ends the loop.
     assert_eq!(life(home, true).await, (7, Phase::Ready));
 }
+
+#[test]
+fn home_is_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("captain");
+    // A home left by an older build that made it 0755.
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+    runtime(&home);
+    for d in ["", "runs", "spool", "logs"] {
+        assert_eq!(mode(&home.join(d)), 0o700, "{d}");
+    }
+}

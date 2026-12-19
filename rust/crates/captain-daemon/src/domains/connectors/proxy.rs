@@ -11,8 +11,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use futures_util::TryStreamExt;
+use serde_json::{Value, json};
 
-use super::Connectors;
+use super::{Connectors, valid_name};
 
 /// Request headers passed to the MCP server; everything else (cookies, Host…) stays here.
 const FORWARD_REQUEST: [&str; 5] = [
@@ -25,6 +26,123 @@ const FORWARD_REQUEST: [&str; 5] = [
 const FORWARD_RESPONSE: [&str; 3] = ["content-type", "mcp-session-id", "cache-control"];
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
+
+/// JSON-RPC error code for a message the proxy refused (implementation-defined server range).
+const NOT_ALLOWED: i64 = -32001;
+
+/// Client methods that reach the server as they are. Fail closed: anything not named here (and
+/// not `tools/call`, which is checked by tool name) is refused, including methods a later MCP
+/// version adds. Left out on purpose: `resources/read`, `resources/subscribe`, `prompts/get` and
+/// `completion/complete` read the person's data or run server-side logic as them, and
+/// `autoApprove` (tool names only) has no way to approve them.
+const PASS_METHODS: [&str; 7] = [
+    "initialize",
+    "ping",
+    "tools/list",
+    "resources/list",
+    "resources/templates/list",
+    "prompts/list",
+    "logging/setLevel",
+];
+
+/// Why one JSON-RPC message may not reach the server, or `None` when it may.
+fn refusal(msg: &Value, approved: &[String]) -> Option<String> {
+    let Some(obj) = msg.as_object() else {
+        return Some("not a JSON-RPC message".into());
+    };
+    let Some(method) = obj.get("method") else {
+        // An answer to the server's own request (sampling, elicitation, roots).
+        return if obj.contains_key("id")
+            && (obj.contains_key("result") || obj.contains_key("error"))
+        {
+            None
+        } else {
+            Some("not a JSON-RPC message".into())
+        };
+    };
+    let Some(method) = method.as_str() else {
+        return Some("method must be a string".into());
+    };
+    if method == "tools/call" {
+        let tool = obj
+            .get("params")
+            .and_then(|p| p.get("name"))
+            .and_then(Value::as_str);
+        // Byte-equal, as Claude's --allowedTools sees the name: no case folding or trimming.
+        return match tool {
+            Some(t) if approved.iter().any(|a| a == t) => None,
+            Some(t) => Some(format!(
+                "tool {t} is not approved for this connector; only its autoApprove tools run"
+            )),
+            None => Some("tools/call without a tool name".into()),
+        };
+    }
+    if PASS_METHODS.contains(&method) || method.starts_with("notifications/") {
+        return None;
+    }
+    Some(format!(
+        "{method} is not allowed through Captain's connector proxy"
+    ))
+}
+
+fn rpc_error(id: &Value, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": NOT_ALLOWED, "message": message },
+    })
+}
+
+/// The body to send upstream, or the answer that refuses it. The parsed message is sent again
+/// as serialized here, not the agent's bytes, so the server cannot read anything (a duplicate
+/// key, say) other than what was checked.
+fn screen(body: &[u8], approved: &[String]) -> Result<Vec<u8>, Response> {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return Err(text(StatusCode::BAD_REQUEST, "not JSON"));
+    };
+    let answer = match &v {
+        Value::Array(batch) if batch.is_empty() => {
+            return Err(text(StatusCode::BAD_REQUEST, "empty batch"));
+        }
+        Value::Array(batch) => {
+            let reasons: Vec<Option<String>> = batch.iter().map(|m| refusal(m, approved)).collect();
+            let Some(first) = reasons.iter().flatten().next() else {
+                return serde_json::to_vec(&v)
+                    .map_err(|_| text(StatusCode::BAD_REQUEST, "not JSON"));
+            };
+            // One refused message refuses the whole batch: none of it reaches the server.
+            let errors: Vec<Value> = batch
+                .iter()
+                .zip(&reasons)
+                .filter_map(|(m, r)| {
+                    let id = m.get("id")?;
+                    let why = r
+                        .clone()
+                        .unwrap_or_else(|| format!("batch refused: {first}"));
+                    Some(rpc_error(id, &why))
+                })
+                .collect();
+            if errors.is_empty() {
+                rpc_error(&Value::Null, first)
+            } else {
+                Value::Array(errors)
+            }
+        }
+        one => match refusal(one, approved) {
+            None => {
+                return serde_json::to_vec(&v)
+                    .map_err(|_| text(StatusCode::BAD_REQUEST, "not JSON"));
+            }
+            Some(why) => rpc_error(one.get("id").unwrap_or(&Value::Null), &why),
+        },
+    };
+    Err((
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        answer.to_string(),
+    )
+        .into_response())
+}
 
 /// The connectors' routes, for the daemon's web server to merge.
 pub fn router(c: &Arc<Connectors>) -> Router {
@@ -54,13 +172,6 @@ async fn callback(
         StatusCode::from_u16(r.status).unwrap_or(StatusCode::BAD_REQUEST),
         r.text,
     )
-}
-
-fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    name.len() <= 32
-        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -99,12 +210,27 @@ async fn proxy(
     let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
         return text(StatusCode::PAYLOAD_TOO_LARGE, "request too large");
     };
-    let send = |token: &str| {
-        let mut r = c
-            .remote
-            .http
-            .request(parts.method.clone(), &stored.url)
-            .bearer_auth(token);
+    // The agent holds its run token and can reach this port without Claude in between, so
+    // Claude's --allowedTools is not the gate: unapproved tools are refused here (Luke 12/15:
+    // denied outright, never asked).
+    let body = if body.is_empty() {
+        body
+    } else {
+        match screen(&body, &stored.auto_approve) {
+            Ok(b) => axum::body::Bytes::from(b),
+            Err(refused) => {
+                tracing::warn!(
+                    connector = name,
+                    role = ?role,
+                    "connector proxy refused a message"
+                );
+                return refused;
+            }
+        }
+    };
+    // To the URL the token was issued for (checked against connectors.json by `access`).
+    let send = |token: &str, url: &str| {
+        let mut r = c.http.request(parts.method.clone(), url).bearer_auth(token);
         for h in FORWARD_REQUEST {
             if let Some(v) = parts.headers.get(h) {
                 r = r.header(h, v.clone());
@@ -116,14 +242,14 @@ async fn proxy(
         r.send()
     };
     let upstream = async {
-        let token = c.access_token(&name, None).await?;
-        let first = send(&token).await.map_err(|e| e.to_string())?;
+        let (token, url) = c.access(&name, None).await?;
+        let first = send(&token, &url).await.map_err(|e| e.to_string())?;
         if first.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(first);
         }
         // A token revoked or expired early: refresh once and retry.
-        let token = c.access_token(&name, Some(&token)).await?;
-        send(&token).await.map_err(|e| e.to_string())
+        let (token, url) = c.access(&name, Some(&token)).await?;
+        send(&token, &url).await.map_err(|e| e.to_string())
     }
     .await;
     let upstream = match upstream {
