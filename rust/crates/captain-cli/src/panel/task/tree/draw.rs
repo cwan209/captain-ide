@@ -14,6 +14,7 @@ use super::helpers::{
 use super::{Item, Menu};
 use crate::panel::model::{Data, Node, icon_of};
 use crate::panel::sidebar::fit;
+use crate::panel::task::askview::voided;
 
 /// The node, whole: title (never cut here), meta, schedule, dependencies, evidence, run, cost,
 /// brief and acceptance.
@@ -71,8 +72,8 @@ pub(super) fn detail_lines(d: &Data, n: &Node) -> Vec<Line<'static>> {
             "🔍 计划检查中：意见会作为评论出现在各节点上",
             accent,
         ));
-    } else if let Some(v) = verdict_text(n) {
-        let bad = n.verdict.as_ref().is_some_and(|x| x.result != "pass");
+    } else if let Some(v) = verdict_of(d, n) {
+        let bad = n.verdict.as_ref().is_some_and(|x| x.result != "pass") || voided(d, &n.id);
         out.push(Line::from(vec![
             Span::styled(
                 format!("证据 {v}"),
@@ -121,6 +122,14 @@ pub(super) fn detail_lines(d: &Data, n: &Node) -> Vec<Line<'static>> {
 }
 
 /// `PASS 2/2 · 草稿 · worker · sonnet · high · 大小 M · 1/3 · $0.25 · 仓库 x`.
+/// A verdict whose verifier changed the worktree reads void, not PASS (#304).
+fn verdict_of(d: &Data, n: &Node) -> Option<String> {
+    if voided(d, &n.id) {
+        return Some("验收作废（verifier 改了工作区）".into());
+    }
+    verdict_text(n)
+}
+
 pub(super) fn meta_of(d: &Data, n: &Node) -> String {
     if n.is_option {
         return format!("方案 · {}", n.brief.lines().next().unwrap_or(""));
@@ -130,7 +139,7 @@ pub(super) fn meta_of(d: &Data, n: &Node) -> String {
         parts.push("验证中…".into());
     } else if is_plan_checking(d, n) {
         parts.push("计划检查中…".into());
-    } else if let Some(v) = verdict_text(n) {
+    } else if let Some(v) = verdict_of(d, n) {
         parts.push(v);
     }
     if n.phase == "draft" {

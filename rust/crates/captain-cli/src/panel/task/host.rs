@@ -122,6 +122,16 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             fresh = true;
         }
         if fresh {
+            // Deleted or archived elsewhere: the window closes rather than say "找不到任务".
+            let gone = data.loaded
+                && data.connected
+                && data
+                    .node(&page.root)
+                    .is_none_or(|n| n.archived_at.is_some());
+            if let (true, Some(sock)) = (gone, &host.mux) {
+                crate::local::tui::close_task_window(sock, &page.root);
+                return Ok(0);
+            }
             outs.extend(page.changed(&data));
             dirty = true;
         }

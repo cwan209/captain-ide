@@ -206,6 +206,30 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(await tui.exited).toBe(0);
     });
 
+    test('a voided verdict reads in Chinese, without ids or commands, and offers t (#303 #304)', async () => {
+      const w = await world();
+      const { task } = await w.capJson<{ task: Task }>`task new ${'作废的验收'}`;
+      const short = task.id.slice(-8);
+      // The daemon's own wording (verify/service.rs void): agents and `capi ask list` read it.
+      const body = `A verifier changed the worktree of t_${short} (its HEAD or files differ from when it started), so its verdict is void. Look at \`git status\` there, undo what it did, and verify again (\`capi task verify t_${short}\`).`;
+      await w.capJson`ask create --body ${body} --task-id ${task.id}`;
+
+      const tui = tuiIn(w);
+      // The sidebar row is in the person's words too.
+      const home = await tui.waitFor('验收作废');
+      expect(home).not.toContain('A verifier changed');
+      tui.write(']');
+      const page = await tui.waitFor('等你 · 这棵树');
+      const card = page.slice(page.indexOf('等你 · 这棵树'));
+      expect(card).toContain('t 重验');
+      expect(card).not.toContain('capi task verify');
+      expect(card).not.toContain(short);
+      // The node's evidence says void, not a verdict that no longer counts.
+      expect(page).toContain('验收作废（verifier 改了工作区）');
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
     test('i on a node sends the message to Captain with the task named', async () => {
       const w = await world({ agents: { captain: 'captain' } });
       await w.capJson<{ task: Task }>`task new ${'Wiki import'}`;
