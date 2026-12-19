@@ -65,7 +65,7 @@ if every step passed **and** the verifier agrees on every one. `report.md` shows
 
 ## Isolation and parallel runs
 
-Each run takes one of four slots (docs/proposals/V2-RUST.md §13, `test/runs/`): it waits when four
+Each run takes one of six slots (docs/proposals/V2-RUST.md §13, `test/runs/`): it waits when six
 runs (smoke or any other acceptance script using `test/runs/cli.ts`) already hold one. Its id names
 everything it touches: `CAPTAIN_HOME=~/.captain-runs/<id>`, its own HOME, workspace and build in
 `~/.captain-runs/<id>.x/`, a web port from 4900 up (two per run: shell and confirm page), worktrees
