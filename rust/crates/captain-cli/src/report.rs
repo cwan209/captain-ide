@@ -471,7 +471,10 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
     wrap_words(out, &facts, " · ", cols, Tone::Plain);
     if agent > t.wall_ms && t.wall_ms > 0 {
         out.push(vec![p(
-            cut("（几个运行同时跑，agent 时间加起来比墙钟长）", cols),
+            cut(
+                "（运行有重叠：并行子任务或等验收，agent 时间比墙钟长）",
+                cols,
+            ),
             Tone::Dim,
         )]);
     }
@@ -512,6 +515,15 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
         format!("花费 {}", money(t.cost_usd, t.cost_is_estimate)),
     ];
     wrap_words(out, &facts, " · ", cols, Tone::Plain);
+    if t.cost_is_estimate {
+        out.push(vec![p(
+            cut(
+                "~$ 是估算：交互式会话只报估算花费，验收这类无头运行才有账单精确值",
+                cols,
+            ),
+            Tone::Dim,
+        )]);
+    }
 }
 
 /// Lays `words` out joined by `sep`, starting a new line before one that would not fit.
@@ -727,6 +739,9 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
 fn local_label(label: &str) -> String {
     if label == "waiting for input" {
         return "等输入".into();
+    }
+    if label == "waiting for subtasks" {
+        return "等子任务".into();
     }
     if let Some(text) = label.strip_prefix("reply: ") {
         return format!("回复：{text}");
@@ -977,6 +992,17 @@ mod tests {
             panic!("fixture parses")
         };
         plain(&render(&r, cols, color))
+    }
+
+    #[test]
+    fn an_estimated_cost_says_why_it_is_one() {
+        let mut v = fixtures::report();
+        v["tasks"][0]["subtree"]["costIsEstimate"] = serde_json::json!(true);
+        let Ok(r) = Report::parse(&v) else {
+            panic!("fixture parses")
+        };
+        assert!(plain(&render(&r, 100, false)).contains("~$ 是估算"));
+        assert!(!lines(100, false).contains("~$ 是估算"));
     }
 
     #[test]

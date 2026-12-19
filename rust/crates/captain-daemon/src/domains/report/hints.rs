@@ -33,6 +33,7 @@ pub fn hints(runs: &[RunView<'_>], root: Option<&ReportTask>) -> Vec<Hint> {
         big_model_small_task(v, &mut out);
         no_session_log(v, &mut out);
     }
+    rework(runs, &mut out);
     if let Some(r) = root {
         waiting_on_person(r, &mut out);
     }
@@ -296,6 +297,44 @@ fn waiting_on_person(root: &ReportTask, out: &mut Vec<Hint>) {
             run_id: None,
             saving_ms: Some(t.wait_person_ms),
             saving_usd: None,
+        });
+    }
+}
+
+/// More than one worker run on one task: the work was done again (a merge conflict between
+/// parallel siblings, a failed verification, a restart). Mac mini 12/19: two parallel subtasks both
+/// wrote hello.sh and the second needed another worker to resolve the conflict.
+fn rework(runs: &[RunView<'_>], out: &mut Vec<Hint>) {
+    let mut by_task: HashMap<&str, Vec<&RunView<'_>>> = HashMap::new();
+    for v in runs {
+        if v.run.role == RunRole::Worker
+            && let Some(t) = v.run.task_id.as_deref()
+        {
+            by_task.entry(t).or_default().push(v);
+        }
+    }
+    let mut found: Vec<_> = by_task.into_iter().filter(|(_, v)| v.len() > 1).collect();
+    found.sort_by_key(|(id, _)| *id);
+    for (task_id, vs) in found {
+        // Runs come oldest first: the first did the work, the rest redid it.
+        let extra = &vs[1..];
+        let ms: u64 = extra.iter().map(|v| v.run.totals.wall_ms).sum();
+        let usd: f64 = extra.iter().map(|v| v.run.totals.cost_usd).sum();
+        let title = vs[0].task.map_or("这个子任务", |t| t.title.as_str());
+        out.push(Hint {
+            rule: "rework",
+            severity: Severity::Info,
+            message: format!(
+                "「{}」跑了 {} 个 worker 运行，多出来的 {} 个是返工（合并冲突、验收没过或中断后重跑），共 {}、${usd:.2}。并行的兄弟任务改同一个文件时，在计划里加依赖或把文件分开能避免合并冲突。",
+                short(title),
+                vs.len(),
+                extra.len(),
+                secs(ms)
+            ),
+            task_id: Some(task_id.to_owned()),
+            run_id: extra.last().map(|v| v.run.run_id.clone()),
+            saving_ms: Some(ms),
+            saving_usd: Some(usd),
         });
     }
 }

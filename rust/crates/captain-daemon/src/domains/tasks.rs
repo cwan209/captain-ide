@@ -318,13 +318,13 @@ impl Tasks {
         if !dry {
             Worktrees::refuse_dirty(&state, p.force == Some(true))?;
         }
-        // Merged branches hold nothing the default branch lacks; unmerged ones only with
-        // --delete-branches.
+        // Only --delete-branches removes branches, merged too: they are the person's (12/19).
         let all_branches = p.delete_branches == Some(true);
-        let mut branches = state.merged.clone();
-        if all_branches {
-            branches.extend(state.unmerged.iter().cloned());
-        }
+        let branches = if all_branches {
+            [state.merged.as_slice(), &state.unmerged].concat()
+        } else {
+            Vec::new()
+        };
         // Trials go with their task (§21.6): every variant's worktree, and its branch, which only
         // ever held an experiment.
         let trials = self.trials_in(&p.id)?;
