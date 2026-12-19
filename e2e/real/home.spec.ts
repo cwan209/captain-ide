@@ -33,6 +33,57 @@ test('home lists top-level tasks with subtask rollups; c creates a task the daem
   ).toBeVisible();
 });
 
+test.describe('new task: run now or plan first', () => {
+  test.use({ worldOptions: { agents: { worker: 'idle' }, env: { CAPTAIN_SCHEDULER: '1' } } });
+
+  test('Plan first makes a draft; Run now needs brief and acceptance, then a worker starts', async ({
+    app,
+    w,
+  }) => {
+    const form = app.locator('form.new-task');
+    const create = form.getByRole('button', { name: 'Create' });
+    await expect(form.getByRole('radio', { name: 'Plan first' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await app.getByLabel('New task title').fill('Planned in the browser');
+    await create.click();
+    const rows = app.locator('tbody tr');
+    await expect(rows.filter({ hasText: 'Planned in the browser' })).toBeVisible();
+
+    await app.getByLabel('New task title').fill('Run from the browser');
+    await form.getByRole('radio', { name: 'Run now' }).click();
+    // Approving needs both, so the button waits for them.
+    await expect(create).toBeDisabled();
+    await form.getByLabel('Brief').fill('Write a script');
+    await form.getByLabel('Acceptance criteria').fill('The script runs');
+    await create.click();
+    await expect(rows.filter({ hasText: 'Run from the browser' })).toBeVisible();
+
+    const { nodes } = await w.capJson<{
+      nodes: (Task & { phase: string })[];
+    }>`task tree --depth 1`;
+    const phase = (t: string) => nodes.find((n) => n.title === t)?.phase;
+    expect(phase('Planned in the browser')).toBe('draft');
+    const ran = nodes.find((n) => n.title === 'Run from the browser');
+    if (ran === undefined) throw new Error('Run from the browser was not created');
+    await expect
+      .poll(
+        async () => (await w.capJson<{ task: { phase: string } }>`task get ${ran.id}`).task.phase,
+      )
+      .toBe('approved');
+    await expect
+      .poll(
+        async () =>
+          (await w.capJson<{ items: { role: string }[] }>`run list --task-id ${ran.id}`).items.map(
+            (r) => r.role,
+          ),
+        { timeout: 30_000 },
+      )
+      .toEqual(['worker']);
+  });
+});
+
 test.describe('Needs you', () => {
   test.use({ worldOptions: { agents: { worker: 'ask-then-finish' } } });
 

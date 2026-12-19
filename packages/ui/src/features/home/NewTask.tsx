@@ -2,16 +2,41 @@ import { forwardRef, useState } from 'react';
 import { useMutation } from '../../api/useMutation.ts';
 import { ErrorLine } from '../../shared/ui/ErrorLine.tsx';
 
-/** One-line task creation. Brief and acceptance are edited on the task page. */
+type Mode = 'plan' | 'run';
+
+/**
+ * Task creation, with the TUI's ^b c choice of how it starts (Luke 12/19): Plan first (default)
+ * makes a draft that runs only after its plan is approved; Run now makes the same draft and
+ * approves it at once, so the scheduler starts its worker like any one-step plan. Approving needs
+ * a brief and acceptance criteria, so Run now asks for both; a plan's are edited on the task page.
+ */
 export const NewTask = forwardRef<HTMLInputElement>(function NewTask(_props, ref) {
   const [title, setTitle] = useState('');
+  const [mode, setMode] = useState<Mode>('plan');
+  const [brief, setBrief] = useState('');
+  const [acceptance, setAcceptance] = useState('');
   const create = useMutation('task.create');
+  const approve = useMutation('plan.approve');
+  const run = mode === 'run';
+  const ready = title.trim() !== '' && (!run || (brief.trim() !== '' && acceptance.trim() !== ''));
 
   const submit = async () => {
-    const t = title.trim();
-    if (t === '') return;
-    const res = await create.mutate({ title: t });
-    if (res !== undefined) setTitle('');
+    if (!ready) return;
+    const res = await create.mutate({
+      title: title.trim(),
+      phase: 'draft',
+      ...(run ? { brief: brief.trim(), acceptance: acceptance.trim() } : {}),
+    });
+    if (res === undefined) return;
+    // A refused approval leaves the draft in the list, and the error says why.
+    if (
+      run &&
+      (await approve.mutate({ id: res.task.id, expectVersion: res.task.version })) === undefined
+    )
+      return;
+    setTitle('');
+    setBrief('');
+    setAcceptance('');
   };
 
   return (
@@ -35,10 +60,52 @@ export const NewTask = forwardRef<HTMLInputElement>(function NewTask(_props, ref
           if (e.key === 'Escape') e.currentTarget.blur();
         }}
       />
-      <button type="submit" className="btn" disabled={create.pending || title.trim() === ''}>
+      <div className="chips" role="radiogroup" aria-label="How it starts">
+        {(
+          [
+            ['plan', 'Plan first', 'A draft: nothing runs until you approve its plan'],
+            ['run', 'Run now', 'Approved at once: a worker starts on it'],
+          ] as const
+        ).map(([value, label, hint]) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={mode === value}
+            title={hint}
+            className={mode === value ? 'btn primary' : 'btn'}
+            onClick={() => {
+              setMode(value);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <button type="submit" className="btn" disabled={create.pending || approve.pending || !ready}>
         Create
       </button>
-      <ErrorLine error={create.error} />
+      {run ? (
+        <div className="new-task-run">
+          <input
+            aria-label="Brief"
+            placeholder="What to do (needed to run now)"
+            value={brief}
+            onChange={(e) => {
+              setBrief(e.target.value);
+            }}
+          />
+          <input
+            aria-label="Acceptance criteria"
+            placeholder="How we know it is done (needed to run now)"
+            value={acceptance}
+            onChange={(e) => {
+              setAcceptance(e.target.value);
+            }}
+          />
+        </div>
+      ) : null}
+      <ErrorLine error={create.error ?? approve.error} />
     </form>
   );
 });
