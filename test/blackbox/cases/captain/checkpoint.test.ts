@@ -1,8 +1,9 @@
 // #27 checkpoint/prime: Captain writes a checkpoint, its session ends after the turn, and a fresh
 // session (not a resume) starts from `capi captain prime`. Runs with CAPTAIN_BLACKBOX_REAL=1.
+import { readFileSync } from 'node:fs';
 import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -69,4 +70,42 @@ describe.skipIf(!realDaemonAvailable())('captain checkpoint', { timeout: 90_000 
       ]),
     );
   });
+
+  // The TS daemon (frozen) never wrote these.
+  test.skipIf(IMPL !== 'rust')(
+    "the snapshot has each tree's PLAN.md, PLAN.tree.json and PLAN.comments.json (§5.7)",
+    async () => {
+      const w = await world();
+      const { task: root } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Fix login retries'} --phase draft`;
+      const { task: leaf } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Add backoff'} --parent ${root.id} --brief ${'Retry 3 times.'} --acceptance ${'tests'}`;
+      await w.capJson`plan prose ${root.id} --prose ${'Backoff first.'} --expect-version 0`;
+      await w.capJson`comment add ${leaf.id} --field brief --quote ${'3 times'} --body ${'why 3?'}`;
+
+      const cp = await w.capJson<{
+        files: string[];
+      }>`captain checkpoint --note ${'n'} --rotate false`;
+      const file = (name: string): string => {
+        const hit = cp.files.find((f) => f.endsWith(`/plans/${root.id}/${name}`));
+        if (hit === undefined) throw new Error(`no ${name} in ${cp.files.join(', ')}`);
+        return readFileSync(hit, 'utf8');
+      };
+      const shown = await w.capJson<{ markdown: string }>`plan show ${root.id}`;
+      expect(file('PLAN.md')).toBe(shown.markdown);
+      expect(file('PLAN.md')).toContain('Backoff first.');
+      const tree = JSON.parse(file('PLAN.tree.json')) as { nodes: { id: string }[] };
+      expect(tree.nodes.map((n) => n.id).sort()).toEqual([root.id, leaf.id].sort());
+      const comments = JSON.parse(file('PLAN.comments.json')) as {
+        threads: { taskId: string; comments: { body: string }[] }[];
+      };
+      expect(comments.threads).toHaveLength(1);
+      expect(comments.threads[0]).toMatchObject({
+        taskId: leaf.id,
+        comments: [{ body: 'why 3?' }],
+      });
+    },
+  );
 });
