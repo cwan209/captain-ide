@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["fake-agent", "fake-gh", "blackbox", "smoke"]
+  "include": ["fake-agent", "fake-gh", "blackbox", "smoke", "runs"]
 }

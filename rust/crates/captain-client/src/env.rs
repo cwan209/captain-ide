@@ -7,6 +7,13 @@ use std::path::PathBuf;
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use serde_json::{Value, json};
 
+/// `CAPTAIN_BUILD_HASH` when this binary was compiled (scripts/release/build-rust.ts sets it), so an
+/// installed `capi` knows its build without a wrapper script.
+pub const COMPILED_BUILD_HASH: &str = match option_env!("CAPTAIN_BUILD_HASH") {
+    Some(h) => h,
+    None => "dev",
+};
+
 /// A snapshot of the environment variables. Tests build one by hand.
 #[derive(Debug, Clone, Default)]
 pub struct Env {
@@ -68,10 +75,13 @@ impl Env {
         self.captain_home().join("captaind.sock")
     }
 
-    /// Same build as the daemon (TECH_DESIGN §7.7); a dev build is `dev`.
+    /// Same build as the daemon (TECH_DESIGN §7.7): the environment's `CAPTAIN_BUILD_HASH` (tests),
+    /// else the one compiled in by the release build, else `dev`.
     #[must_use]
     pub fn build_hash(&self) -> String {
-        self.get("CAPTAIN_BUILD_HASH").unwrap_or("dev").to_owned()
+        self.get("CAPTAIN_BUILD_HASH")
+            .unwrap_or(COMPILED_BUILD_HASH)
+            .to_owned()
     }
 
     /// Who this process is (§10.4). A run's token wins: an agent must never fall back to another
