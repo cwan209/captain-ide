@@ -183,6 +183,18 @@ pub fn resolve(
     if !(budget_usd.is_finite() && budget_usd > 0.0) {
         return Err(validation("the budget must be a positive number of USD"));
     }
+    let cap = per_variant_cap(budget_usd, variants.len());
+    if cap + 1e-9 < MIN_VARIANT_CAP_USD {
+        #[allow(clippy::cast_precision_loss)]
+        let need = MIN_VARIANT_CAP_USD * variants.len() as f64;
+        return Err(validation(format!(
+            "each variant's cap would be ${cap:.2}, below one turn's cost"
+        ))
+        .with_hint(format!(
+            "use --budget {need:.2} or more for {} variant(s): Claude checks the cap at turn end, so a cap this small only measures overspend",
+            variants.len()
+        )));
+    }
     let verifier = verifier
         .map(str::to_owned)
         .or_else(|| preset.and_then(|p| p.verifier.clone()))
@@ -281,6 +293,11 @@ pub fn estimate(avg: Option<f64>, samples: i64, variants: usize) -> Estimate {
     }
 }
 
+/// The smallest per-variant cap (§21.4). Claude checks `--max-budget-usd` only when a turn ends, and
+/// a first turn's cache write alone has cost sonnet $0.045 (12/19 acceptance), so a smaller cap
+/// stops a variant after it has already spent more than the cap. Haiku variants cost ~$0.005.
+pub const MIN_VARIANT_CAP_USD: f64 = 0.10;
+
 /// Each variant's `--max-budget-usd`: the budget split evenly (§21.4).
 #[must_use]
 pub fn per_variant_cap(budget_usd: f64, variants: usize) -> f64 {
@@ -346,6 +363,11 @@ mod tests {
         assert!(resolve(&cfg, None, None, Some(1.0), None, "x").is_err());
         assert!(resolve(&cfg, None, Some("nope"), Some(1.0), None, "x").is_err());
         assert!(resolve(&cfg, Some(&["haiku".into()]), None, Some(0.0), None, "x").is_err());
+        // 12/19: $0.05 over two variants let sonnet spend $0.045 against a $0.025 cap.
+        let two = ["sonnet:low".to_owned(), "haiku".to_owned()];
+        let small = resolve(&cfg, Some(&two), None, Some(0.05), None, "x").unwrap_err();
+        assert_eq!(small.code(), ErrorCode::Validation);
+        assert!(resolve(&cfg, Some(&two), None, Some(0.2), None, "x").is_ok());
     }
 
     #[test]

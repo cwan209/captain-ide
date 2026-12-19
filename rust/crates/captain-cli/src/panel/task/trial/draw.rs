@@ -181,11 +181,23 @@ impl TrialTab {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw(format!(
-                " · 花了 {} / 预算 {} · 验收 {verifier}",
+                " · 花了 {} / 预算 {}（每个变体上限 {}）· 验收 {verifier}",
                 usd(trial.spent_usd, false),
                 usd(trial.budget_usd, false),
+                usd(variant_cap(trial), false),
             )),
         ];
+        // Claude checks a variant's cap when a turn ends, so a turn can run past it (§21.4).
+        if trial
+            .variants
+            .iter()
+            .any(|v| v.cost_usd.is_some_and(|c| c > variant_cap(trial) + 0.005))
+        {
+            head.push(Span::styled(
+                " · 有变体超出上限（按轮检查，最多多花一轮）",
+                Style::default().fg(Color::Red),
+            ));
+        }
         if count > 1 {
             head.push(Span::styled(format!(" · 第 {at}/{count} 次"), dim()));
         }
@@ -261,6 +273,13 @@ impl TrialTab {
         }
         row - area.y
     }
+}
+
+/// The daemon's split of the budget: even, rounded down to a cent.
+fn variant_cap(trial: &TrialView) -> f64 {
+    #[allow(clippy::cast_precision_loss)]
+    let n = trial.variants.len().max(1) as f64;
+    (trial.budget_usd / n * 100.0).floor() / 100.0
 }
 
 /// Column widths: #, model:effort, outcome, verdict, cost, time, turns, asks; the diff takes the rest.

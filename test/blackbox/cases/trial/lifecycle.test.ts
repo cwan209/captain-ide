@@ -224,6 +224,10 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       const five =
         await w.cap`trial start ${task.id} --variants ${'a,b,c,d,e'} --budget ${'1'} --json`;
       expect(five.code).toBe(7);
+      // A cap below one turn's cost only measures overspend: $0.05 over two is $0.025 each.
+      const tiny =
+        await w.cap`trial start ${task.id} --variants ${'sonnet,haiku'} --budget ${'0.05'} --json`;
+      expect(tiny.code).toBe(7);
       const noBudget = await w.cap`trial start ${task.id} --variants ${'sonnet'} --json`;
       expect(noBudget.code).toBe(7);
 
