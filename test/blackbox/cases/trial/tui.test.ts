@@ -176,6 +176,23 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust' || CLI_IMPL !== 'rust'
       expect(await tui.exited).toBe(0);
     });
 
+    test('a worker that ended shows at once, its verdict as 验收中… until the verifier is done', async () => {
+      const w = await world({ agents: { worker: 'trial-work', verifier: 'verify-slow' } });
+      config(w, 30);
+      const task = await leaf(w, 'Banner');
+      const { tui, tab } = await trialTab(w, 'Banner');
+      tui.write(tab);
+      await tui.waitFor('还没跑过试验');
+      await w.capJson`trial start ${task.id} --variants ${'haiku'} --budget ${'1'}`;
+      // The worker ends in a moment; the slow verifier then takes a few seconds.
+      let s = await tui.waitFor((x) => x.includes('验收中…'), 30_000);
+      expect(s).toMatch(/跑完\s+验收中…/);
+      s = await tui.waitFor((x) => x.includes('通过'), 60_000);
+      expect(s).not.toContain('验收中…');
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
     test('a task with children has no Eval: the tab says why', async () => {
       const w = await world({ agents: { worker: 'trial-work', verifier: 'verify-pass' } });
       config(w, 30);

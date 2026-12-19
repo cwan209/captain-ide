@@ -88,7 +88,11 @@ pub struct TrialTab {
     diff_params: Value,
     /// The trial shown per task, when the person moved off the newest one.
     chosen: BTreeMap<String, String>,
+    /// A fetch for the task is out since then (or answered, for `STALE` if its answer is lost).
     asked: BTreeMap<String, Instant>,
+    /// Tasks whose state moved while their fetch was out: fetched again when it is answered, so
+    /// the last change of a burst (a worker ending) is never lost.
+    due: std::collections::BTreeSet<String>,
     failed: Option<String>,
     presets: Option<Presets>,
     presets_asked: Option<Instant>,
@@ -275,6 +279,8 @@ impl View for TrialTab {
             .is_some_and(|t| now.duration_since(*t) < STALE);
         if leaf(cx) && !fresh {
             out.push(self.fetch_list(cx.sel, now));
+        } else if leaf(cx) {
+            self.due.insert(cx.sel.to_owned());
         }
         Effect::Many(out)
     }
@@ -302,7 +308,13 @@ impl View for TrialTab {
         }
         if tag.starts_with("show:") {
             if let Ok(t) = result.and_then(parse::<TrialView>) {
+                let task = t.task.clone();
                 self.shown.insert(t.trial.clone(), t);
+                // The answer is in: the next change fetches at once.
+                self.asked.remove(&task);
+                if self.due.remove(&task) {
+                    return self.fetch_list(&task, Instant::now());
+                }
             }
             return Effect::None;
         }

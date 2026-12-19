@@ -13,11 +13,21 @@ impl Trials {
         let cap = budget::per_variant_cap(full.trial.budget_usd, full.variants.len());
         for v in &full.variants {
             // A running variant's cost is its run's so far.
-            let cost = v.cost_usd.or_else(|| {
-                v.run_id
-                    .as_ref()
-                    .and_then(|r| self.store.query(|c| c.run_get(r)).ok())
-                    .and_then(|g| g.run.cost_usd)
+            let run = (v.cost_usd.is_none() || v.duration_sec.is_none())
+                .then(|| {
+                    v.run_id
+                        .as_ref()
+                        .and_then(|r| self.store.query(|c| c.run_get(r)).ok())
+                })
+                .flatten()
+                .map(|g| g.run);
+            let cost = v.cost_usd.or_else(|| run.as_ref().and_then(|r| r.cost_usd));
+            // A worker that ended while its variant is still verified has its time already: the
+            // row shows the worker done before the verdict is in.
+            let duration = v.duration_sec.or_else(|| {
+                run.as_ref().filter(|r| r.ended_at.is_some()).and_then(|r| {
+                    super::seconds_between(r.started_at.as_deref(), r.ended_at.as_deref())
+                })
             });
             spent += cost.unwrap_or(0.0);
             variants.push(json!({
@@ -37,7 +47,7 @@ impl Trials {
                 "capUsd": cap,
                 // A cent of slack: Claude's figure and the cap are both rounded.
                 "overCap": cost.is_some_and(|c| c > cap + 0.005),
-                "durationSec": v.duration_sec,
+                "durationSec": duration,
                 "turns": v.turns,
                 "asks": v.asks,
                 "diff": v.diff_files.map(|files| json!({
