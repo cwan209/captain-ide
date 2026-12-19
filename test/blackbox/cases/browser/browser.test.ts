@@ -190,6 +190,8 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const captain = await sh(`browser goto ${b} http://127.0.0.1:${String(webPort)}/`);
         expect(captain.code).toBe(5);
         expect(captain.env.error?.message).toContain("Captain's own port");
+        // `allow` can't open Captain's ports, so the refusal doesn't suggest it.
+        expect(captain.env.error?.hint ?? '').not.toContain('browser allow');
         await sh(`browser goto ${b} ${site}/sneaky`);
         await new Promise((r) => setTimeout(r, 1000));
         const sneaky = await sh<{ entries: { text: string }[] }>(`browser console ${b} --since 0`);

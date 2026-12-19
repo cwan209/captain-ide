@@ -515,8 +515,10 @@ impl Browser {
             guards::check_user_url(url, s.ports())
         };
         r.map(|_| ()).map_err(|e| {
+            // `allow` widens only the host list: no hint for Captain's ports or a scheme refusal.
+            let host_refusal = e.0.contains("allowed hosts");
             let mut ce = err(ErrorCode::Forbidden, e.0);
-            if is_agent(call) {
+            if is_agent(call) && host_refusal {
                 ce = ce.with_hint("ask the person to run `capi browser allow <task> <host>`");
             }
             ce
