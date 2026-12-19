@@ -7,6 +7,7 @@
 
 pub mod budget;
 pub mod cleanup;
+pub mod control;
 pub mod pick;
 pub mod runner;
 pub mod service;
