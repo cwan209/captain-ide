@@ -278,6 +278,24 @@ fn send(socket: &Path, req: &Request) -> Result<Reply, String> {
     }
 }
 
+/// The new-main-task form in a window of its own, as `^b c` opens it (the sidebar's 🆕).
+pub fn open_new_task_window(socket: &Path) -> Result<(), String> {
+    let exe = current_exe().map_err(|e| e.body.message)?;
+    let Some((_, binding)) = bindings(&exe).into_iter().find(|(k, _)| *k == 'c') else {
+        return Err("no ^b c binding".into());
+    };
+    send(
+        socket,
+        &Request::NewWindow {
+            name: binding.name,
+            tag: None,
+            layout: LayoutSpec::Pane(binding.pane),
+            select: Some(true),
+        },
+    )
+    .map(|_| ())
+}
+
 /// Shows a main task's window, opening it the first time, with `select` selected on its page.
 pub fn open_task_window(
     socket: &Path,
@@ -375,6 +393,17 @@ pub fn close_task_window(socket: &Path, task: &str) {
 }
 
 /// Moves the keyboard to the agent terminal of a main task's window.
+/// Home (the sidebar's window): the task page's 🏠.
+pub fn focus_home(socket: &Path) -> Result<(), String> {
+    send(
+        socket,
+        &Request::Focus {
+            target: Target::Tag("sidebar".into()),
+        },
+    )
+    .map(|_| ())
+}
+
 pub fn focus_agent(socket: &Path, task: &str) -> Result<(), String> {
     send(
         socket,
