@@ -92,6 +92,21 @@ async fn ensure_creates_once_and_records() {
     assert_ne!(x.unwrap().created, y.unwrap().created);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tasks_started_together_each_get_a_worktree() {
+    // A batch the scheduler dispatches at once: each task's `worktree add` must not trip over the
+    // admin directory another one is still writing (CI: `failed to read …/commondir`).
+    let f = fx();
+    let tasks: Vec<Task> = (0..12)
+        .map(|i| create(&f.store, json!({"title": format!("t{i}")})))
+        .collect();
+    let all = futures_util::future::join_all(tasks.iter().map(|t| f.wt.ensure(&t.id))).await;
+    for (t, r) in tasks.iter().zip(all) {
+        let w = r.unwrap_or_else(|e| panic!("{}: {}", t.id, e.body.message));
+        assert!(Path::new(&w.path).join("README.md").exists());
+    }
+}
+
 #[tokio::test]
 async fn subtask_starts_with_finished_siblings_merged() {
     let f = fx();
@@ -624,4 +639,44 @@ async fn orphans_skip_links() {
     assert!(f.wt.orphans().unwrap().is_empty());
     assert!(!f.wt.remove_orphan(Path::new(&link)).await.unwrap());
     assert!(outside.join("keep").exists());
+}
+
+#[tokio::test]
+async fn merges_and_language_follow_the_repository_not_the_title() {
+    let f = fx();
+    let ws = f.wt.workspace().to_path_buf();
+    for n in 0..5 {
+        commit_file(&ws, &format!("f{n}.txt"), "x\n");
+    }
+    let root = create(&f.store, json!({"title": "根任务"}));
+    let a = create(
+        &f.store,
+        json!({"title": "解析复合时长", "parentId": root.id}),
+    );
+    let wa = f.wt.ensure(&a.id).await.unwrap();
+    assert_eq!(f.wt.repo_writes_chinese(&a.id).await, Some(false));
+    std::fs::write(
+        Path::new(&wa.path).join("a.ts"),
+        "// 复合时长\nconst a = 1;\n",
+    )
+    .unwrap();
+    sh_git(Path::new(&wa.path), &["add", "."]);
+    sh_git(
+        Path::new(&wa.path),
+        &["commit", "-q", "-m", "feat: 新增解析"],
+    );
+    let found =
+        f.wt.chinese_added(Path::new(&wa.path), &wa.base_sha, 10)
+            .await;
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("commit ") && found[1] == "a.ts: // 复合时长");
+    set_intent(&f.store, &a.id, TaskIntent::Done);
+    assert!(f.wt.integrate(&root.id).await.unwrap().is_empty());
+    let wr = f.wt.ensure(&root.id).await.unwrap();
+    let msg = sh_git(Path::new(&wr.path), &["log", "-1", "--format=%B"]);
+    assert!(
+        msg.starts_with(&format!("Merge captain/{}\n", a.id)),
+        "{msg}"
+    );
+    assert!(!msg.contains("解析复合时长"), "{msg}");
 }

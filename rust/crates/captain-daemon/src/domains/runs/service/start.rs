@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use captain_adapters::claude_code::role_prompt::{TaskLanguage, task_language};
 use captain_adapters::{LaunchKind, LaunchPlan, Place, SandboxSpec, SpawnSpec};
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
 
 use super::super::policy::{with_role_rules, with_trial_rules};
+use crate::domains::git::NOT_CHINESE_REPO;
 use crate::run_control::StartRunRequest;
 use crate::supervisor::{self, StartResult};
 
@@ -209,7 +211,7 @@ impl Runs {
         {
             captain_env.insert("CAPTAIN_RECORD_FIXTURES".into(), "1".into());
         }
-        let spec = SpawnSpec {
+        let mut spec = SpawnSpec {
             run_id: id.clone(),
             role: agent_role(req.role),
             brief: req.brief.clone(),
@@ -248,6 +250,19 @@ impl Runs {
             captain_env,
             agent_path: self.opts.agent_path.clone(),
         };
+        // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
+        if req.role == RunRole::Worker
+            && !plain_place
+            && task_language(&req.brief) == TaskLanguage::Zh
+            && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
+            && w.repo_writes_chinese(t).await == Some(false)
+        {
+            let p = &mut spec.policy.append_prompt;
+            *p = Some(p.take().map_or_else(
+                || NOT_CHINESE_REPO.to_owned(),
+                |a| format!("{a}\n\n{NOT_CHINESE_REPO}"),
+            ));
+        }
         let plan = match adapter.plan(&spec) {
             Ok(p) => p,
             Err(e) => {
