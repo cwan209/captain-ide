@@ -6,6 +6,23 @@ use super::state::{is_sha, status_path};
 use super::*;
 use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
 
+#[test]
+fn build_junk_is_only_caches() {
+    for p in [
+        "__pycache__/wc.cpython-312.pyc",
+        "src/__pycache__/x.pyc",
+        "tests/.pytest_cache/v/cache/nodeids",
+        "a.pyc",
+        ".DS_Store",
+        "web/node_modules/x/index.js",
+    ] {
+        assert!(is_build_junk(p), "{p}");
+    }
+    for p in ["wc.py", "notes/todo.md", "pycache.md", "a.pyc.md"] {
+        assert!(!is_build_junk(p), "{p}");
+    }
+}
+
 struct Fx {
     tmp: tempfile::TempDir,
     store: Arc<Store>,

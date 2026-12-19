@@ -317,6 +317,34 @@ fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Res
     Ok(())
 }
 
+/// Still to be worked on: not done or cancelled.
+const fn is_open(i: TaskIntent) -> bool {
+    !matches!(i, TaskIntent::Done | TaskIntent::Cancelled)
+}
+
+/// A done task can't hold open work (#254: a subtask reopened under a done tree sat ⚪ forever, the
+/// root stayed ✅ and nothing scheduled it). Reopening or adding work under it reopens each done
+/// ancestor, so its leader and the scheduler pick the tree up again. Cancelled ones stay: someone
+/// decided against that work.
+fn reopen_done_ancestors(tx: &mut Tx<'_>, task: &Task) -> Result<()> {
+    let mut at = task.parent_id.clone();
+    while let Some(id) = at.take() {
+        let before = load_task(tx.conn, &id)?;
+        at.clone_from(&before.parent_id);
+        if before.intent != TaskIntent::Done {
+            continue;
+        }
+        let after = Task {
+            intent: TaskIntent::Todo,
+            version: before.version + 1,
+            updated_at: tx.now().to_owned(),
+            ..before.clone()
+        };
+        write_change(tx, "task.updated", &before, &after)?;
+    }
+    Ok(())
+}
+
 /// Sibling order is a REAL so an insert touches one row. Halving can run out of precision after
 /// ~50 inserts at the same spot; renumbering would rewrite siblings, so it waits until that
 /// happens.
@@ -617,6 +645,9 @@ impl Core {
                 ..merged
             };
             write_change(tx, "task.updated", &before, &after)?;
+            if is_open(after.intent) && !is_open(before.intent) {
+                reopen_done_ancestors(tx, &after)?;
+            }
             Ok(UpdateResult {
                 task: after,
                 changed: true,

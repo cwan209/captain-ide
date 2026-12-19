@@ -899,6 +899,14 @@ async function main(): Promise<void> {
     if (sig === 'SIGHUP' && parseScript(text, source).on_sighup === 'ignore') return;
     void agent.shutdown(sig === 'SIGHUP' ? 129 : 143, 'other');
   };
+  // Every way out leaves a line, also the ones that skip shutdown (a crash, an uncaught error): a
+  // case that finds its agent gone can then tell "exited" from "killed" (SIGKILL leaves none).
+  process.on('uncaughtExceptionMonitor', (e) => {
+    agent.log({ t: 'crash', error: e instanceof Error ? (e.stack ?? e.message) : String(e) });
+  });
+  process.on('exit', (code) => {
+    agent.log({ t: 'process_exit', code });
+  });
   process.on('SIGHUP', onSignal);
   process.on('SIGTERM', onSignal);
   process.on('SIGINT', onSignal);

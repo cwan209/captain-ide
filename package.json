@@ -23,7 +23,7 @@
     "protocol:api": "node scripts/protocol-api.ts",
     "e2e": "playwright test -c e2e",
     "e2e:real": "playwright test -c e2e/real",
-    "verify:rust": "cd rust && scripts/clean-git-env.sh sh -c 'cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'"
+    "verify:rust": "cd rust && scripts/clean-git-env.sh sh -c 'cargo fmt --all --check && scripts/file-size.sh && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",

@@ -345,5 +345,7 @@ jobs:
         with:
           workspaces: rust
       - run: cargo fmt --all --check
+      # Small files keep parallel lines out of each other's way (scripts/file-size.sh).
+      - run: scripts/file-size.sh
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
