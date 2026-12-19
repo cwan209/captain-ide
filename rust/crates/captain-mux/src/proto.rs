@@ -16,6 +16,16 @@ pub const CONTROL_REPLY: u8 = 12;
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 
+/// The largest terminal side a client may ask for, as in the daemon's attach schema: a screen
+/// allocates cols x rows cells, so an unbounded size from a client could exhaust memory.
+pub const MAX_SIZE: u16 = 1000;
+
+/// A client-provided size, clamped to `1..=MAX_SIZE` on each side.
+#[must_use]
+pub fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(1, MAX_SIZE), rows.clamp(1, MAX_SIZE))
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Hello {
     pub cols: u16,

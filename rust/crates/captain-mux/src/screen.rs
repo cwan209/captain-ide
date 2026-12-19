@@ -275,8 +275,8 @@ impl Screen {
 
     #[must_use]
     pub fn with_colors(cols: u16, rows: u16, scrollback: usize, colors: OuterColors) -> Screen {
-        let cols = cols.max(2);
-        let rows = rows.max(1);
+        let cols = cols.clamp(2, crate::proto::MAX_SIZE);
+        let rows = rows.clamp(1, crate::proto::MAX_SIZE);
         let collector = Collector {
             pending: Arc::default(),
             colors,
@@ -342,8 +342,8 @@ impl Screen {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        let cols = cols.max(2);
-        let rows = rows.max(1);
+        let cols = cols.clamp(2, crate::proto::MAX_SIZE);
+        let rows = rows.clamp(1, crate::proto::MAX_SIZE);
         if (cols, rows) == (self.cols, self.rows) {
             return;
         }
@@ -817,6 +817,16 @@ mod tests {
         let reply = String::from_utf8_lossy(&out.reply);
         assert!(reply.starts_with("\x1b[?"), "{reply:?}");
         assert!(reply.contains("]11;rgb:0000/0000/0000"), "{reply:?}");
+    }
+
+    #[test]
+    fn sizes_from_clients_are_bounded() {
+        let mut s = Screen::new(u16::MAX, u16::MAX, 0);
+        assert_eq!(s.size(), (1000, 1000));
+        s.resize(80, 24);
+        s.resize(u16::MAX, u16::MAX);
+        assert_eq!(s.size(), (1000, 1000));
+        assert_eq!(crate::proto::clamp_size(0, u16::MAX), (1, 1000));
     }
 
     #[test]

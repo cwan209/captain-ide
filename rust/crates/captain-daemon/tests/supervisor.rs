@@ -187,6 +187,43 @@ async fn force_stop_kills_the_whole_group_and_exit_is_reported() {
 }
 
 #[tokio::test]
+async fn client_sizes_are_clamped_before_the_screen_allocates() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sup, _hooks) = supervisor(dir.path());
+    let mut p = plan("cat >/dev/null", "s1");
+    p.kind = LaunchKind::Pty;
+    p.stdin_lines = None;
+    sup.start("r_1", &p).await.unwrap();
+    // A binary resize frame carries any u16: 65535 x 65535 cells would take ~100 GB.
+    let attached = sup
+        .attach("r_1", 80, 24, Box::new(Sink::default()))
+        .unwrap();
+    attached.client.resize(u16::MAX, u16::MAX);
+    let (_, cols, rows) = sup.text("r_1", 1).unwrap();
+    assert_eq!((cols, rows), (1000, 1000));
+    attached.client.resize(0, 0);
+    let (_, cols, rows) = sup.text("r_1", 1).unwrap();
+    assert_eq!(
+        (cols, rows),
+        (2, 1),
+        "zero is raised to the screen's minimum"
+    );
+    sup.resize("r_1", u16::MAX, 30);
+    let (_, cols, rows) = sup.text("r_1", 1).unwrap();
+    assert_eq!((cols, rows), (1000, 30));
+    drop(attached);
+    sup.stop(
+        "r_1",
+        StopOptions {
+            force: true,
+            ..StopOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn pty_run_types_at_its_prompt_and_answers_terminal_queries() {
     let dir = tempfile::tempdir().unwrap();
     let (sup, hooks) = supervisor(dir.path());
