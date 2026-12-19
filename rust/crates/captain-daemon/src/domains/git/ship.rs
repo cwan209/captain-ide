@@ -3,6 +3,8 @@
 //! integration branch `captain/<root>` to `origin` and opens a draft PR from it to the default
 //! branch, with the person's own git and gh logins. Leaders and workers cannot: a leader is locked
 //! read-only, and a worker's branch is only one part of the tree. Anything that fails becomes an ask.
+//! With no PR host (no origin, or one on this disk), the tree lands on the default branch instead
+//! (`land.rs`, #347).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -15,6 +17,7 @@ use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
 use super::integration::finished;
+use super::land::{Landing, has_no_origin, land};
 use super::worktrees::{Worktrees, branch_of};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
@@ -131,6 +134,10 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
+        if has_no_origin(&self.worktrees, repo_p).await {
+            self.landed(task, land(&self.worktrees, repo_p, &branch, base).await)?;
+            return Ok(None);
+        }
         let push_opts = GitOptions {
             network: true,
             ..opts
@@ -204,13 +211,15 @@ impl ShipTrees {
             .then(|| pr_url(&created.stdout))
             .flatten();
         let Some(url) = url else {
-            // An origin on this disk (a test setup, a bare repo) has no PRs: the push was the
-            // whole job, and an ask about it was noise for the person (Mac mini 12/17).
+            // An origin on this disk (a test setup, a bare repo) has no PRs: an ask about gh was
+            // noise (Mac mini 12/17), and stopping at the push left the default branch behind,
+            // so the next tree started from old code (#347). The tree lands locally instead.
             if self.worktrees.local_origin_dir(repo_p).await.is_some() {
                 self.note(
                     &task.id,
                     format!("Pushed {branch} to origin, a local repository: no PR to open."),
                 )?;
+                self.landed(task, land(&self.worktrees, repo_p, branch, base).await)?;
                 return Ok(None);
             }
             self.ask(
@@ -277,6 +286,13 @@ impl ShipTrees {
             .filter(|s| !s.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n\n"))
+    }
+
+    fn landed(&self, task: &Task, landing: Landing) -> Result<(), CaptainError> {
+        match landing {
+            Landing::Merged(note) => self.note(&task.id, note),
+            Landing::Blocked(why) => self.ask(task, &why),
+        }
     }
 
     fn note(&self, id: &str, text: String) -> Result<(), CaptainError> {
@@ -373,6 +389,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
+        let ws_dir = ws.clone();
         init_repo(&ws);
         let origin = dir.path().join("origin.git");
         sh_git(
@@ -410,6 +427,9 @@ mod tests {
             &["rev-parse", &format!("refs/heads/captain/{}", root.id)],
         );
         assert_eq!(pushed.len(), 40);
+        // #347: with no PR host the default branch moves too, so the next tree starts from it.
+        assert_eq!(sh_git(&ws_dir, &["rev-parse", "main"]), pushed);
+        assert_eq!(sh_git(&origin, &["rev-parse", "main"]), pushed);
         let asks = st
             .query(|c| c.ask_list(&captain_core::AskListParams::default()))
             .unwrap();
