@@ -318,17 +318,10 @@ impl Tasks {
         if !dry {
             Worktrees::refuse_dirty(&state, p.force == Some(true))?;
         }
-        // Branches only with --delete-branches, merged ones too: the repository is the person's
-        // (Luke's ~/repos), and a failed `git branch -D` (say, on a branch checked out there) left
-        // a cleanup job needing attention after a plain delete (12/19).
+        // Only --delete-branches removes branches, merged too: they are the person's (12/19).
         let all_branches = p.delete_branches == Some(true);
-        let branches: Vec<String> = if all_branches {
-            state
-                .merged
-                .iter()
-                .chain(&state.unmerged)
-                .cloned()
-                .collect()
+        let branches = if all_branches {
+            [state.merged.as_slice(), &state.unmerged].concat()
         } else {
             Vec::new()
         };
