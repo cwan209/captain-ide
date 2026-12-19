@@ -150,10 +150,7 @@ impl Trials {
         }
         let task_id = node.task.id.clone();
         let estimate = self.estimate_for(&resolved.variants, node.task.size)?;
-        // `--dry-run` only estimates: no IO, no row, no ask.
-        if call.opts.dry_run {
-            return Ok(json!({ "trial": null, "estimate": estimate, "ask": null }));
-        }
+        // Before the dry run returns: a preview that passes where the real start fails misleads.
         let mut first_turn = std::collections::HashMap::new();
         for v in &resolved.variants {
             let seen = self.store.query(|c| c.trial_first_turn_cost(&v.model))?;
@@ -162,6 +159,10 @@ impl Trials {
         budget::check_floors(&resolved.variants, resolved.budget_usd, |m| {
             first_turn.get(m).copied().flatten()
         })?;
+        // `--dry-run` only estimates: no IO, no row, no ask.
+        if call.opts.dry_run {
+            return Ok(json!({ "trial": null, "estimate": estimate, "ask": null }));
+        }
         let since = iso_from_ms(self.rt.clock.now_ms() - budget::DAY_MS);
         let spent = self.store.query(|c| c.trial_spent_since(&since))?;
         budget::check_daily(&cfg, spent, resolved.budget_usd)?;

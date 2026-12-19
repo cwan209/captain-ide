@@ -48,7 +48,13 @@ impl Trials {
                 // A cent of slack: Claude's figure and the cap are both rounded.
                 "overCap": cost.is_some_and(|c| c > cap + 0.005),
                 "durationSec": duration,
-                "turns": v.turns,
+                // Still running or being verified: the count so far, as the row will record it.
+                "turns": v.turns.or_else(|| {
+                    self.lock()
+                        .variants
+                        .get(&(full.trial.id.clone(), v.variant))
+                        .map(|l| l.tool_calls + 1)
+                }),
                 "asks": v.asks,
                 "diff": v.diff_files.map(|files| json!({
                     "files": files,
