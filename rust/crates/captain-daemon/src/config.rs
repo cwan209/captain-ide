@@ -25,7 +25,8 @@ pub struct DaemonConfig {
     pub test: bool,
     /// Browser shell port; `None` is off (off by default in test mode).
     pub web_port: Option<u16>,
-    /// The built browser UI: `CAPTAIN_UI_DIR`, else `ui/` beside the binary, else the repo's
+    /// The built browser UI: `CAPTAIN_UI_DIR`, else `ui/` beside the binary or beside its `bin/`
+    /// (an installed build), else the repo's
     /// `packages/ui/dist-web` when the binary runs from `rust/target/*/`.
     pub ui_dir: PathBuf,
     pub default_model: String,
@@ -86,7 +87,9 @@ impl DaemonConfig {
             user_key_path: home.join("user.key"),
             epoch_path: home.join("daemon.epoch"),
             db_path: home.join("captain.db"),
-            build_hash: get("CAPTAIN_BUILD_HASH").unwrap_or("dev").to_owned(),
+            build_hash: get("CAPTAIN_BUILD_HASH")
+                .unwrap_or(COMPILED_BUILD_HASH)
+                .to_owned(),
             test,
             web_port,
             ui_dir,
@@ -138,6 +141,12 @@ impl DaemonConfig {
     }
 }
 
+/// `CAPTAIN_BUILD_HASH` at compile time (the release build sets it), else `dev`.
+const COMPILED_BUILD_HASH: &str = match option_env!("CAPTAIN_BUILD_HASH") {
+    Some(h) => h,
+    None => "dev",
+};
+
 fn default_ui_dir() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -146,6 +155,12 @@ fn default_ui_dir() -> PathBuf {
     let beside = exe_dir.join("ui");
     if beside.is_dir() {
         return beside;
+    }
+    // An installed build: `<build>/bin/capi` with the UI in `<build>/ui` (build-rust.ts).
+    if let Some(build_ui) = exe_dir.parent().map(|d| d.join("ui"))
+        && build_ui.is_dir()
+    {
+        return build_ui;
     }
     exe_dir
         .ancestors()

@@ -2,16 +2,19 @@
 // the repository or CI: it lives on the machine Luke signs on, readable only by him.
 //
 //   node scripts/release/sign.ts keygen [--key <path>]     # once; prints the public key for install.sh
-//   node scripts/release/sign.ts sign <file> [--key <path>] # writes <file>.sig
+//   node scripts/release/sign.ts sign <file> [--key <path>] # writes <file>.sig and <file>.sshsig
 //   node scripts/release/sign.ts verify <file> --pub <base64>
 //
 // Signature format: base64 of the raw 64-byte Ed25519 signature over the file's bytes. Public key:
-// base64 of its SPKI DER, the form install.sh embeds and hands to Node's crypto.verify.
+// base64 of its SPKI DER, the form install.sh embeds. `.sshsig` is the same key's signature in
+// OpenSSH's SSHSIG envelope (sshsig.ts): install.sh checks that one with `ssh-keygen -Y verify`;
+// `capi self-update` checks the raw `.sig` itself.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
+import { sshsig } from './sshsig.ts';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -44,9 +47,11 @@ switch (cmd) {
   case 'sign': {
     if (file === undefined) throw new Error('sign <file>');
     const key = createPrivateKey(readFileSync(values.key, 'utf8'));
-    const sig = sign(null, readFileSync(file), key).toString('base64');
-    writeFileSync(`${file}.sig`, `${sig}\n`);
+    const bytes = readFileSync(file);
+    writeFileSync(`${file}.sig`, `${sign(null, bytes, key).toString('base64')}\n`);
+    writeFileSync(`${file}.sshsig`, sshsig(key, bytes));
     out(`${file}.sig`);
+    out(`${file}.sshsig`);
     break;
   }
   case 'verify': {
