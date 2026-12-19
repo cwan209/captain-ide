@@ -254,12 +254,24 @@ fn call_method(
             "--idempotency-key applies only to commands that change state",
         ));
     }
+    let previewable = captain_protocol::api::has_dry_run(&cmd.method);
+    if globals.dry_run && !previewable {
+        // Same code the daemon would answer with; refused here so the message can say what to do.
+        return Err(CaptainError::new(
+            ErrorCode::Validation,
+            format!("{} has no dry run; run it without --dry-run", cmd.method),
+        ));
+    }
     if cmd.spec.destructive && !globals.yes && !globals.dry_run {
         return Err(CaptainError::new(
             ErrorCode::ConfirmRequired,
             format!("{} is destructive and needs --yes", cmd.method),
         )
-        .with_hint("preview with --dry-run first, then repeat with --yes"));
+        .with_hint(if previewable {
+            "preview with --dry-run first, then repeat with --yes"
+        } else {
+            "repeat with --yes"
+        }));
     }
     let opts = CallOptions {
         dry_run: globals.dry_run,
@@ -269,6 +281,12 @@ fn call_method(
     let conn = connect(&ctx.env)?;
     let result = conn.call(&cmd.method, &params, &opts)?;
     print_result(ctx.out, &result, globals.json, globals.fields.as_deref());
+    if globals.dry_run && !globals.json {
+        // A preview prints the would-be record, ids included; say so, or it reads as created (#259).
+        let _ = ctx
+            .err
+            .write_all(b"dry run: nothing was changed; repeat without --dry-run to do it\n");
+    }
     if !globals.dry_run
         && let Some(next) = next_step(&cmd.method, &result)
     {

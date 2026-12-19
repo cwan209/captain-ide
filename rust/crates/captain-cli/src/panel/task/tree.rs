@@ -907,7 +907,7 @@ impl TreeView {
             KeyCode::Char('M') => self.mark_or_move(cx, &n),
             KeyCode::Char('b') => self.mark_or_block(cx, &n),
             KeyCode::Char('t') if n.phase == "draft" => {
-                Effect::error(vec!["草稿还没批准，先按 y 批准（或去 plan 页）".into()])
+                Effect::error(vec!["草稿还没批准：按 2 到 plan 页，y 按两次批准".into()])
             }
             // A verifier is a run that costs money: a stray `t` only asks.
             KeyCode::Char('t') if self.armed.as_deref() != Some(&format!("verify:{}", n.id)) => {
@@ -951,6 +951,11 @@ impl TreeView {
                 Effect::None
             }
             KeyCode::Enter => Effect::FocusAgent,
+            // A draft with no review card is approved on the plan tab (#248): say so rather than
+            // ignore the key.
+            KeyCode::Char('y') if cx.sel_node().is_some_and(|n| n.phase == "draft") => {
+                Effect::info("草稿在 plan 页批准：按 2，再按 y 两次")
+            }
             _ => self.edit_key(k, cx).unwrap_or(Effect::None),
         }
     }
@@ -1123,6 +1128,15 @@ impl View for TreeView {
         "任务"
     }
 
+    fn disarm(&mut self) {
+        self.armed = None;
+        if let Some(m) = &mut self.menu {
+            m.armed = None;
+        }
+        self.card.disarm();
+        self.asks.disarm();
+    }
+
     fn draw(&mut self, f: &mut Frame<'_>, area: Rect, cx: &Cx<'_>) {
         let rows = self.rows(cx);
         // Rows, plus the title line and the bottom border; at most half, so the detail shows.
@@ -1248,19 +1262,27 @@ impl View for TreeView {
         if self.menu.is_some() {
             return vec!["↑↓ 选".into(), "⏎ 执行".into(), "Esc 关".into()];
         }
-        let mut out: Vec<String> = vec![
-            "↑↓ 选".into(),
-            "m 操作".into(),
-            "⏎ agent".into(),
-            "+ 子任务".into(),
-            "s/o/E 大小/模型/effort".into(),
-            "M 移动".into(),
-            "b 依赖".into(),
-            "d d 删".into(),
-            "i 发消息".into(),
-            "] 下一件".into(),
-            "} 下一棵树".into(),
-        ];
+        let mut out: Vec<String> = Vec::new();
+        // First, so a narrow page does not cut it off (#248).
+        if cx.sel_node().is_some_and(|n| n.phase == "draft") {
+            out.push("2 计划页 y×2 批准".into());
+        }
+        out.extend(
+            [
+                "↑↓ 选",
+                "m 操作",
+                "⏎ agent",
+                "+ 子任务",
+                "s/o/E 大小/模型/effort",
+                "M 移动",
+                "b 依赖",
+                "d d 删",
+                "i 发消息",
+                "] 下一件",
+                "} 下一棵树",
+            ]
+            .map(String::from),
+        );
         if cx.sel_node().is_some_and(|n| n.phase != "draft") {
             out.push("t 验收".into());
         }

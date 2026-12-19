@@ -149,6 +149,17 @@ pub fn command_help(cmd: &Command) -> Result<String, CaptainError> {
         meta.summary.clone(),
         String::new(),
     ];
+    // Names and addresses a person makes up: say the rule before the daemon refuses it (#258).
+    let rules: Vec<String> = spec
+        .positional
+        .iter()
+        .filter_map(|(k, f)| value_rule(&f.base).map(|r| format!("  <{k}>  {r}")))
+        .collect();
+    if !rules.is_empty() {
+        lines.push("Arguments:".into());
+        lines.extend(rules);
+        lines.push(String::new());
+    }
     let flags: Vec<_> = spec
         .flags
         .iter()
@@ -175,12 +186,17 @@ pub fn command_help(cmd: &Command) -> Result<String, CaptainError> {
             } else {
                 format!("  → {target}")
             };
-            lines.push(format!("  --{} <{ty}>{opt}{arrow}", f.name));
+            let rule = value_rule(&f.field.base).map_or_else(String::new, |r| format!("  {r}"));
+            lines.push(format!("  --{} <{ty}>{opt}{arrow}{rule}", f.name));
         }
         lines.push(String::new());
     }
     if cmd.spec.mutates {
-        lines.push("Changes state: supports --dry-run and --idempotency-key.".into());
+        lines.push(if captain_protocol::api::has_dry_run(&cmd.method) {
+            "Changes state: supports --dry-run and --idempotency-key.".into()
+        } else {
+            "Changes state: supports --idempotency-key (no --dry-run).".into()
+        });
     }
     if cmd.spec.destructive {
         lines.push("Destructive: requires --yes.".into());
@@ -226,4 +242,17 @@ pub fn schema_of(api: &Api, filter: Option<&str>) -> Result<Value, CaptainError>
         );
     }
     Ok(json!({"protocol": PROTOCOL_VERSION, "methods": methods}))
+}
+
+/// The rule behind a string field's pattern (or each array item's), in words. Ids are left out:
+/// they are copied from other output, not typed from scratch.
+fn value_rule(schema: &Value) -> Option<&'static str> {
+    let pattern = schema
+        .get("pattern")
+        .or_else(|| schema.get("items").and_then(|i| i.get("pattern")))
+        .and_then(Value::as_str)?;
+    if pattern == "^[a-z]{1,2}_[0-9a-f]{4,32}$" {
+        return None;
+    }
+    captain_protocol::api::pattern_rule(pattern)
 }
