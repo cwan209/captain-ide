@@ -185,6 +185,29 @@ fn tree_width(cols: u16) -> u16 {
     (cols * 42 / 100).clamp(36, 70).min(cols / 2)
 }
 
+/// A bar beside the cursor's row (bright) or a commented one (accent).
+fn margin_mark(frame: &mut Frame<'_>, x: u16, y: u16, cursor: bool) {
+    let (mark, style) = if cursor {
+        (
+            "▌",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        ("▌", Style::default().fg(ACCENT))
+    };
+    frame.render_widget(
+        Paragraph::new(mark).style(style),
+        Rect {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        },
+    );
+}
+
 fn md_style(s: MdStyle) -> Style {
     let st = Style::default();
     match s {
@@ -344,17 +367,11 @@ impl PlanView {
                 PlanRow::Md {
                     segs, commented, ..
                 } => {
-                    if *commented {
-                        let mark = Rect {
-                            x: area.x - 1,
-                            y,
-                            width: 1,
-                            height: 1,
-                        };
-                        frame.render_widget(
-                            Paragraph::new("▌").style(Style::default().fg(ACCENT)),
-                            mark,
-                        );
+                    // The cursor's row gets a mark in the margin: the faint background alone
+                    // hardly showed which line `c` would comment on (#308).
+                    let cursor = focused && i == self.cursor && self.sel.is_none();
+                    if cursor || *commented {
+                        margin_mark(frame, area.x - 1, y, cursor);
                     }
                     Line::from(
                         segs.iter()
@@ -396,7 +413,7 @@ impl PlanView {
         let mut lines: Vec<Line<'static>> = Vec::new();
         self.tree_hits.clear();
         let w = usize::from(area.width);
-        for n in d.live() {
+        for n in d.ordered() {
             let pad = "  ".repeat(d.depth(&n.id));
             let open = d.open_on(&n.id);
             let badge = if open > 0 {
@@ -656,14 +673,14 @@ impl PlanView {
             };
         };
         self.sel = None;
-        let first: String = q
-            .quote
-            .split('\n')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .take(24)
-            .collect();
+        // A cut quote says so, and loses the space it was cut after (#307).
+        let line = q.quote.split('\n').next().unwrap_or("").trim();
+        let first: String = if line.chars().count() > 24 || q.quote.contains('\n') {
+            let cut: String = line.chars().take(24).collect();
+            format!("{}…", cut.trim_end())
+        } else {
+            line.to_owned()
+        };
         PlanEffect::Prompt {
             label: format!("评论「{first}」"),
             purpose: PromptFor::Comment(q),
@@ -720,7 +737,7 @@ impl PlanView {
     }
 
     fn tree_key(&mut self, d: &PlanData, key: KeyCode) -> PlanEffect {
-        let ids: Vec<&str> = d.live().map(|n| n.id.as_str()).collect();
+        let ids: Vec<&str> = d.ordered().into_iter().map(|n| n.id.as_str()).collect();
         let cur = self
             .selected(d)
             .and_then(|s| ids.iter().position(|id| *id == s.id))

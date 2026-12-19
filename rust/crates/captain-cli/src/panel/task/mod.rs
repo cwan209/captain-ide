@@ -49,6 +49,9 @@ use super::model::{Data, Node, icon_of};
 use super::sidebar::{Notice, call_options, error_lines, fit};
 use super::store::Store;
 
+/// Rows a long prompt input may take before it scrolls.
+const PROMPT_ROWS: usize = 4;
+
 /// How long a success notice stays; errors stay until Esc.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 /// Two clicks on the same cell within this are a double click.
@@ -599,7 +602,18 @@ impl Page {
                 .unwrap_or(area.height / 2)
                 .min(area.height / 2)
         });
-        let prompt_h = u16::from(self.prompt.is_some());
+        // A long input wraps onto more rows (up to a few), so its start stays in sight (#307).
+        let prompt_rows = self.prompt.as_ref().map(|p| {
+            edit::rows(
+                &format!("{}：", p.label),
+                &p.text,
+                p.cur,
+                usize::from(area.width.max(2)),
+            )
+        });
+        let prompt_h = prompt_rows.as_ref().map_or(0, |(r, _, _)| {
+            u16::try_from(r.len().min(PROMPT_ROWS)).unwrap_or(1)
+        });
         let [top_r, body_r, notice_r, prompt_r, keys_r] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
@@ -634,23 +648,8 @@ impl Page {
         if let Some(n) = &self.notice {
             f.render_widget(notice_paragraph(n), notice_r);
         }
-        if let Some(p) = &self.prompt {
-            let lead = format!("{}：", p.label);
-            let room = (prompt_r.width as usize).saturating_sub(lead.width() + 1);
-            // Long input scrolls so the cursor stays visible.
-            let (shown, at) = edit::view(&p.text, p.cur, room);
-            let x = prompt_r.x + u16::try_from(lead.width() + at).unwrap_or(0);
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(lead, Style::default().add_modifier(Modifier::BOLD)),
-                    Span::raw(shown),
-                ])),
-                prompt_r,
-            );
-            f.set_cursor_position(Position::new(
-                x.min(prompt_r.right().saturating_sub(1)),
-                prompt_r.y,
-            ));
+        if let Some(rows) = prompt_rows {
+            draw_prompt(f, rows, prompt_r);
         }
         let keys = if self.prompt.is_some() {
             "⏎ 确定  Esc 取消".to_owned()
@@ -720,6 +719,46 @@ impl Page {
         }
         f.render_widget(Paragraph::new(Line::from(spans)), r);
     }
+}
+
+/// The prompt's rows, the label bold, the cursor where the typing goes.
+fn draw_prompt(
+    f: &mut Frame<'_>,
+    (rows, lead, (crow, ccol)): (Vec<String>, Vec<usize>, (usize, usize)),
+    prompt_r: Rect,
+) {
+    // The rows around the cursor, when there are more than fit.
+    let first = (crow + 1).saturating_sub(PROMPT_ROWS);
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let lines: Vec<Line<'_>> = rows
+        .iter()
+        .zip(&lead)
+        .skip(first)
+        .take(PROMPT_ROWS)
+        .map(|(r, l)| {
+            let cut = r
+                .char_indices()
+                .scan(0usize, |w, (i, c)| {
+                    let at = *w;
+                    *w += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                    Some((i, at))
+                })
+                .find(|(_, at)| at >= l)
+                .map_or(r.len(), |(i, _)| i);
+            let (head, tail) = r.split_at(cut);
+            Line::from(vec![
+                Span::styled(head.to_owned(), bold),
+                Span::raw(tail.to_owned()),
+            ])
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), prompt_r);
+    let y = prompt_r.y + u16::try_from(crow - first).unwrap_or(0);
+    let x = prompt_r.x + u16::try_from(ccol).unwrap_or(0);
+    f.set_cursor_position(Position::new(
+        x.min(prompt_r.right().saturating_sub(1)),
+        y.min(prompt_r.bottom().saturating_sub(1)),
+    ));
 }
 
 fn draw_overlay(f: &mut Frame<'_>, o: &Overlay, r: Rect) {

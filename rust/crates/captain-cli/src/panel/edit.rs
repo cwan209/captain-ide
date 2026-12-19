@@ -86,6 +86,67 @@ pub fn view(text: &str, cur: usize, w: usize) -> (String, usize) {
     (shown, used)
 }
 
+/// `lead` then `text`, cut into rows of `width` cells (any grapheme may end a row), and the
+/// cursor's `(row, col)`: a long input wraps instead of scrolling its start out of sight (#307).
+#[must_use]
+pub fn rows(
+    lead: &str,
+    text: &str,
+    cur: usize,
+    width: usize,
+) -> (Vec<String>, Vec<usize>, (usize, usize)) {
+    let width = width.max(2);
+    let cur = cur.min(text.len());
+    let mut rows = vec![String::new()];
+    let mut lead_cells = vec![0usize];
+    let mut col = 0usize;
+    let mut at = (0, 0);
+    let put = |g: &str,
+               rows: &mut Vec<String>,
+               lead_cells: &mut Vec<usize>,
+               col: &mut usize,
+               is_lead: bool| {
+        let w = grapheme_width(g);
+        if *col + w > width {
+            rows.push(String::new());
+            lead_cells.push(0);
+            *col = 0;
+        }
+        if let Some(r) = rows.last_mut() {
+            r.push_str(g);
+        }
+        if is_lead && let Some(l) = lead_cells.last_mut() {
+            *l += w;
+        }
+        *col += w;
+    };
+    for g in lead.graphemes(true) {
+        put(g, &mut rows, &mut lead_cells, &mut col, true);
+    }
+    for (i, g) in text.grapheme_indices(true) {
+        if i == cur {
+            at = if col >= width {
+                (rows.len(), 0)
+            } else {
+                (rows.len() - 1, col)
+            };
+        }
+        put(g, &mut rows, &mut lead_cells, &mut col, false);
+    }
+    if cur >= text.len() {
+        at = if col >= width {
+            (rows.len(), 0)
+        } else {
+            (rows.len() - 1, col)
+        };
+        if at.0 == rows.len() {
+            rows.push(String::new());
+            lead_cells.push(0);
+        }
+    }
+    (rows, lead_cells, at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +175,23 @@ mod tests {
             &mut c,
             &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
         ));
+    }
+
+    #[test]
+    fn a_long_input_wraps_and_keeps_its_start() {
+        let text = "请改树：文档和示例不用等实现做完";
+        let (r, lead, at) = rows("评论：", text, text.len(), 20);
+        assert!(r[0].starts_with("评论：请改树"), "{r:?}");
+        assert_eq!(lead[0], 6);
+        assert_eq!(r.concat(), format!("评论：{text}"));
+        assert_eq!(
+            at,
+            (
+                r.len() - 1,
+                r.last()
+                    .map_or(0, |l| crate::panel::task::markdown::text_width(l))
+            )
+        );
     }
 
     #[test]
