@@ -81,6 +81,69 @@ pub fn list_processes() -> std::io::Result<Vec<ProcRow>> {
     Ok(parse_ps(&String::from_utf8_lossy(&out.stdout)))
 }
 
+/// What [`command_line`] reports for a process that has exited and waits to be reaped.
+pub const DEFUNCT: &str = "<defunct>";
+
+/// A process's full command line ([`DEFUNCT`] for a zombie), or `None` when it is gone or
+/// unreadable. Blocking.
+#[must_use]
+pub fn command_line(pid: i32) -> Option<String> {
+    if pid <= 1 {
+        return None;
+    }
+    let out = std::process::Command::new("ps")
+        .args(["-ww", "-o", "stat=,args=", "-p", &pid.to_string()])
+        .env("LC_ALL", "C")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let (stat, args) = line.split_once(char::is_whitespace)?;
+    if stat.starts_with('Z') {
+        return Some(DEFUNCT.to_owned());
+    }
+    Some(args.trim().to_owned()).filter(|a| !a.is_empty())
+}
+
+/// Whether a recorded run process is one this daemon's home started: its command line names the
+/// run's own directory (every agent gets `--settings <runDir>/…`, from the TS daemon too). A copy
+/// of the database or of `runs/` records the pids of the install it was copied from; those
+/// processes match pid and start time but name the other home's run directory, and must never be
+/// signalled from here. The start time is not required to match: Linux derives it from boot time
+/// and it can read a second apart, and a reused pid will not name this run's directory anyway.
+#[must_use]
+pub fn owned_by_run_dir(
+    proc: &ProcRef,
+    run_dir: &Path,
+    rows: &[ProcRow],
+    command: impl Fn(i32) -> Option<String>,
+) -> Ownership {
+    if !rows.iter().any(|r| r.pid == proc.pid) {
+        return Ownership::Gone;
+    }
+    let marker = run_dir.display().to_string();
+    match command(proc.pid) {
+        // Exited already: nothing to signal, and its argv is gone. Its recorded tree is still
+        // checked by pid and start time as before.
+        Some(cmd) if cmd == DEFUNCT => Ownership::Gone,
+        Some(cmd) if cmd.contains(&format!("{marker}/")) => Ownership::Ours,
+        _ => Ownership::Foreign,
+    }
+}
+
+/// See [`owned_by_run_dir`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ownership {
+    /// Started for this run by a daemon on this home: safe to signal.
+    Ours,
+    /// No live process with that pid and start time.
+    Gone,
+    /// Alive, but not this run's (another home's copy, or something reading the same pid).
+    Foreign,
+}
+
 /// The root, its descendants, and anything still in its process group. Descendants that left the
 /// group (nohup, a dev server that setsid'd) are found through ppid while their parent lives,
 /// which is why the record is refreshed every 30 s.
@@ -183,6 +246,54 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ownership_needs_a_live_pid_naming_this_run_dir() {
+        let rows = vec![ProcRow {
+            pid: 42,
+            ppid: 1,
+            pgid: 42,
+            start: "Mon Dec 18 10:00:00 2026".into(),
+        }];
+        let r = ProcRef {
+            pid: 42,
+            start: "Mon Dec 18 10:00:00 2026".into(),
+        };
+        let dir = Path::new("/h/runs/r_1");
+        let ours = |_| Some("claude --settings /h/runs/r_1/claude-settings.json".to_owned());
+        let other_home =
+            |_| Some("claude --settings /real/.captain/runs/r_1/claude-settings.json".to_owned());
+        let sibling = |_| Some("claude --settings /h/runs/r_10/claude-settings.json".to_owned());
+        assert_eq!(owned_by_run_dir(&r, dir, &rows, ours), Ownership::Ours);
+        assert_eq!(
+            owned_by_run_dir(&r, dir, &rows, other_home),
+            Ownership::Foreign
+        );
+        assert_eq!(
+            owned_by_run_dir(&r, dir, &rows, sibling),
+            Ownership::Foreign
+        );
+        assert_eq!(
+            owned_by_run_dir(&r, dir, &rows, |_| None),
+            Ownership::Foreign
+        );
+        assert_eq!(
+            owned_by_run_dir(&r, dir, &rows, |_| Some(DEFUNCT.to_owned())),
+            Ownership::Gone
+        );
+        let gone = ProcRef {
+            pid: 43,
+            start: "Mon Dec 18 10:00:00 2026".into(),
+        };
+        assert_eq!(owned_by_run_dir(&gone, dir, &rows, ours), Ownership::Gone);
+    }
+
+    #[test]
+    fn command_line_reads_this_process() {
+        let me = i32::try_from(std::process::id()).unwrap();
+        assert!(command_line(me).is_some());
+        assert_eq!(command_line(1_i32 - 2), None);
+    }
 
     #[allow(clippy::similar_names)]
     fn row(pid: i32, ppid: i32, pgid: i32) -> ProcRow {

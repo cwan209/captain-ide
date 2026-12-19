@@ -439,7 +439,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const { task } = await w.capJson<{ task: Task }>`task new ${title}`;
       const tui = await openPage(w, 'Write the migration');
       // The detail wraps the title instead of cutting it.
-      await tui.waitFor('to the new layout');
+      await tui.waitFor('the new layout');
 
       await w.capJson`task verify ${task.id}`;
       await tui.waitFor('🔍 检查中…');

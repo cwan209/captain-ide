@@ -893,3 +893,29 @@ fn keyboard_copy_mode_copies_a_word() {
     o.send("echo back-to-shell\r");
     o.wait_for("typing works", |s| s.iter().any(|l| l == "back-to-shell"));
 }
+
+#[test]
+fn panes_that_ask_hear_focus_in_and_out() {
+    // A program that turned on focus reporting (DECSET 1004) and names what it hears.
+    let script = r"import os,tty
+tty.setraw(0)
+os.write(1,b'\x1b[?1004hready\r\n')
+while True:
+    b=os.read(0,64)
+    if b'\x1b[I' in b: os.write(1,b'FOCUS-IN\r\n')
+    if b'\x1b[O' in b: os.write(1,b'FOCUS-OUT\r\n')
+";
+    let mut o = Outer::start(&["python3", "-c", script]);
+    o.wait_for("program ready", |s| s.iter().any(|l| l.contains("ready")));
+    // It has focus when it asks: told at once.
+    o.wait_for("told it has focus", |s| {
+        s.iter().any(|l| l.contains("FOCUS-IN"))
+    });
+    // Split: the new pane takes focus, the program loses it.
+    o.send("\x02%");
+    o.wait_for("focus out", |s| s.iter().any(|l| l.contains("FOCUS-OUT")));
+    o.send("\x02o");
+    o.wait_for("focus in again", |s| {
+        s.iter().filter(|l| l.contains("FOCUS-IN")).count() == 2
+    });
+}

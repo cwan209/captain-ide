@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Ask, AskTree, Task, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
 
 afterEach(closeAllWorlds);
@@ -72,6 +72,8 @@ describe.skipIf(!realDaemonAvailable())(
         result: 'fail',
       });
 
+      // The Rust capi's v2 TUI walks the same review in tui-v2/review-trees.test.ts.
+      if (CLI_IMPL === 'rust') return;
       const tui = ptyCapi(w, ['tui']);
       await tui.waitFor('▾ 修登录重试 · 2');
       await tui.waitFor('▾ Wiki import · 1');
