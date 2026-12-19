@@ -407,13 +407,26 @@ impl Sidebar {
                 .unwrap_or(area.height / 2)
                 .min(area.height / 2)
         });
-        let [list_r, asks_r, notice_r, keys_r] = Layout::vertical([
+        // Captain's pane is its real terminal: its model and last checkpoint read here (T3).
+        let captain = d
+            .captain
+            .as_ref()
+            .map(|c| pack(&c.parts(now_s()), usize::from(area.width)));
+        let captain_h = captain
+            .as_ref()
+            .map_or(0, |c| u16::try_from(c.len().min(3)).unwrap_or(1));
+        let [list_r, asks_r, notice_r, captain_r, keys_r] = Layout::vertical([
             Constraint::Min(3),
             Constraint::Length(asks_h),
             Constraint::Length(notice_h),
+            Constraint::Length(captain_h),
             Constraint::Length(1),
         ])
         .areas(area);
+        if let Some(c) = captain {
+            let lines: Vec<Line<'_>> = c.into_iter().map(Line::raw).collect();
+            f.render_widget(Paragraph::new(lines), captain_r);
+        }
         self.draw_list(f, d, list_r);
         if asks_h > 0 {
             draw_asks(f, d, &asks, asks_r);
@@ -681,8 +694,45 @@ pub fn call_options(confirmed: bool) -> CallOptions {
     }
 }
 
+/// Joins `parts` with ` · ` into lines no wider than `width`, breaking only between parts.
+fn pack(parts: &[String], width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for p in parts {
+        match lines.last_mut() {
+            Some(l) if l.width() + 3 + p.width() <= width => {
+                l.push_str(" · ");
+                l.push_str(p);
+            }
+            _ => lines.push(p.clone()),
+        }
+    }
+    lines
+}
+
+fn now_s() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn captain_line_breaks_between_parts() {
+        let parts: Vec<String> = ["captain 💤", "opus", "checkpoint 刚刚"]
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect();
+        assert_eq!(
+            super::pack(&parts, 32),
+            ["captain 💤 · opus", "checkpoint 刚刚"]
+        );
+        assert_eq!(
+            super::pack(&parts, 80),
+            ["captain 💤 · opus · checkpoint 刚刚"]
+        );
+    }
+
     use super::*;
     use crate::panel::model::{Badges, Node};
     use captain_protocol::ErrorCode;

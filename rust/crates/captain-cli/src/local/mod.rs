@@ -5,6 +5,7 @@
 pub mod attach;
 pub mod daemon;
 pub mod hook;
+pub mod open;
 pub mod tui;
 
 use captain_protocol::CaptainError;
@@ -40,6 +41,12 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         summary: "Put a run's terminal in this one (raw passthrough). Ctrl+] detaches; the agent keeps running.",
         usage: attach::USAGE,
         run: attach::run,
+    },
+    LocalCommand {
+        path: &["open"],
+        summary: "Open the browser version with a one-time login link (--print only prints it).",
+        usage: open::USAGE,
+        run: open::run,
     },
     LocalCommand {
         path: &["panel"],
