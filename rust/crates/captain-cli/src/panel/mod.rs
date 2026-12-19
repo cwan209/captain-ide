@@ -4,11 +4,13 @@
 //! - `sidebar`: tasks, Needs you, actions (ratatui).
 //! - `captain`: Captain's own terminal, following it across checkpoints and restarts.
 //! - `agent <task>`: the terminal of whichever run is working on a task, following it as runs change.
+//! - `task <root> [--select <node>]`: the task page (tree, detail, plan, code), left of the agent.
 
 pub mod follow;
 pub mod model;
 pub mod sidebar;
 pub mod store;
+pub mod task;
 
 use std::time::{Duration, Instant};
 
@@ -33,7 +35,7 @@ use crate::args::{GlobalOpts, usage};
 use sidebar::{Effect, Key, Notice, Pending, Sidebar, call_options, error_lines};
 use store::Store;
 
-pub const USAGE: &str = "capi panel sidebar | captain | agent <task>   (run inside capi tui panes)";
+pub const USAGE: &str = "capi panel sidebar | captain | agent <task> | task <task> [--select <node>]   (run inside capi tui panes)";
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
     match args.first().map(String::as_str) {
@@ -45,6 +47,13 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 .ok_or_else(|| usage("which task?").with_hint(USAGE))?;
             follow::follow(&ctx.env, &follow::Place::Agent(task.clone()))
         }
+        Some("task") => match &args[1..] {
+            [root] => task::run(ctx.env.clone(), root.clone(), None),
+            [root, flag, node] if flag == "--select" => {
+                task::run(ctx.env.clone(), root.clone(), Some(node.clone()))
+            }
+            _ => Err(usage("which task?").with_hint(USAGE)),
+        },
         _ => Err(usage("which panel?").with_hint(USAGE)),
     }
 }
@@ -151,7 +160,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             Effect::OpenTask(id) => {
                 if let Some(socket) = &mux {
                     let title = data.node(&id).map_or(id.as_str(), |n| n.title.as_str());
-                    if let Err(e) = crate::local::tui::open_task_window(socket, &id, title) {
+                    if let Err(e) = crate::local::tui::open_task_window(socket, &id, title, None) {
                         ui.notice = Some(Notice {
                             lines: vec![format!("打不开任务窗口：{e}")],
                             error: true,
