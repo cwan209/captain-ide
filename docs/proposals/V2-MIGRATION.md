@@ -14,8 +14,9 @@
   还没实现（PR #214，等 Luke 的安全审查）。另外一处是设计内的：Captain 恢复成真终端（不带 `-p`），见 V2-RUST §5。
 - **Captain 能恢复**：两边都用同一个 session（`--resume <id>`，cwd `~/repos`），session 文件在 `~/.claude/projects/-Users-lukewang-repos/`，
   这个目录在 `~/.claude.json` 里已信任（Rust 终端模式的 Captain 需要信任，TS 无头模式不需要）。
-- **回退可行**：Rust 目前没有自己的迁移（0017 起还没编号），所以 TS 直接能打开 Rust 用过的库，查询结果和没切过一样。
-  Rust 一旦加了 0017+，回退就只能靠还原备份（§5）。
+- **回退可行，但从 12/19 起要多一步**：上面的演练时 Rust 还没有自己的迁移。M5 模型实验加了第一个 Rust 专有迁移
+  `0017_trials`（`trials`、`trial_variants`、`trial_results` 三张表，`runs` 加 `trial_id`、`variant` 两列），TS 会拒绝 v17 的库。
+  回退要么还原切换前的备份（切换后的改动丢失），要么先把 0017 摘掉（只丢实验数据），见 §5。
 - **没碰真东西**：64 个 git 仓库前后 status/worktree/refs/stash 完全一致；git 只调用过 `rev-parse`，被拒的写操作 0 次；`gh` 0 次；
   Luke 的 daemon 和 Captain 一直在跑，没被打断。
 
@@ -103,6 +104,15 @@ Luke 现在的安装不是发布包，而是 LaunchAgent `dev.captain.daemon` �
 1. `launchctl bootout gui/$UID/dev.captain.daemon` 停 Rust，删掉它写的 plist（不要用会清数据的卸载命令）。
 2. **Rust 没加迁移时**（现在如此）：直接恢复第 3 步备份的 plist，`launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.captain.daemon.plist`，
    `~/.local/bin/capi` 指回 TS。切换后产生的数据都保留（演练里 TS 读 Rust 用过的库，结果一致）。
-3. **Rust 已有 0017+ 迁移时**：TS 会拒绝更新的库，必须先把第 3 步的备份拷回 `~/.captain/captain.db`（删掉 `-wal`/`-shm`），
-   切换后的改动会丢。
+3. **Rust 已有 0017+ 迁移时**（12/19 起如此，0017 = 模型实验）：TS 会拒绝更新的库。两条路：
+   - **保留切换后的改动（推荐）**：0017 只新增，摘掉它就回到 v16。daemon 停着时先 `capi db backup` 留一份，然后
+     ```sh
+     sqlite3 ~/.captain/captain.db "BEGIN;
+       ALTER TABLE runs DROP COLUMN trial_id; ALTER TABLE runs DROP COLUMN variant;
+       DROP TABLE trial_variants; DROP TABLE trials; DROP TABLE trial_results;
+       PRAGMA user_version = 16; COMMIT;"
+     ```
+     丢的只是实验记录（实验分支 `captain/<task>-try-<k>` 留在仓库里）。`DROP COLUMN` 要 SQLite 3.35+（macOS 自带的够）。
+     以后再加 0018+，这段要跟着补。
+   - **整库还原**：把第 3 步的备份拷回 `~/.captain/captain.db`（删掉 `-wal`/`-shm`），切换后的改动会丢。
 4. Captain 回到无头模式，用同一个 session resume。

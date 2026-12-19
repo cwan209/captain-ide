@@ -65,8 +65,15 @@ function apply(db: Db, e: Event): void {
       }
       return;
     }
+    // Trials (protocol 1.19) are Rust only: this daemon refuses the schema that holds them.
     case 'task.logged':
     case 'plan.picked':
+    case 'trial.started':
+    case 'trial.updated':
+    case 'trial.variant_ended':
+    case 'trial.done':
+    case 'trial.stopped':
+    case 'trial.picked':
       // A pick is recorded for history; the moves and archives it caused are their own events.
       return;
     case 'plan.prose_set':
