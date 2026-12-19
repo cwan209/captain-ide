@@ -94,6 +94,16 @@ async function click(tui: PtyProcess, text: string): Promise<void> {
   await sleep(300);
 }
 
+/** Two clicks inside the page's 400 ms double-click window. */
+function doubleClick(tui: PtyProcess, text: string): void {
+  const { x, y } = tui.at(text);
+  const pos = `${String(x + 1)};${String(y + 1)}`;
+  tui.write(`\x1b[<0;${pos}M\x1b[<0;${pos}m\x1b[<0;${pos}M\x1b[<0;${pos}m`);
+}
+
+/** What a run's own terminal shows (`capi run screen`), to tell whose pane the TUI shows. */
+const RunScreenSchema = envelope(z.object({ text: z.string() }).loose());
+
 /** The tree row marked as selected on the task page. */
 const selectedRow = (tui: PtyProcess) =>
   tui
@@ -356,8 +366,8 @@ export async function runTuiJourneyV2(
         if (runId === '') throw new Error('no run started for "Say hello"');
         // The window's agent pane follows the main task (its lead) until a node is double-clicked:
         // then it shows that node's run and takes the keyboard.
-        await click(t, 'Say hello');
-        await click(t, 'Say hello');
+        doubleClick(t, 'Say hello');
+        await sleep(800);
         await until('"Say hello" to answer in its agent pane', AGENT_REPLY_MS, async () => {
           const r = (await runsOf()).find((x) => x.id === runId);
           const sc2 = t.screen();
@@ -366,6 +376,10 @@ export async function runTuiJourneyV2(
             : { seen: `${JSON.stringify(r)}\n${sc2}` };
         });
         ctx.note(`screen:\n${t.screen()}`);
+        const own = RunScreenSchema.parse(
+          JSON.parse(await app.capi(['run', 'screen', runId, '--lines', '80', '--json'])),
+        ).data.text;
+        ctx.note(`$ capi run screen ${runId} (the "Say hello" run)\n${own.slice(-1500)}`);
       },
     );
 
@@ -377,12 +391,21 @@ export async function runTuiJourneyV2(
         expect: `The agent pane shows the typed message and the agent's answer ${echo.want}.`,
       },
       ['run-node'],
-      async () => {
+      async (ctx) => {
         const t = need();
         await type(t, echoMessage(sc));
         await sleep(300);
         t.write(ENTER);
         await t.waitFor((s) => answerPattern(echo).test(s), AGENT_REPLY_MS);
+        // The pane must have been "Say hello"'s own terminal: its run saw the message and answered.
+        const own = RunScreenSchema.parse(
+          JSON.parse(await app.capi(['run', 'screen', runId, '--lines', '80', '--json'])),
+        ).data.text;
+        ctx.note(`$ capi run screen ${runId} (the "Say hello" run)\n${own.slice(-1500)}`);
+        if (!answerPattern(echo).test(own))
+          throw new Error(
+            'the answer is on screen, but not in the "Say hello" run: the pane showed another run',
+          );
       },
     );
 
