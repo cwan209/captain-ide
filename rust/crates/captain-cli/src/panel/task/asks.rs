@@ -63,6 +63,11 @@ pub struct NeedsYou {
     pub stepped: Option<String>,
     /// The ask whose card is unfolded (`e`).
     pub expanded: Option<String>,
+    /// Rows scrolled down in a card taller than its room (`PgDn`/`PgUp`), with the ask it is for,
+    /// so a long permission command can be read to the end before allowing it.
+    pub scroll: Option<(String, usize)>,
+    /// The last scroll row the drawn card allowed, so `PgUp` after overshooting moves at once.
+    scroll_max: std::cell::Cell<usize>,
     pub input: Option<Input>,
     /// `t` pressed once on this node: a second `t` starts the verifier (a run that costs money,
     /// so stray typing on the page only asks).
@@ -251,6 +256,16 @@ impl NeedsYou {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
             return None;
+        }
+        if let (KeyCode::PageDown | KeyCode::PageUp, Some(a)) = (k.code, self.card_ask(d, sel)) {
+            let at = self.scrolled(&a.id);
+            let at = if k.code == KeyCode::PageDown {
+                (at + 5).min(self.scroll_max.get())
+            } else {
+                at.saturating_sub(5)
+            };
+            self.scroll = Some((a.id.clone(), at));
+            return Some(Effect::None);
         }
         let KeyCode::Char(c) = k.code else {
             self.verify_armed = None;
@@ -465,6 +480,13 @@ impl NeedsYou {
         h.min(room)
     }
 
+    fn scrolled(&self, ask: &str) -> usize {
+        self.scroll
+            .as_ref()
+            .filter(|(id, _)| id == ask)
+            .map_or(0, |(_, n)| *n)
+    }
+
     fn message_height(&self) -> u16 {
         if self
             .input
@@ -523,12 +545,16 @@ impl NeedsYou {
         let lines = wrap_lines(&lines, width);
         let wrapped = lines.len();
         let expanded = self.expanded.as_deref() == Some(a.id.as_str());
-        let fold = if wrapped > inner_h {
-            " · e 展开"
+        self.scroll_max.set(wrapped.saturating_sub(inner_h));
+        let top = self.scrolled(&a.id).min(self.scroll_max.get());
+        let fold = if wrapped > inner_h && !expanded {
+            format!(" · e 展开 · PgDn 下翻 {}/{wrapped}", top + inner_h)
+        } else if wrapped > inner_h {
+            format!(" · PgDn 下翻 {}/{wrapped} · e 收起", top + inner_h)
         } else if expanded {
-            " · e 收起"
+            " · e 收起".into()
         } else {
-            ""
+            String::new()
         };
         let block = Block::default()
             .borders(Borders::ALL)
@@ -543,7 +569,10 @@ impl NeedsYou {
             height: inner.height.saturating_sub(1),
             ..inner
         };
-        f.render_widget(Paragraph::new(lines), body_r);
+        f.render_widget(
+            Paragraph::new(lines).scroll((u16::try_from(top).unwrap_or(u16::MAX), 0)),
+            body_r,
+        );
         let last = Rect {
             y: inner.y + inner.height.saturating_sub(1),
             height: 1,
@@ -828,6 +857,32 @@ mod tests {
             json!({"id": "a_1", "decision": "deny", "message": "不许"})
         );
         assert!(ny.input.is_none());
+    }
+
+    #[test]
+    fn a_long_permission_scrolls_to_its_last_line() {
+        let body: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+        let d = data(vec![(
+            "t_1",
+            vec![ask("a_1", "t_2", "permission", &body.join("\n"))],
+        )]);
+        let t2 = d.node("t_2").unwrap().clone();
+        let mut ny = NeedsYou::default();
+        let out = screen(&ny, &d, &t2, 50, 8);
+        assert!(out.contains("PgDn 下翻 5/"), "{out}");
+        assert!(!out.contains("line 20"), "{out}");
+        for _ in 0..9 {
+            assert_eq!(
+                ny.key(&d, &t2, "t_1", &code(KeyCode::PageDown)),
+                Some(Effect::None)
+            );
+        }
+        let out = screen(&ny, &d, &t2, 50, 8);
+        assert!(out.contains("line 20"), "stops at the end: {out}");
+        assert!(out.contains("y 允许"), "keys stay: {out}");
+        ny.key(&d, &t2, "t_1", &code(KeyCode::PageUp));
+        let out = screen(&ny, &d, &t2, 50, 8);
+        assert!(!out.contains("line 20"), "{out}");
     }
 
     #[test]
