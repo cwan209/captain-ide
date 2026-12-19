@@ -37,7 +37,7 @@ describe.skipIf(!realDaemonAvailable())(
       const w = await world({ agents: { worker: 'idle', captain: 'captain-relay' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Write the config'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
 
       const text = 'You may write outside the repo.\nSecond line stays in the same message.';
       const sent = await w.capJson<{ outcome: string }>`run send ${run.id} --text ${text}`;

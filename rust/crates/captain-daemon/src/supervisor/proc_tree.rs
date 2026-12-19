@@ -221,7 +221,8 @@ pub fn signal_group(pgid: i32, sig: Signal) {
 }
 
 /// Kill recorded processes that are still the same processes (pid and start time match):
-/// SIGTERM, wait, then SIGKILL whatever is left. Returns the pids that were still alive.
+/// SIGTERM, wait up to `grace` for them to go, then SIGKILL whatever is left. Returns the pids that
+/// were still alive.
 pub async fn kill_recorded<F>(refs: &[ProcRef], grace: Duration, list: F) -> Vec<i32>
 where
     F: Fn() -> std::io::Result<Vec<ProcRow>> + Send + Sync + Clone + 'static,
@@ -248,12 +249,22 @@ where
     for pid in &first {
         signal(*pid, Signal::SIGTERM);
     }
-    tokio::time::sleep(grace).await;
-    for pid in alive(list).await {
+    // Startup waits on this (reconcile after a crash), so stop waiting once they are gone: a fixed
+    // sleep held every restart with live agents for the whole grace.
+    let deadline = tokio::time::Instant::now() + grace;
+    let mut left = first.clone();
+    while !left.is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(KILL_POLL.min(grace)).await;
+        left = alive(list.clone()).await;
+    }
+    for pid in left {
         signal(pid, Signal::SIGKILL);
     }
     first
 }
+
+/// How often `kill_recorded` looks whether the processes it sent SIGTERM have gone.
+const KILL_POLL: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 mod tests {
@@ -403,5 +414,27 @@ mod tests {
         let killed = kill_recorded(&[me], Duration::from_millis(10), list_processes).await;
         assert_eq!(killed, vec![pid]);
         assert!(!child.wait().unwrap().success());
+    }
+
+    #[tokio::test]
+    async fn returns_once_the_processes_are_gone_not_after_the_whole_grace() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let rows = list_processes().unwrap();
+        let me = rows.iter().find(|r| r.pid == pid).unwrap().as_ref();
+        // Reaped as soon as it exits, as the orphans of a crashed daemon are.
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+        let started = std::time::Instant::now();
+        let killed = kill_recorded(&[me], Duration::from_secs(20), list_processes).await;
+        assert_eq!(killed, vec![pid]);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(!reaper.join().unwrap().success());
     }
 }
