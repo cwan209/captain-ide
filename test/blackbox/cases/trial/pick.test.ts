@@ -104,8 +104,18 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout
     expect(commits.items.length).toBeGreaterThan(0);
     expect(commits.items.every((c) => c.runId === after.pickedRunId)).toBe(true);
 
-    // Changing the pick: variant 2 goes back to its branch, variant 1 comes in.
+    // Changing the pick: variant 2 goes back to its branch, variant 1 comes in, and with it only
+    // variant 1's run and commits are the task's.
     await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'second thoughts'}`;
+    const again = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    expect(again.pickedRunId).toBeTruthy();
+    expect(again.pickedRunId).not.toBe(after.pickedRunId);
+    const now = await w.capJson<{
+      items: { sha: string; runId: string | null }[];
+    }>`task commits ${task.id}`;
+    expect(now.items.length).toBeGreaterThan(0);
+    expect(now.items.every((c) => c.runId === again.pickedRunId)).toBe(true);
+    expect(now.items.map((c) => c.sha)).toContain(git(own, 'rev-parse', 'HEAD'));
     expect(branches(w)).toEqual([`captain/${task.id}`, `captain/${task.id}-try-2`]);
     expect(git(own, 'log', '-1', '--format=%s')).toContain('trial work');
 
@@ -139,6 +149,38 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout
     // History for stats outlives the task.
     expect((await w.capJson<{ groups: unknown[] }>`trial stats`).groups).toHaveLength(2);
     expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('a pick that has shipped can no longer change', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'trial-work', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task, id } = await doneTrial(w);
+    await w.capJson`trial pick ${id} --variant ${'2'} --reason ${'cheapest'}`;
+    // Done on the variant's pass, the task goes out: its branch is pushed for a PR.
+    const end = Date.now() + 30_000;
+    const pushed = () => {
+      try {
+        git(w.repo, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/captain/${task.id}`);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    while (!pushed()) {
+      if (Date.now() > end) throw new Error('the picked branch was never pushed');
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const r = await w.cap`trial pick ${id} --variant ${'1'} --reason ${'too late'} --json`;
+    expect(r.code).not.toBe(0);
+    expect(r.stdout + r.stderr).toContain('pushed to origin');
+    // Nothing moved: variant 2 is still the task's.
+    const t = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    const shown = await w.capJson<{ pickedVariant: number }>`trial show ${id}`;
+    expect(shown.pickedVariant).toBe(2);
+    expect(t.intent).toBe('done');
   });
 
   test('deleting a task with an unpicked trial removes every variant', async () => {
