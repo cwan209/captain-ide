@@ -13,7 +13,7 @@ use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams, V
 use captain_protocol::CaptainError;
 use regex::Regex;
 
-use super::cmd::{GhOptions, git, run_gh};
+use super::cmd::{GhOptions, GitOptions, git, run_gh};
 use super::integration::finished;
 use super::worktrees::{Worktrees, branch_of};
 use crate::bus::Subscription;
@@ -114,7 +114,7 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         let repo_p = Path::new(repo);
-        let opts = self.worktrees.git_options();
+        let opts = self.worktrees.git_options(repo_p);
         let branch = branch_of(&task.id);
         let default = self.worktrees.default_ref(repo_p).await;
         let base = default.strip_prefix("refs/heads/").unwrap_or(&default);
@@ -131,10 +131,14 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
+        let push_opts = GitOptions {
+            network: true,
+            ..opts
+        };
         let pushed = Box::pin(git(
             repo_p,
             &["push", "origin", &format!("{branch}:{branch}")],
-            &opts,
+            &push_opts,
         ))
         .await;
         if pushed.code != 0 {
@@ -160,6 +164,7 @@ impl ShipTrees {
     ) -> Result<Option<String>, CaptainError> {
         let gh = GhOptions {
             cwd: Some(repo_p),
+            git_pin: self.worktrees.git_options(repo_p).pin,
             ..GhOptions::default()
         };
         let existing = Box::pin(run_gh(

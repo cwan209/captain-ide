@@ -88,6 +88,12 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // The page has the selected subtask; the agent pane under it shows that subtask's terminal.
       expect(page).toContain('复现 bug');
 
+      // One y only asks (Luke 12/19): stray typing cannot allow a permission.
+      tui.write('y');
+      await tui.waitFor('再按一次 y 允许');
+      expect(
+        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${child.id}`).items[0]?.state,
+      ).toBe('open');
       tui.write('y');
       await tui.waitFor('允许：好了');
       const answered = await until(async () => {

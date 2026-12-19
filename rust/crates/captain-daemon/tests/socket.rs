@@ -258,6 +258,136 @@ async fn hello_is_checked() {
     d.stop().await;
 }
 
+/// One live Captain run with a known token, and a terminal host that records who typed.
+#[derive(Default)]
+struct OneTerminal {
+    attaches: std::sync::Mutex<Vec<String>>,
+    input: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+const RUN: &str = "r_11111111111111111111111111111111";
+const RUN_TOKEN: &str = "run-token-0123456789";
+
+impl captain_daemon::caller::RunTokens for OneTerminal {
+    fn verify(&self, run_id: &str, token: &str) -> Option<captain_daemon::CallerRun> {
+        (run_id == RUN && token == RUN_TOKEN).then(|| captain_daemon::CallerRun {
+            id: RUN.into(),
+            role: captain_protocol::Role::Captain,
+            task_id: None,
+        })
+    }
+}
+
+impl captain_daemon::RunRegistry for OneTerminal {
+    fn live_count(&self) -> usize {
+        1
+    }
+}
+
+struct Typed(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl captain_daemon::terminal::TerminalClient for Typed {
+    fn input(&self, bytes: &[u8]) {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+    }
+    fn resize(&self, _: u16, _: u16) {}
+}
+
+impl captain_daemon::terminal::TerminalHost for OneTerminal {
+    fn attach(
+        &self,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+        _: Box<dyn captain_daemon::terminal::TerminalSink>,
+    ) -> Option<captain_daemon::terminal::Attached> {
+        self.attaches.lock().unwrap().push(run_id.to_owned());
+        Some(captain_daemon::terminal::Attached {
+            snapshot: captain_daemon::terminal::encode_snapshot("", cols, rows),
+            pending: vec![],
+            client: Box::new(Typed(Arc::clone(&self.input))),
+        })
+    }
+}
+
+#[tokio::test]
+async fn only_the_user_attaches_to_a_run_terminal() {
+    let host = Arc::new(OneTerminal::default());
+    let plugged = Arc::clone(&host);
+    let d = start(move |rt, _| {
+        rt.plug_runs(Arc::clone(&plugged) as Arc<dyn captain_daemon::RunRegistry>)
+            .unwrap();
+        rt.plug_terminals(plugged as Arc<dyn captain_daemon::terminal::TerminalHost>)
+            .unwrap();
+    })
+    .await;
+    let key = std::fs::read_to_string(d.home.join("user.key")).unwrap();
+    let terminal = |credential: Option<Value>| {
+        let mut hello = json!({
+            "t": "hello", "protocol": PROTOCOL_VERSION, "buildHash": "x",
+            "client": { "kind": "cli", "version": "0" }, "mode": "terminal",
+        });
+        if let Some(c) = credential {
+            hello["credential"] = c;
+        }
+        hello
+    };
+    let attach = json!({ "t": "attach", "runId": RUN, "cols": 80, "rows": 24 });
+
+    // No credential (external), and an agent's own run token: welcome, then attach is refused.
+    for credential in [
+        None,
+        Some(json!({ "kind": "run", "runId": RUN, "token": RUN_TOKEN })),
+    ] {
+        let mut c = Client::connect(&d.socket).await;
+        c.send(&terminal(credential)).await;
+        assert_eq!(c.recv().await.unwrap()["t"], "welcome");
+        // The keystrokes ride in the same write as the attach, as a client in a hurry would.
+        let mut bytes = encode_frame(&attach).unwrap();
+        bytes.extend(
+            captain_protocol::terminal::encode_terminal_frame(
+                captain_protocol::terminal::TerminalFrameType::Input,
+                b"rm -rf ~\r",
+            )
+            .unwrap(),
+        );
+        c.sock.write_all(&bytes).await.unwrap();
+        let r = c.recv().await.unwrap();
+        assert_eq!(r["t"], "reject", "{r}");
+        assert_eq!(r["error"]["code"], "forbidden", "{r}");
+        assert!(c.recv().await.is_none(), "closed after reject");
+    }
+    assert!(host.attaches.lock().unwrap().is_empty());
+    assert!(host.input.lock().unwrap().is_empty());
+
+    // The user key attaches and types.
+    let mut c = Client::connect(&d.socket).await;
+    c.send(&terminal(Some(
+        json!({ "kind": "user", "key": key.trim() }),
+    )))
+    .await;
+    assert_eq!(c.recv().await.unwrap()["t"], "welcome");
+    let mut bytes = encode_frame(&attach).unwrap();
+    bytes.extend(
+        captain_protocol::terminal::encode_terminal_frame(
+            captain_protocol::terminal::TerminalFrameType::Input,
+            b"ls\r",
+        )
+        .unwrap(),
+    );
+    c.sock.write_all(&bytes).await.unwrap();
+    for _ in 0..200 {
+        if !host.input.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(*host.attaches.lock().unwrap(), vec![RUN.to_owned()]);
+    assert_eq!(*host.input.lock().unwrap(), b"ls\r".to_vec());
+    drop(c);
+    d.stop().await;
+}
+
 #[tokio::test]
 async fn one_daemon_per_home() {
     let d = start(|_, _| {}).await;

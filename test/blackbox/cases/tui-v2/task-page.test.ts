@@ -587,15 +587,25 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write('\x1b[D\x1b[D ');
       await tui.waitFor('> Solo 任务');
       tui.write('\r');
+      // #248: approving needs a brief and acceptance criteria, so the form asks for them.
+      await tui.waitFor('要做什么（brief');
+      tui.write('写一个脚本\r');
+      await tui.waitFor('怎样算完成（验收标准');
+      tui.write('脚本能跑\r');
       // Its window opens on the page, the draft selected.
       await tui.waitFor('▸ 📝 Solo 任务');
       await tui.waitFor('1 任务');
       const solo = (await tree(w)).nodes.find((t) => t.title === 'Solo 任务');
       if (!solo) throw new Error('Solo 任务 was not created');
       expect(solo.phase).toBe('draft');
+      const full = await getTask(w, solo.id);
+      expect([full.brief, full.acceptance]).toEqual(['写一个脚本', '脚本能跑']);
 
+      // The page says where a draft is approved: y here and t both point to the plan tab.
+      tui.write('y');
+      await tui.waitFor('草稿在 plan 页批准：按 2，再按 y 两次');
       tui.write('t');
-      await tui.waitFor('草稿还没批准，先按 y 批准');
+      await tui.waitFor('草稿还没批准：按 2 到 plan 页，y 按两次批准');
       tui.write('m');
       const menu = await tui.waitFor('加子任务…');
       expect(menu).not.toContain('启动 run');

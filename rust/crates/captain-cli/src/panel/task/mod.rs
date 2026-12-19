@@ -212,6 +212,10 @@ pub trait View: std::fmt::Debug {
     fn typing(&self) -> bool {
         false
     }
+    /// The frame took input the view never saw (Esc that only cleared a notice, another tab, a
+    /// prompt or overlay): drop any half-done press-twice action (#247). A lone second press
+    /// later must only ask again.
+    fn disarm(&mut self) {}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,6 +381,7 @@ impl Page {
         }
         if k.code == KeyCode::Esc && self.notice.is_some() {
             self.notice = None;
+            self.disarm();
             return out;
         }
         let typing = self.views.get(self.tab).is_some_and(|v| v.typing());
@@ -407,6 +412,9 @@ impl Page {
 
     pub fn mouse(&mut self, kind: Mouse, col: u16, row: u16, d: &Data) -> Vec<Out> {
         let mut out = Vec::new();
+        if !self.body.contains(Position::new(col, row)) {
+            self.disarm();
+        }
         if row == 0 && kind == Mouse::Click {
             if let Some(i) = self
                 .tab_hits
@@ -458,7 +466,14 @@ impl Page {
         out
     }
 
+    fn disarm(&mut self) {
+        for v in &mut self.views {
+            v.disarm();
+        }
+    }
+
     fn switch(&mut self, i: usize, d: &Data, out: &mut Vec<Out>) {
+        self.disarm();
         self.tab = i;
         let sel = self.sel(d).to_owned();
         let cx = Cx {
@@ -534,6 +549,7 @@ impl Page {
                 tag,
                 initial,
             } => {
+                self.disarm();
                 self.prompt = Some(Prompt {
                     label,
                     tag,
@@ -544,6 +560,7 @@ impl Page {
             }
             Effect::Notice(n) => self.notice = Some(n),
             Effect::Overlay { title, lines, diff } => {
+                self.disarm();
                 self.overlay = Some(Overlay {
                     title,
                     lines,

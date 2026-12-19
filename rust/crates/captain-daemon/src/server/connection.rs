@@ -12,7 +12,7 @@ use captain_protocol::terminal::{
     TerminalFrameDecoder, TerminalFrameType, decode_resize, encode_terminal_frame,
 };
 use captain_protocol::{
-    Api, CaptainError, ErrorBody, ErrorCode, PROTOCOL_VERSION, is_compatible_protocol,
+    Api, CaptainError, ErrorBody, ErrorCode, PROTOCOL_VERSION, Role, is_compatible_protocol,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -154,7 +154,8 @@ struct Sub {
 enum State {
     Hello,
     Control(Caller),
-    Attach,
+    /// Terminal mode, waiting for `attach`; keeps who said hello so attach can be refused.
+    Attach(Caller),
     Terminal(TerminalState),
     Closed,
 }
@@ -357,7 +358,10 @@ impl Conn {
         }
         self.json.feed(chunk);
         // A frame may switch the mode; after that the remaining bytes are not JSON frames.
-        while matches!(self.state, State::Hello | State::Control(_) | State::Attach) {
+        while matches!(
+            self.state,
+            State::Hello | State::Control(_) | State::Attach(_)
+        ) {
             let Some(msg) = self.json.next_message()? else {
                 break;
             };
@@ -427,15 +431,28 @@ impl Conn {
                 }));
                 self.state = match mode {
                     Mode::Control => State::Control(caller),
-                    Mode::Terminal => State::Attach,
+                    Mode::Terminal => State::Attach(caller),
                 };
                 Ok(())
             }
-            State::Attach => {
+            State::Attach(caller) => {
                 let Ok(ClientFrame::Attach { run_id, cols, rows }) = Self::parse(msg) else {
                     self.fail(&usage("terminal connections must attach first"));
                     return Ok(());
                 };
+                // A run's terminal takes keystrokes as the person: an agent (its run token) or an
+                // unauthenticated process on the socket must not type into Captain's or another
+                // run's terminal. The browser shell's connections are preauthenticated as user.
+                if caller.kind != Role::User {
+                    self.fail(
+                        &CaptainError::new(
+                            ErrorCode::Forbidden,
+                            "only the user may attach to a run's terminal",
+                        )
+                        .body,
+                    );
+                    return Ok(());
+                }
                 self.attach(&run_id, cols, rows)
             }
             State::Control(caller) => {
