@@ -497,7 +497,7 @@ impl Domain for RunsDomain {
             {
                 h.abort();
             }
-            self.runs.supervisor().stop_all().await;
+            self.runs.stop_for_shutdown().await;
         })
     }
 }
