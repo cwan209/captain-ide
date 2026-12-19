@@ -69,24 +69,28 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
     }
 }
 
-/// The run with a task's terminal now: its current run, else its leader while it still works
-/// (a parent's leader works while its children do).
+/// The run with a task's terminal now: its current run, else its leader, whichever still lives
+/// (a parent's leader works while its children do). A run that ended, stopped from the menu say,
+/// has no terminal to attach to: its socket is gone.
 fn live_run(conn: &Connection, task: &str) -> Result<Option<String>, CaptainError> {
     let none = CallOptions::default();
     let t = conn.call("task.get", &json!({"id": task}), &none)?;
     let t = t.get("task").cloned().unwrap_or(Value::Null);
-    if let Some(run) = t.get("currentRunId").and_then(Value::as_str) {
-        return Ok(Some(run.to_owned()));
+    for field in ["currentRunId", "leaderRunId"] {
+        if let Some(run) = t.get(field).and_then(Value::as_str)
+            && alive(conn, run)?
+        {
+            return Ok(Some(run.to_owned()));
+        }
     }
-    let Some(leader) = t.get("leaderRunId").and_then(Value::as_str) else {
-        return Ok(None);
-    };
-    let r = conn.call("run.get", &json!({"id": leader}), &none)?;
-    let ended = r
-        .get("run")
+    Ok(None)
+}
+
+fn alive(conn: &Connection, run: &str) -> Result<bool, CaptainError> {
+    let r = conn.call("run.get", &json!({"id": run}), &CallOptions::default())?;
+    Ok(r.get("run")
         .and_then(|r| r.get("endedAt"))
-        .is_some_and(|e| !e.is_null());
-    Ok((!ended).then(|| leader.to_owned()))
+        .is_none_or(Value::is_null))
 }
 
 fn pointer(env: &Env, root: &str) -> PathBuf {

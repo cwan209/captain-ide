@@ -1,6 +1,7 @@
 // The agent pane beside the task page shows the selected node's terminal (V2-RUST §4.3, T3): a
 // single click or an arrow onto a subtask switches it, no double click needed (Mac mini 12/19);
-// a node with nothing running shows its main task's lead instead of a blank pane.
+// a node with nothing running, or whose run was stopped, shows its main task's lead instead of a
+// blank pane.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
 import { execFileSync } from 'node:child_process';
 import type { Task } from '@captain/protocol';
@@ -109,6 +110,15 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // And back up with the arrow.
       tui.write('\x1b[A');
       await shows(tui, 'Worker terminal here.', 'Lead terminal here.');
+
+      // Stopping the shown run (Mac mini 12/19): the pane leaves its dead terminal for the lead,
+      // never retrying the gone socket.
+      await w.capJson`run stop ${runs.worker} --yes`;
+      await w.capJson`wait --any ${runs.worker}:exited,killed --timeout 30s`;
+      await shows(tui, 'Lead terminal here.', 'Worker terminal here.');
+      expect(tui.screen()).not.toContain('连不上终端');
+      await new Promise((r) => setTimeout(r, 2500));
+      expect(tui.screen()).not.toContain('连不上终端');
 
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
