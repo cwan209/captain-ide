@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! The Rust core opens the TS core's database: the same migrations make the same schema, and an
 //! old database (v12, before run cost bases and run purposes) migrates to the same rows. Goldens
-//! come from `scripts/core-parity/record.ts`.
+//! come from `scripts/core-parity/record.ts`. They stop at v16, the TS daemon's last version: from
+//! v17 (trials) the schema is Rust only.
 
 use std::fs;
 use std::path::Path;
@@ -10,6 +11,9 @@ use std::path::Path;
 use captain_core::{Core, MIGRATIONS, OpenOptions};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+
+/// How many of [`MIGRATIONS`] the TS daemon also has.
+const TS_LAST: usize = 16;
 
 fn golden() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity/migrations.json");
@@ -56,11 +60,16 @@ fn same(a: &Value, b: &Value) -> bool {
 fn fresh_database_has_the_ts_schema() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("captain.db");
-    let core = Core::open(&path, &OpenOptions::default()).unwrap().0;
-    assert_eq!(
-        core.schema_version().unwrap(),
-        MIGRATIONS.last().unwrap().version
-    );
+    let core = Core::open(
+        &path,
+        &OpenOptions {
+            migrations: Some(&MIGRATIONS[..TS_LAST]),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap()
+    .0;
+    assert_eq!(core.schema_version().unwrap(), 16);
     drop(core);
     let got = schema(&path);
     let want = &golden()["schema"];
@@ -98,7 +107,7 @@ fn v12_database_migrates_like_ts() {
         &OpenOptions {
             backups_dir: Some(backups.clone()),
             now: Some("2026-12-18T00:00:00.000Z".into()),
-            migrations: None,
+            migrations: Some(&MIGRATIONS[..TS_LAST]),
         },
     )
     .unwrap();
@@ -153,4 +162,46 @@ fn database_files_are_private() {
             .mode();
         assert_eq!(mode & 0o777, 0o600, "{name}");
     }
+}
+
+#[test]
+fn v17_adds_only_the_trial_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    drop(Core::open(&path, &OpenOptions::default()).unwrap());
+    let names = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let got = names(&schema(&path));
+    let mut ts = names(&golden()["schema"]);
+    ts.extend(
+        [
+            "trial_results",
+            "trial_results_created",
+            "trial_variants",
+            "trials",
+            "trials_task",
+        ]
+        .map(String::from),
+    );
+    ts.sort();
+    let mut got_sorted = got.clone();
+    got_sorted.sort();
+    assert_eq!(got_sorted, ts);
+    let conn = Connection::open(&path).unwrap();
+    let cols: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('runs')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        cols.ends_with(&["trial_id".to_owned(), "variant".to_owned()]),
+        "{cols:?}"
+    );
 }

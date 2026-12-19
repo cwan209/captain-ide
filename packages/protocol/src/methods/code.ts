@@ -8,11 +8,11 @@ import { defineMethods, method } from './define.ts';
  * relative to the task's worktree (or the repository); `..`, absolute paths and links that lead
  * out of it are refused.
  */
-const RelPathSchema = z.string().min(1).max(4096);
+export const RelPathSchema = z.string().min(1).max(4096);
 
 /** 1 MB: §19.4 does not render bigger files by default. */
 export const CODE_DEFAULT_MAX_BYTES = 1024 * 1024;
-const MaxBytesSchema = z
+export const MaxBytesSchema = z
   .int()
   .positive()
   .max(8 * 1024 * 1024);

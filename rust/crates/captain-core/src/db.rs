@@ -29,7 +29,7 @@ macro_rules! migration {
 }
 
 /// Append only. Never edit a migration that has shipped: add the next one. 0001–0016 are the TS
-/// daemon's, byte for byte (tests/migrations.rs checks), so both daemons agree on every version.
+/// daemon's, byte for byte (tests/migrations.rs checks), so both daemons agree on those versions.
 pub const MIGRATIONS: &[Migration] = &[
     migration!(1, "init", "0001_init.sql"),
     migration!(2, "cleanup_jobs", "0002_cleanup_jobs.sql"),
@@ -47,6 +47,8 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(14, "plans_comments", "0014_plans_comments.sql"),
     migration!(15, "run_cost_base", "0015_run_cost_base.sql"),
     migration!(16, "run_purpose", "0016_run_purpose.sql"),
+    // Rust only from here: the TS daemon refuses v17+ (rollback = restore the pre-switch backup).
+    migration!(17, "trials", "0017_trials.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.
