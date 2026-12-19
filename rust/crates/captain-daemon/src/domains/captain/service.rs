@@ -1152,6 +1152,7 @@ impl Captain {
         }
         let _g = self.serial.lock().await;
         let run = self.launch("", self.opts.terminal_default).await?;
+        tracing::info!(from = latest.id, run = run.id, "captain resumed");
         if self.lock().run_id.as_deref() == Some(run.id.as_str()) {
             self.note(&run.id, "Resumed after the daemon restarted");
         }

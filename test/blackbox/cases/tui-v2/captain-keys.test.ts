@@ -79,6 +79,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust' || IMPL !== 'rust'
         );
         // Not by taking it over: agents' messages must not wait on the person's cursor.
         expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.takenOver).toBe(false);
+        // The restart's log names Captain: the reconcile report and the resume (S 12/19: a reader
+        // checking that Captain survived saw only the lead in the report).
+        const log = w.daemon.output().split('\n');
+        expect(log.some((l) => l.includes('reconciled') && l.includes(first.id))).toBe(true);
+        expect(log.some((l) => l.includes('captain resumed') && l.includes(run.id))).toBe(true);
         pane.kill();
       },
     );
