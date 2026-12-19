@@ -10,6 +10,7 @@ afterEach(closeAllWorlds);
 const ENTER = '\r';
 const DOWN = '\x1b[B';
 const RIGHT = '\x1b[C';
+const LEFT = '\x1b[D';
 
 describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
   'capi panel sidebar',
@@ -25,13 +26,16 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await side.waitFor('上线个人博客');
       expect(side.screen()).toContain('0/2');
       expect(side.screen()).toContain('m 操作');
-      expect(side.screen()).not.toContain('写第一篇文章');
+      // The main task the person is on shows its subtasks without a key (Luke 12/20).
+      await side.waitFor('写第一篇文章');
 
       // Live: a task made elsewhere shows up without a key press.
       await w.capJson`task new ${'Fix CI'}`;
       await side.waitFor('Fix CI');
 
-      // → unfolds the tree under the selection.
+      // ← folds it, → unfolds it again.
+      side.write(LEFT);
+      await side.waitFor((s) => !s.includes('写第一篇文章'));
       side.write(RIGHT);
       await side.waitFor('写第一篇文章');
       // An open tree shows `-`, a closed one `+`.
