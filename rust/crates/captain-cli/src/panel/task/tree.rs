@@ -146,7 +146,7 @@ impl Item {
             Self::Cancel => "🚫",
             Self::Blocked => "🚧",
             Self::Verify => "🔍",
-            Self::Child => "➕",
+            Self::Child => "🌱",
             Self::Rename => "🔤",
             Self::Brief => "📄",
             Self::Acceptance => "🎯",
