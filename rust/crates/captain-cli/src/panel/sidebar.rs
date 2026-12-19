@@ -589,7 +589,7 @@ impl Sidebar {
             Constraint::Length(asks_h),
             Constraint::Length(notice_h),
             Constraint::Length(captain_h),
-            Constraint::Length(1),
+            Constraint::Length(2),
         ])
         .areas(area);
         if let Some(c) = captain {
@@ -627,6 +627,8 @@ impl Sidebar {
         } else {
             "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你"
         };
+        // The keys here move in the list; talking to Captain is in the pane to the right.
+        let keys = format!("{keys}\n^b → Captain（跟它说话）");
         f.render_widget(
             Paragraph::new(keys).style(Style::default().fg(Color::DarkGray)),
             keys_r,

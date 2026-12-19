@@ -35,6 +35,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             let opts = captain_mux::server::Options {
                 state: Some(socket.with_file_name("layout.json")),
                 bindings: bindings(&current_exe()?),
+                focus_names: focus_names(),
             };
             let served = captain_mux::server::run_with(socket, &opts);
             let _ = std::fs::remove_file(&pid_file);
@@ -51,10 +52,22 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     // Fail here, with the daemon's own message, rather than in every pane at once.
     connect(&ctx.env)?;
     let exe = current_exe()?;
-    if list(&socket).is_err() {
+    let fresh = list(&socket).is_err();
+    if fresh {
         start_server(&exe, &socket)?;
     }
     respawn_restored(&exe, &socket);
+    if fresh {
+        // A saved layout may have left the keys in Captain's terminal, where arrows and ⏎ went to
+        // Claude and the task list looked dead (Luke 12/19). A new server has no windows yet: the
+        // home layout it makes focuses the sidebar, its first pane.
+        let _ = request(
+            &socket,
+            &Request::Focus {
+                target: Target::Tag("sidebar".into()),
+            },
+        );
+    }
     let reason = captain_mux::client::attach(&socket, Vec::new(), Some(home_layout(&exe)))
         .map_err(|e| internal(&format!("{e:#}")))?;
     let _ = writeln!(ctx.out, "[capi tui: {reason}]");
@@ -75,6 +88,20 @@ fn current_exe() -> Result<String, CaptainError> {
 
 fn internal(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("mux: {msg}"))
+}
+
+/// What the status bar calls the focused pane, with the key to the pane next to it.
+#[must_use]
+pub fn focus_names() -> Vec<(String, String)> {
+    [
+        ("sidebar", "任务列表 · ^b → Captain"),
+        ("captain", "Captain · ^b ← 任务列表"),
+        ("page:", "任务页 · ^b ↓ agent"),
+        ("agent:", "agent · ^b ↑ 任务页"),
+    ]
+    .into_iter()
+    .map(|(t, n)| (t.to_owned(), n.to_owned()))
+    .collect()
 }
 
 /// Captain's own prefix keys, on top of the mux's tmux-like ones: `^b c` makes a new main task

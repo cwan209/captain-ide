@@ -164,6 +164,7 @@ pub struct Server {
     /// asked to be told.
     focus_told: (Option<PaneId>, bool),
     bindings: BTreeMap<char, Binding>,
+    focus_names: Vec<(String, String)>,
 }
 
 /// Server settings beyond the socket.
@@ -174,6 +175,9 @@ pub struct Options {
     /// Prefix keys the caller binds, before the built-in ones: `^b <key>` opens the program in a
     /// window of its own, which closes when it exits (like tmux `bind-key … new-window cmd`).
     pub bindings: BTreeMap<char, Binding>,
+    /// (tag prefix, text): the status bar names the focused pane by its tag, in a highlight, so
+    /// which pane takes the keys is plain to see; one shared border can't tell sides apart.
+    pub focus_names: Vec<(String, String)>,
 }
 
 /// What a bound prefix key opens. The program gets `CAPTAIN_MUX_FROM`: the tag (or else the
@@ -275,6 +279,7 @@ pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
         restored: BTreeSet::new(),
         focus_told: (None, false),
         bindings: opts.bindings.clone(),
+        focus_names: opts.focus_names.clone(),
     };
     if let Some(saved) = opts.state.as_deref().and_then(persist::load) {
         server.restore(saved);
@@ -1607,7 +1612,6 @@ impl Server {
             .bell
             .filter(|(_, t)| t.elapsed() < Duration::from_secs(3))
             .map(|(p, _)| p);
-        let focus = self.focus();
         for (i, w) in self.windows.iter().enumerate() {
             let mut style = base;
             if i == self.active {
@@ -1621,18 +1625,7 @@ impl Server {
             let z = if i == self.active && w.zoom { " Z" } else { "" };
             x = frame.text(x + 1, y, &format!(" {i}:{name}{z} "), style);
         }
-        if let Some(p) = self.panes.get(&focus) {
-            let title: String = p.title.chars().take(40).collect();
-            x = frame.text(
-                x + 2,
-                y,
-                &title,
-                Style {
-                    fg: Col::Idx(250),
-                    ..base
-                },
-            );
-        }
+        x = self.focus_label(frame, x, y, base);
         let hint = if copying {
             "hjkl/wb move  ^u ^d page  g G top/end  v V ^v select  y copy  q quit ".to_owned()
         } else {
@@ -1649,6 +1642,38 @@ impl Server {
                     ..base
                 },
             );
+        }
+    }
+
+    /// The focused pane by its name from `focus_names`, highlighted; else its terminal title.
+    fn focus_label(&self, frame: &mut Frame, x: u16, y: u16, base: Style) -> u16 {
+        let focus = self.focus();
+        let named = self.panes.get(&focus).and_then(|p| {
+            let tag = p.tag.as_deref()?;
+            self.focus_names
+                .iter()
+                .find(|(pre, _)| tag.starts_with(pre.as_str()))
+        });
+        if let Some((_, name)) = named {
+            let style = Style {
+                fg: Col::Idx(0),
+                bg: Col::Idx(2),
+                attrs: 1,
+            };
+            frame.text(x + 2, y, &format!(" {name} "), style)
+        } else if let Some(p) = self.panes.get(&focus) {
+            let title: String = p.title.chars().take(40).collect();
+            frame.text(
+                x + 2,
+                y,
+                &title,
+                Style {
+                    fg: Col::Idx(250),
+                    ..base
+                },
+            )
+        } else {
+            x
         }
     }
 
