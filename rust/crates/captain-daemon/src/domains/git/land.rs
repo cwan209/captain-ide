@@ -14,7 +14,8 @@ use super::worktrees::Worktrees;
 /// What landing did: a note for the task's history, or why it could not, for the person.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Landing {
-    Merged(String),
+    /// The note, and the commit `base` now points at: the branch's own tip.
+    Merged(String, String),
     Blocked(String),
 }
 
@@ -116,7 +117,7 @@ pub async fn land(worktrees: &Worktrees, repo: &Path, branch: &str, base: &str) 
             );
         }
     }
-    Landing::Merged(note)
+    Landing::Merged(note, now.stdout.trim().to_owned())
 }
 
 fn short(sha: &str) -> &str {
@@ -161,7 +162,7 @@ mod tests {
         let before = head_of(&ws, "main");
         assert!(has_no_origin(&wt, &ws).await);
         let out = land(&wt, &ws, "captain/t", "main").await;
-        let Landing::Merged(note) = out else {
+        let Landing::Merged(note, _) = out else {
             panic!("{out:?}")
         };
         assert_eq!(head_of(&ws, "main"), head_of(&ws, "captain/t"));
@@ -226,7 +227,7 @@ mod tests {
         assert!(!has_no_origin(&wt, &ws).await);
         let out = land(&wt, &ws, "captain/t", "main").await;
         assert!(
-            matches!(&out, Landing::Merged(n) if n.contains("Pushed main")),
+            matches!(&out, Landing::Merged(n, _) if n.contains("Pushed main")),
             "{out:?}"
         );
         assert_eq!(head_of(&origin, "main"), head_of(&ws, "captain/t"));

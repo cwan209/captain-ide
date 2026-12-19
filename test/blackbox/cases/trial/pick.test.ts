@@ -25,6 +25,10 @@ const branches = (w: World): string[] =>
     .filter(Boolean)
     .sort();
 
+interface Commits {
+  mergedSha: string | null;
+}
+
 interface Diff {
   files: { path: string }[];
   patch: string | null;
@@ -181,6 +185,52 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout
     const shown = await w.capJson<{ pickedVariant: number }>`trial show ${id}`;
     expect(shown.pickedVariant).toBe(2);
     expect(t.intent).toBe('done');
+  });
+
+  test('with no PR host, a pick that landed on main can no longer change', async () => {
+    const w = await world({
+      agents: { worker: 'trial-work', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_PR: '1' },
+    });
+    // No origin at all: a done tree fast-forwards main itself (Mac mini 12/19: it recorded no
+    // merge, so a re-pick swapped the task's branch while main kept the first pick's code).
+    git(w.repo, 'remote', 'remove', 'origin');
+    const { task, id } = await doneTrial(w);
+    await w.capJson`trial pick ${id} --variant ${'2'} --reason ${'cheapest'}`;
+    const end = Date.now() + 30_000;
+    while ((await w.capJson<Commits>`task commits ${task.id}`).mergedSha === null) {
+      if (Date.now() > end) throw new Error('the picked branch never landed on main');
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const r = await w.cap`trial pick ${id} --variant ${'1'} --reason ${'too late'} --json`;
+    expect(r.code).not.toBe(0);
+    expect(r.stdout + r.stderr).toContain('can no longer change');
+    expect((await w.capJson<{ pickedVariant: number }>`trial show ${id}`).pickedVariant).toBe(2);
+  });
+
+  test('a pick someone merged by hand can no longer change', async () => {
+    const w = await world({ agents: { worker: 'trial-work', verifier: 'verify-pass' } });
+    const { task, id } = await doneTrial(w);
+    await w.capJson`trial pick ${id} --variant ${'2'} --reason ${'cheapest'}`;
+    // Nothing recorded the merge: the branch's tip on main is enough.
+    git(w.repo, 'merge', '--ff-only', '--quiet', `captain/${task.id}`);
+    const r = await w.cap`trial pick ${id} --variant ${'1'} --reason ${'too late'} --json`;
+    expect(r.code).not.toBe(0);
+    expect(r.stdout + r.stderr).toContain('merged into main');
+  });
+
+  test('picking a variant that did not pass records that on the task', async () => {
+    const w = await world({ agents: { worker: 'trial-work', verifier: 'verify-partial' } });
+    const { task, id } = await doneTrial(w);
+    await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'closest'}`;
+    const v = await w.capJson<{
+      items: { result: string; summary: string }[];
+    }>`verdict list ${task.id}`;
+    expect(v.items[0]?.result).toBe('partial');
+    expect(v.items[0]?.summary).toContain('did not pass');
+    const t = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    expect(t.intent).toBe('todo');
+    expect(t.pickedRunId).toBeTruthy();
   });
 
   test('deleting a task with an unpicked trial removes every variant', async () => {

@@ -40,9 +40,10 @@ pub async fn refuse_moved_on(
         .with_hint("start a new trial, or reopen the task and work from its branch")
     };
     if rec.merged_sha.is_some() {
-        return Err(moved("merged into its parent"));
+        return Err(moved("merged"));
     }
     let repo = Path::new(&rec.repo);
+    let opts = worktrees.git_options(repo);
     let pushed = git_ok(
         repo,
         &[
@@ -51,12 +52,55 @@ pub async fn refuse_moved_on(
             "--quiet",
             &format!("refs/remotes/origin/{}^{{commit}}", rec.branch),
         ],
-        &worktrees.git_options(repo),
+        &opts,
     )
     .await
     .is_ok();
     if pushed {
         return Err(moved("pushed to origin"));
+    }
+    // Whatever recorded it or not (Mac mini 12/19: a local landing wrote no merge): the picked
+    // work is on another branch once another branch holds its tip. The trial's start is on main
+    // by definition, so a variant with no commits of its own says nothing.
+    let Ok(tip) = git_ok(
+        repo,
+        &["rev-parse", "--verify", "--quiet", &rec.branch],
+        &opts,
+    )
+    .await
+    else {
+        return Ok(());
+    };
+    let tip = tip.trim().to_owned();
+    if tip == full.trial.base_sha {
+        return Ok(());
+    }
+    let holders = git_ok(
+        repo,
+        &[
+            "for-each-ref",
+            "--contains",
+            &tip,
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+        &opts,
+    )
+    .await
+    .unwrap_or_default();
+    let own = format!("refs/heads/{}", rec.branch);
+    let variants = format!("{own}-try-");
+    if let Some(other) = holders
+        .lines()
+        .map(str::trim)
+        .find(|r| !r.is_empty() && *r != own && !r.starts_with(&variants))
+    {
+        let other = other
+            .strip_prefix("refs/heads/")
+            .or_else(|| other.strip_prefix("refs/"))
+            .unwrap_or(other);
+        return Err(moved(&format!("merged into {other}")));
     }
     Ok(())
 }
@@ -110,26 +154,28 @@ pub async fn carry_on(
         store.command_as("system", |c, ctx| c.verdict_record(ctx, &v))?;
         TaskIntent::Done
     } else {
-        // A re-pick of a variant that did not pass undoes an earlier pick's pass: its verdict
-        // becomes the task's newest, so nothing ships on the old one, and a done task reopens.
-        if repick {
-            let v = RecordVerdictParams {
-                task_id: task_id.to_owned(),
-                run_id: row.run_id.clone(),
-                verifier_run_id: None,
-                stage: VerdictStage::Verifier,
-                result: row.verdict.unwrap_or(VerdictResult::Fail),
-                passed: row.passed,
-                total: row.total,
-                summary: format!(
-                    "Trial {} variant {k} ({}), re-picked, did not pass: {}",
-                    full.trial.id,
-                    row.model,
-                    row.verdict_summary.as_deref().unwrap_or("no verdict")
-                ),
-            };
-            store.command_as("system", |c, ctx| c.verdict_record(ctx, &v))?;
-        }
+        // A variant that did not pass is the task's newest verdict too, so the task's record says
+        // where its work stands, and nothing ships on an earlier pick's pass (re-pick); a done
+        // task reopens.
+        let v = RecordVerdictParams {
+            task_id: task_id.to_owned(),
+            run_id: row.run_id.clone(),
+            verifier_run_id: None,
+            stage: VerdictStage::Verifier,
+            result: match row.verdict {
+                Some(VerdictResult::Pass) | None => VerdictResult::Fail,
+                Some(r) => r,
+            },
+            passed: row.passed,
+            total: row.total,
+            summary: format!(
+                "Trial {} variant {k} ({}), picked, did not pass: {}",
+                full.trial.id,
+                row.model,
+                row.verdict_summary.as_deref().unwrap_or("no verdict")
+            ),
+        };
+        store.command_as("system", |c, ctx| c.verdict_record(ctx, &v))?;
         TaskIntent::Todo
     };
     if matches!(task.intent, TaskIntent::Cancelled) || task.intent == intent {

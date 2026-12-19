@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
+use captain_core::domains::worktrees::MergedParams;
 use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams, VerdictResult};
 use captain_protocol::CaptainError;
 use regex::Regex;
@@ -290,7 +291,17 @@ impl ShipTrees {
 
     fn landed(&self, task: &Task, landing: Landing) -> Result<(), CaptainError> {
         match landing {
-            Landing::Merged(note) => self.note(&task.id, note),
+            Landing::Merged(note, sha) => {
+                // The branch is on the default branch now, as a merge into a parent records
+                // (a trial re-pick checks this before it swaps the branch).
+                let p = MergedParams {
+                    task_id: task.id.clone(),
+                    merged_sha: sha,
+                };
+                self.store
+                    .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))?;
+                self.note(&task.id, note)
+            }
             Landing::Blocked(why) => self.ask(task, &why),
         }
     }
