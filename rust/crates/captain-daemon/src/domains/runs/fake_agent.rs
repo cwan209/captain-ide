@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use captain_adapters::{
     Adapter, AgentEvent, ApprovalDecision, Capabilities, LaunchPlan, MessageSource, PlanError,
-    RawSignal, RunContext, ScreenProbe, SendAction, SpawnSpec,
+    RawSignal, RunContext, ScreenProbe, SendAction, SessionStep, SpawnSpec,
 };
 
 pub struct FakeAgent {
@@ -27,10 +27,11 @@ impl std::fmt::Debug for FakeAgent {
     }
 }
 
-const PASSTHROUGH: [&str; 3] = [
+const PASSTHROUGH: [&str; 4] = [
     "FAKE_AGENT_SCRIPTS_DIR",
     "FAKE_AGENT_LOG_DIR",
     "FAKE_AGENT_TRUST",
+    "FAKE_AGENT_CLAUDE_LOG",
 ];
 
 impl Adapter for FakeAgent {
@@ -88,5 +89,17 @@ impl Adapter for FakeAgent {
     }
     fn forget(&self, run_id: &str) {
         self.inner.forget(run_id);
+    }
+    // The fake writes Claude's transcript where Claude would (FAKE_AGENT_CLAUDE_LOG=1).
+    fn session_log_paths(
+        &self,
+        env: &BTreeMap<String, String>,
+        cwd: &str,
+        session_ref: &str,
+    ) -> Vec<std::path::PathBuf> {
+        self.inner.session_log_paths(env, cwd, session_ref)
+    }
+    fn session_steps(&self, log: &str) -> Vec<SessionStep> {
+        self.inner.session_steps(log)
     }
 }
