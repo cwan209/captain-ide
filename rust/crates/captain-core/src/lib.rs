@@ -11,6 +11,7 @@
 //!   command commits.
 
 mod backup;
+mod check;
 mod db;
 mod error;
 mod events;
@@ -26,6 +27,7 @@ pub use backup::{
     BackupInfo, BackupKind, DEFAULT_DAILY_KEEP, DEFAULT_PREMIGRATE_KEEP, list_backups,
     parse_backup_name, prune_backups,
 };
+pub use check::{NOT_REPLAYED, StateCheck};
 pub use db::{MIGRATIONS, Migration, OpenOptions};
 pub use domains::asks::{AskListParams, AskTreesResult, CreateAskParams, PermissionAsk};
 pub use domains::browser::{BROWSER_EVENTS, BrowserRecordParams, BrowserRecorded};
