@@ -56,6 +56,10 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('repo.create', { timeou
     expect(repos).toContain('notes-app');
     const { task } = await w.capJson<{ task: Task }>`task new ${'Write notes'} --repo notes-app`;
     expect(task.repo).toBe('notes-app');
+    // #416: a repository made locally first gets its GitHub copy later with the same command.
+    await w.capJson`repo create plain`;
+    const later = await w.capJson<Created>`repo create plain --github`;
+    expect(later.remote.state).toBe('created');
     const again = await w.cap`repo create notes-app`;
     expect(again.code).not.toBe(0);
     expect(again.stderr).toContain('--repo notes-app');

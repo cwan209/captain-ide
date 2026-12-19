@@ -61,6 +61,18 @@ async fn an_existing_directory_or_bad_name_is_refused() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::Conflict);
     assert!(e.hint.unwrap().contains("--repo a"));
+    // #416: made locally first, then "put it on GitHub": the same call asks for the copy.
+    let captain = h.agent(RunRole::Captain, None);
+    let r = h
+        .call_as(
+            &captain,
+            "repo.create",
+            json!({"name": "a", "github": true}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["remote"]["state"], "asked");
     std::fs::create_dir_all(h.ws.join("notes")).unwrap();
     let e = h
         .user("repo.create", json!({"name": "notes"}))
@@ -127,6 +139,13 @@ async fn captain_asks_before_a_github_copy() {
     assert_eq!(parsed.name, "site");
     assert!(!parsed.public);
     assert_eq!(parsed.by, "captain");
+    // Words are refused, not read as a deny (#413).
+    let e = h
+        .user("ask.answer", json!({"id": ask_id, "text": "允许"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert!(e.hint.unwrap().contains("ask decide"));
     h.ok("ask.decide", json!({"id": ask_id, "decision": "deny"}))
         .await;
     settle().await;

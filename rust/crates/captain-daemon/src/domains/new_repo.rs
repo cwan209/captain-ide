@@ -117,24 +117,14 @@ impl NewRepos {
     pub async fn create(&self, p: CreateParams, call: &Call) -> Result<Created, CaptainError> {
         check_name(&p.name)?;
         let path = self.worktrees.workspace().join(&p.name);
-        if path.symlink_metadata().is_ok() {
-            let repos = self.worktrees.repos().await;
-            let hint = if repos.repos.contains(&p.name) {
-                format!(
-                    "it is already a repository: give the task --repo {}",
-                    p.name
-                )
-            } else {
-                "pick another name, or move that directory away first".to_owned()
-            };
-            return Err(CaptainError::new(
-                ErrorCode::Conflict,
-                format!("{} already exists", path.display()),
-            )
-            .with_hint(hint));
+        let github = p.github.unwrap_or(false);
+        let exists = path.symlink_metadata().is_ok();
+        if exists {
+            self.existing(&path, &p.name, github).await?;
+        } else {
+            self.init(&path, &p.name, p.description.as_deref()).await?;
         }
-        self.init(&path, &p.name, p.description.as_deref()).await?;
-        let remote = if p.github.unwrap_or(false) {
+        let remote = if github {
             let public = p.public.unwrap_or(false);
             if call.caller.kind == Role::User {
                 self.make_remote(&path, &p.name, public).await
@@ -147,13 +137,42 @@ impl NewRepos {
         tracing::info!(
             repo = p.name,
             actor = call.caller.actor,
-            "created a repository"
+            exists,
+            "repo.create"
         );
         Ok(Created {
             repo: p.name,
             path: path.to_string_lossy().into_owned(),
             remote,
         })
+    }
+
+    /// An existing directory is refused, except a repository of the workspace that has no
+    /// `origin` yet when a GitHub copy is asked for (#416: made locally first, "put it on GitHub"
+    /// later).
+    async fn existing(&self, path: &Path, name: &str, github: bool) -> Result<(), CaptainError> {
+        let is_repo = self.worktrees.repos().await.repos.iter().any(|r| r == name);
+        let has_origin = is_repo
+            && git_ok(path, &["remote"], &self.worktrees.git_options(path))
+                .await
+                .is_ok_and(|out| out.lines().any(|l| l.trim() == "origin"));
+        if github && is_repo && !has_origin {
+            return Ok(());
+        }
+        let hint = match (is_repo, has_origin) {
+            (true, true) => {
+                format!("it is already a repository with an origin: give the task --repo {name}")
+            }
+            (true, false) => format!(
+                "it is already a repository: give the task --repo {name}; add --github to put it on GitHub"
+            ),
+            _ => "pick another name, or move that directory away first".to_owned(),
+        };
+        Err(CaptainError::new(
+            ErrorCode::Conflict,
+            format!("{} already exists", path.display()),
+        )
+        .with_hint(hint))
     }
 
     /// `main` with one commit, so a tree can branch from it at once. A half-made directory is

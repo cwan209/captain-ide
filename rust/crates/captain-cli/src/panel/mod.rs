@@ -251,6 +251,15 @@ fn answer_key(answering: &mut Option<loose::Answer>, k: &crossterm::event::KeyEv
                 confirmed: false,
             }
         }
+        loose::Step::Decide { ask, allow } => {
+            *answering = None;
+            Effect::Call {
+                label: if allow { "允许" } else { "拒绝" }.into(),
+                method: "ask.decide",
+                params: serde_json::json!({"id": ask, "decision": if allow { "allow" } else { "deny" }}),
+                confirmed: false,
+            }
+        }
     }
 }
 

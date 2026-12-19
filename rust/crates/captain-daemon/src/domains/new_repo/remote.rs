@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use captain_adapters::Origin;
-use captain_core::{Ask, AskKind, CreateAskParams};
+use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -42,9 +42,9 @@ pub fn body(caller: &Caller, name: &str, public: bool, path: &Path) -> String {
     };
     [
         format!(
-            "{LEAD} {who} made the repository {name} ({}) and wants a {} copy of it on GitHub.",
-            path.display(),
-            visibility(public)
+            "{LEAD} {who} wants a {} copy of the repository {name} ({}) on GitHub.",
+            visibility(public),
+            path.display()
         ),
         "Allow runs `gh repo create` under your GitHub account and pushes main to it as origin; finished trees then open PRs there. Deny keeps it on this computer only (finished trees land on its main).".to_owned(),
         String::new(),
@@ -92,6 +92,25 @@ impl NewRepos {
         name: &str,
         public: bool,
     ) -> Result<Remote, CaptainError> {
+        // One open ask per repository: an agent that asks again does not stack them.
+        let open = self.store.query(|c| {
+            c.ask_list(&AskListParams {
+                state: Some(AskState::Open),
+                ..AskListParams::default()
+            })
+        })?;
+        if let Some(a) = open
+            .items
+            .iter()
+            .find(|a| parse(a).is_some_and(|g| g.name == name))
+        {
+            return Ok(Remote {
+                state: RemoteState::Asked,
+                url: None,
+                ask_id: Some(a.id.clone()),
+                error: None,
+            });
+        }
         let p = CreateAskParams {
             body: body(caller, name, public, &self.path_of(name)),
             task_id: None,
