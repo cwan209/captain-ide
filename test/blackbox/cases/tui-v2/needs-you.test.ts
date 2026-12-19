@@ -60,7 +60,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('修登录重试');
       await tui.waitFor('🙋 等你 1');
       tui.write(']');
-      const page = await tui.waitFor('needs you · 这棵树 1/1');
+      // The card's hint line is drawn last: a screen read between its rows misses it.
+      const page = await tui.waitFor(
+        (s) => s.includes('needs you · 这棵树 1/1') && s.includes('y 允许'),
+      );
       expect(page).toContain('touch approved.txt');
       expect(page).toContain('y 允许');
       // The page has the selected subtask; the agent pane beside it shows that subtask's terminal.

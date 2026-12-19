@@ -70,9 +70,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const tui = ptyCapi(w, ['tui'], { cols: 160, rows: 40 });
       await tui.waitFor('🙋 等你 3');
       tui.write(']');
-      const page = await tui.waitFor('needs you · 这棵树 1/2 · 树 1/2');
+      // The card's hint line is drawn last: a screen read between its rows misses it.
+      const page = await tui.waitFor(
+        (s) => s.includes('needs you · 这棵树 1/2 · 树 1/2') && s.includes('t 重验'),
+      );
       expect(page).toContain('verdict FAIL 检查');
-      expect(page).toContain('t 重验');
       tui.write(']');
       await tui.waitFor('needs you · 这棵树 2/2 · 树 1/2');
       tui.write('}');

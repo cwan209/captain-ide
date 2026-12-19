@@ -52,27 +52,41 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
         }
         Place::Agent(root) => {
             let task = pointed(env, root);
-            let t = conn.call("task.get", &json!({"id": task}), &none)?;
-            let t = t.get("task").cloned().unwrap_or(Value::Null);
-            if let Some(run) = t.get("currentRunId").and_then(Value::as_str) {
-                return Ok(Ok(run.to_owned()));
+            if let Some(run) = live_run(&conn, &task)? {
+                return Ok(Ok(run));
             }
-            // A parent's leader works while its children do; it has the terminal then.
-            if let Some(leader) = t.get("leaderRunId").and_then(Value::as_str) {
-                let r = conn.call("run.get", &json!({"id": leader}), &none)?;
-                let ended = r
-                    .get("run")
-                    .and_then(|r| r.get("endedAt"))
-                    .is_some_and(|e| !e.is_null());
-                if !ended {
-                    return Ok(Ok(leader.to_owned()));
-                }
+            // A node with nothing running shows its main task's terminal: the lead is who works
+            // on it next, and a blank pane reads as broken.
+            if task != *root
+                && let Some(run) = live_run(&conn, root)?
+            {
+                return Ok(Ok(run));
             }
             // No title: the page beside it names the node, and a second copy of a title on screen
             // only confuses (a click aimed at the tree row could land here).
             Ok(Err("选中的节点现在没有 agent 在跑。".to_owned()))
         }
     }
+}
+
+/// The run with a task's terminal now: its current run, else its leader while it still works
+/// (a parent's leader works while its children do).
+fn live_run(conn: &Connection, task: &str) -> Result<Option<String>, CaptainError> {
+    let none = CallOptions::default();
+    let t = conn.call("task.get", &json!({"id": task}), &none)?;
+    let t = t.get("task").cloned().unwrap_or(Value::Null);
+    if let Some(run) = t.get("currentRunId").and_then(Value::as_str) {
+        return Ok(Some(run.to_owned()));
+    }
+    let Some(leader) = t.get("leaderRunId").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let r = conn.call("run.get", &json!({"id": leader}), &none)?;
+    let ended = r
+        .get("run")
+        .and_then(|r| r.get("endedAt"))
+        .is_some_and(|e| !e.is_null());
+    Ok((!ended).then(|| leader.to_owned()))
 }
 
 fn pointer(env: &Env, root: &str) -> PathBuf {

@@ -71,7 +71,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const tab = /(\d) 代码/.exec(bar)?.[1] ?? '2';
       tui.write(tab);
       // The root is selected: its whole branch, with the overlap marked and Readme pending.
-      let s = await tui.waitFor('shared.txt');
+      let s = await tui.waitFor((x) => x.includes('shared.txt') && x.includes('⏳ Readme'));
       expect(s).toContain('改动');
       expect(s).toContain('⚠');
       expect(s).toContain('⏳ Readme');

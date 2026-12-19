@@ -10,6 +10,12 @@
 
 pub mod asks;
 pub mod code;
+pub mod comments;
+pub mod markdown;
+pub mod plan;
+pub mod plandata;
+pub mod planfetch;
+pub mod review;
 pub mod tree;
 
 use std::path::PathBuf;
@@ -770,6 +776,7 @@ pub fn dim() -> Style {
 pub fn default_views() -> Vec<Box<dyn View>> {
     vec![
         Box::new(tree::TreeView::default()),
+        Box::new(plan::PlanTab::default()),
         Box::new(code::CodeView::default()),
     ]
 }

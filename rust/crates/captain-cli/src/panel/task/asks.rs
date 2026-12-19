@@ -19,8 +19,6 @@ use crate::panel::model::{Ask, Data, Node};
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
 pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";
-/// A plan review Captain submitted can be sent back to it (protocol `PLAN_REVIEW_SEND_BACK`).
-pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Captain";
 
 #[must_use]
 pub fn decidable_in_captain(a: &Ask) -> bool {
@@ -32,8 +30,6 @@ pub enum InputKind {
     /// Deny a permission, with the reason typed.
     Deny,
     Answer,
-    /// Send Captain's plan back with a note.
-    SendBack,
     /// `i`: a message about the node, to its live agent or else to Captain.
     Message,
 }
@@ -133,10 +129,6 @@ pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
             };
             format!("y 允许  n 拒绝并说明{route}")
         }
-        "plan_review" if a.body.contains(PLAN_REVIEW_SEND_BACK) => {
-            "y 批准  n 打回给 captain  x 不处理".into()
-        }
-        "plan_review" => "y 批准  2 去 plan 页评论  x 不处理".into(),
         "verify_fail" => "t 重验  a 回答  x 不处理".into(),
         _ => "a 回答  x 不处理".into(),
     }
@@ -150,11 +142,11 @@ fn first_of_root(d: &Data, root: &str) -> Option<usize> {
 
 impl NeedsYou {
     /// The ask a node's card shows: the one `]` stepped to when it is this node's (a node can hold
-    /// several, #175), else its first, else its tree's plan review, so the plan can be approved or
-    /// sent back from whichever node is being read.
+    /// several, #175), else its first. A plan review has its own card, the plan tab's (T2).
     #[must_use]
     pub fn card_ask<'a>(&self, d: &'a Data, n: &Node) -> Option<&'a Ask> {
-        let mine = |a: &&Ask| a.task_id.as_deref() == Some(n.id.as_str());
+        let mine =
+            |a: &&Ask| a.task_id.as_deref() == Some(n.id.as_str()) && a.kind != "plan_review";
         if let Some(a) = self
             .stepped
             .as_deref()
@@ -163,11 +155,7 @@ impl NeedsYou {
         {
             return Some(a);
         }
-        let root = d.root_of(&n.id).to_owned();
-        d.asks().find(mine).or_else(|| {
-            d.asks()
-                .find(|a| a.kind == "plan_review" && a.task_id.as_deref() == Some(root.as_str()))
-        })
+        d.asks().find(mine)
     }
 
     /// Go to `a`: select its node here, or show its tree's window.
@@ -282,19 +270,6 @@ impl NeedsYou {
                 });
                 Effect::None
             }
-            // Plan reviews: approve and pick are the plan tab's (T2); send back is here.
-            ('n', Some(a)) if a.kind == "plan_review" => {
-                if a.body.contains(PLAN_REVIEW_SEND_BACK) {
-                    self.input = Some(Input {
-                        kind: InputKind::SendBack,
-                        target: a.id,
-                        text: String::new(),
-                    });
-                    Effect::None
-                } else {
-                    Effect::info("这是你自己拆的计划：y 批准，或按 2 去 plan 页评论")
-                }
-            }
             ('r', Some(a)) => match leader_for(d, sel) {
                 Some(leader) => Effect::call(
                     "转给 leader",
@@ -369,23 +344,12 @@ impl NeedsYou {
                 }
                 Effect::call("拒绝", "ask.decide", params)
             }
-            InputKind::Answer | InputKind::SendBack if text.is_empty() => {
-                if input.kind == InputKind::SendBack {
-                    Effect::error(vec!["打回要写一句为什么".into()])
-                } else {
-                    Effect::None
-                }
-            }
-            InputKind::Answer | InputKind::SendBack => Effect::call(
-                if input.kind == InputKind::SendBack {
-                    "打回（备注发给 captain）"
-                } else {
-                    "回答"
-                },
+            InputKind::Answer | InputKind::Message if text.is_empty() => Effect::None,
+            InputKind::Answer => Effect::call(
+                "回答",
                 "ask.answer",
                 json!({"id": input.target, "text": text}),
             ),
-            InputKind::Message if text.is_empty() => Effect::None,
             InputKind::Message => {
                 let Some(node) = d.node(&input.target) else {
                     return Effect::None;
@@ -600,7 +564,6 @@ fn input_line(input: &Input) -> Line<'static> {
     let mut spans = vec![Span::raw(format!("> {text}"))];
     if input.text.is_empty() {
         let hint = match input.kind {
-            InputKind::SendBack => "写打回的理由（发给 captain）· enter 发送 · esc 取消",
             InputKind::Deny => "拒绝的理由（可空）· enter 发送 · esc 取消",
             _ => "enter 发送 · esc 取消",
         };
