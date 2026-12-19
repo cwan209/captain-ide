@@ -1,10 +1,21 @@
+import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium } from '@playwright/test';
 import { expect, origin, test } from './fixtures.ts';
 
-/** The daemon drives its own Chrome; the same one Playwright uses is the one we know is there. */
-const CHROME = process.env['PW_CHROMIUM_PATH'] ?? chromium.executablePath();
+/**
+ * The Chrome the daemon drives, found as the black-box browser case finds it. On GitHub's Ubuntu
+ * runners Playwright's Chrome for Testing cannot start its sandbox (no AppArmor profile for it), while
+ * the preinstalled Google Chrome can, so that one comes before Playwright's.
+ */
+const CHROME =
+  [
+    process.env['CAPTAIN_BLACKBOX_CHROME'],
+    process.env['PW_CHROMIUM_PATH'],
+    '/usr/bin/google-chrome',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].find((p) => p !== undefined && p !== '' && existsSync(p)) ?? chromium.executablePath();
 
 interface Tab {
   id: string;
