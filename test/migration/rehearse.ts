@@ -4,7 +4,7 @@
 // running agents are made unreachable (pids dropped, proc.json left behind), and every process the
 // daemons start goes through shims (claude = fake agent, git = read-only guard, gh = refused).
 //
-//   node test/migration/rehearse.ts --from ~/.captain --out /tmp/rehearsal [--plist <LaunchAgent>]
+//   node test/migration/rehearse.ts --from ~/.captain --out ~/.captain-runs/mig-HHMM [--plist <LaunchAgent>]
 //     [--impl ts,rust,rollback] [--settle 15] [--keep-pids-unsafe]
 //
 // Output in --out: base/ (the snapshot), <impl>/ (each daemon's copy, its log and query dump),
@@ -61,6 +61,13 @@ if (OUT === FROM || OUT.startsWith(`${FROM}/`) || FROM.startsWith(`${OUT}/`)) {
   die('--out must be outside --from');
 }
 if (existsSync(OUT) && readdirSync(OUT).length > 0) die(`${OUT} is not empty`);
+// Each copy's runs/<id>/inbox.sock must fit a unix socket path (103 bytes on macOS); the Rust
+// daemon refuses longer ones up front, which would show up as a bogus TS/Rust difference.
+const sockLen = Buffer.byteLength(
+  join(OUT, 'rollback/home/runs', `r_${'0'.repeat(32)}`, 'inbox.sock'),
+);
+if (sockLen > 103)
+  die(`--out is too long: socket paths would be ${String(sockLen)} bytes (max 103)`);
 
 /** What a copy takes from the original. Not taken: secrets/ (OAuth refresh tokens rotate: a copy
  * refreshing one would sign the real install out), user.key, web sessions, worktrees (their .git
@@ -475,6 +482,7 @@ function dump(w: World, baseMaxSeq: number): Record<string, unknown> {
 const ID = /\b([a-z]{1,2})_([0-9a-f]{32})\b/g;
 const SHORT = /\b([a-z]{1,2})_([0-9a-f]{8})\b/g;
 const ISO = /\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/g;
+const STAMP = /\b\d{8}T\d{6}Z\b/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;
 
 /** Rows the copy created after the snapshot get fresh ids and times in each copy; numbering them
@@ -508,6 +516,8 @@ function normalise(v: unknown, w: World, r: Renames): unknown {
       return full;
     });
     s = s.replace(UUID, (u) => (r.uuids.has(u) ? u : '<new uuid>'));
+    const compact = r.snapshotAt.replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    s = s.replace(STAMP, (t) => (t > compact ? '<after snapshot>' : t));
     return s.replace(ISO, (t) => (t > r.snapshotAt ? '<after snapshot>' : t));
   }
   if (Array.isArray(v)) return v.map((x) => normalise(x, w, r));
