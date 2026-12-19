@@ -4,6 +4,7 @@
 //! dropped and the task goes back to its worker, who hands it over again when it is done.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use captain_adapters::Origin;
 use captain_core::{RunState, TaskIntent};
@@ -20,7 +21,11 @@ impl Verify {
         task_id: &str,
     ) -> Result<bool, CaptainError> {
         let task = self.store.query(|c| c.task_get(task_id))?.task.task;
-        let flight = self.lock().in_flight.remove(task_id);
+        let flight = {
+            let mut st = self.lock();
+            st.spoke.insert(task_id.to_owned(), Instant::now());
+            st.in_flight.remove(task_id)
+        };
         if flight.is_none() && task.intent != TaskIntent::Verify {
             return Ok(false);
         }
@@ -41,12 +46,22 @@ impl Verify {
         Ok(true)
     }
 
-    /// The worktree changed during the check while its worker was still at work: that is the
-    /// worker's change, not the verifier's, so nothing is undone and nobody is asked.
-    pub(super) async fn worker_still_working(&self, task_id: &str) -> Result<bool, CaptainError> {
+    /// The worktree changed during the check while its worker was still at work, or after the
+    /// person spoke to the worker around the time it handed over: that is the worker's change,
+    /// not the verifier's, so nothing is undone and nobody is asked. Dogfood r4 (#392): the person
+    /// typed a line just as the worker ran `capi task set --intent verify`; the line was noted
+    /// while the task was still todo, the worker acted on it during the check, and the verdict
+    /// was voided with a card to the person.
+    pub(super) async fn worker_still_working(
+        &self,
+        task_id: &str,
+        started: Instant,
+    ) -> Result<bool, CaptainError> {
+        let spoke = self.lock().spoke.get(task_id).copied();
         let busy = self
             .worker_of(task_id)?
-            .is_some_and(|w| matches!(w.state, RunState::Working | RunState::WaitingPermission));
+            .is_some_and(|w| matches!(w.state, RunState::Working | RunState::WaitingPermission))
+            || spoke.is_some_and(|t| spoke_near(t, started));
         if busy {
             self.back_to_worker(
                 task_id,
@@ -81,5 +96,31 @@ impl Verify {
             }
         }
         Ok(())
+    }
+}
+
+/// Words the person said to the worker this close before the check began may still be in the
+/// worker's turn when it hands over.
+const HANDOVER_GRACE: Duration = Duration::from_secs(120);
+
+fn spoke_near(spoke: Instant, started: Instant) -> bool {
+    spoke + HANDOVER_GRACE >= started
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_just_before_or_during_the_check_count() {
+        let started = Instant::now();
+        assert!(spoke_near(started, started));
+        assert!(spoke_near(started + Duration::from_secs(5), started));
+        if let Some(t) = started.checked_sub(Duration::from_secs(1)) {
+            assert!(spoke_near(t, started));
+        }
+        if let Some(t) = started.checked_sub(Duration::from_secs(600)) {
+            assert!(!spoke_near(t, started));
+        }
     }
 }
