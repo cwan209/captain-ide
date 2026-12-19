@@ -125,9 +125,17 @@ function WikiView(props: { id: string }) {
               );
             })}
           </ul>
-          <Markdown source={page.body} />
+          <Markdown source={withoutTitle(page.body, page.title)} />
         </article>
       )}
     </>
   );
+}
+
+/** Agents often open the body with `# <title>` again; the page heading already shows it. */
+export function withoutTitle(body: string, title: string): string {
+  const start = body.trimStart();
+  const nl = start.indexOf('\n');
+  const first = nl === -1 ? start : start.slice(0, nl);
+  return first.trim() === `# ${title.trim()}` ? (nl === -1 ? '' : start.slice(nl + 1)) : body;
 }

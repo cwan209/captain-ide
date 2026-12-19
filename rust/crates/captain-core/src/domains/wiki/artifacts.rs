@@ -103,6 +103,15 @@ pub(crate) fn add(
     title: Option<&str>,
     state: &str,
 ) -> Result<Artifact> {
+    // The same thing registered twice (wiki create --task-id, then artifact add of the page) is
+    // one artifact: answer the one already there, without an event.
+    if let Some(found) = select_one::<Artifact>(
+        tx.conn,
+        &format!("SELECT {COLS} FROM artifacts WHERE task_id = ?1 AND kind = ?2 AND ref = ?3"),
+        &[&task_id, &kind, &r],
+    )? {
+        return Ok(found);
+    }
     let a = Artifact {
         id: tx.new_id(IdKind::Artifact)?,
         kind: kind.to_owned(),
