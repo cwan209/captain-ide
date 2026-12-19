@@ -208,6 +208,10 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       >`trial start ${next.id} --variants ${'opus:low'} --budget ${'1'} --dry-run`;
       expect(opus.estimate.perVariantUsd).toEqual([0.25]);
       // ... and a cap below one opus turn is refused (12/19: $0.222 on a $0.10 cap).
+      // The dry run refuses it too: a preview must not pass what the start refuses.
+      const preview =
+        await w.cap`trial start ${next.id} --variants ${'opus:low'} --budget ${'0.2'} --dry-run --json`;
+      expect(preview.code).toBe(7);
       const small =
         await w.cap`trial start ${next.id} --variants ${'opus:low'} --budget ${'0.2'} --json`;
       expect(small.code).toBe(7);
@@ -284,6 +288,8 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         }
         return true;
       });
+      // A working variant shows its turns so far, not a blank until it ends.
+      expect((await show(w, id)).variants.map((v) => v.turns)).toEqual([1, 1]);
       const stopped = await w.capJson<{ trial: { state: string } }>`trial stop ${id}`;
       expect(stopped.trial.state).toBe('stopped');
       const view = await show(w, id);
