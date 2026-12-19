@@ -354,6 +354,60 @@ impl Code {
         Ok(out)
     }
 
+    /// A diff outside a task's own view, in the same shape (`trial.diff`, §21.3): `base` against
+    /// `head` in `cwd`, or against the working tree of `cwd` when `head` is `None`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn range_diff(
+        &self,
+        task_id: &str,
+        cwd: &str,
+        base: &str,
+        head: Option<&str>,
+        path: Option<&str>,
+        max_bytes: Option<usize>,
+        note: Option<String>,
+    ) -> Result<CodeDiff, CaptainError> {
+        let path = path.map(clean_rel).transpose()?;
+        let max = max_bytes.unwrap_or(CODE_DEFAULT_MAX_BYTES);
+        let (view, mut files) = match head {
+            Some(h) => (
+                DiffView::Branch,
+                self.list_files(cwd, &[base, h], false).await?,
+            ),
+            None => (
+                DiffView::Worktree,
+                self.list_files(cwd, &[base], true).await?,
+            ),
+        };
+        if head.is_none() {
+            files.extend(self.untracked(cwd).await?);
+        }
+        let c = Computed {
+            view,
+            cwd: cwd.to_owned(),
+            base: Some(base.to_owned()),
+            head: head.map(str::to_owned),
+            files,
+            note,
+        };
+        let mut out = CodeDiff {
+            task_id: task_id.to_owned(),
+            view: c.view,
+            base: c.base.clone(),
+            head: c.head.clone().or_else(|| Some("worktree".to_owned())),
+            files: c.files.clone(),
+            pending: Vec::new(),
+            overlaps: Vec::new(),
+            patch: None,
+            truncated: false,
+            note: c.note.clone(),
+        };
+        if let Some(path) = path {
+            (out.patch, out.truncated) = self.patch_of(&c, &path, max).await?;
+        }
+        Ok(out)
+    }
+
     /// The task's children that have had a worktree: the ones with a branch to show.
     fn child_worktrees(&self, task_id: &str) -> Result<Vec<WorktreeRecord>, CaptainError> {
         self.store.query(|c| {

@@ -122,6 +122,18 @@ pub fn branch_of(task_id: &str) -> String {
     format!("captain/{task_id}")
 }
 
+/// A trial variant's branch (§21.2): `captain/<task>-try-<k>`, beside the task's own branch rather
+/// than under it, since git cannot hold `captain/<task>` and `captain/<task>/try-1` at once.
+#[must_use]
+pub fn is_trial_branch(name: &str) -> bool {
+    let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+    name.strip_prefix("captain/")
+        .and_then(|rest| rest.rsplit_once("-try-"))
+        .is_some_and(|(task, k)| {
+            !task.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 /// A cleanup item for a task branch: the branch name alone is ambiguous across repositories.
 #[must_use]
 pub fn branch_target(repo: Option<&str>, branch: &str) -> String {
@@ -1283,6 +1295,186 @@ impl Worktrees {
         Ok(())
     }
 
+    /// Trial pick (§21.6): the picked variant's work becomes the task's own. Its worktree moves to
+    /// the task's path (or is re-made there from its branch when it was already removed) and its
+    /// branch is renamed to `captain/<task>`, so integration, the code view and shipping see an
+    /// ordinary task. A task worktree or branch that holds work of its own is never replaced.
+    /// Repeating a pick that already went through changes nothing.
+    pub async fn adopt_variant(
+        &self,
+        task_id: &str,
+        from_path: &Path,
+        from_branch: &str,
+        base_sha: &str,
+    ) -> Result<EnsuredWorktree, CaptainError> {
+        let lock = lock_for(&self.ensuring, task_id);
+        let _held = lock.lock().await;
+        if !is_trial_branch(from_branch) {
+            return Err(validation(format!("{from_branch} is not a trial branch")));
+        }
+        self.require_owned(from_path)?;
+        let rec = self.record_of(task_id)?;
+        let repo = match &rec {
+            Some(r) => r.repo.clone(),
+            None => self.repo_for(Some(task_id)).await?,
+        };
+        let repo_p = Path::new(&repo);
+        let path = self.path_for(task_id);
+        let branch = branch_of(task_id);
+        let from_exists = self.branch_exists(repo_p, from_branch).await;
+        if !from_exists {
+            if self.branch_exists(repo_p, &branch).await && self.is_worktree(Path::new(&path)).await
+            {
+                // Done before: git went through, the caller's bookkeeping did not.
+                return self.record_adopted(task_id, &repo, &path, &branch, base_sha);
+            }
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!("branch {from_branch} is gone: its variant was cleaned up"),
+            ));
+        }
+        // The task's own place must be empty of work: nothing committed past the trial's base and
+        // nothing uncommitted.
+        let own_live = rec
+            .as_ref()
+            .is_some_and(|r| r.removed_at.is_none() && r.path == path)
+            && self.is_worktree(Path::new(&path)).await;
+        if own_live {
+            let dirty = self.dirty_files(Path::new(&path)).await?;
+            if !dirty.is_empty() {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "task {task_id}'s own worktree has uncommitted changes ({}); a pick would replace it",
+                        dirty.len()
+                    ),
+                )
+                .with_data(json!({ "dirtyFiles": dirty })));
+            }
+        }
+        if self.branch_exists(repo_p, &branch).await {
+            let ahead = self
+                .g(
+                    repo_p,
+                    &[
+                        "rev-list",
+                        "--count",
+                        &format!("{base_sha}..refs/heads/{branch}"),
+                    ],
+                )
+                .await?;
+            if ahead != "0" {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "{branch} has {ahead} commit(s) of its own beyond the trial's base; a pick would replace them"
+                    ),
+                )
+                .with_hint("pick again after moving that work elsewhere, or delete the branch"));
+            }
+        }
+        if own_live {
+            self.g(repo_p, &["worktree", "remove", &path]).await?;
+            self.removed(Path::new(&path)).await;
+        }
+        if self.branch_exists(repo_p, &branch).await {
+            self.g(repo_p, &["branch", "-D", &branch]).await?;
+        }
+        self.g(repo_p, &["worktree", "prune"]).await?;
+        clear_stale_dir(Path::new(&path))?;
+        mkdir_private(&self.d.worktrees_dir)?;
+        if self.is_worktree(from_path).await {
+            let from = from_path.to_string_lossy();
+            self.g(repo_p, &["worktree", "move", &from, &path]).await?;
+            self.removed(from_path).await;
+        } else {
+            self.g(repo_p, &["worktree", "add", "--quiet", &path, from_branch])
+                .await?;
+        }
+        // Renaming a branch checked out in a worktree moves that worktree's HEAD with it.
+        self.g(repo_p, &["branch", "-m", from_branch, &branch])
+            .await?;
+        tracing::info!(task_id, from_branch, path, "trial variant adopted");
+        self.record_adopted(task_id, &repo, &path, &branch, base_sha)
+    }
+
+    fn record_adopted(
+        &self,
+        task_id: &str,
+        repo: &str,
+        path: &str,
+        branch: &str,
+        base_sha: &str,
+    ) -> Result<EnsuredWorktree, CaptainError> {
+        let p = RecordWorktreeParams {
+            task_id: task_id.to_owned(),
+            repo: repo.to_owned(),
+            path: path.to_owned(),
+            branch: branch.to_owned(),
+            base_sha: base_sha.to_owned(),
+        };
+        let rec = self
+            .store()
+            .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?
+            .worktree;
+        Ok(EnsuredWorktree {
+            path: rec.path,
+            branch: rec.branch,
+            base_sha: rec.base_sha,
+            created: true,
+        })
+    }
+
+    /// Re-pick (§21.3: the person may change a pick): the task's current work goes back to the
+    /// variant branch it came from, so nothing is lost and the other variant can be adopted. The
+    /// task's worktree must be clean; its directory is removed, the branch is kept.
+    pub async fn release_to_variant(
+        &self,
+        task_id: &str,
+        to_branch: &str,
+    ) -> Result<(), CaptainError> {
+        let lock = lock_for(&self.ensuring, task_id);
+        let _held = lock.lock().await;
+        if !is_trial_branch(to_branch) {
+            return Err(validation(format!("{to_branch} is not a trial branch")));
+        }
+        let Some(rec) = self.record_of(task_id)? else {
+            return Ok(());
+        };
+        let repo_p = Path::new(&rec.repo);
+        let live = rec.removed_at.is_none() && self.is_worktree(Path::new(&rec.path)).await;
+        if live {
+            let dirty = self.dirty_files(Path::new(&rec.path)).await?;
+            if !dirty.is_empty() {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "task {task_id}'s worktree has uncommitted changes ({}); commit them before picking again",
+                        dirty.len()
+                    ),
+                )
+                .with_data(json!({ "dirtyFiles": dirty })));
+            }
+        }
+        if self.branch_exists(repo_p, to_branch).await {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!("{to_branch} exists already; the earlier pick can't go back to it"),
+            ));
+        }
+        if self.branch_exists(repo_p, &rec.branch).await {
+            self.g(repo_p, &["branch", "-m", &rec.branch, to_branch])
+                .await?;
+        }
+        if live {
+            self.g(repo_p, &["worktree", "remove", &rec.path]).await?;
+            self.removed(Path::new(&rec.path)).await;
+        }
+        self.store()
+            .command_as("system", |c, ctx| c.worktree_removed(ctx, task_id))?;
+        Ok(())
+    }
+
     /// Worktree and branch items of a delete's cleanup job (§5.9 step 3); files are the runs
     /// domain's.
     pub async fn purge(&self, job: &CleanupJob) -> Vec<PurgeResult> {
@@ -1748,6 +1940,114 @@ mod tests {
                 .unwrap()
                 .contains(&format!("capi task set {}", t.id))
         );
+    }
+
+    /// A variant worktree as trials make them: `<task>-try-<k>` cut at `base`.
+    fn variant(f: &Fx, task: &str, k: u32, base: &str) -> (String, String) {
+        let path = format!("{}-try-{k}", f.wt.path_for(task));
+        let branch = format!("captain/{task}-try-{k}");
+        sh_git(
+            f.wt.workspace(),
+            &["worktree", "add", "-q", "-b", &branch, &path, base],
+        );
+        (path, branch)
+    }
+
+    #[tokio::test]
+    async fn picked_variant_becomes_the_tasks_worktree_and_a_repick_gives_it_back() {
+        let f = fx();
+        let t = create(&f.store, json!({"title": "t"}));
+        let base = sh_git(f.wt.workspace(), &["rev-parse", "HEAD"]);
+        let (p1, b1) = variant(&f, &t.id, 1, &base);
+        let (p2, b2) = variant(&f, &t.id, 2, &base);
+        commit_file(Path::new(&p1), "one.txt", "1\n");
+        commit_file(Path::new(&p2), "two.txt", "2\n");
+        std::fs::write(Path::new(&p1).join("wip.txt"), "uncommitted\n").unwrap();
+
+        let w =
+            f.wt.adopt_variant(&t.id, Path::new(&p1), &b1, &base)
+                .await
+                .unwrap();
+        assert_eq!(w.path, f.wt.path_for(&t.id));
+        assert_eq!(w.branch, format!("captain/{}", t.id));
+        let here = Path::new(&w.path);
+        assert!(here.join("one.txt").exists());
+        assert!(
+            here.join("wip.txt").exists(),
+            "uncommitted work moves along"
+        );
+        assert!(!Path::new(&p1).exists());
+        assert!(!f.wt.branch_exists(f.wt.workspace(), &b1).await);
+        assert_eq!(sh_git(here, &["branch", "--show-current"]), w.branch);
+        // Again: nothing to do.
+        f.wt.adopt_variant(&t.id, Path::new(&p1), &b1, &base)
+            .await
+            .unwrap();
+
+        // Dirty: a re-pick would throw the work away.
+        let e = f.wt.release_to_variant(&t.id, &b1).await.unwrap_err();
+        assert_eq!(e.body.code, ErrorCode::Conflict);
+        sh_git(here, &["add", "."]);
+        sh_git(here, &["commit", "-q", "-m", "wip"]);
+        // The other variant's worktree was cleaned up at the first pick; its branch is kept.
+        sh_git(f.wt.workspace(), &["worktree", "remove", "--force", &p2]);
+        f.wt.release_to_variant(&t.id, &b1).await.unwrap();
+        assert!(f.wt.branch_exists(f.wt.workspace(), &b1).await);
+        let w =
+            f.wt.adopt_variant(&t.id, Path::new(&p2), &b2, &base)
+                .await
+                .unwrap();
+        let here = Path::new(&w.path);
+        assert!(here.join("two.txt").exists());
+        assert!(!here.join("one.txt").exists());
+        let rec = f
+            .store
+            .query(|c| c.worktree_for_task(&t.id))
+            .unwrap()
+            .unwrap();
+        assert!(rec.removed_at.is_none());
+        assert_eq!(rec.path, w.path);
+    }
+
+    #[tokio::test]
+    async fn pick_never_replaces_the_tasks_own_work() {
+        let f = fx();
+        let t = create(&f.store, json!({"title": "t"}));
+        let own = f.wt.ensure(&t.id).await.unwrap();
+        let (p1, b1) = variant(&f, &t.id, 1, &own.base_sha);
+        commit_file(Path::new(&own.path), "mine.txt", "m\n");
+        let e =
+            f.wt.adopt_variant(&t.id, Path::new(&p1), &b1, &own.base_sha)
+                .await
+                .unwrap_err();
+        assert_eq!(e.body.code, ErrorCode::Conflict);
+        assert!(e.body.message.contains("commit(s) of its own"));
+        assert!(Path::new(&p1).exists());
+        // A worktree with nothing of its own is replaced.
+        let t2 = create(&f.store, json!({"title": "t2"}));
+        let own2 = f.wt.ensure(&t2.id).await.unwrap();
+        let (p2, b2) = variant(&f, &t2.id, 1, &own2.base_sha);
+        commit_file(Path::new(&p2), "v.txt", "v\n");
+        let w =
+            f.wt.adopt_variant(&t2.id, Path::new(&p2), &b2, &own2.base_sha)
+                .await
+                .unwrap();
+        assert!(Path::new(&w.path).join("v.txt").exists());
+        let e =
+            f.wt.adopt_variant(&t2.id, Path::new(&p2), "captain/x", &own2.base_sha)
+                .await
+                .unwrap_err();
+        assert_eq!(e.body.code, ErrorCode::Validation);
+    }
+
+    #[test]
+    fn trial_branches() {
+        assert!(is_trial_branch("captain/t_01abc-try-1"));
+        assert!(is_trial_branch("refs/heads/captain/t_01abc-try-12"));
+        assert!(!is_trial_branch("captain/t_01abc"));
+        assert!(!is_trial_branch("captain/t_01abc-try-"));
+        assert!(!is_trial_branch("captain/t_01abc-try-x"));
+        assert!(!is_trial_branch("feature/t-try-1"));
     }
 
     #[test]
