@@ -37,8 +37,9 @@ pub const TITLE: &str = "试验";
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Estimate {
-    pub per_variant_usd: f64,
-    pub total_usd: f64,
+    /// Null when there is no history to go by (`basis: none`).
+    pub per_variant_usd: Option<f64>,
+    pub total_usd: Option<f64>,
     pub samples: u32,
     pub basis: String,
 }
@@ -440,20 +441,21 @@ impl TrialTab {
     /// budget or today's remaining allowance).
     fn refusal(&self, spec: &Spec, e: &Estimate) -> Option<String> {
         let budget = self.budget_of(spec);
-        if let Some(b) = budget
-            && e.total_usd > b
+        if let (Some(b), Some(total)) = (budget, e.total_usd)
+            && total > b
         {
             return Some(format!(
                 "预估 {} 超过预算 {}，不跑",
-                usd(e.total_usd, true),
+                usd(total, true),
                 usd(b, false)
             ));
         }
         let remaining = self.presets.as_ref().and_then(|p| p.remaining_usd)?;
-        let need = budget.unwrap_or(e.total_usd);
+        // The budget is what the trial may spend: that much has to be left.
+        let need = budget.or(e.total_usd)?;
         (need > remaining).then(|| {
             format!(
-                "今天的实验额度只剩 {}，这次要 {}，不跑",
+                "24 小时内的实验额度只剩 {}，这次要 {}，不跑",
                 usd(remaining, false),
                 usd(need, false)
             )
@@ -723,25 +725,24 @@ impl TrialTab {
         match &l.estimate {
             None if l.refused.is_none() => lines.push(Line::styled("预估中…", dim())),
             None => {}
-            Some(e) => {
-                let basis = if e.basis == "history" && e.samples > 0 {
-                    format!("按历史 {} 次同尺寸任务", e.samples)
-                } else {
-                    "没有历史数据，只是上限".into()
-                };
-                lines.push(Line::raw(format!(
-                    "预估  {}（每个变体 {}，{basis}）",
-                    usd(e.total_usd, true),
-                    usd(e.per_variant_usd, true)
-                )));
-            }
+            Some(e) => match (e.total_usd, e.per_variant_usd) {
+                (Some(total), Some(each)) if e.basis == "history" => {
+                    lines.push(Line::raw(format!(
+                        "预估  {}（每个变体 {}，按历史 {} 次同尺寸任务）",
+                        usd(total, true),
+                        usd(each, true),
+                        e.samples
+                    )));
+                }
+                _ => lines.push(Line::raw("预估  没有历史数据，估不了：最多花到预算为止")),
+            },
         }
         if let Some(p) = &self.presets
             && let Some(r) = p.remaining_usd
         {
             lines.push(Line::styled(
                 format!(
-                    "今天已花 {}，还剩 {}",
+                    "最近 24 小时已花 {}，还剩 {}",
                     usd(p.spent_today_usd.unwrap_or(0.0), false),
                     usd(r, false)
                 ),
@@ -1302,7 +1303,7 @@ fn daemon_refusal(e: &CaptainError) -> String {
             .and_then(|d| d.get("remainingUsd"))
             .and_then(Value::as_f64)
             .map_or(String::new(), |r| format!("（还剩 {}）", usd(r, false)));
-        return format!("今天的实验额度用完了{left}，不跑");
+        return format!("24 小时内的实验额度用完了{left}，不跑");
     }
     format!("daemon 不让跑：{}", e.body.message)
 }
@@ -1469,13 +1470,14 @@ mod tests {
         v.reply(
             "estimate",
             Ok(
-                json!({"estimate": {"perVariantUsd": 0.4, "totalUsd": 1.2, "samples": 0,
+                json!({"estimate": {"perVariantUsd": null, "totalUsd": null, "samples": 0,
                                    "basis": "none"}}),
             ),
             &ctx,
         );
         let s = screen(80, 16, |f| v.draw(f, f.area(), &ctx));
         assert!(s.contains("只剩 $1.50，这次要 $5.00，不跑"), "{s}");
+        assert!(s.contains("没有历史数据，估不了"), "{s}");
         assert!(!s.contains("⏎ 开始"), "{s}");
         assert_eq!(v.key(&code(KeyCode::Enter), &ctx), Effect::None);
         v.key(&code(KeyCode::Esc), &ctx);
@@ -1501,7 +1503,7 @@ mod tests {
         err.body.data = Some(json!({"reason": "daily_budget", "remainingUsd": 0.2}));
         v.reply("estimate", Err(err), &ctx);
         let s = screen(80, 16, |f| v.draw(f, f.area(), &ctx));
-        assert!(s.contains("今天的实验额度用完了（还剩 $0.20）"), "{s}");
+        assert!(s.contains("24 小时内的实验额度用完了（还剩 $0.20）"), "{s}");
     }
 
     #[test]
