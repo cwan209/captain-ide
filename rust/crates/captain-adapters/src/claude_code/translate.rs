@@ -349,7 +349,7 @@ impl Translator {
     }
 
     fn result(&self, o: &Obj<'_>, run_id: &str) -> Option<Vec<AgentEvent>> {
-        o.opt_str("subtype").ok()?;
+        let subtype = o.opt_str("subtype").ok()?;
         let cost = match o.0.get("total_cost_usd") {
             None => None,
             Some(v) => Some(v.as_f64().filter(|n| *n >= 0.0)?),
@@ -380,6 +380,14 @@ impl Translator {
                 ctx_tokens: None,
                 ctx_window: None,
                 ctx_pct: None,
+            });
+        }
+        // `--max-budget-usd` ends the turn with this subtype; the cost above says by how much.
+        if subtype == Some("error_max_budget_usd") {
+            out.push(AgentEvent::Error {
+                kind: ErrorKind::Budget,
+                message: "the run reached its budget (--max-budget-usd) and stopped".into(),
+                retryable: false,
             });
         }
         let mut runs = self.lock();

@@ -212,6 +212,26 @@ impl Runs {
         }
     }
 
+    /// Interrupt a headless run's turn: Claude ends it with a result that carries the session's
+    /// cost so far, which a plain stop (stdin closed) never reports. True when the interrupt
+    /// was delivered.
+    pub async fn interrupt_run(&self, r: &str) -> Result<bool, CaptainError> {
+        let run = self.get(r)?;
+        let (adapter, Some(plan)) = (self.adapter(&run.adapter)?, self.plan_of(&run.id)) else {
+            return Ok(false);
+        };
+        let ctx = RunContext {
+            run_id: &run.id,
+            state: agent_state(run.state),
+            plan: &plan,
+        };
+        let Some(action) = adapter.interrupt(&ctx) else {
+            return Ok(false);
+        };
+        let at_prompt = |s: &ScreenProbe| adapter.is_at_input_prompt(s);
+        Ok(self.sup.deliver(&run.id, &action, &at_prompt).await == DeliverResult::Delivered)
+    }
+
     // ---- stop --------------------------------------------------------------------------------
 
     /// `finished`: the daemon ends a run whose work is done, so it reads as a normal end.

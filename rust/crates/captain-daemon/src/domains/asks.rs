@@ -111,8 +111,13 @@ impl Asks {
             Some(r) => r,
             None => self.default_route(&call.caller, task_id.as_deref())?,
         };
+        // Which trial a variant's question comes from (§21.2): the task alone does not say.
+        let body = match call.caller.run.as_ref().and_then(|r| r.trial_id.as_deref()) {
+            Some(trial) => format!("[trial {}] {}", short_id(trial), p.body),
+            None => p.body,
+        };
         let cp = CreateAskParams {
-            body: p.body,
+            body,
             task_id,
             run_id: call.caller.run.as_ref().map(|r| r.id.clone()),
             kind: None,
@@ -358,6 +363,7 @@ mod tests {
                 id: worker.id.clone(),
                 role: Role::Worker,
                 task_id: Some(leaf.id.clone()),
+                trial_id: None,
             }),
         };
         let ask = asks

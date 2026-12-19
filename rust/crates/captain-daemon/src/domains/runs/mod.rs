@@ -539,6 +539,10 @@ impl RunControl for RunsDomain {
         self.runs.is_awaiting_approval(ask_id)
     }
 
+    fn interrupt_run<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
+        Box::pin(self.runs.interrupt_run(run_id))
+    }
+
     fn relay_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
         Box::pin(async move {
             match self.captain.get() {
@@ -571,6 +575,7 @@ impl RunTokens for RunsDomain {
             id: rec.run.id,
             role,
             task_id: rec.run.task_id,
+            trial_id: rec.run.trial_id,
         })
     }
 }
