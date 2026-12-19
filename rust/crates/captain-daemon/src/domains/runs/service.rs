@@ -788,6 +788,7 @@ impl Runs {
                 // In the run's own directory, so deleting the task can remove it (§5.9).
                 log_path: run_dir.join("output.log").display().to_string(),
                 id: Some(id.clone()),
+                trial: req.trial.clone(),
             },
             actor,
         )?;
@@ -1889,7 +1890,8 @@ impl Runs {
                 brief: brief.clone(),
                 model: run.model.clone(),
                 effort: run.effort.clone(),
-                cwd: None,
+                // A trial variant lives in its own worktree, not the task's place.
+                cwd: run.trial_id.is_some().then(|| run.cwd.clone()),
                 policy: None,
                 adapter: None,
                 resume: Some(crate::run_control::Resume {
@@ -1897,6 +1899,7 @@ impl Runs {
                     note: Some(note.to_owned()),
                 }),
                 interactive: false,
+                trial: run_trial(run.trial_id.as_ref(), run.variant),
             };
             match self.start_run(req, "system").await {
                 Ok(next) => {
@@ -1960,6 +1963,7 @@ impl Runs {
             adapter: None,
             resume: None,
             interactive: false,
+            trial: run_trial(run.trial_id.as_ref(), run.variant),
         };
         match Box::pin(self.start_run(req, "system")).await {
             Ok(fresh) => self.ask(
@@ -2200,4 +2204,15 @@ fn run_token() -> String {
     let mut b = [0u8; 24];
     rand::rng().fill_bytes(&mut b);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+/// The trial a replacement run keeps (§21): a resumed variant is still that variant.
+fn run_trial(
+    trial_id: Option<&String>,
+    variant: Option<i64>,
+) -> Option<captain_core::domains::runs::RunTrial> {
+    Some(captain_core::domains::runs::RunTrial {
+        trial_id: trial_id?.clone(),
+        variant: variant?,
+    })
 }

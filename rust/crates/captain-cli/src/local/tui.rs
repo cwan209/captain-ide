@@ -29,12 +29,16 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     match args {
         [flag, path] if flag == SERVER_ARG => {
             let socket = Path::new(path);
+            // Who to stop, by pid: tests and tools must not find the server by matching names.
+            let pid_file = socket.with_file_name("server.pid");
+            let _ = std::fs::write(&pid_file, std::process::id().to_string());
             let opts = captain_mux::server::Options {
                 state: Some(socket.with_file_name("layout.json")),
                 bindings: bindings(&current_exe()?),
             };
-            captain_mux::server::run_with(socket, &opts)
-                .map_err(|e| internal(&format!("{e:#}")))?;
+            let served = captain_mux::server::run_with(socket, &opts);
+            let _ = std::fs::remove_file(&pid_file);
+            served.map_err(|e| internal(&format!("{e:#}")))?;
             return Ok(0);
         }
         [] => {}
@@ -188,8 +192,9 @@ fn respawn_restored(exe: &str, socket: &Path) {
     }
 }
 
-/// Width of the task page in a main task's window, left of the agent pane (TS TUI: about a third).
-pub const PAGE_PERCENT: u8 = 38;
+/// Height of the task page in a main task's window, above the agent pane: the terminal opens under
+/// the selected task, full width, so it reads as the task unfolding (Luke 12/19).
+pub const PAGE_PERCENT: u8 = 45;
 
 fn page_tag(task: &str) -> String {
     format!("page:{task}")
@@ -203,11 +208,11 @@ fn page_panel(exe: &str, task: &str, select: Option<&str>) -> PaneSpec {
     panel(exe, &words, &page_tag(task))
 }
 
-/// A main task's window: its task page (tree, detail, plan, code) left of its agent's terminal.
+/// A main task's window: its task page (tree, detail, plan, code) above its agent's terminal.
 #[must_use]
 pub fn task_layout(exe: &str, task: &str, select: Option<&str>) -> LayoutSpec {
     LayoutSpec::Split {
-        dir: Split::Horizontal,
+        dir: Split::Vertical,
         size: Some(Size::Percent(PAGE_PERCENT)),
         first: Box::new(LayoutSpec::Pane(page_panel(exe, task, select))),
         second: Box::new(LayoutSpec::Pane(panel(
@@ -252,7 +257,7 @@ pub fn open_task_window(
                     socket,
                     &Request::Split {
                         target: Target::Tag(format!("agent:{task}")),
-                        dir: Split::Horizontal,
+                        dir: Split::Vertical,
                         size: Some(Size::Percent(PAGE_PERCENT)),
                         before: true,
                         pane: page_panel(&exe, task, select),
@@ -386,7 +391,7 @@ mod tests {
         else {
             panic!("not a split");
         };
-        assert_eq!(dir, Split::Horizontal);
+        assert_eq!(dir, Split::Vertical);
         assert_eq!(size, Some(Size::Percent(PAGE_PERCENT)));
         let (LayoutSpec::Pane(page), LayoutSpec::Pane(agent)) = (*first, *second) else {
             panic!("not two panes");

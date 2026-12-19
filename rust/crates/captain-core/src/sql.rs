@@ -287,6 +287,7 @@ fn table_of(kind: IdKind) -> Option<&'static str> {
         IdKind::Source => "sources",
         IdKind::Subscription => "subscriptions",
         IdKind::CommentThread => "comment_threads",
+        IdKind::Trial => "trials",
         _ => return None,
     })
 }
