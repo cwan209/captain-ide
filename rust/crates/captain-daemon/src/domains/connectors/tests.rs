@@ -32,6 +32,8 @@ struct Remote {
     valid: Mutex<String>,
     refuse_initialize: AtomicBool,
     drop_stream: AtomicBool,
+    /// A misbehaving authorization server: "http-token", "redirect-token" or "huge-register".
+    oauth_quirk: Mutex<String>,
 }
 
 impl Remote {
@@ -66,6 +68,53 @@ fn form(body: &str) -> HashMap<String, String> {
         .collect()
 }
 
+fn mcp_route(r: &Remote, auth: Option<&str>, body: &str, base: &str) -> Response {
+    let valid = r.valid.lock().unwrap().clone();
+    if valid.is_empty() || auth != Some(format!("Bearer {valid}").as_str()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(
+                "www-authenticate",
+                format!(
+                    r#"Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/v2/mcp""#
+                ),
+            )],
+            "",
+        )
+            .into_response();
+    }
+    if r.refuse_initialize.load(Ordering::SeqCst) && body.contains("initialize") {
+        return (StatusCode::BAD_REQUEST, "App is not enabled for MCP").into_response();
+    }
+    if r.drop_stream.load(Ordering::SeqCst) {
+        // What a remote resetting an idle SSE connection looks like from here.
+        let s = futures_util::stream::unfold(0, |i| async move {
+            match i {
+                0 => Some((Ok(Bytes::from_static(b"event: message\ndata: {}\n\n")), 1)),
+                1 => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Some((Err(std::io::Error::other("read ECONNRESET")), 2))
+                }
+                _ => None,
+            }
+        });
+        return (
+            [("content-type", "text/event-stream")],
+            Body::from_stream(s),
+        )
+            .into_response();
+    }
+    (
+        [
+            ("content-type", "application/json"),
+            ("mcp-session-id", "sess-1"),
+            ("set-cookie", "secret=1"),
+        ],
+        r#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
+    )
+        .into_response()
+}
+
 async fn remote_handler(State(r): State<Arc<Remote>>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().to_string();
@@ -86,64 +135,32 @@ async fn remote_handler(State(r): State<Arc<Remote>>, req: Request) -> Response 
     });
     let base = r.base();
     let as_ = format!("{base}/as");
+    let quirk = r.oauth_quirk.lock().unwrap().clone();
     match path.as_str() {
-        "/v2/mcp" => {
-            let valid = r.valid.lock().unwrap().clone();
-            if valid.is_empty() || auth.as_deref() != Some(&format!("Bearer {valid}")) {
-                return (
-                    StatusCode::UNAUTHORIZED,
-                    [(
-                        "www-authenticate",
-                        format!(
-                            r#"Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/v2/mcp""#
-                        ),
-                    )],
-                    "",
-                )
-                    .into_response();
-            }
-            if r.refuse_initialize.load(Ordering::SeqCst) && body.contains("initialize") {
-                return (StatusCode::BAD_REQUEST, "App is not enabled for MCP").into_response();
-            }
-            if r.drop_stream.load(Ordering::SeqCst) {
-                // What a remote resetting an idle SSE connection looks like from here.
-                let s = futures_util::stream::unfold(0, |i| async move {
-                    match i {
-                        0 => Some((Ok(Bytes::from_static(b"event: message\ndata: {}\n\n")), 1)),
-                        1 => {
-                            tokio::time::sleep(Duration::from_millis(20)).await;
-                            Some((Err(std::io::Error::other("read ECONNRESET")), 2))
-                        }
-                        _ => None,
-                    }
-                });
-                return (
-                    [("content-type", "text/event-stream")],
-                    Body::from_stream(s),
-                )
-                    .into_response();
-            }
-            (
-                [
-                    ("content-type", "application/json"),
-                    ("mcp-session-id", "sess-1"),
-                    ("set-cookie", "secret=1"),
-                ],
-                r#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
-            )
-                .into_response()
-        }
+        "/v2/mcp" => mcp_route(&r, auth.as_deref(), &body, &base),
         "/.well-known/oauth-protected-resource/v2/mcp" => {
             j(json!({ "authorization_servers": [as_] })).into_response()
         }
         "/.well-known/oauth-authorization-server/as" => j(json!({
             "issuer": as_,
             "authorization_endpoint": format!("{as_}/authorize"),
-            "token_endpoint": format!("{as_}/token"),
+            "token_endpoint": if quirk == "http-token" {
+                "http://auth.example.com/token".to_owned()
+            } else {
+                format!("{as_}/token")
+            },
             "registration_endpoint": format!("{as_}/register"),
         }))
         .into_response(),
+        "/as/register" if quirk == "huge-register" => {
+            j(json!({ "client_id": "cid-1", "pad": "x".repeat(2 << 20) })).into_response()
+        }
         "/as/register" => j(json!({ "client_id": "cid-1" })).into_response(),
+        "/as/token" if quirk == "redirect-token" => (
+            StatusCode::TEMPORARY_REDIRECT,
+            [("location", format!("{base}/elsewhere/token"))],
+        )
+            .into_response(),
         "/as/token" => {
             let n = r.issued.fetch_add(1, Ordering::SeqCst) + 1;
             *r.valid.lock().unwrap() = format!("at-{n}");
@@ -197,6 +214,7 @@ async fn setup() -> T {
         home.clone(),
         clock.clone(),
         http(),
+        oauth::Remote::new(reqwest::Client::builder().no_proxy()).unwrap(),
         Box::new(move || *p2.lock().unwrap()),
         Box::new(|t| match t {
             "tok-captain" => Some(Role::Captain),
@@ -699,6 +717,48 @@ async fn callback_route_answers_the_browser() {
     );
 }
 
+#[tokio::test]
+async fn oauth_endpoints_must_be_https_off_this_machine() {
+    let t = setup().await;
+    *t.remote.oauth_quirk.lock().unwrap() = "http-token".into();
+    add(&t, "atl");
+    let e = t.svc.login("atl").await.unwrap_err();
+    assert!(e.body.message.contains("https"), "{}", e.body.message);
+    assert!(!t.home.join("secrets/connectors/atl.json").exists());
+
+    // A secret file written before the check (or by hand) is checked at refresh too.
+    t.remote.oauth_quirk.lock().unwrap().clear();
+    sign_in_again(&t).await;
+    let f = t.home.join("secrets/connectors/atl.json");
+    let mut s: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    s["authServer"]["token_endpoint"] = json!("http://auth.example.com/token");
+    std::fs::write(&f, s.to_string()).unwrap();
+    t.clock.advance(3_600_000);
+    let e = t.svc.access_token("atl", None).await.unwrap_err();
+    assert!(e.contains("https"), "{e}");
+}
+
+#[tokio::test]
+async fn oauth_does_not_follow_redirects_or_read_huge_answers() {
+    let t = setup().await;
+    *t.remote.oauth_quirk.lock().unwrap() = "huge-register".into();
+    add(&t, "atl");
+    let e = t.svc.login("atl").await.unwrap_err();
+    assert!(e.body.message.contains("larger than"), "{}", e.body.message);
+
+    *t.remote.oauth_quirk.lock().unwrap() = "redirect-token".into();
+    let q = query(&t.svc.login("atl").await.unwrap().authorize_url);
+    let p = t.svc.callback(&cb(&q["state"], "the-code")).await;
+    assert_eq!(p.status, 502, "{}", p.text);
+    assert!(t.remote.calls("/elsewhere/token").is_empty());
+}
+
+/// `sign_in` for a connector already added.
+async fn sign_in_again(t: &T) -> CallbackPage {
+    let q = query(&t.svc.login("atl").await.unwrap().authorize_url);
+    t.svc.callback(&cb(&q["state"], "the-code")).await
+}
+
 #[test]
 fn connectors_json_written_by_ts_reads_and_round_trips() {
     let dir = tempfile::tempdir().unwrap();
@@ -711,6 +771,7 @@ fn connectors_json_written_by_ts_reads_and_round_trips() {
         dir.path().to_path_buf(),
         Clock::fixed(0),
         http(),
+        oauth::Remote::new(reqwest::Client::builder().no_proxy()).unwrap(),
         Box::new(|| None),
         Box::new(|_| None),
     );

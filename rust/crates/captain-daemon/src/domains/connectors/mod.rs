@@ -116,6 +116,9 @@ pub type RunRoleFn = Box<dyn Fn(&str) -> Option<Role> + Send + Sync>;
 pub struct Connectors {
     home: PathBuf,
     clock: Clock,
+    /// MCP traffic (proxy, handshake): no overall timeout, answers may be streams.
+    http: reqwest::Client,
+    /// OAuth traffic, under its own rules (see [`Remote`]).
     remote: Remote,
     port: PortFn,
     run_role: RunRoleFn,
@@ -207,13 +210,15 @@ impl Connectors {
         home: PathBuf,
         clock: Clock,
         http: reqwest::Client,
+        remote: Remote,
         port: PortFn,
         run_role: RunRoleFn,
     ) -> Arc<Self> {
         Arc::new(Self {
             home,
             clock,
-            remote: Remote { http },
+            http,
+            remote,
             port,
             run_role,
             logins: Mutex::default(),
@@ -229,6 +234,12 @@ impl Connectors {
             .connect_timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("http client: {e}")))
+    }
+
+    /// The client for sign-in and refresh.
+    pub fn default_oauth() -> Result<Remote, CaptainError> {
+        Remote::new(reqwest::Client::builder())
+            .map_err(|e| CaptainError::new(ErrorCode::Internal, e))
     }
 
     fn file(&self) -> PathBuf {
@@ -635,7 +646,6 @@ impl Connectors {
             },
         });
         let res = self
-            .remote
             .http
             .post(url)
             .bearer_auth(token)

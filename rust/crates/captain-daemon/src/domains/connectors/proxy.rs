@@ -237,7 +237,6 @@ async fn proxy(
     };
     let send = |token: &str| {
         let mut r = c
-            .remote
             .http
             .request(parts.method.clone(), &stored.url)
             .bearer_auth(token);

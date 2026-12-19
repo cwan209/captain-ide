@@ -14,6 +14,33 @@ use url::Url;
 /// A failure talking to a remote server; its text ends up in `lastError` or a sign-in page.
 pub type OAuthError = String;
 
+/// Metadata, registration and token answers are small; a server sending more is not one to trust.
+const MAX_RESPONSE: usize = 1024 * 1024;
+/// A sign-in or refresh that has not answered by now will not; the proxy call waiting on it fails.
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// An endpoint the daemon may send codes, refresh tokens or client secrets to: https, or http on
+/// this machine (a local test server). Anything else would put them on the wire in clear.
+pub fn endpoint(u: &str, what: &str) -> Result<Url, OAuthError> {
+    let url = Url::parse(u).map_err(|e| format!("{what}: {u}: {e}"))?;
+    match url.scheme() {
+        "https" => Ok(url),
+        "http" if is_loopback(&url) => Ok(url),
+        _ => Err(format!("{what}: {u}: must be an https address")),
+    }
+}
+
+/// `localhost` or a loopback IP literal.
+#[must_use]
+pub fn is_loopback(u: &Url) -> bool {
+    match u.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 /// RFC 8414 metadata. Unknown fields are kept so the secret file round-trips what the server sent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuthServerMetadata {
@@ -36,7 +63,7 @@ impl AuthServerMetadata {
             ("registration_endpoint", self.registration_endpoint.as_ref()),
         ] {
             if let Some(u) = u {
-                Url::parse(u).map_err(|e| format!("authorization server metadata: {what}: {e}"))?;
+                endpoint(u, &format!("authorization server metadata: {what}"))?;
             }
         }
         Ok(self)
@@ -98,25 +125,38 @@ struct TokenResponse {
     refresh_token: Option<String>,
 }
 
-/// The HTTP client every remote call goes through.
+/// The HTTP client for OAuth (discovery, registration, tokens). Only [`Remote::new`] makes one,
+/// so it never follows a redirect (a 30x could carry a code or refresh token to another host) and
+/// never waits forever.
 #[derive(Debug, Clone)]
 pub struct Remote {
-    pub http: reqwest::Client,
+    http: reqwest::Client,
 }
 
 impl Remote {
+    /// `builder` carries what differs per caller (a proxy setting in tests); the rules are added.
+    pub fn new(builder: reqwest::ClientBuilder) -> Result<Self, OAuthError> {
+        let http = builder
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(TIMEOUT)
+            .timeout(TIMEOUT)
+            .build()
+            .map_err(|e| format!("http client: {e}"))?;
+        Ok(Self { http })
+    }
+
     async fn json(&self, req: reqwest::RequestBuilder, what: &str) -> Result<Value, OAuthError> {
         let res = req.send().await.map_err(|e| format!("{what}: {e}"))?;
         if !res.status().is_success() {
             return Err(format!("{what}: HTTP {}", res.status().as_u16()));
         }
-        let bytes = res.bytes().await.map_err(|e| format!("{what}: {e}"))?;
+        let bytes = capped(res, what).await?;
         serde_json::from_slice(&bytes).map_err(|e| format!("{what}: {e}"))
     }
 
     /// Where to sign in for this MCP server.
     pub async fn discover(&self, mcp_url: &str) -> Result<AuthServerMetadata, OAuthError> {
-        let mcp = Url::parse(mcp_url).map_err(|e| format!("{mcp_url}: {e}"))?;
+        let mcp = endpoint(mcp_url, "MCP server")?;
         // An unauthenticated request should answer 401 with a pointer to the resource metadata.
         let probe = self
             .http
@@ -133,7 +173,8 @@ impl Remote {
                 .and_then(|v| v.to_str().ok())
                 .and_then(resource_metadata_url)
         });
-        let meta_url = match meta_url {
+        // The 401 names the address, so it is checked like any other.
+        let meta_url = match meta_url.filter(|u| endpoint(u, "resource metadata").is_ok()) {
             Some(u) => u,
             None => well_known(&mcp, "oauth-protected-resource"),
         };
@@ -145,12 +186,12 @@ impl Remote {
             Ok(v) => serde_json::from_value::<ResourceMetadata>(v)
                 .ok()
                 .and_then(|m| m.authorization_servers.into_iter().next())
-                .filter(|s| Url::parse(s).is_ok())
+                .filter(|s| endpoint(s, "authorization server").is_ok())
                 .unwrap_or_else(|| origin.clone()),
             // Older servers: the MCP server's own origin is the authorization server.
             Err(_) => origin,
         };
-        let issuer_url = Url::parse(&issuer).map_err(|e| format!("{issuer}: {e}"))?;
+        let issuer_url = endpoint(&issuer, "authorization server")?;
         for name in ["oauth-authorization-server", "openid-configuration"] {
             let Ok(res) = self.http.get(well_known(&issuer_url, name)).send().await else {
                 continue;
@@ -158,10 +199,7 @@ impl Remote {
             if !res.status().is_success() {
                 continue;
             }
-            let bytes = res
-                .bytes()
-                .await
-                .map_err(|e| format!("authorization server metadata: {e}"))?;
+            let bytes = capped(res, "authorization server metadata").await?;
             let meta: AuthServerMetadata = serde_json::from_slice(&bytes)
                 .map_err(|e| format!("authorization server metadata: {e}"))?;
             return meta.check();
@@ -176,7 +214,7 @@ impl Remote {
         auth: &AuthServerMetadata,
         redirect_uri: &str,
     ) -> Result<(String, Option<String>), OAuthError> {
-        let Some(endpoint) = &auth.registration_endpoint else {
+        let Some(reg) = &auth.registration_endpoint else {
             return Err("the server does not allow dynamic client registration".into());
         };
         let body = serde_json::json!({
@@ -186,9 +224,10 @@ impl Remote {
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
         });
+        let url = endpoint(reg, "registration_endpoint")?;
         let req = self
             .http
-            .post(endpoint)
+            .post(url)
             .header("content-type", "application/json")
             .body(body.to_string());
         let v = self.json(req, "client registration").await?;
@@ -213,9 +252,11 @@ impl Remote {
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(form.iter().map(|(k, v)| (*k, v.as_str())))
             .finish();
+        // Checked again here: the secret file may predate the check, or be edited by hand.
+        let url = endpoint(&secret.auth_server.token_endpoint, "token_endpoint")?;
         let req = self
             .http
-            .post(&secret.auth_server.token_endpoint)
+            .post(url)
             .header("content-type", "application/x-www-form-urlencoded")
             .header("accept", "application/json")
             .body(body);
@@ -265,6 +306,25 @@ impl Remote {
         )
         .await
     }
+}
+
+/// The body, refused past [`MAX_RESPONSE`] (without reading the rest).
+async fn capped(mut res: reqwest::Response, what: &str) -> Result<Vec<u8>, OAuthError> {
+    let too_big = || format!("{what}: answer larger than {MAX_RESPONSE} bytes");
+    if res
+        .content_length()
+        .is_some_and(|n| n > MAX_RESPONSE as u64)
+    {
+        return Err(too_big());
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| format!("{what}: {e}"))? {
+        if out.len() + chunk.len() > MAX_RESPONSE {
+            return Err(too_big());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 /// Slack answers 200 with `{ok:false,error}` on failure, and may nest a user token under
@@ -396,6 +456,29 @@ mod tests {
             well_known(&root, "oauth-authorization-server"),
             "https://auth.example.com/.well-known/oauth-authorization-server"
         );
+    }
+
+    #[test]
+    fn endpoints_must_be_https_or_this_machine() {
+        assert!(endpoint("https://auth.example.com/token", "t").is_ok());
+        for local in [
+            "http://127.0.0.1:9/token",
+            "http://127.8.0.1/t",
+            "http://[::1]:9/t",
+            "http://localhost:9/t",
+        ] {
+            assert!(endpoint(local, "t").is_ok(), "{local}");
+        }
+        for bad in [
+            "http://auth.example.com/token",
+            "http://10.0.0.1/token",
+            "http://127.0.0.1.evil.example/token",
+            "ftp://auth.example.com/token",
+            "file:///etc/passwd",
+            "not a url",
+        ] {
+            assert!(endpoint(bad, "t").is_err(), "{bad}");
+        }
     }
 
     #[test]

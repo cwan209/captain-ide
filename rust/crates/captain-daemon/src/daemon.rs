@@ -404,6 +404,7 @@ fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, 
         rt.config.home.clone(),
         rt.clock.clone(),
         Connectors::default_http()?,
+        Connectors::default_oauth()?,
         Box::new(move || weak.upgrade().and_then(|rt| rt.web_port())),
         Box::new(move |token| {
             use subtle::ConstantTimeEq;
