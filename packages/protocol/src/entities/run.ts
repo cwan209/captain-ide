@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TimestampSchema } from '../common.ts';
 import { ConfidenceSchema, RoleSchema, RunPurposeSchema, RunStateSchema } from '../enums.ts';
-import { RunIdSchema, TaskIdSchema } from '../ids.ts';
+import { RunIdSchema, TaskIdSchema, TrialIdSchema } from '../ids.ts';
 
 /**
  * A run as clients see it (§5.3). Process details (pid, pgid, sid, pid_start, daemon_epoch) and
@@ -15,6 +15,9 @@ export const RunSchema = z.object({
   role: RoleSchema,
   /** Set when the role alone does not say what the run does (a plan check is a `verifier`); since 1.18. */
   purpose: RunPurposeSchema.nullable().optional(),
+  /** The trial this run is one variant of (§21), and which; since 1.19. */
+  trialId: TrialIdSchema.nullable().optional(),
+  variant: z.int().positive().nullable().optional(),
   adapter: z.string(),
   model: z.string(),
   effort: z.string().nullable(),

@@ -69,6 +69,18 @@ string_enum!(AskState { Open = "open", Answered = "answered", Dismissed = "dismi
 string_enum!(VerdictResult { Pass = "pass", Partial = "partial", Fail = "fail" });
 string_enum!(VerdictStage { Commands = "commands", Verifier = "verifier" });
 string_enum!(
+    /// A model trial's life (§21.2).
+    TrialState { Running = "running", Done = "done", Stopped = "stopped", Picked = "picked" }
+);
+string_enum!(
+    /// How one trial variant ended (§21.3); `Asked` waits on an ask.
+    TrialOutcome {
+        Running = "running", Finished = "finished", Failed = "failed", OverBudget = "over_budget",
+        Stopped = "stopped", Asked = "asked",
+    }
+);
+string_enum!(TrialCommands { Pass = "pass", Fail = "fail", None = "none" });
+string_enum!(
     /// Where a message to an agent came from (`captain_messages.origin`, §11).
     Origin { User = "user", Agent = "agent", System = "system", CaptainSay = "captain_say" }
 );
@@ -259,6 +271,11 @@ pub struct Run {
     pub created_at: String,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
+    /// The trial this run is a variant of (§21). Left off the wire when absent, as before 1.19.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<i64>,
 }
 
 /// A run as the daemon sees it: the wire [`Run`] plus process details and the run token, which

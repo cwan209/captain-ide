@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ActorSchema } from '../common.ts';
 import { EntityKindSchema, EventSchema } from '../events.ts';
 import { AskStateSchema, RunStateSchema } from '../enums.ts';
+import { TrialStateSchema } from '../entities/trial.ts';
 import { IdRefSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
@@ -12,6 +13,8 @@ export const MAX_WAIT_MS = 90_000;
 export const WaitConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), id: IdRefSchema, states: z.array(RunStateSchema).min(1) }),
   z.object({ kind: z.literal('ask'), id: IdRefSchema, states: z.array(AskStateSchema).min(1) }),
+  /** Since 1.19: `capi wait --any tr_4:done`. */
+  z.object({ kind: z.literal('trial'), id: IdRefSchema, states: z.array(TrialStateSchema).min(1) }),
 ]);
 export type WaitCondition = z.infer<typeof WaitConditionSchema>;
 

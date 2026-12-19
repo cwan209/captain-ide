@@ -1,19 +1,19 @@
 // Needs you in the v2 mux (V2-RUST §4): the old `capi tui` T1 acceptance (tui/tui.test.ts) on the
 // panels. `]` in the sidebar opens the first ask's tree in its window with the node selected; the
-// task page's card answers it; the agent pane next to the page shows that node's terminal.
+// task page's card answers it; the agent pane under the page shows that node's terminal.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { ptyCapi } from '../../pty.ts';
+import { stopMuxServer } from '../../mux.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
     try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
+      stopMuxServer(sock);
     } catch {
       // already gone
     }
@@ -62,11 +62,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(']');
       // The card's hint line is drawn last: a screen read between its rows misses it.
       const page = await tui.waitFor(
-        (s) => s.includes('needs you · 这棵树 1/1') && s.includes('y 允许'),
+        (s) => s.includes('等你 · 这棵树 1/1') && s.includes('y 允许'),
       );
       expect(page).toContain('touch approved.txt');
       expect(page).toContain('y 允许');
-      // The page has the selected subtask; the agent pane beside it shows that subtask's terminal.
+      // The page has the selected subtask; the agent pane under it shows that subtask's terminal.
       expect(page).toContain('复现 bug');
 
       tui.write('y');
@@ -133,7 +133,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write('1\r');
       await tui.waitFor('Done asking for permissions.');
       // Back to the page: leaving the terminal hands the run back.
-      tui.write(`${PREFIX}\x1b[D`);
+      tui.write(`${PREFIX}\x1b[A`);
       const back = await until(async () => {
         const r = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
         return r.takenOver ? undefined : r;
@@ -151,11 +151,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       const tui = tuiIn(w);
       await tui.waitFor('🙋 等你 2');
-      const card = (screen: string): string => screen.slice(screen.indexOf('needs you · 这棵树'));
+      const card = (screen: string): string => screen.slice(screen.indexOf('等你 · 这棵树'));
       tui.write(']');
-      const first = card(await tui.waitFor('needs you · 这棵树 1/2'));
+      const first = card(await tui.waitFor('等你 · 这棵树 1/2'));
       tui.write(']');
-      const second = card(await tui.waitFor('needs you · 这棵树 2/2'));
+      const second = card(await tui.waitFor('等你 · 这棵树 2/2'));
       // Each card shows its own question, so both are reachable from the one node.
       const shown = [first, second].map((c) =>
         c.includes('第一个问题') ? 1 : c.includes('第二个问题') ? 2 : 0,
@@ -163,7 +163,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(shown.sort()).toEqual([1, 2]);
       // And round again to the first.
       tui.write(']');
-      await tui.waitFor('needs you · 这棵树 1/2');
+      await tui.waitFor('等你 · 这棵树 1/2');
       // Answering keeps the question in view; the hint is a placeholder in the input line (#177).
       tui.write('a');
       const answering = card(await tui.waitFor('enter 发送 · esc 取消'));
@@ -188,7 +188,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('Wiki import');
       tui.write('\r');
       // The sidebar's own row reads the same: wait for the page's tree, which shows once loaded.
-      await tui.waitFor((s) => s.includes(' 树 ') && s.includes('▸ ⚪ Wiki import'));
+      await tui.waitFor((s) => /^ 树/m.test(s) && s.includes('▸ ⚪ Wiki import'));
       tui.write('i');
       tui.write('先导入 Confluence 吧');
       await tui.waitFor('先导入 Confluence 吧');

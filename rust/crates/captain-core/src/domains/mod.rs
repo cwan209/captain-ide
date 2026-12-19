@@ -10,5 +10,6 @@ pub mod runs;
 pub mod scope;
 pub mod sources;
 pub mod tasks;
+pub mod trials;
 pub mod verdicts;
 pub mod worktrees;

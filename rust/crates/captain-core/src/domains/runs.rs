@@ -52,6 +52,8 @@ pub(crate) const COLUMNS: &[&str] = &[
     "created_at",
     "started_at",
     "ended_at",
+    "trial_id",
+    "variant",
 ];
 
 fn select_sql() -> String {
@@ -124,6 +126,17 @@ pub struct CreateRunParams {
     /// A fresh run id from the daemon; generated here when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Set for a trial variant (§21): the trial and the variant's number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<RunTrial>,
+}
+
+/// Which trial variant a run is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTrial {
+    pub trial_id: String,
+    pub variant: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -326,11 +339,19 @@ fn base_for(conn: &Connection, run: &RunRecord, first_total: f64) -> Result<f64>
     })
 }
 
-/// One row per agent session with what it cost (§8.3). Each run stores only its own spend, so a
-/// session's cost is the sum of its runs. Runs that never reported a cost count for nothing.
+/// One row per agent session with what it cost (§8.3), `n` sessions each. Each run stores only its
+/// own spend, so a session's cost is the sum of its runs. Runs that never reported a cost count for
+/// nothing. Deleted runs are gone, but what they spent is not refunded (#255): each delete's
+/// tombstone carries it per role, counted on the task the deleted subtree hung under (`NULL` once
+/// none survives).
 pub(crate) const SESSION_COSTS: &str =
-    "SELECT task_id, role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est
-  FROM runs WHERE cost_usd IS NOT NULL GROUP BY coalesce(session_ref, id)";
+    "SELECT task_id, role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est, 1 AS n
+  FROM runs WHERE cost_usd IS NOT NULL GROUP BY coalesce(session_ref, id)
+  UNION ALL
+  SELECT json_extract(e.payload, '$.costTaskId') AS task_id, json_extract(c.value, '$.role') AS role,
+    json_extract(c.value, '$.usd') AS usd, json_extract(c.value, '$.isEstimate') AS est,
+    json_extract(c.value, '$.sessions') AS n
+  FROM events e, json_each(e.payload, '$.retiredCosts') c WHERE e.type = 'task.deleted'";
 
 impl Core {
     /// A run row in `queued`. The daemon spawns after this commits.
@@ -374,6 +395,14 @@ impl Core {
                 Some(id) => crate::sql::check_id(id, IdKind::Run)?,
                 None => tx.new_id(IdKind::Run)?,
             };
+            let trial = match &p.trial {
+                None => None,
+                Some(t) => Some(crate::domains::trials::check_run_trial(
+                    conn,
+                    t,
+                    task_id.as_deref(),
+                )?),
+            };
             let run = RunRecord {
                 run: Run {
                     id,
@@ -403,6 +432,8 @@ impl Core {
                     created_at: tx.now().to_owned(),
                     started_at: None,
                     ended_at: None,
+                    trial_id: trial.as_ref().map(|t| t.trial_id.clone()),
+                    variant: trial.as_ref().map(|t| t.variant),
                 },
                 pid: None,
                 pgid: None,
@@ -697,8 +728,8 @@ impl Core {
             None => query(
                 &self.conn,
                 &format!(
-                    "SELECT role, task_id IS NULL AS no_task, sum(usd) AS usd, max(est) AS est, count(*) AS n
-                     FROM ({SESSION_COSTS}) GROUP BY role, task_id IS NULL"
+                    "SELECT role, role = 'captain' AS no_task, sum(usd) AS usd, max(est) AS est, sum(n) AS n
+                     FROM ({SESSION_COSTS}) GROUP BY role"
                 ),
                 &[],
                 read,
@@ -711,7 +742,7 @@ impl Core {
                         "WITH RECURSIVE sub(id) AS (
                            SELECT ?1 UNION ALL SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id
                          )
-                         SELECT role, 0 AS no_task, sum(usd) AS usd, max(est) AS est, count(*) AS n
+                         SELECT role, 0 AS no_task, sum(usd) AS usd, max(est) AS est, sum(n) AS n
                          FROM ({SESSION_COSTS}) WHERE task_id IN (SELECT id FROM sub) GROUP BY role"
                     ),
                     &[&id],
@@ -746,7 +777,7 @@ impl Core {
                 other => return Err(crate::error::internal(format!("unknown role {other}"))),
             };
             add(slot, usd, est, n);
-            // A run with no task is Captain's own; anything on a task is the task's.
+            // Captain's runs have no task; anything else is task work, even once its task is deleted.
             add(
                 if no_task == 1 {
                     &mut captain
