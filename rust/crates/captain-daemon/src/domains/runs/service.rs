@@ -210,6 +210,8 @@ struct State {
     requests: HashMap<String, Request>,
     /// The start gate's release for each run still starting; `true` = after the settle pause.
     starting: HashMap<String, oneshot::Sender<bool>>,
+    /// Runs the daemon's own shutdown is ending: their rows stay live for the next daemon (#246).
+    shutdown_stops: HashSet<String>,
 }
 
 pub struct Runs {
@@ -1557,6 +1559,14 @@ impl Runs {
         {
             a.forget(run_id);
         }
+        // A planned stop (SIGTERM, `capi daemon restart`, an upgrade) must be no lossier than a
+        // crash (§7.5): the row stays as it was, so the next daemon's reconcile marks it
+        // interrupted and resumes it. Ended here as `killed`, nothing ever did (#246). A run that
+        // was being stopped because its work is done ends normally.
+        if lock(&self.st).shutdown_stops.remove(run_id) && !finished {
+            tracing::info!(run_id, "run left for the next daemon to resume");
+            return;
+        }
         self.close_stale_permissions(run_id, "the run ended", None);
         // "This run is stuck" means nothing once it has ended; left open it would sit in Needs
         // you for good (#149). Nor does a message it could not be given (12/17).
@@ -1760,6 +1770,12 @@ impl Runs {
 
     // ---- reaper and recovery -----------------------------------------------------------------
 
+    /// Daemon shutdown: every run goes, but as a crash would take it (§7.5, #246).
+    pub async fn stop_for_shutdown(&self) {
+        lock(&self.st).shutdown_stops.extend(self.sup.active());
+        self.sup.stop_all().await;
+    }
+
     /// One reaper round (§6.3): `working` silent too long, or `starting` too long → `stuck`
     /// (guessed) and a `stuck` ask. A later hook signal moves the run on again.
     pub fn reap(&self) -> Vec<String> {
@@ -1855,6 +1871,12 @@ impl Runs {
                 .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
                 .map(|g| g.task.task);
             if task.as_ref().is_some_and(|t| t.archived_at.is_some()) {
+                continue;
+            }
+            // A verifier's panel (who answered, what the worktree looked like) is the verify
+            // domain's: it finishes or restarts the verification itself (#245). Resumed here, the
+            // verifier's verdict would reach no panel.
+            if run.role == RunRole::Verifier {
                 continue;
             }
             let resumable = self
