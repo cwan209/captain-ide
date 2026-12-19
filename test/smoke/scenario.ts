@@ -48,8 +48,8 @@ export function planMessage(s: Scenario, parentId: string, workerModel: string):
   return [
     `Smoke test ${s.nonce}. Plan task ${parentId} ("${s.parentTitle}") into exactly three subtasks with`,
     `\`capi task new --parent ${parentId} --model ${workerModel} --brief "…" --acceptance "…" "<title>"\`.`,
-    `The first subtask: title "Say hello", brief "${s.hello.ask} Do not use any tools. Then wait for my next message."`,
-    'Make up the other two from the parent title. Do not start any runs.',
+    `The first subtask: title "Say hello", brief "${s.hello.ask} Do not use any tools, do not mark the task done and do not hand it over. Then wait for my next message."`,
+    'Make up the other two from the parent title. Do not add dependencies between the subtasks. Do not start any runs.',
     `When the three exist, reply to me with PLAN-DONE-${s.nonce}.`,
   ].join(' ');
 }

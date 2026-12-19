@@ -1,6 +1,8 @@
 // Install (§7.8, §17.2 "安装"): build the real tarball, sign it with a throwaway key, run the real
-// install.sh into a temp HOME. Test mode swaps in this Node and the throwaway key; everything else
-// (signature check, layout, `current` switch, capi shim) is the shipped path. launchd stays out.
+// install.sh into a temp HOME. Test mode swaps in the throwaway key (and, for v1, this Node);
+// everything else (signature check, layout, `current` switch, capi shim) is the shipped path.
+// launchd stays out. IMPL=rust builds and installs the v2 tarball (one Rust `capi`, checked with
+// `ssh-keygen -Y verify`); ts the frozen v1 one.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
 import {
@@ -17,9 +19,21 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { REPO_ROOT } from '../../harness.ts';
+import { sshsig } from '../../../../scripts/release/sshsig.ts';
+import { IMPL, REPO_ROOT } from '../../harness.ts';
 
-const INSTALL = join(REPO_ROOT, 'scripts', 'install.sh');
+const rust = IMPL === 'rust';
+const INSTALL = join(REPO_ROOT, 'scripts', rust ? 'install.sh' : 'install-ts.sh');
+
+/** Both signature files a release carries: the raw `.sig` and v2's `.sshsig`. */
+function signFile(file: string, key: KeyObject): void {
+  const bytes = readFileSync(file);
+  writeFileSync(`${file}.sig`, sign(null, bytes, key).toString('base64'));
+  writeFileSync(`${file}.sshsig`, sshsig(key, bytes));
+}
+function copySigs(from: string, to: string): void {
+  for (const ext of ['.sig', '.sshsig']) copyFileSync(`${from}${ext}`, `${to}${ext}`);
+}
 let dir = '';
 let tarball = '';
 let pubkey = '';
@@ -31,9 +45,13 @@ const signingKey = (): KeyObject => {
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'cpt-install-'));
-  execFileSync(process.execPath, [join(REPO_ROOT, 'scripts/release/build.ts'), '--out', dir], {
-    stdio: 'pipe',
-  });
+  execFileSync(
+    process.execPath,
+    rust
+      ? [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, '--no-ui']
+      : [join(REPO_ROOT, 'scripts/release/build.ts'), '--out', dir],
+    { stdio: 'pipe' },
+  );
   const built = readdirSync(dir).find((f) => f.endsWith('.tar.gz'));
   if (built === undefined) throw new Error('build produced no tarball');
   tarball = join(dir, 'captain.tar.gz');
@@ -41,8 +59,9 @@ beforeAll(() => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   pubkey = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
   releaseKey = privateKey;
-  writeFileSync(`${tarball}.sig`, sign(null, readFileSync(tarball), privateKey).toString('base64'));
-}, 120_000);
+  signFile(tarball, privateKey);
+  // A release build of the Rust workspace from scratch takes minutes.
+}, 900_000);
 
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -74,7 +93,7 @@ describe('install.sh', () => {
       const target = readlinkSync(current);
       const hash = readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
       expect(target.endsWith(`/daemon/${hash}`)).toBe(true);
-      expect(existsSync(join(current, 'captaind.mjs'))).toBe(true);
+      expect(existsSync(join(current, rust ? 'bin/capi' : 'captaind.mjs'))).toBe(true);
 
       const cap = spawnSync(join(home, '.local', 'bin', 'capi'), ['--help'], { encoding: 'utf8' });
       expect(cap.status).toBe(0);
@@ -107,7 +126,7 @@ describe('install.sh', () => {
       const bytes = readFileSync(tarball);
       bytes[Math.floor(bytes.length / 2)] = (bytes[Math.floor(bytes.length / 2)] ?? 0) ^ 1;
       writeFileSync(bad, bytes);
-      copyFileSync(`${tarball}.sig`, `${bad}.sig`);
+      copySigs(tarball, bad);
       const r = install(home, bad);
       expect(r.status).not.toBe(0);
       expect(r.stderr).toMatch(/signature check FAILED/);
@@ -124,12 +143,12 @@ describe('install.sh', () => {
       const other = join(dir, 'other.tar.gz');
       copyFileSync(tarball, other);
       const { privateKey } = generateKeyPairSync('ed25519');
-      writeFileSync(`${other}.sig`, sign(null, readFileSync(other), privateKey).toString('base64'));
+      signFile(other, privateKey);
       expect(install(home, other).stderr).toMatch(/signature check FAILED/);
 
       const unsigned = join(dir, 'unsigned.tar.gz');
       copyFileSync(tarball, unsigned);
-      expect(install(home, unsigned).stderr).toMatch(/\.sig not found/);
+      expect(install(home, unsigned).stderr).toMatch(/\.(ssh)?sig not found/);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -149,7 +168,7 @@ function nextBuild(suffix: string): string {
     writeFileSync(join(work, name, 'BUILD_HASH'), `${hash}-${suffix}\n`);
     const out = join(dir, `next-${suffix}.tar.gz`);
     execFileSync('tar', ['-czf', out, name], { cwd: work });
-    writeFileSync(`${out}.sig`, sign(null, readFileSync(out), signingKey()).toString('base64'));
+    signFile(out, signingKey());
     return out;
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -195,7 +214,7 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
       const bytes = readFileSync(nextBuild('bad'));
       bytes[bytes.length >> 1] = (bytes[bytes.length >> 1] ?? 0) ^ 1;
       writeFileSync(bad, bytes);
-      copyFileSync(join(dir, 'next-bad.tar.gz.sig'), `${bad}.sig`);
+      copySigs(join(dir, 'next-bad.tar.gz'), bad);
       const refused = capi(home, ['self-update', '--from', bad]);
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toMatch(/signature check FAILED/);

@@ -16,7 +16,7 @@ use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
 use crate::app::connect;
-use crate::local::attach::{End, Heard, Tty};
+use crate::local::attach::{End, Heard, Tty, Typed};
 
 #[derive(Debug, Clone)]
 pub enum Place {
@@ -64,21 +64,21 @@ fn current_run(env: &Env, place: &Place) -> Result<Result<String, String>, Capta
             }
             // No title: the page beside it names the node, and a second copy of a title on screen
             // only confuses (a click aimed at the tree row could land here).
-            Ok(Err("选中的节点现在没有 agent 在跑。".to_owned()))
+            Ok(Err(NO_AGENT.to_owned()))
         }
     }
 }
 
-/// The run with a task's terminal now: its current run, else its leader while it still works
-/// (a parent's leader works while its children do). A done task can keep pointing at its last
-/// run, and attaching to an ended run only gets refused, so ended runs don't count.
+/// The run with a task's terminal now: its current run, else its leader, whichever still lives
+/// (a parent's leader works while its children do). A run that ended, stopped from the menu say,
+/// has no terminal to attach to: its socket is gone.
 fn live_run(conn: &Connection, task: &str) -> Result<Option<String>, CaptainError> {
     let none = CallOptions::default();
     let t = conn.call("task.get", &json!({"id": task}), &none)?;
     let t = t.get("task").cloned().unwrap_or(Value::Null);
-    for key in ["currentRunId", "leaderRunId"] {
-        if let Some(run) = t.get(key).and_then(Value::as_str)
-            && !run_ended(conn, run)?
+    for field in ["currentRunId", "leaderRunId"] {
+        if let Some(run) = t.get(field).and_then(Value::as_str)
+            && alive(conn, run)?
         {
             return Ok(Some(run.to_owned()));
         }
@@ -86,11 +86,61 @@ fn live_run(conn: &Connection, task: &str) -> Result<Option<String>, CaptainErro
     Ok(None)
 }
 
-fn run_ended(conn: &Connection, run: &str) -> Result<bool, CaptainError> {
+fn alive(conn: &Connection, run: &str) -> Result<bool, CaptainError> {
     let r = conn.call("run.get", &json!({"id": run}), &CallOptions::default())?;
     Ok(r.get("run")
         .and_then(|r| r.get("endedAt"))
-        .is_some_and(|e| !e.is_null()))
+        .is_none_or(Value::is_null))
+}
+
+/// What the agent pane says when nothing runs on the node or its main task.
+const NO_AGENT: &str = "选中的节点现在没有 agent 在跑。";
+
+/// Starts an agent on `task` with `text` as its first message: talking to a task with nobody on
+/// it starts somebody (Luke 12/19).
+fn start_agent(env: &Env, task: &str, text: &str) -> Result<(), CaptainError> {
+    let conn = connect(env)?;
+    let none = CallOptions::default();
+    let r = conn.call("run.start", &json!({"taskId": task}), &none)?;
+    let run = r
+        .get("run")
+        .and_then(|r| r.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if !text.is_empty() && !run.is_empty() {
+        // Queued while it starts up.
+        conn.call("run.send", &json!({"id": run, "text": text}), &none)?;
+    }
+    Ok(())
+}
+
+/// The placeholder with a line to talk to the task. `None` once input closed; `Some(true)` when an
+/// agent was started or the pane should look again now.
+fn compose(env: &Env, tty: &Tty, root: &str, why: &str, line: &mut String) -> Option<bool> {
+    let task = pointed(env, root);
+    let mut note = String::new();
+    loop {
+        Tty::message(&format!(
+            "{why}\r\n\r\n在这里打字，⏎ 给它起一个 agent，你的话是它的第一条消息。\r\n{note}\r\n> {line}"
+        ));
+        match tty.typed(Duration::from_secs(2), line) {
+            Typed::Changed => {}
+            Typed::Quiet => return Some(false),
+            Typed::Retarget => {
+                line.clear();
+                return Some(true);
+            }
+            Typed::Eof => return None,
+            Typed::Line(text) => match start_agent(env, &task, text.trim()) {
+                Ok(()) => return Some(true),
+                Err(e) => {
+                    note = format!("起不了 agent：{}", e.body.message);
+                    *line = text;
+                }
+            },
+        }
+    }
 }
 
 fn pointer(env: &Env, root: &str) -> PathBuf {
@@ -245,6 +295,8 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
     if agent {
         watch_runs(env, &run_events);
     }
+    // What the person is typing to a task with no agent, kept while the pane looks again.
+    let mut line = String::new();
     let result = loop {
         let waiting = match current_run(env, place) {
             Ok(Ok(run)) => {
@@ -288,7 +340,15 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
                     Err(e) => format!("连不上终端：{}，重试中…", e.body.message),
                 }
             }
-            Ok(Err(why)) => why,
+            Ok(Err(why)) => {
+                if let (Place::Agent(root), true) = (place, why == NO_AGENT) {
+                    match compose(env, &tty, root, &why, &mut line) {
+                        None => break Ok(0),
+                        Some(_) => continue,
+                    }
+                }
+                why
+            }
             Err(e) => format!("连不上 captaind：{}，重试中…", e.body.message),
         };
         if waiting.is_empty() {
