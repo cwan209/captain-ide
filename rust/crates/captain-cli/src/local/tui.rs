@@ -111,6 +111,7 @@ pub fn focus_names() -> Vec<(String, String)> {
 pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::server::Binding> {
     let bind = |name: &str, word: &str| captain_mux::server::Binding {
         name: Some(name.to_owned()),
+        bar_rank: 3,
         pane: PaneSpec {
             argv: vec![exe.to_owned(), "panel".to_owned(), word.to_owned()],
             ..PaneSpec::default()
@@ -121,7 +122,14 @@ pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::serv
         ('h', bind("已归档", "archived")),
         ('k', bind("连接器", "connectors")),
         ('B', bind("网页版", "web")),
-        ('a', bind("下一件等你", "next-ask")),
+        // At 120 columns the status bar fits c, h, k and B with detach; ^b a is the binding it drops.
+        (
+            'a',
+            captain_mux::server::Binding {
+                bar_rank: 2,
+                ..bind("下一件等你", "next-ask")
+            },
+        ),
     ]
     .into_iter()
     .collect()
