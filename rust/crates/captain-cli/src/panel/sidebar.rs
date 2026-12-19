@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use captain_client::CallOptions;
 use captain_protocol::CaptainError;
@@ -82,6 +83,8 @@ pub struct Sidebar {
     pub notice: Option<Notice>,
     /// Row y → task id, from the last draw (mouse hits).
     hits: Vec<(u16, String)>,
+    /// The last left click: row, time, and whether it folded or unfolded a tree.
+    last_click: Option<(u16, Instant, bool)>,
     watch: Watch,
 }
 
@@ -423,19 +426,37 @@ impl Sidebar {
         effect
     }
 
-    pub fn click(&mut self, d: &Data, y: u16) -> Effect {
+    /// A click selects; one on the selected task folds or unfolds its tree; a double click opens
+    /// the task, like ⏎, and leaves its tree as it was.
+    pub fn click(&mut self, d: &Data, y: u16, now: Instant) -> Effect {
         let Some((_, id)) = self.hits.iter().find(|(row, _)| *row == y).cloned() else {
+            self.last_click = None;
             return Effect::None;
         };
-        if self.sel.as_deref() == Some(id.as_str()) {
-            // A second click on the selected task folds or unfolds its tree.
-            if !self.expanded.remove(&id) && d.children(&id).next().is_some() {
-                self.expanded.insert(id);
+        let first = self.last_click.take();
+        if let Some((_, _, folded)) = first.filter(|(row, at, _)| {
+            *row == y && now.saturating_duration_since(*at) < super::task::DOUBLE_CLICK
+        }) {
+            if folded {
+                self.fold(d, &id);
             }
+            self.sel = Some(id.clone());
+            return Effect::OpenTask(id);
+        }
+        let folded = self.sel.as_deref() == Some(id.as_str());
+        if folded {
+            self.fold(d, &id);
         } else {
             self.sel = Some(id);
         }
+        self.last_click = Some((y, now, folded));
         Effect::None
+    }
+
+    fn fold(&mut self, d: &Data, id: &str) {
+        if !self.expanded.remove(id) && d.children(id).next().is_some() {
+            self.expanded.insert(id.to_owned());
+        }
     }
 
     pub fn wheel(&mut self, d: &Data, down: bool) {
@@ -807,6 +828,38 @@ mod tests {
     use captain_protocol::ErrorCode;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+
+    #[test]
+    fn double_click_opens_the_task_and_leaves_its_tree_as_it_was() {
+        let d = data();
+        let mut s = Sidebar::default();
+        let row = |s: &mut Sidebar, label: &str| {
+            let out = screen(s, &d, 32, 8);
+            let y = out.lines().position(|l| l.contains(label));
+            u16::try_from(y.unwrap_or_default()).unwrap_or_default()
+        };
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + std::time::Duration::from_millis(n);
+        let y = row(&mut s, "上线个人博客");
+        assert_eq!(s.click(&d, y, t0), Effect::None);
+        assert_eq!(s.click(&d, y, ms(150)), Effect::OpenTask("t_1".into()));
+        assert!(
+            !screen(&mut s, &d, 32, 8).contains("写文章"),
+            "still folded"
+        );
+        // Clicks apart still select, then fold or unfold.
+        assert_eq!(s.click(&d, y, ms(1000)), Effect::None);
+        assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+        // A double click on the selected task opens it and keeps it unfolded.
+        assert_eq!(s.click(&d, y, ms(2000)), Effect::None);
+        assert_eq!(s.click(&d, y, ms(2100)), Effect::OpenTask("t_1".into()));
+        assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
+        // Two quick clicks on different rows are two selections.
+        let other = row(&mut s, "Fix CI");
+        assert_eq!(s.click(&d, other, ms(3000)), Effect::None);
+        assert_eq!(s.click(&d, y, ms(3100)), Effect::None);
+        assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_1"));
+    }
 
     fn data() -> Data {
         let n = |id: &str, parent: Option<&str>, title: &str| Node {

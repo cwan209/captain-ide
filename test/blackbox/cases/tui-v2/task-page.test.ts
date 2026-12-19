@@ -91,30 +91,34 @@ function selectedRow(tui: PtyCapi): string {
   );
 }
 
-/** m, then click the menu item (it must be on screen first). */
+/**
+ * m, then the item by keyboard: ↓ until the menu's ▸ is on it, ⏎. Keys reach the page in order
+ * with everything else, and the marker is read back after each step, so items that change while
+ * the page catches up (启动 run comes and goes) cannot make it land on a neighbour.
+ */
 async function pick(tui: PtyCapi, label: string): Promise<void> {
   tui.write('m');
-  await tui.waitFor(label);
-  click(tui, label);
+  const marked = (s: string): string => {
+    const lines = s.split('\n');
+    const top = lines.findIndex((l) => l.includes('┌ 操作'));
+    return top < 0 ? '' : (lines.slice(top + 1).find((l) => l.includes('│▸')) ?? '');
+  };
+  await tui.waitFor((s) => s.includes('┌ 操作') && s.includes(label));
+  const end = Date.now() + 15_000;
+  for (;;) {
+    const now = marked(tui.screen());
+    if (now.includes(label)) break;
+    if (Date.now() > end) throw new Error(`could not reach ${label}; screen:\n${tui.screen()}`);
+    tui.write('\x1b[B');
+    await tui.waitFor((s) => marked(s) !== now, 5_000);
+  }
+  tui.write('\r');
 }
 
-/**
- * pick an item that asks twice and wait for its question. A notice that comes or goes while the
- * menu is open can move it under the click, which then lands outside and closes the menu: open it
- * again (the first press only asks, so a retry changes nothing).
- */
+/** pick an item that asks twice, and wait for its question; the caller presses ⏎ again. */
 async function pickArmed(tui: PtyCapi, label: string, armed: string): Promise<void> {
-  for (let i = 0; ; i++) {
-    await pick(tui, label);
-    try {
-      await tui.waitFor(armed, 4_000);
-      return;
-    } catch (e) {
-      if (i >= 2) throw e;
-      tui.write('\x1b');
-      await new Promise((r) => setTimeout(r, 300));
-    }
-  }
+  await pick(tui, label);
+  await tui.waitFor(armed);
 }
 
 /** `capi tui`, then ⏎ on the sidebar's selected task: its window, with the page focused. */
@@ -326,6 +330,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
+      // The page has seen it too: otherwise its next menu still warns about a live run.
+      await tui.waitFor('· 已结束');
 
       // Rerun on another model.
       await pick(tui, '换模型重跑…');
@@ -340,6 +346,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
+      // The page has seen it too: otherwise its next menu still warns about a live run.
+      await tui.waitFor('· 已结束');
+      // The question the second ⏎ answered gives way to its result.
+      await tui.waitFor((s) => !s.includes('再按 enter 停掉'));
 
       // Done, reopen, blocked.
       await pick(tui, '标为完成');
@@ -491,8 +501,11 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor((s) => !s.includes('换模型重跑…'));
 
       // Double-click: the keyboard goes to the agent pane; the page shows the selection.
-      click(tui, 'Beta 子任务');
-      click(tui, 'Beta 子任务');
+      // Both clicks in one write, as a fast double click arrives: written apart, a starved machine
+      // can space them past the 400 ms a double click may take.
+      const at = tui.at('Beta 子任务');
+      const pos = `${String(at.x + 1)};${String(at.y + 1)}`;
+      tui.write(`\x1b[<0;${pos}M\x1b[<0;${pos}m`.repeat(2));
       // The focus moves through the mux, which under load took longer than the fixed 500 ms this
       // waited before. `z` means nothing to the page, so type it until the agent pane echoes it.
       const typed = (s: string) => /^> *z+ *$/m.test(s);
