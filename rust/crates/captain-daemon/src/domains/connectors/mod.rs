@@ -145,10 +145,16 @@ impl std::fmt::Debug for Connectors {
 pub struct AddParams {
     pub name: String,
     pub url: String,
+    /// Optional on the wire (protocol default `["captain"]`): the web UI's Add form sends none.
+    #[serde(default = "default_roles")]
     pub roles: Vec<AgentRole>,
     pub auto_approve: Option<Vec<String>>,
     pub client_id: Option<String>,
     pub scopes: Option<Vec<String>>,
+}
+
+fn default_roles() -> Vec<AgentRole> {
+    vec![AgentRole::Captain]
 }
 
 #[derive(Debug, Deserialize)]
