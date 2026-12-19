@@ -34,7 +34,7 @@ impl Worktrees {
         for w in all {
             let t = self.task(&w.task_id)?;
             if t.parent_id.as_deref() == Some(parent_id) && t.intent == TaskIntent::Done {
-                children.push((w, t));
+                children.push(w);
             }
         }
         if children.is_empty() {
@@ -45,7 +45,7 @@ impl Worktrees {
         let repo_p = Path::new(&repo);
         let parent_path = Path::new(&parent.path);
         let mut problems = Vec::new();
-        for (child, task) in children {
+        for child in children {
             if !self.branch_exists(repo_p, &child.branch).await {
                 continue;
             }
@@ -63,10 +63,7 @@ impl Worktrees {
             if contained.code == 0 {
                 continue;
             }
-            match self
-                .merge_one(parent_path, &child.branch, &task.title)
-                .await
-            {
+            match self.merge_one(parent_path, &child.branch).await {
                 None => {
                     let sha = self.g(parent_path, &["rev-parse", "HEAD"]).await?;
                     let p = MergedParams {
@@ -121,12 +118,7 @@ impl Worktrees {
 
     /// One `git merge --no-ff`; `None` when it merged, else the conflicting files and git's output
     /// (the merge is aborted).
-    async fn merge_one(
-        &self,
-        cwd: &Path,
-        branch: &str,
-        title: &str,
-    ) -> Option<(Vec<String>, String)> {
+    async fn merge_one(&self, cwd: &Path, branch: &str) -> Option<(Vec<String>, String)> {
         // The person's identity when git has one, else a plain Captain one: the merge must not
         // fail for want of user.name on a fresh machine.
         let ident = self.raw(cwd, &["var", "GIT_COMMITTER_IDENT"]).await;
@@ -146,8 +138,12 @@ impl Worktrees {
             "merge".into(),
             "--no-ff".into(),
             "--no-edit".into(),
+            // The task title is in the language the person talks to Captain in, not always the
+            // repository's (dogfood #305): git's own wording, and the subjects of the commits it
+            // brings, which the worker wrote for this repository.
+            "--log".into(),
             "-m".into(),
-            format!("Merge {branch}: {title}"),
+            format!("Merge {branch}"),
             format!("refs/heads/{branch}"),
         ]);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();

@@ -347,7 +347,10 @@ impl Runs {
                         home: PathBuf::from(home),
                         backup_dir: opts.backups_dir.clone(),
                     },
-                    owned_root: opts.worktrees_dir.clone(),
+                    owned: supervisor::trust::OwnedDirs {
+                        worktrees: opts.worktrees_dir.clone(),
+                        artifacts: worktrees.as_ref().map(|w| w.artifacts_dir()),
+                    },
                 });
             }
             Self {
