@@ -1,0 +1,241 @@
+// Test helpers outside #[test] fns are not covered by clippy.toml's allow-*-in-tests.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+//! The supervisor with real headless processes: stream lines, log, attach, stdin delivery, the
+//! one-process-per-session lock, graceful and forced stops of a whole process group.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use captain_adapters::{LaunchKind, LaunchPlan, SendAction};
+use captain_daemon::clock::Clock;
+use captain_daemon::supervisor::{
+    DeliverResult, ExitInfo, StartResult, StopOptions, Supervisor, SupervisorHooks,
+    SupervisorOptions,
+};
+use captain_daemon::terminal::{TerminalHost, TerminalSink};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+struct Hooks {
+    lines: Mutex<Vec<(String, Value)>>,
+    exits: Mutex<Vec<(String, ExitInfo)>>,
+}
+
+impl SupervisorHooks for Hooks {
+    fn stream_line(&self, run_id: &str, line: Value) {
+        self.lines.lock().unwrap().push((run_id.to_owned(), line));
+    }
+    fn screen_changed(&self, _: &str) {}
+    fn exited(&self, run_id: &str, info: ExitInfo) {
+        self.exits.lock().unwrap().push((run_id.to_owned(), info));
+    }
+}
+
+/// Output so far, and how it ended.
+type Seen = (Vec<u8>, Option<(Option<i32>, bool)>);
+
+#[derive(Default, Clone)]
+struct Sink(Arc<Mutex<Seen>>);
+
+impl TerminalSink for Sink {
+    fn output(&self, bytes: &[u8]) {
+        self.0.lock().unwrap().0.extend_from_slice(bytes);
+    }
+    fn ended(&self, exit_code: Option<i32>, stopped_by_us: bool) {
+        self.0.lock().unwrap().1 = Some((exit_code, stopped_by_us));
+    }
+}
+
+fn plan(script: &str, session: &str) -> LaunchPlan {
+    let mut env = BTreeMap::new();
+    env.insert("PATH".to_owned(), "/usr/bin:/bin".to_owned());
+    env.insert("MARK".to_owned(), "from-plan".to_owned());
+    LaunchPlan {
+        kind: LaunchKind::Headless,
+        file: "/bin/sh".into(),
+        args: vec!["-c".into(), script.into()],
+        env,
+        cwd: "/".into(),
+        session_ref: session.into(),
+        inbox_path: None,
+        idle_at_start: false,
+        stdin_lines: Some(vec![json!({"type": "user", "text": "first"})]),
+        setup_files: vec![],
+        preconditions: vec![],
+    }
+}
+
+fn supervisor(dir: &std::path::Path) -> (Arc<Supervisor>, Arc<Hooks>) {
+    let hooks = Arc::new(Hooks::default());
+    let mut opts = SupervisorOptions::new(dir.to_path_buf(), hooks.clone(), Clock::system());
+    opts.grace = Duration::from_millis(300);
+    (Supervisor::new(opts), hooks)
+}
+
+async fn until(mut f: impl FnMut() -> bool) {
+    for _ in 0..300 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(f(), "condition not met within 3 s");
+}
+
+#[tokio::test]
+async fn headless_run_streams_logs_and_takes_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sup, hooks) = supervisor(dir.path());
+    // Echo each stdin line back as a JSON event; the env is exactly the plan's.
+    let script = r#"echo "{\"mark\":\"$MARK\",\"home\":\"${HOME:-none}\"}"; echo oops >&2; while read -r l; do echo "{\"got\":$l}"; done"#;
+    let started = sup.start("r_1", &plan(script, "s1")).await.unwrap();
+    let StartResult::Started { pid, pid_start } = started else {
+        panic!("not started")
+    };
+    assert!(pid > 1);
+    assert_ne!(pid_start, "unknown");
+    // One process per session.
+    assert!(sup.start("r_2", &plan("true", "s1")).await.is_err());
+
+    until(|| hooks.lines.lock().unwrap().len() >= 2).await;
+    let sink = Sink::default();
+    let attached = sup.attach("r_1", 80, 24, Box::new(sink.clone())).unwrap();
+    let delivered = sup
+        .deliver(
+            "r_1",
+            &SendAction::Stdin {
+                line: json!({"type": "user", "text": "second"}),
+            },
+            &|_| false,
+        )
+        .await;
+    assert_eq!(delivered, DeliverResult::Delivered);
+    until(|| hooks.lines.lock().unwrap().len() >= 3).await;
+    let lines = hooks.lines.lock().unwrap().clone();
+    assert_eq!(lines[0].1, json!({"mark": "from-plan", "home": "none"}));
+    assert_eq!(lines[1].1["got"]["text"], "first");
+    assert_eq!(lines[2].1["got"]["text"], "second");
+    until(|| String::from_utf8_lossy(&sink.0.lock().unwrap().0).contains("second")).await;
+    let text = sup.text("r_1", 50).unwrap().0;
+    assert!(
+        text.contains("oops") && text.contains("from-plan"),
+        "{text}"
+    );
+
+    // Stop: stdin EOF ends the loop, so it exits on its own (not signalled).
+    let info = sup.stop("r_1", StopOptions::default()).await.unwrap();
+    assert_eq!(info.exit_code, Some(0));
+    assert!(info.stopped_by_us);
+    assert!(!sup.has("r_1"));
+    assert_eq!(sink.0.lock().unwrap().1, Some((Some(0), true)));
+    assert_eq!(hooks.exits.lock().unwrap().len(), 1);
+    drop(attached);
+    let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();
+    assert!(log.contains("from-plan") && log.contains("\r\n"), "{log}");
+    assert!(!dir.path().join("r_1/proc.json").exists());
+    // The final keyframe stands for the whole log.
+    let kfs =
+        captain_daemon::supervisor::keyframes::list_keyframes(&dir.path().join("r_1/output.kf"))
+            .unwrap();
+    assert_eq!(kfs.last().unwrap().offset, log.len() as u64);
+    // The session is free again.
+    let again = sup.start("r_3", &plan("true", "s1")).await.unwrap();
+    assert!(matches!(again, StartResult::Started { .. }));
+}
+
+#[tokio::test]
+async fn force_stop_kills_the_whole_group_and_exit_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sup, hooks) = supervisor(dir.path());
+    // Ignores stdin EOF and SIGTERM-proof child: only the group kill gets them all.
+    let script =
+        "trap '' TERM; sleep 30 & echo \"{\\\"child\\\":$!}\"; while true; do sleep 1; done";
+    sup.start("r_1", &plan(script, "s1")).await.unwrap();
+    until(|| !hooks.lines.lock().unwrap().is_empty()).await;
+    let child = i32::try_from(hooks.lines.lock().unwrap()[0].1["child"].as_i64().unwrap()).unwrap();
+    let info = sup
+        .stop(
+            "r_1",
+            StopOptions {
+                force: true,
+                ..StopOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(info.stopped_by_us);
+    assert_eq!(info.signal, Some(9), "TERM was trapped, so KILL");
+    // The background child went with the group.
+    until(|| nix::sys::signal::kill(nix::unistd::Pid::from_raw(child), None).is_err()).await;
+
+    // A run that ends on its own is not "stopped by us".
+    sup.start("r_2", &plan("exit 3", "s2")).await.unwrap();
+    until(|| {
+        hooks
+            .exits
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(id, _)| id == "r_2")
+    })
+    .await;
+    let exits = hooks.exits.lock().unwrap().clone();
+    let (_, e) = exits.iter().find(|(id, _)| id == "r_2").unwrap();
+    assert_eq!((e.exit_code, e.stopped_by_us), (Some(3), false));
+}
+
+#[tokio::test]
+async fn pty_run_types_at_its_prompt_and_answers_terminal_queries() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sup, hooks) = supervisor(dir.path());
+    // Asks for the cursor position first (as Claude does at start-up): without the emulator's
+    // reply written back, `read` would wait for good.
+    let script = r#"printf '\033[6n'; IFS= read -r -d R pos; printf 'ready> '; read -r line; echo "got:$line"; sleep 0.2"#;
+    let mut p = plan(script, "s1");
+    p.kind = LaunchKind::Pty;
+    p.file = "/bin/bash".into();
+    p.stdin_lines = None;
+    let StartResult::Started { pid, .. } = sup.start("r_1", &p).await.unwrap() else {
+        panic!("not started")
+    };
+    assert!(pid > 1);
+    // The tty echoes the emulator's cursor report (`^[[1;1R`) before the prompt.
+    until(|| {
+        sup.probe("r_1")
+            .is_some_and(|s| s.lines.iter().any(|l| l.ends_with("ready>")))
+    })
+    .await;
+    let at_prompt =
+        |s: &captain_adapters::ScreenProbe| s.lines.iter().any(|l| l.ends_with("ready>"));
+    let sent = sup
+        .deliver(
+            "r_1",
+            &SendAction::Pty {
+                bytes: "hello\r".into(),
+                require_input_prompt: true,
+            },
+            &at_prompt,
+        )
+        .await;
+    assert_eq!(sent, DeliverResult::Delivered);
+    until(|| {
+        sup.text("r_1", 10)
+            .is_some_and(|(t, _, _)| t.contains("got:hello"))
+    })
+    .await;
+    until(|| {
+        hooks
+            .exits
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(id, _)| id == "r_1")
+    })
+    .await;
+    let exits = hooks.exits.lock().unwrap().clone();
+    assert_eq!(exits[0].1.exit_code, Some(0));
+    let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();
+    assert!(log.contains("got:hello"), "{log}");
+}

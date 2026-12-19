@@ -164,10 +164,63 @@ struct TerminalState {
     client: Box<dyn TerminalClient>,
 }
 
-/// Serve one connection until either side closes it.
+/// The connection's read side: chunks of bytes, in order. `None` is end of stream.
+pub trait ChunkReader: Send {
+    fn read_chunk(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
+}
+
+/// The connection's write side: each call carries exactly one encoded frame, so a message-based
+/// transport (the browser's WebSocket) sends one message per frame, as the TS daemon does.
+pub trait FrameWriter: Send + 'static {
+    /// False when the peer is gone.
+    fn write_frame(&mut self, bytes: Vec<u8>) -> impl Future<Output = bool> + Send;
+    fn close(self) -> impl Future<Output = ()> + Send;
+}
+
+/// A byte stream (the Unix socket) as a [`ChunkReader`].
+#[derive(Debug)]
+pub struct IoReader<R> {
+    inner: R,
+    buf: Vec<u8>,
+}
+
+impl<R> IoReader<R> {
+    pub fn new(inner: R) -> Self {
+        Self {
+            inner,
+            buf: vec![0u8; 64 * 1024],
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin + Send> ChunkReader for IoReader<R> {
+    async fn read_chunk(&mut self) -> Option<Vec<u8>> {
+        match self.inner.read(&mut self.buf).await {
+            Ok(0) | Err(_) => None,
+            Ok(n) => self.buf.get(..n).map(<[u8]>::to_vec),
+        }
+    }
+}
+
+/// A byte stream (the Unix socket) as a [`FrameWriter`].
+#[derive(Debug)]
+pub struct IoWriter<W>(pub W);
+
+impl<W: AsyncWrite + Unpin + Send + 'static> FrameWriter for IoWriter<W> {
+    async fn write_frame(&mut self, bytes: Vec<u8>) -> bool {
+        self.0.write_all(&bytes).await.is_ok()
+    }
+
+    async fn close(mut self) {
+        let _ = self.0.flush().await;
+        let _ = self.0.shutdown().await;
+    }
+}
+
+/// Serve one byte-stream connection until either side closes it.
 pub async fn serve_connection<R, W>(
-    mut reader: R,
-    mut writer: W,
+    reader: R,
+    writer: W,
     rt: Arc<Runtime>,
     dispatcher: Dispatcher,
     opts: ConnectionOptions,
@@ -175,6 +228,24 @@ pub async fn serve_connection<R, W>(
     R: AsyncRead + Unpin + Send,
     W: AsyncWrite + Unpin + Send + 'static,
 {
+    serve_transport(
+        IoReader::new(reader),
+        IoWriter(writer),
+        rt,
+        dispatcher,
+        opts,
+    )
+    .await;
+}
+
+/// Serve one connection over any transport until either side closes it.
+pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
+    mut reader: R,
+    mut writer: W,
+    rt: Arc<Runtime>,
+    dispatcher: Dispatcher,
+    opts: ConnectionOptions,
+) {
     let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
     let outbox = Outbox {
         tx,
@@ -187,7 +258,7 @@ pub async fn serve_connection<R, W>(
             match out {
                 Out::Bytes(b) => {
                     let n = b.len();
-                    if writer.write_all(&b).await.is_err() {
+                    if !writer.write_frame(b).await {
                         break;
                     }
                     queued.fetch_sub(n, Ordering::SeqCst);
@@ -195,8 +266,7 @@ pub async fn serve_connection<R, W>(
                 Out::End => break,
             }
         }
-        let _ = writer.flush().await;
-        let _ = writer.shutdown().await;
+        writer.close().await;
     });
 
     // Aborts handlers still waiting for this caller, such as a permission hook Claude has killed.
@@ -228,26 +298,21 @@ pub async fn serve_connection<R, W>(
         subs: HashMap::new(),
         req_tx,
     };
-    let mut buf = vec![0u8; 64 * 1024];
     let hello_deadline = tokio::time::Instant::now() + HELLO_TIMEOUT;
     loop {
         let read = if matches!(conn.state, State::Hello) {
-            let Ok(r) = tokio::time::timeout_at(hello_deadline, reader.read(&mut buf)).await else {
+            let Ok(r) = tokio::time::timeout_at(hello_deadline, reader.read_chunk()).await else {
                 outbox.reject(&usage("no hello within 5 s"));
                 break;
             };
             r
         } else {
             tokio::select! {
-                r = reader.read(&mut buf) => r,
+                r = reader.read_chunk() => r,
                 () = closed.cancelled() => break,
             }
         };
-        let n = match read {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        let chunk = buf.get(..n).unwrap_or_default().to_vec();
+        let Some(chunk) = read else { break };
         if let Err(e) = conn.on_bytes(&chunk) {
             tracing::warn!(error = %e, "connection protocol error");
             outbox.reject(&e.body);

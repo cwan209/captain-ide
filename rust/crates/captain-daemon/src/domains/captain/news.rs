@@ -1,0 +1,69 @@
+//! Which run ends and task changes are news for Captain (TS `domains/captain/news.ts`).
+
+use std::collections::{HashMap, HashSet};
+
+use captain_core::{Run, RunRole, RunState, TaskIntent, TaskNode, TaskPhase};
+
+/// Progress in this task's tree is someone else's to follow: a draft tree (only plan checkers run
+/// there, and their result comes as its own message), an approved tree with subtasks that a leader
+/// or the scheduler drives, or a one-step plan the scheduler runs. Every worker exit, verify and
+/// subtask done there woke Captain for a turn that said "nothing for me to do", 13 times in one
+/// tree (M4 acceptance, 12/17).
+#[must_use]
+#[allow(clippy::implicit_hasher)]
+pub fn quiet_tree(
+    nodes: &HashMap<String, TaskNode>,
+    task_id: &str,
+    scheduler_on: bool,
+    approved_from_draft: impl Fn(&str) -> bool,
+) -> bool {
+    let mut root = nodes.get(task_id);
+    let mut seen: HashSet<&str> = HashSet::new();
+    while let Some(r) = root {
+        let Some(parent) = r.task.parent_id.as_deref() else {
+            break;
+        };
+        if !seen.insert(r.task.id.as_str()) {
+            break;
+        }
+        root = nodes.get(parent);
+    }
+    let Some(root) = root else { return false };
+    if root.task.phase == TaskPhase::Draft {
+        return true;
+    }
+    let top = root.task.id.as_str();
+    let has_subtasks = nodes.values().any(|n| {
+        n.task.parent_id.as_deref() == Some(top)
+            && n.task.archived_at.is_none()
+            && n.task.intent != TaskIntent::Cancelled
+    });
+    if has_subtasks {
+        return root.task.leader_run_id.is_some() || scheduler_on;
+    }
+    // A one-step plan (^b c, y y) is run by the scheduler like a subtask (§13): same noise.
+    scheduler_on && approved_from_draft(top)
+}
+
+/// Signals of a run killed before it ever ran.
+const NEVER_RAN: &[&str] = &["spawn_failed", "reconciler:never_started"];
+
+/// A run that ended the way runs end when their work is over or the daemon replaced it, so nobody
+/// needs Captain to act. A worker or leader that left with its task still open, a spawn that
+/// failed or an interrupted run is news.
+#[must_use]
+pub fn routine_end(run: &Run, task_intent: Option<TaskIntent>) -> bool {
+    if run.state == RunState::Killed {
+        return !NEVER_RAN.contains(&run.last_signal.as_deref().unwrap_or(""));
+    }
+    if run.state != RunState::Exited {
+        return false;
+    }
+    if run.role == RunRole::Verifier {
+        return true;
+    }
+    matches!(
+        task_intent,
+        Some(TaskIntent::Verify | TaskIntent::Done | TaskIntent::Cancelled)
+    )
+}

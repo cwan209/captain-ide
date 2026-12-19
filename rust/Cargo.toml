@@ -13,10 +13,10 @@ publish = false
 [workspace.dependencies]
 captain-adapters = { path = "crates/captain-adapters" }
 captain-core = { path = "crates/captain-core" }
+captain-mux = { path = "crates/captain-mux" }
 captain-protocol = { path = "crates/captain-protocol" }
 captain-client = { path = "crates/captain-client" }
 captain-daemon = { path = "crates/captain-daemon" }
-captain-mux = { path = "crates/captain-mux" }
 jsonschema = { version = "0.66", default-features = false }
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
@@ -32,6 +32,9 @@ rand = "0.9"
 regex = "1"
 subtle = "2"
 tempfile = "3"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query", "form", "tracing"] }
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 uuid = { version = "1", features = ["v7"] }
 nix = { version = "0.30", features = ["signal", "process"] }
 
