@@ -52,6 +52,8 @@ async function runAgent(opts: {
   keepStdinOpen?: boolean;
   matcher?: string;
   during?: (dir: string) => Promise<void>;
+  /** Extra environment; `{dir}` in a value is the run's directory. */
+  env?: Record<string, string>;
   /** Headless: write an interrupt control_request this long after `during`, then close stdin. */
   interruptAfterMs?: number;
 }): Promise<Run> {
@@ -86,7 +88,13 @@ async function runAgent(opts: {
     ],
     {
       cwd: dir,
-      env: { ...process.env, FAKE_AGENT_LOG: join(dir, 'log.jsonl') },
+      env: {
+        ...process.env,
+        FAKE_AGENT_LOG: join(dir, 'log.jsonl'),
+        ...Object.fromEntries(
+          Object.entries(opts.env ?? {}).map(([k, v]) => [k, v.replaceAll('{dir}', dir)]),
+        ),
+      },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
   );
@@ -156,6 +164,46 @@ describe('fake agent', () => {
     expect(stop).toMatchObject({ last_assistant_message: 'All done.', stop_hook_active: false });
     expect(end).toMatchObject({ reason: 'prompt_input_exit' });
     expect(r.stdout).toContain('All done.');
+  });
+
+  test('FAKE_AGENT_CLAUDE_LOG=1: a Claude-shaped transcript where Claude keeps it', async () => {
+    const r = await runAgent({
+      script: '- print: looking\n- sh: "false"\n- stop: "Done."',
+      args: ['--', 'fix it'],
+      stdin: ['/exit'],
+      env: { FAKE_AGENT_CLAUDE_LOG: '1', CLAUDE_CONFIG_DIR: '{dir}/claude' },
+    });
+    expect(r.code).toBe(0);
+    const project = r.dir.replace(/[^a-zA-Z0-9]/g, '-');
+    const path = join(
+      r.dir,
+      'claude',
+      'projects',
+      project,
+      'a0a0a0a0-0000-4000-8000-000000000000.jsonl',
+    );
+    const lines = readFileSync(path, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const kinds = lines.map((l) => {
+      const m = l['message'] as { content: unknown; stop_reason?: string | null };
+      const c = Array.isArray(m.content) ? (m.content[0] as { type: string }).type : 'prompt';
+      return `${String(l['type'])}:${c}:${m.stop_reason ?? ''}`;
+    });
+    expect(kinds).toEqual([
+      'user:prompt:',
+      'assistant:text:',
+      'assistant:tool_use:tool_use',
+      'user:tool_result:',
+      'assistant:text:end_turn',
+    ]);
+    expect(lines[3]).toMatchObject({
+      message: { content: [{ is_error: true }] },
+      sessionId: 'a0a0a0a0-0000-4000-8000-000000000000',
+      cwd: r.dir,
+    });
+    expect(lines.every((l) => typeof l['timestamp'] === 'string')).toBe(true);
   });
 
   test('tools: PreToolUse/PostToolUse around a real command; matcher filters by tool name', async () => {

@@ -1,7 +1,8 @@
 // The plan review of the v2 task page (V2-RUST §4, old cases tui-plan-tab and tui-plan-comments):
 // PLAN.md rendered and as source, plan-tree facts only, Confluence-style comments on lines and
 // nodes, reply, resolve/reopen, orphaned threads, `y` twice approves and warns about open comments,
-// and a refused approval says what each node lacks. Tab 2 of `capi panel task <root>` in a real
+// and a leaf missing acceptance is named at the first `y`
+// (plan-approve-confirm.test.ts). Tab 2 of `capi panel task <root>` in a real
 // pty against a real daemon.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -122,18 +123,6 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       p.write('y');
       await until(async () => ((await getTask(w, a.id)).phase === 'approved' ? true : undefined));
       await p.waitFor('📋 后端接口');
-      p.kill();
-    });
-
-    test('a refused approval lists what each node lacks', async () => {
-      const w = await world({ agents: { captain: 'idle' } });
-      const { task: root } = await w.capJson<{ task: Task }>`task new ${'导出'} --phase draft`;
-      await w.capJson`task new ${'格式'} --parent ${root.id} --brief ${'csv'}`;
-      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 160, rows: 40 }));
-      await p.waitFor('📝 格式');
-      p.write('yy');
-      await p.waitFor('批准被拒：「格式」缺完成条件');
-      expect((await getTask(w, root.id)).phase).toBe('draft');
       p.kill();
     });
 
