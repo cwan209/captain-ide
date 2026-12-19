@@ -499,11 +499,16 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor((s) => !s.includes('换模型重跑…'));
 
       // Double-click: the keyboard goes to the agent pane; the page shows the selection.
-      click(tui, 'Beta 子任务');
-      click(tui, 'Beta 子任务');
+      // Both clicks in one write, as a fast double click arrives: written apart, a starved machine
+      // can space them past the 400 ms a double click may take.
+      const at = tui.at('Beta 子任务');
+      const pos = `${String(at.x + 1)};${String(at.y + 1)}`;
+      tui.write(`\x1b[<0;${pos}M\x1b[<0;${pos}m`.repeat(2));
       // The page asks the mux to move focus: wait until the mux says so, not for a fixed time.
       await until(async () =>
-        (await focusedPaneTag(`${w.home}/mux/sock`))?.startsWith('agent:') ? true : undefined,
+        (await focusedPaneTag(`${w.home}/mux/sock`, `task:${beta.id}`))?.startsWith('agent:')
+          ? true
+          : undefined,
       );
       // Keys now reach the agent pane, not the page: m opens no menu.
       tui.write('m');

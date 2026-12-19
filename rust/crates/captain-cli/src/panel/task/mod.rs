@@ -892,21 +892,24 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             term.draw(|f| page.draw(f, &data)).map_err(|e| io_err(&e))?;
             dirty = false;
         }
-        if !event::poll(Duration::from_millis(50)).map_err(|e| io_err(&e))? {
-            continue;
-        }
-        let new = match event::read().map_err(|e| io_err(&e))? {
-            Event::Key(k) if k.kind != KeyEventKind::Release => page.key(&k, &data),
-            Event::Mouse(m) => clicks
-                .sort(m)
-                .map(|kind| page.mouse(kind, m.column, m.row, &data))
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        dirty = true;
-        for o in new {
-            if host.exec(o, &mut page, &data) {
-                return Ok(0);
+        // Everything already typed is handled before the next draw: under load a draw can take
+        // longer than a double click, which is timed as the page reads the clicks.
+        let mut wait = Duration::from_millis(50);
+        while event::poll(wait).map_err(|e| io_err(&e))? {
+            wait = Duration::ZERO;
+            let new = match event::read().map_err(|e| io_err(&e))? {
+                Event::Key(k) if k.kind != KeyEventKind::Release => page.key(&k, &data),
+                Event::Mouse(m) => clicks
+                    .sort(m)
+                    .map(|kind| page.mouse(kind, m.column, m.row, &data))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            dirty = true;
+            for o in new {
+                if host.exec(o, &mut page, &data) {
+                    return Ok(0);
+                }
             }
         }
     }

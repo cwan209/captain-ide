@@ -73,8 +73,8 @@ export function muxProcesses(sock: string): number[] {
   return [server, ...children];
 }
 
-/** The tag of the focused pane in the mux's active window, read over its control socket. */
-export async function focusedPaneTag(sock: string): Promise<string | undefined> {
+/** The tag of the focused pane in the window tagged `window`, read over the mux's control socket. */
+export async function focusedPaneTag(sock: string, window: string): Promise<string | undefined> {
   const body = Buffer.from(JSON.stringify({ op: 'list' }));
   const head = Buffer.alloc(5);
   head[0] = 4; // CONTROL
@@ -92,7 +92,7 @@ export async function focusedPaneTag(sock: string): Promise<string | undefined> 
   const json: unknown = JSON.parse(reply.subarray(5, 5 + reply.readUInt32BE(1)).toString('utf8'));
   const parsed = ListReply.safeParse(json);
   if (!parsed.success) return undefined;
-  const win = parsed.data.Ok.windows.find((w) => w.active);
+  const win = parsed.data.Ok.windows.find((w) => w.tag === window);
   return win?.panes.find((p) => p.focused)?.tag ?? undefined;
 }
 
@@ -100,7 +100,7 @@ const ListReply = z.object({
   Ok: z.object({
     windows: z.array(
       z.object({
-        active: z.boolean(),
+        tag: z.string().nullable(),
         panes: z.array(z.object({ focused: z.boolean(), tag: z.string().nullable() })),
       }),
     ),
