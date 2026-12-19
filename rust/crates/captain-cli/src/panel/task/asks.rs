@@ -9,12 +9,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::json;
-use unicode_width::UnicodeWidthStr;
 
 use super::{Cx, Effect};
 use crate::panel::model::{Ask, Data, Node};
+use crate::panel::wrap::{wrap_line, wrap_lines};
 
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
@@ -435,7 +435,7 @@ impl NeedsYou {
         let lines: usize = body_of(d, a)
             .iter()
             .flat_map(|b| b.split('\n'))
-            .map(|l| l.width().div_ceil(inner).max(1))
+            .map(|l| wrap_line(&Line::raw(l), inner, 0, "").len())
             .sum();
         let want = u16::try_from(lines + 3).unwrap_or(u16::MAX);
         let expanded = self.expanded.as_deref() == Some(a.id.as_str());
@@ -500,7 +500,12 @@ impl NeedsYou {
             .collect();
         let inner_h = usize::from(area.height.saturating_sub(3)).max(1);
         let width = usize::from(area.width.saturating_sub(2)).max(1);
-        let wrapped: usize = body.iter().map(|l| l.width().div_ceil(width).max(1)).sum();
+        let lines: Vec<Line<'_>> = body
+            .iter()
+            .map(|l| Line::styled(l.clone(), line_style(a, l)))
+            .collect();
+        let lines = wrap_lines(&lines, width);
+        let wrapped = lines.len();
         let expanded = self.expanded.as_deref() == Some(a.id.as_str());
         let fold = if wrapped > inner_h {
             " · e 展开"
@@ -513,7 +518,7 @@ impl NeedsYou {
             .borders(Borders::ALL)
             .border_style(accent())
             .title(Span::styled(
-                format!(" needs you · {pos}{fold} "),
+                format!(" 等你 · {pos}{fold} "),
                 accent().add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(area);
@@ -522,11 +527,7 @@ impl NeedsYou {
             height: inner.height.saturating_sub(1),
             ..inner
         };
-        let lines: Vec<Line<'_>> = body
-            .iter()
-            .map(|l| Line::styled(l.clone(), line_style(a, l)))
-            .collect();
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body_r);
+        f.render_widget(Paragraph::new(lines), body_r);
         let last = Rect {
             y: inner.y + inner.height.saturating_sub(1),
             height: 1,
@@ -604,6 +605,7 @@ mod tests {
     use crate::panel::model::{AskTree, Run};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use unicode_width::UnicodeWidthStr;
 
     fn node(id: &str, parent: Option<&str>, title: &str) -> Node {
         Node {
@@ -748,7 +750,7 @@ mod tests {
         let t2 = d.node("t_2").unwrap().clone();
         let mut ny = NeedsYou::default();
         let out = screen(&ny, &d, &t2, 50, 6);
-        assert!(out.contains("needs you · 这棵树 1/1"), "{out}");
+        assert!(out.contains("等你 · 这棵树 1/1"), "{out}");
         assert!(out.contains("touch approved.txt"), "{out}");
         assert!(out.contains("y 允许  n 拒绝并说明"), "{out}");
         assert!(!out.contains("r 转给"), "no leader, no r: {out}");
