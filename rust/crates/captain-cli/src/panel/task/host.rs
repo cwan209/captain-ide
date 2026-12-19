@@ -260,6 +260,12 @@ impl Host {
                     "单独运行时没有别的窗口可开（在 capi tui 里才行）。".into(),
                 ]),
             },
+            Out::Home => match &self.mux {
+                Some(sock) => crate::local::tui::focus_home(sock)
+                    .err()
+                    .map(|e| vec![format!("回不到主页：{e}")]),
+                None => Some(vec!["单独运行时没有主页（在 capi tui 里才行）。".into()]),
+            },
             Out::FocusAgent => match &self.mux {
                 Some(sock) => crate::local::tui::focus_agent(sock, &page.root)
                     .err()

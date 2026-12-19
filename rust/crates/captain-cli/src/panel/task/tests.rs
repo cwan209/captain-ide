@@ -127,6 +127,9 @@ fn top_bar_shows_tabs_title_and_progress_and_digits_switch() {
     // Clicking a tab label switches too.
     p.mouse(Mouse::Click, 2, 0, &d);
     assert_eq!(p.tab, 0);
+    // 🏠 after the tabs goes Home.
+    assert!(top.contains(" 📝2 plan  🏠主页 "), "{top}");
+    assert_eq!(p.mouse(Mouse::Click, 22, 0, &d), vec![Out::Home]);
 }
 
 #[test]

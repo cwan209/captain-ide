@@ -170,7 +170,9 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
                 key_of(k.code, k.modifiers).map_or(Effect::None, |key| ui.key(&data, &key))
             }
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => ui.click(&data, m.row, Instant::now()),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    ui.click_at(&data, m.column, m.row, Instant::now())
+                }
                 MouseEventKind::ScrollDown => {
                     ui.wheel(&data, true);
                     Effect::None
@@ -188,6 +190,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             Effect::None => {}
             Effect::Quit => return Ok(0),
             Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id),
+            Effect::NewTask => new_task(mux.as_deref(), &mut ui),
             Effect::Call {
                 label,
                 method,
@@ -220,6 +223,23 @@ fn ring(messages: &[String]) {
         let _ = write!(out, "\x1b]9;{m}\x07");
     }
     let _ = out.flush();
+}
+
+/// `n` or 🆕: the new-main-task form in its own window, as `^b c` opens it.
+fn new_task(mux: Option<&std::path::Path>, ui: &mut Sidebar) {
+    let Some(socket) = mux else {
+        ui.notice = Some(Notice {
+            lines: vec!["单独运行时开不了窗口：用 capi panel new。".into()],
+            error: false,
+        });
+        return;
+    };
+    if let Err(e) = crate::local::tui::open_new_task_window(socket) {
+        ui.notice = Some(Notice {
+            lines: vec![format!("打不开新任务窗口：{e}")],
+            error: true,
+        });
+    }
 }
 
 /// ⏎ on a task: its main task's window, with a subtask selected there.
