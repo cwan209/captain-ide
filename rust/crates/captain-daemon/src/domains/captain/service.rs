@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
+mod trust_ask;
+
 use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::{build_digest, prime_text, write_checkpoint_files};
 use super::news::{quiet_tree, routine_end};
@@ -1048,7 +1050,10 @@ impl Captain {
                 )
             };
             // Check before stopping anything: the dock keeps working when the terminal cannot open.
-            if self.runs.trust_blocked(&self.opts.workspace).await {
+            // The person can trust the workspace from a Needs-you card (#393).
+            if self.runs.trust_blocked(&self.opts.workspace).await
+                && !self.workspace_trust_answered().await
+            {
                 return Err(untrusted());
             }
             let cut = self.stop_for_switch(live.as_ref()).await;

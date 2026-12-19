@@ -71,3 +71,10 @@ fn a_page_shows_its_banner_links_and_markdown() {
     assert_eq!(w.key(&key('q')), Act::None);
     assert!(w.page.is_none());
 }
+
+#[test]
+fn a_body_repeating_the_title_drops_that_heading() {
+    assert_eq!(without_title("# 调研\n\n正文", "调研"), "\n正文");
+    assert_eq!(without_title("# 别的\n正文", "调研"), "# 别的\n正文");
+    assert_eq!(without_title("# 调研", "调研"), "");
+}

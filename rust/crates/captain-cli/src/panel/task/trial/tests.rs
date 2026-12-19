@@ -458,3 +458,15 @@ fn short_ids_and_durations() {
         ["opus:high", "sonnet:medium", "haiku"]
     );
 }
+
+#[test]
+fn the_agent_pane_follows_the_cursor_variant() {
+    let d = data();
+    let ctx = cx(&d, "t_2");
+    let mut v = TrialTab::default();
+    assert_eq!(v.agent_run(&ctx), None);
+    loaded(&mut v, &ctx);
+    assert_eq!(v.agent_run(&ctx).as_deref(), Some("r_51"));
+    let _ = v.key(&key('j'), &ctx);
+    assert_eq!(v.agent_run(&ctx).as_deref(), Some("r_52"));
+}

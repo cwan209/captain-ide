@@ -1141,6 +1141,16 @@ table.grid {
 .markdown {
   line-height: 1.55;
 }
+.markdown table {
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+}
 .markdown h1 {
   font-size: 18px;
   margin: 12px 0 6px;
@@ -1269,4 +1279,16 @@ table.grid {
   background: #2a2213;
   color: #f0d6ad;
   margin: 8px 0;
+}
+/* The TUI's task menu as buttons (TaskActions), under the title row. */
+.task-actions {
+  margin: 8px 0;
+}
+.task-actions .add-child {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.task-actions .add-child input {
+  flex: 1;
 }

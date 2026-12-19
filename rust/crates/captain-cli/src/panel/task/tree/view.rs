@@ -182,7 +182,7 @@ impl View for TreeView {
             .map(String::from),
         );
         if cx.sel_node().is_some_and(|n| n.phase != "draft") {
-            out.push("t 验收".into());
+            out.push("t t 验收".into());
         }
         out
     }

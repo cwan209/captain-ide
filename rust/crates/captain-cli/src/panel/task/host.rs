@@ -153,8 +153,9 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
                 return Ok(0);
             }
         }
-        if page.sel(&data) != pointed {
-            page.sel(&data).clone_into(&mut pointed);
+        let now = page.pointer(&data);
+        if now != pointed {
+            pointed = now;
             super::super::follow::point_at(&sel_env, &page.root, &pointed);
         }
         let repaint = std::mem::take(&mut host.redraw);
@@ -302,6 +303,12 @@ impl Host {
                 None => Some(vec![
                     "单独运行时没有别的窗口可开（在 capi tui 里才行）。".into(),
                 ]),
+            },
+            Out::Home => match &self.mux {
+                Some(sock) => crate::local::tui::focus_home(sock)
+                    .err()
+                    .map(|e| vec![format!("回不到主页：{e}")]),
+                None => Some(vec!["单独运行时没有主页（在 capi tui 里才行）。".into()]),
             },
             Out::Edit { reply, text } => {
                 let r = super::editor::edit(&self.editor, &text)

@@ -31,7 +31,7 @@ impl TreeView {
         out.extend([
             Button::ch("🧰", "操作", "m", 'm'),
             Button::new("🤖", "agent", "⏎", KeyCode::Enter),
-            Button::ch("➕", "子任务", "+", '+'),
+            Button::ch("🌱", "子任务", "+", '+'),
             Button::ch("💬", "发消息", "i", 'i'),
         ]);
         if n.phase != "draft" {

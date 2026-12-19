@@ -470,6 +470,43 @@ mod control {
         }
     }
 
+    /// A window opened from Home (the new-task form) returns Home when it ends, not to the
+    /// window listed before it (Mac mini 12/19: Esc in the form showed the last task page).
+    #[test]
+    fn a_closed_window_goes_back_to_the_one_that_opened_it() {
+        let mut o = Outer::start(&["/bin/sh"]);
+        o.wait_for("status bar", |s| s.iter().any(|l| l.contains("capi-mux")));
+        let open = |name: &str, script: &str| Request::NewWindow {
+            name: Some(name.into()),
+            tag: None,
+            layout: LayoutSpec::Pane(sh(name, script)),
+            select: Some(true),
+        };
+        ok(&o, &open("task", "exec sleep 600"));
+        ok(
+            &o,
+            &Request::SelectWindow {
+                target: WindowTarget::Index(0),
+            },
+        );
+        ok(&o, &open("form", "sleep 1"));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let Reply::List { windows } = ok(&o, &Request::List) else {
+                panic!("not a list");
+            };
+            if windows.len() == 2 {
+                assert!(windows[0].active, "{windows:?}");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "form never closed: {windows:?}"
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     #[test]
     fn sidebar_split_by_tag_keeps_its_width() {
         let mut o = Outer::start(&["/bin/sh"]);
