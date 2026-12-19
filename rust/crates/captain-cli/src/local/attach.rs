@@ -116,14 +116,19 @@ impl Tty {
         !matches!(self.rx.recv_timeout(d), Ok(Input::Eof))
     }
 
-    /// Relay one run until it ends, the person detaches (`detach`), or input closes.
-    /// `first_key` runs once, before the first keystroke goes to the run.
+    /// Relay one run until it ends, the person detaches (`detach`), or input closes. `keys` hears
+    /// what the person does before any of it reaches the run.
+    ///
+    /// With `focus` on, this terminal is asked for focus reports (DECSET 1004, which the mux
+    /// sends): they go to `keys` as [`Heard::FocusIn`] / [`Heard::FocusOut`], and on to the run only
+    /// if the run asked for them too, since a shell that did not would print them.
     pub fn relay(
         &mut self,
         opts: &ClientOptions,
         run_id: &str,
         detach: Option<u8>,
-        first_key: &mut dyn FnMut(),
+        focus: bool,
+        keys: &mut dyn FnMut(Heard),
     ) -> Result<End, CaptainError> {
         let (cols, rows) = terminal::size().unwrap_or((80, 24));
         let (term, events) = TerminalConnection::attach(opts, run_id, cols, rows)?;
@@ -138,7 +143,22 @@ impl Tty {
             }
         });
         let mut out = std::io::stdout();
-        let mut typed = false;
+        let mut run_wants_focus = false;
+        // What the run turns on or off lands on this terminal too: keep focus reports on.
+        let show = |out: &mut std::io::Stdout, bytes: &[u8], run_wants_focus: &mut bool| {
+            let _ = out.write_all(bytes);
+            if focus {
+                if let Some(on) = focus_mode(bytes) {
+                    *run_wants_focus = on;
+                }
+                let _ = out.write_all(FOCUS_ON);
+            }
+            let _ = out.flush();
+        };
+        if focus {
+            let _ = out.write_all(FOCUS_ON);
+            let _ = out.flush();
+        }
         let end = loop {
             let Ok(input) = self.rx.recv() else {
                 break End::Eof;
@@ -147,22 +167,29 @@ impl Tty {
                 Input::Term(s, _) if s != seq => {}
                 Input::Term(_, TermEvent::Snapshot { data, .. }) => {
                     let _ = out.write_all(b"\x1b[H\x1b[2J\x1b[3J");
-                    let _ = out.write_all(&data);
-                    let _ = out.flush();
+                    show(&mut out, &data, &mut run_wants_focus);
                 }
                 Input::Term(_, TermEvent::Output(bytes)) => {
-                    let _ = out.write_all(&bytes);
-                    let _ = out.flush();
+                    show(&mut out, &bytes, &mut run_wants_focus);
                 }
                 Input::Term(_, TermEvent::Ended { state, exit_code }) => {
                     break End::Ended { state, exit_code };
                 }
                 Input::Term(_, TermEvent::Error(m)) => break End::Error(m),
                 Input::Bytes(b) => {
-                    if !typed {
-                        typed = true;
-                        first_key();
+                    let b = if focus {
+                        let (rest, heard) = split_focus(&b);
+                        for h in heard {
+                            keys(h);
+                        }
+                        if run_wants_focus { b } else { rest }
+                    } else {
+                        b
+                    };
+                    if b.is_empty() {
+                        continue;
                     }
+                    keys(Heard::Typed);
                     if let Some(at) = detach.and_then(|d| b.iter().position(|x| *x == d)) {
                         if at > 0 {
                             term.input(&b[..at]);
@@ -180,7 +207,60 @@ impl Tty {
             }
         };
         term.close();
+        if focus {
+            let _ = out.write_all(b"\x1b[?1004l");
+            let _ = out.flush();
+        }
         Ok(end)
+    }
+}
+
+const FOCUS_ON: &[u8] = b"\x1b[?1004h";
+
+/// What the person did, as a relay hears it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// Keys (or a paste, or a mouse report) on their way to the run.
+    Typed,
+    FocusIn,
+    FocusOut,
+}
+
+/// Focus reports taken out of a chunk of input, in order. The mux writes each report whole, so
+/// one is never split across reads.
+#[must_use]
+pub fn split_focus(b: &[u8]) -> (Vec<u8>, Vec<Heard>) {
+    let mut rest = Vec::with_capacity(b.len());
+    let mut heard = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b.get(i..i + 3) {
+            Some(b"\x1b[I") => {
+                heard.push(Heard::FocusIn);
+                i += 3;
+            }
+            Some(b"\x1b[O") => {
+                heard.push(Heard::FocusOut);
+                i += 3;
+            }
+            _ => {
+                rest.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    (rest, heard)
+}
+
+/// The last DECSET/DECRST 1004 in a chunk of output: whether the program wants focus reports.
+#[must_use]
+pub fn focus_mode(b: &[u8]) -> Option<bool> {
+    let last = |pat: &[u8]| b.windows(pat.len()).rposition(|w| w == pat);
+    match (last(b"\x1b[?1004h"), last(b"\x1b[?1004l")) {
+        (Some(on), Some(off)) => Some(on > off),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => None,
     }
 }
 
@@ -219,7 +299,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     let run_id = resolve_run(&ctx.env, reference)?;
     let opts = ClientOptions::from_env(&ctx.env)?;
     let mut tty = Tty::open()?;
-    let end = tty.relay(&opts, &run_id, Some(DETACH_BYTE), &mut || {})?;
+    let end = tty.relay(&opts, &run_id, Some(DETACH_BYTE), false, &mut |_| {})?;
     drop(tty);
     let (code, message) = match end {
         End::Detached => (
@@ -235,4 +315,24 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     };
     let _ = writeln!(ctx.err, "{message}");
     Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_reports_are_taken_out_of_input() {
+        let (rest, heard) = split_focus(b"a\x1b[Ob\x1b[Ic\x1b[A");
+        assert_eq!(rest, b"abc\x1b[A");
+        assert_eq!(heard, [Heard::FocusOut, Heard::FocusIn]);
+    }
+
+    #[test]
+    fn the_last_focus_mode_wins() {
+        assert_eq!(focus_mode(b"x\x1b[?1004hy"), Some(true));
+        assert_eq!(focus_mode(b"\x1b[?1004h..\x1b[?1004l"), Some(false));
+        assert_eq!(focus_mode(b"\x1b[?1004l..\x1b[?1004h"), Some(true));
+        assert_eq!(focus_mode(b"plain"), None);
+    }
 }
