@@ -701,9 +701,7 @@ impl TreeView {
             return Effect::None;
         };
         if item.eval() {
-            let parent = menu.parent;
-            self.menu = None;
-            return eval_item(item, &n.id, parent);
+            return eval_item(item, &n.id, self.menu.take().is_some_and(|m| m.parent));
         }
         if matches!(item, Item::Archive | Item::Delete) && menu.armed != Some(item) {
             menu.armed = Some(item);

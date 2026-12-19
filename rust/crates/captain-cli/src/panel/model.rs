@@ -108,6 +108,9 @@ pub struct Captain {
     pub pending_turns: u64,
     pub last_checkpoint_at: Option<String>,
     pub run: Option<CaptainRun>,
+    /// Model trial spend over the last 24 hours (§21.6), from `trial.presets`, not captain.status.
+    #[serde(skip)]
+    pub trial_spent_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -146,6 +149,12 @@ impl Captain {
             parts.push(format!("checkpoint {}", ago(now_s - at)));
         }
         parts.insert(0, format!("captain {}", if busy { "🔄" } else { "💤" }));
+        if let Some(spent) = self.trial_spent_usd.filter(|s| *s > 0.0) {
+            parts.push(format!(
+                "实验 24h {}",
+                crate::panel::task::tree::usd(spent, false)
+            ));
+        }
         parts
     }
 }
@@ -290,6 +299,7 @@ mod tests {
                 model: "opus".into(),
                 ctx_pct: Some(41.6),
             }),
+            trial_spent_usd: None,
         };
         let now = 1_797_663_383 + 190;
         assert_eq!(
@@ -300,6 +310,12 @@ mod tests {
             c.label(now - 180),
             "captain 💤 · opus · ctx 42% · checkpoint 刚刚"
         );
+        // Trial spend over the last 24 hours (§21.6), only once something was spent.
+        let mut spent = c.clone();
+        spent.trial_spent_usd = Some(4.12);
+        assert!(spent.label(now - 180).ends_with(" · 实验 24h $4.12"));
+        spent.trial_spent_usd = Some(0.0);
+        assert!(!spent.label(now - 180).contains("实验"));
         let off = Captain {
             mode: "off".into(),
             ..Captain::default()

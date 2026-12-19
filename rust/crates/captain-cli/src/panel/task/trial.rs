@@ -37,8 +37,9 @@ pub const TITLE: &str = "试验";
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Estimate {
-    /// Null when there is no history to go by (`basis: none`).
-    pub per_variant_usd: Option<f64>,
+    /// One per variant, in order; null where there is no history to go by.
+    pub per_variant_usd: Vec<Option<f64>>,
+    /// Null when no variant has history (`basis: none`).
     pub total_usd: Option<f64>,
     pub samples: u32,
     pub basis: String,
@@ -141,8 +142,8 @@ pub enum Spec {
 }
 
 impl Spec {
-    fn params(&self, task: &str, dry_run: bool) -> Value {
-        let mut p = match self {
+    fn params(&self, task: &str) -> Value {
+        match self {
             Self::Preset(name) => json!({"taskId": task, "preset": name}),
             Self::Custom {
                 variants,
@@ -155,11 +156,7 @@ impl Spec {
                 }
                 p
             }
-        };
-        if dry_run && let Some(o) = p.as_object_mut() {
-            o.insert("dryRun".into(), json!(true));
         }
-        p
     }
 }
 
@@ -411,14 +408,15 @@ impl TrialTab {
 
     /// Asks the daemon for the estimate; ⏎ on the card then starts it.
     fn start(&mut self, task: &str, spec: Spec) -> Effect {
-        let params = spec.params(task, true);
+        let params = spec.params(task);
         self.launch = Some(Launch {
             task: task.to_owned(),
             spec,
             estimate: None,
             refused: None,
         });
-        Effect::Fetch {
+        // A dry run of trial.start is the estimate (§21.3 `--dry-run`): no worktree, no spend.
+        Effect::Preview {
             tag: "estimate".into(),
             method: "trial.start",
             params,
@@ -472,7 +470,7 @@ impl TrialTab {
                 Effect::None
             }
             KeyCode::Enter if l.estimate.is_some() && l.refused.is_none() => {
-                let params = l.spec.params(&l.task, false);
+                let params = l.spec.params(&l.task);
                 self.launch = None;
                 Effect::Call {
                     label: "开始试验".into(),
@@ -725,12 +723,17 @@ impl TrialTab {
         match &l.estimate {
             None if l.refused.is_none() => lines.push(Line::styled("预估中…", dim())),
             None => {}
-            Some(e) => match (e.total_usd, e.per_variant_usd) {
-                (Some(total), Some(each)) if e.basis == "history" => {
+            Some(e) => match e.total_usd {
+                Some(total) if e.basis == "history" => {
+                    let each: Vec<String> = e
+                        .per_variant_usd
+                        .iter()
+                        .map(|x| x.map_or_else(|| "?".into(), |x| usd(x, true)))
+                        .collect();
                     lines.push(Line::raw(format!(
-                        "预估  {}（每个变体 {}，按历史 {} 次同尺寸任务）",
+                        "预估  {}（各变体 {}，按历史 {} 次同尺寸任务）",
                         usd(total, true),
-                        usd(each, true),
+                        each.join(" / "),
                         e.samples
                     )));
                 }
@@ -1417,7 +1420,7 @@ mod tests {
         let ctx = cx(&d, "t_2");
         let mut v = TrialTab::default();
         v.reply("presets", Ok(presets()), &ctx);
-        let Effect::Fetch {
+        let Effect::Preview {
             tag,
             method,
             params,
@@ -1426,16 +1429,13 @@ mod tests {
             panic!("estimate")
         };
         assert_eq!((tag.as_str(), method), ("estimate", "trial.start"));
-        assert_eq!(
-            params,
-            json!({"taskId": "t_2", "preset": "quick", "dryRun": true})
-        );
+        assert_eq!(params, json!({"taskId": "t_2", "preset": "quick"}));
         // Nothing starts before the estimate is in.
         assert_eq!(v.key(&code(KeyCode::Enter), &ctx), Effect::None);
         v.reply(
             "estimate",
             Ok(json!({"trial": null, "ask": null, "estimate":
-                {"perVariantUsd": 1.2, "totalUsd": 3.6, "samples": 7, "basis": "history"}})),
+                {"perVariantUsd": [1.2, 1.2, 1.2], "totalUsd": 3.6, "samples": 7, "basis": "history"}})),
             &ctx,
         );
         let s = screen(80, 16, |f| v.draw(f, f.area(), &ctx));
@@ -1470,7 +1470,7 @@ mod tests {
         v.reply(
             "estimate",
             Ok(
-                json!({"estimate": {"perVariantUsd": null, "totalUsd": null, "samples": 0,
+                json!({"estimate": {"perVariantUsd": [null, null, null], "totalUsd": null, "samples": 0,
                                    "basis": "none"}}),
             ),
             &ctx,
@@ -1488,7 +1488,7 @@ mod tests {
         v.reply(
             "estimate",
             Ok(
-                json!({"estimate": {"perVariantUsd": 2.5, "totalUsd": 7.5, "samples": 3,
+                json!({"estimate": {"perVariantUsd": [2.5, 2.5, 2.5], "totalUsd": 7.5, "samples": 3,
                                    "basis": "history"}}),
             ),
             &ctx,
@@ -1517,7 +1517,7 @@ mod tests {
         assert!(s.contains("quick（默认）"), "{s}");
         assert!(s.contains("cheap  sonnet:medium haiku:high  $2.00"), "{s}");
         // Names sort: cheap, quick, then custom.
-        let Effect::Fetch { params, .. } = v.key(&code(KeyCode::Enter), &ctx) else {
+        let Effect::Preview { params, .. } = v.key(&code(KeyCode::Enter), &ctx) else {
             panic!("cheap")
         };
         assert_eq!(params["preset"], json!("cheap"));
@@ -1543,13 +1543,13 @@ mod tests {
             panic!("budget")
         };
         assert_eq!((tag.as_str(), initial.as_str()), ("budget", "5"));
-        let Effect::Fetch { params, .. } = v.prompted("budget", "$3".into(), &ctx) else {
+        let Effect::Preview { params, .. } = v.prompted("budget", "$3".into(), &ctx) else {
             panic!("estimate")
         };
         assert_eq!(
             params,
             json!({"taskId": "t_2", "variants": ["opus:high", "sonnet:medium"],
-                   "verifier": "haiku", "budgetUsd": 3.0, "dryRun": true})
+                   "verifier": "haiku", "budgetUsd": 3.0})
         );
     }
 

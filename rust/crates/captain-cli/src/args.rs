@@ -729,6 +729,23 @@ mod tests {
             json!({"kind": "trial", "id": "tr_4c1d", "states": ["done", "stopped"]})
         );
         assert!(wait_condition("x_1:done").is_err());
+        assert_eq!(
+            parse("wait --any tr_4c1d:done").unwrap(),
+            json!({"any": [{"kind": "trial", "id": "tr_4c1d", "states": ["done"]}]})
+        );
+        // §21.3: `--variants` is an array; one comma-joined item is fine, the daemon splits it.
+        let v =
+            parse("trial start t_9c1d --variants opus:high,sonnet:medium --budget-usd 6").unwrap();
+        assert_eq!(v["taskId"], json!("t_9c1d"));
+        assert_eq!(v["budgetUsd"], json!(6));
+        let vs: Vec<String> = v["variants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .flat_map(|x| x.split(',').map(str::to_owned).collect::<Vec<_>>())
+            .collect();
+        assert_eq!(vs, ["opus:high", "sonnet:medium"]);
         assert_eq!(parse_duration("250ms", "-").unwrap(), 250);
         assert_eq!(parse_duration("1.5s", "-").unwrap(), 1500);
         assert!(parse_duration("5 minutes", "-").is_err());

@@ -12,7 +12,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::model::{Ask, AskTree, Data, Dep, Node, Run};
+use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
@@ -213,7 +213,24 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         data.runs = runs.items.into_iter().map(|r| (r.id.clone(), r)).collect();
     }
     if dirty.captain {
-        data.captain = Some(call(conn, "captain.status", &json!({}))?);
+        let spent = data.captain.as_ref().and_then(|c| c.trial_spent_usd);
+        let mut captain: Captain = call(conn, "captain.status", &json!({}))?;
+        captain.trial_spent_usd = spent;
+        data.captain = Some(captain);
+    }
+    // Trial spend moves with task events (trial.* are task events). A daemon without trials
+    // just leaves it out.
+    if (dirty.captain || dirty.tree)
+        && let Some(c) = data.captain.as_mut()
+    {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Spend {
+            spent_today_usd: Option<f64>,
+        }
+        if let Ok(s) = call::<Spend>(conn, "trial.presets", &json!({})) {
+            c.trial_spent_usd = s.spent_today_usd;
+        }
     }
     if dirty.asks {
         let asks: Asks = call(conn, "ask.trees", &json!({"routeTo": "user"}))?;
