@@ -186,6 +186,9 @@ pub struct Options {
 pub struct Binding {
     pub name: Option<String>,
     pub pane: PaneSpec,
+    /// Shown in the status bar only when it has room for every key of this rank or above
+    /// (0 first to go, 3 kept with `^b d detach`). A key the bar has no room for keeps working.
+    pub bar_rank: u8,
 }
 
 #[must_use]
@@ -1689,7 +1692,10 @@ impl Server {
             parts.push((3, "^b c new".to_owned()));
         }
         for (k, b) in &self.bindings {
-            parts.push((3, format!("^b {k} {}", b.name.as_deref().unwrap_or("open"))));
+            parts.push((
+                b.bar_rank.min(3),
+                format!("^b {k} {}", b.name.as_deref().unwrap_or("open")),
+            ));
         }
         parts.push((1, "^b 0-9 window".to_owned()));
         parts.push((0, "^b z zoom".to_owned()));

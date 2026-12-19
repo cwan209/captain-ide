@@ -198,6 +198,18 @@ fn call<T: DeserializeOwned>(
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{method}: {e}")))
 }
 
+/// The task tree and the open asks, once, for a panel that does not stay.
+pub fn snapshot(conn: &Connection) -> Result<Data, CaptainError> {
+    let mut d = Data::default();
+    let dirty = Dirty {
+        tree: true,
+        asks: true,
+        ..Dirty::default()
+    };
+    refresh(conn, &mut d, dirty)?;
+    Ok(d)
+}
+
 /// Set once the daemon refused `trial.presets`: it has no trials, ask no more.
 static NO_TRIALS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
