@@ -540,6 +540,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_main_task_worker_is_left_alone_until_the_person_denied_it_something() {
+        let h = Harness::new(true).await;
+        let task = h
+            .ok(
+                "task.create",
+                json!({"title": "solo", "brief": "b", "acceptance": "a"}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let worker = h.agent(RunRole::Worker, Some(&task)).run.unwrap().id;
+        let wh = &h.domains.worker_handover;
+        // A conversation in its terminal: quiet turns are normal.
+        wh.on_turn_ended(&worker, "Anything else?").await.unwrap();
+        assert!(sent(&h).is_empty());
+        let p = captain_core::CreateAskParams {
+            body: "Write outside the worktree?".into(),
+            task_id: Some(task.clone()),
+            run_id: Some(worker.clone()),
+            kind: Some(AskKind::Permission),
+            route_to: Some("user".into()),
+            request_id: None,
+        };
+        let ask = h
+            .store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap()
+            .ask
+            .id;
+        // Decided in the core: the fake agent here has no dialog waiting.
+        let d = captain_core::domains::asks::DecideParams {
+            id: ask,
+            decision: captain_core::domains::asks::Decision::Deny,
+            message: Some("not outside".into()),
+        };
+        h.store
+            .command_as("user", |c, ctx| c.ask_decide(ctx, &d))
+            .unwrap();
+        // Denied, it logs a note and stops (#251): reminded, then the person is asked.
+        wh.on_turn_ended(&worker, "Logged a note.").await.unwrap();
+        assert!(sent(&h)[0].1.contains("is still todo"));
+        wh.on_turn_ended(&worker, "Logged a note.").await.unwrap();
+        let asks = open_asks(&h, &task);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].kind, AskKind::Stuck);
+        assert_eq!(asks[0].route_to, "user");
+    }
+
+    #[tokio::test]
     async fn a_leader_ending_on_a_question_files_it_for_the_person() {
         let h = Harness::new(true).await;
         let (root, _, _) = plan(&h).await;
