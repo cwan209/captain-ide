@@ -96,6 +96,10 @@ struct State {
     claims: HashMap<String, Option<String>>,
     /// Until the first `new_tab`: the blank tab Chrome starts with is closed then.
     fresh: bool,
+    /// Chrome's startup blank has not been closed yet. Targets finish attaching in any order, so it
+    /// can land after the first `new_tab` returned; it is closed on arrival then, or it stayed as a
+    /// stray "about:blank" tab that the web panel switched to.
+    startup_blank: bool,
 }
 
 pub struct Session {
@@ -186,6 +190,7 @@ impl Session {
                 agent_acted: None,
                 claims: HashMap::new(),
                 fresh: true,
+                startup_blank: true,
             }),
             ports: spec.ports,
             changed: Notify::new(),
@@ -373,6 +378,9 @@ impl Session {
                     } else {
                         Vec::new()
                     };
+                    if !startup.is_empty() {
+                        s.startup_blank = false;
+                    }
                     drop(s);
                     for t in startup {
                         self.cdp
@@ -852,6 +860,19 @@ impl Session {
         }
     }
 
+    /// Whether an attaching page is Chrome's startup blank arriving after the first `new_tab`
+    /// (targets finish attaching in any order). Claims it: the caller closes it instead of adding
+    /// a stray "about:blank" tab that the web panel would switch to.
+    fn take_late_startup_blank(&self, ti: &Value, target: &str) -> bool {
+        let mut st = self.lock();
+        let blank = ti.get("url").and_then(Value::as_str).unwrap_or("") == "about:blank";
+        let late = !st.fresh && st.startup_blank && blank && !st.claims.contains_key(target);
+        if late {
+            st.startup_blank = false;
+        }
+        late
+    }
+
     fn on_attached(self: &Arc<Self>, ev: &CdpEvent) {
         let p = &ev.params;
         let Some(session) = p
@@ -907,6 +928,13 @@ impl Session {
                 let _ = cdp.call("Log.enable", json!({}), s).await;
             }
             if kind == "page" {
+                let late_startup_blank = me.take_late_startup_blank(&ti, &target);
+                if late_startup_blank {
+                    let _ = cdp
+                        .call("Target.closeTarget", json!({ "targetId": target }), None)
+                        .await;
+                    return;
+                }
                 let mut st = me.lock();
                 let run_id = st.claims.get(&target).cloned().flatten();
                 let id = new_tab_id();
