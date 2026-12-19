@@ -62,8 +62,23 @@ async function select(tui: PtyCapi, title: string): Promise<void> {
   // A second click on the same row within 400 ms is a double click, which focuses the agent pane:
   // never click a row that is already selected.
   if (selectedRow(tui).includes(title)) return;
+  // The tree can still be redrawing (a node just added moves the rows below it), so a click can
+  // land on the row that used to be there. Click again at the row's current place, but only once
+  // the last click has visibly landed elsewhere: two clicks the page reads back to back on one row
+  // are a double click, which focuses the agent pane.
+  const end = Date.now() + 10_000;
+  let before = selectedRow(tui);
   click(tui, title);
-  await until(() => (selectedRow(tui).includes(title) ? true : undefined), 5_000);
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 100));
+    const now = selectedRow(tui);
+    if (now.includes(title)) return;
+    if (Date.now() > end) throw new Error(`could not select ${title}; screen:\n${tui.screen()}`);
+    if (now !== before) {
+      before = now;
+      click(tui, title);
+    }
+  }
 }
 
 /** The tree row marked as selected. */
@@ -81,6 +96,25 @@ async function pick(tui: PtyCapi, label: string): Promise<void> {
   tui.write('m');
   await tui.waitFor(label);
   click(tui, label);
+}
+
+/**
+ * pick an item that asks twice and wait for its question. A notice that comes or goes while the
+ * menu is open can move it under the click, which then lands outside and closes the menu: open it
+ * again (the first press only asks, so a retry changes nothing).
+ */
+async function pickArmed(tui: PtyCapi, label: string, armed: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    await pick(tui, label);
+    try {
+      await tui.waitFor(armed, 4_000);
+      return;
+    } catch (e) {
+      if (i >= 2) throw e;
+      tui.write('\x1b');
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
 }
 
 /** `capi tui`, then ⏎ on the sidebar's selected task: its window, with the page focused. */
@@ -276,7 +310,19 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
         (await runsOf(w, task.id)).find((r) => r.endedAt === null),
       );
       await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
-      await pick(tui, '停止 run');
+
+      // Text meant for the agent that lands on the page stops and starts nothing: m opens the
+      // menu (停止 run first), the next letter closes it, a lone t only asks, ⏎ goes to the agent.
+      tui.write('mhi there \r');
+      await new Promise((r) => setTimeout(r, 1_500));
+      expect((await runsOf(w, task.id)).map((r) => r.endedAt)).toEqual([null]);
+      // Back on the page.
+      click(tui, 'Ops A');
+      await tui.waitFor('m 操作');
+
+      await pickArmed(tui, '停止 run', '再按 enter 停掉「Ops A」的 run');
+      expect((await runsOf(w, task.id)).map((r) => r.endedAt)).toEqual([null]);
+      tui.write('\r');
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
@@ -289,7 +335,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
         (await runsOf(w, task.id)).find((r) => r.endedAt === null && r.model === 'sonnet'),
       );
       await w.capJson`wait --any ${rerun.id}:idle --timeout 30s`;
-      await pick(tui, '停止 run');
+      await pickArmed(tui, '停止 run', '再按 enter 停掉');
+      tui.write('\r');
       await until(async () =>
         (await runsOf(w, task.id)).every((r) => r.endedAt !== null) ? true : undefined,
       );
@@ -345,7 +392,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       });
 
       // Cancel, then archive (asks twice).
-      await pick(tui, '取消任务');
+      await pickArmed(tui, '取消任务', '再按 enter 取消');
+      tui.write('\r');
       await until(async () =>
         (await getTask(w, task.id)).intent === 'cancelled' ? true : undefined,
       );
