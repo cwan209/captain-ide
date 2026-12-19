@@ -1,0 +1,5 @@
+# A worker that says who it is, then answers every message by repeating it, so a test can see what
+# reached the agent: messages from the box and keystrokes typed while taken over alike.
+reply: 'echo: {input}'
+steps:
+  - print: 'fake worker ready'
