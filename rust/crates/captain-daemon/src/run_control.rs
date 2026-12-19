@@ -97,6 +97,12 @@ pub trait RunControl: Send + Sync {
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>>;
 
+    /// Interrupt a headless run's turn, so it reports what it spent (a trial stop, §21.4). True
+    /// when delivered. Default: nothing to interrupt.
+    fn interrupt_run<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// A permission ask whose hook still waits for the person's decision (TS
     /// `RunsService.isAwaitingApproval`).
     fn is_awaiting_approval(&self, ask_id: &str) -> bool;

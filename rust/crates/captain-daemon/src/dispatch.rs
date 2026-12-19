@@ -18,9 +18,11 @@ const SERVED_WHILE_STARTING: [&str; 2] = ["system.status", "run.signal"];
 
 /// Only core commands can preview a write; run.* methods act on processes.
 fn has_dry_run(method: &str) -> bool {
-    ["task.", "ask.", "source.", "watch."]
-        .iter()
-        .any(|p| method.starts_with(p))
+    // trial.start's dry run is its cost estimate (§21.3).
+    method == "trial.start"
+        || ["task.", "ask.", "source.", "watch."]
+            .iter()
+            .any(|p| method.starts_with(p))
 }
 
 /// What a trial variant's run may still change: its own signals, a question, its verdict.

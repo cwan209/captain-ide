@@ -642,7 +642,7 @@ impl Runs {
 
     // ---- start -------------------------------------------------------------------------------
 
-    async fn sandbox_for(&self, cwd: &str, role: RunRole) -> Option<SandboxSpec> {
+    async fn sandbox_for(&self, cwd: &str, role: RunRole, trial: bool) -> Option<SandboxSpec> {
         let sb = self.opts.sandbox.as_ref()?;
         let wt = self.worktrees.as_ref();
         let plain = wt.is_some_and(|w| w.is_plain_path(Path::new(cwd)));
@@ -651,7 +651,8 @@ impl Runs {
             _ => None,
         };
         // Only workers push and fetch (Luke 12/17: a worker fixing a conflict could not fetch).
-        let worker = role == RunRole::Worker;
+        // A trial variant never meets the outside world (§21.2): no push target, no SSH agent.
+        let worker = role == RunRole::Worker && !trial;
         let ssh = worker
             .then(|| self.opts.host_env.get("SSH_AUTH_SOCK").cloned())
             .flatten()
@@ -765,7 +766,7 @@ impl Runs {
         }
         let cwd = cwd.ok_or_else(|| validation("a run without a task needs a cwd"))?;
 
-        let sandbox = self.sandbox_for(&cwd, req.role).await;
+        let sandbox = self.sandbox_for(&cwd, req.role, req.trial.is_some()).await;
         let token = run_token();
         let id = Id::new(IdKind::Run).as_str().to_owned();
         let run_dir = self.sup.run_dir(&id);
@@ -845,7 +846,14 @@ impl Runs {
                 req.interactive.then_some(true)
             },
             policy: super::agent_setup::apply(
-                with_role_rules(req.role, req.policy.clone()),
+                {
+                    let p = with_role_rules(req.role, req.policy.clone());
+                    if req.trial.is_some() {
+                        super::policy::with_trial_rules(p)
+                    } else {
+                        p
+                    }
+                },
                 &super::agent_setup::AgentConfig::load(&self.opts.home),
                 &self.opts.home,
                 req.role,
@@ -1648,6 +1656,26 @@ impl Runs {
             return Ok(SendOutcome::Queued);
         }
         Ok(self.deliver(&run, text, &msg_id, origin).await)
+    }
+
+    /// Interrupt a headless run's turn: Claude ends it with a result that carries the session's
+    /// cost so far, which a plain stop (stdin closed) never reports. True when the interrupt
+    /// was delivered.
+    pub async fn interrupt_run(&self, r: &str) -> Result<bool, CaptainError> {
+        let run = self.get(r)?;
+        let (adapter, Some(plan)) = (self.adapter(&run.adapter)?, self.plan_of(&run.id)) else {
+            return Ok(false);
+        };
+        let ctx = RunContext {
+            run_id: &run.id,
+            state: agent_state(run.state),
+            plan: &plan,
+        };
+        let Some(action) = adapter.interrupt(&ctx) else {
+            return Ok(false);
+        };
+        let at_prompt = |s: &ScreenProbe| adapter.is_at_input_prompt(s);
+        Ok(self.sup.deliver(&run.id, &action, &at_prompt).await == DeliverResult::Delivered)
     }
 
     /// Only the person's own messages may reach the agent as the person (#132): the adapter types

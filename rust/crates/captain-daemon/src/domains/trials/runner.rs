@@ -40,6 +40,9 @@ pub struct Judged {
 /// steps, so a stopped run's last report can sit a little under it.
 const OVER_BUDGET_SHARE: f64 = 0.98;
 
+/// How long a stopped variant gets to report its cost: 10 s in 100 ms steps.
+const WIND_DOWN_POLLS: u32 = 100;
+
 /// How a variant's work ended, from what was seen of its worker.
 #[must_use]
 pub fn classify(state: RunState, budget_hit: bool, cost: Option<f64>, cap: f64) -> TrialOutcome {
@@ -619,6 +622,33 @@ impl Trials {
         }
     }
 
+    /// A working headless run reports its cost only when its turn ends: interrupt it and give it
+    /// a moment to do so, or a stopped variant would count as free against the daily cap.
+    async fn wind_down(&self, run_id: &str) {
+        let working = |me: &Self| {
+            me.store
+                .query(|c| c.run_get(run_id))
+                .is_ok_and(|g| g.run.state == RunState::Working)
+        };
+        if !working(self) {
+            return;
+        }
+        match self.rt.run_control().interrupt_run(run_id).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                tracing::warn!(run_id, error = %e, "could not interrupt a trial run");
+                return;
+            }
+        }
+        for _ in 0..WIND_DOWN_POLLS {
+            if !working(self) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
     async fn stop_quietly(&self, run_id: &str) {
         let live = self
             .store
@@ -682,6 +712,7 @@ impl Trials {
                 None => row.run_id.clone().into_iter().collect(),
             };
             for r in &runs {
+                self.wind_down(r).await;
                 self.stop_quietly(r).await;
             }
             out.push(self.usage(full, row, live.as_ref()).await);
