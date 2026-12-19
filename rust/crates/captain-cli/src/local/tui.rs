@@ -31,6 +31,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             let socket = Path::new(path);
             let opts = captain_mux::server::Options {
                 state: Some(socket.with_file_name("layout.json")),
+                bindings: bindings(&current_exe()?),
             };
             captain_mux::server::run_with(socket, &opts)
                 .map_err(|e| internal(&format!("{e:#}")))?;
@@ -70,6 +71,25 @@ fn current_exe() -> Result<String, CaptainError> {
 
 fn internal(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("mux: {msg}"))
+}
+
+/// Captain's own prefix keys, on top of the mux's tmux-like ones: `^b c` makes a new main task
+/// (a draft, as in the TS TUI; a plain shell is one `^b %` away), `^b h` lists archived tasks.
+#[must_use]
+pub fn bindings(exe: &str) -> std::collections::BTreeMap<char, captain_mux::server::Binding> {
+    let bind = |name: &str, word: &str| captain_mux::server::Binding {
+        name: Some(name.to_owned()),
+        pane: PaneSpec {
+            argv: vec![exe.to_owned(), "panel".to_owned(), word.to_owned()],
+            ..PaneSpec::default()
+        },
+    };
+    [
+        ('c', bind("新主任务", "new")),
+        ('h', bind("已归档", "archived")),
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// Home window: the sidebar at a fixed width on the left, Captain's terminal on the right.
@@ -137,9 +157,13 @@ fn start_server(exe: &str, socket: &Path) -> Result<(), CaptainError> {
 fn panel_for_tag(exe: &str, tag: &str) -> Option<PaneSpec> {
     match tag {
         "sidebar" | "captain" => Some(panel(exe, &[tag], tag)),
-        _ => tag
-            .strip_prefix("agent:")
-            .map(|task| panel(exe, &["agent", task], tag)),
+        _ => {
+            if let Some(task) = tag.strip_prefix("page:") {
+                return Some(page_panel(exe, task, None));
+            }
+            tag.strip_prefix("agent:")
+                .map(|task| panel(exe, &["agent", task], tag))
+        }
     }
 }
 
@@ -164,31 +188,125 @@ fn respawn_restored(exe: &str, socket: &Path) {
     }
 }
 
-/// Shows a task's agent terminal in its own window, opening the window the first time.
-pub fn open_task_window(socket: &Path, task: &str, title: &str) -> Result<(), String> {
+/// Width of the task page in a main task's window, left of the agent pane (TS TUI: about a third).
+pub const PAGE_PERCENT: u8 = 38;
+
+fn page_tag(task: &str) -> String {
+    format!("page:{task}")
+}
+
+fn page_panel(exe: &str, task: &str, select: Option<&str>) -> PaneSpec {
+    let mut words = vec!["task", task];
+    if let Some(s) = select {
+        words.extend(["--select", s]);
+    }
+    panel(exe, &words, &page_tag(task))
+}
+
+/// A main task's window: its task page (tree, detail, plan, code) left of its agent's terminal.
+#[must_use]
+pub fn task_layout(exe: &str, task: &str, select: Option<&str>) -> LayoutSpec {
+    LayoutSpec::Split {
+        dir: Split::Horizontal,
+        size: Some(Size::Percent(PAGE_PERCENT)),
+        first: Box::new(LayoutSpec::Pane(page_panel(exe, task, select))),
+        second: Box::new(LayoutSpec::Pane(panel(
+            exe,
+            &["agent", task],
+            &format!("agent:{task}"),
+        ))),
+    }
+}
+
+fn send(socket: &Path, req: &Request) -> Result<Reply, String> {
+    match request(socket, req) {
+        Ok(Ok(r)) => Ok(r),
+        Ok(Err(e)) => Err(e.message),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Shows a main task's window, opening it the first time, with `select` selected on its page.
+pub fn open_task_window(
+    socket: &Path,
+    task: &str,
+    title: &str,
+    select: Option<&str>,
+) -> Result<(), String> {
     let tag = format!("task:{task}");
+    let exe = current_exe().map_err(|e| e.body.message)?;
     match request(
         socket,
         &Request::SelectWindow {
             target: WindowTarget::Tag(tag.clone()),
         },
     ) {
-        Ok(Ok(_)) => return Ok(()),
+        Ok(Ok(_)) => {
+            let has_page = matches!(list(socket), Ok(Reply::List { windows }) if windows
+                .iter()
+                .flat_map(|w| &w.panes)
+                .any(|p| p.tag.as_deref() == Some(page_tag(task).as_str())));
+            if !has_page {
+                // A window opened before the task page existed: put the page back in front.
+                send(
+                    socket,
+                    &Request::Split {
+                        target: Target::Tag(format!("agent:{task}")),
+                        dir: Split::Horizontal,
+                        size: Some(Size::Percent(PAGE_PERCENT)),
+                        before: true,
+                        pane: page_panel(&exe, task, select),
+                        focus: Some(true),
+                    },
+                )?;
+            } else if select.is_some() {
+                send(
+                    socket,
+                    &Request::Respawn {
+                        target: Target::Tag(page_tag(task)),
+                        pane: page_panel(&exe, task, select),
+                    },
+                )?;
+                send(
+                    socket,
+                    &Request::Focus {
+                        target: Target::Tag(page_tag(task)),
+                    },
+                )?;
+            }
+            return Ok(());
+        }
         Ok(Err(_)) => {}
         Err(e) => return Err(e.to_string()),
     }
-    let exe = current_exe().map_err(|e| e.body.message)?;
-    let req = Request::NewWindow {
-        name: Some(window_name(title)),
-        tag: Some(tag),
-        layout: LayoutSpec::Pane(panel(&exe, &["agent", task], &format!("agent:{task}"))),
-        select: Some(true),
-    };
-    match request(socket, &req) {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(e.message),
-        Err(e) => Err(e.to_string()),
-    }
+    send(
+        socket,
+        &Request::NewWindow {
+            name: Some(window_name(title)),
+            tag: Some(tag),
+            layout: task_layout(&exe, task, select),
+            select: Some(true),
+        },
+    )?;
+    // The page has the keys first: arrows pick a node, the agent is one ^b → away.
+    send(
+        socket,
+        &Request::Focus {
+            target: Target::Tag(page_tag(task)),
+        },
+    )
+    .map(|_| ())
+}
+
+/// Moves the keyboard to the agent terminal of a main task's window.
+pub fn focus_agent(socket: &Path, task: &str) -> Result<(), String> {
+    send(
+        socket,
+        &Request::Focus {
+            target: Target::Tag(format!("agent:{task}")),
+        },
+    )
+    .map(|_| ())
 }
 
 /// Status-bar names stay short; titles can be whole sentences.
@@ -245,7 +363,44 @@ mod tests {
                 "t_1".into()
             ])
         );
+        assert_eq!(
+            argv("page:t_1"),
+            Some(vec![
+                "/c".into(),
+                "panel".into(),
+                "task".into(),
+                "t_1".into()
+            ])
+        );
         assert_eq!(argv("mine"), None);
+    }
+
+    #[test]
+    fn task_window_is_page_then_agent() {
+        let LayoutSpec::Split {
+            dir,
+            size,
+            first,
+            second,
+        } = task_layout("/c", "t_1", Some("t_2"))
+        else {
+            panic!("not a split");
+        };
+        assert_eq!(dir, Split::Horizontal);
+        assert_eq!(size, Some(Size::Percent(PAGE_PERCENT)));
+        let (LayoutSpec::Pane(page), LayoutSpec::Pane(agent)) = (*first, *second) else {
+            panic!("not two panes");
+        };
+        assert_eq!(page.argv, ["/c", "panel", "task", "t_1", "--select", "t_2"]);
+        assert_eq!(page.tag.as_deref(), Some("page:t_1"));
+        assert_eq!(agent.tag.as_deref(), Some("agent:t_1"));
+    }
+
+    #[test]
+    fn captain_binds_new_task_and_archive_keys() {
+        let b = bindings("/c");
+        assert_eq!(b[&'c'].pane.argv, ["/c", "panel", "new"]);
+        assert_eq!(b[&'h'].pane.argv, ["/c", "panel", "archived"]);
     }
 
     #[test]

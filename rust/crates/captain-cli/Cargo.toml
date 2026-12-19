@@ -24,6 +24,7 @@ portable-pty.workspace = true
 ureq.workspace = true
 crossterm = "0.29.0"
 ratatui = "0.30"
+unicode-segmentation = "1.14"
 unicode-width = "0.2"
 signal-hook = "0.4.6"
 
