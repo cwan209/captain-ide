@@ -333,6 +333,30 @@ pub fn open_task_window(
     .map(|_| ())
 }
 
+/// Closes a main task's window once the task is deleted or archived: home comes up if the person
+/// was looking at it, and the agent pane goes first. The caller, the page, then exits, which
+/// closes the window (Luke 12/19: windows of deleted tasks stayed, saying "找不到任务").
+pub fn close_task_window(socket: &Path, task: &str) {
+    let tag = format!("task:{task}");
+    let shown = matches!(list(socket), Ok(Reply::List { windows }) if windows
+        .iter()
+        .any(|w| w.active && w.tag.as_deref() == Some(tag.as_str())));
+    if shown {
+        let _ = request(
+            socket,
+            &Request::SelectWindow {
+                target: WindowTarget::Index(0),
+            },
+        );
+    }
+    let _ = request(
+        socket,
+        &Request::Kill {
+            target: Target::Tag(format!("agent:{task}")),
+        },
+    );
+}
+
 /// Moves the keyboard to the agent terminal of a main task's window.
 pub fn focus_agent(socket: &Path, task: &str) -> Result<(), String> {
     send(
