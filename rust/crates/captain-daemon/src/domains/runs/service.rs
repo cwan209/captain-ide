@@ -788,6 +788,8 @@ impl Runs {
                 // In the run's own directory, so deleting the task can remove it (§5.9).
                 log_path: run_dir.join("output.log").display().to_string(),
                 id: Some(id.clone()),
+                trial_id: req.trial_id.clone(),
+                variant: req.variant,
             },
             actor,
         )?;
@@ -838,7 +840,11 @@ impl Runs {
             resume: req.resume.as_ref().map(|r| captain_adapters::Resume {
                 note: r.note.clone(),
             }),
-            interactive: req.interactive.then_some(true),
+            interactive: if req.headless {
+                Some(false)
+            } else {
+                req.interactive.then_some(true)
+            },
             policy: super::agent_setup::apply(
                 with_role_rules(req.role, req.policy.clone()),
                 &super::agent_setup::AgentConfig::load(&self.opts.home),
@@ -1856,6 +1862,11 @@ impl Runs {
             if task.as_ref().is_some_and(|t| t.archived_at.is_some()) {
                 continue;
             }
+            // A trial variant is not resumed: its turn was cut, so its numbers would not compare
+            // with the other variants'. The trials domain ends it as failed (§21.2).
+            if run.trial_id.is_some() {
+                continue;
+            }
             let resumable = self
                 .adapters
                 .get(&run.adapter)
@@ -1897,6 +1908,9 @@ impl Runs {
                     note: Some(note.to_owned()),
                 }),
                 interactive: false,
+                headless: false,
+                trial_id: None,
+                variant: None,
             };
             match self.start_run(req, "system").await {
                 Ok(next) => {
@@ -1960,6 +1974,9 @@ impl Runs {
             adapter: None,
             resume: None,
             interactive: false,
+            headless: false,
+            trial_id: None,
+            variant: None,
         };
         match Box::pin(self.start_run(req, "system")).await {
             Ok(fresh) => self.ask(

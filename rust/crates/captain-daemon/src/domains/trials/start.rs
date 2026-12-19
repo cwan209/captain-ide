@@ -1,0 +1,409 @@
+//! trial.start (§21.2–§21.4): check who asks and what it may cost, freeze the brief, cut one
+//! worktree and branch per variant from the same commit, and start a headless worker in each.
+
+use std::sync::Arc;
+
+use captain_adapters::{Origin, RunPolicy};
+use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant};
+use captain_core::{AskKind, CreateAskParams, RunListParams, RunRole};
+use captain_protocol::{CaptainError, ErrorCode, Role};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::budget::{self, Resolved};
+use super::{Live, Phase, Trials, variant_branch, variant_path};
+use crate::clock::iso_from_ms;
+use crate::domain::Call;
+use crate::run_control::{StartRunRequest, short_id};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartParams {
+    pub task_id: String,
+    pub variants: Option<Vec<String>>,
+    pub preset: Option<String>,
+    pub budget_usd: Option<f64>,
+    pub verifier: Option<String>,
+    pub dry_run: Option<bool>,
+}
+
+/// A leader's trial over its cap, kept until the person answers its ask.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub task_id: String,
+    pub resolved: Resolved,
+    pub actor: String,
+    pub leader_run: String,
+}
+
+fn conflict(msg: impl Into<String>) -> CaptainError {
+    CaptainError::new(ErrorCode::Conflict, msg)
+}
+
+/// What every variant's worker is told on top of the frozen brief.
+const TRIAL_NOTE: &str = "## This is a trial run\n\nSeveral agents do this same task independently, each in its own directory and branch, so their results can be compared. Do the whole task here. When it is done, commit your work in this directory (`git add` + `git commit`), then end your turn.\n\nDo not push, do not open a pull request, and do not change the task (`capi task set`, `capi task done`, `capi task log` and similar are refused for trial runs). If you are blocked, ask with `capi ask create`.";
+
+#[must_use]
+pub fn variant_brief(snapshot: &str) -> String {
+    format!("{snapshot}\n\n{TRIAL_NOTE}")
+}
+
+fn hash(text: &str) -> String {
+    use std::fmt::Write as _;
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::new(), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+/// Yes, in the words a person types into an ask.
+fn is_yes(answer: &str) -> bool {
+    let a = answer.trim().to_lowercase();
+    [
+        "yes", "y", "ok", "okay", "allow", "approve", "approved", "go", "是", "好", "可以",
+    ]
+    .iter()
+    .any(|w| a == *w || a.starts_with(&format!("{w} ")) || a.starts_with(&format!("{w},")))
+}
+
+impl Trials {
+    pub async fn start_trial(
+        self: &Arc<Self>,
+        p: StartParams,
+        call: &Call,
+    ) -> Result<Value, CaptainError> {
+        if matches!(call.caller.kind, Role::Worker | Role::Verifier) {
+            return Err(CaptainError::new(
+                ErrorCode::Forbidden,
+                "workers and verifiers can't start trials (no trials inside trials)",
+            ));
+        }
+        let cfg = budget::load(&self.rt.config.home);
+        let resolved = budget::resolve(
+            &cfg,
+            p.variants.as_deref(),
+            p.preset.as_deref(),
+            p.budget_usd,
+            p.verifier.as_deref(),
+            &self.verifier_model,
+        )?;
+        let node = self.store.query(|c| c.task_get(&p.task_id))?.task;
+        if node.child_count > 0 {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                format!(
+                    "task {} has subtasks: trials run on leaf tasks only",
+                    short_id(&node.task.id)
+                ),
+            ));
+        }
+        let task_id = node.task.id.clone();
+        let (avg, samples) = self.store.query(|c| c.trial_avg_cost(node.task.size))?;
+        let estimate = budget::estimate(avg, samples, resolved.variants.len());
+        if p.dry_run == Some(true) || call.opts.dry_run {
+            return Ok(json!({ "trial": null, "estimate": estimate, "ask": null }));
+        }
+        let since = iso_from_ms(self.rt.clock.now_ms() - budget::DAY_MS);
+        let spent = self.store.query(|c| c.trial_spent_since(&since))?;
+        budget::check_daily(&cfg, spent, resolved.budget_usd)?;
+        if call.caller.kind == Role::Leader && resolved.budget_usd > cfg.agent_max_budget_usd + 1e-9
+        {
+            let ask = self.ask_for_budget(&task_id, &resolved, call, cfg.agent_max_budget_usd)?;
+            return Ok(json!({ "trial": null, "estimate": estimate, "ask": ask }));
+        }
+        let trial = self.launch(&task_id, &resolved, &call.caller.actor).await?;
+        Ok(json!({ "trial": trial, "estimate": estimate, "ask": null }))
+    }
+
+    /// A leader asked for more than agents may spend alone: the person decides (§21.4).
+    fn ask_for_budget(
+        &self,
+        task_id: &str,
+        r: &Resolved,
+        call: &Call,
+        cap: f64,
+    ) -> Result<Value, CaptainError> {
+        let leader_run = call
+            .caller
+            .run
+            .as_ref()
+            .map(|run| run.id.clone())
+            .unwrap_or_default();
+        let variants: Vec<String> = r
+            .variants
+            .iter()
+            .map(|v| match &v.effort {
+                Some(e) => format!("{}:{e}", v.model),
+                None => v.model.clone(),
+            })
+            .collect();
+        let body = format!(
+            "A leader wants to run a trial on task {} with {} (verifier {}) and a budget of ${:.2}, over the ${cap:.2} agents may start alone. Answer \"yes\" to start it; anything else declines.",
+            short_id(task_id),
+            variants.join(", "),
+            r.verifier,
+            r.budget_usd
+        );
+        let p = CreateAskParams {
+            body,
+            task_id: Some(task_id.to_owned()),
+            run_id: (!leader_run.is_empty()).then(|| leader_run.clone()),
+            kind: Some(AskKind::Question),
+            route_to: Some("user".into()),
+            request_id: None,
+        };
+        let ask = self
+            .store
+            .command(call, |c, ctx| c.ask_create(ctx, &p))?
+            .ask;
+        self.lock().pending.insert(
+            ask.id.clone(),
+            Pending {
+                task_id: task_id.to_owned(),
+                resolved: r.clone(),
+                actor: call.caller.actor.clone(),
+                leader_run,
+            },
+        );
+        Ok(serde_json::to_value(ask).unwrap_or(Value::Null))
+    }
+
+    pub(crate) async fn on_pending_answer(self: &Arc<Self>, ask_id: &str, answer: &str) {
+        let Some(p) = self.lock().pending.remove(ask_id) else {
+            return;
+        };
+        let note = if is_yes(answer) {
+            match self.launch(&p.task_id, &p.resolved, &p.actor).await {
+                Ok(t) => format!(
+                    "[captain] The person approved your trial on task {}: {} started.",
+                    short_id(&p.task_id),
+                    t.get("id").and_then(Value::as_str).unwrap_or("it")
+                ),
+                Err(e) => format!(
+                    "[captain] The person approved your trial on task {}, but it could not start: {e}",
+                    short_id(&p.task_id)
+                ),
+            }
+        } else {
+            format!(
+                "[captain] The person declined your trial on task {} ({answer}).",
+                short_id(&p.task_id)
+            )
+        };
+        if !p.leader_run.is_empty()
+            && let Err(e) = self
+                .rt
+                .run_control()
+                .send_to_run(&p.leader_run, &note, Origin::System)
+                .await
+        {
+            tracing::warn!(error = %e, "could not tell the leader about its trial");
+        }
+    }
+
+    /// Worktrees, the trial row, then one worker per variant. Returns the trial (wire form).
+    pub(crate) async fn launch(
+        self: &Arc<Self>,
+        task_id: &str,
+        r: &Resolved,
+        actor: &str,
+    ) -> Result<Value, CaptainError> {
+        self.refuse_busy(task_id)?;
+        let (repo, base_sha) = self.worktrees.trial_base(task_id).await?;
+        let snapshot = self.store.query(|c| c.task_brief(task_id))?.brief;
+        let mut made: Vec<(String, String)> = Vec::new();
+        let mut variants = Vec::new();
+        for (i, v) in r.variants.iter().enumerate() {
+            let k = i64::try_from(i).unwrap_or(0) + 1;
+            let branch = variant_branch(task_id, k);
+            let path = variant_path(&self.worktrees_dir, task_id, k)
+                .display()
+                .to_string();
+            if let Err(e) = self
+                .worktrees
+                .add_trial_worktree(&repo, &path, &branch, &base_sha)
+                .await
+            {
+                self.undo_worktrees(&repo, &made).await;
+                return Err(e);
+            }
+            made.push((path.clone(), branch.clone()));
+            variants.push(NewTrialVariant {
+                model: v.model.clone(),
+                effort: v.effort.clone(),
+                branch,
+                worktree_path: path,
+            });
+        }
+        let params = CreateTrialParams {
+            task_id: task_id.to_owned(),
+            brief_hash: hash(&snapshot),
+            brief_snapshot: snapshot.clone(),
+            base_sha,
+            budget_usd: r.budget_usd,
+            verifier_model: r.verifier.clone(),
+            variants,
+        };
+        let full = match self
+            .store
+            .command_as(actor, |c, ctx| c.trial_create(ctx, &params))
+        {
+            Ok(f) => f,
+            Err(e) => {
+                self.undo_worktrees(&repo, &made).await;
+                return Err(e);
+            }
+        };
+        let trial_id = full.trial.id.clone();
+        let cap = budget::per_variant_cap(r.budget_usd, r.variants.len());
+        let brief = variant_brief(&snapshot);
+        for row in &full.variants {
+            self.start_variant(
+                &trial_id,
+                task_id,
+                row.variant,
+                &row.model,
+                row.effort.clone(),
+                &row.worktree_path,
+                &brief,
+                cap,
+            )
+            .await;
+        }
+        let shown = self.store.query(|c| c.trial_get(&trial_id))?;
+        Ok(serde_json::to_value(shown.trial).unwrap_or(Value::Null))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_variant(
+        self: &Arc<Self>,
+        trial_id: &str,
+        task_id: &str,
+        k: i64,
+        model: &str,
+        effort: Option<String>,
+        path: &str,
+        brief: &str,
+        cap: f64,
+    ) {
+        let mut req =
+            StartRunRequest::new(task_id, RunRole::Worker, brief.to_owned(), model.to_owned());
+        req.effort = effort;
+        req.cwd = Some(path.to_owned());
+        req.headless = true;
+        req.trial_id = Some(trial_id.to_owned());
+        req.variant = Some(k);
+        req.policy = Some(RunPolicy {
+            max_budget_usd: Some(cap),
+            ..RunPolicy::default()
+        });
+        let key = (trial_id.to_owned(), k);
+        match self.rt.run_control().start_run(req, "system").await {
+            Ok(run) => {
+                {
+                    let mut st = self.lock();
+                    st.by_run.insert(run.id.clone(), key.clone());
+                    st.variants.insert(
+                        key,
+                        Live {
+                            phase: Phase::Working {
+                                run: run.id.clone(),
+                            },
+                            tool_calls: 0,
+                            budget_hit: false,
+                        },
+                    );
+                }
+                if let Err(e) = self.store.command_as("system", |c, ctx| {
+                    c.trial_variant_set_run(ctx, trial_id, k, &run.id)
+                }) {
+                    tracing::error!(trial_id, variant = k, error = %e, "could not record a variant's run");
+                }
+                // A fast agent can be done before it was registered here.
+                let now = self.store.query(|c| c.run_get(&run.id)).map(|g| g.run);
+                if let Ok(now) = now {
+                    self.on_run_changed(&now);
+                }
+            }
+            Err(e) => {
+                tracing::error!(trial_id, variant = k, error = %e, "a trial variant failed to start");
+                self.end_unstarted(trial_id, k, &e.to_string()).await;
+            }
+        }
+    }
+
+    /// One trial per task at a time, and none next to a normal run of it.
+    fn refuse_busy(&self, task_id: &str) -> Result<(), CaptainError> {
+        let live = self.store.query(|c| {
+            c.run_list(&RunListParams {
+                task_id: Some(task_id.to_owned()),
+                live: Some(true),
+                ..RunListParams::default()
+            })
+        })?;
+        if let Some(r) = live.items.iter().find(|r| r.trial_id.is_none()) {
+            return Err(conflict(format!(
+                "task {} has a live run ({}): stop it before a trial",
+                short_id(task_id),
+                short_id(&r.id)
+            )));
+        }
+        let open = self
+            .store
+            .query(|c| c.trials_of_task(task_id))?
+            .into_iter()
+            .find(|t| matches!(t.state.as_str(), "running" | "done"));
+        if let Some(t) = open {
+            return Err(conflict(format!(
+                "task {} already has trial {} ({}): pick or stop it first",
+                short_id(task_id),
+                short_id(&t.id),
+                t.state
+            )));
+        }
+        Ok(())
+    }
+
+    /// A start that failed half-way leaves no variant worktree or branch behind.
+    async fn undo_worktrees(&self, repo: &str, made: &[(String, String)]) {
+        for (path, branch) in made {
+            if let Err(e) = self
+                .worktrees
+                .remove(std::path::Path::new(path), true)
+                .await
+            {
+                tracing::warn!(path, error = %e, "could not remove a variant worktree");
+            }
+            let target = crate::domains::git::worktrees::branch_target(Some(repo), branch);
+            if let Err(e) = self.worktrees.delete_branch(&target).await {
+                tracing::warn!(branch, error = %e, "could not delete a variant branch");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yes_in_the_words_people_type() {
+        for a in ["yes", "Yes, go", "ok", "y", "allow", "是", "approve it"] {
+            assert!(is_yes(a), "{a}");
+        }
+        for a in ["no", "not now", "yesterday", ""] {
+            assert!(!is_yes(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn the_brief_says_how_a_variant_ends() {
+        let b = variant_brief("# Add login");
+        assert!(b.starts_with("# Add login"));
+        assert!(b.contains("git commit"));
+        assert!(b.contains("Do not push"));
+    }
+}

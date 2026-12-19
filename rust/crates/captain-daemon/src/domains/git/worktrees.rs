@@ -1355,6 +1355,93 @@ impl Worktrees {
         self.task(name)
             .is_ok_and(|t| t.id == name && t.parent_id.is_none() && t.no_repo)
     }
+
+    // ---- model trials (§21.2) -----------------------------------------------------------------
+
+    /// Where every variant of a trial on `task_id` starts: the task worktree's HEAD when it has one
+    /// (its earlier commits are the task's work), else where its worktree would be cut. A task
+    /// worktree with uncommitted files is refused: the variants would silently start without them.
+    pub async fn trial_base(&self, task_id: &str) -> Result<(String, String), CaptainError> {
+        if self.is_plain(task_id)? {
+            return Err(validation(format!(
+                "task {task_id}'s tree works in no repository: a trial compares git branches"
+            )));
+        }
+        if let Some(rec) = self.live_record(task_id).await? {
+            let dirty = self.dirty_files(Path::new(&rec.path)).await?;
+            if !dirty.is_empty() {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "task {task_id}'s worktree has uncommitted files ({}): commit or discard them first",
+                        dirty.join(", ")
+                    ),
+                ));
+            }
+            let head = self.g(Path::new(&rec.path), &["rev-parse", "HEAD"]).await?;
+            return Ok((rec.repo, head.trim().to_owned()));
+        }
+        let repo = self.repo_for(Some(task_id)).await?;
+        let sha = self.cut_point(&repo, task_id).await?;
+        Ok((repo, sha))
+    }
+
+    /// A variant's worktree on a new branch at `sha`. Not recorded as the task's worktree: only
+    /// the picked variant becomes that.
+    pub async fn add_trial_worktree(
+        &self,
+        repo: &str,
+        path: &str,
+        branch: &str,
+        sha: &str,
+    ) -> Result<(), CaptainError> {
+        let repo_p = Path::new(repo);
+        self.g(repo_p, &["worktree", "prune"]).await?;
+        clear_stale_dir(Path::new(path))?;
+        mkdir_private(&self.d.worktrees_dir)?;
+        if self.branch_exists(repo_p, branch).await {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!("branch {branch} already exists (an earlier trial's variant)"),
+            )
+            .with_hint("pick or clean up the earlier trial first"));
+        }
+        self.g(
+            repo_p,
+            &["worktree", "add", "--quiet", "-b", branch, path, sha],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Files changed, lines added and removed in `dir` since `base`, uncommitted work and new
+    /// files included (what a verifier sees with `git diff <base>`).
+    pub async fn diff_size(&self, dir: &Path, base: &str) -> (i64, i64, i64) {
+        let mut files = 0;
+        let mut ins = 0;
+        let mut del = 0;
+        let numstat = self.raw(dir, &["diff", "--numstat", base]).await;
+        for line in numstat.stdout.lines() {
+            let mut parts = line.split('\t');
+            let (Some(a), Some(d)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            files += 1;
+            // Binary files show `-`.
+            ins += a.parse::<i64>().unwrap_or(0);
+            del += d.parse::<i64>().unwrap_or(0);
+        }
+        let untracked = self
+            .raw(dir, &["ls-files", "--others", "--exclude-standard"])
+            .await;
+        for f in untracked.stdout.lines().filter(|l| !l.is_empty()) {
+            files += 1;
+            if let Ok(text) = std::fs::read_to_string(dir.join(f)) {
+                ins += i64::try_from(text.lines().count()).unwrap_or(0);
+            }
+        }
+        (files, ins, del)
+    }
 }
 
 /// What a tree's repository is checked for: an existing task's tree, or a top-level task about

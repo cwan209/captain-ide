@@ -564,6 +564,7 @@ impl RunTokens for RunsDomain {
             id: rec.run.id,
             role,
             task_id: rec.run.task_id,
+            trial_id: rec.run.trial_id,
         })
     }
 }

@@ -35,6 +35,11 @@ pub struct StartRunRequest {
     pub resume: Option<Resume>,
     /// A pty even for a headless role.
     pub interactive: bool,
+    /// Headless even for a role that gets a pty (a trial variant's worker, §21.2).
+    pub headless: bool,
+    /// The trial and variant (1-based) this run belongs to (§21.2).
+    pub trial_id: Option<String>,
+    pub variant: Option<i64>,
 }
 
 impl StartRunRequest {
@@ -52,6 +57,9 @@ impl StartRunRequest {
             adapter: None,
             resume: None,
             interactive: false,
+            headless: false,
+            trial_id: None,
+            variant: None,
         }
     }
 }
