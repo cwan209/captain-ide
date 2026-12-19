@@ -504,6 +504,51 @@ export async function runTuiJourneyV2(
 
     await rec.step(
       {
+        id: 'captain-after-restart',
+        journey: 'Open Captain',
+        title:
+          "Restart the daemon (stop + start: recovery starts Captain again), then `^b 0` home, `^b →` into Captain's terminal, type a message, Enter",
+        expect: `The home window: Captain's terminal (Claude Code, started again by the restarted daemon) shows the typed message and Captain's answer containing RESTART-OK-${nonce}.`,
+      },
+      ['open-tui'],
+      async (ctx) => {
+        const t = need();
+        if (app.restartDaemon === undefined)
+          throw new Error('this install cannot restart its daemon');
+        ctx.note(await app.restartDaemon());
+        await until('the restarted daemon to answer', 30_000, async () =>
+          (await app.capi(['status']).then(
+            () => true,
+            () => false,
+          ))
+            ? { done: true }
+            : { seen: 'capi status fails' },
+        );
+        // Recovery starts Captain again; it must be back at its prompt before anything is typed.
+        await captainIdle(app, 120_000);
+        await mux(t, '0');
+        await t.waitFor('^b d detach', 10_000);
+        await mux(t, RIGHT);
+        const message = `Smoke ${nonce} after a daemon restart: reply with RESTART-OK-${nonce} and nothing else.`;
+        await type(t, message);
+        await sleep(500);
+        t.write(ENTER);
+        try {
+          const turn = await captainReplied(app, `RESTART-OK-${nonce}`, CAPTAIN_PLAN_MS);
+          ctx.note(`typed into Captain's terminal: ${message}`);
+          ctx.note(`Captain's turn:\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`);
+          await t.waitFor(
+            (sc2) => (sc2.match(new RegExp(`RESTART-OK-${nonce}`, 'g')) ?? []).length >= 2,
+            30_000,
+          );
+        } finally {
+          ctx.note(`screen:\n${screen()}`);
+        }
+      },
+    );
+
+    await rec.step(
+      {
         id: 'quit-tui',
         journey: 'Open Captain',
         title: '`^b d` leaves the TUI; agents and Captain keep running in the daemon',
