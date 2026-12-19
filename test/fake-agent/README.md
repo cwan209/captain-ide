@@ -42,7 +42,7 @@ Steps (see `script.ts` for the schema):
 With a prompt argument the steps are the first turn's answer (UserPromptSubmit fires before them);
 without one they start right away.
 
-Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: exit|ignore`,
+Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: exit|ignore` (`ignore` also keeps working once the terminal is gone),
 `reply` (the idle answer after the steps, `{input}` = the message; default `ok`), `turn_cost_usd`
 (the running cost survives `--resume`, as in Claude Code)
 (headless). A bare list is just the steps.
