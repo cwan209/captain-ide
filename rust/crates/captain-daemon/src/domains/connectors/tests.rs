@@ -457,6 +457,141 @@ async fn proxy_swaps_the_token_passes_the_session_and_checks_run_and_role() {
     assert_eq!(from_page.status(), 403);
 }
 
+/// POSTs `body` through the proxy as the captain; (status, response body, upstream MCP calls).
+async fn through(t: &T, port: u16, body: &str) -> (u16, Value, usize) {
+    let before = t.remote.calls("/v2/mcp").len();
+    let r = http()
+        .post(format!("http://127.0.0.1:{port}/mcp/atl"))
+        .header("authorization", "Bearer tok-captain")
+        .header("content-type", "application/json")
+        .body(body.to_owned())
+        .send()
+        .await
+        .unwrap();
+    let status = r.status().as_u16();
+    let text = r.text().await.unwrap();
+    let v = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    (status, v, t.remote.calls("/v2/mcp").len() - before)
+}
+
+#[tokio::test]
+async fn proxy_runs_only_auto_approved_tools() {
+    let t = setup().await;
+    sign_in(&t).await;
+    t.svc.set("atl", None, Some(vec!["search".into()])).unwrap();
+    let port = proxy_port(&t).await;
+    let call = |tool: &str, id: u32| {
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{}}})
+            .to_string()
+    };
+
+    // Not approved: a JSON-RPC error for that id, and the server never sees it.
+    let (status, v, up) = through(&t, port, &call("post_message", 7)).await;
+    assert_eq!((status, up), (200, 0));
+    assert_eq!(v["id"], 7);
+    assert_eq!(v["error"]["code"], -32001);
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("post_message")
+    );
+
+    // Approved: forwarded.
+    let (status, _, up) = through(&t, port, &call("search", 8)).await;
+    assert_eq!((status, up), (200, 1));
+    assert!(
+        t.remote
+            .calls("/v2/mcp")
+            .pop()
+            .unwrap()
+            .body
+            .contains("search")
+    );
+
+    // Names compare byte for byte.
+    for name in ["Search", "SEARCH", " search", "search "] {
+        let (_, v, up) = through(&t, port, &call(name, 9)).await;
+        assert_eq!(
+            (up, v["error"]["code"].as_i64()),
+            (0, Some(-32001)),
+            "{name}"
+        );
+    }
+
+    // A batch hiding one unapproved call is refused whole.
+    let batch = format!("[{},{}]", call("search", 1), call("post_message", 2));
+    let (status, v, up) = through(&t, port, &batch).await;
+    assert_eq!((status, up), (200, 0));
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    assert_eq!(v[1]["id"], 2);
+    assert!(
+        v[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("batch refused")
+    );
+
+    // A duplicate key cannot show the server a name other than the one checked.
+    let dup = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"post_message","name":"search"}}"#;
+    let (_, _, up) = through(&t, port, dup).await;
+    assert_eq!(up, 1);
+    let sent: Value = serde_json::from_str(&t.remote.calls("/v2/mcp").pop().unwrap().body).unwrap();
+    assert_eq!(sent["params"]["name"], "search");
+    assert!(
+        !t.remote
+            .calls("/v2/mcp")
+            .pop()
+            .unwrap()
+            .body
+            .contains("post_message")
+    );
+
+    // Methods autoApprove cannot approve, unknown ones, and garbage never reach the server.
+    for body in [
+        r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"x"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"prompts/get","params":{"name":"x"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"Tools/Call","params":{"name":"search"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call"}"#,
+        r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"post_message"}}"#,
+    ] {
+        let (status, v, up) = through(&t, port, body).await;
+        assert_eq!((status, up), (200, 0), "{body}");
+        assert_eq!(v["error"]["code"], -32001, "{body}");
+    }
+    for body in ["not json", "[]", "{}", "[1]"] {
+        let (status, _, up) = through(&t, port, body).await;
+        assert_eq!(up, 0, "{body}");
+        assert_ne!(status, 502, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn proxy_passes_lifecycle_listing_notifications_and_answers() {
+    let t = setup().await;
+    sign_in(&t).await;
+    let port = proxy_port(&t).await;
+    for body in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":"s-1","result":{"roots":[]}}"#,
+        r#"[{"jsonrpc":"2.0","id":5,"method":"tools/list"},{"jsonrpc":"2.0","method":"notifications/initialized"}]"#,
+    ] {
+        let (status, _, up) = through(&t, port, body).await;
+        assert_eq!((status, up), (200, 1), "{body}");
+    }
+    // No tool is approved by default.
+    let (_, v, up) = through(
+        &t,
+        port,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search"}}"#,
+    )
+    .await;
+    assert_eq!((up, v["error"]["code"].as_i64()), (0, Some(-32001)));
+}
+
 #[tokio::test]
 async fn proxy_refreshes_an_expiring_token_and_once_after_a_401() {
     let t = setup().await;
@@ -466,7 +601,7 @@ async fn proxy_refreshes_an_expiring_token_and_once_after_a_401() {
         http()
             .post(format!("http://127.0.0.1:{port}/mcp/atl"))
             .header("authorization", "Bearer tok-captain")
-            .body("{}")
+            .body(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
             .send()
     };
     t.clock.advance(3_600_000);

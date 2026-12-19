@@ -377,8 +377,9 @@ impl Connectors {
         Ok(self.view(&c))
     }
 
-    /// Tools that run without asking, per connector. Empty by default: a connector signs in as
-    /// the person, so its write tools (create issue, edit page) would otherwise act as them unasked.
+    /// Tools that run without asking, per connector, and the only ones the proxy lets through.
+    /// Empty by default: a connector signs in as the person, so its write tools (create issue,
+    /// edit page) would otherwise act as them unasked.
     #[must_use]
     pub fn auto_approve_for(&self, names: &[String]) -> BTreeMap<String, Vec<String>> {
         self.read_all()
