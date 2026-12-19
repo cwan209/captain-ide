@@ -2,7 +2,7 @@
 // to a place, not a run). The client stays up, the agent pane follows the run the daemon resumed,
 // and typing there reaches the resumed process; Captain's pane comes back to Captain.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import type { Run, Task } from '@captain/protocol';
+import type { Run, Task, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { stopMuxServer } from '../../mux.ts';
@@ -77,7 +77,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       // The daemon resumes the worker on its session as a new run, and Captain too.
       const resumed = await until(async () => {
-        const t = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+        const t = (await w.capJson<{ task: TaskNode }>`task get ${task.id}`).task;
         if (t.currentRunId === null || t.currentRunId === run.id) return undefined;
         const r = (await w.capJson<{ run: Run }>`run get ${t.currentRunId}`).run;
         return r.state === 'idle' ? r : undefined;
