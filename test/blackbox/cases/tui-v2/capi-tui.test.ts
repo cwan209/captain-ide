@@ -36,7 +36,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('上线个人博客');
       // The sidebar keeps its fixed width; Captain's pane fills the rest.
       expect(tui.at('上线个人博客').x).toBeLessThan(32);
-      await tui.waitFor('^b d detach');
+      const bar = await tui.waitFor('^b d detach');
+      // Captain's own prefix keys are in the bar under their names (#264).
+      expect(bar).toContain('^b c 新主任务');
+      expect(bar).toContain('^b h 已归档');
       // The sidebar has focus; ^b % splits Captain's pane instead, so the sidebar keeps its width.
       tui.write(`${PREFIX}%`);
       await new Promise((r) => setTimeout(r, 500));
@@ -54,7 +57,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('1 任务');
       // The page is connected and loaded: its tree shows the task, selected.
       await tui.waitFor('▸ ⚪ 上线个人博客');
-      expect(tui.screen()).not.toContain('主任务');
+      expect(tui.screen()).not.toContain(' 主任务 ');
       // The agent's terminal opens under the page, full width.
       expect(tui.at('1 任务').y).toBeLessThan(tui.at('现在没有 agent 在跑').y);
 

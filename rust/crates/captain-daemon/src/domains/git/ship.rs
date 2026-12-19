@@ -296,6 +296,8 @@ impl ShipTrees {
     }
 
     fn note(&self, id: &str, text: String) -> Result<(), CaptainError> {
+        // daemon.log too: the note alone left no trace of what shipping did (#266).
+        tracing::info!(task = id, outcome = %text, "ship");
         let p = LogParams {
             id: id.to_owned(),
             kind: "note".into(),

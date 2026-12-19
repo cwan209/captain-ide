@@ -47,6 +47,25 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
   'v2 Needs you',
   { timeout: 120_000 },
   () => {
+    test('a click on a 🙋 row opens its tree on the card; the list counts kinds', async () => {
+      // #263 (v2 dogfood): the rows could not be clicked or selected, `]` was the only way in.
+      const w = await world({ agents: { worker: 'ask-permission' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'点等你'}`;
+      const { task: child } = await w.capJson<{
+        task: Task;
+      }>`task new ${'要权限'} --parent ${root.id}`;
+      await w.capJson<{ run: Run }>`run start ${child.id}`;
+      await until(async () => (await openAsks(w))[0]);
+
+      const tui = tuiIn(w);
+      await tui.waitFor('🙋 等你 1 · 权限 1');
+      const { x, y } = tui.at('· 要权限：');
+      const at = `${String(x + 3)};${String(y + 1)}`;
+      tui.write(`\x1b[<0;${at}M\x1b[<0;${at}m`);
+      await tui.waitFor((s) => s.includes('等你 · 这棵树 1/1') && s.includes('y 允许'));
+      tui.write(`${PREFIX}d`);
+    });
+
     test('] opens the ask in its tree, y allows, n denies with a reason, the agent carries on', async () => {
       const w = await world({ agents: { worker: 'ask-permission' } });
       const { task: root } = await w.capJson<{ task: Task }>`task new ${'修登录重试'}`;
@@ -174,7 +193,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write('a');
       const answering = card(await tui.waitFor('enter 发送 · esc 取消'));
       expect(answering).toMatch(/第[一二]个问题：用 [AB] 吗？/);
-      expect(answering).toContain('> enter 发送');
+      expect(answering).toContain('>  enter 发送');
       tui.write('用 A');
       tui.write('\r');
       await tui.waitFor('回答：好了');
