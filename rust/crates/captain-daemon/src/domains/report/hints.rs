@@ -89,8 +89,14 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
     let mut found: Vec<_> = by_key.into_iter().collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.1.1));
     for ((tool, key), (n, total, longest)) in found.into_iter().take(3) {
+        // The parser's key starts with the tool's name; the message names it already.
+        let key = key.strip_prefix(tool).map_or(key, str::trim_start);
         let reads = matches!(tool, "Read" | "Grep" | "Glob");
         if n < if reads { 4 } else { 3 } {
+            continue;
+        }
+        // Three quick `git status` calls are not worth a line.
+        if !reads && n < 5 && total < 20_000 {
             continue;
         }
         let (severity, message) = if reads {

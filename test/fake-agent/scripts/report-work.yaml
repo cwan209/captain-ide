@@ -1,0 +1,10 @@
+# For task.report: the same build command five times (a repeat the report should point at), a
+# failing check, then a quarter spent and a stop.
+- sh: 'sleep 0.3; echo built'
+- sh: 'sleep 0.3; echo built'
+- sh: 'sleep 0.3; echo built'
+- sh: 'sleep 0.3; echo built'
+- sh: 'sleep 0.3; echo built'
+- sh: 'exit 3'
+- spend: 0.25
+- stop: 'Built it.'
