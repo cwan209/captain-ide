@@ -4,8 +4,9 @@
 //! task that waits on another starts with that work (Mac mini 12/16: without it, workers
 //! cherry-picked from each other and no branch held the whole result). A run's cwd is its worktree.
 //!
-//! A tree without a repository (§15.2) runs in one plain directory where the root's worktree would
-//! be, so trust, orphan scans and removal treat it like one.
+//! A tree without a repository (§15.2) runs in one plain directory, `<workspace>/Artifacts/<title>-<id
+//! tail>` (Luke 12/19, #252: the work is the person's, so it lands where they look, and deleting the
+//! task leaves it). Trees from before keep `<worktreesDir>/<root>`, which is treated like a worktree.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -203,6 +204,36 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The workspace folder trees without a repository work in (Luke 12/19).
+pub const ARTIFACTS: &str = "Artifacts";
+
+/// The end of a task id, unique enough among one person's trees and stable across renames.
+fn id_tail(id: &str) -> &str {
+    id.get(id.len().saturating_sub(8)..).unwrap_or(id)
+}
+
+/// A title as a folder name: no path separators or characters other systems refuse, at most 40
+/// characters.
+fn folder_name(title: &str) -> String {
+    let cleaned: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) || c.is_whitespace() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .take(40)
+        .collect();
+    let trimmed = cleaned.trim_matches(|c| c == '-' || c == '.');
+    if trimmed.is_empty() {
+        "task".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn mkdir_private(path: &Path) -> Result<(), CaptainError> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
@@ -346,6 +377,31 @@ impl Worktrees {
             .into_owned()
     }
 
+    /// Where trees without a repository put their files (#252).
+    #[must_use]
+    pub fn artifacts_dir(&self) -> PathBuf {
+        self.d.workspace.join(ARTIFACTS)
+    }
+
+    /// A tree's plain directory: the old place under the worktrees directory when it is there,
+    /// else the folder in Artifacts whose name ends with the root's id tail (named after its title
+    /// when first made, so a rename does not move it), else a new name.
+    fn plain_dir(&self, root: &Task) -> String {
+        let legacy = self.path_for(&root.id);
+        if exists(Path::new(&legacy)) {
+            return legacy;
+        }
+        let dir = self.artifacts_dir();
+        let tail = format!("-{}", id_tail(&root.id));
+        let found = std::fs::read_dir(&dir).ok().and_then(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .find(|n| n.ends_with(&tail))
+        });
+        let name = found.unwrap_or_else(|| format!("{}{tail}", folder_name(&root.title)));
+        dir.join(name).to_string_lossy().into_owned()
+    }
+
     /// A direct child of the worktrees directory.
     #[must_use]
     pub fn is_owned(&self, path: &Path) -> bool {
@@ -369,7 +425,7 @@ impl Worktrees {
     pub fn tree_dirs(&self, task_id: &str) -> Result<Vec<String>, CaptainError> {
         let root = self.root_of(task_id)?;
         if root.no_repo {
-            return Ok(vec![self.path_for(&root.id)]);
+            return Ok(vec![self.plain_dir(&root)]);
         }
         let tree = self.store().query(|c| {
             c.task_tree(&TaskTreeParams {
@@ -406,9 +462,9 @@ impl Worktrees {
                 repo,
             });
         }
-        let path = self.path_for(&root.id);
-        mkdir_private(&self.d.worktrees_dir)?;
-        mkdir_private(Path::new(&path))?;
+        let path = self.plain_dir(&root);
+        // The person's own folder, readable like the rest of their workspace.
+        std::fs::create_dir_all(&path).map_err(|e| internal(format!("mkdir {path}: {e}")))?;
         Ok(TaskPlace::Plain {
             path,
             root_id: root.id,
@@ -1163,7 +1219,11 @@ impl Worktrees {
         let recs = self.store().query(|c| c.worktrees_in_subtree(task_ref))?;
         let mut out = SubtreeWorktrees::default();
         let task = self.task(task_ref)?;
-        let own = self.path_for(&task.id);
+        let own = if task.no_repo {
+            self.plain_dir(&task)
+        } else {
+            self.path_for(&task.id)
+        };
         if task.parent_id.is_none() && task.no_repo && exists(Path::new(&own)) {
             out.plain = Some(DirtyDir {
                 files: plain_files(Path::new(&own), 20),
@@ -1289,7 +1349,7 @@ impl Worktrees {
     /// A task's tree's plain directory, when the tree works in no repository; not made here.
     pub fn plain_path_of(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
         let root = self.root_of(task_id)?;
-        Ok(root.no_repo.then(|| self.path_for(&root.id)))
+        Ok(root.no_repo.then(|| self.plain_dir(&root)))
     }
 
     /// Files under a plain directory, relative and sorted, at most `limit` (code.tree).
@@ -1301,10 +1361,18 @@ impl Worktrees {
     /// `path` is the plain directory of a tree without a repository (§15.2).
     #[must_use]
     pub fn is_plain_path(&self, path: &Path) -> bool {
-        self.is_owned(path)
+        (self.is_owned(path)
             && path
                 .file_name()
-                .is_some_and(|n| self.is_plain_dir_of(&n.to_string_lossy()))
+                .is_some_and(|n| self.is_plain_dir_of(&n.to_string_lossy())))
+            || path.parent() == Some(self.artifacts_dir().as_path())
+    }
+
+    /// The plain directory is the person's (in Artifacts), not Captain's: deleting the task
+    /// leaves it (#252).
+    #[must_use]
+    pub fn is_persons(&self, path: &Path) -> bool {
+        path.parent() == Some(self.artifacts_dir().as_path())
     }
 
     /// Remove one worktree directory (archive or a delete's cleanup). The branch stays.
