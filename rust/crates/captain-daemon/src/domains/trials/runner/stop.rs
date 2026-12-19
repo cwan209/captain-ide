@@ -6,6 +6,9 @@ use super::{
     VariantEndParams, WIND_DOWN_POLLS, json, short_id,
 };
 
+/// 20 s: a verifier's last words after its verdict take a few seconds.
+const SETTLE_POLLS: u32 = 200;
+
 impl Trials {
     /// A working headless run reports its cost only when its turn ends: interrupt it and give it
     /// a moment to do so, or a stopped variant would count as free against the daily cap.
@@ -28,6 +31,20 @@ impl Trials {
         }
         for _ in 0..WIND_DOWN_POLLS {
             if !working(self) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Give a working run up to `SETTLE_POLLS` × 100 ms to end its turn by itself.
+    pub(super) async fn settle(&self, run_id: &str) {
+        for _ in 0..SETTLE_POLLS {
+            let working = self
+                .store
+                .query(|c| c.run_get(run_id))
+                .is_ok_and(|g| g.run.state == RunState::Working);
+            if !working {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;

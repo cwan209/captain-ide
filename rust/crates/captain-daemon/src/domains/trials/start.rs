@@ -71,7 +71,8 @@ pub(crate) fn is_yes(answer: &str) -> bool {
 
 impl Trials {
     /// Each variant's estimate from the closest history: same model, effort and task size; then
-    /// same model and size; same model; finally any model on tasks of this size.
+    /// same model and size; same model; then its family's floor; finally any model on tasks of
+    /// this size.
     fn estimate_for(
         &self,
         variants: &[VariantSpec],
@@ -87,16 +88,31 @@ impl Trials {
                 (m, None, None),
                 (None, None, size),
             ];
-            let mut best = (None, 0);
-            for (model, effort, size) in tries {
+            let mut best = None;
+            for (model, effort, size) in &tries[..3] {
                 let got = self
                     .store
-                    .query(|c| c.trial_avg_cost_for(model, effort, size))?;
+                    .query(|c| c.trial_avg_cost_for(*model, *effort, *size))?;
                 if got.1 > 0 {
-                    best = got;
+                    best = Some(got);
                     break;
                 }
             }
+            // No history for this model: its family's floor, a known lower bound, beats another
+            // model's average (an opus variant once borrowed haiku's $0.04).
+            let best = match best {
+                Some(b) => budget::Found::History(b.0, b.1),
+                None if budget::known_family(&v.model) => {
+                    budget::Found::Floor(budget::family_floor(&v.model))
+                }
+                None => {
+                    let (model, effort, size) = tries[3];
+                    let got = self
+                        .store
+                        .query(|c| c.trial_avg_cost_for(model, effort, size))?;
+                    budget::Found::History(got.0, got.1)
+                }
+            };
             found.push(best);
         }
         Ok(budget::estimate_each(&found))
@@ -138,6 +154,14 @@ impl Trials {
         if call.opts.dry_run {
             return Ok(json!({ "trial": null, "estimate": estimate, "ask": null }));
         }
+        let mut first_turn = std::collections::HashMap::new();
+        for v in &resolved.variants {
+            let seen = self.store.query(|c| c.trial_first_turn_cost(&v.model))?;
+            first_turn.insert(v.model.clone(), seen);
+        }
+        budget::check_floors(&resolved.variants, resolved.budget_usd, |m| {
+            first_turn.get(m).copied().flatten()
+        })?;
         let since = iso_from_ms(self.rt.clock.now_ms() - budget::DAY_MS);
         let spent = self.store.query(|c| c.trial_spent_since(&since))?;
         budget::check_daily(&cfg, spent, resolved.budget_usd)?;

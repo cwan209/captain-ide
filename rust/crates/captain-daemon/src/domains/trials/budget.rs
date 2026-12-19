@@ -183,18 +183,6 @@ pub fn resolve(
     if !(budget_usd.is_finite() && budget_usd > 0.0) {
         return Err(validation("the budget must be a positive number of USD"));
     }
-    let cap = per_variant_cap(budget_usd, variants.len());
-    if cap + 1e-9 < MIN_VARIANT_CAP_USD {
-        #[allow(clippy::cast_precision_loss)]
-        let need = MIN_VARIANT_CAP_USD * variants.len() as f64;
-        return Err(validation(format!(
-            "each variant's cap would be ${cap:.2}, below one turn's cost"
-        ))
-        .with_hint(format!(
-            "use --budget {need:.2} or more for {} variant(s): Claude checks the cap at turn end, so a cap this small only measures overspend",
-            variants.len()
-        )));
-    }
     let verifier = verifier
         .map(str::to_owned)
         .or_else(|| preset.and_then(|p| p.verifier.clone()))
@@ -271,34 +259,40 @@ pub struct Estimate {
     pub basis: &'static str,
 }
 
+/// Where one variant's estimate came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Found {
+    /// `(average, samples)` from past trials; `samples == 0` means nothing to go on.
+    History(Option<f64>, i64),
+    /// No history for the model: its family's floor (`family_floor`).
+    Floor(f64),
+}
+
 /// One average for every variant.
 #[must_use]
 pub fn estimate(avg: Option<f64>, samples: i64, variants: usize) -> Estimate {
-    estimate_each(&vec![(avg, samples); variants])
+    estimate_each(&vec![Found::History(avg, samples); variants])
 }
 
-/// `(average, samples)` per variant. The total is the sum of the per-variant figures as shown,
-/// so the card's numbers add up (1.23 × 3 is 3.69, not round(3.702) = 3.70); it is known only
-/// when every variant has history.
+/// The total is the sum of the per-variant figures as shown, so the card's numbers add up
+/// (1.23 × 3 is 3.69, not round(3.702) = 3.70); it is known only when every variant has a
+/// figure. `basis` and `samples` speak of history only.
 #[must_use]
-pub fn estimate_each(found: &[(Option<f64>, i64)]) -> Estimate {
+pub fn estimate_each(found: &[Found]) -> Estimate {
     let per: Vec<Option<f64>> = found
         .iter()
-        .map(|&(a, n)| a.filter(|_| n > 0).map(round_cents))
+        .map(|f| match *f {
+            Found::History(a, n) => a.filter(|_| n > 0).map(round_cents),
+            Found::Floor(f) => Some(round_cents(f)),
+        })
         .collect();
-    let samples = found
+    let samples: i64 = found
         .iter()
-        .filter(|(a, _)| a.is_some())
-        .map(|(_, n)| *n)
+        .map(|f| match *f {
+            Found::History(Some(_), n) => n,
+            _ => 0,
+        })
         .sum();
-    if per.iter().all(Option::is_none) {
-        return Estimate {
-            per_variant_usd: per,
-            total_usd: None,
-            samples: 0,
-            basis: "none",
-        };
-    }
     let total = per
         .iter()
         .try_fold(0.0, |t, v| v.map(|v| t + v))
@@ -307,14 +301,71 @@ pub fn estimate_each(found: &[(Option<f64>, i64)]) -> Estimate {
         per_variant_usd: per,
         total_usd: total,
         samples,
-        basis: "history",
+        basis: if samples > 0 { "history" } else { "none" },
     }
 }
 
-/// The smallest per-variant cap (§21.4). Claude checks `--max-budget-usd` only when a turn ends, and
-/// a first turn's cache write alone has cost sonnet $0.045 (12/19 acceptance), so a smaller cap
-/// stops a variant after it has already spent more than the cap. Haiku variants cost ~$0.005.
-pub const MIN_VARIANT_CAP_USD: f64 = 0.10;
+/// A model whose family `family_floor` knows; other names get the generic floor.
+#[must_use]
+pub fn known_family(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    ["opus", "sonnet", "haiku", "fable", "mythos"]
+        .iter()
+        .any(|f| m.contains(f))
+}
+
+/// The least one model call can cost, by model family (§21.4): Claude checks `--max-budget-usd`
+/// only when a turn ends, and a first turn's prompt-cache write can exceed a small cap on its own.
+/// From the 12/19 Mac mini runs: opus:low spent $0.222 on its first turn, sonnet:low $0.045, a
+/// whole haiku variant ~$0.005; each floor leaves headroom over what was seen. Fable and Mythos
+/// cost about twice opus per token. Unknown models get the sonnet floor.
+#[must_use]
+pub fn family_floor(model: &str) -> f64 {
+    let m = model.to_ascii_lowercase();
+    if m.contains("fable") || m.contains("mythos") {
+        0.50
+    } else if m.contains("opus") {
+        0.25
+    } else if m.contains("haiku") {
+        0.02
+    } else {
+        0.10
+    }
+}
+
+/// Refuse caps below what a variant's model can spend on one turn: the built-in floor, or the
+/// most a single call of that model cost before (`first_turn`). Such a cap only measures overspend.
+pub fn check_floors(
+    variants: &[VariantSpec],
+    budget_usd: f64,
+    first_turn: impl Fn(&str) -> Option<f64>,
+) -> Result<(), CaptainError> {
+    let cap = per_variant_cap(budget_usd, variants.len());
+    let mut need: Option<(f64, &str, &'static str)> = None;
+    for v in variants {
+        let built_in = family_floor(&v.model);
+        let (floor, from) = match first_turn(&v.model) {
+            Some(seen) if seen > built_in => (seen, "its most expensive single turn so far"),
+            _ => (built_in, "the built-in floor for its model family"),
+        };
+        if cap + 1e-9 < floor && need.is_none_or(|(f, _, _)| floor > f) {
+            need = Some((floor, v.model.as_str(), from));
+        }
+    }
+    let Some((floor, model, from)) = need else {
+        return Ok(());
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let budget = (floor * variants.len() as f64 * 100.0).ceil() / 100.0;
+    Err(validation(format!(
+        "each variant's cap would be ${cap:.2}, below one turn of {model} (${floor:.2}, {from})"
+    ))
+    .with_hint(format!(
+        "use --budget {budget:.2} or more for {} variant(s): Claude checks the cap only when a turn ends, so a smaller cap only measures overspend",
+        variants.len()
+    ))
+    .with_data(json!({ "reason": "cap_below_first_turn", "model": model, "floorUsd": floor })))
+}
 
 /// Each variant's `--max-budget-usd`: the budget split evenly (§21.4).
 #[must_use]
@@ -388,11 +439,30 @@ mod tests {
         assert!(resolve(&cfg, None, None, Some(1.0), None, "x").is_err());
         assert!(resolve(&cfg, None, Some("nope"), Some(1.0), None, "x").is_err());
         assert!(resolve(&cfg, Some(&["haiku".into()]), None, Some(0.0), None, "x").is_err());
+    }
+
+    #[test]
+    fn caps_below_one_turn_are_refused() {
+        let v = |items: &[&str]| parse_variants(&[items.join(",")]).unwrap();
+        let none = |_: &str| None;
         // 12/19: $0.05 over two variants let sonnet spend $0.045 against a $0.025 cap.
-        let two = ["sonnet:low".to_owned(), "haiku".to_owned()];
-        let small = resolve(&cfg, Some(&two), None, Some(0.05), None, "x").unwrap_err();
+        let two = v(&["sonnet:low", "haiku"]);
+        let small = check_floors(&two, 0.05, none).unwrap_err();
         assert_eq!(small.code(), ErrorCode::Validation);
-        assert!(resolve(&cfg, Some(&two), None, Some(0.2), None, "x").is_ok());
+        assert!(check_floors(&two, 0.2, none).is_ok());
+        // opus:low spent $0.222 on one turn against a $0.10 cap.
+        let opus = v(&["opus:low", "sonnet"]);
+        assert!(check_floors(&opus, 0.2, none).is_err());
+        assert!(check_floors(&opus, 0.5, none).is_ok());
+        // History above the built-in floor wins.
+        let seen = |m: &str| (m == "opus").then_some(0.4);
+        let err = check_floors(&v(&["opus"]), 0.3, seen).unwrap_err();
+        assert!(
+            err.to_string().contains("most expensive single turn"),
+            "{err}"
+        );
+        // Cheap models stay cheap to try.
+        assert!(check_floors(&v(&["haiku", "haiku"]), 0.05, none).is_ok());
     }
 
     #[test]
@@ -418,12 +488,24 @@ mod tests {
         let err = check_estimate(&past, 2.0, 10.0).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Validation);
         assert!(check_estimate(&past, 5.0, 2.5).is_err());
-        let mixed = estimate_each(&[(Some(1.0), 3), (Some(0.004), 2)]);
+        let mixed = estimate_each(&[Found::History(Some(1.0), 3), Found::History(Some(0.004), 2)]);
         assert_eq!(mixed.per_variant_usd, vec![Some(1.0), Some(0.0)]);
         assert_eq!(mixed.total_usd, Some(1.0));
         assert_eq!(mixed.samples, 5);
-        let partial = estimate_each(&[(Some(1.0), 3), (None, 0)]);
+        let partial = estimate_each(&[Found::History(Some(1.0), 3), Found::History(None, 0)]);
         assert_eq!((partial.total_usd, partial.basis), (None, "history"));
+        // A model never tried is priced at its family's floor, not at other models' average.
+        let floor = estimate_each(&[
+            Found::History(Some(0.04), 2),
+            Found::Floor(family_floor("opus")),
+        ]);
+        assert_eq!(floor.per_variant_usd, vec![Some(0.04), Some(0.25)]);
+        assert_eq!((floor.total_usd, floor.samples), (Some(0.29), 2));
+        let fresh = estimate_each(&[Found::Floor(0.25)]);
+        assert_eq!(
+            (fresh.basis, fresh.samples, fresh.total_usd),
+            ("none", 0, Some(0.25))
+        );
         let e = estimate(Some(1.234), 4, 3);
         assert_eq!(e.per_variant_usd, [Some(1.23); 3]);
         assert_eq!(e.total_usd, Some(3.69));

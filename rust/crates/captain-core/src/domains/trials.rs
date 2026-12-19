@@ -830,8 +830,11 @@ impl Core {
         let size = size.map(Size::as_str);
         let rows = query(
             &self.conn,
+            // Over-budget and failed variants spent real money too; dropped, an expensive model
+            // that overran its cap would be priced from the cheaper ones that finished.
             "SELECT avg(cost_usd), count(*) FROM trial_results
-             WHERE outcome = 'finished' AND cost_usd IS NOT NULL AND (?1 IS NULL OR size = ?1)
+             WHERE outcome IN ('finished', 'over_budget', 'failed') AND cost_usd IS NOT NULL
+               AND (?1 IS NULL OR size = ?1)
                AND (?2 IS NULL OR model = ?2) AND (?3 IS NULL OR effort = ?3)",
             &[&size, &model, &effort],
             |r| {
@@ -842,6 +845,19 @@ impl Core {
             },
         )?;
         Ok(rows.into_iter().next().unwrap_or((None, 0)))
+    }
+
+    /// The most a variant of `model` spent on a single model call (`turns = 1`: no tool call):
+    /// the prompt-cache write of a first turn, which no per-turn cap can stop.
+    pub fn trial_first_turn_cost(&self, model: &str) -> Result<Option<f64>> {
+        let rows = query(
+            &self.conn,
+            "SELECT max(cost_usd) FROM trial_variants
+             WHERE model = ?1 AND turns = 1 AND cost_usd IS NOT NULL",
+            &[&model],
+            |r| r.get::<_, Option<f64>>(0).or_internal(),
+        )?;
+        Ok(rows.into_iter().next().flatten())
     }
 }
 
