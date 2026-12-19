@@ -60,7 +60,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('🌳1 任务');
       await tui.waitFor((s) => /^ 树/m.test(s));
       tui.write('5');
-      await tui.waitFor('还没跑过试验');
+      // The tab's heading, not its body: a TS daemon refuses trial.* (blackbox-rust-cli).
+      await tui.waitFor('试验 · 修登录重试');
       await press(tui, '🏠主页');
       await tui.waitFor((s) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务'));
 
@@ -71,7 +72,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const page = await tui.waitFor(
         (s) => s.includes('等你 · 这棵树 1/1') && s.includes('y 允许'),
       );
-      expect(page).not.toContain('还没跑过试验');
+      expect(page).not.toContain('试验 · 修登录重试');
       tui.write('\x02d');
       expect(await tui.exited).toBe(0);
     });
