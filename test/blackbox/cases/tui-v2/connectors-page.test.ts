@@ -34,6 +34,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust' || IMPL !== 'rust'
 
       const page = ptyCapi(w, ['panel', 'connectors'], { cols: 100, rows: 30 });
       await page.waitFor('连接器 (2)');
+      // The one just added is selected, so D removes it.
       const s = page.screen();
       expect(s).toContain('jira  未登录');
       expect(s).toContain('允许的工具：search');
@@ -98,14 +99,15 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust' || IMPL !== 'rust'
       page.write('https://mcp.example.com/wiki');
       page.write(ENTER);
       await page.waitFor('连接器 (2)');
+      // The one just added is selected, so D removes it.
 
       page.write('D');
-      await page.waitFor('再按一次 D 移除 jira');
+      await page.waitFor('再按一次 D 移除 wiki');
       expect((await w.capJson<{ items: Connector[] }>`connector list`).items).toHaveLength(2);
       page.write('D');
       await page.waitFor('连接器 (1)');
       const left = (await w.capJson<{ items: Connector[] }>`connector list`).items;
-      expect(left.map((c) => c.name)).toEqual(['wiki']);
+      expect(left.map((c) => c.name)).toEqual(['jira']);
 
       page.write('q');
       await page.exited;

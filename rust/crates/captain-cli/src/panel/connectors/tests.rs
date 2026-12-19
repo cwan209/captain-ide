@@ -159,3 +159,30 @@ fn remove_needs_two_presses_in_a_row() {
     assert_eq!(p.key(&key('D')), Act::None);
     assert_eq!(p.key(&key('D')), Act::Remove("b".into()));
 }
+
+#[test]
+fn an_added_connector_is_selected_once_listed() {
+    let mut p = Page::default();
+    p.set(vec![conn("a", "connected")]);
+    p.focus = Some("b".into());
+    p.set(vec![conn("a", "connected"), conn("b", "needs_login")]);
+    assert_eq!(p.key(&key('l')), Act::Login("b".into()));
+}
+
+#[test]
+fn the_sign_in_address_stays_visible_while_pasting() {
+    let mut p = Page::default();
+    p.set(vec![conn("a", "needs_login")]);
+    p.login = Some((
+        "a".into(),
+        "https://auth.example.com/authorize?state=s".into(),
+    ));
+    p.key(&key('p'));
+    let s = screen(100, 20, |f| p.draw(f));
+    assert!(
+        s.contains("https://auth.example.com/authorize?state=s"),
+        "{s}"
+    );
+    assert!(s.contains("capi connector login a"), "{s}");
+    assert!(s.contains("粘贴登录后浏览器跳到的地址"), "{s}");
+}

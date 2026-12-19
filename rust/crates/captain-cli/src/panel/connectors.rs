@@ -66,6 +66,8 @@ pub struct Page {
     /// The sign-in that was started last: connector and the page to open.
     pub login: Option<(String, String)>,
     pub notice: Option<(String, bool)>,
+    /// The connector to select once the list has it (one just added).
+    pub focus: Option<String>,
     /// Armed for removal by a first `D`.
     pub armed: Option<String>,
 }
@@ -87,6 +89,14 @@ impl Page {
             self.login = None;
         }
         self.items = items;
+        if let Some(i) = self
+            .focus
+            .as_ref()
+            .and_then(|f| self.items.iter().position(|c| c.name == *f))
+        {
+            self.sel = i;
+            self.focus = None;
+        }
         self.sel = self.sel.min(self.items.len().saturating_sub(1));
     }
 

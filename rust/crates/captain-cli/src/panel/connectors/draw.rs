@@ -94,6 +94,21 @@ impl Page {
     }
 
     fn bottom(&self, lines: &mut Vec<Line<'_>>) {
+        // Above the input: pasting the return address is when the sign-in address still matters.
+        if let Some((name, url)) = &self.login {
+            lines.push(Line::raw(format!("在浏览器里登录 {name}：")));
+            // Whole, not cut: a browser on another device needs every character of it.
+            lines.push(Line::styled(url.clone(), Style::default().fg(Color::Cyan)));
+            lines.push(Line::styled(
+                "浏览器在别的设备上？登录后它会跳到一个打不开的 127.0.0.1 地址，按 p 把那个地址粘贴过来。",
+                dim(),
+            ));
+            // The wrapped address above copies with line breaks and borders in it.
+            lines.push(Line::styled(
+                format!("要一行完整地址好复制：在 shell 里运行 capi connector login {name}"),
+                dim(),
+            ));
+        }
         if let Some((purpose, text)) = &self.input {
             let ask = match purpose {
                 Purpose::Paste => "粘贴登录后浏览器跳到的地址（…/oauth/callback?…）".to_owned(),
@@ -109,15 +124,6 @@ impl Page {
             lines.push(Line::raw(format!("> {text}█")));
             lines.push(Line::styled("⏎ 确定  Esc 取消  ^U 清空", dim()));
             return;
-        }
-        if let Some((name, url)) = &self.login {
-            lines.push(Line::raw(format!("在浏览器里登录 {name}：")));
-            // Whole, not cut: a browser on another device needs every character of it.
-            lines.push(Line::styled(url.clone(), Style::default().fg(Color::Cyan)));
-            lines.push(Line::styled(
-                "浏览器在别的设备上？登录后它会跳到一个打不开的 127.0.0.1 地址，按 p 把那个地址粘贴过来。",
-                dim(),
-            ));
         }
         if let Some(name) = &self.armed {
             lines.push(Line::styled(

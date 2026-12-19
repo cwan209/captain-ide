@@ -115,7 +115,11 @@ pub fn run(env: &Env) -> Result<i32, CaptainError> {
                     &json!({"name": name, "url": url}),
                     &CallOptions::default(),
                 )
-                .map(|_| format!("已添加 {name}，按 l 登录"))
+                .map(|_| {
+                    // So the notice's `l` signs in to the one just added.
+                    page.focus = Some(name.clone());
+                    format!("已添加 {name}，按 l 登录")
+                })
                 .map_err(|e| error_lines("添加", &e).join(" ")),
             Act::Remove(name) => {
                 // The page's second D is the confirmation the daemon asks for.
