@@ -197,14 +197,24 @@ impl Tty {
         });
         let mut out = std::io::stdout();
         let mut run_wants_focus = false;
-        // What the run turns on or off lands on this terminal too: keep focus reports on.
-        let show = |out: &mut std::io::Stdout, bytes: &[u8], run_wants_focus: &mut bool| {
+        // Where the run's output stream is, across chunks: a write of ours in the middle of one
+        // of its escape sequences would cut it and draw the tail as text.
+        let mut esc = EscState::default();
+        // The run turned focus reports off: turn them back on at the next point between
+        // sequences, since this pane needs them to know when the person comes and goes.
+        let mut reassert = false;
+        let mut show = |out: &mut std::io::Stdout, bytes: &[u8], run_wants_focus: &mut bool| {
             let _ = out.write_all(bytes);
             if focus {
                 if let Some(on) = focus_mode(bytes) {
                     *run_wants_focus = on;
+                    reassert |= !on;
                 }
-                let _ = out.write_all(FOCUS_ON);
+                esc.feed(bytes);
+                if reassert && esc.ground() {
+                    let _ = out.write_all(FOCUS_ON);
+                    reassert = false;
+                }
             }
             let _ = out.flush();
         };
@@ -276,6 +286,52 @@ impl Tty {
 }
 
 const FOCUS_ON: &[u8] = b"\x1b[?1004h";
+
+/// Just enough of a VT parser to tell whether a byte stream sits between escape sequences.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum EscState {
+    #[default]
+    Ground,
+    /// After ESC.
+    Esc,
+    /// After ESC and an intermediate byte (`ESC ( B`, `ESC # 8`).
+    EscInter,
+    /// In a CSI (`ESC [` … final byte).
+    Csi,
+    /// In a string (OSC, DCS, APC, PM, SOS) until BEL or ST.
+    Str,
+    /// ESC inside a string: `\` ends it (ST).
+    StrEsc,
+}
+
+impl EscState {
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            *self = match (*self, b) {
+                (Self::Str, 0x07) | (Self::StrEsc, b'\\') => Self::Ground,
+                (Self::Str, 0x1b) => Self::StrEsc,
+                (Self::Str | Self::StrEsc, _) | (Self::Esc, b']' | b'P' | b'_' | b'^' | b'X') => {
+                    Self::Str
+                }
+                (_, 0x1b) => Self::Esc,
+                // CAN and SUB abort a sequence.
+                (_, 0x18 | 0x1a) => Self::Ground,
+                (Self::Esc, b'[') => Self::Csi,
+                (Self::Esc | Self::EscInter, 0x20..=0x2f) => Self::EscInter,
+                (Self::Csi, 0x40..=0x7e) | (Self::Esc | Self::EscInter, 0x30..=0x7e) => {
+                    Self::Ground
+                }
+                (Self::Csi, _) => Self::Csi,
+                (state, _) => state,
+            };
+        }
+    }
+
+    #[must_use]
+    pub fn ground(self) -> bool {
+        self == Self::Ground
+    }
+}
 
 /// What the person did, as a relay hears it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,6 +436,32 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sequence_split_across_chunks_is_not_cut() {
+        use super::EscState;
+        let mut e = EscState::default();
+        e.feed(b"text \x1b[");
+        assert!(!e.ground(), "mid CSI: nothing of ours may go in here");
+        e.feed(b"1B more");
+        assert!(e.ground());
+        e.feed(b"\x1b]0;title");
+        assert!(!e.ground());
+        e.feed(b"\x07");
+        assert!(e.ground());
+        e.feed(b"\x1b]8;;u\x1b");
+        assert!(!e.ground());
+        e.feed(b"\\x");
+        assert!(e.ground());
+        e.feed(b"\x1b(");
+        assert!(!e.ground());
+        e.feed(b"B");
+        assert!(e.ground());
+        e.feed(b"\x1b");
+        assert!(!e.ground());
+        e.feed(b"7");
+        assert!(e.ground());
+    }
+
     #[test]
     fn a_line_is_typed_edited_and_sent() {
         use super::{Typed, edit_line};
