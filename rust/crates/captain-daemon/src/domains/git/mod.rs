@@ -3,6 +3,7 @@
 
 pub mod cmd;
 pub mod integration;
+pub mod land;
 pub mod ship;
 pub mod worktrees;
 

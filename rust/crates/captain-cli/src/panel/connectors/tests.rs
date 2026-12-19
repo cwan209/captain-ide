@@ -29,7 +29,7 @@ fn lists_state_roles_tools_and_errors() {
     assert!(s.contains("允许的工具：search, read"), "{s}");
     assert!(s.contains("wiki  未登录"), "{s}");
     assert!(s.contains("允许的工具：无"), "{s}");
-    assert!(s.contains("给：captain"), "{s}");
+    assert!(s.contains("给：[x]1 captain"), "{s}");
 }
 
 #[test]
@@ -90,4 +90,99 @@ fn paste_types_and_completes() {
 fn empty_says_how_to_add() {
     let p = Page::default();
     assert!(screen(80, 6, |f| p.draw(f)).contains("还没有连接器"));
+}
+
+#[test]
+fn tools_edit_prefilled_and_can_be_emptied() {
+    let mut p = Page::default();
+    let mut c = conn("a", "connected");
+    c.auto_approve = vec!["search".into(), "read".into()];
+    p.set(vec![c]);
+    p.key(&key('t'));
+    let s = screen(100, 14, |f| p.draw(f));
+    assert!(s.contains("> search, read█"), "{s}");
+    p.key(&key(' '));
+    p.paste("write，search");
+    assert_eq!(
+        p.key(&code(KeyCode::Enter)),
+        Act::SetTools(
+            "a".into(),
+            vec!["search".into(), "read".into(), "write".into()]
+        )
+    );
+    p.key(&key('t'));
+    p.key(&KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_eq!(
+        p.key(&code(KeyCode::Enter)),
+        Act::SetTools("a".into(), Vec::new())
+    );
+}
+
+#[test]
+fn digits_toggle_roles() {
+    let mut p = Page::default();
+    p.set(vec![conn("a", "connected")]);
+    assert!(screen(100, 10, |f| p.draw(f)).contains("[x]1 captain [ ]2 leader"));
+    assert_eq!(
+        p.key(&key('3')),
+        Act::SetRoles("a".into(), vec!["captain".into(), "worker".into()])
+    );
+    assert_eq!(p.key(&key('1')), Act::SetRoles("a".into(), Vec::new()));
+}
+
+#[test]
+fn add_asks_name_then_url() {
+    let mut p = Page::default();
+    p.key(&key('a'));
+    p.paste("jira");
+    assert_eq!(p.key(&code(KeyCode::Enter)), Act::None);
+    assert!(screen(100, 10, |f| p.draw(f)).contains("jira 的 MCP 地址"));
+    p.paste("https://mcp.example.com/mcp");
+    assert_eq!(
+        p.key(&code(KeyCode::Enter)),
+        Act::Add {
+            name: "jira".into(),
+            url: "https://mcp.example.com/mcp".into()
+        }
+    );
+}
+
+#[test]
+fn remove_needs_two_presses_in_a_row() {
+    let mut p = Page::default();
+    p.set(vec![conn("a", "connected"), conn("b", "connected")]);
+    assert_eq!(p.key(&key('D')), Act::None);
+    assert!(screen(100, 16, |f| p.draw(f)).contains("再按一次 D 移除 a"));
+    assert_eq!(p.key(&key('D')), Act::Remove("a".into()));
+    p.key(&key('D'));
+    p.key(&code(KeyCode::Down));
+    assert_eq!(p.key(&key('D')), Act::None);
+    assert_eq!(p.key(&key('D')), Act::Remove("b".into()));
+}
+
+#[test]
+fn an_added_connector_is_selected_once_listed() {
+    let mut p = Page::default();
+    p.set(vec![conn("a", "connected")]);
+    p.focus = Some("b".into());
+    p.set(vec![conn("a", "connected"), conn("b", "needs_login")]);
+    assert_eq!(p.key(&key('l')), Act::Login("b".into()));
+}
+
+#[test]
+fn the_sign_in_address_stays_visible_while_pasting() {
+    let mut p = Page::default();
+    p.set(vec![conn("a", "needs_login")]);
+    p.login = Some((
+        "a".into(),
+        "https://auth.example.com/authorize?state=s".into(),
+    ));
+    p.key(&key('p'));
+    let s = screen(100, 20, |f| p.draw(f));
+    assert!(
+        s.contains("https://auth.example.com/authorize?state=s"),
+        "{s}"
+    );
+    assert!(s.contains("capi connector login a"), "{s}");
+    assert!(s.contains("粘贴登录后浏览器跳到的地址"), "{s}");
 }

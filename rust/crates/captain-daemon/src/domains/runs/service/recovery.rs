@@ -336,11 +336,20 @@ impl Runs {
         let proc = proc.clone();
         let run_dir = self.opts.runs_dir.join(run_id);
         tokio::task::spawn_blocking(move || {
-            let rows = supervisor::proc_tree::list_processes().unwrap_or_default();
-            supervisor::proc_tree::owned_by_run_dir(
+            // A listing can fail under load; try again before giving up and leaving the
+            // process alone, which on this home's own restart would keep an orphan running.
+            let mut listed = supervisor::proc_tree::list_processes();
+            for _ in 0..2 {
+                if matches!(&listed, Ok(rows) if !rows.is_empty()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                listed = supervisor::proc_tree::list_processes();
+            }
+            supervisor::proc_tree::ownership_now(
                 &proc,
                 &run_dir,
-                &rows,
+                listed,
                 supervisor::proc_tree::command_line,
             )
         })
@@ -408,12 +417,14 @@ impl Runs {
             self.ingest_hook(&l.run_id, &l.event, l.payload, Some(l.at));
         }
         let (orphans, killed_children) = self.reap_orphans().await;
-        let interrupted: Vec<InterruptedRun> = self
+        let (captain, interrupted): (Vec<InterruptedRun>, Vec<InterruptedRun>) = self
             .interrupt_previous_runs()
             .await
             .into_iter()
-            .filter(|i| i.run.run.role != RunRole::Captain)
-            .collect();
+            .partition(|i| i.run.run.role == RunRole::Captain);
+        // Captain's run is resumed by the Captain domain right after this report: name it here so
+        // a reader checking that Captain survived a restart is not misled by its absence (S 12/19).
+        let captain: Vec<String> = captain.into_iter().map(|i| i.run.run.id).collect();
         let n = interrupted.len();
         let recovery = if self.opts.safe_mode {
             let mut report = RecoveryReport::default();
@@ -436,6 +447,7 @@ impl Runs {
             "orphanedProcs": orphans,
             "interruptedRuns": n,
             "recovery": recovery,
+            "captainInterrupted": captain,
         });
         tracing::info!(report = %out, "reconciled");
         out

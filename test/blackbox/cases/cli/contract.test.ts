@@ -66,6 +66,23 @@ describe.each(daemons)('capi against the %s daemon', (daemon) => {
     expect((await w.capJson<{ nodes: unknown[] }>`task tree`).nodes).toHaveLength(0);
   });
 
+  // §10.3: a retried write with the same key is replayed, not repeated; the stub has no store.
+  test.skipIf(daemon === 'stub')(
+    '--idempotency-key replays the first result; the same key for another call is exit 4',
+    async () => {
+      const w = await world({ daemon });
+      const first = await w.capJson<{ task: { id: string } }>`task new Once --idempotency-key k-1`;
+      const again = await w.capJson<{ task: { id: string } }>`task new Once --idempotency-key k-1`;
+      expect(again.task.id).toBe(first.task.id);
+      expect((await w.capJson<{ nodes: unknown[] }>`task tree`).nodes).toHaveLength(1);
+
+      const reused = await w.cap`task new Other --idempotency-key k-1 --json`;
+      expect(reused.code).toBe(4);
+      expect(reused.envelope).toMatchObject({ ok: false, error: { code: 'conflict' } });
+      expect((await w.capJson<{ nodes: unknown[] }>`task tree`).nodes).toHaveLength(1);
+    },
+  );
+
   test('identity: user key → user; no credential → external, read-only (exit 5)', async () => {
     const w = await world({ daemon });
     expect(await w.capJson<{ actor: string }>`whoami`).toMatchObject({ actor: 'user' });

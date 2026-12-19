@@ -344,6 +344,8 @@ impl TreeView {
     pub fn answer(&mut self, tag: &str, r: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
         let (kind, rest) = tag.split_once(':').unwrap_or((tag, ""));
         match (kind, r) {
+            (super::super::asks::TAKEN_OVER, Ok(_)) => Effect::FocusAgent,
+            (super::super::asks::TAKEN_OVER, Err(e)) => Effect::error(error_lines("接管终端", &e)),
             ("edit", Ok(v)) => {
                 self.remember(&v);
                 self.after_edit(cx, Effect::info(rest))

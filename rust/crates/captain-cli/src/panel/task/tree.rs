@@ -133,6 +133,30 @@ impl Item {
         }
     }
 
+    /// The menu reads as a column of buttons.
+    const fn emoji(self) -> &'static str {
+        match self {
+            Self::Stop => "🛑",
+            Self::Start => "🚀",
+            Self::Rerun => "🔁",
+            Self::Reopen => "🔓",
+            Self::Done => "✅",
+            Self::Cancel => "🚫",
+            Self::Blocked => "🚧",
+            Self::Verify => "🔍",
+            Self::Child => "➕",
+            Self::Rename => "🔤",
+            Self::Brief => "📄",
+            Self::Acceptance => "🎯",
+            Self::Model => "🧠",
+            Self::Move => "📦",
+            Self::Dep => "🔗",
+            Self::Archive => "📥",
+            Self::Delete => "❌",
+            Self::ArchiveForce => "💥",
+        }
+    }
+
     /// What a draft can't do before its plan is approved: hidden from its menu.
     const fn draft_hidden(self) -> bool {
         matches!(
@@ -181,6 +205,7 @@ pub struct TreeView {
     shipped: super::ship::Shipped,
 }
 
+mod buttons;
 mod draw;
 mod edit;
 mod helpers;

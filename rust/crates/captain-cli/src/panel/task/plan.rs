@@ -19,6 +19,7 @@ use super::markdown::{MdStyle, render_markdown, render_source, text_width};
 use super::plandata::{PlanData, PlanNode, plan_facts, plan_icon};
 use super::review::{Card, CardEffect};
 use super::{Cx, Effect, Mouse, View};
+use crate::panel::buttons::Button;
 use captain_protocol::{CaptainError, ErrorCode};
 use crossterm::event::KeyEvent;
 use std::collections::HashMap;
@@ -975,6 +976,20 @@ impl View for PlanTab {
 
     fn hints(&self, _cx: &Cx<'_>) -> Vec<String> {
         vec![self.view.hint().trim().to_owned()]
+    }
+
+    fn buttons(&self, cx: &Cx<'_>) -> Vec<Button> {
+        let mut out = Vec::new();
+        if cx.root_node().is_some_and(|n| n.phase == "draft") {
+            out.push(Button::ch("✅", "批准", "y y", 'y').urgent());
+        }
+        out.extend([
+            Button::ch("💬", "评论", "c", 'c'),
+            Button::ch("🔎", "检查拆分", "K", 'K'),
+            Button::new("🔀", "树/文档", "tab", KeyCode::Tab),
+            Button::ch("🌳", "任务页", "1", '1'),
+        ]);
+        out
     }
 
     fn mouse(&mut self, m: Mouse, x: u16, y: u16, cx: &Cx<'_>) -> Effect {
