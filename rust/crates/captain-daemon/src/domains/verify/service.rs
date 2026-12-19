@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use captain_adapters::{Origin, PermissionMode, RunPolicy};
 use captain_core::domains::asks::DismissParams;
@@ -128,6 +128,9 @@ struct Panel {
     /// The worktree's HEAD and status when they started: a verifier must leave it as it was.
     before: String,
     retried: bool,
+    /// When the check began: a person's words to the worker shortly before it (#392) mean the
+    /// worker may still be acting on them.
+    started: Instant,
     /// Still starting the rest of the panel. Starts wait on each other (the start gate), so a fast
     /// verifier can answer before its peer exists; judging then would count one verdict as the
     /// panel's.
@@ -151,6 +154,8 @@ struct State {
     in_flight: HashMap<String, Flight>,
     /// Leaders told of a person's answer: the tasks to check again when their turn ends.
     after_turn_of: HashMap<String, Vec<String>>,
+    /// When the person last spoke to each task's worker (#392).
+    spoke: HashMap<String, Instant>,
     subs: Vec<Subscription>,
 }
 
@@ -397,6 +402,7 @@ impl Verify {
                     brief: brief.clone(),
                     before,
                     retried,
+                    started: Instant::now(),
                     starting: true,
                 })),
             );
@@ -789,7 +795,7 @@ impl Verify {
     async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
         if self.worktrees.state_of(&place).await != flight.before {
-            if self.worker_still_working(task_id).await? {
+            if self.worker_still_working(task_id, flight.started).await? {
                 return Ok(());
             }
             // Undo it and check once more; a second offence, or a change that can't be undone
@@ -886,6 +892,7 @@ impl Verify {
                     brief: String::new(),
                     before: saved.before.unwrap_or_default(),
                     retried: true,
+                    started: Instant::now(),
                     starting: false,
                 };
                 let out = self.judged(task_id, &panel).await;
