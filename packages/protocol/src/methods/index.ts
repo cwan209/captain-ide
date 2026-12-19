@@ -9,6 +9,7 @@ import { connectorMethods } from './connector.ts';
 import { dbMethods } from './db.ts';
 import { eventsMethods } from './events.ts';
 import { planMethods } from './plan.ts';
+import { repoMethods } from './repo.ts';
 import { runMethods } from './run.ts';
 import { sourceMethods } from './source.ts';
 import { systemMethods } from './system.ts';
@@ -59,6 +60,7 @@ export {
   type DiffFile,
   type DiffView,
 } from './code.ts';
+export { RepoNameSchema, RepoRemoteStateSchema } from './repo.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
 /**
@@ -85,6 +87,7 @@ export const METHODS = {
   ...browserMethods,
   ...wikiMethods,
   ...artifactMethods,
+  ...repoMethods,
 };
 
 export type Methods = typeof METHODS;

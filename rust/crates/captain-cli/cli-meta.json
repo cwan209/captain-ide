@@ -1,5 +1,5 @@
 {
-  "protocol": "1.22.0",
+  "protocol": "1.24.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -457,6 +457,14 @@
       "summary": "Say a draft plan is ready: file its review in the user's Needs you. Call it after building or revising the tree, not before.",
       "examples": [
         "capi plan submit t_7f3a --note \"split the API into two steps as you asked\""
+      ],
+      "hidden": false
+    },
+    "repo.create": {
+      "summary": "Make a new git repository under the workspace (main branch, one first commit), for a task whose work needs a repository that does not exist yet. --github also makes a private GitHub copy (an agent asks the person first).",
+      "examples": [
+        "capi repo create budget-sheet --description \"Monthly budget scripts\"",
+        "capi repo create budget-sheet --github"
       ],
       "hidden": false
     },

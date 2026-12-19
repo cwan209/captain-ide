@@ -1,7 +1,11 @@
 // A stand-in for `gh` (§17.2 fake GitHub): answers `gh api graphql --input -` from a JSON state file
 // the test writes, in the shape GitHub's GraphQL API returns, plus `gh pr list --head` and
-// `gh pr create` (a finished tree's PR, #105) for the repository FAKE_GH_REPO. Anything else fails.
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+// `gh pr create` (a finished tree's PR, #105) for the repository FAKE_GH_REPO, and
+// `gh repo create --source` (repo.create --github): a bare repository beside the state file stands
+// in for GitHub. Anything else fails.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { StateSchema, type CommentSchema, type FakePrSchema } from './state.ts';
 
@@ -46,6 +50,7 @@ function main(): number {
     return 4;
   }
   if (args[0] === 'pr') return pr(args, stateFile, state);
+  if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;
@@ -109,6 +114,25 @@ function pr(
   }
   process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
   return 1;
+}
+
+function repoCreate(args: readonly string[], stateFile: string, viewer: string): number {
+  const name = args[2] ?? '';
+  const source = flag(args, '--source');
+  if (name === '' || source === undefined || flag(args, '--remote') !== 'origin') {
+    process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
+    return 1;
+  }
+  const bare = join(dirname(stateFile), 'github', viewer, `${name}.git`);
+  mkdirSync(dirname(bare), { recursive: true });
+  // The daemon pins gh's git to the source repository; the stand-in for GitHub is another one.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+  );
+  execFileSync('git', ['init', '--quiet', '--bare', bare], { env });
+  execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: source });
+  process.stdout.write(`https://github.com/${viewer}/${name}\n`);
+  return 0;
 }
 
 process.exitCode = main();
