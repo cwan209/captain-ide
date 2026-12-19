@@ -2,21 +2,17 @@
 // node's changed files with ⚠ for a file two subtasks touched and ⏳ for a subtask not merged yet,
 // a file's diff over the page, and an unmerged subtask opening its own files.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import type { CodeDiff, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { stopMuxServer } from '../../mux.ts';
 import { ptyCapi } from '../../pty.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
-    try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
-    } catch {
-      // already gone
-    }
+    stopMuxServer(sock);
   }
   await closeAllWorlds();
 });

@@ -28,6 +28,7 @@ import { parseArgs, promisify } from 'node:util';
 import { chromium, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { sshsig } from '../../scripts/release/sshsig.ts';
+import { muxServerPid } from '../blackbox/mux.ts';
 import { ptyProcess } from '../blackbox/pty.ts';
 import {
   acquireRun,
@@ -344,10 +345,9 @@ async function main(): Promise<number> {
   const release = async () => {
     if (values.keep) return;
     // v2's `capi tui` leaves its mux server running on purpose (detach and come back); it is
-    // detached from the test's pty, so stop it by its socket before the run's files go.
-    await run('pkill', ['-f', '--', `--mux-server ${join(R().home, 'mux', 'sock')}`]).catch(
-      () => undefined,
-    );
+    // detached from the test's pty, so hand its pid to the run, which stops its process group.
+    const mux = muxServerPid(join(R().home, 'mux', 'sock'));
+    if (mux !== undefined) R().ownProcess(mux);
     await R().release();
   };
   for (const sig of ['SIGINT', 'SIGTERM'] as const)

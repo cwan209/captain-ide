@@ -2,21 +2,17 @@
 // "enter takes the terminal over, ^b o hands it back": the agent pane takes the run over when the
 // person comes into it and hands it back when they leave it (focus moves away, or they detach).
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
-import { execFileSync } from 'node:child_process';
 import type { Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { stopMuxServer } from '../../mux.ts';
 import { ptyCapi } from '../../pty.ts';
 
 const servers: string[] = [];
 
 afterEach(async () => {
   for (const sock of servers.splice(0)) {
-    try {
-      execFileSync('pkill', ['-f', '--', `--mux-server ${sock}`]);
-    } catch {
-      // already gone
-    }
+    stopMuxServer(sock);
   }
   await closeAllWorlds();
 });

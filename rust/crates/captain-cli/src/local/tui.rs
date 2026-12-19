@@ -33,8 +33,16 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 state: Some(socket.with_file_name("layout.json")),
                 bindings: bindings(&current_exe()?),
             };
-            captain_mux::server::run_with(socket, &opts)
-                .map_err(|e| internal(&format!("{e:#}")))?;
+            // Lets tools stop this server (and its process group) by pid, never by matching
+            // command lines, which on a shared machine can hit unrelated programs.
+            let pid_file = server_pid_file(socket);
+            if let Some(dir) = socket.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&pid_file, format!("{}\n", std::process::id()));
+            let result = captain_mux::server::run_with(socket, &opts);
+            let _ = std::fs::remove_file(&pid_file);
+            result.map_err(|e| internal(&format!("{e:#}")))?;
             return Ok(0);
         }
         [] => {}
@@ -61,6 +69,12 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
 #[must_use]
 pub fn socket_path(env: &Env) -> PathBuf {
     env.captain_home().join("mux").join("sock")
+}
+
+/// Where the mux server for `socket` records its pid (its process-group id too).
+#[must_use]
+pub fn server_pid_file(socket: &Path) -> PathBuf {
+    socket.with_file_name("server.pid")
 }
 
 fn current_exe() -> Result<String, CaptainError> {
