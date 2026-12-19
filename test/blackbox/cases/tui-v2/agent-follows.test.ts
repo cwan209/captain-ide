@@ -86,7 +86,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const tui = ptyCapi(w, ['tui'], SIZE);
       await tui.waitFor('Ship blog');
       tui.write('\r');
-      await tui.waitFor((s) => s.includes(' 树 ') && s.includes('Pick domain'));
+      await tui.waitFor((s) => /^ 树/m.test(s) && s.includes('Pick domain'));
       // The root is selected: its lead's terminal.
       await shows(tui, 'Lead terminal here.', 'Worker terminal here.');
 
@@ -131,10 +131,10 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const tui = ptyCapi(w, ['tui'], SIZE);
       await tui.waitFor('Tidy README');
       tui.write('\r');
-      await tui.waitFor((s) => s.includes(' 树 ') && s.includes('没有 agent 在跑'));
+      await tui.waitFor((s) => /^ 树/m.test(s) && s.includes('没有 agent 在跑'));
       await tui.waitFor('给它起一个 agent');
       // Into the agent pane, and say what to do.
-      tui.write(`${PREFIX}\x1b[C`);
+      tui.write(`${PREFIX}\x1b[B`);
       await new Promise((r) => setTimeout(r, 500));
       tui.write('fix the typos');
       await tui.waitFor('> fix the typos');

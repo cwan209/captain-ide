@@ -188,8 +188,9 @@ fn respawn_restored(exe: &str, socket: &Path) {
     }
 }
 
-/// Width of the task page in a main task's window, left of the agent pane (TS TUI: about a third).
-pub const PAGE_PERCENT: u8 = 38;
+/// Height of the task page in a main task's window, above the agent pane: the terminal opens under
+/// the selected task, full width, so it reads as the task unfolding (Luke 12/19).
+pub const PAGE_PERCENT: u8 = 45;
 
 fn page_tag(task: &str) -> String {
     format!("page:{task}")
@@ -203,11 +204,11 @@ fn page_panel(exe: &str, task: &str, select: Option<&str>) -> PaneSpec {
     panel(exe, &words, &page_tag(task))
 }
 
-/// A main task's window: its task page (tree, detail, plan, code) left of its agent's terminal.
+/// A main task's window: its task page (tree, detail, plan, code) above its agent's terminal.
 #[must_use]
 pub fn task_layout(exe: &str, task: &str, select: Option<&str>) -> LayoutSpec {
     LayoutSpec::Split {
-        dir: Split::Horizontal,
+        dir: Split::Vertical,
         size: Some(Size::Percent(PAGE_PERCENT)),
         first: Box::new(LayoutSpec::Pane(page_panel(exe, task, select))),
         second: Box::new(LayoutSpec::Pane(panel(
@@ -252,7 +253,7 @@ pub fn open_task_window(
                     socket,
                     &Request::Split {
                         target: Target::Tag(format!("agent:{task}")),
-                        dir: Split::Horizontal,
+                        dir: Split::Vertical,
                         size: Some(Size::Percent(PAGE_PERCENT)),
                         before: true,
                         pane: page_panel(&exe, task, select),
@@ -386,7 +387,7 @@ mod tests {
         else {
             panic!("not a split");
         };
-        assert_eq!(dir, Split::Horizontal);
+        assert_eq!(dir, Split::Vertical);
         assert_eq!(size, Some(Size::Percent(PAGE_PERCENT)));
         let (LayoutSpec::Pane(page), LayoutSpec::Pane(agent)) = (*first, *second) else {
             panic!("not two panes");

@@ -55,7 +55,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // The page is connected and loaded: its tree shows the task, selected.
       await tui.waitFor('▸ ⚪ 上线个人博客');
       expect(tui.screen()).not.toContain('主任务');
-      expect(tui.at('1 任务').x).toBeLessThan(tui.at('现在没有 agent 在跑').x);
+      // The agent's terminal opens under the page, full width.
+      expect(tui.at('1 任务').y).toBeLessThan(tui.at('现在没有 agent 在跑').y);
 
       // ^b 0 goes back home.
       tui.write(`${PREFIX}0`);

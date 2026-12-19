@@ -1,6 +1,6 @@
 // Needs you in the v2 mux (V2-RUST §4): the old `capi tui` T1 acceptance (tui/tui.test.ts) on the
 // panels. `]` in the sidebar opens the first ask's tree in its window with the node selected; the
-// task page's card answers it; the agent pane next to the page shows that node's terminal.
+// task page's card answers it; the agent pane under the page shows that node's terminal.
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
 import { execFileSync } from 'node:child_process';
 import type { Ask, Run, Task } from '@captain/protocol';
@@ -66,7 +66,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       );
       expect(page).toContain('touch approved.txt');
       expect(page).toContain('y 允许');
-      // The page has the selected subtask; the agent pane beside it shows that subtask's terminal.
+      // The page has the selected subtask; the agent pane under it shows that subtask's terminal.
       expect(page).toContain('复现 bug');
 
       tui.write('y');
@@ -133,7 +133,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write('1\r');
       await tui.waitFor('Done asking for permissions.');
       // Back to the page: leaving the terminal hands the run back.
-      tui.write(`${PREFIX}\x1b[D`);
+      tui.write(`${PREFIX}\x1b[A`);
       const back = await until(async () => {
         const r = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
         return r.takenOver ? undefined : r;
@@ -188,7 +188,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('Wiki import');
       tui.write('\r');
       // The sidebar's own row reads the same: wait for the page's tree, which shows once loaded.
-      await tui.waitFor((s) => s.includes(' 树 ') && s.includes('▸ ⚪ Wiki import'));
+      await tui.waitFor((s) => /^ 树/m.test(s) && s.includes('▸ ⚪ Wiki import'));
       tui.write('i');
       tui.write('先导入 Confluence 吧');
       await tui.waitFor('先导入 Confluence 吧');
