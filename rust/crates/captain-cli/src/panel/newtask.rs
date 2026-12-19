@@ -1,6 +1,9 @@
 //! `capi panel new` (`^b c`): a new main task in one step. It is made a draft, like Captain's
 //! plans, so nothing runs until its plan is approved; then its window opens. A workspace of
 //! several repositories asks which one here, not when the first agent fails to start (§15.2).
+//! It also asks for the brief and acceptance criteria (#248): approving a leaf needs both, and
+//! nothing else on the way told the person so. Either may be left empty when the task is to be
+//! split (only leaves need them); the plan tab names what is missing at the first `y`.
 
 use std::time::Duration;
 
@@ -27,6 +30,25 @@ pub enum Step {
         title: String,
         repos: Vec<String>,
     },
+    Brief {
+        title: String,
+        repo: Option<String>,
+    },
+    Acceptance {
+        title: String,
+        repo: Option<String>,
+        brief: String,
+    },
+}
+
+/// What the form made, for `task.create`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTask {
+    pub title: String,
+    /// `None` = the workspace itself, `Some("-")` = no repository.
+    pub repo: Option<String>,
+    pub brief: String,
+    pub acceptance: String,
 }
 
 #[derive(Debug)]
@@ -43,8 +65,7 @@ pub enum Next {
     Quit,
     /// The title is in: ask the daemon whether a repository must be chosen.
     Titled(String),
-    /// Create it: title, and where (`None` = the workspace itself, `Some("-")` = no repository).
-    Create(String, Option<String>),
+    Create(NewTask),
 }
 
 impl Default for Form {
@@ -77,16 +98,38 @@ impl Form {
             }
             KeyCode::Enter => {
                 let text = self.text.trim().to_owned();
-                if text.is_empty() {
-                    return Next::Stay;
-                }
-                match &self.step {
+                match self.step.clone() {
+                    Step::Title | Step::Repo { .. } if text.is_empty() => Next::Stay,
                     Step::Title => Next::Titled(text),
-                    Step::Repo { title, .. } => Next::Create(title.clone(), Some(text)),
+                    Step::Repo { title, .. } => {
+                        self.ask_brief(title, Some(text));
+                        Next::Stay
+                    }
+                    Step::Brief { title, repo } => {
+                        self.step = Step::Acceptance {
+                            title,
+                            repo,
+                            brief: text,
+                        };
+                        self.text.clear();
+                        Next::Stay
+                    }
+                    Step::Acceptance { title, repo, brief } => Next::Create(NewTask {
+                        title,
+                        repo,
+                        brief,
+                        acceptance: text,
+                    }),
                 }
             }
             _ => Next::Stay,
         }
+    }
+
+    /// The title (and repository) are in: the brief comes next.
+    pub fn ask_brief(&mut self, title: String, repo: Option<String>) {
+        self.step = Step::Brief { title, repo };
+        self.text.clear();
     }
 
     pub fn draw(&self, f: &mut Frame<'_>) {
@@ -99,7 +142,15 @@ impl Form {
                 } else {
                     repos.join(" / ")
                 };
-                format!("「{title}」在哪个仓库（{names}；- = 不用仓库）")
+                format!(
+                    "「{title}」在哪个仓库（{names}；- = 不用仓库，文件放在 workspace 的 Artifacts/）"
+                )
+            }
+            Step::Brief { title, .. } => {
+                format!("「{title}」要做什么（brief；⏎ 留空 = 先不写，交给 Captain 拆）")
+            }
+            Step::Acceptance { title, .. } => {
+                format!("「{title}」怎样算完成（验收标准；不拆的话批准前必须有）")
             }
         };
         let mut lines = vec![
@@ -153,9 +204,14 @@ fn repo_choice(conn: &Connection) -> Result<Option<Vec<String>>, CaptainError> {
     ))
 }
 
-fn create(conn: &Connection, title: &str, repo: Option<&str>) -> Result<String, CaptainError> {
-    let mut params = json!({"title": title, "phase": "draft"});
-    match repo {
+fn create(conn: &Connection, t: &NewTask) -> Result<String, CaptainError> {
+    let mut params = json!({"title": t.title, "phase": "draft"});
+    for (k, v) in [("brief", &t.brief), ("acceptance", &t.acceptance)] {
+        if !v.is_empty() {
+            params[k] = json!(v);
+        }
+    }
+    match t.repo.as_deref() {
         Some("-") => params["noRepo"] = json!(true),
         Some(r) => params["repo"] = json!(r),
         None => {}
@@ -184,28 +240,27 @@ pub fn run(env: &Env) -> Result<i32, CaptainError> {
         if k.kind == KeyEventKind::Release {
             continue;
         }
-        let (title, repo) = match form.key(&k) {
+        let task = match form.key(&k) {
             Next::Stay => continue,
             Next::Quit => return Ok(0),
-            Next::Titled(title) => match repo_choice(&conn) {
-                Ok(None) => (title, None),
-                Ok(Some(repos)) => {
-                    form.step = Step::Repo { title, repos };
-                    form.text.clear();
-                    continue;
+            Next::Titled(title) => {
+                match repo_choice(&conn) {
+                    Ok(None) => form.ask_brief(title, None),
+                    Ok(Some(repos)) => {
+                        form.step = Step::Repo { title, repos };
+                        form.text.clear();
+                    }
+                    Err(e) => form.error = Some(error_lines("查仓库", &e).join(" ")),
                 }
-                Err(e) => {
-                    form.error = Some(error_lines("查仓库", &e).join(" "));
-                    continue;
-                }
-            },
-            Next::Create(title, repo) => (title, repo),
+                continue;
+            }
+            Next::Create(t) => t,
         };
-        match create(&conn, &title, repo.as_deref()) {
+        match create(&conn, &task) {
             Ok(id) => {
                 if let Some(sock) = &mux {
                     // The draft's window takes over; this one closes as the program exits.
-                    let _ = crate::local::tui::open_task_window(sock, &id, &title, None);
+                    let _ = crate::local::tui::open_task_window(sock, &id, &task.title, None);
                 }
                 return Ok(0);
             }
@@ -219,8 +274,15 @@ mod tests {
     use super::*;
     use crate::panel::task::testing::{code, key, screen};
 
+    fn typed(f: &mut Form, text: &str) -> Next {
+        for c in text.chars() {
+            f.key(&key(c));
+        }
+        f.key(&code(KeyCode::Enter))
+    }
+
     #[test]
-    fn title_then_repo_when_the_workspace_has_several() {
+    fn title_repo_brief_acceptance() {
         let mut f = Form::default();
         for c in "Solo 任务".chars() {
             f.key(&key(c));
@@ -236,12 +298,36 @@ mod tests {
         };
         f.text.clear();
         assert!(screen(70, 8, |fr| f.draw(fr)).contains("a / b；- = 不用仓库"));
-        f.key(&key('-'));
+        assert_eq!(typed(&mut f, "-"), Next::Stay);
+        assert!(screen(90, 8, |fr| f.draw(fr)).contains("「Solo 任务」要做什么（brief"));
+        assert_eq!(typed(&mut f, "写脚本"), Next::Stay);
+        assert!(screen(90, 8, |fr| f.draw(fr)).contains("怎样算完成（验收标准"));
         assert_eq!(
-            f.key(&code(KeyCode::Enter)),
-            Next::Create("Solo 任务".into(), Some("-".into()))
+            typed(&mut f, "能跑"),
+            Next::Create(NewTask {
+                title: "Solo 任务".into(),
+                repo: Some("-".into()),
+                brief: "写脚本".into(),
+                acceptance: "能跑".into(),
+            })
         );
         assert_eq!(f.key(&code(KeyCode::Esc)), Next::Quit);
+    }
+
+    #[test]
+    fn brief_and_acceptance_may_be_left_empty() {
+        let mut f = Form::default();
+        f.ask_brief("拆给 Captain".into(), None);
+        assert_eq!(f.key(&code(KeyCode::Enter)), Next::Stay);
+        assert_eq!(
+            f.key(&code(KeyCode::Enter)),
+            Next::Create(NewTask {
+                title: "拆给 Captain".into(),
+                repo: None,
+                brief: String::new(),
+                acceptance: String::new(),
+            })
+        );
     }
 
     #[test]

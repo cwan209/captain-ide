@@ -1,7 +1,8 @@
 // The plan review of the v2 task page (V2-RUST §4, old cases tui-plan-tab and tui-plan-comments):
 // PLAN.md rendered and as source, plan-tree facts only, Confluence-style comments on lines and
 // nodes, reply, resolve/reopen, orphaned threads, `y` twice approves and warns about open comments,
-// and a refused approval says what each node lacks. Tab 2 of `capi panel task <root>` in a real
+// and a leaf missing acceptance is named at the first `y`
+// (plan-approve-confirm.test.ts). Tab 2 of `capi panel task <root>` in a real
 // pty against a real daemon.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -56,6 +57,26 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
   'task page plan tab',
   { timeout: 120_000 },
   () => {
+    test('Chinese plan: generated headings in Chinese, CJK wraps between characters', async () => {
+      // #267 and #269 (v2 dogfood): `Done when` / `Plan` in a Chinese plan, and a row that broke at
+      // the last ASCII space so 「OLD_NOTES.txt。规则…」 went to the next row, leaving it half empty.
+      const w = await world({ agents: { captain: 'idle' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'清理笔记'} --phase draft`;
+      await w.capJson<{
+        task: Task;
+      }>`task new ${'删旧笔记'} --parent ${root.id} --brief ${'删除仓库里的 OLD_NOTES.txt。规则：删之前必须先用 capi ask 问用户'} --acceptance ${'文件不在了'}`;
+      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 120, rows: 40 }));
+      const s = await p.waitFor('完成条件');
+      expect(s).toContain('计划');
+      expect(s).toContain('还没有计划说明。');
+      expect(s).not.toContain('Done when');
+      expect(s).not.toContain('No plan prose yet.');
+      const row = s.split('\n').find((l) => l.includes('删除仓库里的'));
+      expect(row).toContain('OLD_NOTES.txt。');
+      p.write('s');
+      await p.waitFor('**Done when**');
+    });
+
     test('PLAN.md rendered and as source, plan tree facts, y y approves', async () => {
       const w = await world({ agents: { captain: 'idle' } });
       const { root, a } = await draftTree(w);
@@ -102,18 +123,6 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       p.write('y');
       await until(async () => ((await getTask(w, a.id)).phase === 'approved' ? true : undefined));
       await p.waitFor('📋 后端接口');
-      p.kill();
-    });
-
-    test('a refused approval lists what each node lacks', async () => {
-      const w = await world({ agents: { captain: 'idle' } });
-      const { task: root } = await w.capJson<{ task: Task }>`task new ${'导出'} --phase draft`;
-      await w.capJson`task new ${'格式'} --parent ${root.id} --brief ${'csv'}`;
-      const p = await openPlan(ptyCapi(w, ['panel', 'task', root.id], { cols: 160, rows: 40 }));
-      await p.waitFor('📝 格式');
-      p.write('yy');
-      await p.waitFor('批准被拒：「格式」缺完成条件');
-      expect((await getTask(w, root.id)).phase).toBe('draft');
       p.kill();
     });
 

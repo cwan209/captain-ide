@@ -317,6 +317,34 @@ fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Res
     Ok(())
 }
 
+/// Still to be worked on: not done or cancelled.
+const fn is_open(i: TaskIntent) -> bool {
+    !matches!(i, TaskIntent::Done | TaskIntent::Cancelled)
+}
+
+/// A done task can't hold open work (#254: a subtask reopened under a done tree sat ⚪ forever, the
+/// root stayed ✅ and nothing scheduled it). Reopening or adding work under it reopens each done
+/// ancestor, so its leader and the scheduler pick the tree up again. Cancelled ones stay: someone
+/// decided against that work.
+fn reopen_done_ancestors(tx: &mut Tx<'_>, task: &Task) -> Result<()> {
+    let mut at = task.parent_id.clone();
+    while let Some(id) = at.take() {
+        let before = load_task(tx.conn, &id)?;
+        at.clone_from(&before.parent_id);
+        if before.intent != TaskIntent::Done {
+            continue;
+        }
+        let after = Task {
+            intent: TaskIntent::Todo,
+            version: before.version + 1,
+            updated_at: tx.now().to_owned(),
+            ..before.clone()
+        };
+        write_change(tx, "task.updated", &before, &after)?;
+    }
+    Ok(())
+}
+
 /// Sibling order is a REAL so an insert touches one row. Halving can run out of precision after
 /// ~50 inserts at the same spot; renumbering would rewrite siblings, so it waits until that
 /// happens.
@@ -617,6 +645,9 @@ impl Core {
                 ..merged
             };
             write_change(tx, "task.updated", &before, &after)?;
+            if is_open(after.intent) && !is_open(before.intent) {
+                reopen_done_ancestors(tx, &after)?;
+            }
             Ok(UpdateResult {
                 task: after,
                 changed: true,
@@ -1214,6 +1245,8 @@ impl Core {
                 &[&tasks_json, &runs_json, &asks_json, &subs_json],
             )?;
 
+            let retired_costs = retire_costs(conn, &runs_json, &tasks_json, root.parent_id.as_deref())?;
+
             execute(conn, "DELETE FROM asks WHERE id IN (SELECT value FROM json_each(?1))", &[&asks_json])?;
             execute(
                 conn,
@@ -1303,18 +1336,19 @@ impl Core {
                 worktrees,
                 cleanup_job_id,
             };
-            tx.emit(
-                "task.deleted",
-                "task",
-                &root.id,
-                object(json!({
-                    "title": root.title,
-                    "tasks": result.tasks,
-                    "runs": result.runs,
-                    "asks": result.asks,
-                    "eventsPurged": result.events_purged,
-                })),
-            )?;
+            let mut tombstone = object(json!({
+                "title": root.title,
+                "tasks": result.tasks,
+                "runs": result.runs,
+                "asks": result.asks,
+                "eventsPurged": result.events_purged,
+            }));
+            // Money spent stays spent (#255): the rollups (SESSION_COSTS) read it from here.
+            if !retired_costs.is_empty() {
+                tombstone.insert("costTaskId".into(), json!(root.parent_id));
+                tombstone.insert("retiredCosts".into(), serde_json::Value::Array(retired_costs));
+            }
+            tx.emit("task.deleted", "task", &root.id, tombstone)?;
             Ok(result)
         })
     }
@@ -1323,4 +1357,38 @@ impl Core {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogResult {
     pub seq: i64,
+}
+
+/// What the deleted runs spent, per role, for the tombstone (#255): deleting a task does not refund
+/// it, so the tree it hung under and the totals keep counting it. Spend retired by earlier deletes
+/// under this subtree moves up to the surviving parent (or to no task) with it.
+fn retire_costs(
+    conn: &Connection,
+    runs_json: &str,
+    tasks_json: &str,
+    parent: Option<&str>,
+) -> Result<Vec<serde_json::Value>> {
+    execute(
+        conn,
+        "UPDATE events SET payload = json_set(payload, '$.costTaskId', ?2)
+         WHERE type = 'task.deleted' AND json_extract(payload, '$.costTaskId') IN (SELECT value FROM json_each(?1))",
+        &[&tasks_json, &parent],
+    )?;
+    query(
+        conn,
+        "SELECT role, sum(usd) AS usd, max(est) AS est, count(*) AS n FROM (
+           SELECT role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est FROM runs
+           WHERE cost_usd IS NOT NULL AND id IN (SELECT value FROM json_each(?1))
+           GROUP BY coalesce(session_ref, id)
+         ) GROUP BY role ORDER BY role",
+        &[&runs_json],
+        |r| {
+            Ok(json!({
+                "role": r.get::<_, String>(0).or_internal()?,
+                "usd": r.get::<_, f64>(1).or_internal()?,
+                "isEstimate": r.get::<_, Option<i64>>(2).or_internal()? == Some(1),
+                "sessions": r.get::<_, i64>(3).or_internal()?,
+            }))
+        },
+    )
 }

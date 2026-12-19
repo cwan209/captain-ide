@@ -68,6 +68,16 @@ export const EVENT_TYPES = [
   'trial.done',
   'trial.stopped',
   'trial.picked',
+  /**
+   * The shared browser (§20), since 1.21. Entity: the tree's top-level task. Payload { tabId, url, … }:
+   * opened/closed a tab, acted (action: click | type | goto | back | reload, never the typed text),
+   * control_changed { control }, hosts_changed { allowHosts }.
+   */
+  'browser.opened',
+  'browser.acted',
+  'browser.closed',
+  'browser.control_changed',
+  'browser.hosts_changed',
 ] as const;
 
 export const EventTypeSchema = z.enum(EVENT_TYPES);

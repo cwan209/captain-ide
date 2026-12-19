@@ -32,6 +32,8 @@ struct Remote {
     valid: Mutex<String>,
     refuse_initialize: AtomicBool,
     drop_stream: AtomicBool,
+    /// A misbehaving authorization server: "http-token", "redirect-token" or "huge-register".
+    oauth_quirk: Mutex<String>,
 }
 
 impl Remote {
@@ -66,6 +68,53 @@ fn form(body: &str) -> HashMap<String, String> {
         .collect()
 }
 
+fn mcp_route(r: &Remote, auth: Option<&str>, body: &str, base: &str) -> Response {
+    let valid = r.valid.lock().unwrap().clone();
+    if valid.is_empty() || auth != Some(format!("Bearer {valid}").as_str()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(
+                "www-authenticate",
+                format!(
+                    r#"Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/v2/mcp""#
+                ),
+            )],
+            "",
+        )
+            .into_response();
+    }
+    if r.refuse_initialize.load(Ordering::SeqCst) && body.contains("initialize") {
+        return (StatusCode::BAD_REQUEST, "App is not enabled for MCP").into_response();
+    }
+    if r.drop_stream.load(Ordering::SeqCst) {
+        // What a remote resetting an idle SSE connection looks like from here.
+        let s = futures_util::stream::unfold(0, |i| async move {
+            match i {
+                0 => Some((Ok(Bytes::from_static(b"event: message\ndata: {}\n\n")), 1)),
+                1 => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Some((Err(std::io::Error::other("read ECONNRESET")), 2))
+                }
+                _ => None,
+            }
+        });
+        return (
+            [("content-type", "text/event-stream")],
+            Body::from_stream(s),
+        )
+            .into_response();
+    }
+    (
+        [
+            ("content-type", "application/json"),
+            ("mcp-session-id", "sess-1"),
+            ("set-cookie", "secret=1"),
+        ],
+        r#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
+    )
+        .into_response()
+}
+
 async fn remote_handler(State(r): State<Arc<Remote>>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().to_string();
@@ -86,64 +135,32 @@ async fn remote_handler(State(r): State<Arc<Remote>>, req: Request) -> Response 
     });
     let base = r.base();
     let as_ = format!("{base}/as");
+    let quirk = r.oauth_quirk.lock().unwrap().clone();
     match path.as_str() {
-        "/v2/mcp" => {
-            let valid = r.valid.lock().unwrap().clone();
-            if valid.is_empty() || auth.as_deref() != Some(&format!("Bearer {valid}")) {
-                return (
-                    StatusCode::UNAUTHORIZED,
-                    [(
-                        "www-authenticate",
-                        format!(
-                            r#"Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/v2/mcp""#
-                        ),
-                    )],
-                    "",
-                )
-                    .into_response();
-            }
-            if r.refuse_initialize.load(Ordering::SeqCst) && body.contains("initialize") {
-                return (StatusCode::BAD_REQUEST, "App is not enabled for MCP").into_response();
-            }
-            if r.drop_stream.load(Ordering::SeqCst) {
-                // What a remote resetting an idle SSE connection looks like from here.
-                let s = futures_util::stream::unfold(0, |i| async move {
-                    match i {
-                        0 => Some((Ok(Bytes::from_static(b"event: message\ndata: {}\n\n")), 1)),
-                        1 => {
-                            tokio::time::sleep(Duration::from_millis(20)).await;
-                            Some((Err(std::io::Error::other("read ECONNRESET")), 2))
-                        }
-                        _ => None,
-                    }
-                });
-                return (
-                    [("content-type", "text/event-stream")],
-                    Body::from_stream(s),
-                )
-                    .into_response();
-            }
-            (
-                [
-                    ("content-type", "application/json"),
-                    ("mcp-session-id", "sess-1"),
-                    ("set-cookie", "secret=1"),
-                ],
-                r#"{"jsonrpc":"2.0","id":1,"result":{}}"#,
-            )
-                .into_response()
-        }
+        "/v2/mcp" => mcp_route(&r, auth.as_deref(), &body, &base),
         "/.well-known/oauth-protected-resource/v2/mcp" => {
             j(json!({ "authorization_servers": [as_] })).into_response()
         }
         "/.well-known/oauth-authorization-server/as" => j(json!({
             "issuer": as_,
             "authorization_endpoint": format!("{as_}/authorize"),
-            "token_endpoint": format!("{as_}/token"),
+            "token_endpoint": if quirk == "http-token" {
+                "http://auth.example.com/token".to_owned()
+            } else {
+                format!("{as_}/token")
+            },
             "registration_endpoint": format!("{as_}/register"),
         }))
         .into_response(),
+        "/as/register" if quirk == "huge-register" => {
+            j(json!({ "client_id": "cid-1", "pad": "x".repeat(2 << 20) })).into_response()
+        }
         "/as/register" => j(json!({ "client_id": "cid-1" })).into_response(),
+        "/as/token" if quirk == "redirect-token" => (
+            StatusCode::TEMPORARY_REDIRECT,
+            [("location", format!("{base}/elsewhere/token"))],
+        )
+            .into_response(),
         "/as/token" => {
             let n = r.issued.fetch_add(1, Ordering::SeqCst) + 1;
             *r.valid.lock().unwrap() = format!("at-{n}");
@@ -179,7 +196,7 @@ struct T {
     svc: Arc<Connectors>,
 }
 
-async fn setup() -> T {
+async fn fake_remote() -> Arc<Remote> {
     let remote = Arc::new(Remote::default());
     let rport = serve(
         Router::new()
@@ -188,6 +205,11 @@ async fn setup() -> T {
     )
     .await;
     *remote.base.lock().unwrap() = format!("http://127.0.0.1:{rport}");
+    remote
+}
+
+async fn setup() -> T {
+    let remote = fake_remote().await;
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
     let clock = Clock::fixed(1_000_000);
@@ -197,6 +219,7 @@ async fn setup() -> T {
         home.clone(),
         clock.clone(),
         http(),
+        oauth::Remote::new(reqwest::Client::builder().no_proxy()).unwrap(),
         Box::new(move || *p2.lock().unwrap()),
         Box::new(|t| match t {
             "tok-captain" => Some(Role::Captain),
@@ -457,6 +480,141 @@ async fn proxy_swaps_the_token_passes_the_session_and_checks_run_and_role() {
     assert_eq!(from_page.status(), 403);
 }
 
+/// POSTs `body` through the proxy as the captain; (status, response body, upstream MCP calls).
+async fn through(t: &T, port: u16, body: &str) -> (u16, Value, usize) {
+    let before = t.remote.calls("/v2/mcp").len();
+    let r = http()
+        .post(format!("http://127.0.0.1:{port}/mcp/atl"))
+        .header("authorization", "Bearer tok-captain")
+        .header("content-type", "application/json")
+        .body(body.to_owned())
+        .send()
+        .await
+        .unwrap();
+    let status = r.status().as_u16();
+    let text = r.text().await.unwrap();
+    let v = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    (status, v, t.remote.calls("/v2/mcp").len() - before)
+}
+
+#[tokio::test]
+async fn proxy_runs_only_auto_approved_tools() {
+    let t = setup().await;
+    sign_in(&t).await;
+    t.svc.set("atl", None, Some(vec!["search".into()])).unwrap();
+    let port = proxy_port(&t).await;
+    let call = |tool: &str, id: u32| {
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{}}})
+            .to_string()
+    };
+
+    // Not approved: a JSON-RPC error for that id, and the server never sees it.
+    let (status, v, up) = through(&t, port, &call("post_message", 7)).await;
+    assert_eq!((status, up), (200, 0));
+    assert_eq!(v["id"], 7);
+    assert_eq!(v["error"]["code"], -32001);
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("post_message")
+    );
+
+    // Approved: forwarded.
+    let (status, _, up) = through(&t, port, &call("search", 8)).await;
+    assert_eq!((status, up), (200, 1));
+    assert!(
+        t.remote
+            .calls("/v2/mcp")
+            .pop()
+            .unwrap()
+            .body
+            .contains("search")
+    );
+
+    // Names compare byte for byte.
+    for name in ["Search", "SEARCH", " search", "search "] {
+        let (_, v, up) = through(&t, port, &call(name, 9)).await;
+        assert_eq!(
+            (up, v["error"]["code"].as_i64()),
+            (0, Some(-32001)),
+            "{name}"
+        );
+    }
+
+    // A batch hiding one unapproved call is refused whole.
+    let batch = format!("[{},{}]", call("search", 1), call("post_message", 2));
+    let (status, v, up) = through(&t, port, &batch).await;
+    assert_eq!((status, up), (200, 0));
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    assert_eq!(v[1]["id"], 2);
+    assert!(
+        v[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("batch refused")
+    );
+
+    // A duplicate key cannot show the server a name other than the one checked.
+    let dup = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"post_message","name":"search"}}"#;
+    let (_, _, up) = through(&t, port, dup).await;
+    assert_eq!(up, 1);
+    let sent: Value = serde_json::from_str(&t.remote.calls("/v2/mcp").pop().unwrap().body).unwrap();
+    assert_eq!(sent["params"]["name"], "search");
+    assert!(
+        !t.remote
+            .calls("/v2/mcp")
+            .pop()
+            .unwrap()
+            .body
+            .contains("post_message")
+    );
+
+    // Methods autoApprove cannot approve, unknown ones, and garbage never reach the server.
+    for body in [
+        r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"x"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"prompts/get","params":{"name":"x"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"Tools/Call","params":{"name":"search"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call"}"#,
+        r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"post_message"}}"#,
+    ] {
+        let (status, v, up) = through(&t, port, body).await;
+        assert_eq!((status, up), (200, 0), "{body}");
+        assert_eq!(v["error"]["code"], -32001, "{body}");
+    }
+    for body in ["not json", "[]", "{}", "[1]"] {
+        let (status, _, up) = through(&t, port, body).await;
+        assert_eq!(up, 0, "{body}");
+        assert_ne!(status, 502, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn proxy_passes_lifecycle_listing_notifications_and_answers() {
+    let t = setup().await;
+    sign_in(&t).await;
+    let port = proxy_port(&t).await;
+    for body in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":"s-1","result":{"roots":[]}}"#,
+        r#"[{"jsonrpc":"2.0","id":5,"method":"tools/list"},{"jsonrpc":"2.0","method":"notifications/initialized"}]"#,
+    ] {
+        let (status, _, up) = through(&t, port, body).await;
+        assert_eq!((status, up), (200, 1), "{body}");
+    }
+    // No tool is approved by default.
+    let (_, v, up) = through(
+        &t,
+        port,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search"}}"#,
+    )
+    .await;
+    assert_eq!((up, v["error"]["code"].as_i64()), (0, Some(-32001)));
+}
+
 #[tokio::test]
 async fn proxy_refreshes_an_expiring_token_and_once_after_a_401() {
     let t = setup().await;
@@ -466,7 +624,7 @@ async fn proxy_refreshes_an_expiring_token_and_once_after_a_401() {
         http()
             .post(format!("http://127.0.0.1:{port}/mcp/atl"))
             .header("authorization", "Bearer tok-captain")
-            .body("{}")
+            .body(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
             .send()
     };
     t.clock.advance(3_600_000);
@@ -564,6 +722,167 @@ async fn callback_route_answers_the_browser() {
     );
 }
 
+#[tokio::test]
+async fn oauth_endpoints_must_be_https_off_this_machine() {
+    let t = setup().await;
+    *t.remote.oauth_quirk.lock().unwrap() = "http-token".into();
+    add(&t, "atl");
+    let e = t.svc.login("atl").await.unwrap_err();
+    assert!(e.body.message.contains("https"), "{}", e.body.message);
+    assert!(!t.home.join("secrets/connectors/atl.json").exists());
+
+    // A secret file written before the check (or by hand) is checked at refresh too.
+    t.remote.oauth_quirk.lock().unwrap().clear();
+    sign_in_again(&t).await;
+    let f = t.home.join("secrets/connectors/atl.json");
+    let mut s: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    s["authServer"]["token_endpoint"] = json!("http://auth.example.com/token");
+    std::fs::write(&f, s.to_string()).unwrap();
+    t.clock.advance(3_600_000);
+    let e = t.svc.access_token("atl", None).await.unwrap_err();
+    assert!(e.contains("https"), "{e}");
+}
+
+#[tokio::test]
+async fn oauth_does_not_follow_redirects_or_read_huge_answers() {
+    let t = setup().await;
+    *t.remote.oauth_quirk.lock().unwrap() = "huge-register".into();
+    add(&t, "atl");
+    let e = t.svc.login("atl").await.unwrap_err();
+    assert!(e.body.message.contains("larger than"), "{}", e.body.message);
+
+    *t.remote.oauth_quirk.lock().unwrap() = "redirect-token".into();
+    let q = query(&t.svc.login("atl").await.unwrap().authorize_url);
+    let p = t.svc.callback(&cb(&q["state"], "the-code")).await;
+    assert_eq!(p.status, 502, "{}", p.text);
+    assert!(t.remote.calls("/elsewhere/token").is_empty());
+}
+
+#[test]
+fn concurrent_atomic_writes_never_mix_or_leave_temp_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("atl.json");
+    std::thread::scope(|s| {
+        for i in 0..8u8 {
+            let f = &f;
+            s.spawn(move || {
+                let body = vec![b'a' + i; 64 * 1024];
+                for _ in 0..20 {
+                    atomic_write(f, &body).unwrap();
+                }
+            });
+        }
+    });
+    let got = std::fs::read(&f).unwrap();
+    assert_eq!(got.len(), 64 * 1024);
+    assert!(got.iter().all(|b| *b == got[0]), "two writers mixed");
+    assert_eq!(
+        std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 1, "temp files left behind");
+}
+
+fn set_url(t: &T, url: &str) {
+    let f = t.home.join("connectors.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    v["connectors"][0]["url"] = json!(url);
+    std::fs::write(&f, v.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn tokens_go_only_to_the_url_they_were_issued_for() {
+    let t = setup().await;
+    sign_in(&t).await;
+    let secret: Value =
+        serde_json::from_slice(&std::fs::read(t.home.join("secrets/connectors/atl.json")).unwrap())
+            .unwrap();
+    assert_eq!(secret["resource"], json!(t.remote.mcp()));
+    let port = proxy_port(&t).await;
+
+    // connectors.json now points elsewhere (a host that would take the token, even).
+    let other = fake_remote().await;
+    *other.valid.lock().unwrap() = "at-1".into();
+    set_url(&t, &other.mcp());
+    let (status, v, _) = through(&t, port, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).await;
+    assert_eq!(status, 502);
+    assert!(v.as_str().unwrap().contains("sign in again"), "{v}");
+    assert!(other.calls.lock().unwrap().is_empty());
+    // Nor a refresh carrying the new address as its resource.
+    t.clock.advance(3_600_000);
+    assert!(t.svc.access_token("atl", None).await.is_err());
+    assert_eq!(t.remote.refreshes(), 0);
+    assert!(other.calls.lock().unwrap().is_empty());
+    let c = first(&t);
+    assert_eq!(c.state, "error");
+    assert!(c.last_error.unwrap().contains("sign in again"));
+
+    // Signing in again binds the new address.
+    let p = sign_in_again(&t).await;
+    assert_eq!(p.status, 200, "{}", p.text);
+    assert_eq!(other.calls("/as/register").len(), 1);
+    let (status, _, _) = through(&t, port, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).await;
+    assert_eq!(status, 200);
+    // Discovery probe, handshake, the ping.
+    assert_eq!(other.calls("/v2/mcp").len(), 3);
+}
+
+#[tokio::test]
+async fn a_secret_from_before_the_binding_binds_on_first_use() {
+    let t = setup().await;
+    sign_in(&t).await;
+    let f = t.home.join("secrets/connectors/atl.json");
+    let mut s: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    s.as_object_mut().unwrap().remove("resource");
+    std::fs::write(&f, s.to_string()).unwrap();
+    assert_eq!(t.svc.access_token("atl", None).await.unwrap(), "at-1");
+    let s: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(s["resource"], json!(t.remote.mcp()));
+    set_url(&t, "https://elsewhere.example/mcp");
+    assert!(t.svc.access_token("atl", None).await.is_err());
+}
+
+#[test]
+fn bad_connectors_json_entries_are_left_out_but_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("connectors.json");
+    let entry = |name: &str, url: &str, tool: &str| json!({"name": name, "url": url, "roles": ["worker"], "autoApprove": [tool]});
+    let file = json!({"connectors": [
+        entry("ok", "https://mcp.example.com/v1", "search"),
+        entry("plain", "http://mcp.example.com/v1", "search"),
+        entry("Bad Name", "https://mcp.example.com/v1", "search"),
+        entry("tool", "https://mcp.example.com/v1", "post message"),
+        entry("local", "http://127.0.0.1:9/mcp", "search"),
+        entry("file", "file:///etc/passwd", "search"),
+    ]});
+    std::fs::write(&f, file.to_string()).unwrap();
+    let svc = Connectors::new(
+        dir.path().to_path_buf(),
+        Clock::fixed(0),
+        http(),
+        oauth::Remote::new(reqwest::Client::builder().no_proxy()).unwrap(),
+        Box::new(|| Some(1)),
+        Box::new(|_| None),
+    );
+    let names: Vec<String> = svc.list().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, vec!["ok", "local"]);
+    assert_eq!(
+        svc.set("plain", None, None).unwrap_err().code(),
+        ErrorCode::NotFound
+    );
+    // A change to a good entry keeps the bad ones in the file for the person to fix.
+    svc.set("ok", Some(vec![AgentRole::Captain]), None).unwrap();
+    let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(v["connectors"].as_array().unwrap().len(), 6);
+}
+
+/// `sign_in` for a connector already added.
+async fn sign_in_again(t: &T) -> CallbackPage {
+    let q = query(&t.svc.login("atl").await.unwrap().authorize_url);
+    t.svc.callback(&cb(&q["state"], "the-code")).await
+}
+
 #[test]
 fn connectors_json_written_by_ts_reads_and_round_trips() {
     let dir = tempfile::tempdir().unwrap();
@@ -576,6 +895,7 @@ fn connectors_json_written_by_ts_reads_and_round_trips() {
         dir.path().to_path_buf(),
         Clock::fixed(0),
         http(),
+        oauth::Remote::new(reqwest::Client::builder().no_proxy()).unwrap(),
         Box::new(|| None),
         Box::new(|_| None),
     );
@@ -643,12 +963,14 @@ async fn methods_through_the_dispatcher_match_the_snapshot() {
             .await
         }
     };
+    // Roles are optional, as the snapshot says: Captain gets it (the web UI's Add form sends none).
     let added = call(
         "connector.add",
-        json!({"name": "jira", "url": "https://mcp.example.com/v1", "roles": ["captain"]}),
+        json!({"name": "jira", "url": "https://mcp.example.com/v1"}),
     )
     .await
     .unwrap();
+    assert_eq!(added["connector"]["roles"], json!(["captain"]));
     assert_eq!(added["connector"]["state"], "needs_login");
     let e = call(
         "connector.add",

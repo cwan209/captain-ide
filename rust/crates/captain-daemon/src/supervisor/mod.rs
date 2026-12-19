@@ -27,6 +27,8 @@ pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
 use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
 
 pub const DEFAULT_SCROLLBACK: usize = 5000;
+/// The largest side a client may give a run's terminal: the attach schema's bound.
+pub const MAX_TERMINAL_SIZE: u16 = 1000;
 
 /// How a run's process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +167,11 @@ struct Managed {
     view: Mutex<View>,
     stopping: AtomicBool,
     taken_over: AtomicBool,
+    /// The person's keys reach this pty without a take-over: Captain's own terminal, where a
+    /// take-over would hold every agent message while the cursor sits in its pane.
+    direct: AtomicBool,
+    /// When the person last typed into a line not yet sent (no Enter since): deliveries wait.
+    half_line: Mutex<Option<std::time::Instant>>,
     exited: watch::Sender<Option<Exit>>,
     finished: watch::Sender<Option<ExitInfo>>,
     last_record: Mutex<Option<ProcRecord>>,
@@ -294,6 +301,8 @@ impl Supervisor {
             }),
             stopping: AtomicBool::new(false),
             taken_over: AtomicBool::new(false),
+            direct: AtomicBool::new(false),
+            half_line: Mutex::new(None),
             exited,
             finished,
             last_record: Mutex::new(None),
@@ -657,6 +666,7 @@ impl Supervisor {
         let Some(m) = self.get(run_id) else {
             return DeliverResult::Failed;
         };
+        wait_for_line(&m).await;
         match action {
             SendAction::Socket { path, frame } => {
                 match inbox::deliver_to_inbox(Path::new(path), frame, Duration::from_secs(2)).await
@@ -710,6 +720,13 @@ impl Supervisor {
                     DeliverResult::Failed
                 }
             }
+        }
+    }
+
+    /// Captain in its terminal: the person types into it directly (no take-over).
+    pub fn set_direct_input(&self, run_id: &str, on: bool) {
+        if let Some(m) = self.get(run_id) {
+            m.direct.store(on, Ordering::SeqCst);
         }
     }
 
@@ -805,6 +822,11 @@ fn apply_size_locked(m: &Managed, v: &mut View, exact: Option<(u16, u16)>) {
             .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
     });
     let Some((cols, rows)) = want else { return };
+    // Binary resize frames carry any u16; a screen allocates cols x rows cells.
+    let (cols, rows) = (
+        cols.clamp(1, MAX_TERMINAL_SIZE),
+        rows.clamp(1, MAX_TERMINAL_SIZE),
+    );
     if v.screen.size() == (cols, rows) {
         return;
     }
@@ -844,11 +866,48 @@ struct Client {
     id: u64,
 }
 
+/// A message for a terminal the person types into waits while they have a line half typed, so
+/// it lands after their Enter rather than inside their words. Keys idle this long count as
+/// abandoned; and it never waits longer than `HALF_LINE_MAX` in all.
+const HALF_LINE_IDLE: Duration = Duration::from_secs(5);
+const HALF_LINE_MAX: Duration = Duration::from_secs(120);
+
+async fn wait_for_line(m: &Managed) {
+    if !m.direct.load(Ordering::SeqCst) {
+        return;
+    }
+    let start = std::time::Instant::now();
+    while start.elapsed() < HALF_LINE_MAX {
+        let busy = lock(&m.half_line).is_some_and(|t| t.elapsed() < HALF_LINE_IDLE);
+        if !busy {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Whether, after `bytes`, the person has words on the line not yet sent: text after the last
+/// Enter. Escape sequences alone (focus reports, arrows) leave it as it was.
+fn half_line_after(bytes: &[u8], before: bool) -> bool {
+    if bytes.first() == Some(&0x1b) {
+        return before;
+    }
+    match bytes.iter().rposition(|b| *b == b'\r' || *b == b'\n') {
+        Some(at) => at + 1 < bytes.len(),
+        None => before || !bytes.is_empty(),
+    }
+}
+
 impl TerminalClient for Client {
     fn input(&self, bytes: &[u8]) {
-        if self.m.taken_over.load(Ordering::SeqCst)
+        let direct = self.m.direct.load(Ordering::SeqCst);
+        if (direct || self.m.taken_over.load(Ordering::SeqCst))
             && let Io::Pty(p) = &self.m.io
         {
+            if direct {
+                let mut h = lock(&self.m.half_line);
+                *h = half_line_after(bytes, h.is_some()).then(std::time::Instant::now);
+            }
             let _ = p.write(bytes);
         }
     }
@@ -914,5 +973,22 @@ impl TerminalHost for Supervisor {
             pending: Vec::new(),
             client: Box::new(client),
         })
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::half_line_after;
+
+    #[test]
+    fn a_half_typed_line_is_words_after_the_last_enter() {
+        assert!(half_line_after(b"hel", false));
+        assert!(!half_line_after(b"lo\r", true));
+        assert!(half_line_after(b"\rnext", false));
+        assert!(
+            half_line_after(b"\x1b[O", true),
+            "a focus report changes nothing"
+        );
+        assert!(!half_line_after(b"\x1b[I", false));
     }
 }

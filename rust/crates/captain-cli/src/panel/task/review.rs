@@ -130,6 +130,10 @@ pub struct Card {
 }
 
 impl Card {
+    pub fn disarm(&mut self) {
+        self.armed = None;
+    }
+
     pub fn key(
         &mut self,
         d: &PlanData,
@@ -219,6 +223,10 @@ pub struct CardView {
 }
 
 impl ReviewCard {
+    pub fn disarm(&mut self) {
+        self.card.disarm();
+    }
+
     /// Call from the view's `changed`.
     pub fn changed(&mut self, cx: &super::Cx<'_>) -> super::Effect {
         self.feed.changed(cx)
@@ -256,7 +264,7 @@ impl ReviewCard {
     pub fn view(&self, cx: &super::Cx<'_>) -> Option<CardView> {
         let ask = self.ask(cx)?;
         Some(CardView {
-            title: "needs you · 计划评审".into(),
+            title: "等你 · 计划评审".into(),
             lines: card_lines(&self.feed.data, ask),
             keys: card_keys(ask),
         })

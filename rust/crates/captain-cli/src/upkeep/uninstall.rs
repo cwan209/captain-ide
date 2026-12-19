@@ -67,6 +67,45 @@ pub fn plan_uninstall(env: &Env, purge: bool, macos: bool) -> UninstallPlan {
     }
 }
 
+/// `--purge` deletes the whole home, so it must be a Captain home. An empty `CAPTAIN_HOME` would
+/// make every path relative to the working directory, and `/` or the user's home would take
+/// everything with it.
+pub fn check_purge_home(env: &Env) -> Result<(), CaptainError> {
+    let refuse = |why: String| {
+        Err(
+            CaptainError::new(ErrorCode::Usage, format!("refusing to purge: {why}")).with_hint(
+                "set CAPTAIN_HOME to the Captain home to remove, or uninstall without --purge",
+            ),
+        )
+    };
+    if let Some(raw) = env.get("CAPTAIN_HOME") {
+        if raw.is_empty() {
+            return refuse("CAPTAIN_HOME is empty".into());
+        }
+        if Path::new(raw).is_relative() {
+            return refuse(format!("CAPTAIN_HOME is relative ({raw})"));
+        }
+    }
+    let home = install_layout(env).home;
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let real_home = real(&home);
+    if real_home.parent().is_none() {
+        return refuse(format!("{} is the root directory", home.display()));
+    }
+    if let Some(user) = env.get("HOME").filter(|h| !h.is_empty())
+        && real_home == real(Path::new(user))
+    {
+        return refuse(format!("{} is your home directory", home.display()));
+    }
+    if home.exists() && !home.join("daemon").is_dir() && !home.join("captain.db").is_file() {
+        return refuse(format!(
+            "{} has no daemon/ or captain.db, so it is not a Captain home",
+            home.display()
+        ));
+    }
+    Ok(())
+}
+
 /// What `--dry-run` (or a run without `--yes`) prints.
 #[must_use]
 pub fn describe(plan: &UninstallPlan, purge: bool) -> Vec<String> {
@@ -180,6 +219,43 @@ mod tests {
         let lines = describe(&p, true);
         assert_eq!(lines[0], "would stop the daemon and remove its LaunchAgent");
         assert!(lines.last().unwrap().starts_with("WARNING: 1 worktree(s)"));
+    }
+
+    #[test]
+    fn purge_refuses_a_home_that_is_not_captains() {
+        let d = tempfile::tempdir().unwrap();
+        let h = d.path().display().to_string();
+        let refused = |captain: &str| {
+            let e = check_purge_home(&Env::from_pairs([
+                ("HOME", h.as_str()),
+                ("CAPTAIN_HOME", captain),
+            ]))
+            .unwrap_err();
+            assert_eq!(e.code(), ErrorCode::Usage, "{captain}");
+        };
+        refused("");
+        refused("rel/.captain");
+        refused("/");
+        refused(&h);
+        refused(&format!("{h}/"));
+        // Something else that exists: no daemon/ and no captain.db.
+        std::fs::create_dir_all(d.path().join("docs")).unwrap();
+        refused(&format!("{h}/docs"));
+
+        let ok = |captain: &str| {
+            check_purge_home(&Env::from_pairs([
+                ("HOME", h.as_str()),
+                ("CAPTAIN_HOME", captain),
+            ]))
+            .unwrap();
+        };
+        std::fs::create_dir_all(d.path().join(".captain/daemon")).unwrap();
+        ok(&format!("{h}/.captain"));
+        std::fs::create_dir_all(d.path().join("other")).unwrap();
+        std::fs::write(d.path().join("other/captain.db"), b"").unwrap();
+        ok(&format!("{h}/other"));
+        // Nothing there yet: nothing to remove, nothing to refuse.
+        ok(&format!("{h}/missing"));
     }
 
     #[test]

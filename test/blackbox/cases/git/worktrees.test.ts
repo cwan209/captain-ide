@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -63,4 +63,26 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     expect(git(w.repo, 'show', `captain/${task.id}:README.md`)).toBe(task.id);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+  // Rust daemon only: the TS packages are frozen.
+  test.skipIf(IMPL !== 'rust')(
+    'archive ignores untracked build caches like __pycache__ (#253)',
+    async () => {
+      const w = await world({ agents: { worker: 'pycache-task' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Python'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      await w.cap`run stop ${run.id} --yes`;
+      await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+      expect(existsSync(join(run.cwd, 'src/__pycache__/wc.cpython-312.pyc'))).toBe(true);
+
+      const archived = await w.capJson<{
+        archived: number;
+        worktreesRemoved: number;
+      }>`task archive ${task.id}`;
+      expect(archived).toEqual({ archived: 1, worktreesRemoved: 1 });
+      expect(existsSync(run.cwd)).toBe(false);
+      expect(git(w.repo, 'show', `captain/${task.id}:src/wc.py`)).toBe("print('hi')");
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    },
+  );
 });

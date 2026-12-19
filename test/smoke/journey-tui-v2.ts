@@ -152,9 +152,14 @@ async function menu(tui: PtyProcess, ctx: StepContext, label: string): Promise<v
 
 async function captainIdle(app: InstalledTui, ms: number): Promise<void> {
   await until('Captain idle with no pending turns', ms, async () => {
-    const st = CaptainStatusSchema.parse(
-      JSON.parse(await app.capi(['captain', 'status', '--json'])),
-    ).data;
+    // Right after a restart the daemon answers "daemon is starting, retry in a few seconds".
+    let raw: string;
+    try {
+      raw = await app.capi(['captain', 'status', '--json']);
+    } catch (e) {
+      return { seen: String(e) };
+    }
+    const st = CaptainStatusSchema.parse(JSON.parse(raw)).data;
     return st.run?.state === 'idle' && st.pendingTurns === 0
       ? { done: true }
       : { seen: JSON.stringify(st) };
@@ -228,7 +233,7 @@ export async function runTuiJourneyV2(
       {
         id: 'create-task',
         journey: 'Create a main task',
-        title: `\`^b c\`, type "${parentTitle}", Enter: a draft main task opens in its own window`,
+        title: `\`^b c\`, type "${parentTitle}", Enter, pick the repo, leave brief and acceptance empty: a draft main task opens in its own window`,
         expect: `The task's own window: the task page on the left with its tree showing "${parentTitle}" (it may be cut short with …) selected and marked 📝 as a draft, and the agent terminal below it saying no agent is running.`,
       },
       ['open-tui'],
@@ -237,6 +242,20 @@ export async function runTuiJourneyV2(
         await mux(t, 'c');
         await t.waitFor('新主任务', 10_000);
         await type(t, parentTitle);
+        t.write(ENTER);
+        // Since #285 the form goes on: repo (only when the workspace has repos), brief, acceptance.
+        // Brief and acceptance may stay empty: Captain splits the task.
+        await t.waitFor((s) => s.includes('在哪个仓库') || s.includes('要做什么'), 10_000);
+        const repoAsk = /在哪个仓库（([^；）]+)/.exec(t.screen());
+        if (repoAsk) {
+          const repo = (repoAsk[1] ?? '').split(' / ')[0]?.trim() ?? '-';
+          ctx.note(`repo step: picked "${repo}"`);
+          await type(t, repo === '工作区下没有仓库' ? '-' : repo);
+          t.write(ENTER);
+          await t.waitFor('要做什么', 10_000);
+        }
+        t.write(ENTER);
+        await t.waitFor('怎样算完成', 10_000);
         t.write(ENTER);
         await t.waitFor((s) => s.includes('▸ 📝 Smoke') && s.includes('1 任务'), 15_000);
         const tree = TreeNodesSchema.parse(JSON.parse(await app.capi(['task', 'tree', '--json'])));
@@ -327,8 +346,7 @@ export async function runTuiJourneyV2(
       {
         id: 'approve-plan',
         journey: 'Interact with the task tree',
-        title:
-          'Select the main task and press `y` (again if the page asks to confirm): approve the draft plan',
+        title: 'Select the main task and press `y` twice: approve the draft plan',
         expect:
           'The task page: a notice says the plan was approved (已批准), and the tree no longer shows draft (📝) markers.',
       },
@@ -339,10 +357,14 @@ export async function runTuiJourneyV2(
         const phase = async () =>
           TaskSchema.parse(JSON.parse(await app.capi(['task', 'get', helloId, '--json']))).data.task
             .phase;
+        // y twice in a row approves (#285); the second press only counts within a few seconds.
         for (let i = 0; i < 3 && (await phase()) === 'draft'; i++) {
           t.write('y');
+          await sleep(500);
+          ctx.note(`after the first y (try ${String(i + 1)}):\n${screen()}`);
+          t.write('y');
           await sleep(1500);
-          ctx.note(`after y #${String(i + 1)}:\n${screen()}`);
+          ctx.note(`after the second y (try ${String(i + 1)}):\n${screen()}`);
         }
         await until('the plan to be approved', 15_000, async () =>
           (await phase()) === 'approved' ? { done: true } : { seen: screen() },
@@ -453,21 +475,80 @@ export async function runTuiJourneyV2(
         journey: 'Run a task node and talk to its agent',
         title: 'Back to the page (`^b ↑`), `m` → 停止 run',
         expect:
-          'The task page: "Say hello" is no longer running (not 🔄), and the agent pane shows the run ended or that no agent is running.',
+          'The task page: "Say hello" is no longer running (not 🔄; its run line says 已结束), and the evidence shows its run killed. The agent pane below no longer shows "Say hello"\'s worker: it may say the run ended, that no agent is running, or show the main task\'s lead (another agent, which may be busy).',
       },
       ['run-node'],
       async (ctx) => {
         const t = need();
         await mux(t, UP);
         await select(t, 'Say hello');
+        // The run must still be live, or this step would pass on someone else's ending (2fsd62:
+        // the lead handed "Say hello" over while the stop sat unconfirmed).
+        const before = (await runsOf()).find((x) => x.id === runId);
+        if (before?.endedAt) throw new Error(`the run ended before the stop: ${before.state}`);
         await menu(t, ctx, '停止 run');
-        // A live run asks to confirm the stop.
-        if (/enter.*确认|确认.*enter/i.test(t.screen())) t.write(ENTER);
-        await until('the run to end', 60_000, async () => {
+        // Stopping a live run takes a second ⏎ ("再按 enter 停掉…").
+        await t.waitFor('再按 enter', 5000);
+        ctx.note(`confirm:\n${t.screen()}`);
+        t.write(ENTER);
+        await until('the run to be killed', 30_000, async () => {
           const r = (await runsOf()).find((x) => x.id === runId);
-          return r?.endedAt ? { done: true } : { seen: `${JSON.stringify(r)}\n${screen()}` };
+          if (r?.endedAt && r.state !== 'killed')
+            throw new Error(`the run ended as ${r.state}, not by the stop`);
+          return r?.state === 'killed'
+            ? { done: true }
+            : { seen: `${JSON.stringify(r)}\n${screen()}` };
         });
+        const ended = (await runsOf()).find((x) => x.id === runId);
+        ctx.note(
+          `"Say hello" run ${runId}: state ${String(ended?.state)}, ended ${String(ended?.endedAt)}`,
+        );
         await sleep(1500);
+      },
+    );
+
+    await rec.step(
+      {
+        id: 'captain-after-restart',
+        journey: 'Open Captain',
+        title:
+          "Restart the daemon (stop + start: recovery starts Captain again), then `^b 0` home, `^b →` into Captain's terminal, type a message, Enter",
+        expect: `The home window: Captain's terminal (Claude Code, started again by the restarted daemon) shows the typed message and Captain's answer containing RESTART-OK-${nonce}.`,
+      },
+      ['open-tui'],
+      async (ctx) => {
+        const t = need();
+        if (app.restartDaemon === undefined)
+          throw new Error('this install cannot restart its daemon');
+        ctx.note(await app.restartDaemon());
+        await until('the restarted daemon to answer', 30_000, async () =>
+          (await app.capi(['status']).then(
+            () => true,
+            () => false,
+          ))
+            ? { done: true }
+            : { seen: 'capi status fails' },
+        );
+        // Recovery starts Captain again; it must be back at its prompt before anything is typed.
+        await captainIdle(app, 120_000);
+        await mux(t, '0');
+        await t.waitFor('^b d detach', 10_000);
+        await mux(t, RIGHT);
+        const message = `Smoke ${nonce} after a daemon restart: reply with RESTART-OK-${nonce} and nothing else.`;
+        await type(t, message);
+        await sleep(500);
+        t.write(ENTER);
+        try {
+          const turn = await captainReplied(app, `RESTART-OK-${nonce}`, CAPTAIN_PLAN_MS);
+          ctx.note(`typed into Captain's terminal: ${message}`);
+          ctx.note(`Captain's turn:\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`);
+          await t.waitFor(
+            (sc2) => (sc2.match(new RegExp(`RESTART-OK-${nonce}`, 'g')) ?? []).length >= 2,
+            30_000,
+          );
+        } finally {
+          ctx.note(`screen:\n${screen()}`);
+        }
       },
     );
 

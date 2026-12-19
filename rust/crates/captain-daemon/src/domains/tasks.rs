@@ -308,7 +308,11 @@ impl Tasks {
         let dir = self.worktrees.plain_path_of(&p.id)?;
         // A tree without a repository keeps its work only in its directory (§15.2): files there
         // count like uncommitted work.
-        if let Some(plain) = state.plain.clone().filter(|pl| !pl.files.is_empty()) {
+        if let Some(plain) = state
+            .plain
+            .clone()
+            .filter(|pl| !pl.files.is_empty() && !self.worktrees.is_persons(Path::new(&pl.path)))
+        {
             state.dirty.push(plain);
         }
         if !dry {
@@ -351,9 +355,11 @@ impl Tasks {
         let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
         if !dry {
             // Before the job: git refuses to delete a branch a worktree still has checked out.
+            // Their rows are gone now, so these are found through the repository, not pinned by
+            // row (`remove` does that).
             for (path, _) in &trials {
                 let path = Path::new(path);
-                if self.worktrees.is_worktree(path).await
+                if path.exists()
                     && let Err(e) = self.worktrees.remove(path, true).await
                 {
                     tracing::warn!(path = %path.display(), error = %e, "trial worktree not removed");
@@ -362,7 +368,11 @@ impl Tasks {
             if let Some(job) = &r.cleanup_job_id {
                 cleanup::run_cleanups(&self.store, &self.worktrees, runs_dir, Some(job)).await?;
             }
-            if let Some(plain) = &state.plain {
+            if let Some(plain) = state
+                .plain
+                .as_ref()
+                .filter(|pl| !self.worktrees.is_persons(Path::new(&pl.path)))
+            {
                 self.worktrees.remove_plain(Path::new(&plain.path)).await?;
             }
         }

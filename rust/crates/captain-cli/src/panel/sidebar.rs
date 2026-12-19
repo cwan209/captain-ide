@@ -26,6 +26,7 @@ pub enum Action {
     StopRun,
     Archive,
     Delete,
+    ArchiveForce,
 }
 
 impl Action {
@@ -37,6 +38,7 @@ impl Action {
             Self::StopRun => "停止 agent",
             Self::Archive => "归档（整棵，可恢复）",
             Self::Delete => "删除（整棵，不可恢复）",
+            Self::ArchiveForce => "归档，丢弃没提交的改动",
         }
     }
 }
@@ -163,6 +165,16 @@ fn rows<'a>(d: &'a Data, expanded: &HashSet<String>) -> Vec<(usize, &'a Node)> {
 /// Error text, whole: message, hint, then each failing field on its own line.
 #[must_use]
 pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
+    if let Some(dirty) = e
+        .body
+        .data
+        .as_ref()
+        .and_then(|d| d.get("dirtyWorktrees"))
+        .and_then(Value::as_array)
+        .filter(|d| !d.is_empty())
+    {
+        return dirty_lines(label, dirty);
+    }
     let mut lines = vec![format!("{label}失败：{}", e.body.message)];
     if let Some(h) = &e.body.hint {
         lines.push(format!("提示：{h}"));
@@ -195,6 +207,32 @@ pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
         };
         lines.push(format!("· {text}"));
     }
+    lines
+}
+
+/// Archive or delete refused for uncommitted work (§5.9): say it in the person's words, what would
+/// be lost, and the TUI's way forward (the CLI's "pass --force" means nothing here, #253).
+fn dirty_lines(label: &str, dirty: &[Value]) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{label}失败：{} 个工作区有没提交的改动，归档会删掉工作区，这些改动会丢：",
+        dirty.len()
+    )];
+    for d in dirty {
+        let path = d.get("path").and_then(Value::as_str).unwrap_or("");
+        let files: Vec<&str> = d
+            .get("files")
+            .and_then(Value::as_array)
+            .map(|f| f.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let shown = files.iter().take(5).copied().collect::<Vec<_>>().join("、");
+        let more = if files.len() > 5 {
+            format!(" 等 {} 个", files.len())
+        } else {
+            String::new()
+        };
+        lines.push(format!("· {shown}{more}（{path}）"));
+    }
+    lines.push("要留着：先让 agent 提交。不要了：m 菜单选「归档，丢弃没提交的改动」".into());
     lines
 }
 
@@ -242,6 +280,7 @@ impl Sidebar {
             items.push(Action::StopRun);
         }
         items.push(Action::Archive);
+        items.push(Action::ArchiveForce);
         items.push(Action::Delete);
         items
     }
@@ -343,6 +382,24 @@ impl Sidebar {
                 params: json!({"id": n.id, "stopRuns": true}),
                 confirmed: false,
             },
+            Action::ArchiveForce => {
+                if !menu.armed {
+                    menu.armed = true;
+                    self.notice = Some(Notice {
+                        lines: vec![format!(
+                            "再按一次 ⏎ 归档「{title}」：工作区里没提交的改动会删掉，不能恢复（任务能恢复）。Esc 取消。"
+                        )],
+                        error: true,
+                    });
+                    return Effect::None;
+                }
+                Effect::Call {
+                    label: format!("归档「{title}」"),
+                    method: "task.archive",
+                    params: json!({"id": n.id, "stopRuns": true, "force": true}),
+                    confirmed: true,
+                }
+            }
             Action::Delete => {
                 if !menu.armed {
                     menu.armed = true;
@@ -400,7 +457,9 @@ impl Sidebar {
         } else {
             u16::try_from(asks.len().min(6) + 1).unwrap_or(7)
         };
-        let notice_h = self.notice.as_ref().map_or(0, |n| {
+        // The panel's own notice wins; otherwise a lost daemon says why here, in full (#261).
+        let notice = self.notice.clone().or_else(|| disconnected_notice(d));
+        let notice_h = notice.as_ref().map_or(0, |n| {
             let w = area.width.saturating_sub(2).max(1) as usize;
             let lines: usize = n.lines.iter().map(|l| l.width().div_ceil(w).max(1)).sum();
             u16::try_from(lines + 2)
@@ -431,7 +490,7 @@ impl Sidebar {
         if asks_h > 0 {
             draw_asks(f, d, &asks, asks_r);
         }
-        if let Some(n) = &self.notice {
+        if let Some(n) = &notice {
             let style = if n.error {
                 Style::default().fg(Color::Red)
             } else {
@@ -466,10 +525,8 @@ impl Sidebar {
         let title = if d.connected {
             " 主任务 ".to_owned()
         } else {
-            format!(
-                " 主任务 · 未连接 {} ",
-                d.error.as_deref().unwrap_or("captaind")
-            )
+            // 32 columns: the raw error was cut mid-word here; it goes to the notice instead.
+            " 主任务 · 未连接，重试中… ".to_owned()
         };
         let block = Block::default().borders(Borders::BOTTOM).title(title);
         let inner = block.inner(area);
@@ -507,10 +564,11 @@ impl Sidebar {
             }
             let unseen = self.watch.unseen.contains(&n.id);
             let line = task_line(d, n, *depth, (is_sel, open, unseen), inner.width as usize);
+            let base = if d.connected { Style::default() } else { dim() };
             let style = if is_sel {
-                Style::default().add_modifier(Modifier::REVERSED)
+                base.add_modifier(Modifier::REVERSED)
             } else {
-                Style::default()
+                base
             };
             f.render_widget(
                 Paragraph::new(line).style(style),
@@ -518,6 +576,17 @@ impl Sidebar {
             );
         }
     }
+}
+
+fn disconnected_notice(d: &Data) -> Option<Notice> {
+    if d.connected {
+        return None;
+    }
+    let mut lines = vec!["每秒自动重试，列表停在断开前".to_owned()];
+    if let Some(e) = &d.error {
+        lines.push(e.clone());
+    }
+    Some(Notice { lines, error: true })
 }
 
 fn dim() -> Style {
@@ -787,6 +856,25 @@ mod tests {
             .join("\n")
     }
 
+    // #261: the title showed "未连接 captaind is not", the English error cut at 32 columns.
+    #[test]
+    fn lost_daemon_says_so_in_chinese_and_shows_the_whole_error() {
+        let mut d = data();
+        d.connected = false;
+        d.error = Some("captaind is not running (no socket)".into());
+        let mut s = Sidebar::default();
+        let out = screen(&mut s, &d, 32, 14);
+        assert!(out.contains("未连接，重试中…"), "{out}");
+        assert!(
+            !out.lines().next().unwrap_or("").contains("is not"),
+            "{out}"
+        );
+        assert!(
+            out.contains("is not running"),
+            "full error in the notice: {out}"
+        );
+    }
+
     #[test]
     fn lists_top_level_tasks_with_progress_and_keys() {
         let d = data();
@@ -832,6 +920,24 @@ mod tests {
             panic!("expected a call")
         };
         assert_eq!((method, confirmed), ("task.delete", true));
+    }
+
+    #[test]
+    fn uncommitted_work_is_explained_with_the_way_forward() {
+        let e = CaptainError::new(
+            ErrorCode::Forbidden,
+            "1 worktree(s) have uncommitted changes: /w/t_1",
+        )
+        .with_hint("commit or stash them, or pass --force to remove them anyway")
+        .with_data(
+            serde_json::json!({"dirtyWorktrees": [{"path": "/w/t_1", "files": ["notes.md"]}]}),
+        );
+        let lines = error_lines("归档「A」", &e);
+        let all = lines.join("\n");
+        assert!(all.contains("1 个工作区有没提交的改动"), "{all}");
+        assert!(all.contains("notes.md（/w/t_1）"), "{all}");
+        assert!(all.contains("归档，丢弃没提交的改动"), "{all}");
+        assert!(!all.contains("--force"), "{all}");
     }
 
     #[test]

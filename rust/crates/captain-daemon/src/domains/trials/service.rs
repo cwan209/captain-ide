@@ -223,7 +223,7 @@ impl TrialPicks {
                 "--quiet",
                 &format!("refs/heads/{branch}^{{commit}}"),
             ],
-            &self.worktrees.git_options(),
+            &self.worktrees.git_options(Path::new(repo)),
         )
         .await
         .ok()

@@ -97,6 +97,8 @@ pub struct Run {
     pub purpose: Option<String>,
     pub ended_at: Option<String>,
     pub taken_over: bool,
+    /// Where it works: a worktree, or a no-repo tree's plain directory.
+    pub cwd: String,
 }
 
 /// Captain's status line in the sidebar: its pane is a real terminal, with no room of its own for

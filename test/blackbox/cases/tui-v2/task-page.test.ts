@@ -493,10 +493,19 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       // Double-click: the keyboard goes to the agent pane; the page shows the selection.
       click(tui, 'Beta 子任务');
       click(tui, 'Beta 子任务');
-      await sleep(500);
+      // The focus moves through the mux, which under load took longer than the fixed 500 ms this
+      // waited before. `z` means nothing to the page, so type it until the agent pane echoes it.
+      const typed = (s: string) => /^> *z+ *$/m.test(s);
+      const end = Date.now() + 15_000;
+      while (!typed(tui.screen())) {
+        if (Date.now() > end)
+          throw new Error(`keys never reached the agent pane:\n${tui.screen()}`);
+        tui.write('z');
+        await sleep(300);
+      }
       // Keys now reach the agent pane, not the page: m opens no menu.
       tui.write('m');
-      await sleep(500);
+      await tui.waitFor((s) => /^> *z+m *$/m.test(s));
       expect(tui.screen()).not.toContain('换模型重跑…');
       await detach(tui);
     });
@@ -553,16 +562,33 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor('还没有任务');
       tui.write(`${PREFIX}c`);
       await tui.waitFor('新主任务');
-      tui.write('Solo 任务\r');
+      // Each answer is typed, seen, then confirmed: on a loaded CI runner a line and its ⏎ sent in
+      // one write once left the title in the field with the ⏎ gone.
+      const answer = async (text: string) => {
+        tui.write(text);
+        await tui.waitFor(`> ${text}`);
+        tui.write('\r');
+      };
+      await answer('Solo 任务');
+      // #248: approving needs a brief and acceptance criteria, so the form asks for them.
+      await tui.waitFor('要做什么（brief');
+      await answer('写一个脚本');
+      await tui.waitFor('怎样算完成（验收标准');
+      await answer('脚本能跑');
       // Its window opens on the page, the draft selected.
       await tui.waitFor('▸ 📝 Solo 任务');
       await tui.waitFor('1 任务');
       const solo = (await tree(w)).nodes.find((t) => t.title === 'Solo 任务');
       if (!solo) throw new Error('Solo 任务 was not created');
       expect(solo.phase).toBe('draft');
+      const full = await getTask(w, solo.id);
+      expect([full.brief, full.acceptance]).toEqual(['写一个脚本', '脚本能跑']);
 
+      // The page says where a draft is approved: y here and t both point to the plan tab.
+      tui.write('y');
+      await tui.waitFor('草稿在 plan 页批准：按 2，再按 y 两次');
       tui.write('t');
-      await tui.waitFor('草稿还没批准，先按 y 批准');
+      await tui.waitFor('草稿还没批准：按 2 到 plan 页，y 按两次批准');
       tui.write('m');
       const menu = await tui.waitFor('加子任务…');
       expect(menu).not.toContain('启动 run');

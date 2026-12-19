@@ -53,9 +53,12 @@ Rules that are checked (`pnpm verify:rust`, CI job `rust` on Linux and macOS):
 
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` (workspace lints: no `unwrap`/`expect`/`panic`
   outside tests, no `unsafe`, no printing from library code), `cargo test`.
+- No `.rs` file over 800 lines (`rust/scripts/file-size.sh`). Files already over it are listed in
+  `rust/file-size-allowlist.txt` and may not grow past their entry: split first (pure move, own PR), then
+  add. Keep PRs under ~400 changed lines and one concern each.
 - External data is parsed with serde and checked against the protocol snapshot (`captain_protocol::Api`),
   never trusted. Errors are `CaptainError` with the snapshot's codes.
-- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`); `captain-protocol` embeds it.
+- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`); `captain-protocol` embeds it.
   Additions only, and through the L0 thread.
 - `core` commands stay synchronous, as in TS.
 - Tests that run `git` must remove every `GIT_*` variable from the child's env (git hooks export

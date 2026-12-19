@@ -225,6 +225,8 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     CAPTAIN_TEST_FAKE_AGENT: FAKE_AGENT,
     FAKE_AGENT_SCRIPTS_DIR: FAKE_AGENT_SCRIPTS,
     FAKE_AGENT_LOG_DIR: logs,
+    // Claude-shaped transcripts under this world's HOME, for task.report.
+    FAKE_AGENT_CLAUDE_LOG: '1',
     ...Object.fromEntries(
       Object.entries(opts.agents ?? {}).map(([role, script]) => [
         `FAKE_AGENT_SCRIPT_${role.toUpperCase()}`,
@@ -232,6 +234,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       ]),
     ),
     ...ghEnv,
+    // The Rust daemon runs Captain as interactive Claude in a pty (V2-RUST §5), which test mode
+    // turns off unless asked. Test what ships; a case that still needs the old dock sets it to 0.
+    ...(IMPL === 'rust' ? { CAPTAIN_CAPTAIN_TERMINAL: '1' } : {}),
     ...opts.env,
   };
 
@@ -250,10 +255,16 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     capArgv,
     cap: (strings, ...values) => capArgv(tokens(strings, values)),
     async capJson<T>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T> {
-      const r = await capArgv([...tokens(strings, values), '--json']);
+      const argv = tokens(strings, values);
+      const r = await capArgv([...argv, '--json']);
       if (r.envelope === null)
         throw new Error(`capi printed no JSON envelope (exit ${r.code}): ${r.stdout}${r.stderr}`);
       if (!r.envelope.ok) throw CaptainError.fromBody(r.envelope.error);
+      // A `wait` that runs out still exits 0. Unchecked, it hid waits for states that never came:
+      // each cost its whole timeout and proved nothing (12/19: 11 of them, ~5 min of the suite).
+      // A case that expects the timeout reads it through `cap`.
+      if (argv[0] === 'wait' && isTimeout(r.envelope.data))
+        throw new Error(`timed out: capi ${argv.join(' ')}`);
       return r.envelope.data as T;
     },
     daemon,
@@ -279,7 +290,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     async close() {
       worlds.delete(w);
       await daemon.stop();
-      await killAgents(readAgentLogs(logs));
+      await killAgents(() => readAgentLogs(logs), logs);
       try {
         rmSync(root, { recursive: true, force: true });
       } catch (e) {
@@ -489,38 +500,66 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
  * agent alone left its children running: a `capi hook` it had just started found the daemon gone
  * and spooled the event into the world's home while the world was being deleted (ENOTEMPTY, #179).
  * Agents lead their own group: pty children are session leaders, headless ones are detached.
+ * Hooks lead their own group too (as under Claude), so their groups are logged and killed as well.
+ *
+ * Only processes that are still this world's are signalled: the log keeps the pid of every agent
+ * and hook since the world began, most of them long gone, and a pid the system has handed out again
+ * can be another world's agent (pid_max is 32768 on many Linux hosts, 99998 on macOS). SIGKILLing
+ * those killed other cases' agents at random. A process is this world's when its environment names
+ * the world's agent log directory, which every fake agent and everything it starts inherits.
  */
-async function killAgents(log: readonly AgentLogEntry[]): Promise<void> {
+async function killAgents(readLog: () => readonly AgentLogEntry[], logDir: string): Promise<void> {
   const groups = new Set<number>();
-  for (const e of log) {
-    const pid = e.t === 'start' ? e.pid : e.t === 'spawned' ? e.pid : null;
-    if (typeof pid === 'number' && pid !== process.pid) groups.add(pid);
-  }
-  const alive = (pid: number): boolean => {
-    try {
-      process.kill(-pid, 0);
-      return true;
-    } catch {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
+  const readGroups = (): void => {
+    for (const e of readLog()) {
+      const pid =
+        e.t === 'start' || e.t === 'spawned' ? e.pid : e.t === 'hook_start' ? e['group'] : null;
+      if (typeof pid === 'number' && pid > 1 && pid !== process.pid) groups.add(pid);
     }
   };
-  for (const pid of groups) {
-    for (const target of [-pid, pid]) {
+  const mine = (): number[] =>
+    listProcesses()
+      .filter((p) => (groups.has(p.pid) || groups.has(p.pgid)) && p.pid !== process.pid)
+      .filter((p) => environOf(p.pid).includes(`FAKE_AGENT_LOG_DIR=${logDir}`))
+      .map((p) => p.pid);
+  // An agent read as alive can start a hook (SessionEnd after the daemon stopped) before it is
+  // killed; that hook leads a group the first read did not see. So read the log again each round
+  // and stop once nothing of this world is left.
+  const end = Date.now() + 5_000;
+  for (;;) {
+    readGroups();
+    const left = mine();
+    if (left.length === 0 || Date.now() > end) return;
+    for (const pid of left) {
       try {
-        process.kill(target, 'SIGKILL');
+        process.kill(pid, 'SIGKILL');
       } catch {
         // already gone
       }
     }
-  }
-  const end = Date.now() + 5_000;
-  while ([...groups].some(alive) && Date.now() < end) {
     await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+function listProcesses(): { pid: number; pgid: number }[] {
+  const out = execFileSync('ps', ['-A', '-o', 'pid=,pgid='], { encoding: 'utf8' });
+  return out.split('\n').flatMap((line) => {
+    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
+    return pid !== undefined && pgid !== undefined && pid > 0 ? [{ pid, pgid }] : [];
+  });
+}
+
+/** A process's environment, '' when it is gone or not readable. */
+function environOf(pid: number): string {
+  try {
+    if (process.platform === 'linux') return readFileSync(`/proc/${String(pid)}/environ`, 'latin1');
+    // BSD ps: -E appends the environment to the command, for processes of this user.
+    return execFileSync('ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return '';
   }
 }
 
@@ -541,4 +580,8 @@ export async function asCaptain(w: World, sh: string, ms = 30_000): Promise<void
     if (Date.now() > end) throw new Error(`Captain did not run: ${sh}`);
     await new Promise((r) => setTimeout(r, 200));
   }
+}
+
+function isTimeout(data: unknown): boolean {
+  return z.object({ outcome: z.literal('timeout') }).safeParse(data).success;
 }

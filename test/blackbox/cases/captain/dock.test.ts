@@ -1,9 +1,13 @@
-// #24 acceptance at the black-box layer: Captain as a long-lived headless run, an origin-tagged
-// dock, `capi captain say` from Captain itself, and the dock surviving a daemon kill -9.
+// #24 acceptance at the black-box layer: Captain as a long-lived run (headless in v1, a terminal in
+// v2), an origin-tagged history, `capi captain say` from Captain itself, and both surviving a
+// daemon kill -9.
 import type { CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+// v1 runs Captain headless behind the dock; v2 runs it as interactive Claude in a pty (V2-RUST §5).
+const MODE = IMPL === 'rust' ? 'terminal' : 'headless';
 
 afterEach(closeAllWorlds);
 
@@ -52,7 +56,7 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     );
     const status = await w.capJson<Status>`captain status`;
     expect(status.run?.role).toBe('captain');
-    expect(status.mode).toBe('headless');
+    expect(status.mode).toBe(MODE);
 
     // A worker finishing is an agent turn: tagged, answered, folded in the UI.
     const { task } = await w.capJson<{ task: Task }>`task new ${'Add login'}`;
@@ -87,7 +91,13 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     expect(resumed.sessionRef).toBe(status.run?.sessionRef);
     const after = await rows(w);
     expect(after.slice(0, first.length)).toEqual(first);
-    expect(after.at(-1)).toBe('system/event: Resumed after the daemon restarted');
+    // The fake agent in a pty replays its script on resume, so a terminal Captain may answer after
+    // the resume row (real Claude sits at its prompt); nothing else comes after it.
+    const resumedAt = after.indexOf('system/event: Resumed after the daemon restarted');
+    expect(resumedAt).toBeGreaterThanOrEqual(first.length);
+    expect(after.slice(resumedAt + 1).filter((r) => !/^(system|captain_say)\//.test(r))).toEqual(
+      [],
+    );
     // Exactly one Captain came back: generic run recovery leaves Captain's run to the dock.
     const captains = (await w.capJson<{ items: Run[] }>`run list --limit 100`).items.filter(
       (r) => r.role === 'captain' && r.resumedFrom === sent.runId,
@@ -97,19 +107,33 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     const open = await w.capJson<{ items: { runId: string | null }[] }>`ask list --state open`;
     expect(open.items.filter((a) => a.runId === sent.runId)).toEqual([]);
 
+    const answers = async () =>
+      (await rows(w)).filter((r) => r.startsWith('user/assistant_text: ')).length;
+    const answered = await answers();
     await w.capJson`captain send ${'still there?'}`;
-    await until(
-      async () =>
-        (await rows(w)).some((r) => r.startsWith('user/assistant_text: Hello, I am Captain')),
-      'answer after resume',
-    );
-    // The raw view reads the run log; the result line lands just after the Stop hook.
-    await until(async () => {
-      const raw = await w.capJson<{
-        events: { data: { type?: string } }[];
-      }>`captain raw --limit 50`;
-      return raw.events.some((e) => e.data.type === 'result');
-    }, 'raw result event');
+    await until(async () => (await answers()) > answered, 'answer after resume');
+    if (MODE === 'headless') {
+      // The raw view reads the run log; the result line lands just after the Stop hook.
+      await until(async () => {
+        const raw = await w.capJson<{
+          events: { data: { type?: string } }[];
+        }>`captain raw --limit 50`;
+        return raw.events.some((e) => e.data.type === 'result');
+      }, 'raw result event');
+    } else {
+      // A terminal Captain has no stream to read: the message was typed into the resumed process.
+      const resumedPid = w
+        .agentLog()
+        .find((e) => e.t === 'start' && e['runId'] === resumed.id)?.pid;
+      expect(
+        w
+          .agentLog()
+          .some(
+            (e) =>
+              e.t === 'input' && e.pid === resumedPid && String(e['text']).includes('still there?'),
+          ),
+      ).toBe(true);
+    }
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });

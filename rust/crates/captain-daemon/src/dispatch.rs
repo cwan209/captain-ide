@@ -17,14 +17,6 @@ use crate::runtime::{Phase, Runtime};
 const SERVED_WHILE_STARTING: [&str; 2] = ["system.status", "run.signal"];
 
 /// Only core commands can preview a write; run.* methods act on processes.
-fn has_dry_run(method: &str) -> bool {
-    // trial.start's dry run is its cost estimate (§21.3).
-    method == "trial.start"
-        || ["task.", "ask.", "source.", "watch."]
-            .iter()
-            .any(|p| method.starts_with(p))
-}
-
 /// What a trial variant's run may still change: its own signals, a question, its verdict.
 const TRIAL_RUN_WRITES: [&str; 3] = ["run.signal", "ask.create", "verdict.record"];
 
@@ -121,7 +113,7 @@ impl Dispatcher {
             api.check_params(method, &params)?;
             authorize(caller, method, spec, &params, self.rt.scope().as_ref())?;
             refuse_trial_writes(caller, method, spec.mutates)?;
-            if opts.dry_run && spec.mutates && !has_dry_run(method) {
+            if opts.dry_run && spec.mutates && !captain_protocol::api::has_dry_run(method) {
                 return Err(CaptainError::new(
                     ErrorCode::Validation,
                     format!("{method} has no dry run"),

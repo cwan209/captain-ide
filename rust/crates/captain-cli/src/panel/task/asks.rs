@@ -9,12 +9,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::json;
-use unicode_width::UnicodeWidthStr;
 
 use super::{Cx, Effect};
 use crate::panel::model::{Ask, Data, Node};
+use crate::panel::wrap::{wrap_line, wrap_lines};
 
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
@@ -52,6 +52,9 @@ pub struct NeedsYou {
     /// `t` pressed once on this node: a second `t` starts the verifier (a run that costs money,
     /// so stray typing on the page only asks).
     pub verify_armed: Option<String>,
+    /// `y` pressed once on this permission (its ask id): a second `y` allows it, so text typed
+    /// into the wrong pane cannot approve an agent's permission (Luke 12/19, like plan approval).
+    pub allow_armed: Option<String>,
 }
 
 /// Where an ask sits in the review: `2/3` of its tree, and which tree of how many.
@@ -130,7 +133,7 @@ pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
             } else {
                 ""
             };
-            format!("y 允许  n 拒绝并说明{route}")
+            format!("y y 允许  n 拒绝并说明{route}")
         }
         "verify_fail" => "t 重验  a 回答  x 不处理".into(),
         _ => "a 回答  x 不处理".into(),
@@ -144,6 +147,10 @@ fn first_of_root(d: &Data, root: &str) -> Option<usize> {
 }
 
 impl NeedsYou {
+    pub fn disarm(&mut self) {
+        self.verify_armed = None;
+    }
+
     /// The ask a node's card shows: the one `]` stepped to when it is this node's (a node can hold
     /// several, #175), else its first. A plan review has its own card, the plan tab's (T2).
     #[must_use]
@@ -228,9 +235,11 @@ impl NeedsYou {
         }
         let KeyCode::Char(c) = k.code else {
             self.verify_armed = None;
+            self.allow_armed = None;
             return (k.code == KeyCode::Enter).then_some(Effect::FocusAgent);
         };
         let armed = self.verify_armed.take();
+        let allow_armed = self.allow_armed.take();
         let ask = self.card_ask(d, sel).cloned();
         let title = sel.title.clone();
         Some(match (c, ask) {
@@ -247,7 +256,7 @@ impl NeedsYou {
             }
             ('t', _) => {
                 if sel.phase == "draft" {
-                    Effect::error(vec!["草稿还没批准，先按 y 批准".into()])
+                    Effect::error(vec!["草稿还没批准：按 2 到 plan 页，y 按两次批准".into()])
                 } else if armed.as_deref() != Some(sel.id.as_str()) {
                     self.verify_armed = Some(sel.id.clone());
                     Effect::info(format!(
@@ -267,11 +276,18 @@ impl NeedsYou {
                     None => Effect::error(vec!["这个 ask 没有可接管的终端".into()]),
                 }
             }
-            ('y', Some(a)) if a.kind == "permission" => Effect::call(
-                "允许",
-                "ask.decide",
-                json!({"id": a.id, "decision": "allow"}),
-            ),
+            ('y', Some(a)) if a.kind == "permission" => {
+                if allow_armed.as_deref() == Some(a.id.as_str()) {
+                    Effect::call(
+                        "允许",
+                        "ask.decide",
+                        json!({"id": a.id, "decision": "allow"}),
+                    )
+                } else {
+                    self.allow_armed = Some(a.id);
+                    Effect::info("再按一次 y 允许（按别的键取消）")
+                }
+            }
             ('n', Some(a)) if a.kind == "permission" => {
                 self.input = Some(Input {
                     kind: InputKind::Deny,
@@ -435,7 +451,7 @@ impl NeedsYou {
         let lines: usize = body_of(d, a)
             .iter()
             .flat_map(|b| b.split('\n'))
-            .map(|l| l.width().div_ceil(inner).max(1))
+            .map(|l| wrap_line(&Line::raw(l), inner, 0, "").len())
             .sum();
         let want = u16::try_from(lines + 3).unwrap_or(u16::MAX);
         let expanded = self.expanded.as_deref() == Some(a.id.as_str());
@@ -500,7 +516,12 @@ impl NeedsYou {
             .collect();
         let inner_h = usize::from(area.height.saturating_sub(3)).max(1);
         let width = usize::from(area.width.saturating_sub(2)).max(1);
-        let wrapped: usize = body.iter().map(|l| l.width().div_ceil(width).max(1)).sum();
+        let lines: Vec<Line<'_>> = body
+            .iter()
+            .map(|l| Line::styled(l.clone(), line_style(a, l)))
+            .collect();
+        let lines = wrap_lines(&lines, width);
+        let wrapped = lines.len();
         let expanded = self.expanded.as_deref() == Some(a.id.as_str());
         let fold = if wrapped > inner_h {
             " · e 展开"
@@ -513,7 +534,7 @@ impl NeedsYou {
             .borders(Borders::ALL)
             .border_style(accent())
             .title(Span::styled(
-                format!(" needs you · {pos}{fold} "),
+                format!(" 等你 · {pos}{fold} "),
                 accent().add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(area);
@@ -522,11 +543,7 @@ impl NeedsYou {
             height: inner.height.saturating_sub(1),
             ..inner
         };
-        let lines: Vec<Line<'_>> = body
-            .iter()
-            .map(|l| Line::styled(l.clone(), line_style(a, l)))
-            .collect();
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body_r);
+        f.render_widget(Paragraph::new(lines), body_r);
         let last = Rect {
             y: inner.y + inner.height.saturating_sub(1),
             height: 1,
@@ -604,6 +621,7 @@ mod tests {
     use crate::panel::model::{AskTree, Run};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use unicode_width::UnicodeWidthStr;
 
     fn node(id: &str, parent: Option<&str>, title: &str) -> Node {
         Node {
@@ -748,10 +766,20 @@ mod tests {
         let t2 = d.node("t_2").unwrap().clone();
         let mut ny = NeedsYou::default();
         let out = screen(&ny, &d, &t2, 50, 6);
-        assert!(out.contains("needs you · 这棵树 1/1"), "{out}");
+        assert!(out.contains("等你 · 这棵树 1/1"), "{out}");
         assert!(out.contains("touch approved.txt"), "{out}");
         assert!(out.contains("y 允许  n 拒绝并说明"), "{out}");
         assert!(!out.contains("r 转给"), "no leader, no r: {out}");
+        // One y only asks; another key in between cancels it.
+        assert_eq!(
+            ny.key(&d, &t2, "t_1", &key('y')),
+            Some(Effect::info("再按一次 y 允许（按别的键取消）"))
+        );
+        ny.key(&d, &t2, "t_1", &key('e'));
+        assert!(matches!(
+            ny.key(&d, &t2, "t_1", &key('y')),
+            Some(Effect::Notice { .. })
+        ));
         let Some(Effect::Call { method, params, .. }) = ny.key(&d, &t2, "t_1", &key('y')) else {
             panic!("allow")
         };

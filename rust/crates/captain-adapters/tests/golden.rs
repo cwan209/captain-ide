@@ -31,12 +31,46 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
     plans(g).into_iter().find(|(n, _)| n == name).unwrap().1
 }
 
+/// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
+/// are closed to agents. Taken out of the Rust plan so the rest still matches TS byte for byte.
+fn without_rust_only(mut plan: Value) -> Value {
+    let is_browser = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.ends_with("/.captain/browser") || s.contains("/.captain/browser/**"))
+    };
+    for f in plan["setupFiles"].as_array_mut().into_iter().flatten() {
+        let Some(text) = f["content"].as_str() else {
+            continue;
+        };
+        let Ok(mut settings) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        if settings.get("sandbox").is_none() {
+            continue;
+        }
+        for path in [
+            "/sandbox/filesystem/denyRead",
+            "/sandbox/filesystem/denyWrite",
+            "/permissions/deny",
+        ] {
+            if let Some(a) = settings.pointer_mut(path).and_then(Value::as_array_mut) {
+                a.retain(|v| !is_browser(v));
+            }
+        }
+        f["content"] = json!(format!(
+            "{}\n",
+            serde_json::to_string_pretty(&settings).unwrap()
+        ));
+    }
+    plan
+}
+
 #[test]
 fn plans_match() {
     let g = golden();
     for (name, plan) in plans(&g) {
         let want = &g["plans"][&name];
-        let got = serde_json::to_value(&plan).unwrap();
+        let got = without_rust_only(serde_json::to_value(&plan).unwrap());
         for key in want.as_object().unwrap().keys() {
             assert_eq!(got[key], want[key], "plan {name}: {key}");
         }
@@ -162,4 +196,46 @@ fn prompt_detection_matches() {
         rows: 24,
     };
     assert!(!cc.is_at_input_prompt(&off));
+}
+
+/// Every run's mcp.json and the database hold run tokens: with Captain's, a worker could act as
+/// Captain on the socket. Closed to Bash (denyRead) and to the Read tool.
+#[test]
+fn other_runs_and_the_database_are_unreadable() {
+    let g = golden();
+    let mut checked = 0;
+    for (name, plan) in plans(&g) {
+        let Some(file) = plan
+            .setup_files
+            .iter()
+            .find(|f| f.path.ends_with("/claude-settings.json"))
+        else {
+            continue;
+        };
+        let s: Value = serde_json::from_str(&file.content).unwrap();
+        let Some(deny_read) = s["sandbox"]["filesystem"]["denyRead"].as_array() else {
+            continue;
+        };
+        let deny = s["permissions"]["deny"].as_array().unwrap();
+        let h = "/Users/l/.captain";
+        for p in [
+            format!("{h}/runs"),
+            format!("{h}/captain.db"),
+            format!("{h}/captain.db-wal"),
+            format!("{h}/spool"),
+            format!("{h}/logs"),
+            format!("{h}/backups"),
+        ] {
+            assert!(deny_read.contains(&json!(p)), "{name}: denyRead lacks {p}");
+        }
+        for rule in [
+            format!("Read(/{h}/runs/**)"),
+            format!("Read(/{h}/captain.db)"),
+            format!("Edit(/{h}/connectors.json)"),
+        ] {
+            assert!(deny.contains(&json!(rule)), "{name}: deny lacks {rule}");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 3, "only {checked} sandboxed plans");
 }

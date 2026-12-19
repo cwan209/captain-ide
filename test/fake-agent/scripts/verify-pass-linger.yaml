@@ -1,0 +1,8 @@
+# verify-pass, then keeps working a while before its turn ends: stopping it after the verdict takes
+# long enough for a daemon stop to land in between (#245).
+- print: 'Reading the diff…'
+- sh: |
+    set -e
+    capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+- sleep: 20s
+- stop: 'Verdict recorded.'

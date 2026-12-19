@@ -48,7 +48,10 @@ export function planMessage(s: Scenario, parentId: string, workerModel: string):
   return [
     `Smoke test ${s.nonce}. Plan task ${parentId} ("${s.parentTitle}") into exactly three subtasks with`,
     `\`capi task new --parent ${parentId} --model ${workerModel} --brief "…" --acceptance "…" "<title>"\`.`,
-    `The first subtask: title "Say hello", brief "${s.hello.ask} Do not use any tools, do not mark the task done and do not hand it over. Then wait for my next message."`,
+    // The worker must still be live when the smoke test types to it and stops it: with a one-part
+    // brief, the daemon's "your turn ended" nudge or the lead handed it over seconds after the
+    // answer (Mac mini runs 2fsd62, 5l3etc). Part 2 gives everyone a reason to wait.
+    `The first subtask: title "Say hello", brief "This task has two parts. Part 1: ${s.hello.ask} Part 2 is a question I will send you later in this session; the task is only done once you answered it, so until then do not hand it over or mark it done, and if asked, say you are waiting for part 2 (the person knows and will send it, so nobody needs to ask them for it). Do not use any tools.", acceptance "The agent answered part 1 with ${s.hello.want} and answered the user's later part-2 question."`,
     'Make up the other two from the parent title. Do not add dependencies between the subtasks. Do not start any runs.',
     `When the three exist, reply to me with PLAN-DONE-${s.nonce}.`,
   ].join(' ');
