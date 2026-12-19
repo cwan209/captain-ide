@@ -2092,11 +2092,20 @@ impl Runs {
         let proc = proc.clone();
         let run_dir = self.opts.runs_dir.join(run_id);
         tokio::task::spawn_blocking(move || {
-            let rows = supervisor::proc_tree::list_processes().unwrap_or_default();
-            supervisor::proc_tree::owned_by_run_dir(
+            // A listing can fail under load; try again before giving up and leaving the
+            // process alone, which on this home's own restart would keep an orphan running.
+            let mut listed = supervisor::proc_tree::list_processes();
+            for _ in 0..2 {
+                if matches!(&listed, Ok(rows) if !rows.is_empty()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                listed = supervisor::proc_tree::list_processes();
+            }
+            supervisor::proc_tree::ownership_now(
                 &proc,
                 &run_dir,
-                &rows,
+                listed,
                 supervisor::proc_tree::command_line,
             )
         })
