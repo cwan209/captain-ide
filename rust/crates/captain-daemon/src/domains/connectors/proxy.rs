@@ -96,19 +96,18 @@ fn rpc_error(id: &Value, message: &str) -> Value {
 /// The body to send upstream, or the answer that refuses it. The parsed message is sent again
 /// as serialized here, not the agent's bytes, so the server cannot read anything (a duplicate
 /// key, say) other than what was checked.
-fn screen(body: &[u8], approved: &[String]) -> Result<Vec<u8>, Response> {
+fn screen(body: &[u8], approved: &[String]) -> Result<Vec<u8>, Refused> {
     let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return Err(text(StatusCode::BAD_REQUEST, "not JSON"));
+        return Err(Refused::bad("not JSON"));
     };
     let answer = match &v {
         Value::Array(batch) if batch.is_empty() => {
-            return Err(text(StatusCode::BAD_REQUEST, "empty batch"));
+            return Err(Refused::bad("empty batch"));
         }
         Value::Array(batch) => {
             let reasons: Vec<Option<String>> = batch.iter().map(|m| refusal(m, approved)).collect();
             let Some(first) = reasons.iter().flatten().next() else {
-                return serde_json::to_vec(&v)
-                    .map_err(|_| text(StatusCode::BAD_REQUEST, "not JSON"));
+                return serde_json::to_vec(&v).map_err(|_| Refused::bad("not JSON"));
             };
             // One refused message refuses the whole batch: none of it reaches the server.
             let errors: Vec<Value> = batch
@@ -122,26 +121,46 @@ fn screen(body: &[u8], approved: &[String]) -> Result<Vec<u8>, Response> {
                     Some(rpc_error(id, &why))
                 })
                 .collect();
-            if errors.is_empty() {
+            let answer = if errors.is_empty() {
                 rpc_error(&Value::Null, first)
             } else {
                 Value::Array(errors)
-            }
+            };
+            (answer, first.clone())
         }
         one => match refusal(one, approved) {
             None => {
-                return serde_json::to_vec(&v)
-                    .map_err(|_| text(StatusCode::BAD_REQUEST, "not JSON"));
+                return serde_json::to_vec(&v).map_err(|_| Refused::bad("not JSON"));
             }
-            Some(why) => rpc_error(one.get("id").unwrap_or(&Value::Null), &why),
+            Some(why) => (rpc_error(one.get("id").unwrap_or(&Value::Null), &why), why),
         },
     };
-    Err((
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "application/json")],
-        answer.to_string(),
-    )
-        .into_response())
+    let (answer, why) = answer;
+    Err(Refused {
+        response: (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            answer.to_string(),
+        )
+            .into_response(),
+        why,
+    })
+}
+
+/// A message the proxy keeps from the server: the answer for the agent, and why, for the log.
+/// `why` names the method or tool, never the params, which can hold the person's data.
+struct Refused {
+    response: Response,
+    why: String,
+}
+
+impl Refused {
+    fn bad(why: &'static str) -> Self {
+        Self {
+            response: text(StatusCode::BAD_REQUEST, why),
+            why: why.to_owned(),
+        }
+    }
 }
 
 /// The connectors' routes, for the daemon's web server to merge.
@@ -222,9 +241,10 @@ async fn proxy(
                 tracing::warn!(
                     connector = name,
                     role = ?role,
+                    why = refused.why,
                     "connector proxy refused a message"
                 );
-                return refused;
+                return refused.response;
             }
         }
     };
