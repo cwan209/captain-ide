@@ -250,6 +250,25 @@ impl Page {
         self.apply(i, e, d, out);
     }
 
+    /// Shows the tab titled `tab` and hands it `cmd`.
+    fn open(&mut self, tab: &str, cmd: &str, d: &Data, out: &mut Vec<Out>) {
+        let Some(i) = self.views.iter().position(|v| v.title() == tab) else {
+            return;
+        };
+        self.switch(i, d, out);
+        let sel = self.sel(d).to_owned();
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel: &sel,
+        };
+        let e = self
+            .views
+            .get_mut(i)
+            .map_or(Effect::None, |v| v.command(cmd, &cx));
+        self.apply(i, e, d, out);
+    }
+
     fn apply(&mut self, view: usize, e: Effect, d: &Data, out: &mut Vec<Out>) {
         match e {
             Effect::None => {}
@@ -340,6 +359,11 @@ impl Page {
                 }
             }
             Effect::FocusAgent => out.push(Out::FocusAgent),
+            Effect::Open { tab, cmd } => self.open(tab, &cmd, d, out),
+            Effect::Edit { tag, text } => out.push(Out::Edit {
+                reply: (view, tag),
+                text,
+            }),
             Effect::Many(es) => {
                 for e in es {
                     self.apply(view, e, d, out);

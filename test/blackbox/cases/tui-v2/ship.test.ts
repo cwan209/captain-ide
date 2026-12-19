@@ -39,6 +39,16 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       const task = await finish(w);
       const p = ptyCapi(w, ['panel', 'task', task.id], { cols: 140, rows: 40 });
       await p.waitFor('发布 已开草稿 PR：', 60_000);
+      // The PR's URL is on the page whole, so the terminal can open it (audit 12/19: T1 links).
+      await p.waitFor((s) => /PR https:\/\/github\.com\/\S+\/pull\/\d+/.test(s));
+    });
+
+    test("a node's evidence entries are listed under it", async () => {
+      const w = await world({});
+      const { task } = await w.capJson<{ task: Task }>`task new ${'带证据的任务'}`;
+      await w.capJson`task log ${task.id} --kind evidence --text ${'cargo test 42 passed'}`;
+      const p = ptyCapi(w, ['panel', 'task', task.id], { cols: 140, rows: 40 });
+      await p.waitFor('证据 cargo test 42 passed');
     });
 
     test('a local origin: pushed, no PR, said so', async () => {

@@ -206,6 +206,55 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(await tui.exited).toBe(0);
     });
 
+    test('a voided verdict reads in Chinese, without ids or commands, and offers t (#303 #304)', async () => {
+      const w = await world();
+      const { task } = await w.capJson<{ task: Task }>`task new ${'作废的验收'}`;
+      const short = task.id.slice(-8);
+      // The daemon's own wording (verify/service.rs void): agents and `capi ask list` read it.
+      const body = `A verifier changed the worktree of t_${short} (its HEAD or files differ from when it started), so its verdict is void. Look at \`git status\` there, undo what it did, and verify again (\`capi task verify t_${short}\`).`;
+      await w.capJson`ask create --body ${body} --task-id ${task.id}`;
+
+      const tui = tuiIn(w);
+      // The sidebar row is in the person's words too.
+      const home = await tui.waitFor('验收作废');
+      expect(home).not.toContain('A verifier changed');
+      tui.write(']');
+      // The node's evidence says void, not a verdict that no longer counts; the card offers t.
+      const page = await tui.waitFor(
+        (s) =>
+          s.includes('等你 · 这棵树') &&
+          s.includes('t 重验') &&
+          s.includes('验收作废（verifier 改了工作区）'),
+      );
+      const card = page.slice(page.indexOf('等你 · 这棵树'));
+      expect(card).not.toContain('capi task verify');
+      expect(card).not.toContain(short);
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
+    test('an ask that belongs to no task is answered from the sidebar', async () => {
+      // Audit 12/19: a broken source or a trial's budget asks with no task, and the sidebar only
+      // said to answer it in Captain.
+      const w = await world();
+      await w.capJson`ask create --body ${'数据源 gh 连续失败，要停掉它吗？'}`;
+      const tui = tuiIn(w);
+      await tui.waitFor('数据源 gh 连续失败');
+      tui.write('\x1b[B');
+      tui.write('\r');
+      await tui.waitFor('回答（不属于任何任务）');
+      tui.write('停掉');
+      await tui.waitFor('> 停掉');
+      tui.write('\r');
+      const answered = await until(async () => {
+        const items = (await w.capJson<{ items: Ask[] }>`ask list`).items;
+        return items.find((a) => a.state === 'answered');
+      });
+      expect(answered.answer).toBe('停掉');
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
     test('i on a node sends the message to Captain with the task named', async () => {
       const w = await world({ agents: { captain: 'captain' } });
       await w.capJson<{ task: Task }>`task new ${'Wiki import'}`;

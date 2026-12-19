@@ -72,6 +72,13 @@ pub struct CommitsParams {
     pub shas: Vec<String>,
 }
 
+/// A task whose branch was replaced (a trial re-pick, §21.2): its old commits are no longer on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DropCommitsParams {
+    pub task_id: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Added {
     pub added: i64,
@@ -178,6 +185,25 @@ impl Core {
                 &[&p.merged_sha, &p.task_id],
             )?;
             Ok(n == 1)
+        })
+    }
+
+    /// Forget every commit recorded for a task, for a branch that was swapped out under it.
+    pub fn task_commits_dropped(
+        &mut self,
+        ctx: &Ctx,
+        p: &DropCommitsParams,
+    ) -> Result<CommandOutput<Added>> {
+        self.command("task.commits_dropped", ctx, p, |tx| {
+            let task = load_task(tx.conn, &p.task_id)?;
+            let gone = execute(
+                tx.conn,
+                "DELETE FROM task_commits WHERE task_id = ?1",
+                &[&task.id],
+            )?;
+            Ok(Added {
+                added: -i64::try_from(gone).unwrap_or(i64::MAX),
+            })
         })
     }
 

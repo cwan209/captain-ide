@@ -165,6 +165,7 @@ pub struct Server {
     /// asked to be told.
     focus_told: (Option<PaneId>, bool),
     bindings: BTreeMap<char, Binding>,
+    focus_names: Vec<(String, String)>,
 }
 
 /// Server settings beyond the socket.
@@ -175,6 +176,9 @@ pub struct Options {
     /// Prefix keys the caller binds, before the built-in ones: `^b <key>` opens the program in a
     /// window of its own, which closes when it exits (like tmux `bind-key … new-window cmd`).
     pub bindings: BTreeMap<char, Binding>,
+    /// (tag prefix, text): the status bar names the focused pane by its tag, in a highlight, so
+    /// which pane takes the keys is plain to see; one shared border can't tell sides apart.
+    pub focus_names: Vec<(String, String)>,
 }
 
 /// What a bound prefix key opens. The program gets `CAPTAIN_MUX_FROM`: the tag (or else the
@@ -183,6 +187,9 @@ pub struct Options {
 pub struct Binding {
     pub name: Option<String>,
     pub pane: PaneSpec,
+    /// Shown in the status bar only when it has room for every key of this rank or above
+    /// (0 first to go, 3 kept with `^b d detach`). A key the bar has no room for keeps working.
+    pub bar_rank: u8,
 }
 
 #[must_use]
@@ -276,6 +283,7 @@ pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
         restored: BTreeSet::new(),
         focus_told: (None, false),
         bindings: opts.bindings.clone(),
+        focus_names: opts.focus_names.clone(),
     };
     if let Some(saved) = opts.state.as_deref().and_then(persist::load) {
         server.restore(saved);
@@ -1609,7 +1617,6 @@ impl Server {
             .bell
             .filter(|(_, t)| t.elapsed() < Duration::from_secs(3))
             .map(|(p, _)| p);
-        let focus = self.focus();
         for (i, w) in self.windows.iter().enumerate() {
             let mut style = base;
             if i == self.active {
@@ -1623,18 +1630,7 @@ impl Server {
             let z = if i == self.active && w.zoom { " Z" } else { "" };
             x = frame.text(x + 1, y, &format!(" {i}:{name}{z} "), style);
         }
-        if let Some(p) = self.panes.get(&focus) {
-            let title: String = p.title.chars().take(40).collect();
-            x = frame.text(
-                x + 2,
-                y,
-                &title,
-                Style {
-                    fg: Col::Idx(250),
-                    ..base
-                },
-            );
-        }
+        x = self.focus_label(frame, x, y, base);
         let hint = if copying {
             "hjkl/wb move  ^u ^d page  g G top/end  v V ^v select  y copy  q quit ".to_owned()
         } else {
@@ -1654,6 +1650,38 @@ impl Server {
         }
     }
 
+    /// The focused pane by its name from `focus_names`, highlighted; else its terminal title.
+    fn focus_label(&self, frame: &mut Frame, x: u16, y: u16, base: Style) -> u16 {
+        let focus = self.focus();
+        let named = self.panes.get(&focus).and_then(|p| {
+            let tag = p.tag.as_deref()?;
+            self.focus_names
+                .iter()
+                .find(|(pre, _)| tag.starts_with(pre.as_str()))
+        });
+        if let Some((_, name)) = named {
+            let style = Style {
+                fg: Col::Idx(0),
+                bg: Col::Idx(2),
+                attrs: 1,
+            };
+            frame.text(x + 2, y, &format!(" {name} "), style)
+        } else if let Some(p) = self.panes.get(&focus) {
+            let title: String = p.title.chars().take(40).collect();
+            frame.text(
+                x + 2,
+                y,
+                &title,
+                Style {
+                    fg: Col::Idx(250),
+                    ..base
+                },
+            )
+        } else {
+            x
+        }
+    }
+
     /// The prefix keys, with the caller's bindings under their window names: a key that only
     /// a binding opens (Captain's `^b h` 已归档) is otherwise found by no one (#264). When the
     /// bar is short, zoom and copy go first, then the window and focus keys.
@@ -1666,7 +1694,10 @@ impl Server {
             parts.push((3, "^b c new".to_owned()));
         }
         for (k, b) in &self.bindings {
-            parts.push((3, format!("^b {k} {}", b.name.as_deref().unwrap_or("open"))));
+            parts.push((
+                b.bar_rank.min(3),
+                format!("^b {k} {}", b.name.as_deref().unwrap_or("open")),
+            ));
         }
         parts.push((1, "^b 0-9 window".to_owned()));
         parts.push((0, "^b z zoom".to_owned()));
@@ -1688,11 +1719,17 @@ impl Server {
                 .cloned()
                 .collect();
             let h = join(&kept);
-            if crate::render::str_width(&h) <= room || drop_below == 3 {
+            if crate::render::str_width(&h) <= room {
                 return h;
             }
         }
-        join(&parts)
+        // Still too long: drop the caller's bindings from the last one, so `^b d detach` and the
+        // first windows stay; a bar that does not fit is not drawn at all.
+        let mut kept: Vec<(u8, String)> = parts.into_iter().filter(|(p, _)| *p >= 3).collect();
+        while kept.len() > 1 && crate::render::str_width(&join(&kept)) > room {
+            kept.remove(kept.len() - 2);
+        }
+        join(&kept)
     }
 
     fn outer_modes(&self) -> OuterModes {

@@ -145,12 +145,12 @@ mod tests {
         let mut s = Sidebar::default();
         let rows = draw(&mut s, &d);
         assert!(
-            rows[17].starts_with("[🆕 新任务 n] [📂 打开 ⏎]"),
+            rows[16].starts_with("[🆕 新任务 n] [📂 打开 ⏎]"),
             "{rows:#?}"
         );
-        assert!(rows[18].starts_with("[🧰 操作 m] [🙋 等你 ]]"), "{rows:#?}");
-        assert_eq!(s.click_at(&d, 1, 17, Instant::now()), Effect::NewTask);
-        assert_eq!(s.click_at(&d, 1, 18, Instant::now()), Effect::None);
+        assert!(rows[17].starts_with("[🧰 操作 m] [🙋 等你 ]]"), "{rows:#?}");
+        assert_eq!(s.click_at(&d, 1, 16, Instant::now()), Effect::NewTask);
+        assert_eq!(s.click_at(&d, 1, 17, Instant::now()), Effect::None);
         let rows = draw(&mut s, &d);
         let del = rows
             .iter()
@@ -175,7 +175,7 @@ mod tests {
         ));
         // ❌ 关 closes the menu and the armed warning with it.
         let _ = draw(&mut s, &d);
-        s.click_at(&d, 1, 18, Instant::now());
+        s.click_at(&d, 1, 17, Instant::now());
         let _ = draw(&mut s, &d);
         assert_eq!(s.click_at(&d, 4, del, Instant::now()), Effect::None);
         assert!(s.notice.is_some());
@@ -194,7 +194,7 @@ mod tests {
         s.click_at(&d, col + 1, close, Instant::now());
         assert!(s.menu.is_none() && s.notice.is_none());
         // A click off the menu closes it.
-        s.click_at(&d, 1, 18, Instant::now());
+        s.click_at(&d, 1, 17, Instant::now());
         let _ = draw(&mut s, &d);
         assert_eq!(s.click_at(&d, 30, 0, Instant::now()), Effect::None);
         assert!(s.menu.is_none());

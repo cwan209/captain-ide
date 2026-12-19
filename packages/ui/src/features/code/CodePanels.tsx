@@ -219,7 +219,7 @@ function lineClass(l: string): string {
   return '';
 }
 
-/** The minimal artifacts panel: the newest verdicts and the commits found on the task's branch. */
+/** The newest verdicts and the commits on the task's branch (§5.6 artifacts have their own section). */
 function Artifacts(props: { taskId: string }) {
   const verdicts = useQuery('verdict.list', { taskId: props.taskId }, ['task', 'run']);
   const commits = useQuery('task.commits', { id: props.taskId }, ['task', 'run']);
@@ -227,7 +227,7 @@ function Artifacts(props: { taskId: string }) {
   const cs = commits.data?.items ?? [];
   return (
     <section className="detail-section" data-testid="artifacts">
-      <h2 className="section-title">Artifacts</h2>
+      <h2 className="section-title">Verdicts and commits</h2>
       <ErrorLine error={verdicts.error ?? commits.error} />
       {vs.length === 0 && cs.length === 0 && (commits.data?.branch ?? null) === null ? (
         <p className="empty">No verdicts or commits yet.</p>

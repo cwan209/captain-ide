@@ -20,6 +20,7 @@ use crate::app::connect;
 use crate::local::attach::{End, Heard, Tty, Typed};
 
 mod replay;
+mod stream;
 
 #[derive(Debug, Clone)]
 pub enum Place {
@@ -330,6 +331,13 @@ pub fn follow(env: &Env, place: &Place) -> Result<i32, CaptainError> {
     let mut line = String::new();
     let result = loop {
         let waiting = match current_run(env, place) {
+            Ok(Ok(run)) if agent && connect(env).is_ok_and(|c| stream::is_stream(&c, &run)) => {
+                // A headless run has no terminal to relay: follow its stream as text.
+                match stream::follow(env, &tty, &run) {
+                    None => break Ok(0),
+                    Some(_) => continue,
+                }
+            }
             Ok(Ok(run)) => {
                 let mut keys = |h: Heard| {
                     if !agent {

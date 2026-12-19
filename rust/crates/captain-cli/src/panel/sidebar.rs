@@ -78,6 +78,8 @@ pub enum Effect {
     OpenTask(String),
     /// Open the new-main-task form in a window of its own (what `^b c` does).
     NewTask,
+    /// Answer this ask here: it belongs to no task, so no window has it.
+    Answer(String),
     Quit,
 }
 
@@ -329,15 +331,11 @@ impl Sidebar {
     }
 
     /// Opens the ask's tree in its window, on the ask's card.
-    fn open_ask(&mut self, a: &super::model::Ask) -> Effect {
+    fn open_ask(a: &super::model::Ask) -> Effect {
         if let Some(t) = &a.task_id {
             return Effect::OpenTask(t.clone());
         }
-        self.notice = Some(Notice {
-            lines: vec!["这件事不属于哪个任务：在 Captain 那边回答".into()],
-            error: false,
-        });
-        Effect::None
+        Effect::Answer(a.id.clone())
     }
 
     fn menu_for(d: &Data, n: &Node) -> Vec<Action> {
@@ -386,7 +384,7 @@ impl Sidebar {
             && !matches!(key, Key::Char(']'))
         {
             match key {
-                Key::Enter | Key::Right => return self.open_ask(a),
+                Key::Enter | Key::Right => return Self::open_ask(a),
                 Key::Up | Key::Char('k') => self.move_sel(d, -1),
                 Key::Down | Key::Char('j') => self.move_sel(d, 1),
                 Key::Quit => return Effect::Quit,
@@ -529,7 +527,7 @@ impl Sidebar {
         if let Some((_, id)) = self.ask_hits.iter().find(|(row, _)| *row == y).cloned() {
             self.ask_sel = Some(id.clone());
             if let Some(a) = d.asks().find(|a| a.id == id) {
-                return self.open_ask(a);
+                return Self::open_ask(a);
             }
             return Effect::None;
         }
@@ -607,7 +605,7 @@ impl Sidebar {
             Constraint::Length(notice_h),
             Constraint::Length(captain_h),
             Constraint::Length(buttons_h),
-            Constraint::Length(1),
+            Constraint::Length(2),
         ])
         .areas(area);
         self.draw_buttons(f, buttons_r);
@@ -646,6 +644,8 @@ impl Sidebar {
         } else {
             "↑↓ 选  ⏎ 打开  →← 展开  m 操作  ] 等你  n 新"
         };
+        // The keys here move in the list; talking to Captain is in the pane to the right.
+        let keys = format!("{keys}\n^b → Captain（跟它说话）");
         f.render_widget(
             Paragraph::new(keys).style(Style::default().fg(Color::DarkGray)),
             keys_r,
@@ -749,11 +749,18 @@ fn task_line(
         "  ".repeat(depth),
         if unseen { "🔵" } else { icon_of(d, n) }
     );
-    let mut right = if n.badges.total > 0 {
-        format!(" {}/{}", n.badges.done, n.badges.total)
-    } else {
-        String::new()
-    };
+    let mut right = String::new();
+    // What the tree needs from the person, rolled up onto its main task: folded, the subtasks
+    // that ask or failed are not on screen (DECISIONS §1).
+    if depth == 0 && n.badges.asks_for_user > 0 {
+        let _ = write!(right, " 🙋{}", n.badges.asks_for_user);
+    }
+    if depth == 0 && n.badges.failed > 0 {
+        let _ = write!(right, " ❌{}", n.badges.failed);
+    }
+    if n.badges.total > 0 {
+        let _ = write!(right, " {}/{}", n.badges.done, n.badges.total);
+    }
     // The tree's spend, on main tasks: the list is where a runaway cost is seen first.
     if depth == 0 && n.badges.cost_usd > 0.0 {
         right.push(' ');
@@ -838,7 +845,13 @@ fn draw_asks(
             .as_deref()
             .and_then(|t| data.node(t))
             .map_or(String::new(), |n| format!("{}：", n.title));
-        let body = a.body.lines().next().unwrap_or("");
+        let said = super::task::askview::person_text(a);
+        let body = said
+            .as_deref()
+            .unwrap_or(&a.body)
+            .lines()
+            .next()
+            .unwrap_or("");
         let style = if sel == Some(a.id.as_str()) {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {

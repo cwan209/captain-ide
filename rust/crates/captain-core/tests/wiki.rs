@@ -176,6 +176,20 @@ fn pages_outlive_deleted_tasks_and_artifacts_do_not() {
         state: Some("draft".into()),
     };
     c.artifact_add(&user(), &pr).unwrap();
+    // The page is already the child's artifact (created with its task id): adding it again,
+    // or the PR again, gives the same artifact back.
+    let again = ArtifactAddParams {
+        kind: "wiki".into(),
+        ref_: pg.id.clone(),
+        state: None,
+        ..pr.clone()
+    };
+    let first = c.artifact_add(&user(), &again).unwrap().result.artifact;
+    assert_eq!(
+        c.artifact_add(&user(), &again).unwrap().result.artifact.id,
+        first.id
+    );
+    c.artifact_add(&user(), &pr).unwrap();
     let tree = ArtifactListParams {
         root_id: Some(root.clone()),
         ..ArtifactListParams::default()

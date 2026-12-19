@@ -268,3 +268,22 @@ fn fit_cuts_wide_text_by_cells() {
     assert_eq!(fit("上线个人博客", 7), "上线个…");
     assert_eq!(fit("abc", 3), "abc");
 }
+
+#[test]
+fn a_main_task_shows_what_its_tree_asks_and_what_failed() {
+    let mut d = data();
+    if let Some(root) = d.nodes.first_mut() {
+        root.badges.asks_for_user = 2;
+        root.badges.failed = 1;
+    }
+    let mut s = Sidebar::default();
+    let out = screen(&mut s, &d, 40, 8);
+    let row = out
+        .lines()
+        .find(|l| l.contains("上线个人博客"))
+        .unwrap_or("");
+    assert!(row.contains("🙋2 ❌1 1/3"), "{row}");
+    // A task with nothing to show keeps a clean row.
+    let other = out.lines().find(|l| l.contains("Fix CI")).unwrap_or("");
+    assert!(!other.contains('🙋') && !other.contains('❌'), "{other}");
+}

@@ -31,6 +31,9 @@ describe('routes', () => {
     expect(parseRoute(hrefFor(r))).toEqual(r);
     expect(parseRoute('#/')).toEqual({ page: 'home' });
     expect(parseRoute(hrefFor({ page: 'connectors' }))).toEqual({ page: 'connectors' });
+    const wiki = { page: 'wiki', pageId: 'w_019b1c2e000070008000000100000001' } as const;
+    expect(parseRoute(hrefFor(wiki))).toEqual(wiki);
+    expect(parseRoute('#/wiki')).toEqual({ page: 'wiki', pageId: null });
   });
 
   test('anything unexpected falls back to home', () => {
