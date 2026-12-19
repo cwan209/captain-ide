@@ -48,10 +48,14 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(`${PREFIX}\x1b[D`);
       await new Promise((r) => setTimeout(r, 1000));
 
-      // ⏎ on a task opens its own window with the task's agent terminal.
+      // ⏎ on a task opens its own window: the task page (tabs, tree) left of the agent terminal.
       tui.write(ENTER);
       await tui.waitFor('现在没有 agent 在跑');
-      expect(tui.screen()).not.toContain('m 操作');
+      await tui.waitFor('1 任务');
+      // The page is connected and loaded: its tree shows the task, selected.
+      await tui.waitFor('▸ ⚪ 上线个人博客');
+      expect(tui.screen()).not.toContain('主任务');
+      expect(tui.at('1 任务').x).toBeLessThan(tui.at('现在没有 agent 在跑').x);
 
       // ^b 0 goes back home.
       tui.write(`${PREFIX}0`);
@@ -77,6 +81,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await restored.waitFor('上线个人博客');
       restored.write(`${PREFIX}1`);
       await restored.waitFor('现在没有 agent 在跑');
+      await restored.waitFor('1 任务');
       restored.write(`${PREFIX}d`);
       expect(await restored.exited).toBe(0);
     });
