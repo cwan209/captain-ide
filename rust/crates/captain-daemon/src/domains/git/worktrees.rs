@@ -1077,7 +1077,9 @@ impl Worktrees {
         r.code == 0 && !r.stdout.trim().is_empty() && same_path(Path::new(r.stdout.trim()), path)
     }
 
-    /// Uncommitted and untracked files in a worktree; empty when it is gone.
+    /// Uncommitted and untracked files in a worktree; empty when it is gone. Untracked build
+    /// output ([`is_build_junk`]) is left out: agents that run tests leave `__pycache__/` in every
+    /// Python worktree, and it must not block archiving (#253).
     pub async fn dirty_files(&self, path: &Path) -> Result<Vec<String>, CaptainError> {
         if !exists(path) {
             return Ok(Vec::new());
@@ -1085,13 +1087,11 @@ impl Worktrees {
         let out = self
             .g(path, &["status", "--porcelain=v1", "--untracked-files=all"])
             .await?;
-        Ok(if out.is_empty() {
-            Vec::new()
-        } else {
-            out.lines()
-                .map(|l| l.get(3..).unwrap_or("").to_owned())
-                .collect()
-        })
+        Ok(out
+            .lines()
+            .filter(|l| !(l.starts_with("?? ") && is_build_junk(l.get(3..).unwrap_or(""))))
+            .map(|l| l.get(3..).unwrap_or("").to_owned())
+            .collect())
     }
 
     pub async fn inspect(&self, task_ref: &str) -> Result<SubtreeWorktrees, CaptainError> {
@@ -1280,7 +1280,10 @@ impl Worktrees {
         force: bool,
     ) -> Result<usize, CaptainError> {
         for w in &state.live {
-            self.remove(Path::new(&w.path), force).await?;
+            // Checked by refuse_dirty: what is left in a worktree not listed as dirty is build junk
+            // (`is_build_junk`), which `git worktree remove` would still refuse without --force.
+            let clean = !state.dirty.iter().any(|d| d.path == w.path);
+            self.remove(Path::new(&w.path), force || clean).await?;
             self.store()
                 .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;
         }
@@ -1441,6 +1444,35 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Untracked files nobody wrote by hand: interpreter and tool caches that any test run recreates.
+/// Only ever applied to untracked files; a tracked file under such a name is still a change.
+#[must_use]
+pub fn is_build_junk(path: &str) -> bool {
+    const DIRS: &[&str] = &[
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".hypothesis",
+        ".tox",
+        ".nox",
+        "node_modules",
+    ];
+    let parts: Vec<&str> = path
+        .trim_matches('"')
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .collect();
+    let Some((file, dirs)) = parts.split_last() else {
+        return false;
+    };
+    dirs.iter().any(|d| DIRS.contains(d))
+        || *file == ".DS_Store"
+        || Path::new(file)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pyc") || e.eq_ignore_ascii_case("pyo"))
+}
+
 /// The path of a porcelain v1 line, or `None` for a rename or a quoted (unusual) path.
 fn status_path(line: &str) -> Option<&str> {
     let p = line.get(3..)?;
@@ -1521,6 +1553,23 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn build_junk_is_only_caches() {
+        for p in [
+            "__pycache__/wc.cpython-312.pyc",
+            "src/__pycache__/x.pyc",
+            "tests/.pytest_cache/v/cache/nodeids",
+            "a.pyc",
+            ".DS_Store",
+            "web/node_modules/x/index.js",
+        ] {
+            assert!(is_build_junk(p), "{p}");
+        }
+        for p in ["wc.py", "notes/todo.md", "pycache.md", "a.pyc.md"] {
+            assert!(!is_build_junk(p), "{p}");
+        }
+    }
     use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
 
     struct Fx {
