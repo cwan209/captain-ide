@@ -186,9 +186,12 @@ captain_install() {
   rm -rf "$dest.old"
 
   # Switch `current` with a rename so a running daemon never sees a half-switched link.
+  # A leftover current.new linking to a dir would make ln put the new link inside it.
+  rm -f "$home/daemon/current.new"
   ln -s "$dest" "$home/daemon/current.new"
   if [ "$os" = darwin ]; then mv -fh "$home/daemon/current.new" "$home/daemon/current"
   else mv -fT "$home/daemon/current.new" "$home/daemon/current"; fi
+  [ "$(readlink "$home/daemon/current")" = "$dest" ] || die "cannot switch $home/daemon/current to $dest"
   cur="$home/daemon/current"
 
   bindir="$HOME/.local/bin"

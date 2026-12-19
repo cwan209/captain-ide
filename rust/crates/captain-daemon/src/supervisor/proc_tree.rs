@@ -128,9 +128,21 @@ pub fn owned_by_run_dir(
         // Exited already: nothing to signal, and its argv is gone. Its recorded tree is still
         // checked by pid and start time as before.
         Some(cmd) if cmd == DEFUNCT => Ownership::Gone,
-        Some(cmd) if cmd.contains(&format!("{marker}/")) => Ownership::Ours,
+        Some(cmd) if names_settings_in(&cmd, &marker) => Ownership::Ours,
         _ => Ownership::Foreign,
     }
+}
+
+/// Whether `cmd` has the token `--settings <run_dir>/…` or `--settings=<run_dir>/…`, as the
+/// adapters launch every agent. A bare mention of the path is not enough: the same path under
+/// another root (`/Volumes/Backup/<home>/runs/r_1/`) or a `tail -f <run_dir>/output.log` would
+/// otherwise pass for the agent.
+fn names_settings_in(cmd: &str, run_dir: &str) -> bool {
+    [" ", "="].iter().any(|sep| {
+        let token = format!("--settings{sep}{run_dir}/");
+        cmd.match_indices(&token)
+            .any(|(i, _)| cmd[..i].chars().next_back().is_none_or(char::is_whitespace))
+    })
 }
 
 /// See [`owned_by_run_dir`].
@@ -272,6 +284,26 @@ mod tests {
         assert_eq!(
             owned_by_run_dir(&r, dir, &rows, sibling),
             Ownership::Foreign
+        );
+        for foreign in [
+            // The same path under another root (a mounted backup of this home).
+            "claude --settings /Volumes/Backup/h/runs/r_1/claude-settings.json",
+            // Something else that names the run directory.
+            "tail -f /h/runs/r_1/output.log",
+            "claude --settings /tmp/x --add-dir /h/runs/r_1/",
+            "claude x--settings /h/runs/r_1/claude-settings.json",
+        ] {
+            assert_eq!(
+                owned_by_run_dir(&r, dir, &rows, |_| Some(foreign.to_owned())),
+                Ownership::Foreign,
+                "{foreign}"
+            );
+        }
+        assert_eq!(
+            owned_by_run_dir(&r, dir, &rows, |_| Some(
+                "node claude --settings=/h/runs/r_1/claude-settings.json".to_owned()
+            )),
+            Ownership::Ours
         );
         assert_eq!(
             owned_by_run_dir(&r, dir, &rows, |_| None),

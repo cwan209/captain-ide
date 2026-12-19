@@ -515,7 +515,7 @@ impl Server {
                     self.colors.bg = Rgb { r, g, b };
                 }
                 if let Some(c) = self.clients.get_mut(&id) {
-                    c.size = Some((hello.cols, hello.rows));
+                    c.size = Some(proto::clamp_size(hello.cols, hello.rows));
                 }
                 if self.windows.is_empty() {
                     self.first_spawn.cwd = hello.cwd.map(PathBuf::from);
@@ -544,7 +544,7 @@ impl Server {
                     return;
                 };
                 if let Some(c) = self.clients.get_mut(&id) {
-                    c.size = Some((r.cols, r.rows));
+                    c.size = Some(proto::clamp_size(r.cols, r.rows));
                     c.prev = None;
                 }
                 self.fit_size();

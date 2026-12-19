@@ -1418,8 +1418,14 @@ fn detail_lines(d: &Data, n: &Node) -> Vec<Line<'static>> {
         } else {
             "已结束"
         };
+        // Taken over = keys go to its terminal from the pane below, not to Captain (#250).
+        let in_term = if r.taken_over && live(r) {
+            " · 你在它的终端里"
+        } else {
+            ""
+        };
         out.push(Line::styled(
-            format!("run {} · {} · {state}", r.role, r.model),
+            format!("run {} · {} · {state}{in_term}", r.role, r.model),
             dim(),
         ));
     }

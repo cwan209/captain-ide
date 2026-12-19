@@ -52,6 +52,9 @@ pub struct NeedsYou {
     /// `t` pressed once on this node: a second `t` starts the verifier (a run that costs money,
     /// so stray typing on the page only asks).
     pub verify_armed: Option<String>,
+    /// `y` pressed once on this permission (its ask id): a second `y` allows it, so text typed
+    /// into the wrong pane cannot approve an agent's permission (Luke 12/19, like plan approval).
+    pub allow_armed: Option<String>,
 }
 
 /// Where an ask sits in the review: `2/3` of its tree, and which tree of how many.
@@ -130,7 +133,7 @@ pub fn hints(d: &Data, n: &Node, a: &Ask) -> String {
             } else {
                 ""
             };
-            format!("y 允许  n 拒绝并说明{route}")
+            format!("y y 允许  n 拒绝并说明{route}")
         }
         "verify_fail" => "t 重验  a 回答  x 不处理".into(),
         _ => "a 回答  x 不处理".into(),
@@ -228,9 +231,11 @@ impl NeedsYou {
         }
         let KeyCode::Char(c) = k.code else {
             self.verify_armed = None;
+            self.allow_armed = None;
             return (k.code == KeyCode::Enter).then_some(Effect::FocusAgent);
         };
         let armed = self.verify_armed.take();
+        let allow_armed = self.allow_armed.take();
         let ask = self.card_ask(d, sel).cloned();
         let title = sel.title.clone();
         Some(match (c, ask) {
@@ -267,11 +272,18 @@ impl NeedsYou {
                     None => Effect::error(vec!["这个 ask 没有可接管的终端".into()]),
                 }
             }
-            ('y', Some(a)) if a.kind == "permission" => Effect::call(
-                "允许",
-                "ask.decide",
-                json!({"id": a.id, "decision": "allow"}),
-            ),
+            ('y', Some(a)) if a.kind == "permission" => {
+                if allow_armed.as_deref() == Some(a.id.as_str()) {
+                    Effect::call(
+                        "允许",
+                        "ask.decide",
+                        json!({"id": a.id, "decision": "allow"}),
+                    )
+                } else {
+                    self.allow_armed = Some(a.id);
+                    Effect::info("再按一次 y 允许（按别的键取消）")
+                }
+            }
             ('n', Some(a)) if a.kind == "permission" => {
                 self.input = Some(Input {
                     kind: InputKind::Deny,
@@ -754,6 +766,16 @@ mod tests {
         assert!(out.contains("touch approved.txt"), "{out}");
         assert!(out.contains("y 允许  n 拒绝并说明"), "{out}");
         assert!(!out.contains("r 转给"), "no leader, no r: {out}");
+        // One y only asks; another key in between cancels it.
+        assert_eq!(
+            ny.key(&d, &t2, "t_1", &key('y')),
+            Some(Effect::info("再按一次 y 允许（按别的键取消）"))
+        );
+        ny.key(&d, &t2, "t_1", &key('e'));
+        assert!(matches!(
+            ny.key(&d, &t2, "t_1", &key('y')),
+            Some(Effect::Notice { .. })
+        ));
         let Some(Effect::Call { method, params, .. }) = ny.key(&d, &t2, "t_1", &key('y')) else {
             panic!("allow")
         };

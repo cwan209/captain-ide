@@ -1,6 +1,7 @@
 //! What every domain shares: settings, clock, bus, phase, shutdown, and the plugs other crates fill
 //! (event log and scope lookups from captain-core, run tokens and terminals from the runs domain).
 
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -88,10 +89,18 @@ impl Runtime {
             &config.spool_dir,
             &config.logs_dir,
         ] {
-            std::fs::create_dir_all(dir).map_err(|e| {
-                CaptainError::new(ErrorCode::Internal, format!("mkdir {}: {e}", dir.display()))
-            })?;
+            private_dir(dir)?;
         }
+        // A home made by an older build (0755) is tightened too: it holds the database,
+        // the user key and the runs' logs.
+        std::fs::set_permissions(&config.home, std::fs::Permissions::from_mode(0o700)).map_err(
+            |e| {
+                CaptainError::new(
+                    ErrorCode::Internal,
+                    format!("chmod {}: {e}", config.home.display()),
+                )
+            },
+        )?;
         let user_key = UserKey::load_or_create(&config.user_key_path)?;
         Ok(Self::with_key(config, clock, user_key))
     }
@@ -208,6 +217,17 @@ impl Runtime {
         self.terminals
             .get_or_init(|| Arc::new(NoTerminals) as Arc<dyn TerminalHost>)
     }
+}
+
+/// Creates `dir` and its missing parents as 0700, as TS did: only the user reads a home.
+fn private_dir(dir: &std::path::Path) -> Result<(), CaptainError> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| {
+            CaptainError::new(ErrorCode::Internal, format!("mkdir {}: {e}", dir.display()))
+        })
 }
 
 fn twice(what: &str) -> CaptainError {
