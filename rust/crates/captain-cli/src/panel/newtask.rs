@@ -13,8 +13,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use serde_json::{Value, json};
-use unicode_width::UnicodeWidthStr;
 
+use super::edit;
 use super::sidebar::error_lines;
 use super::{enter, io_err};
 use crate::app::connect;
@@ -33,6 +33,8 @@ pub enum Step {
 pub struct Form {
     pub step: Step,
     pub text: String,
+    /// Cursor, a byte offset into `text`.
+    pub cur: usize,
     pub error: Option<String>,
 }
 
@@ -52,6 +54,7 @@ impl Default for Form {
         Self {
             step: Step::Title,
             text: String::new(),
+            cur: 0,
             error: None,
         }
     }
@@ -63,18 +66,6 @@ impl Form {
         match k.code {
             KeyCode::Char('c') if ctrl => Next::Quit,
             KeyCode::Esc => Next::Quit,
-            KeyCode::Char('u') if ctrl => {
-                self.text.clear();
-                Next::Stay
-            }
-            KeyCode::Backspace => {
-                self.text.pop();
-                Next::Stay
-            }
-            KeyCode::Char(c) if !ctrl => {
-                self.text.push(c);
-                Next::Stay
-            }
             KeyCode::Enter => {
                 let text = self.text.trim().to_owned();
                 if text.is_empty() {
@@ -85,7 +76,10 @@ impl Form {
                     Step::Repo { title, .. } => Next::Create(title.clone(), Some(text)),
                 }
             }
-            _ => Next::Stay,
+            _ => {
+                edit::key(&mut self.text, &mut self.cur, k);
+                Next::Stay
+            }
         }
     }
 
@@ -102,16 +96,18 @@ impl Form {
                 format!("「{title}」在哪个仓库（{names}；- = 不用仓库）")
             }
         };
+        let room = usize::from(area.width.saturating_sub(4 + 2));
+        let (shown, at) = edit::view(&self.text, self.cur, room);
         let mut lines = vec![
             Line::styled(label, Style::default().add_modifier(Modifier::BOLD)),
-            Line::from(vec![Span::raw("> "), Span::raw(self.text.clone())]),
+            Line::from(vec![Span::raw("> "), Span::raw(shown)]),
             Line::raw(""),
         ];
         if let Some(e) = &self.error {
             lines.push(Line::styled(e.clone(), Style::default().fg(Color::Red)));
         }
         lines.push(Line::styled(
-            "⏎ 确定  Esc 取消",
+            "⏎ 确定  ←→ 移动光标  ^u 清空  Esc 取消",
             Style::default().fg(Color::DarkGray),
         ));
         let block = Block::default().borders(Borders::ALL).title(" 新主任务 ");
@@ -122,7 +118,7 @@ impl Form {
                 .block(block),
             area,
         );
-        let x = inner.x + 2 + u16::try_from(self.text.width()).unwrap_or(0);
+        let x = inner.x + 2 + u16::try_from(at).unwrap_or(0);
         f.set_cursor_position(Position::new(
             x.min(inner.right().saturating_sub(1)),
             inner.y + 1,

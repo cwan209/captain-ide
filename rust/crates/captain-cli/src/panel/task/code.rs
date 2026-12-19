@@ -276,14 +276,20 @@ impl View for CodeView {
         Effect::None
     }
 
-    fn hints(&self, _cx: &Cx<'_>) -> Vec<String> {
-        vec![
-            "↑↓ 选文件".into(),
-            "⏎ 看 diff".into(),
-            "u 刷新".into(),
-            "⚠ 多个子任务改过".into(),
-            "⏳ 未合并".into(),
-        ]
+    fn hints(&self, cx: &Cx<'_>) -> Vec<String> {
+        let mut h = vec!["↑↓ 选文件".into(), "⏎ 看 diff".into(), "u 刷新".into()];
+        // The legend only for marks on screen: always shown, it read like a live warning (#264).
+        let rows = self.rows_for(cx.sel);
+        if rows
+            .iter()
+            .any(|r| matches!(r, Row::File { status, .. } if status.contains('⚠')))
+        {
+            h.push("⚠ = 多个子任务改过".into());
+        }
+        if rows.iter().any(|r| matches!(r, Row::Pending { .. })) {
+            h.push("⏳ = 子任务未合并".into());
+        }
+        h
     }
 
     fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {

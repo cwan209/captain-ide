@@ -13,8 +13,10 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use serde_json::json;
 
 use super::{Cx, Effect};
+use crate::panel::edit;
 use crate::panel::model::{Ask, Data, Node};
 use crate::panel::wrap::{wrap_line, wrap_lines};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
@@ -40,6 +42,8 @@ pub struct Input {
     /// The ask answered, or the node messaged.
     pub target: String,
     pub text: String,
+    /// Cursor, a byte offset into `text`.
+    pub cur: usize,
 }
 
 #[derive(Debug, Default)]
@@ -242,6 +246,7 @@ impl NeedsYou {
                     kind: InputKind::Message,
                     target: sel.id.clone(),
                     text: String::new(),
+                    cur: 0,
                 });
                 Effect::None
             }
@@ -277,6 +282,7 @@ impl NeedsYou {
                     kind: InputKind::Deny,
                     target: a.id,
                     text: String::new(),
+                    cur: 0,
                 });
                 Effect::None
             }
@@ -294,6 +300,7 @@ impl NeedsYou {
                     kind: InputKind::Answer,
                     target: a.id,
                     text: String::new(),
+                    cur: 0,
                 });
                 Effect::None
             }
@@ -318,25 +325,20 @@ impl NeedsYou {
         };
         match k.code {
             KeyCode::Esc => self.input = None,
-            KeyCode::Backspace => {
-                input.text.pop();
-            }
             // Alt/Shift+Enter or Ctrl+J add a line; Enter sends.
             KeyCode::Enter
                 if k.modifiers
                     .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
             {
-                input.text.push('\n');
+                edit::insert(&mut input.text, &mut input.cur, "\n");
             }
             KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                input.text.push('\n');
-            }
-            KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                input.text.clear();
+                edit::insert(&mut input.text, &mut input.cur, "\n");
             }
             KeyCode::Enter => return self.submit(d),
-            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => input.text.push(c),
-            _ => {}
+            _ => {
+                edit::key(&mut input.text, &mut input.cur, k);
+            }
         }
         Effect::None
     }
@@ -571,8 +573,16 @@ fn body_of(d: &Data, a: &Ask) -> Vec<String> {
 /// The typed text, or while empty the hint as a placeholder in the input line: on the line above
 /// it covered the question being answered (#177).
 fn input_line(input: &Input) -> Line<'static> {
-    let text = input.text.replace('\n', " ⏎ ");
-    let mut spans = vec![Span::raw(format!("> {text}"))];
+    // The cursor is drawn as a reversed cell: this line has no terminal cursor of its own.
+    let cur = input.cur.min(input.text.len());
+    let (before, after) = input.text.split_at(cur);
+    let mut rest = after.graphemes(true);
+    let at = rest.next().unwrap_or(" ").replace('\n', "⏎");
+    let mut spans = vec![
+        Span::raw(format!("> {}", before.replace('\n', " ⏎ "))),
+        Span::styled(at, Style::default().add_modifier(Modifier::REVERSED)),
+        Span::raw(rest.collect::<String>().replace('\n', " ⏎ ")),
+    ];
     if input.text.is_empty() {
         let hint = match input.kind {
             InputKind::Deny => "拒绝的理由（可空）· enter 发送 · esc 取消",
@@ -830,7 +840,7 @@ mod tests {
         ny.key(&d, &t2, "t_1", &key('a'));
         let out = screen(&ny, &d, &t2, 50, 6);
         assert!(
-            out.contains("lint broke") && out.contains("> enter 发送"),
+            out.contains("lint broke") && out.contains(">  enter 发送"),
             "{out}"
         );
     }

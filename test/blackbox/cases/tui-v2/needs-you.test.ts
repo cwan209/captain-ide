@@ -168,7 +168,7 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write('a');
       const answering = card(await tui.waitFor('enter 发送 · esc 取消'));
       expect(answering).toMatch(/第[一二]个问题：用 [AB] 吗？/);
-      expect(answering).toContain('> enter 发送');
+      expect(answering).toContain('>  enter 发送');
       tui.write('用 A');
       tui.write('\r');
       await tui.waitFor('回答：好了');

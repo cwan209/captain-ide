@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
 
 use captain_client::CallOptions;
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -163,6 +163,12 @@ fn rows<'a>(d: &'a Data, expanded: &HashSet<String>) -> Vec<(usize, &'a Node)> {
 /// Error text, whole: message, hint, then each failing field on its own line.
 #[must_use]
 pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
+    if e.body.code == ErrorCode::DaemonUnavailable {
+        // The client's own English ("not connected to captaind") is not for the person (#264).
+        return vec![format!(
+            "{label}失败：没连上 captaind。页面上是断开前的数据，连上后会自动刷新。"
+        )];
+    }
     let mut lines = vec![format!("{label}失败：{}", e.body.message)];
     if let Some(h) = &e.body.hint {
         lines.push(format!("提示：{h}"));

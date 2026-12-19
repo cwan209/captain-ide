@@ -40,6 +40,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use serde_json::Value;
+
+use crate::panel::edit;
 use unicode_width::UnicodeWidthStr;
 
 use super::model::{Data, Node, icon_of};
@@ -224,6 +226,8 @@ struct Prompt {
     label: String,
     tag: String,
     text: String,
+    /// Cursor, a byte offset into `text`.
+    cur: usize,
     view: usize,
 }
 
@@ -328,11 +332,12 @@ impl Page {
             match k.code {
                 KeyCode::Esc => self.prompt = None,
                 // ⌥⏎ (or ^J) keeps a line break in multi-line fields; it is saved as one.
-                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => p.text.push_str(" ⏎ "),
-                KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    p.text.push_str(" ⏎ ");
+                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => {
+                    edit::insert(&mut p.text, &mut p.cur, " ⏎ ");
                 }
-                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => p.text.clear(),
+                KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    edit::insert(&mut p.text, &mut p.cur, " ⏎ ");
+                }
                 KeyCode::Enter => {
                     if let Some(p) = self.prompt.take() {
                         let sel = self.sel(d).to_owned();
@@ -348,13 +353,9 @@ impl Page {
                         self.apply(p.view, e, d, &mut out);
                     }
                 }
-                KeyCode::Backspace => {
-                    p.text.pop();
+                _ => {
+                    edit::key(&mut p.text, &mut p.cur, k);
                 }
-                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    p.text.push(c);
-                }
-                _ => {}
             }
             return out;
         }
@@ -535,6 +536,7 @@ impl Page {
                 self.prompt = Some(Prompt {
                     label,
                     tag,
+                    cur: initial.len(),
                     text: initial,
                     view,
                 });
@@ -614,9 +616,9 @@ impl Page {
         if let Some(p) = &self.prompt {
             let lead = format!("{}：", p.label);
             let room = (prompt_r.width as usize).saturating_sub(lead.width() + 1);
-            // Long input scrolls: the end, where the cursor is, stays visible.
-            let shown = tail(&p.text, room);
-            let x = prompt_r.x + u16::try_from(lead.width() + shown.width()).unwrap_or(0);
+            // Long input scrolls so the cursor stays visible.
+            let (shown, at) = edit::view(&p.text, p.cur, room);
+            let x = prompt_r.x + u16::try_from(lead.width() + at).unwrap_or(0);
             f.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled(lead, Style::default().add_modifier(Modifier::BOLD)),
@@ -678,7 +680,8 @@ impl Page {
         spans.extend(tabs);
         if let Some(root) = d.node(&self.root) {
             let right = progress_text(root);
-            let room = (r.width as usize).saturating_sub(col + 1 + right.width());
+            let offline = if d.loaded && !d.connected { 18 } else { 0 };
+            let room = (r.width as usize).saturating_sub(col + 1 + right.width() + offline);
             let title = fit(&format!("{} {}", icon_of(d, root), root.title), room);
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
@@ -687,14 +690,25 @@ impl Page {
             ));
             spans.push(Span::styled(right, dim()));
         }
+        if d.loaded && !d.connected {
+            // Without this, data from before the daemon went away reads as live (#264).
+            spans.push(Span::styled(
+                " · 未连接 captaind",
+                Style::default().fg(Color::Red),
+            ));
+        }
         f.render_widget(Paragraph::new(Line::from(spans)), r);
     }
 }
 
 fn draw_overlay(f: &mut Frame<'_>, o: &Overlay, r: Rect) {
+    // The keys on the frame itself: the overlay hides the page's own hint row's meaning (#264).
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(format!(" {} ", o.title));
+        .title(format!(" {} ", o.title))
+        .title_bottom(
+            Line::styled(" ↑↓ 滚动  空格 翻页  g/G 首尾  Esc 关 ", dim()).right_aligned(),
+        );
     let inner = block.inner(r);
     let lines: Vec<Line<'_>> = o
         .lines
@@ -740,21 +754,6 @@ pub fn progress_text(n: &Node) -> String {
         out.push_str(&tree::usd(n.badges.cost_usd, n.badges.cost_is_estimate));
     }
     out
-}
-
-/// The last `w` cells of `s`.
-fn tail(s: &str, w: usize) -> String {
-    let mut out: Vec<char> = Vec::new();
-    let mut used = 0;
-    for c in s.chars().rev() {
-        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + cw > w {
-            break;
-        }
-        used += cw;
-        out.push(c);
-    }
-    out.into_iter().rev().collect()
 }
 
 #[must_use]
@@ -988,7 +987,8 @@ impl Host {
                     self.waiting.push((label, reply, rx));
                     None
                 }
-                Err(e) => Some(error_lines(label.as_deref().unwrap_or(method), &e)),
+                // A fetch has no label; its method name means nothing to the person (#264).
+                Err(e) => Some(error_lines(label.as_deref().unwrap_or("读取"), &e)),
             },
             Out::OpenElsewhere { root, select } => match &self.mux {
                 Some(sock) => {

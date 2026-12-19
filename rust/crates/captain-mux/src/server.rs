@@ -125,6 +125,9 @@ struct Window {
     layout: Node,
     focus: PaneId,
     zoom: bool,
+    /// For a window a bound key opened: the pane it was opened from, shown again when the
+    /// window closes (`^b h` then `q` goes back where `^b h` was pressed, #264).
+    opener: Option<PaneId>,
 }
 
 #[allow(missing_debug_implementations)] // owns panes, which have no useful Debug
@@ -416,6 +419,7 @@ impl Server {
             };
             self.restored.extend(started);
             self.windows.push(Window {
+                opener: None,
                 name: sw.name,
                 tag: sw
                     .tag
@@ -890,6 +894,7 @@ impl Server {
         });
         let focus = leaves.first().map_or(0, |(id, _)| *id);
         self.windows.push(Window {
+            opener: None,
             name,
             tag,
             layout,
@@ -956,9 +961,13 @@ impl Server {
         if let Some(wi) = self.window_of(id) {
             let w = &mut self.windows[wi];
             if w.layout == Node::Leaf(id) {
-                self.windows.remove(wi);
+                let was_active = self.active == wi;
+                let opener = self.windows.remove(wi).opener;
                 if self.active > wi || self.active >= self.windows.len() {
                     self.active = self.active.saturating_sub(1);
+                }
+                if was_active && let Some(back) = opener.and_then(|p| self.window_of(p)) {
+                    self.select_window(back);
                 }
                 for c in self.clients.values_mut() {
                     c.prev = None;
@@ -1297,8 +1306,11 @@ impl Server {
         if let Some(from) = from {
             spec.env.insert("CAPTAIN_MUX_FROM".into(), from);
         }
+        let opener = self.focus();
         if let Err(e) = self.new_window(b.name, None, &LayoutSpec::Pane(spec), true) {
             log(&format!("binding: {e}"));
+        } else if let Some(w) = self.windows.last_mut() {
+            w.opener = Some(opener);
         }
     }
 
@@ -1622,22 +1634,63 @@ impl Server {
             );
         }
         let hint = if copying {
-            "hjkl/wb move  ^u ^d page  g G top/end  v V ^v select  y copy  q quit "
+            "hjkl/wb move  ^u ^d page  g G top/end  v V ^v select  y copy  q quit ".to_owned()
         } else {
-            "^b % \" split  ^b ←→ focus  ^b c new  ^b 0-9 window  ^b z zoom  ^b [ copy  ^b d detach "
+            self.keys_hint(frame.cols.saturating_sub(x + 1))
         };
-        let hint_w = crate::render::sat_u16(hint.chars().count());
+        let hint_w = crate::render::str_width(&hint);
         if frame.cols > x + hint_w + 1 {
             frame.text(
                 frame.cols - hint_w,
                 y,
-                hint,
+                &hint,
                 Style {
                     fg: Col::Idx(245),
                     ..base
                 },
             );
         }
+    }
+
+    /// The prefix keys, with the caller's bindings under their window names: a key that only
+    /// a binding opens (Captain's `^b h` 已归档) is otherwise found by no one (#264). When the
+    /// bar is short, zoom and copy go first, then the window and focus keys.
+    fn keys_hint(&self, room: u16) -> String {
+        let mut parts: Vec<(u8, String)> = vec![
+            (2, "^b % \" split".to_owned()),
+            (1, "^b ←→ focus".to_owned()),
+        ];
+        if !self.bindings.contains_key(&'c') {
+            parts.push((3, "^b c new".to_owned()));
+        }
+        for (k, b) in &self.bindings {
+            parts.push((3, format!("^b {k} {}", b.name.as_deref().unwrap_or("open"))));
+        }
+        parts.push((1, "^b 0-9 window".to_owned()));
+        parts.push((0, "^b z zoom".to_owned()));
+        parts.push((0, "^b [ copy".to_owned()));
+        parts.push((3, "^b d detach".to_owned()));
+        let join = |ps: &[(u8, String)]| {
+            let mut h = ps
+                .iter()
+                .map(|(_, t)| t.as_str())
+                .collect::<Vec<_>>()
+                .join("  ");
+            h.push(' ');
+            h
+        };
+        for drop_below in 0..=3 {
+            let kept: Vec<(u8, String)> = parts
+                .iter()
+                .filter(|(p, _)| *p >= drop_below)
+                .cloned()
+                .collect();
+            let h = join(&kept);
+            if crate::render::str_width(&h) <= room || drop_below == 3 {
+                return h;
+            }
+        }
+        join(&parts)
     }
 
     fn outer_modes(&self) -> OuterModes {
