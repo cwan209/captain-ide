@@ -165,13 +165,22 @@ fn rows<'a>(d: &'a Data, expanded: &HashSet<String>) -> Vec<(usize, &'a Node)> {
     out
 }
 
+/// Marks a notice about the lost daemon: it goes away by itself once the panel is connected again.
+pub const OFFLINE: &str = "没连上 captaind";
+
+/// A notice that only said the daemon was gone is stale once the panel is connected again (#264).
+#[must_use]
+pub fn stale_offline(n: Option<&Notice>, d: &Data) -> bool {
+    d.connected && n.is_some_and(|n| n.lines.iter().any(|l| l.contains(OFFLINE)))
+}
+
 /// Error text, whole: message, hint, then each failing field on its own line.
 #[must_use]
 pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
     if e.body.code == ErrorCode::DaemonUnavailable {
         // The client's own English ("not connected to captaind") is not for the person (#264).
         return vec![format!(
-            "{label}失败：没连上 captaind。页面上是断开前的数据，连上后会自动刷新。"
+            "{label}失败：{OFFLINE}。页面上是断开前的数据，连上后会自动刷新。"
         )];
     }
     let mut lines = vec![format!("{label}失败：{}", e.body.message)];
@@ -212,6 +221,9 @@ pub fn error_lines(label: &str, e: &CaptainError) -> Vec<String> {
 impl Sidebar {
     /// Desktop notifications for what changed in `d` (the host writes them to the terminal).
     pub fn notifications(&mut self, d: &Data) -> Vec<String> {
+        if stale_offline(self.notice.as_ref(), d) {
+            self.notice = None;
+        }
         self.watch.update(d)
     }
 
@@ -900,6 +912,23 @@ mod tests {
             connected: true,
             ..Data::default()
         }
+    }
+
+    #[test]
+    fn an_offline_notice_goes_once_connected_again() {
+        let mut d = data();
+        let mut s = Sidebar::default();
+        let e = CaptainError::new(ErrorCode::DaemonUnavailable, "not connected to captaind");
+        s.notice = Some(Notice {
+            lines: error_lines("归档", &e),
+            error: true,
+        });
+        d.connected = false;
+        s.notifications(&d);
+        assert!(s.notice.is_some());
+        d.connected = true;
+        s.notifications(&d);
+        assert_eq!(s.notice, None);
     }
 
     #[test]

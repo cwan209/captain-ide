@@ -309,6 +309,9 @@ impl Page {
 
     /// Lets the current view act on new state (and every view, so each tab is ready when shown).
     pub fn changed(&mut self, d: &Data) -> Vec<Out> {
+        if crate::panel::sidebar::stale_offline(self.notice.as_ref(), d) {
+            self.notice = None;
+        }
         let sel = self.sel(d).to_owned();
         let cx = Cx {
             data: d,
