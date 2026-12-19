@@ -400,7 +400,9 @@ impl Sidebar {
         } else {
             u16::try_from(asks.len().min(6) + 1).unwrap_or(7)
         };
-        let notice_h = self.notice.as_ref().map_or(0, |n| {
+        // The panel's own notice wins; otherwise a lost daemon says why here, in full (#261).
+        let notice = self.notice.clone().or_else(|| disconnected_notice(d));
+        let notice_h = notice.as_ref().map_or(0, |n| {
             let w = area.width.saturating_sub(2).max(1) as usize;
             let lines: usize = n.lines.iter().map(|l| l.width().div_ceil(w).max(1)).sum();
             u16::try_from(lines + 2)
@@ -431,7 +433,7 @@ impl Sidebar {
         if asks_h > 0 {
             draw_asks(f, d, &asks, asks_r);
         }
-        if let Some(n) = &self.notice {
+        if let Some(n) = &notice {
             let style = if n.error {
                 Style::default().fg(Color::Red)
             } else {
@@ -466,10 +468,8 @@ impl Sidebar {
         let title = if d.connected {
             " 主任务 ".to_owned()
         } else {
-            format!(
-                " 主任务 · 未连接 {} ",
-                d.error.as_deref().unwrap_or("captaind")
-            )
+            // 32 columns: the raw error was cut mid-word here; it goes to the notice instead.
+            " 主任务 · 未连接，重试中… ".to_owned()
         };
         let block = Block::default().borders(Borders::BOTTOM).title(title);
         let inner = block.inner(area);
@@ -507,10 +507,11 @@ impl Sidebar {
             }
             let unseen = self.watch.unseen.contains(&n.id);
             let line = task_line(d, n, *depth, (is_sel, open, unseen), inner.width as usize);
+            let base = if d.connected { Style::default() } else { dim() };
             let style = if is_sel {
-                Style::default().add_modifier(Modifier::REVERSED)
+                base.add_modifier(Modifier::REVERSED)
             } else {
-                Style::default()
+                base
             };
             f.render_widget(
                 Paragraph::new(line).style(style),
@@ -518,6 +519,17 @@ impl Sidebar {
             );
         }
     }
+}
+
+fn disconnected_notice(d: &Data) -> Option<Notice> {
+    if d.connected {
+        return None;
+    }
+    let mut lines = vec!["每秒自动重试，列表停在断开前".to_owned()];
+    if let Some(e) = &d.error {
+        lines.push(e.clone());
+    }
+    Some(Notice { lines, error: true })
 }
 
 fn dim() -> Style {
@@ -785,6 +797,25 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    // #261: the title showed "未连接 captaind is not", the English error cut at 32 columns.
+    #[test]
+    fn lost_daemon_says_so_in_chinese_and_shows_the_whole_error() {
+        let mut d = data();
+        d.connected = false;
+        d.error = Some("captaind is not running (no socket)".into());
+        let mut s = Sidebar::default();
+        let out = screen(&mut s, &d, 32, 14);
+        assert!(out.contains("未连接，重试中…"), "{out}");
+        assert!(
+            !out.lines().next().unwrap_or("").contains("is not"),
+            "{out}"
+        );
+        assert!(
+            out.contains("is not running"),
+            "full error in the notice: {out}"
+        );
     }
 
     #[test]
