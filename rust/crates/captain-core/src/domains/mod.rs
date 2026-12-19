@@ -1,6 +1,7 @@
 //! One module per domain, as `packages/core/src/domains`.
 
 pub mod asks;
+pub mod browser;
 pub mod captain;
 pub mod cleanup;
 pub mod comments;

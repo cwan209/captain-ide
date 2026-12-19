@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::types::SandboxSpec;
 
 /// Top-level entries of the Captain home an agent may never write (worktrees/ is the exception).
-const CAPTAIN_HOME_ENTRIES: [&str; 19] = [
+const CAPTAIN_HOME_ENTRIES: [&str; 20] = [
     "user.key",
     "config.json",
     "connectors.json",
@@ -28,6 +28,8 @@ const CAPTAIN_HOME_ENTRIES: [&str; 19] = [
     "fixtures",
     "secrets",
     "skills",
+    // The shared browser's profiles hold the person's logins (§20.4).
+    "browser",
 ];
 
 /// Files in the person's home that would run code or change Claude for everyone if written.
@@ -76,7 +78,11 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
         join(&s.captain_home, &["bin", "captain-keychain"]),
     ];
     secrets.extend(s.secret_files.iter().flatten().cloned());
-    let dirs = vec![join(&s.captain_home, &["secrets"])];
+    // The browser profiles: cookies of whatever the person signed in to (§20.4).
+    let dirs = vec![
+        join(&s.captain_home, &["secrets"]),
+        join(&s.captain_home, &["browser"]),
+    ];
     let mut deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
         .iter()
         .map(|e| join(&s.captain_home, &[e]))

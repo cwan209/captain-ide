@@ -56,6 +56,16 @@ export const EVENT_TYPES = [
   /** A subscription matched a change and its actions ran (or were held for coalescing). */
   'subscription.fired',
   'daemon.started',
+  /**
+   * The shared browser (§20), entity: the tree's top-level task. Payload { tabId, url, … }:
+   * opened/closed a tab, acted (action: click | type | goto | back | reload, never the typed text),
+   * control_changed { control }, hosts_changed { allowHosts }.
+   */
+  'browser.opened',
+  'browser.acted',
+  'browser.closed',
+  'browser.control_changed',
+  'browser.hosts_changed',
 ] as const;
 
 export const EventTypeSchema = z.enum(EVENT_TYPES);

@@ -28,6 +28,7 @@ pub use backup::{
 };
 pub use db::{MIGRATIONS, Migration, OpenOptions};
 pub use domains::asks::{AskListParams, AskTreesResult, CreateAskParams, PermissionAsk};
+pub use domains::browser::{BROWSER_EVENTS, BrowserRecordParams, BrowserRecorded};
 pub use domains::captain::{AddMessageParams, CaptainHistoryParams, CheckpointParams, Page};
 pub use domains::cleanup::{CleanupItem, CleanupItemKind, CleanupJob, CleanupResult, CleanupState};
 pub use domains::comments::{AddCommentParams, CommentListParams, locate as locate_quote};
