@@ -264,7 +264,7 @@ impl ReviewCard {
     pub fn view(&self, cx: &super::Cx<'_>) -> Option<CardView> {
         let ask = self.ask(cx)?;
         Some(CardView {
-            title: "needs you · 计划评审".into(),
+            title: "等你 · 计划评审".into(),
             lines: card_lines(&self.feed.data, ask),
             keys: card_keys(ask),
         })

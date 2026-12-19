@@ -51,7 +51,7 @@ export async function runWebCheck(
       journey: 'Web version (light check)',
       title: 'A question waits on the person (`capi ask create`); answer it in the Needs you box',
       expect:
-        "The home page's Needs you box no longer shows the question asking which file to use, CONTRIBUTING.md or HACKING.md (it was answered), and the evidence shows that ask as answered. Other cards about the same task (e.g. a plan review) may still be there.",
+        "The home page's Needs you box no longer shows the question asking which file to use, CONTRIBUTING.md or HACKING.md (it was answered), and the evidence shows that ask as answered. Other cards (a plan review, or a question an agent asked about another subtask) may still be there; only the CONTRIBUTING.md-or-HACKING.md question must be gone.",
     },
     ['web-open'],
     async (ctx) => {
