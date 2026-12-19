@@ -122,10 +122,10 @@ pub(super) fn detail_lines(d: &Data, n: &Node) -> Vec<Line<'static>> {
 }
 
 /// `PASS 2/2 · 草稿 · worker · sonnet · high · 大小 M · 1/3 · $0.25 · 仓库 x`.
-/// A verdict whose verifier changed the worktree reads void, not PASS (#304).
+/// A verdict whose worktree changed under the check reads void, not PASS (#304).
 fn verdict_of(d: &Data, n: &Node) -> Option<String> {
     if voided(d, &n.id) {
-        return Some("验收作废（verifier 改了工作区）".into());
+        return Some("验收作废（验收时工作区变了）".into());
     }
     verdict_text(n)
 }
