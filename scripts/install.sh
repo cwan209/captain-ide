@@ -1,24 +1,28 @@
 #!/bin/sh
-# Captain installer (docs/TECH_DESIGN.md §7.8). Everything goes under your home directory: no sudo,
-# no DMG. Safe to run again: that upgrades or repairs.
+# Captain installer, v2 (docs/proposals/V2-RUST.md; TECH_DESIGN §7.8). One Rust binary, everything
+# under your home directory: no sudo, no Node. Safe to run again: that upgrades or repairs.
 #
 #   curl -fsSLO https://github.com/cwan209/captain-ide/releases/latest/download/install.sh
 #   less install.sh && sh install.sh
 #
-# While the repository is private, anonymous downloads fail. Then either:
+# Where anonymous downloads fail:
 #   sh install.sh                      # uses `gh` if it is installed and signed in
-#   sh install.sh --from captain-darwin-arm64.tar.gz   # a tarball copied over (its .sig next to it)
+#   sh install.sh --from captain-darwin-arm64.tar.gz   # a tarball copied over, its .sshsig next to it
 #
 # Options:
-#   --from <tarball>     install this file; <tarball>.sig must sit next to it
+#   --from <tarball>     install this file; <tarball>.sshsig (or .sig, see below) must sit next to it
 #   --version <tag>      a release tag instead of the newest (stable if any, else prerelease)
 #   --workspace <dir>    the repository Captain works in (passed to the daemon)
 #   --no-launchd         install files only; do not register or start the daemon
-#   --no-desktop         ignored (kept so old commands still work; there is no desktop app)
 #
-# What it does: download the pinned Node and check its SHA-256 → get the Captain tarball and its
-# signature → check the Ed25519 signature with that Node → unpack to ~/.captain/daemon/<hash>/ →
-# point ~/.captain/daemon/current at it → ~/.local/bin/capi → `capi daemon install` → `capi status`.
+# What it does: get the tarball and its signature → check the Ed25519 signature with
+# `ssh-keygen -Y verify` (OpenSSH 8.1+, on every current Mac and Linux) → unpack to
+# ~/.captain/daemon/<hash>/ → point ~/.captain/daemon/current at it → ~/.local/bin/capi →
+# `capi daemon install` (a LaunchAgent running `capi daemon run`) → `capi status`.
+#
+# The signature: <tarball>.sshsig is the release key's signature in OpenSSH's envelope. Only when
+# that file is missing (an update started by an older capi that fetched only the raw .sig) does it
+# check <tarball>.sig with a Node that is already there (a v1 install's pinned one, or `node`).
 #
 # The whole script is one function called on the last line, so a cut-off download runs nothing.
 
@@ -26,12 +30,9 @@ captain_install() {
   set -eu
 
   REPO="cwan209/captain-ide"
-  # Release signing key (offline Ed25519, §7.8). Changing it is a security-relevant change.
+  # Release signing key (offline Ed25519, §7.8), SPKI DER in base64. Changing it is a
+  # security-relevant change; the SSH form used below is derived from it.
   PUBKEY="MCowBQYDK2VwAyEAJppXOyCRttCcuD5FHUOU2jbYEpNFksr2cMW1wBEEgNU="
-  NODE_VERSION="v22.22.0"
-  # From https://nodejs.org/dist/v22.22.0/SHASUMS256.txt
-  NODE_SHA_darwin_arm64="5ed4db0fcf1eaf84d91ad12462631d73bf4576c1377e192d222e48026a902640"
-  NODE_SHA_darwin_x64="5ea50c9d6dea3dfa3abb66b2656f7a4e1c8cef23432b558d45fb538c7b5dedce"
 
   say() { printf '%s\n' "captain: $*"; }
   die() {
@@ -50,13 +51,14 @@ captain_install() {
       --workspace) workspace="${2:?--workspace needs a directory}"; shift 2 ;;
       --no-launchd) launchd=0; shift ;;
       --no-desktop) shift ;;
-      -h | --help) sed -n '2,24p' "$0" 2>/dev/null || true; return 0 ;;
+      -h | --help) sed -n '2,27p' "$0" 2>/dev/null || true; return 0 ;;
       *) die "unknown option $1" ;;
     esac
   done
 
   case "$(uname -s)" in
     Darwin) os=darwin ;;
+    # No launchd on Linux: run `capi daemon run` yourself (or under systemd).
     Linux) os=linux; launchd=0 ;;
     *) die "unsupported system $(uname -s)" ;;
   esac
@@ -74,101 +76,114 @@ captain_install() {
   mkdir -p "$work"
   trap 'rm -rf "$work"' EXIT INT TERM
 
-  sha256() {
-    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
-    else sha256sum "$1" | cut -d' ' -f1; fi
-  }
-
-  # Tests only: an existing Node and a throwaway key. Never set these for a real install.
+  # Tests only: a throwaway key. Never set this for a real install.
   if [ "${CAPTAIN_INSTALL_TEST:-}" = 1 ]; then
-    node="${CAPTAIN_INSTALL_TEST_NODE:?}"
     PUBKEY="${CAPTAIN_INSTALL_TEST_PUBKEY:?}"
-    say "TEST MODE: using $node and a test signing key"
-  else
-    [ "$os" = darwin ] || die "only macOS installs download Node; Linux is for tests"
-    node_name="node-$NODE_VERSION-$os-$arch"
-    node_dir="$home/runtime/$node_name"
-    node="$node_dir/bin/node"
-    if [ ! -x "$node" ]; then
-      eval "want=\$NODE_SHA_${os}_${arch}"
-      say "downloading Node $NODE_VERSION"
-      curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/$node_name.tar.gz" -o "$work/node.tar.gz"
-      got=$(sha256 "$work/node.tar.gz")
-      [ "$got" = "$want" ] || die "Node download has SHA-256 $got, expected $want"
-      mkdir -p "$home/runtime"
-      tar -xzf "$work/node.tar.gz" -C "$work"
-      rm -rf "$node_dir"
-      mv "$work/$node_name" "$node_dir"
-    fi
+    say "TEST MODE: using a test signing key"
   fi
-  "$node" --version >/dev/null 2>&1 || die "$node does not run"
 
-  # The Captain tarball and its signature.
+  # The Captain tarball and its signature(s).
   if [ -n "$from" ]; then
     [ -f "$from" ] || die "$from not found"
-    [ -f "$from.sig" ] || die "$from.sig not found: the signature must sit next to the tarball"
+    [ -f "$from.sshsig" ] || [ -f "$from.sig" ] \
+      || die "$from.sshsig not found: the signature must sit next to the tarball"
     cp "$from" "$work/captain.tar.gz"
-    cp "$from.sig" "$work/captain.tar.gz.sig"
+    if [ -f "$from.sshsig" ]; then cp "$from.sshsig" "$work/captain.tar.gz.sshsig"; fi
+    if [ -f "$from.sig" ]; then cp "$from.sig" "$work/captain.tar.gz.sig"; fi
   else
     asset="captain-$os-$arch.tar.gz"
     if [ -z "$version" ]; then
-      # GitHub's releases/latest skips prereleases, and so far every release is one. Take the newest
-      # stable release, else the newest prerelease (the same rule as `capi self-update`).
-      pick='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const l=JSON.parse(s).filter(r=>!r.draft);const r=l.find(r=>!r.prerelease)||l[0];if(!r)process.exit(1);console.log(r.tag_name)})'
-      version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=20" 2>/dev/null \
-        | "$node" -e "$pick") \
-        || version=$(gh api "repos/$REPO/releases?per_page=20" 2>/dev/null | "$node" -e "$pick") \
-        || die "could not find a release of $REPO; pass --version <tag> or --from <tarball>"
-      case "$version" in *[!A-Za-z0-9._-]* | '') die "unexpected release tag $version" ;; esac
+      # GitHub's releases/latest skips prereleases. Take the newest stable release, else the newest
+      # prerelease (the same rule as `capi self-update`). No JSON parser here: cut the answer at
+      # every "tag_name" (one per release; assets have none), so each piece holds one release's tag
+      # and its draft/prerelease flags, which follow the tag in the API's objects.
+      pick() {
+        tr -d '\n' | awk '{ gsub(/"tag_name": */, "\n"); print }' | awk 'NR > 1 {
+            tag = $0; sub(/^"/, "", tag); sub(/".*/, "", tag)
+            if ($0 ~ /"draft": *true/) next
+            if ($0 ~ /"prerelease": *false/) { print tag; found = 1; exit }
+            if (pre == "") pre = tag
+          }
+          END { if (!found && pre != "") print pre }'
+      }
+      version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=20" 2>/dev/null | pick) || true
+      if [ -z "$version" ] && command -v gh >/dev/null 2>&1; then
+        version=$(gh api "repos/$REPO/releases?per_page=20" 2>/dev/null | pick) || true
+      fi
+      [ -n "$version" ] || die "could not find a release of $REPO; pass --version <tag> or --from <tarball>"
+      case "$version" in *[!A-Za-z0-9._-]*) die "unexpected release tag $version" ;; esac
       say "newest release: $version"
     fi
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
       say "downloading $asset with gh"
-      gh release download "$version" -R "$REPO" -p "$asset" -p "$asset.sig" -D "$work" \
+      gh release download "$version" -R "$REPO" -p "$asset" -p "$asset.sshsig" -D "$work" \
         || die "gh could not download $asset"
     else
       base="https://github.com/$REPO/releases/download/$version"
       say "downloading $asset"
       curl -fsSL "$base/$asset" -o "$work/$asset" \
-        || die "download of $asset ($version) failed; where github.com is blocked, copy the tarball and its .sig over and use --from"
-      curl -fsSL "$base/$asset.sig" -o "$work/$asset.sig" || die "signature download failed"
+        || die "download of $asset ($version) failed; where github.com is blocked, copy the tarball and its .sshsig over and use --from"
+      curl -fsSL "$base/$asset.sshsig" -o "$work/$asset.sshsig" || die "signature download failed"
     fi
     mv "$work/$asset" "$work/captain.tar.gz"
-    mv "$work/$asset.sig" "$work/captain.tar.gz.sig"
+    mv "$work/$asset.sshsig" "$work/captain.tar.gz.sshsig"
   fi
 
-  # Verify before unpacking anything. macOS tools can't check Ed25519 reliably; the pinned Node can.
-  "$node" -e '
-    const c = require("node:crypto"), fs = require("node:fs");
-    const [pub, file] = process.argv.slice(1);
-    const key = c.createPublicKey({ key: Buffer.from(pub, "base64"), format: "der", type: "spki" });
-    const sig = Buffer.from(fs.readFileSync(file + ".sig", "utf8").trim(), "base64");
-    process.exit(c.verify(null, fs.readFileSync(file), key, sig) ? 0 : 1);
-  ' "$PUBKEY" "$work/captain.tar.gz" || die "signature check FAILED: not installing this tarball"
+  # Verify before unpacking anything.
+  tgz="$work/captain.tar.gz"
+  if [ -f "$tgz.sshsig" ]; then
+    command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen not found; it checks the signature (OpenSSH 8.1+)"
+    # PUBKEY is SPKI DER: a fixed 12-byte Ed25519 header, then the 32-byte key. The SSH wire form
+    # of the same key is string("ssh-ed25519") string(key).
+    hdr=$(printf '%s' "$PUBKEY" | base64 --decode 2>/dev/null | head -c 12 | od -An -v -tx1 | tr -d ' \n')
+    [ "$hdr" = "302a300506032b6570032100" ] || die "the pinned signing key is not an Ed25519 key"
+    sshkey=$({
+      printf '\000\000\000\013ssh-ed25519\000\000\000\040'
+      printf '%s' "$PUBKEY" | base64 --decode | tail -c 32
+    } | base64 | tr -d '\n')
+    printf 'captain-release ssh-ed25519 %s\n' "$sshkey" >"$work/allowed_signers"
+    ssh-keygen -Y verify -f "$work/allowed_signers" -I captain-release -n captain-release \
+      -s "$tgz.sshsig" <"$tgz" >/dev/null 2>&1 \
+      || die "signature check FAILED: not installing this tarball"
+  else
+    node=""
+    for n in "$home"/runtime/node-*/bin/node "$(command -v node 2>/dev/null || true)"; do
+      if [ -n "$n" ] && [ -x "$n" ]; then node="$n"; break; fi
+    done
+    [ -n "$node" ] || die "$from.sshsig not found, and no Node to check the .sig with"
+    "$node" -e '
+      const c = require("node:crypto"), fs = require("node:fs");
+      const [pub, file] = process.argv.slice(1);
+      const key = c.createPublicKey({ key: Buffer.from(pub, "base64"), format: "der", type: "spki" });
+      const sig = Buffer.from(fs.readFileSync(file + ".sig", "utf8").trim(), "base64");
+      process.exit(c.verify(null, fs.readFileSync(file), key, sig) ? 0 : 1);
+    ' "$PUBKEY" "$tgz" || die "signature check FAILED: not installing this tarball"
+  fi
   say "signature OK"
 
   mkdir -p "$work/unpack"
-  tar -xzf "$work/captain.tar.gz" -C "$work/unpack"
+  tar -xzf "$tgz" -C "$work/unpack"
   set -- "$work"/unpack/captain-*
-  [ $# -eq 1 ] && [ -f "$1/BUILD_HASH" ] || die "unexpected tarball layout"
+  [ $# -eq 1 ] && [ -f "$1/BUILD_HASH" ] && [ -f "$1/bin/capi" ] || die "unexpected tarball layout"
   hash=$(cat "$1/BUILD_HASH")
   case "$hash" in *[!A-Za-z0-9-]* | '') die "bad build hash" ;; esac
+  chmod 755 "$1/bin/capi"
+  if [ "$os" = darwin ]; then
+    # Apple Silicon runs no unsigned native code; the linker's ad-hoc signature is enough (§7.8).
+    codesign --verify "$1/bin/capi" 2>/dev/null || codesign -s - -f "$1/bin/capi" 2>/dev/null \
+      || die "cannot sign $1/bin/capi"
+  fi
+  "$1/bin/capi" --help >/dev/null 2>&1 || die "the new capi does not run on this machine"
+
   dest="$home/daemon/$hash"
   mkdir -p "$home/daemon"
-  rm -rf "$dest"
-  mv "$1" "$dest"
-  ln -s "$node" "$dest/node"
-  # The tarball keeps the exec bit, but an unpacker that drops it breaks every pty (spike §10).
-  chmod 755 "$dest"/node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true
-  if [ "$os" = darwin ]; then
-    # Apple Silicon needs at least an ad-hoc signature on native code (§7.8).
-    for f in "$dest"/node_modules/*/prebuilds/*/*.node "$dest"/node_modules/*/prebuilds/*.node \
-      "$dest"/node_modules/node-pty/prebuilds/*/spawn-helper; do
-      [ -e "$f" ] || continue
-      codesign --verify "$f" 2>/dev/null || codesign -s - -f "$f" 2>/dev/null \
-        || die "cannot sign $f"
-    done
+  # Reinstalling the build that is live: swap the directory, never delete it under the daemon.
+  if [ -e "$dest" ]; then
+    rm -rf "$dest.old"
+    mv "$dest" "$dest.old"
   fi
+  mv "$1" "$dest"
+  rm -rf "$dest.old"
 
   # Switch `current` with a rename so a running daemon never sees a half-switched link.
   ln -s "$dest" "$home/daemon/current.new"
@@ -184,8 +199,8 @@ CAPTAIN_HOME="$home" exec "$cur/bin/capi" "\$@"
 EOF
   chmod 755 "$bindir/capi.new"
   mv -f "$bindir/capi.new" "$bindir/capi"
-  # The CLI was called `cap` until 12/15 and clashed with other tools named cap. Remove our old
-  # shim, and only ours: the one that execs into this Captain home.
+  # The CLI was called `cap` until 12/15. Remove our old shim, and only ours: the one that execs
+  # into this Captain home.
   if [ -f "$bindir/cap" ] && grep -q "CAPTAIN_HOME=\"$home\" exec" "$bindir/cap" 2>/dev/null; then
     rm -f "$bindir/cap"
     say "removed the old $bindir/cap shim; the command is now capi"
@@ -194,9 +209,8 @@ EOF
 
   if [ "$launchd" = 1 ]; then
     # Through `current`, so a later upgrade only moves the link and restarts.
-    env CAPTAIN_HOME="$home" CAPTAIN_DAEMON_ENTRY="$cur/captaind.mjs" \
-      CAPTAIN_CAP_PATH="$cur/bin/capi" ${workspace:+"CAPTAIN_WORKSPACE=$workspace"} \
-      "$cur/bin/capi" daemon install
+    env CAPTAIN_HOME="$home" CAPTAIN_CAP_PATH="$cur/bin/capi" \
+      ${workspace:+"CAPTAIN_WORKSPACE=$workspace"} "$cur/bin/capi" daemon install
     i=0
     until CAPTAIN_HOME="$home" "$cur/bin/capi" status >/dev/null 2>&1; do
       i=$((i + 1))

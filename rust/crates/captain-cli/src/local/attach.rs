@@ -37,6 +37,38 @@ pub enum Input {
     Retarget,
 }
 
+/// What came while a line was typed in place of a terminal ([`Tty::typed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Typed {
+    Quiet,
+    Changed,
+    /// Enter: the line as typed.
+    Line(String),
+    Retarget,
+    Eof,
+}
+
+/// Applies raw key bytes to a one-line editor. Escape sequences (arrows, focus reports) are
+/// dropped whole; Enter ends the line, and what was pasted after it is dropped too.
+#[must_use]
+pub fn edit_line(line: &mut String, bytes: &[u8]) -> Typed {
+    if bytes.first() == Some(&0x1b) {
+        return Typed::Quiet;
+    }
+    for c in String::from_utf8_lossy(bytes).chars() {
+        match c {
+            '\r' | '\n' => return Typed::Line(std::mem::take(line)),
+            '\x7f' | '\x08' => {
+                line.pop();
+            }
+            '\x15' => line.clear(),
+            c if !c.is_control() => line.push(c),
+            _ => {}
+        }
+    }
+    Typed::Changed
+}
+
 /// How one attach ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
@@ -118,6 +150,17 @@ impl Tty {
         let mut out = std::io::stdout();
         let _ = write!(out, "\x1b[H\x1b[2J\x1b[2m{text}\x1b[0m");
         let _ = out.flush();
+    }
+
+    /// Wait up to `d` for typing in place of a terminal, editing `line` with what was typed.
+    #[must_use]
+    pub fn typed(&self, d: Duration, line: &mut String) -> Typed {
+        match self.rx.recv_timeout(d) {
+            Ok(Input::Eof) => Typed::Eof,
+            Ok(Input::Retarget) => Typed::Retarget,
+            Ok(Input::Bytes(b)) => edit_line(line, &b),
+            _ => Typed::Quiet,
+        }
     }
 
     /// Wait up to `d`, swallowing keys; false once input has closed.
@@ -331,6 +374,20 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_is_typed_edited_and_sent() {
+        use super::{Typed, edit_line};
+        let mut l = String::new();
+        assert_eq!(edit_line(&mut l, "先写测试x".as_bytes()), Typed::Changed);
+        assert_eq!(edit_line(&mut l, b"\x7f"), Typed::Changed);
+        assert_eq!(edit_line(&mut l, b"\x1b[I"), Typed::Quiet);
+        assert_eq!(l, "先写测试");
+        assert_eq!(edit_line(&mut l, b"\r"), Typed::Line("先写测试".into()));
+        assert!(l.is_empty());
+        let _ = edit_line(&mut l, b"abc\x15d");
+        assert_eq!(l, "d");
+    }
+
     use super::*;
 
     #[test]
