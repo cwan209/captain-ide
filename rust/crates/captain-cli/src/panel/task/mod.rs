@@ -48,8 +48,6 @@ use super::store::Store;
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 /// Two clicks on the same cell within this are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-/// Topics the page listens to beyond the store's own (task, run, ask), so views can refetch.
-const EXTRA_TOPICS: [&str; 0] = [];
 
 /// What a view asks the frame to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -804,7 +802,9 @@ impl Clicks {
 
 pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, CaptainError> {
     let mux = env.get("CAPTAIN_MUX_SOCKET").map(PathBuf::from);
-    let store = Store::start_with(env, &EXTRA_TOPICS);
+    // Comments, plans and verdicts are published as `task` events: the store's own topics carry
+    // them, and Data::bumps counts every event for views that fetch their own data.
+    let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
     execute!(
