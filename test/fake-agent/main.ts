@@ -98,7 +98,22 @@ class FakeAgent {
   /** Terminal output. Headless runs have no terminal: what the TUI would print is not sent. */
   out(text: string): void {
     if (this.headless) return;
-    process.stdout.write(text.replace(/\r?\n/g, '\r\n'));
+    try {
+      process.stdout.write(text.replace(/\r?\n/g, '\r\n'));
+    } catch (e) {
+      this.terminalGone(e);
+    }
+  }
+
+  /**
+   * A closed terminal (its daemon died) fails writes with EIO, thrown or emitted depending on the
+   * stream. An agent meant to outlive its terminal keeps working without it, as a real one that
+   * ignores SIGHUP does; any other agent dies of it.
+   */
+  terminalGone(e: unknown): void {
+    const closed = e instanceof Error && 'code' in e && e.code === 'EIO';
+    if (!closed || this.script.on_sighup !== 'ignore') throw e;
+    this.log({ t: 'terminal_gone' });
   }
 
   /** One stream-json line on stdout (headless only). */
@@ -919,6 +934,9 @@ async function main(): Promise<void> {
   });
   process.on('exit', (code) => {
     agent.log({ t: 'process_exit', code });
+  });
+  process.stdout.on('error', (e) => {
+    agent.terminalGone(e);
   });
   process.on('SIGHUP', onSignal);
   process.on('SIGTERM', onSignal);
