@@ -250,3 +250,67 @@ async fn startup_asks_once_about_orphans_and_deletes_nothing() {
     assert!(asks[0].body.contains(stray.to_str().unwrap()));
     assert!(stray.exists());
 }
+
+#[tokio::test]
+async fn plan_approve_and_pick_preview_without_side_effects() {
+    // §10.3: a dry run returns the would-be result; the review stays open, nothing is written.
+    let h = Harness::new(true).await;
+    let t = h
+        .ok(
+            "task.create",
+            json!({"title": "plan", "phase": "draft", "brief": "b", "acceptance": "a"}),
+        )
+        .await;
+    let root = t["task"]["id"].as_str().unwrap().to_owned();
+    let mut options = Vec::new();
+    for title in ["A", "B"] {
+        let o = h
+            .ok(
+                "task.create",
+                json!({"title": title, "parentId": root, "option": true, "phase": "draft"}),
+            )
+            .await;
+        options.push(o["task"]["id"].as_str().unwrap().to_owned());
+    }
+    let single = h
+        .ok(
+            "task.create",
+            json!({"title": "one", "phase": "draft", "brief": "b", "acceptance": "a"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    h.ok("plan.submit", json!({"id": single})).await;
+    let preview = |method: &'static str, id: String| {
+        let h = &h;
+        async move {
+            h.call_as(
+                &crate::caller::Caller::user(),
+                method,
+                json!({"id": id, "expectVersion": 0}),
+                CallOptions {
+                    dry_run: true,
+                    ..CallOptions::default()
+                },
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let picked = preview("plan.pick", options[0].clone()).await;
+    assert_eq!(picked["dropped"], json!([options[1]]));
+    let approved = preview("plan.approve", single.clone()).await;
+    assert_eq!(approved["task"]["phase"], "approved");
+    crate::testkit::settle().await;
+    let task = h.ok("task.get", json!({"id": single})).await;
+    assert_eq!(task["task"]["phase"], "draft");
+    assert_eq!(task["task"]["version"], 0);
+    for id in &options {
+        let o = h.ok("task.get", json!({"id": id})).await;
+        assert!(o["task"]["archivedAt"].is_null(), "{o}");
+    }
+    let asks = h.ok("ask.list", json!({"taskId": single})).await;
+    assert_eq!(asks["items"][0]["kind"], "plan_review");
+    assert_eq!(asks["items"][0]["state"], "open");
+}

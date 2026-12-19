@@ -1,12 +1,14 @@
-//! What the person types into an agent's terminal while they have taken it over goes on the task
-//! as a note (dogfood #302). Without it only that one agent heard it: the leader relayed the
+//! What the person says straight to an agent goes on its task as a note, so its leader and
+//! verifier hear it too (dogfood #302): before, only that one agent did; the leader relayed the
 //! verifier's "add the second example" that the person had just told the worker to drop, the
 //! worker refused the leader, and the leader asked the person what they had said.
+//!
+//! Two ways in: lines the person submits in a taken-over terminal (the supervisor rebuilds them
+//! from their keys, so the note is written at Enter, #343, and never for a prompt the daemon typed
+//! itself, #344), and messages they send with `capi run send` / the TUI message box.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use captain_adapters::AgentEvent;
 use captain_core::domains::tasks::LogParams;
 use captain_core::{Run, RunRole};
 use captain_protocol::CaptainError;
@@ -14,43 +16,36 @@ use tokio::sync::mpsc;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
-use crate::run_control::{AgentEventMsg, RunChanged};
+use crate::domains::verify::Verify;
+use crate::run_control::PersonTyped;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
 /// Starts every such note, so the verify brief and the leader can pick them out of the history.
 pub const TYPED_MARK: &str = "the person typed in the terminal of";
 
-/// Claude reports a prompt a moment after Enter; a hand-back right after it must not lose it.
-const HANDBACK_GRACE_MS: i64 = 5_000;
 const MAX_CHARS: usize = 2_000;
-
-#[derive(Debug)]
-enum Seen {
-    Input(String),
-    Changed { taken_over: bool, ended: bool },
-}
 
 #[derive(Debug, Default)]
 struct State {
-    /// Runs seen taken over → when they were handed back (`None` while still taken over).
-    handed_back: HashMap<String, Option<i64>>,
-    subs: Vec<Subscription>,
+    sub: Option<Subscription>,
 }
 
 #[derive(Debug)]
 pub struct TypedInputNotes {
     rt: Arc<Runtime>,
     store: Arc<Store>,
+    verify: Arc<Verify>,
     state: Mutex<State>,
 }
 
 impl TypedInputNotes {
     #[must_use]
-    pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, verify: Arc<Verify>) -> Arc<Self> {
         Arc::new(Self {
             rt,
             store,
+            verify,
             state: Mutex::new(State::default()),
         })
     }
@@ -59,64 +54,58 @@ impl TypedInputNotes {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn on_changed(&self, run_id: &str, taken_over: bool, ended: bool) {
-        let now = self.rt.clock.now_ms();
-        let mut st = self.lock();
-        if ended {
-            st.handed_back.remove(run_id);
-        } else if taken_over {
-            st.handed_back.insert(run_id.to_owned(), None);
-        } else if let Some(at) = st.handed_back.get_mut(run_id)
-            && at.is_none()
+    async fn on_typed(&self, m: &PersonTyped) {
+        if !m.sent && !worth_noting(&m.text) {
+            return;
+        }
+        let Ok(run) = self.store.query(|c| c.run_get(&m.run_id)).map(|r| r.run) else {
+            return;
+        };
+        let how = if m.sent { "message" } else { "take-over" };
+        note_person_words(&self.store, &run, &m.text, how);
+        // A worker the person is still directing is not ready to be judged (#343).
+        if let (RunRole::Worker, Some(task)) = (run.role, run.task_id.as_deref())
+            && let Err(err) = self.verify.person_spoke_to_worker(task).await
         {
-            *at = Some(now);
+            tracing::warn!(task, error = %err, "could not drop a check the person overtook");
         }
     }
+}
 
-    fn typed_by_person(&self, run: &Run) -> bool {
-        if run.taken_over {
-            return true;
-        }
-        let now = self.rt.clock.now_ms();
-        self.lock()
-            .handed_back
-            .get(&run.id)
-            .copied()
-            .flatten()
-            .is_some_and(|at| now - at <= HANDBACK_GRACE_MS)
+/// A permission dialog's answer ("1", "y") or a slash command is not something said about the
+/// work.
+fn worth_noting(text: &str) -> bool {
+    let t = text.trim();
+    t.chars().filter(|c| !c.is_whitespace()).count() >= 2
+        && !t.chars().all(|c| c.is_ascii_digit())
+        && !t.starts_with('/')
+}
+
+/// Logs what the person said to `run` on its task. Captain's terminal is its chat with the
+/// person, already the conversation.
+pub fn note_person_words(store: &Store, run: &Run, text: &str, how: &str) {
+    let text = text.trim();
+    let Some(task_id) = run.task_id.as_deref() else {
+        return;
+    };
+    if text.is_empty() || run.role == RunRole::Captain {
+        return;
     }
-
-    fn on_input(&self, run_id: &str, text: &str) {
-        let text = text.trim();
-        if text.is_empty() {
-            return;
-        }
-        let Ok(run) = self.store.query(|c| c.run_get(run_id)).map(|r| r.run) else {
-            return;
-        };
-        // Captain's terminal is its chat with the person: that is already the conversation.
-        if run.role == RunRole::Captain || !self.typed_by_person(&run) {
-            return;
-        }
-        let Some(task_id) = run.task_id.as_deref() else {
-            return;
-        };
-        let mut said: String = text.chars().take(MAX_CHARS).collect();
-        if said.len() < text.len() {
-            said.push('…');
-        }
-        let p = LogParams {
-            id: task_id.to_owned(),
-            kind: "note".into(),
-            text: format!(
-                "{TYPED_MARK} {} {} (take-over): {said}",
-                run.role.as_str(),
-                run.id
-            ),
-        };
-        if let Err(err) = self.store.command_as("user", |c, ctx| c.task_log(ctx, &p)) {
-            tracing::warn!(task = task_id, error = %err, "could not note what the person typed");
-        }
+    let mut said: String = text.chars().take(MAX_CHARS).collect();
+    if said.len() < text.len() {
+        said.push('…');
+    }
+    let p = LogParams {
+        id: task_id.to_owned(),
+        kind: "note".into(),
+        text: format!(
+            "{TYPED_MARK} {} {} ({how}): {said}",
+            run.role.as_str(),
+            run.id
+        ),
+    };
+    if let Err(err) = store.command_as("user", |c, ctx| c.task_log(ctx, &p)) {
+        tracing::warn!(task = task_id, error = %err, "could not note what the person said");
     }
 }
 
@@ -130,40 +119,23 @@ impl Domain for TypedInputNotes {
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
-        // One worker in bus order: a hand-back must not overtake the prompt typed before it.
-        let (tx, mut rx) = mpsc::unbounded_channel::<(String, Seen)>();
-        let tx2 = tx.clone();
-        let input = self.rt.bus.on(move |m: &AgentEventMsg| {
-            if let AgentEvent::UserInput { text, .. } = &m.event {
-                let _ = tx.send((m.run_id.clone(), Seen::Input(text.clone())));
-            }
-        });
-        let changed = self.rt.bus.on(move |RunChanged(run): &RunChanged| {
-            let seen = Seen::Changed {
-                taken_over: run.taken_over,
-                ended: run.state.is_terminal(),
-            };
-            let _ = tx2.send((run.id.clone(), seen));
+        // Off the supervisor's input path: a note is a database write.
+        let (tx, mut rx) = mpsc::unbounded_channel::<PersonTyped>();
+        let sub = self.rt.bus.on(move |m: &PersonTyped| {
+            let _ = tx.send(m.clone());
         });
         let me = Arc::clone(&self);
         tokio::spawn(async move {
-            while let Some((run_id, seen)) = rx.recv().await {
-                match seen {
-                    Seen::Input(text) => me.on_input(&run_id, &text),
-                    Seen::Changed { taken_over, ended } => {
-                        me.on_changed(&run_id, taken_over, ended);
-                    }
-                }
+            while let Some(m) = rx.recv().await {
+                me.on_typed(&m).await;
             }
         });
-        self.lock().subs = vec![input, changed];
+        self.lock().sub = Some(sub);
         Box::pin(async { Ok(()) })
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
-        let mut st = self.lock();
-        st.subs.clear();
-        st.handed_back.clear();
+        self.lock().sub = None;
         Box::pin(async {})
     }
 }
@@ -171,8 +143,7 @@ impl Domain for TypedInputNotes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::{Harness, settle};
-    use captain_core::domains::runs::UpdateRunParams;
+    use crate::testkit::{Harness, RunCall, settle};
     use captain_core::domains::tasks::HistoryParams;
     use serde_json::json;
 
@@ -189,32 +160,11 @@ mod tests {
         (h, t, run)
     }
 
-    fn take_over(h: &Harness, run: &str, on: bool) -> Run {
-        let p = UpdateRunParams {
-            id: run.to_owned(),
-            taken_over: Some(on),
-            ..UpdateRunParams::default()
-        };
-        let rec = h
-            .store
-            .command_as("user", |c, ctx| c.run_update(ctx, &p))
-            .unwrap()
-            .run
-            .run;
-        h.rt.bus.emit(&RunChanged(rec.clone()));
-        rec
-    }
-
     async fn typed(h: &Harness, run: &str, text: &str) {
-        h.rt.bus.emit(&AgentEventMsg {
+        h.rt.bus.emit(&PersonTyped {
             run_id: run.to_owned(),
-            ts: h.rt.clock.now_iso(),
-            event: AgentEvent::UserInput {
-                text: text.to_owned(),
-                msg_id: None,
-                mid_turn: false,
-                origin: None,
-            },
+            text: text.to_owned(),
+            sent: false,
         });
         settle().await;
     }
@@ -237,14 +187,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_the_person_types_while_taken_over_goes_on_the_task() {
+    async fn a_line_the_person_typed_goes_on_the_task_at_once() {
         let (h, t, run) = setup(RunRole::Worker).await;
-        typed(&h, &run.id, "before take-over: from Captain").await;
-        take_over(&h, &run.id, true);
         typed(&h, &run.id, "docs: one example is enough").await;
-        let n = notes(&h, &t);
         assert_eq!(
-            n,
+            notes(&h, &t),
             vec![format!(
                 "note: {TYPED_MARK} worker {} (take-over): docs: one example is enough",
                 run.id
@@ -253,24 +200,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_prompt_reported_just_after_hand_back_still_counts_and_later_ones_do_not() {
+    async fn dialog_answers_and_slash_commands_are_not_noted() {
         let (h, t, run) = setup(RunRole::Leader).await;
-        take_over(&h, &run.id, true);
-        settle().await;
-        take_over(&h, &run.id, false);
-        settle().await;
-        typed(&h, &run.id, "typed right before ^b up").await;
-        h.rt.clock.advance(HANDBACK_GRACE_MS + 1);
-        typed(&h, &run.id, "a relayed message after hand-back").await;
-        let n = notes(&h, &t);
-        assert_eq!(n.len(), 1, "{n:?}");
-        assert!(n[0].ends_with("typed right before ^b up"), "{n:?}");
+        for k in ["1", "2", "y", "12", "/compact"] {
+            typed(&h, &run.id, k).await;
+        }
+        assert!(notes(&h, &t).is_empty(), "{:?}", notes(&h, &t));
     }
 
     #[tokio::test]
-    async fn input_to_a_run_nobody_took_over_is_not_noted() {
+    async fn a_sent_message_is_noted_as_a_message() {
         let (h, t, run) = setup(RunRole::Worker).await;
-        typed(&h, &run.id, "a message Captain delivered").await;
-        assert!(notes(&h, &t).is_empty());
+        note_person_words(&h.store, &run, "use one example", "message");
+        assert_eq!(
+            notes(&h, &t),
+            vec![format!(
+                "note: {TYPED_MARK} worker {} (message): use one example",
+                run.id
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn speaking_to_a_worker_under_verification_drops_the_check_and_reopens_the_task() {
+        let h = Harness::new(true).await;
+        let t = h
+            .ok(
+                "task.create",
+                json!({"title": "t", "brief": "b", "acceptance": "1. ok"}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let worker = h.agent(RunRole::Worker, Some(&t));
+        let v = h.ok("task.get", json!({"id": t})).await["task"]["version"].clone();
+        h.call_as(
+            &worker,
+            "task.update",
+            json!({"id": t, "expectVersion": v, "patch": {"intent": "verify"}}),
+            crate::domain::CallOptions::default(),
+        )
+        .await
+        .unwrap();
+        let out = h.ok("task.verify", json!({"id": t})).await;
+        let verifier = out["verifierRunId"].as_str().unwrap().to_owned();
+        let worker_run = worker.run.unwrap().id;
+        typed(&h, &worker_run, "also rename the helper").await;
+        let task = h.store.query(|c| c.task_get(&t)).unwrap().task.task;
+        assert_eq!(task.intent, captain_core::TaskIntent::Todo);
+        let calls = h.runs.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, RunCall::Stop(id) if *id == verifier)),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|c| matches!(c, RunCall::Send(id, text) if *id == worker_run && text.contains("hand it over again"))),
+            "{calls:?}"
+        );
     }
 }

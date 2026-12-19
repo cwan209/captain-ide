@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use captain_adapters::{Origin, PermissionMode, RunPolicy};
 use captain_core::domains::asks::DismissParams;
@@ -23,7 +23,10 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod rework;
+
 use super::in_flight::{InFlightFile, Saved};
+use super::language::language_section;
 use super::shell::{CommandResult, shell_command};
 use super::verifier_model;
 use crate::bus::Subscription;
@@ -125,6 +128,9 @@ struct Panel {
     /// The worktree's HEAD and status when they started: a verifier must leave it as it was.
     before: String,
     retried: bool,
+    /// When the check began: a person's words to the worker shortly before it (#392) mean the
+    /// worker may still be acting on them.
+    started: Instant,
     /// Still starting the rest of the panel. Starts wait on each other (the start gate), so a fast
     /// verifier can answer before its peer exists; judging then would count one verdict as the
     /// panel's.
@@ -148,6 +154,8 @@ struct State {
     in_flight: HashMap<String, Flight>,
     /// Leaders told of a person's answer: the tasks to check again when their turn ends.
     after_turn_of: HashMap<String, Vec<String>>,
+    /// When the person last spoke to each task's worker (#392).
+    spoke: HashMap<String, Instant>,
     subs: Vec<Subscription>,
 }
 
@@ -257,6 +265,7 @@ impl Verify {
         self.supersede_fail_asks(&task.id)?;
         let worker = self.worker_of(&task.id)?;
         let place = self.worktrees.place(&task.id).await?;
+        self.merge_finished_kids(&task.id, &place).await;
         let (base_sha, repo) = match &place {
             TaskPlace::Git { base_sha, repo, .. } => (Some(base_sha.clone()), Some(repo.clone())),
             TaskPlace::Plain { .. } => (None, None),
@@ -309,7 +318,21 @@ impl Verify {
                 });
             }
         }
-        let brief = self.brief(task, base_sha.as_deref(), &commands)?;
+        // Dropped while the commands ran: the person spoke to the worker (#343).
+        if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands)) {
+            return Ok(VerifyOut {
+                verdict: None,
+                verifier_run_id: None,
+                verifier_run_ids: Vec::new(),
+            });
+        }
+        let mut brief = self.brief(task, base_sha.as_deref(), &commands)?;
+        if let Some(b) = &base_sha {
+            let lang = language_section(&self.worktrees, &task.id, place.path(), b).await;
+            if !lang.is_empty() {
+                brief = format!("{brief}\n\n{lang}");
+            }
+        }
         let runs = self.start_panel(&task.id, models, brief, false).await?;
         Ok(VerifyOut {
             verdict: None,
@@ -356,6 +379,7 @@ impl Verify {
         let task_id = task_id.to_owned();
         Box::pin(async move {
             let place = me.worktrees.place(&task_id).await?;
+            me.merge_finished_kids(&task_id, &place).await;
             let before = me.worktrees.state_of(&place).await;
             let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
             me.saved.set(
@@ -378,6 +402,7 @@ impl Verify {
                     brief: brief.clone(),
                     before,
                     retried,
+                    started: Instant::now(),
                     starting: true,
                 })),
             );
@@ -422,6 +447,19 @@ impl Verify {
             }
             Ok(started)
         })
+    }
+
+    /// A parent is verified once its last subtask is done, while that subtask's merge into the
+    /// parent's branch may still be running: the merge would move HEAD under the panel and void its
+    /// verdict. Merging here first (under the same per-parent lock) means the panel judges the
+    /// merged work and a late merge finds nothing left to do.
+    async fn merge_finished_kids(&self, task_id: &str, place: &TaskPlace) {
+        if !matches!(place, TaskPlace::Git { .. }) {
+            return;
+        }
+        if let Err(err) = self.worktrees.integrate(task_id).await {
+            tracing::warn!(task = task_id, error = %err, "could not merge finished subtasks before verifying");
+        }
     }
 
     #[allow(clippy::unused_self)]
@@ -757,6 +795,9 @@ impl Verify {
     async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
         if self.worktrees.state_of(&place).await != flight.before {
+            if self.worker_still_working(task_id, flight.started).await? {
+                return Ok(());
+            }
             // Undo it and check once more; a second offence, or a change that can't be undone
             // safely, goes to the person (#175).
             let restored = !flight.retried && self.worktrees.restore(&place, &flight.before).await;
@@ -851,6 +892,7 @@ impl Verify {
                     brief: String::new(),
                     before: saved.before.unwrap_or_default(),
                     retried: true,
+                    started: Instant::now(),
                     starting: false,
                 };
                 let out = self.judged(task_id, &panel).await;
@@ -875,7 +917,7 @@ impl Verify {
         self.stuck(
             task_id,
             format!(
-                "A verifier changed the worktree of {id} (its HEAD or files differ from when it started), so its verdict is void. Look at `git status` there, undo what it did, and verify again (`capi task verify {id}`)."
+                "The worktree of {id} changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at `git status` and `git log` there, undo what should not be there, and verify again (`capi task verify {id}`)."
             ),
         )
     }

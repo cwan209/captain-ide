@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::domains::runs::RunTrial;
-use crate::domains::tasks::load_task;
+use crate::domains::tasks::{load_task, write_change};
 use crate::error::{ErrorExt, OrInternal, conflict, not_found, validation};
-use crate::model::{Size, TrialCommands, TrialOutcome, TrialState, VerdictResult};
+use crate::model::{Size, Task, TrialCommands, TrialOutcome, TrialState, VerdictResult};
 use crate::sql::{execute, insert_row, object, query, resolve_id, scalar, select, select_one};
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result, json as js};
@@ -708,6 +708,16 @@ impl Core {
                 &[&trial.trial.id, &p.variant, &p.reason, &tx.now()],
             )?;
             let trial = load_trial(tx.conn, &trial.trial.id)?;
+            // The picked run is the task's result from here on (§21.2): its ★ run, as for a run
+            // picked among several.
+            let before = load_task(tx.conn, &trial.trial.task_id)?;
+            let after = Task {
+                picked_run_id: row.run_id.clone(),
+                version: before.version + 1,
+                updated_at: tx.now().to_owned(),
+                ..before.clone()
+            };
+            write_change(tx, "task.updated", &before, &after)?;
             let effort = row.effort.as_deref().map(|e| format!(":{e}")).unwrap_or_default();
             emit(
                 tx,

@@ -171,9 +171,15 @@ pub struct Worktrees {
     ensuring: Locks,
     /// Merges into one parent branch run one at a time.
     merging: Locks,
+    /// `git worktree` commands on one repository run one at a time: git reads every worktree's
+    /// admin directory, and one that another `worktree add` is still writing fails it (`failed to
+    /// read …/worktrees/<other>/commondir`) when two tasks start together.
+    admin: Locks,
     /// Told about a finished subtask that could not be merged (an ask, set at startup).
     on_merge_problem: OnceLock<OnMergeProblem>,
     reported: Mutex<HashSet<String>>,
+    /// How a new worktree is prepared (config.json `setup`), set at startup.
+    setup: OnceLock<SetupOf>,
 }
 
 impl std::fmt::Debug for Worktrees {
@@ -227,9 +233,16 @@ impl Worktrees {
             d: deps,
             ensuring: Mutex::default(),
             merging: Mutex::default(),
+            admin: Mutex::default(),
             on_merge_problem: OnceLock::new(),
             reported: Mutex::default(),
+            setup: OnceLock::new(),
         })
+    }
+
+    /// Set once at startup.
+    pub fn set_setup(&self, f: SetupOf) {
+        let _ = self.setup.set(f);
     }
 
     /// Set once at startup.
@@ -291,11 +304,28 @@ impl Worktrees {
     }
 
     async fn g(&self, cwd: &Path, args: &[&str]) -> Result<String, CaptainError> {
+        let _held = self.admin_turn(cwd, args).await;
         Ok(Box::pin(git_ok(cwd, args, &self.git_options(cwd))).await?)
     }
 
     async fn raw(&self, cwd: &Path, args: &[&str]) -> Output {
+        let _held = self.admin_turn(cwd, args).await;
         Box::pin(git(cwd, args, &self.git_options(cwd))).await
+    }
+
+    /// Held for one `git worktree …` command; other commands need none. Held only while one git
+    /// process runs, so it can never be held across another lock's wait.
+    async fn admin_turn(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        if args.first() != Some(&"worktree") {
+            return None;
+        }
+        let key = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+        let lock = lock_for(&self.admin, &key.to_string_lossy());
+        Some(lock.lock_owned().await)
     }
 
     fn store(&self) -> &Store {
@@ -516,6 +546,8 @@ impl Worktrees {
         };
         self.store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?;
+        self.prepare(task_id, Path::new(&path), repo_p, &base_sha)
+            .await;
         tracing::info!(task_id, path, branch, base_sha, "worktree ready");
         Ok(EnsuredWorktree {
             path,
@@ -593,13 +625,17 @@ fn percent_decode(s: &str) -> String {
 
 mod artifacts;
 mod cleanup;
+mod language;
 mod merge;
 mod pin;
+mod prepare;
 mod repos;
 mod state;
 
 pub use artifacts::ARTIFACTS;
+pub use language::{NOT_CHINESE_REPO, has_han};
 pub use pin::filter_overrides;
+pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
 pub use state::is_build_junk;
 

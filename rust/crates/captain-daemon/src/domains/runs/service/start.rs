@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use captain_adapters::claude_code::role_prompt::{TaskLanguage, task_language};
 use captain_adapters::{LaunchKind, LaunchPlan, Place, SandboxSpec, SpawnSpec};
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
 
 use super::super::policy::{with_role_rules, with_trial_rules};
+use crate::domains::git::NOT_CHINESE_REPO;
 use crate::run_control::StartRunRequest;
 use crate::supervisor::{self, StartResult};
 
@@ -57,23 +59,29 @@ impl Runs {
         })
     }
 
+    /// The directories whose trust the daemon may write: the ones it made.
+    pub(super) fn owned_dirs(&self) -> supervisor::trust::OwnedDirs {
+        supervisor::trust::OwnedDirs {
+            worktrees: self.opts.worktrees_dir.clone(),
+            artifacts: self.worktrees.as_ref().map(|w| w.artifacts_dir()),
+        }
+    }
+
     /// Claude would stop at its trust dialog in `dir` (TS `Supervisor.trustBlocked`): untrusted,
     /// and not a directory Captain made itself, whose trust the daemon may write.
     pub async fn trust_blocked(&self, dir: &str) -> bool {
-        use supervisor::trust::{
-            GrantOptions, TrustState, claude_trust, grant_claude_trust, is_captain_owned,
-        };
+        use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
         let Some(home) = self.opts.host_env.get("HOME").map(PathBuf::from) else {
             return false;
         };
         let dir = dir.to_owned();
-        let root = self.opts.worktrees_dir.clone();
+        let owned = self.owned_dirs();
         let backup_dir = self.opts.backups_dir.clone();
         tokio::task::spawn_blocking(move || {
             if claude_trust(&dir, &home) != TrustState::Untrusted {
                 return false;
             }
-            if !is_captain_owned(Path::new(&dir), &root) {
+            if !owned.contains(Path::new(&dir)) {
                 return true;
             }
             grant_claude_trust(
@@ -84,6 +92,27 @@ impl Runs {
                 },
             );
             claude_trust(&dir, &home) == TrustState::Untrusted
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// The person said yes to trusting `dir` for Claude (Captain's workspace card, #393): write
+    /// it, whoever owns the directory. True once Claude's config has it.
+    pub async fn grant_person_trust(&self, dir: &str) -> bool {
+        use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
+        let Some(home) = self.opts.host_env.get("HOME").map(PathBuf::from) else {
+            return false;
+        };
+        let dir = dir.to_owned();
+        let backup_dir = self.opts.backups_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let opts = GrantOptions {
+                home: home.clone(),
+                backup_dir,
+            };
+            grant_claude_trust(std::slice::from_ref(&dir), &opts);
+            claude_trust(&dir, &home) != TrustState::Untrusted
         })
         .await
         .unwrap_or(false)
@@ -209,7 +238,7 @@ impl Runs {
         {
             captain_env.insert("CAPTAIN_RECORD_FIXTURES".into(), "1".into());
         }
-        let spec = SpawnSpec {
+        let mut spec = SpawnSpec {
             run_id: id.clone(),
             role: agent_role(req.role),
             brief: req.brief.clone(),
@@ -248,6 +277,19 @@ impl Runs {
             captain_env,
             agent_path: self.opts.agent_path.clone(),
         };
+        // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
+        if req.role == RunRole::Worker
+            && !plain_place
+            && task_language(&req.brief) == TaskLanguage::Zh
+            && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
+            && w.repo_writes_chinese(t).await == Some(false)
+        {
+            let p = &mut spec.policy.append_prompt;
+            *p = Some(p.take().map_or_else(
+                || NOT_CHINESE_REPO.to_owned(),
+                |a| format!("{a}\n\n{NOT_CHINESE_REPO}"),
+            ));
+        }
         let plan = match adapter.plan(&spec) {
             Ok(p) => p,
             Err(e) => {
@@ -404,16 +446,14 @@ impl Runs {
             }
         };
         let home = PathBuf::from(home);
-        let root = self.opts.worktrees_dir.clone();
+        let owned = self.owned_dirs();
         let backup_dir = self.opts.backups_dir.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            use supervisor::trust::{
-                GrantOptions, TrustState, claude_trust, grant_claude_trust, is_captain_owned,
-            };
+            use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
             // As the precondition: only a definite "untrusted" is written.
             let missing: Vec<String> = dirs
                 .into_iter()
-                .filter(|d| is_captain_owned(Path::new(d), &root))
+                .filter(|d| owned.contains(Path::new(d)))
                 .filter(|d| claude_trust(d, &home) == TrustState::Untrusted)
                 .collect();
             if !missing.is_empty() {

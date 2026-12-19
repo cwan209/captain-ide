@@ -303,7 +303,7 @@ fn cas_load(conn: &Connection, r: &str, expect_version: i64) -> Result<Task> {
     Ok(task)
 }
 
-fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Result<()> {
+pub(crate) fn write_change(tx: &mut Tx<'_>, kind: &str, before: &Task, after: &Task) -> Result<()> {
     let Some((b, a)) = diff(&to_obj(before)?, &to_obj(after)?) else {
         return Ok(());
     };
@@ -1288,6 +1288,7 @@ impl Core {
                 &[&tasks_json],
             )?;
             execute(conn, "DELETE FROM trials WHERE task_id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
+            crate::domains::wiki::forget_tasks(conn, &tasks_json)?;
             execute(conn, "DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?1))", &[&tasks_json])?;
 
             let log_paths: Vec<String> = runs.iter().map(|r| r.log_path.clone()).collect();

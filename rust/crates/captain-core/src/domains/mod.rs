@@ -13,4 +13,5 @@ pub mod sources;
 pub mod tasks;
 pub mod trials;
 pub mod verdicts;
+pub mod wiki;
 pub mod worktrees;

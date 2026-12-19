@@ -401,6 +401,7 @@ p {
 }
 textarea,
 .new-task input,
+.new-task select,
 .message-form input {
   flex: 1;
   resize: vertical;
@@ -439,8 +440,13 @@ textarea,
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
-.new-task .error-line {
+.new-task .error-line,
+.new-task-run {
   flex-basis: 100%;
+}
+.new-task-run {
+  display: flex;
+  gap: 8px;
 }
 
 table.grid {
@@ -1135,6 +1141,16 @@ table.grid {
 .markdown {
   line-height: 1.55;
 }
+.markdown table {
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+}
 .markdown h1 {
   font-size: 18px;
   margin: 12px 0 6px;
@@ -1218,4 +1234,61 @@ table.grid {
 }
 .browser-canvas:focus {
   box-shadow: inset 0 0 0 2px var(--accent, #4c8bf5);
+}
+
+.wiki {
+  max-width: 900px;
+  padding: 16px 24px;
+}
+.wiki-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.wiki-search input {
+  flex: 1;
+}
+.wiki-list {
+  list-style: none;
+  padding: 0;
+}
+.wiki-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.wiki-list li.superseded a,
+.wiki-page.superseded h2 {
+  color: var(--faint);
+}
+.wiki-kind {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.wiki-snippet {
+  font-size: 13px;
+  margin-top: 2px;
+}
+.wiki-links {
+  list-style: none;
+  padding: 0;
+  font-size: 13px;
+}
+.banner.warn {
+  background: #2a2213;
+  color: #f0d6ad;
+  margin: 8px 0;
+}
+/* The TUI's task menu as buttons (TaskActions), under the title row. */
+.task-actions {
+  margin: 8px 0;
+}
+.task-actions .add-child {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.task-actions .add-child input {
+  flex: 1;
 }

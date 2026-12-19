@@ -2130,6 +2130,16 @@ Luke 的 workspace（`~/repos`）是一个装着多个仓库的目录，本身�
   ```json
   { "verify": { "commands": ["make check"], "repos": { "captain-ide": ["pnpm verify"], "api": ["go test ./..."] } } }
   ```
+- 新 worktree 的准备（12/19，dogfood #346：JS worktree 没有 node_modules 和 husky hooks，worker 到沙箱外装依赖，pre-commit 没跑）：
+  daemon 建好 worktree 后，(1) `core.hooksPath` 是相对路径、目录在人自己的 checkout 里有而 worktree 里没有（husky 的 `.husky/_`）时，
+  拷过去（只拷普通文件，拷完若出现在 git status 里就删掉）；(2) `setup.repos` 有这个仓库的命令就照跑（人写的，同 verify）；
+  否则按顶层 lockfile 跑包管理器安装，**关掉生命周期脚本**，并且只在决定安装行为的文件（package.json、各 lockfile、.npmrc、
+  .pnpmfile.cjs、.yarnrc*、.yarn/ 等，任意深度）和默认分支一样时才跑：daemon 在沙箱外，树的分支是 agent 写的（§22.5）。
+  改过就不装，记一条 task note 让 worker 自己装。`setup.auto: false` 关掉自动安装。每步结果写 task note，失败不影响 worktree。
+
+  ```json
+  { "setup": { "auto": true, "repos": { "web": ["pnpm install --frozen-lockfile"] } } }
+  ```
 
 ### 15.2 不用仓库的任务（12/17，Luke 同意）
 
@@ -2916,7 +2926,8 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 ### 21.4 预算和权限
 
 - **每个 trial 必须给预算**（`--budget`，单位美元）。daemon 把预算平分成每个变体的 `--max-budget-usd`；超了的变体标 `over_budget`
-  停掉，不影响其他变体。全局另有每天的实验预算上限（配置 `trials.dailyBudgetUsd`），用完了新的 trial 直接拒绝（退出码 7）。
+  停掉，不影响其他变体。Claude 只在一轮结束时检查 `--max-budget-usd`，所以变体可能多花一轮才停；每个变体的上限不能低于 $0.10
+  （12/19 实测：$0.025 的上限，sonnet 第一轮的缓存写入就花了 $0.045），花费按实际报。全局另有每天的实验预算上限（配置 `trials.dailyBudgetUsd`），用完了新的 trial 直接拒绝（退出码 7）。
 - 变体数上限默认 4。
 - 谁能发起：`user`；`captain`；`leader` 只能在自己的任务树里发起，且单次预算不超过配置的 `trials.agentMaxBudgetUsd`，
   超过的变成 ask 让 Luke 批准。worker 不能发起（防止递归实验）。`pick` 的权限同发起。

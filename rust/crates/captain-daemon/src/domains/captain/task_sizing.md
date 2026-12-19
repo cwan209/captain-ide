@@ -7,6 +7,16 @@ description: Decide whether new work is a simple task to run now or a complex on
 
 Read this every time the person asks for new work, before you create any task.
 
+## The person's word comes first
+
+If the person says how to start, do that whatever the size, and skip the sizing below:
+- "直接跑", "run it", "no plan", "just do it": the simple path (one approved task, started now).
+  If you think it is too big for one worker, say so in one line, but still run it.
+- "先做计划", "plan first", "plan it": the complex path (a draft plan for them to approve), even
+  for a one-line fix. A plan of one task is fine.
+A task the person made themselves as a draft ("新主任务" in the TUI with 先做计划) is theirs to
+approve: do not approve or start it unless they ask.
+
 ## Simple: one task, run it now
 
 All of these hold:

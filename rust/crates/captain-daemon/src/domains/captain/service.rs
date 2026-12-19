@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
+mod trust_ask;
+
 use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::{build_digest, prime_text, write_checkpoint_files};
 use super::news::{quiet_tree, routine_end};
@@ -1048,7 +1050,10 @@ impl Captain {
                 )
             };
             // Check before stopping anything: the dock keeps working when the terminal cannot open.
-            if self.runs.trust_blocked(&self.opts.workspace).await {
+            // The person can trust the workspace from a Needs-you card (#393).
+            if self.runs.trust_blocked(&self.opts.workspace).await
+                && !self.workspace_trust_answered().await
+            {
                 return Err(untrusted());
             }
             let cut = self.stop_for_switch(live.as_ref()).await;
@@ -1063,6 +1068,12 @@ impl Captain {
             // No take-over: Captain's terminal takes the person's keys directly, so agents'
             // messages are not held while the cursor sits in its pane (supervisor `direct`).
             return Ok(json!({ "run": self.runs.get(&run.id)?, "mode": self.mode() }));
+        }
+        // Captain always lives in its terminal here: no dock to go back to. Leaving the state as
+        // it is keeps the TUI's Captain pane alive when some client still asks for the dock
+        // (the web dock did, and killed the pane's session).
+        if self.opts.terminal_default {
+            return Ok(json!({ "run": live, "mode": self.mode() }));
         }
         if let Some(l) = &live
             && self.mode() == Mode::Headless
@@ -1147,6 +1158,7 @@ impl Captain {
         }
         let _g = self.serial.lock().await;
         let run = self.launch("", self.opts.terminal_default).await?;
+        tracing::info!(from = latest.id, run = run.id, "captain resumed");
         if self.lock().run_id.as_deref() == Some(run.id.as_str()) {
             self.note(&run.id, "Resumed after the daemon restarted");
         }
@@ -1292,6 +1304,7 @@ impl Captain {
                 }
             }
             "ask.created" => self.ask_news(&e.entity_id),
+            "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
         };
         if let Some(t) = text {
@@ -1302,7 +1315,8 @@ impl Captain {
     fn run_ended_news(&self, run_id: &str) -> Option<String> {
         let run = self.runs.get(run_id).ok()?;
         // Stopped at the trust dialog and started again by the daemon: nothing for Captain to do.
-        if run.role == RunRole::Captain || ended_for_restart(&run) {
+        // A trial's variants and verifiers end in bulk; only the trial's end is news (§21.2).
+        if run.role == RunRole::Captain || ended_for_restart(&run) || run.trial_id.is_some() {
             return None;
         }
         let task = run
@@ -1333,6 +1347,18 @@ impl Captain {
             "Run {} ({job}{on}) ended: {}{exit}.",
             short_id(&run.id),
             run.state
+        ))
+    }
+
+    fn trial_news(&self, task_id: &str, j: &Value) -> Option<String> {
+        let trial = j.get("payload")?.get("trialId")?.as_str()?;
+        let task = self.store.query(|c| c.task_get(task_id)).ok()?.task;
+        if self.quiet_tree(&task.task.id) {
+            return None;
+        }
+        Some(format!(
+            "Trial {trial} on task {} is done: compare with `capi trial show {trial}`.",
+            self.task_ref(&task.task.id, &task.task.title)
         ))
     }
 

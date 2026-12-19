@@ -20,6 +20,11 @@ test('a live run shows its terminal; messages go to the agent', async ({ app }) 
 });
 
 test('Run starts a run whose terminal streams, then Stop ends it', async ({ app }) => {
+  // A Plan first task is a draft, which has no Run button; the mock has no scheduler, so a Run now
+  // task waits for the button.
+  await app.getByRole('radio', { name: 'Run now' }).click();
+  await app.getByLabel('Brief').fill('Run the tests');
+  await app.getByLabel('Acceptance criteria').fill('Two tests pass');
   await app.getByLabel('New task title').fill('Smoke run');
   await app.keyboard.press('Enter');
   await app.getByRole('link', { name: 'Smoke run' }).click();

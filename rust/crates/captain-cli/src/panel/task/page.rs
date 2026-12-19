@@ -10,12 +10,14 @@ use ratatui::widgets::{Paragraph, Wrap};
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
+use super::super::buttons::{Bar, Button};
 use super::super::model::{Data, icon_of};
 use super::super::sidebar::fit;
 use super::{
-    Cx, Effect, Mouse, Out, Overlay, Page, Prompt, View, default_views, dim, draw_overlay,
-    notice_paragraph, progress_text, tail,
+    Cx, Effect, Mouse, Out, Overlay, PROMPT_ROWS, Page, Prompt, View, default_views, dim,
+    draw_overlay, notice_paragraph, progress_text,
 };
+use crate::panel::edit;
 
 impl Page {
     #[must_use]
@@ -39,7 +41,9 @@ impl Page {
             prompt: None,
             overlay: None,
             tab_hits: Vec::new(),
+            home_hit: (0, 0),
             body: Rect::default(),
+            bar: Bar::default(),
         }
     }
 
@@ -52,8 +56,26 @@ impl Page {
         }
     }
 
+    /// What the agent pane shows: the shown tab's run if it names one, else the selected node.
+    #[must_use]
+    pub fn pointer(&self, d: &Data) -> String {
+        let sel = self.sel(d);
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel,
+        };
+        self.views
+            .get(self.tab)
+            .and_then(|v| v.agent_run(&cx))
+            .unwrap_or_else(|| sel.to_owned())
+    }
+
     /// Lets the current view act on new state (and every view, so each tab is ready when shown).
     pub fn changed(&mut self, d: &Data) -> Vec<Out> {
+        if crate::panel::sidebar::stale_offline(self.notice.as_ref(), d) {
+            self.notice = None;
+        }
         let sel = self.sel(d).to_owned();
         let cx = Cx {
             data: d,
@@ -82,11 +104,12 @@ impl Page {
             match k.code {
                 KeyCode::Esc => self.prompt = None,
                 // ⌥⏎ (or ^J) keeps a line break in multi-line fields; it is saved as one.
-                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => p.text.push_str(" ⏎ "),
-                KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    p.text.push_str(" ⏎ ");
+                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => {
+                    edit::insert(&mut p.text, &mut p.cur, " ⏎ ");
                 }
-                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => p.text.clear(),
+                KeyCode::Char('j') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    edit::insert(&mut p.text, &mut p.cur, " ⏎ ");
+                }
                 KeyCode::Enter => {
                     if let Some(p) = self.prompt.take() {
                         let sel = self.sel(d).to_owned();
@@ -102,13 +125,9 @@ impl Page {
                         self.apply(p.view, e, d, &mut out);
                     }
                 }
-                KeyCode::Backspace => {
-                    p.text.pop();
+                _ => {
+                    edit::key(&mut p.text, &mut p.cur, k);
                 }
-                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    p.text.push(c);
-                }
-                _ => {}
             }
             return out;
         }
@@ -159,6 +178,14 @@ impl Page {
     }
 
     pub fn mouse(&mut self, kind: Mouse, col: u16, row: u16, d: &Data) -> Vec<Out> {
+        // Before the disarm below: the second click of a two-step button lands here too. A quick
+        // second click reads as a double click; on a button it is just another press (the next
+        // button can sit where the last one was, as ✅ after 📝 去批准).
+        if matches!(kind, Mouse::Click | Mouse::Double)
+            && let Some(k) = self.bar.hit(col, row)
+        {
+            return self.key(&k, d);
+        }
         let mut out = Vec::new();
         if !self.body.contains(Position::new(col, row)) {
             self.disarm();
@@ -170,6 +197,8 @@ impl Page {
                 .position(|(a, b)| col >= *a && col < *b)
             {
                 self.switch(i, d, &mut out);
+            } else if col >= self.home_hit.0 && col < self.home_hit.1 {
+                out.push(Out::Home);
             }
             return out;
         }
@@ -233,6 +262,25 @@ impl Page {
             .views
             .get_mut(i)
             .map_or(Effect::None, |v| v.changed(&cx));
+        self.apply(i, e, d, out);
+    }
+
+    /// Shows the tab titled `tab` and hands it `cmd`.
+    fn open(&mut self, tab: &str, cmd: &str, d: &Data, out: &mut Vec<Out>) {
+        let Some(i) = self.views.iter().position(|v| v.title() == tab) else {
+            return;
+        };
+        self.switch(i, d, out);
+        let sel = self.sel(d).to_owned();
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel: &sel,
+        };
+        let e = self
+            .views
+            .get_mut(i)
+            .map_or(Effect::None, |v| v.command(cmd, &cx));
         self.apply(i, e, d, out);
     }
 
@@ -301,6 +349,7 @@ impl Page {
                 self.prompt = Some(Prompt {
                     label,
                     tag,
+                    cur: initial.len(),
                     text: initial,
                     view,
                 });
@@ -325,6 +374,11 @@ impl Page {
                 }
             }
             Effect::FocusAgent => out.push(Out::FocusAgent),
+            Effect::Open { tab, cmd } => self.open(tab, &cmd, d, out),
+            Effect::Edit { tag, text } => out.push(Out::Edit {
+                reply: (view, tag),
+                text,
+            }),
             Effect::Many(es) => {
                 for e in es {
                     self.apply(view, e, d, out);
@@ -343,15 +397,36 @@ impl Page {
                 .unwrap_or(area.height / 2)
                 .min(area.height / 2)
         });
-        let prompt_h = u16::from(self.prompt.is_some());
-        let [top_r, body_r, notice_r, prompt_r, keys_r] = Layout::vertical([
+        // A long input wraps onto more rows (up to a few), so its start stays in sight (#307).
+        let prompt_rows = self.prompt.as_ref().map(|p| {
+            edit::rows(
+                &format!("{}：", p.label),
+                &p.text,
+                p.cur,
+                usize::from(area.width.max(2)),
+            )
+        });
+        let prompt_h = prompt_rows.as_ref().map_or(0, |(r, _, _)| {
+            u16::try_from(r.len().min(PROMPT_ROWS)).unwrap_or(1)
+        });
+        let buttons = self.buttons(d);
+        // A page too short for the tree keeps its rows; the keys still work.
+        let bar_h = u16::from(!buttons.is_empty() && area.height >= 8);
+        let [top_r, body_r, notice_r, prompt_r, bar_r, keys_r] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(notice_h),
             Constraint::Length(prompt_h),
+            Constraint::Length(bar_h),
             Constraint::Length(1),
         ])
         .areas(area);
+        if bar_h == 0 {
+            self.bar.clear();
+        } else {
+            let line = self.bar.layout(buttons, bar_r);
+            f.render_widget(Paragraph::new(line), bar_r);
+        }
         self.body = body_r;
         self.draw_top(f, d, top_r);
         let sel = self.sel(d).to_owned();
@@ -378,23 +453,8 @@ impl Page {
         if let Some(n) = &self.notice {
             f.render_widget(notice_paragraph(n), notice_r);
         }
-        if let Some(p) = &self.prompt {
-            let lead = format!("{}：", p.label);
-            let room = (prompt_r.width as usize).saturating_sub(lead.width() + 1);
-            // Long input scrolls: the end, where the cursor is, stays visible.
-            let shown = tail(&p.text, room);
-            let x = prompt_r.x + u16::try_from(lead.width() + shown.width()).unwrap_or(0);
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(lead, Style::default().add_modifier(Modifier::BOLD)),
-                    Span::raw(shown),
-                ])),
-                prompt_r,
-            );
-            f.set_cursor_position(Position::new(
-                x.min(prompt_r.right().saturating_sub(1)),
-                prompt_r.y,
-            ));
+        if let Some(rows) = prompt_rows {
+            draw_prompt(f, rows, prompt_r);
         }
         let keys = if self.prompt.is_some() {
             "⏎ 确定  Esc 取消".to_owned()
@@ -417,11 +477,44 @@ impl Page {
         );
     }
 
+    /// The bar's buttons now: the prompt's or overlay's while one is open, else the tab's.
+    fn buttons(&self, d: &Data) -> Vec<Button> {
+        if self.prompt.is_some() {
+            return vec![
+                Button::new("✅", "确定", "⏎", KeyCode::Enter),
+                Button::new("❌", "取消", "Esc", KeyCode::Esc),
+            ];
+        }
+        if self.overlay.is_some() {
+            return vec![
+                Button::new("🔼", "上翻", "PgUp", KeyCode::PageUp),
+                Button::new("🔽", "下翻", "空格", KeyCode::PageDown),
+                Button::ch("❌", "关", "q", 'q'),
+            ];
+        }
+        if !d.loaded {
+            return Vec::new();
+        }
+        let sel = self.sel(d).to_owned();
+        let cx = Cx {
+            data: d,
+            root: &self.root,
+            sel: &sel,
+        };
+        if cx.root_node().is_none() {
+            return Vec::new();
+        }
+        self.views
+            .get(self.tab)
+            .map(|v| v.buttons(&cx))
+            .unwrap_or_default()
+    }
+
     fn draw_top(&mut self, f: &mut Frame<'_>, d: &Data, r: Rect) {
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut tabs = Vec::new();
         for (i, v) in self.views.iter().enumerate() {
-            let label = format!(" {} {} ", i + 1, v.title());
+            let label = format!(" {}{} {} ", tab_emoji(v.title()), i + 1, v.title());
             let style = if i == self.tab {
                 Style::default()
                     .fg(Color::Cyan)
@@ -443,9 +536,16 @@ impl Page {
             col += w;
         }
         spans.extend(tabs);
+        // Home is one click away, wherever the page is.
+        let home = " 🏠主页 ";
+        let at = r.x + u16::try_from(col).unwrap_or(u16::MAX);
+        self.home_hit = (at, at + u16::try_from(home.width()).unwrap_or(0));
+        col += home.width();
+        spans.push(Span::styled(home, Style::default().fg(Color::Cyan)));
         if let Some(root) = d.node(&self.root) {
             let right = progress_text(root);
-            let room = (r.width as usize).saturating_sub(col + 1 + right.width());
+            let offline = if d.loaded && !d.connected { 18 } else { 0 };
+            let room = (r.width as usize).saturating_sub(col + 1 + right.width() + offline);
             let title = fit(&format!("{} {}", icon_of(d, root), root.title), room);
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
@@ -454,6 +554,66 @@ impl Page {
             ));
             spans.push(Span::styled(right, dim()));
         }
+        if d.loaded && !d.connected {
+            // Without this, data from before the daemon went away reads as live (#264).
+            spans.push(Span::styled(
+                " · 未连接 captaind",
+                Style::default().fg(Color::Red),
+            ));
+        }
         f.render_widget(Paragraph::new(Line::from(spans)), r);
+    }
+}
+
+/// The prompt's rows, the label bold, the cursor where the typing goes.
+fn draw_prompt(
+    f: &mut Frame<'_>,
+    (rows, lead, (crow, ccol)): (Vec<String>, Vec<usize>, (usize, usize)),
+    prompt_r: Rect,
+) {
+    // The rows around the cursor, when there are more than fit.
+    let first = (crow + 1).saturating_sub(PROMPT_ROWS);
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let lines: Vec<Line<'_>> = rows
+        .iter()
+        .zip(&lead)
+        .skip(first)
+        .take(PROMPT_ROWS)
+        .map(|(r, l)| {
+            let cut = r
+                .char_indices()
+                .scan(0usize, |w, (i, c)| {
+                    let at = *w;
+                    *w += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                    Some((i, at))
+                })
+                .find(|(_, at)| at >= l)
+                .map_or(r.len(), |(i, _)| i);
+            let (head, tail) = r.split_at(cut);
+            Line::from(vec![
+                Span::styled(head.to_owned(), bold),
+                Span::raw(tail.to_owned()),
+            ])
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), prompt_r);
+    let y = prompt_r.y + u16::try_from(crow - first).unwrap_or(0);
+    let x = prompt_r.x + u16::try_from(ccol).unwrap_or(0);
+    f.set_cursor_position(Position::new(
+        x.min(prompt_r.right().saturating_sub(1)),
+        y.min(prompt_r.bottom().saturating_sub(1)),
+    ));
+}
+
+/// Tabs read as buttons: an emoji before the number (the number stays next to the name, which
+/// `1 任务` searches rely on).
+fn tab_emoji(title: &str) -> &'static str {
+    match title {
+        "任务" => "🌳",
+        "plan" => "📝",
+        "代码" => "💻",
+        "报告" => "📊",
+        "试验" => "🧪",
+        _ => "",
     }
 }

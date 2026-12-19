@@ -163,6 +163,17 @@ impl Tty {
         }
     }
 
+    /// Wait up to `d` for the next input, for a view that reads keys itself (a replay's arrows).
+    /// `None` when nothing came; a closed channel reads as [`Input::Eof`].
+    #[must_use]
+    pub fn next(&self, d: Duration) -> Option<Input> {
+        match self.rx.recv_timeout(d) {
+            Ok(i) => Some(i),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Input::Eof),
+        }
+    }
+
     /// Wait up to `d`, swallowing keys; false once input has closed.
     #[must_use]
     pub fn idle(&self, d: Duration) -> bool {
@@ -247,10 +258,10 @@ impl Tty {
                         for h in heard {
                             keys(h);
                         }
-                        let typed = !rest.is_empty();
+                        let typed = !rest.is_empty() && !only_terminal_replies(&rest);
                         (if run_wants_focus { b } else { rest }, typed)
                     } else {
-                        let typed = !b.is_empty();
+                        let typed = !b.is_empty() && !only_terminal_replies(&b);
                         (b, typed)
                     };
                     if b.is_empty() {
@@ -366,6 +377,49 @@ pub fn split_focus(b: &[u8]) -> (Vec<u8>, Vec<Heard>) {
         }
     }
     (rest, heard)
+}
+
+/// Whether `b` is only the terminal answering the program's own queries: device attributes
+/// (`ESC[?6c`, `ESC[>0;1c`), cursor and status reports (`…R`, `…n`), mode and keyboard-flag reports
+/// (`…$y`, `ESC[?0u`), window reports (`…t`), colour answers (OSC) and XTVERSION (DCS). The mux
+/// writes these on the pane's input; they are not the person typing (#345: counting them took a
+/// run over as it started, with the person on the page).
+#[must_use]
+pub fn only_terminal_replies(b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < b.len() {
+        let Some(n) = reply_len(&b[i..]) else {
+            return false;
+        };
+        i += n;
+    }
+    true
+}
+
+fn reply_len(b: &[u8]) -> Option<usize> {
+    match b {
+        [0x1b, b'[', rest @ ..] => {
+            let end = rest.iter().position(|c| (0x40..=0x7e).contains(c))?;
+            let params = &rest[..end];
+            let ok = match rest[end] {
+                b'c' => matches!(params.first(), Some(b'?' | b'>')),
+                b'u' => params.first() == Some(&b'?'),
+                b'y' => params.ends_with(b"$"),
+                b'R' | b'n' | b't' => params.iter().all(|c| c.is_ascii_digit() || *c == b';'),
+                _ => false,
+            };
+            ok.then_some(end + 3)
+        }
+        [0x1b, b']' | b'P', rest @ ..] => {
+            let bel = rest.iter().position(|c| *c == 0x07).map(|p| p + 3);
+            let st = rest.windows(2).position(|w| w == b"\x1b\\").map(|p| p + 4);
+            match (bel, st) {
+                (Some(a), Some(c)) => Some(a.min(c)),
+                (a, c) => a.or(c),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The last DECSET/DECRST 1004 in a chunk of output: whether the program wants focus reports.
@@ -491,5 +545,20 @@ mod tests {
         assert_eq!(focus_mode(b"\x1b[?1004h..\x1b[?1004l"), Some(false));
         assert_eq!(focus_mode(b"\x1b[?1004l..\x1b[?1004h"), Some(true));
         assert_eq!(focus_mode(b"plain"), None);
+    }
+
+    #[test]
+    fn terminal_answers_are_not_typing() {
+        use super::only_terminal_replies as r;
+        assert!(r(b"\x1b[?6c\x1b[>0;10;1c\x1b[?0u"));
+        assert!(r(b"\x1b[12;40R\x1b[0n\x1b[?2004;1$y\x1b[8;30;100t"));
+        assert!(r(
+            b"\x1b]11;rgb:0000/0000/0000\x1b\\\x1bP>|capi-mux\x1b\\\x1b]10;rgb:ffff/ffff/ffff\x07"
+        ));
+        assert!(!r(b"hi"));
+        assert!(!r(b"\x1b[A"));
+        assert!(!r(b"\x1b[97u"));
+        assert!(!r(b"\x1b[?6cx"));
+        assert!(!r(b"\x1b]11;rgb:0"));
     }
 }

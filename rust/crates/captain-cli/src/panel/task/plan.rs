@@ -19,6 +19,7 @@ use super::markdown::{MdStyle, render_markdown, render_source, text_width};
 use super::plandata::{PlanData, PlanNode, plan_facts, plan_icon};
 use super::review::{Card, CardEffect};
 use super::{Cx, Effect, Mouse, View};
+use crate::panel::buttons::Button;
 use captain_protocol::{CaptainError, ErrorCode};
 use crossterm::event::KeyEvent;
 use std::collections::HashMap;
@@ -185,7 +186,30 @@ fn tree_width(cols: u16) -> u16 {
     (cols * 42 / 100).clamp(36, 70).min(cols / 2)
 }
 
-fn md_style(s: MdStyle) -> Style {
+/// A bar beside the cursor's row (bright) or a commented one (accent).
+fn margin_mark(frame: &mut Frame<'_>, x: u16, y: u16, cursor: bool) {
+    let (mark, style) = if cursor {
+        (
+            "▌",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        ("▌", Style::default().fg(ACCENT))
+    };
+    frame.render_widget(
+        Paragraph::new(mark).style(style),
+        Rect {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        },
+    );
+}
+
+pub(crate) fn md_style(s: MdStyle) -> Style {
     let st = Style::default();
     match s {
         MdStyle::H1 => st.fg(ACCENT).add_modifier(Modifier::BOLD),
@@ -344,17 +368,11 @@ impl PlanView {
                 PlanRow::Md {
                     segs, commented, ..
                 } => {
-                    if *commented {
-                        let mark = Rect {
-                            x: area.x - 1,
-                            y,
-                            width: 1,
-                            height: 1,
-                        };
-                        frame.render_widget(
-                            Paragraph::new("▌").style(Style::default().fg(ACCENT)),
-                            mark,
-                        );
+                    // The cursor's row gets a mark in the margin: the faint background alone
+                    // hardly showed which line `c` would comment on (#308).
+                    let cursor = focused && i == self.cursor && self.sel.is_none();
+                    if cursor || *commented {
+                        margin_mark(frame, area.x - 1, y, cursor);
                     }
                     Line::from(
                         segs.iter()
@@ -396,7 +414,7 @@ impl PlanView {
         let mut lines: Vec<Line<'static>> = Vec::new();
         self.tree_hits.clear();
         let w = usize::from(area.width);
-        for n in d.live() {
+        for n in d.ordered() {
             let pad = "  ".repeat(d.depth(&n.id));
             let open = d.open_on(&n.id);
             let badge = if open > 0 {
@@ -656,14 +674,14 @@ impl PlanView {
             };
         };
         self.sel = None;
-        let first: String = q
-            .quote
-            .split('\n')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .take(24)
-            .collect();
+        // A cut quote says so, and loses the space it was cut after (#307).
+        let line = q.quote.split('\n').next().unwrap_or("").trim();
+        let first: String = if line.chars().count() > 24 || q.quote.contains('\n') {
+            let cut: String = line.chars().take(24).collect();
+            format!("{}…", cut.trim_end())
+        } else {
+            line.to_owned()
+        };
         PlanEffect::Prompt {
             label: format!("评论「{first}」"),
             purpose: PromptFor::Comment(q),
@@ -720,7 +738,7 @@ impl PlanView {
     }
 
     fn tree_key(&mut self, d: &PlanData, key: KeyCode) -> PlanEffect {
-        let ids: Vec<&str> = d.live().map(|n| n.id.as_str()).collect();
+        let ids: Vec<&str> = d.ordered().into_iter().map(|n| n.id.as_str()).collect();
         let cur = self
             .selected(d)
             .and_then(|s| ids.iter().position(|id| *id == s.id))
@@ -900,6 +918,8 @@ pub struct PlanTab {
     tags: Tags,
     /// T1's tree edits (o/E/s/+/d/M/b), run on the plan tree's selection.
     edits: super::tree::TreeView,
+    /// The prose and plan version handed to `$EDITOR` with `w`.
+    prose_base: Option<(String, u64)>,
 }
 
 impl Default for PlanTab {
@@ -909,11 +929,39 @@ impl Default for PlanTab {
             feed: super::planfetch::Feed::new("tab:"),
             tags: Tags::new("plan:"),
             edits: super::tree::TreeView::default(),
+            prose_base: None,
         }
     }
 }
 
 impl PlanTab {
+    /// `w`: PLAN.md's prose in `$EDITOR` (TUI.md §3; `plan.setProse` had no way in from the TUI).
+    fn edit_prose(&mut self) -> Effect {
+        let doc = self.feed.data.doc.as_ref();
+        let text = doc.map_or("", super::plandata::PlanDoc::prose).to_owned();
+        let version = doc.and_then(|d| d.plan.as_ref()).map_or(0, |p| p.version);
+        self.prose_base = Some((text.clone(), version));
+        Effect::Edit {
+            tag: "prose".into(),
+            text,
+        }
+    }
+
+    fn prose_saved(&mut self, result: Result<Value, CaptainError>, root: &str) -> Effect {
+        let Some((before, version)) = self.prose_base.take() else {
+            return Effect::None;
+        };
+        match result {
+            Ok(Value::String(after)) if after.trim_end() != before.trim_end() => Effect::call(
+                "保存计划正文",
+                "plan.setProse",
+                json!({"id": root, "prose": after, "expectVersion": version}),
+            ),
+            Ok(_) => Effect::info("计划正文没改"),
+            Err(e) => Effect::error(vec![e.body.message]),
+        }
+    }
+
     fn effect(&mut self, e: PlanEffect, sel_before: &str) -> Effect {
         let out = self.tags.effect(e);
         // A node picked in the plan tree is the page's selection: tab 1 shows it too.
@@ -941,6 +989,9 @@ impl View for PlanTab {
     }
 
     fn key(&mut self, key: &KeyEvent, cx: &Cx<'_>) -> Effect {
+        if key.code == KeyCode::Char('w') {
+            return self.edit_prose();
+        }
         self.view.follow(cx.sel);
         let e = self.view.key(&self.feed.data, key.code);
         if let PlanEffect::Unhandled {
@@ -958,6 +1009,21 @@ impl View for PlanTab {
 
     fn hints(&self, _cx: &Cx<'_>) -> Vec<String> {
         vec![self.view.hint().trim().to_owned()]
+    }
+
+    fn buttons(&self, cx: &Cx<'_>) -> Vec<Button> {
+        let mut out = Vec::new();
+        if cx.root_node().is_some_and(|n| n.phase == "draft") {
+            out.push(Button::ch("✅", "批准", "y y", 'y').urgent());
+        }
+        out.extend([
+            Button::ch("💬", "评论", "c", 'c'),
+            Button::ch("🔎", "检查拆分", "K", 'K'),
+            Button::ch("✏️", "写正文", "w", 'w'),
+            Button::new("🔀", "树/文档", "tab", KeyCode::Tab),
+            Button::ch("🌳", "任务页", "1", '1'),
+        ]);
+        out
     }
 
     fn mouse(&mut self, m: Mouse, x: u16, y: u16, cx: &Cx<'_>) -> Effect {
@@ -980,6 +1046,9 @@ impl View for PlanTab {
     }
 
     fn reply(&mut self, tag: &str, result: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
+        if tag == "prose" {
+            return self.prose_saved(result, cx.root);
+        }
         if let Some(e) = self.tags.reply(tag, &result) {
             return e;
         }

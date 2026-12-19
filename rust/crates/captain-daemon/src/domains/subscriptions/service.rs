@@ -591,7 +591,7 @@ impl Subscriptions {
                 .map_or(source_id, |o| o.source.as_str());
             let p = event_ask(
                 format!(
-                    "{name} reported {n} changes in one poll. Agents were not woken for them (storm guard); review with capi events tail --type source.observed."
+                    "{name} reported {n} changes in one poll. Agents were not woken for them (storm guard); review with capi events tail --entity source --entity-id {source_id}."
                 ),
                 None,
             );

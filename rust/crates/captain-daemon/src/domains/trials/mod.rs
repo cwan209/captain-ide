@@ -6,6 +6,7 @@
 //! stats are `pick`, `cleanup` and `stats` (line D2).
 
 pub mod budget;
+pub mod carry_on;
 pub mod cleanup;
 pub mod pick;
 pub mod runner;
