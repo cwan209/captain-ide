@@ -1,0 +1,197 @@
+//! After `trial.pick` the task carries on from the picked variant (§21.2): its commits and run
+//! are the task's, and a variant that passed the trial's verification (the same commands and
+//! verifier as `task.verify`) is the task's pass, so the task is done and the normal flow (merge
+//! into the parent, draft PR for a tree) takes it from there. A variant that did not pass leaves
+//! the task to be worked on from its branch.
+
+use std::path::Path;
+
+use captain_core::domains::tasks::{TaskPatch, UpdateParams};
+use captain_core::domains::trials::TrialFull;
+use captain_core::domains::verdicts::RecordVerdictParams;
+use captain_core::domains::worktrees::DropCommitsParams;
+use captain_core::{TaskIntent, TrialCommands, TrialState, VerdictResult, VerdictStage};
+use captain_protocol::{CaptainError, ErrorCode};
+
+use crate::domains::git::{Worktrees, git_ok};
+use crate::store::Store;
+
+/// A pick can be changed only while the picked branch is still the task's own: once it was merged
+/// into the parent or pushed for a PR, that work has left and a swap would not reach it.
+pub async fn refuse_moved_on(
+    store: &Store,
+    worktrees: &Worktrees,
+    full: &TrialFull,
+) -> Result<(), CaptainError> {
+    if full.trial.state != TrialState::Picked {
+        return Ok(());
+    }
+    let Some(rec) = store.query(|c| c.worktree_for_task(&full.trial.task_id))? else {
+        return Ok(());
+    };
+    let moved = |what: &str| {
+        CaptainError::new(
+            ErrorCode::Conflict,
+            format!(
+                "{} was already {what}; the pick can no longer change",
+                rec.branch
+            ),
+        )
+        .with_hint("start a new trial, or reopen the task and work from its branch")
+    };
+    if rec.merged_sha.is_some() {
+        return Err(moved("merged"));
+    }
+    let repo = Path::new(&rec.repo);
+    let opts = worktrees.git_options(repo);
+    let pushed = git_ok(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/remotes/origin/{}^{{commit}}", rec.branch),
+        ],
+        &opts,
+    )
+    .await
+    .is_ok();
+    if pushed {
+        return Err(moved("pushed to origin"));
+    }
+    // Whatever recorded it or not (Mac mini 12/19: a local landing wrote no merge): the picked
+    // work is on another branch once another branch holds its tip. The trial's start is on main
+    // by definition, so a variant with no commits of its own says nothing.
+    let Ok(tip) = git_ok(
+        repo,
+        &["rev-parse", "--verify", "--quiet", &rec.branch],
+        &opts,
+    )
+    .await
+    else {
+        return Ok(());
+    };
+    let tip = tip.trim().to_owned();
+    if tip == full.trial.base_sha {
+        return Ok(());
+    }
+    let holders = git_ok(
+        repo,
+        &[
+            "for-each-ref",
+            "--contains",
+            &tip,
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+        &opts,
+    )
+    .await
+    .unwrap_or_default();
+    let own = format!("refs/heads/{}", rec.branch);
+    let variants = format!("{own}-try-");
+    if let Some(other) = holders
+        .lines()
+        .map(str::trim)
+        .find(|r| !r.is_empty() && *r != own && !r.starts_with(&variants))
+    {
+        let other = other
+            .strip_prefix("refs/heads/")
+            .or_else(|| other.strip_prefix("refs/"))
+            .unwrap_or(other);
+        return Err(moved(&format!("merged into {other}")));
+    }
+    Ok(())
+}
+
+/// What the task became after the pick: its intent then, for the reply and the log.
+pub async fn carry_on(
+    store: &Store,
+    worktrees: &Worktrees,
+    full: &TrialFull,
+    k: i64,
+) -> Result<TaskIntent, CaptainError> {
+    let task_id = full.trial.task_id.as_str();
+    let task = store.query(|c| c.task_get(task_id))?.task.task;
+    let Some(row) = full.variant(k) else {
+        return Ok(task.intent);
+    };
+    let repick = full.trial.state == TrialState::Picked;
+    if repick {
+        // The earlier pick's commits left with its branch.
+        let p = DropCommitsParams {
+            task_id: task_id.to_owned(),
+        };
+        store.command_as("system", |c, ctx| c.task_commits_dropped(ctx, &p))?;
+    }
+    worktrees
+        .scan_commits(task_id, row.run_id.as_deref())
+        .await?;
+    let passed =
+        row.verdict == Some(VerdictResult::Pass) && row.commands != Some(TrialCommands::Fail);
+    let intent = if passed {
+        let effort = row
+            .effort
+            .as_deref()
+            .map(|e| format!(":{e}"))
+            .unwrap_or_default();
+        let v = RecordVerdictParams {
+            task_id: task_id.to_owned(),
+            run_id: row.run_id.clone(),
+            verifier_run_id: None,
+            stage: VerdictStage::Verifier,
+            result: VerdictResult::Pass,
+            passed: row.passed,
+            total: row.total,
+            summary: format!(
+                "Trial {} variant {k} ({}{effort}), picked: {}",
+                full.trial.id,
+                row.model,
+                row.verdict_summary.as_deref().unwrap_or("passed")
+            ),
+        };
+        store.command_as("system", |c, ctx| c.verdict_record(ctx, &v))?;
+        TaskIntent::Done
+    } else {
+        // A variant that did not pass is the task's newest verdict too, so the task's record says
+        // where its work stands, and nothing ships on an earlier pick's pass (re-pick); a done
+        // task reopens.
+        let v = RecordVerdictParams {
+            task_id: task_id.to_owned(),
+            run_id: row.run_id.clone(),
+            verifier_run_id: None,
+            stage: VerdictStage::Verifier,
+            result: match row.verdict {
+                Some(VerdictResult::Pass) | None => VerdictResult::Fail,
+                Some(r) => r,
+            },
+            passed: row.passed,
+            total: row.total,
+            summary: format!(
+                "Trial {} variant {k} ({}), picked, did not pass: {}",
+                full.trial.id,
+                row.model,
+                row.verdict_summary.as_deref().unwrap_or("no verdict")
+            ),
+        };
+        store.command_as("system", |c, ctx| c.verdict_record(ctx, &v))?;
+        TaskIntent::Todo
+    };
+    if matches!(task.intent, TaskIntent::Cancelled) || task.intent == intent {
+        return Ok(task.intent);
+    }
+    if intent == TaskIntent::Todo && task.intent != TaskIntent::Done {
+        return Ok(task.intent);
+    }
+    let p = UpdateParams {
+        id: task.id.clone(),
+        expect_version: task.version,
+        patch: TaskPatch {
+            intent: Some(intent),
+            ..TaskPatch::default()
+        },
+    };
+    store.command_as("system", |c, ctx| c.task_update(ctx, &p))?;
+    Ok(intent)
+}

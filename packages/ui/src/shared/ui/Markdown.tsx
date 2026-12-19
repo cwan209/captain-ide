@@ -31,6 +31,36 @@ function blocks(src: string): ReactNode[] {
       i++;
       continue;
     }
+    if (
+      isTableRow(line) &&
+      /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1] ?? '')
+    ) {
+      const head = cells(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i] ?? '')) rows.push(cells(lines[i++] ?? ''));
+      out.push(
+        <table key={key()}>
+          <thead>
+            <tr>
+              {head.map((c, j) => (
+                <th key={j}>{inline(c)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, n) => (
+              <tr key={n}>
+                {r.map((c, j) => (
+                  <td key={j}>{inline(c)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>,
+      );
+      continue;
+    }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
       out.push(<hr key={key()} />);
       i++;
@@ -56,7 +86,8 @@ function blocks(src: string): ReactNode[] {
       i++;
       continue;
     }
-    const para: string[] = [];
+    // The first line always belongs to the paragraph: a lone `|…|` line is text, not a table.
+    const para: string[] = [lines[i++] ?? ''];
     while (i < lines.length && (lines[i] ?? '').trim() !== '' && !isBlockStart(lines[i] ?? ''))
       para.push(lines[i++] ?? '');
     out.push(<p key={key()}>{inline(para.join(' '))}</p>);
@@ -65,7 +96,21 @@ function blocks(src: string): ReactNode[] {
 }
 
 function isBlockStart(line: string): boolean {
-  return /^\s*```|^#{1,6}\s|^>\s?|^\s*([-*+]|\d+[.)])\s+/.test(line);
+  return /^\s*```|^#{1,6}\s|^>\s?|^\s*([-*+]|\d+[.)])\s+/.test(line) || isTableRow(line);
+}
+
+/** A GFM table row: starts with a pipe (the form agents write). */
+function isTableRow(line: string): boolean {
+  return /^\s*\|.*\|\s*$/.test(line);
+}
+
+function cells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim());
 }
 
 export function inline(text: string): ReactNode[] {

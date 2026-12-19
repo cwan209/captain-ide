@@ -296,6 +296,11 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
   // --- method handlers -------------------------------------------------------------------------
 
   const handlers: Handlers = {
+    'system.repos': () => ({
+      workspace: '/Users/you/repos/captain-ide',
+      workspaceIsRepo: true,
+      repos: [],
+    }),
     'system.whoami': () => ({
       actor: 'user',
       kind: 'user',

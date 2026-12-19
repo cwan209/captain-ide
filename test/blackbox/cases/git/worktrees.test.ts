@@ -85,4 +85,31 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
       expect((await checkInvariants(w)).violations).toEqual([]);
     },
   );
+  // 12/19, Luke's live install: a plain `task delete` ran `git branch -D` on a merged branch in
+  // his repo, it failed, and the delete left a cleanup job needing attention. Branches are the
+  // person's: only --delete-branches touches them, merged or not.
+  test.skipIf(IMPL !== 'rust')(
+    'delete leaves every branch alone without --delete-branches',
+    async () => {
+      const w = await world({ agents: { worker: 'idle' } });
+      const branchOf = (id: string) => git(w.repo, 'branch', '--list', `captain/${id}`);
+      const ids: string[] = [];
+      for (const title of ['Kept', 'Dropped']) {
+        const { task } = await w.capJson<{ task: Task }>`task new ${title}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
+        await w.cap`run stop ${run.id} --yes`;
+        await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+        ids.push(task.id);
+      }
+      const [kept = '', dropped = ''] = ids;
+      // No commits beyond main: merged.
+      expect(branchOf(kept)).toContain(`captain/${kept}`);
+      await w.capJson`task delete ${kept} --yes`;
+      expect(branchOf(kept)).toContain(`captain/${kept}`);
+      await w.capJson`task delete ${dropped} --yes --delete-branches`;
+      expect(branchOf(dropped)).toBe('');
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    },
+  );
 });

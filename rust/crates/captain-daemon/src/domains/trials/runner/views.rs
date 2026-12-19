@@ -1,0 +1,95 @@
+//! Reads: the per-variant comparison, the trial list and the presets.
+
+use super::{CaptainError, ListParams, TrialListParams, Trials, Value, budget, json};
+
+impl Trials {
+    // ---- reads ---------------------------------------------------------------------------------
+
+    /// The §21.3 view: one row per variant, directly comparable.
+    pub fn show(&self, r: &str) -> Result<Value, CaptainError> {
+        let full = self.trial(r)?;
+        let mut spent = 0.0;
+        let mut variants = Vec::new();
+        for v in &full.variants {
+            // A running variant's cost is its run's so far.
+            let cost = v.cost_usd.or_else(|| {
+                v.run_id
+                    .as_ref()
+                    .and_then(|r| self.store.query(|c| c.run_get(r)).ok())
+                    .and_then(|g| g.run.cost_usd)
+            });
+            spent += cost.unwrap_or(0.0);
+            variants.push(json!({
+                "variant": v.variant,
+                "model": v.model,
+                "effort": v.effort,
+                "run": v.run_id,
+                "outcome": v.outcome,
+                // Nothing to show until the verify commands ran.
+                "verify": v.commands.map(|c| json!({
+                    "commands": c,
+                    "verdict": v.verdict,
+                    "passed": v.passed,
+                    "total": v.total,
+                })),
+                "costUsd": cost,
+                "durationSec": v.duration_sec,
+                "turns": v.turns,
+                "asks": v.asks,
+                "diff": v.diff_files.map(|files| json!({
+                    "files": files,
+                    "insertions": v.diff_insertions.unwrap_or(0),
+                    "deletions": v.diff_deletions.unwrap_or(0),
+                })),
+                "branch": v.branch,
+            }));
+        }
+        Ok(json!({
+            "trial": full.trial.id,
+            "task": full.trial.task_id,
+            "state": full.trial.state,
+            "budgetUsd": full.trial.budget_usd,
+            "spentUsd": budget::round_mills(spent),
+            "verifier": full.trial.verifier_model,
+            "variants": variants,
+            "pickedVariant": full.trial.picked_variant,
+            "pickReason": full.trial.pick_reason,
+        }))
+    }
+
+    pub fn list(&self, p: &ListParams) -> Result<Value, CaptainError> {
+        let q = TrialListParams {
+            task_id: p.task_id.clone(),
+            state: p.state,
+        };
+        let items: Vec<_> = self
+            .store
+            .query(|c| c.trial_list(&q))?
+            .into_iter()
+            .map(|f| f.trial)
+            .collect();
+        Ok(json!({ "items": items }))
+    }
+
+    pub fn presets(&self) -> Result<Value, CaptainError> {
+        let cfg = budget::load(&self.rt.config.home);
+        let since = crate::clock::iso_from_ms(self.rt.clock.now_ms() - budget::DAY_MS);
+        let spent = self.store.query(|c| c.trial_spent_since(&since))?;
+        Ok(json!({
+            "defaultPreset": cfg.default_preset,
+            // The wire needs every field: a preset's gaps are filled as trial.start would.
+            "presets": cfg.presets.iter().filter_map(|(name, p)| {
+                let budget = p.budget_usd?;
+                Some((name.clone(), json!({
+                    "variants": p.variants,
+                    "verifier": p.verifier.clone().unwrap_or_else(|| self.verifier_model.clone()),
+                    "budgetUsd": budget,
+                })))
+            }).collect::<serde_json::Map<String, Value>>(),
+            "dailyBudgetUsd": cfg.daily_budget_usd,
+            "agentMaxBudgetUsd": cfg.agent_max_budget_usd,
+            "spentTodayUsd": budget::round_mills(spent),
+            "remainingUsd": budget::round_cents(budget::remaining(&cfg, spent)),
+        }))
+    }
+}

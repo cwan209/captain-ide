@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use captain_core::{
-    Ask, AskKind, AskListParams, AskState, Checkpoint, Core, TaskNode, TaskTreeParams,
+    Ask, AskKind, AskListParams, AskState, Checkpoint, CommentListParams, Core, TaskNode,
+    TaskTreeParams,
 };
 use captain_protocol::CaptainError;
 use sha2::{Digest, Sha256};
@@ -191,7 +192,8 @@ pub fn snapshot_dir(home: &Path, workspace: &str) -> PathBuf {
 }
 
 /// Files a checkpoint leaves outside the repo (§5.7, §22.9): the digest, for people and the
-/// future wiki, and `tasks.json`, the whole tree in a stable order so snapshots diff well.
+/// future wiki, `tasks.json`, the whole tree in a stable order so snapshots diff well, and per
+/// top-level tree `plans/<id>/` with PLAN.md, PLAN.tree.json and PLAN.comments.json.
 pub fn write_checkpoint_files(
     core: &Core,
     home: &Path,
@@ -233,9 +235,71 @@ pub fn write_checkpoint_files(
             .map_err(|e| CaptainError::new(captain_protocol::ErrorCode::Internal, e.to_string()))?;
     let tasks_path = dir.join("tasks.json");
     write(&tasks_path, format!("{body}\n").as_bytes())?;
-    Ok(vec![
+    let mut files = vec![
         digest_path.display().to_string(),
         tasks_path.display().to_string(),
+    ];
+    let tops: Vec<&str> = nodes
+        .iter()
+        .filter(|n| n.task.parent_id.is_none() && n.task.archived_at.is_none())
+        .map(|n| n.task.id.as_str())
+        .collect();
+    let plans = dir.join("plans");
+    for root in &tops {
+        let at = plans.join(root);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&at)
+            .map_err(internal)?;
+        for (name, data) in plan_files(core, root)? {
+            let path = at.join(name);
+            write(&path, data.as_bytes())?;
+            files.push(path.display().to_string());
+        }
+    }
+    // A tree deleted or archived since the last export leaves the snapshot, as in tasks.json.
+    if let Ok(entries) = std::fs::read_dir(&plans) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("t_") && !tops.contains(&name.as_str()) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// One top-level tree's plan files (§5.7): the generated PLAN.md as `plan.get` renders it, the
+/// subtree, and its comment threads, which live only in the database (§5.5).
+fn plan_files(core: &Core, root: &str) -> Result<[(&'static str, String); 3], CaptainError> {
+    let json = |v: &serde_json::Value| {
+        serde_json::to_string_pretty(v)
+            .map(|s| format!("{s}\n"))
+            .map_err(|e| CaptainError::new(captain_protocol::ErrorCode::Internal, e.to_string()))
+    };
+    let plan = core.plan_get(root)?;
+    let tree = core.task_tree(&TaskTreeParams {
+        root_id: Some(root.to_owned()),
+        depth: None,
+        include_archived: None,
+    })?;
+    let mut nodes = tree.nodes;
+    nodes.sort_by(|a, b| a.task.id.cmp(&b.task.id));
+    let threads = core.comment_list(&CommentListParams {
+        root_id: Some(root.to_owned()),
+        ..CommentListParams::default()
+    })?;
+    Ok([
+        ("PLAN.md", plan.markdown),
+        (
+            "PLAN.tree.json",
+            json(&serde_json::json!({ "plan": plan.plan, "nodes": nodes, "deps": tree.deps }))?,
+        ),
+        (
+            "PLAN.comments.json",
+            json(&serde_json::json!({ "threads": threads }))?,
+        ),
     ])
 }
 
@@ -264,6 +328,72 @@ mod tests {
     fn first_line_cuts_long_lines() {
         assert_eq!(first_line("ab\ncd", 160), "ab");
         assert_eq!(first_line("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn checkpoint_exports_each_trees_plan_and_comments() {
+        use captain_core::{AddCommentParams, CommentField, Ctx, TaskCreateParams};
+        let mut core = Core::open_in_memory().unwrap();
+        let ctx = Ctx::new("user", "2026-12-19T08:00:00.000Z");
+        let mut create = |title: &str, parent: Option<&str>, brief: Option<&str>| {
+            core.task_create(
+                &ctx,
+                &TaskCreateParams {
+                    title: title.into(),
+                    parent_id: parent.map(Into::into),
+                    brief: brief.map(Into::into),
+                    ..TaskCreateParams::default()
+                },
+            )
+            .unwrap()
+            .result
+            .task
+            .id
+        };
+        let root = create("Fix login retries", None, None);
+        let leaf = create("Add backoff", Some(&root), Some("Retry 3 times."));
+        core.comment_add(
+            &ctx,
+            &AddCommentParams {
+                task_id: leaf.clone(),
+                field: CommentField::Brief,
+                quote: Some("3 times".into()),
+                prefix: None,
+                suffix: None,
+                body: "why 3?".into(),
+                label: None,
+            },
+        )
+        .unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dir = snapshot_dir(home.path(), "/repos/x");
+        // A tree gone since the last export leaves the snapshot.
+        std::fs::create_dir_all(dir.join("plans/t_gone")).unwrap();
+        let cp = Checkpoint {
+            id: "ck_0".into(),
+            created_at: "2026-12-19T08:00:00.000Z".into(),
+            run_id: None,
+            note: String::new(),
+            digest: "# d".into(),
+            rotate: false,
+        };
+        let files = write_checkpoint_files(&core, home.path(), "/repos/x", &cp).unwrap();
+        let at = dir.join("plans").join(&root);
+        for name in ["PLAN.md", "PLAN.tree.json", "PLAN.comments.json"] {
+            assert!(
+                files.contains(&at.join(name).display().to_string()),
+                "{name}"
+            );
+        }
+        let md = std::fs::read_to_string(at.join("PLAN.md")).unwrap();
+        assert_eq!(md, core.plan_get(&root).unwrap().markdown);
+        assert!(md.contains("Add backoff"));
+        let comments = std::fs::read_to_string(at.join("PLAN.comments.json")).unwrap();
+        assert!(comments.contains("why 3?") && comments.contains(&leaf));
+        let tree = std::fs::read_to_string(at.join("PLAN.tree.json")).unwrap();
+        assert!(tree.contains(&leaf));
+        assert!(!dir.join("plans/t_gone").exists());
+        assert!(!dir.join("plans").join(&leaf).exists());
     }
 
     #[test]

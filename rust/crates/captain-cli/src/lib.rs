@@ -12,3 +12,4 @@ pub mod output;
 pub mod panel;
 pub mod report;
 pub mod upkeep;
+pub mod wiki;

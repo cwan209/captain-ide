@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import {
   asCaptain,
   closeAllWorlds,
+  IMPL,
   realDaemonAvailable,
   world,
   type World,
@@ -168,6 +169,35 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
     expect(items.some((m) => m.body.includes('[plan sent back]'))).toBe(false);
   });
+
+  // Audit 12/19: a keyed resubmission with a new note ran two commands under one key, and the
+  // second was refused as "a different call" after the first had dismissed the open review.
+  // Rust daemon only: the TS packages are frozen.
+  test.skipIf(IMPL !== 'rust')(
+    'a keyed resubmission with a new note succeeds once and replays the same review',
+    async () => {
+      const w = await world();
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Keyed'} --phase draft`;
+      await w.capJson`task new ${'Step'} --parent ${task.id} --brief ${'b'} --acceptance ${'a'}`;
+      await w.capJson`plan submit ${task.id}`;
+      const first = await openReview(w, task.id);
+      const submit = () =>
+        w.capJson<{ ask: Ask }>`plan submit ${task.id} --note ${'finer'} --idempotency-key k1`;
+      const a = (await submit()).ask;
+      const b = (await submit()).ask;
+      expect(a.id).not.toBe(first.id);
+      expect(b.id).toBe(a.id);
+      expect(a.body).toContain('finer');
+      const states = (await reviews(w, task.id)).map((r) => [r.id, r.state]);
+      expect(states).toEqual(
+        expect.arrayContaining([
+          [first.id, 'dismissed'],
+          [a.id, 'open'],
+        ]),
+      );
+      expect(states).toHaveLength(2);
+    },
+  );
 
   test("a leader's question asking to approve a draft is answered once the person approves it", async () => {
     const w = await world({ agents: { leader: 'leader-asks-approval' } });

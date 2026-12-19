@@ -92,6 +92,8 @@ sh ~/repos/captain-smoke/test/smoke/schedule/install.sh ~/repos/captain-smoke 03
 sh ~/repos/captain-smoke/test/smoke/schedule/install.sh --remove
 ```
 
-`nightly.sh` resets that checkout to `origin/main`, installs dependencies and runs with
-`--report-issue`. A failure opens (or comments on) the `smoke-test` issue and shows a macOS
+`nightly.sh` resets that checkout to `origin/main`, installs dependencies and runs the full tier
+of the v2 (Rust) build with the daemon under launchd (`--impl rust --launchd --report-issue`). It
+needs `cargo` (rustup's `~/.cargo/bin` is on its PATH). The frozen v1 (TS) build is not run nightly;
+run `--impl ts` by hand after a v1 fix. A failure opens (or comments on) the `smoke-test` issue and shows a macOS
 notification; the next pass closes the issue.

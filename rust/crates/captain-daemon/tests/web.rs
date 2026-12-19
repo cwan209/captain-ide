@@ -262,11 +262,15 @@ async fn static_ui_needs_a_login_link() {
     );
     // Client-side routes get the app; missing files with an extension do not.
     assert!(
-        http(p, "GET", "/tasks/t_1234", &c)
+        http(p, "GET", "/connectors", &c)
             .await
             .body
             .contains("csp-nonce")
     );
+    // A task path goes to the app's task route (#349).
+    let task = http(p, "GET", "/tasks/t_1234", &c).await;
+    assert_eq!(task.status, 303);
+    assert_eq!(task.header("location"), Some("/#/task/t_1234"));
     assert_eq!(http(p, "GET", "/missing.js", &c).await.status, 404);
     // Nothing outside the UI directory.
     assert_eq!(http(p, "GET", "/..%2fsecret.txt", &c).await.status, 404);

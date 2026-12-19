@@ -12,7 +12,25 @@ use serde_json::Value;
 use super::super::{Cx, Effect, Mouse, View};
 use super::TreeView;
 use super::draw::{detail_lines, draw_menu, node_line};
+use crate::panel::buttons::Button;
+use crate::panel::task::ship::Link;
 use crate::panel::wrap::{wrap_line, wrap_lines};
+
+impl TreeView {
+    /// 「发布 …」 under the root's title and meta: what shipping the finished tree did.
+    fn ship_line(&self, root: &str, lines: &mut Vec<Line<'static>>) {
+        if let Some((text, bad)) = self.shipped.of(root) {
+            let at = lines.len().min(2);
+            lines.insert(
+                at,
+                Line::styled(
+                    format!("发布 {text}"),
+                    Style::default().fg(if *bad { Color::Red } else { Color::Green }),
+                ),
+            );
+        }
+    }
+}
 
 impl View for TreeView {
     fn title(&self) -> &'static str {
@@ -74,30 +92,18 @@ impl View for TreeView {
         };
         if let Some(n) = cx.sel_node() {
             let mut lines = detail_lines(cx.data, n);
-            // The review card goes under the title and meta, above the brief it is about.
-            if let Some(c) = self.card.view(cx) {
-                let at = lines.len().min(2);
-                let mut card = vec![
-                    Line::raw(""),
-                    Line::styled(
-                        format!("┌ {}", c.title),
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ];
-                let w = usize::from(detail_r.width);
-                card.extend(
-                    c.lines
-                        .into_iter()
-                        .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
-                );
-                card.push(Line::styled(
-                    format!("└ {}", c.keys),
-                    Style::default().fg(Color::Yellow),
-                ));
-                lines.splice(at..at, card);
+            if n.parent_id.is_none() {
+                self.ship_line(&n.id, &mut lines);
             }
+            for l in self.shipped.links(&n.id) {
+                lines.push(match l {
+                    Link::Pr(url) => {
+                        Line::styled(format!("PR {url}"), Style::default().fg(Color::Cyan))
+                    }
+                    Link::Evidence(e) => Line::raw(format!("证据 {e}")),
+                });
+            }
+            self.review_card(cx, &mut lines, usize::from(detail_r.width));
             let lines = wrap_lines(&lines, usize::from(detail_r.width));
             f.render_widget(Paragraph::new(lines), detail_r);
         }
@@ -111,9 +117,22 @@ impl View for TreeView {
                     menu.sel = cur
                         .and_then(|c| items.iter().position(|i| *i == c))
                         .unwrap_or(0);
+                    // A second ⏎ confirms what the first one said or less: a run that has
+                    // ended since (a verifier finishing) keeps it, one that started does not.
+                    let still = menu.armed.is_some_and(|a| {
+                        items.contains(&a)
+                            && menu.armed_text.as_ref().is_some_and(|said| {
+                                *said == Self::consequence(cx.data, n, a)
+                                    || Self::live_in(cx.data, n, a) == 0
+                            })
+                    });
+                    if !still {
+                        menu.armed = None;
+                        menu.armed_text = None;
+                    }
                     menu.items = items;
-                    menu.armed = None;
                 }
+                menu.parent = cx.data.children(&n.id).next().is_some();
             }
             let at = self
                 .hits
@@ -163,14 +182,23 @@ impl View for TreeView {
             .map(String::from),
         );
         if cx.sel_node().is_some_and(|n| n.phase != "draft") {
-            out.push("t 验收".into());
+            out.push("t t 验收".into());
         }
         out
     }
 
-    fn mouse(&mut self, m: Mouse, _x: u16, y: u16, cx: &Cx<'_>) -> Effect {
+    fn buttons(&self, cx: &Cx<'_>) -> Vec<Button> {
+        self.button_list(cx)
+    }
+
+    fn mouse(&mut self, m: Mouse, x: u16, y: u16, cx: &Cx<'_>) -> Effect {
         if let Some(menu) = &mut self.menu {
-            let hit = menu.hits.iter().find(|(row, _)| *row == y).map(|(_, i)| *i);
+            let at = ratatui::layout::Position::new(x, y);
+            let hit = menu
+                .hits
+                .iter()
+                .find(|(r, _)| r.contains(at))
+                .map(|(_, i)| *i);
             return match (m, hit) {
                 (Mouse::Click | Mouse::Double, Some(i)) => {
                     if menu.sel != i {
@@ -205,10 +233,19 @@ impl View for TreeView {
     }
 
     fn changed(&mut self, cx: &Cx<'_>) -> Effect {
-        self.card.changed(cx)
+        let tasks = cx.data.bumps.get("task").copied().unwrap_or(0);
+        Effect::Many(vec![
+            self.card.changed(cx),
+            self.shipped.changed(cx.root, tasks),
+            // PRs and evidence of the selected node (TS T1 Links panel, audit 12/19).
+            self.shipped.changed(cx.sel, tasks),
+        ])
     }
 
     fn reply(&mut self, tag: &str, r: Result<Value, CaptainError>, cx: &Cx<'_>) -> Effect {
+        if tag.starts_with("ship:") {
+            return self.shipped.reply(tag, r).unwrap_or(Effect::None);
+        }
         if let Some(e) = self.card.reply(tag, r.clone()) {
             return e;
         }
@@ -224,5 +261,33 @@ impl View for TreeView {
             return e;
         }
         self.answer_prompt(tag, &text, cx)
+    }
+}
+
+impl TreeView {
+    /// The review card goes under the title and meta, above the brief it is about.
+    fn review_card(&self, cx: &Cx<'_>, lines: &mut Vec<Line<'static>>, w: usize) {
+        if let Some(c) = self.card.view(cx) {
+            let at = lines.len().min(2);
+            let mut card = vec![
+                Line::raw(""),
+                Line::styled(
+                    format!("┌ {}", c.title),
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ];
+            card.extend(
+                c.lines
+                    .into_iter()
+                    .flat_map(|l| wrap_line(&Line::raw(format!("│ {l}")), w, 2, "│ ")),
+            );
+            card.push(Line::styled(
+                format!("└ {}", c.keys),
+                Style::default().fg(Color::Yellow),
+            ));
+            lines.splice(at..at, card);
+        }
     }
 }

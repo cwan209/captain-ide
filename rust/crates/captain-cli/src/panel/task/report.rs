@@ -18,6 +18,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use serde_json::{Value, json};
 
 use super::{Cx, Effect, Mouse, View, dim};
+use crate::panel::buttons::Button;
 use crate::report::{Report, Tone, render};
 
 /// The shortest time between two reads of the same node's report while events arrive.
@@ -141,6 +142,10 @@ impl View for ReportTab {
             "u 刷新".into(),
             "🧠 LLM 🔧 工具 🤖 子 agent ✋ 等人 💤 空闲".into(),
         ]
+    }
+
+    fn buttons(&self, _cx: &Cx<'_>) -> Vec<Button> {
+        vec![Button::ch("🔄", "刷新", "u", 'u')]
     }
 
     fn mouse(&mut self, m: Mouse, _x: u16, _y: u16, cx: &Cx<'_>) -> Effect {

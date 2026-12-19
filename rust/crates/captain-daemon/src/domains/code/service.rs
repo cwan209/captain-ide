@@ -378,10 +378,36 @@ impl Code {
             truncated: false,
             note: c.note.clone(),
         };
-        if let Some(path) = path {
-            (out.patch, out.truncated) = self.patch_of(&c, &path, max).await?;
-        }
+        (out.patch, out.truncated) = match path {
+            Some(path) => self.patch_of(&c, &path, max).await?,
+            None => self.whole_patch(&c, max).await?,
+        };
         Ok(out)
+    }
+
+    /// Every text file's patch, in file order, cut at `max` bytes: a trial comparison (§21.2) is
+    /// read whole, where a task's diff is read a file at a time.
+    async fn whole_patch(
+        &self,
+        c: &Computed,
+        max: usize,
+    ) -> Result<(Option<String>, bool), CaptainError> {
+        let mut out = String::new();
+        for f in c.files.iter().filter(|f| !f.binary) {
+            let left = max.saturating_sub(out.len());
+            if left == 0 {
+                return Ok((Some(out), true));
+            }
+            let (text, cut) = self.patch_of(c, &f.path, left).await?;
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(text.as_deref().unwrap_or_default());
+            if cut {
+                return Ok((Some(out), true));
+            }
+        }
+        Ok((Some(out), false))
     }
 
     /// The task's children that have had a worktree: the ones with a branch to show.

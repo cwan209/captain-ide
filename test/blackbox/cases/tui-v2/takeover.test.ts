@@ -4,7 +4,14 @@
 // Only the Rust capi has the mux, so this runs with CAPTAIN_BLACKBOX_CLI=rust.
 import type { Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { CLI_IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import {
+  CLI_IMPL,
+  closeAllWorlds,
+  IMPL,
+  realDaemonAvailable,
+  world,
+  type World,
+} from '../../harness.ts';
 import { stopMuxServer } from '../../mux.ts';
 import { ptyCapi } from '../../pty.ts';
 
@@ -99,7 +106,65 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
       // The agent carries on through all of it.
       expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.endedAt).toBeNull();
+
+      // #302/#344 (Rust daemon only): the lines the person typed are on the task, and nothing
+      // the daemon typed itself (the run's first prompt) is.
+      if (IMPL !== 'rust') return;
+      const h = await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`;
+      const said = h.items
+        .map((i) => i.text)
+        .filter((t) => t.includes('the person typed in the terminal of'));
+      expect(said).toEqual([
+        `note: the person typed in the terminal of worker ${run.id} (take-over): hello from the pane`,
+        `note: the person typed in the terminal of worker ${run.id} (take-over): typed after enter`,
+      ]);
     });
+
+    // The TS daemon (frozen) delivers them anyway; blackbox-rust-cli runs this file against it.
+    test.skipIf(IMPL !== 'rust')(
+      "automatic messages wait while the person has the terminal; the person's own still go (§6.2)",
+      async () => {
+        const w = await world({ agents: { worker: 'answer', captain: 'captain-relay' } });
+        servers.push(`${w.home}/mux/sock`);
+        const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Relay task'}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+        const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
+        await tui.waitFor('Relay task');
+        tui.write('\r');
+        await tui.waitFor('Ready.');
+        tui.write(`${PREFIX}${DOWN}`);
+        await until(async () => ((await takenOver(w, run.id)) ? true : undefined));
+
+        const got = (text: string): boolean =>
+          w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes(text));
+        // Captain relays to the worker (as an agent, not the person): it is held.
+        await w.capJson`captain send ${'relay it'}`;
+        await until(async () => {
+          const { items } = await w.capJson<{ items: { body: string }[] }>`captain history`;
+          return items.some((m) => m.body.includes('Relayed.')) ? true : undefined;
+        });
+        // The person's own message still goes, and after it the relay has still not.
+        const sent = await w.capJson<{
+          outcome: string;
+        }>`run send ${run.id} --text ${'mine, while I type'}`;
+        expect(sent.outcome).toBe('delivered');
+        await until(() => (got('mine, while I type') ? true : undefined));
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(got('Captain says')).toBe(false);
+
+        // Hand-back delivers what waited, through the inbox as before.
+        tui.write(`${PREFIX}${UP}`);
+        await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
+        await until(() => (got('Captain says') ? true : undefined));
+        const relayed = w
+          .agentLog()
+          .find((e) => e.t === 'input' && String(e['text']).includes('Captain says'));
+        expect(relayed?.['via']).toBe('socket');
+        tui.write(`${PREFIX}d`);
+        expect(await tui.exited).toBe(0);
+      },
+    );
 
     test('a run that asks for focus reports is still handed back when focus leaves (#250)', async () => {
       // Claude Code turns focus reports on itself: leaving the pane then sends the run a focus
@@ -124,6 +189,25 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(`${PREFIX}${UP}`);
       await until(async () => ((await takenOver(w, run.id)) ? undefined : true));
       // And it stays handed back.
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(await takenOver(w, run.id)).toBe(false);
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
+    test("a run starting under the agent pane is not taken over by the terminal's answers (#345)", async () => {
+      // The pane follows the selected task, so it attaches to a run as it starts; the mux answers
+      // the run's startup queries on the pane's input while the person is on the page.
+      const w = await world({ agents: { worker: 'queries-terminal' } });
+      servers.push(`${w.home}/mux/sock`);
+      const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Query task'}`;
+      const tui = ptyCapi(w, ['tui'], { cols: 140, rows: 36 });
+      await tui.waitFor('Query task');
+      tui.write('\r');
+      await tui.waitFor('m 操作');
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      await tui.waitFor('Ready.');
       await new Promise((r) => setTimeout(r, 1500));
       expect(await takenOver(w, run.id)).toBe(false);
       tui.write(`${PREFIX}d`);

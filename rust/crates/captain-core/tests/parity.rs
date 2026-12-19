@@ -277,12 +277,15 @@ fn replay(file: &Path) -> Vec<String> {
             fails.push(format!("step {i} {full} {}: {d}", step["params"]));
         }
     }
-    // v17+ is Rust only (trials): the TS goldens have neither those tables nor those run columns.
+    // v17+ is Rust only (trials, wiki): the TS goldens have neither those tables nor those run
+    // columns.
+    let rust_only =
+        |k: &str| k.starts_with("trial") || ["wiki_pages", "artifacts", "links"].contains(&k);
     let tables = Value::Object(
         c.dump_tables()
             .unwrap()
             .into_iter()
-            .filter(|(k, _)| !k.starts_with("trial"))
+            .filter(|(k, _)| !rust_only(k))
             .map(|(k, rows)| {
                 let rows = rows
                     .into_iter()

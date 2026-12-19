@@ -60,7 +60,7 @@ fn hash(text: &str) -> String {
 }
 
 /// Yes, in the words a person types into an ask.
-fn is_yes(answer: &str) -> bool {
+pub(crate) fn is_yes(answer: &str) -> bool {
     let a = answer.trim().to_lowercase();
     [
         "yes", "y", "ok", "okay", "allow", "approve", "approved", "go", "是", "好", "可以",
@@ -110,6 +110,11 @@ impl Trials {
         let since = iso_from_ms(self.rt.clock.now_ms() - budget::DAY_MS);
         let spent = self.store.query(|c| c.trial_spent_since(&since))?;
         budget::check_daily(&cfg, spent, resolved.budget_usd)?;
+        budget::check_estimate(
+            &estimate,
+            resolved.budget_usd,
+            budget::remaining(&cfg, spent),
+        )?;
         if call.caller.kind == Role::Leader && resolved.budget_usd > cfg.agent_max_budget_usd + 1e-9
         {
             let ask = self.ask_for_budget(&task_id, &resolved, call, cfg.agent_max_budget_usd)?;
@@ -225,7 +230,7 @@ impl Trials {
                 .to_string();
             if let Err(e) = self
                 .worktrees
-                .add_trial_worktree(&repo, &path, &branch, &base_sha)
+                .add_trial_worktree(task_id, &repo, &path, &branch, &base_sha)
                 .await
             {
                 self.undo_worktrees(&repo, &made).await;

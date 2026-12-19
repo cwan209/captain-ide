@@ -7,6 +7,7 @@ use crate::panel::model::{Dep, Run, Verdict};
 use captain_protocol::{CaptainError, ErrorCode};
 use crossterm::event::KeyCode;
 use serde_json::Value;
+use unicode_width::UnicodeWidthStr;
 
 fn page() -> Page {
     Page::new("t_1".into())
@@ -38,6 +39,18 @@ fn row_of(s: &str, text: &str) -> u16 {
         panic!("no {text}: {s}")
     };
     u16::try_from(y).unwrap_or(0)
+}
+
+#[test]
+fn the_keyboard_moves_to_the_agent_pane_only_once_the_take_over_is_confirmed() {
+    let d = data();
+    let mut p = page();
+    let ok = Ok(serde_json::json!({}));
+    let out = p.reply(0, super::super::asks::TAKEN_OVER, ok, &d);
+    assert!(out.iter().any(|o| matches!(o, Out::FocusAgent)));
+    let err = CaptainError::new(ErrorCode::Validation, "no live terminal");
+    let out = p.reply(0, super::super::asks::TAKEN_OVER, Err(err), &d);
+    assert!(!out.iter().any(|o| matches!(o, Out::FocusAgent)));
 }
 
 #[test]
@@ -232,6 +245,65 @@ fn menu_hides_runs_on_a_draft_and_delete_asks_twice() {
 }
 
 #[test]
+fn eval_opens_the_trial_tab_on_a_leaf_and_is_greyed_on_a_parent() {
+    let d = data();
+    let mut p = page();
+    // The root has children: Eval says why it can't.
+    p.key(&key('m'), &d);
+    let s = screen(60, 30, |f| p.draw(f, &d));
+    for _ in row_of(&s, "启动 run")..row_of(&s, "Eval（模型试验）…") {
+        p.key(&code(KeyCode::Down), &d);
+    }
+    p.key(&code(KeyCode::Enter), &d);
+    assert!(p.notice.as_ref().is_some_and(|n| n.error), "{:?}", p.notice);
+    assert_eq!(p.tab, 0);
+    p.key(&code(KeyCode::Esc), &d);
+    p.key(&code(KeyCode::Esc), &d);
+    // A leaf: the trial tab opens on it and asks for the estimate once presets are in.
+    p.key(&key('j'), &d);
+    p.key(&key('m'), &d);
+    let s = screen(60, 30, |f| p.draw(f, &d));
+    for _ in row_of(&s, "启动 run")..row_of(&s, "Eval（模型试验）…") {
+        p.key(&code(KeyCode::Down), &d);
+    }
+    let out = p.key(&code(KeyCode::Enter), &d);
+    assert_eq!(p.views[p.tab].title(), super::super::trial::TITLE);
+    assert_eq!(p.sel(&d), "t_2");
+    assert!(
+        calls(&out).iter().any(|(m, _)| *m == "trial.presets"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_menu_taller_than_the_page_goes_into_two_columns() {
+    let d = data();
+    let mut p = page();
+    p.key(&key('m'), &d);
+    // The page above the agent's terminal is short: every item still shows, 删除 too.
+    let s = screen(80, 16, |f| p.draw(f, &d));
+    assert!(s.contains("删除…"), "{s}");
+    assert!(s.contains("启动 run"), "{s}");
+    let row = row_of(&s, "删除…");
+    let col = s
+        .lines()
+        .nth(usize::from(row))
+        .and_then(|l| l.find("删除…"))
+        .map_or(0, |b| {
+            s.lines().nth(usize::from(row)).unwrap_or("")[..b].width()
+        });
+    // A click on it reaches the item in the second column.
+    p.mouse(Mouse::Click, u16::try_from(col).unwrap_or(0) + 1, row, &d);
+    assert!(
+        p.notice
+            .as_ref()
+            .is_some_and(|n| n.lines.iter().any(|l| l.contains("彻底删除"))),
+        "{:?}",
+        p.notice
+    );
+}
+
+#[test]
 fn brief_keeps_line_breaks_through_the_prompt() {
     let d = data();
     let mut p = page();
@@ -397,6 +469,28 @@ fn stopping_and_cancelling_from_the_menu_ask_twice() {
         let o = p.key(&code(KeyCode::Enter), &d);
         assert_eq!(calls(&o)[0].0, method, "{label}");
     }
+}
+
+#[test]
+fn a_run_ending_between_the_two_presses_keeps_the_question_armed() {
+    let live = with_run("working");
+    let mut p = page();
+    menu_on(&mut p, &live, "取消任务");
+    assert!(calls(&p.key(&code(KeyCode::Enter), &live)).is_empty());
+    // The run ends (a verifier finishing): 停止 run turns into 启动 run.
+    let ended = with_run("exited");
+    p.changed(&ended);
+    let _ = screen(60, 30, |f| p.draw(f, &ended));
+    let o = p.key(&code(KeyCode::Enter), &ended);
+    assert_eq!(calls(&o)[0].0, "task.update");
+    assert_eq!(calls(&o)[0].1["patch"]["intent"], "cancelled");
+    // A run that starts in between asks again: the first press did not warn about it.
+    let idle = with_run("exited");
+    let mut p = page();
+    menu_on(&mut p, &idle, "取消任务");
+    p.key(&code(KeyCode::Enter), &idle);
+    let _ = screen(60, 30, |f| p.draw(f, &live));
+    assert!(calls(&p.key(&code(KeyCode::Enter), &live)).is_empty());
 }
 
 #[test]

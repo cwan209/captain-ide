@@ -2,7 +2,8 @@
 //! `packages/daemon/src/lifecycle/backup.ts` (#143). The schedule looks every hour (and when a test
 //! moves the clock) whether the newest daily backup is older than the interval, rather than
 //! sleeping a whole day: a timer that long drifts across a laptop's sleep, and a daemon restarted
-//! daily would never reach it.
+//! daily would never reach it. The same hourly tick drops idempotency records past their 7 days
+//! (§5.1), whether or not backups are on.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,7 +13,7 @@ use captain_core::{BackupInfo, BackupKind, list_backups};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use crate::clock::ms_from_iso;
+use crate::clock::{iso_from_ms, ms_from_iso};
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::runtime::Runtime;
@@ -20,6 +21,9 @@ use crate::store::Store;
 
 /// How often the schedule looks whether a backup is due.
 const CHECK_EVERY: Duration = Duration::from_secs(3600);
+
+/// How long a retried request still gets its first answer (§5.1).
+const IDEMPOTENCY_KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackupOptions {
@@ -173,8 +177,20 @@ impl Backups {
         Ok(taken)
     }
 
+    /// Drops idempotency records older than 7 days; answers how many went.
+    fn prune_idempotency(&self) -> Result<i64, CaptainError> {
+        let cutoff = iso_from_ms(self.rt.clock.now_ms() - IDEMPOTENCY_KEEP_MS);
+        let out = self
+            .store
+            .command_as("system", |c, ctx| c.prune_idempotency(ctx, &cutoff))?;
+        Ok(out.removed)
+    }
+
     async fn check(&self) {
-        if self.running.try_lock().is_err() || !self.due() {
+        if let Err(e) = self.prune_idempotency() {
+            tracing::error!(error = %e, "idempotency prune failed");
+        }
+        if !self.opts.enabled || self.running.try_lock().is_err() || !self.due() {
             return;
         }
         if let Err(e) = self.run().await {
@@ -183,16 +199,17 @@ impl Backups {
     }
 
     fn start_schedule(self: &Arc<Self>) {
-        if !self.opts.enabled {
-            return;
-        }
         let me = Arc::downgrade(self);
         let shutdown = self.rt.shutdown.clone();
         let mut advanced = self.rt.clock.advanced();
         let delay = self.opts.start_delay;
-        let every = CHECK_EVERY.min(Duration::from_millis(
-            u64::try_from(self.opts.interval_ms.max(1)).unwrap_or(u64::MAX),
-        ));
+        let every = if self.opts.enabled {
+            CHECK_EVERY.min(Duration::from_millis(
+                u64::try_from(self.opts.interval_ms.max(1)).unwrap_or(u64::MAX),
+            ))
+        } else {
+            CHECK_EVERY
+        };
         let h = tokio::spawn(async move {
             tokio::select! {
                 () = shutdown.cancelled() => return,
@@ -251,5 +268,37 @@ impl Domain for Backups {
             }
             let _ = self.running.lock().await;
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::testkit::{runtime_with, store};
+
+    #[test]
+    fn idempotency_records_are_kept_seven_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime_with(dir.path(), &[]);
+        let store = store(&rt);
+        let p: captain_core::TaskCreateParams =
+            serde_json::from_value(serde_json::json!({"title": "t", "noRepo": true})).unwrap();
+        store
+            .command_as("user", |c, ctx| {
+                let mut keyed = ctx.clone();
+                keyed.idempotency_key = Some("k1".into());
+                c.task_create(&keyed, &p)
+            })
+            .unwrap();
+        let b = Backups::new(
+            Arc::clone(&rt),
+            store,
+            BackupOptions::from_config(&rt.config),
+        );
+        rt.clock.advance(IDEMPOTENCY_KEEP_MS - 60_000);
+        assert_eq!(b.prune_idempotency().unwrap(), 0);
+        rt.clock.advance(120_000);
+        assert_eq!(b.prune_idempotency().unwrap(), 1);
     }
 }

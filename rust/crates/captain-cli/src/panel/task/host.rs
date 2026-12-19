@@ -41,9 +41,11 @@ fn io_err(e: &std::io::Error) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("terminal: {e}"))
 }
 
+/// A call in flight: its label, who wants the answer, the notice shown when it was made, the reply.
 type Waiting = (
     Option<String>,
     Option<(usize, String)>,
+    Option<Notice>,
     Receiver<Result<Value, CaptainError>>,
 );
 
@@ -68,7 +70,12 @@ impl Clicks {
                 };
                 if double { Mouse::Double } else { Mouse::Click }
             }
-            MouseEventKind::Down(MouseButton::Right) => Mouse::Right,
+            MouseEventKind::Down(MouseButton::Right) => {
+                // Anything between two clicks makes them two clicks: a click, a right-click menu
+                // and one more click was a double click, racing the mux's own click-to-focus.
+                self.last = None;
+                Mouse::Right
+            }
             MouseEventKind::ScrollDown => Mouse::WheelDown,
             MouseEventKind::ScrollUp => Mouse::WheelUp,
             _ => return None,
@@ -81,6 +88,7 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
     // Comments, plans and verdicts are published as `task` events: the store's own topics carry
     // them, and Data::bumps counts every event for views that fetch their own data.
     let sel_env = env.clone();
+    let editor = super::editor::command(env.get("VISUAL"), env.get("EDITOR"));
     let store = Store::start(env);
     enable_raw_mode().map_err(|e| io_err(&e))?;
     let _guard = TermGuard;
@@ -100,6 +108,8 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
         store,
         mux,
         waiting: Vec::new(),
+        editor,
+        redraw: false,
     };
     let mut clicks = Clicks::default();
     // The agent pane next to the page shows the selected node's terminal (T3).
@@ -115,6 +125,16 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
             fresh = true;
         }
         if fresh {
+            // Deleted or archived elsewhere: the window closes rather than say "找不到任务".
+            let gone = data.loaded
+                && data.connected
+                && data
+                    .node(&page.root)
+                    .is_none_or(|n| n.archived_at.is_some());
+            if let (true, Some(sock)) = (gone, &host.mux) {
+                crate::local::tui::close_task_window(sock, &page.root);
+                return Ok(0);
+            }
             outs.extend(page.changed(&data));
             dirty = true;
         }
@@ -133,32 +153,57 @@ pub fn run(env: Env, root: String, select: Option<String>) -> Result<i32, Captai
                 return Ok(0);
             }
         }
-        if page.sel(&data) != pointed {
-            page.sel(&data).clone_into(&mut pointed);
+        let now = page.pointer(&data);
+        if now != pointed {
+            pointed = now;
             super::super::follow::point_at(&sel_env, &page.root, &pointed);
         }
-        if dirty {
-            term.draw(|f| page.draw(f, &data)).map_err(|e| io_err(&e))?;
+        let repaint = std::mem::take(&mut host.redraw);
+        if repaint || dirty {
+            draw(&mut term, &mut page, &data, repaint)?;
             dirty = false;
         }
-        if !event::poll(Duration::from_millis(50)).map_err(|e| io_err(&e))? {
-            continue;
-        }
-        let new = match event::read().map_err(|e| io_err(&e))? {
-            Event::Key(k) if k.kind != KeyEventKind::Release => page.key(&k, &data),
-            Event::Mouse(m) => clicks
-                .sort(m)
-                .map(|kind| page.mouse(kind, m.column, m.row, &data))
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        dirty = true;
-        for o in new {
-            if host.exec(o, &mut page, &data) {
-                return Ok(0);
+        // Everything already typed is handled before the next draw: under load a draw can take
+        // longer than a double click, which is timed as the page reads the clicks.
+        let mut wait = Duration::from_millis(50);
+        while event::poll(wait).map_err(|e| io_err(&e))? {
+            wait = Duration::ZERO;
+            let new = match event::read().map_err(|e| io_err(&e))? {
+                Event::Key(k) if k.kind != KeyEventKind::Release => {
+                    clicks.last = None;
+                    page.key(&k, &data)
+                }
+                Event::Mouse(m) => clicks
+                    .sort(m)
+                    .map(|kind| page.mouse(kind, m.column, m.row, &data))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            dirty = true;
+            for o in new {
+                if host.exec(o, &mut page, &data) {
+                    return Ok(0);
+                }
             }
         }
     }
+}
+
+/// Draws the page; after an editor had the terminal, a blank frame first, so the next one
+/// writes every cell it left behind (`Terminal::clear` asks the terminal for the cursor, which can
+/// time out).
+fn draw(
+    term: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    page: &mut Page,
+    data: &Data,
+    repaint: bool,
+) -> Result<(), CaptainError> {
+    if repaint {
+        term.draw(|f| f.render_widget(ratatui::widgets::Clear, f.area()))
+            .map_err(|e| io_err(&e))?;
+    }
+    term.draw(|f| page.draw(f, data)).map_err(|e| io_err(&e))?;
+    Ok(())
 }
 
 /// Carries out what the page asks: calls to the daemon, windows and focus through the mux.
@@ -167,6 +212,9 @@ struct Host {
     store: Store,
     mux: Option<PathBuf>,
     waiting: Vec<Waiting>,
+    editor: Vec<String>,
+    /// The terminal was lent to an editor: draw every cell again.
+    redraw: bool,
 }
 
 impl Host {
@@ -174,19 +222,24 @@ impl Host {
     fn poll(&mut self, page: &mut Page, d: &Data, outs: &mut Vec<Out>) -> bool {
         let mut done = Vec::new();
         self.waiting
-            .retain(|(label, reply, rx)| match rx.try_recv() {
+            .retain(|(label, reply, before, rx)| match rx.try_recv() {
                 Ok(r) => {
-                    done.push((label.clone(), reply.clone(), r));
+                    done.push((label.clone(), reply.clone(), before.clone(), r));
                     false
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => true,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
             });
         let any = !done.is_empty();
-        for (label, reply, r) in done {
+        for (label, reply, before, r) in done {
             match (&label, &r) {
                 // The view that asked for the answer says what happened.
                 _ if reply.is_some() => {}
+                // A late "好了" must not wipe an error or a question ("再按 enter 取消…") that came
+                // up after the call was made; the one the call answered (its own confirmation)
+                // gives way.
+                (Some(_), Ok(_))
+                    if page.notice.as_ref().is_some_and(|n| n.error) && page.notice != before => {}
                 (Some(l), Ok(_)) => {
                     page.notice = Some(Notice {
                         lines: vec![format!("{l}：好了")],
@@ -234,10 +287,11 @@ impl Host {
                 },
             ) {
                 Ok(rx) => {
-                    self.waiting.push((label, reply, rx));
+                    self.waiting.push((label, reply, page.notice.clone(), rx));
                     None
                 }
-                Err(e) => Some(error_lines(label.as_deref().unwrap_or(method), &e)),
+                // A fetch has no label; its method name means nothing to the person (#264).
+                Err(e) => Some(error_lines(label.as_deref().unwrap_or("读取"), &e)),
             },
             Out::OpenElsewhere { root, select } => match &self.mux {
                 Some(sock) => {
@@ -250,6 +304,23 @@ impl Host {
                     "单独运行时没有别的窗口可开（在 capi tui 里才行）。".into(),
                 ]),
             },
+            Out::Home => match &self.mux {
+                Some(sock) => crate::local::tui::focus_home(sock)
+                    .err()
+                    .map(|e| vec![format!("回不到主页：{e}")]),
+                None => Some(vec!["单独运行时没有主页（在 capi tui 里才行）。".into()]),
+            },
+            Out::Edit { reply, text } => {
+                let r = super::editor::edit(&self.editor, &text)
+                    .map(Value::String)
+                    .map_err(|e| CaptainError::new(ErrorCode::Usage, e));
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(r);
+                self.waiting
+                    .push((None, Some(reply), page.notice.clone(), rx));
+                self.redraw = true;
+                None
+            }
             Out::FocusAgent => match &self.mux {
                 Some(sock) => crate::local::tui::focus_agent(sock, &page.root)
                     .err()

@@ -88,6 +88,17 @@ export const PENDING: readonly MethodName[] = [
   'browser.stop',
   'browser.frame',
   'browser.input',
+  'wiki.list',
+  'wiki.show',
+  'wiki.search',
+  'wiki.create',
+  'wiki.edit',
+  'wiki.supersede',
+  'wiki.link',
+  'wiki.unlink',
+  'artifact.add',
+  'artifact.list',
+  'artifact.set',
 ];
 
 export interface HandlerDeps {

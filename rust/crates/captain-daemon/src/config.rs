@@ -147,7 +147,7 @@ const COMPILED_BUILD_HASH: &str = match option_env!("CAPTAIN_BUILD_HASH") {
     None => "dev",
 };
 
-fn default_ui_dir() -> PathBuf {
+pub(crate) fn default_ui_dir() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))

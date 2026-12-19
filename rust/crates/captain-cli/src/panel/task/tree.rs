@@ -97,6 +97,7 @@ enum Item {
     Cancel,
     Blocked,
     Verify,
+    Eval,
     Child,
     Rename,
     Brief,
@@ -120,6 +121,7 @@ impl Item {
             Self::Cancel => "取消任务",
             Self::Blocked => "标为卡住",
             Self::Verify => "验收（跑 verifier）",
+            Self::Eval => "Eval（模型试验）…",
             Self::Child => "加子任务…",
             Self::Rename => "改名…",
             Self::Brief => "改 brief…",
@@ -133,12 +135,48 @@ impl Item {
         }
     }
 
+    /// The menu reads as a column of buttons.
+    const fn emoji(self) -> &'static str {
+        match self {
+            Self::Stop => "🛑",
+            Self::Start => "🚀",
+            Self::Rerun => "🔁",
+            Self::Reopen => "🔓",
+            Self::Done => "✅",
+            Self::Cancel => "🚫",
+            Self::Blocked => "🚧",
+            Self::Verify => "🔍",
+            Self::Child => "🌱",
+            Self::Rename => "🔤",
+            Self::Brief => "📄",
+            Self::Acceptance => "🎯",
+            Self::Model => "🧠",
+            Self::Move => "📦",
+            Self::Dep => "🔗",
+            Self::Archive => "📥",
+            Self::Delete => "❌",
+            Self::ArchiveForce => "💥",
+            Self::Eval => "🧪",
+        }
+    }
+
     /// What a draft can't do before its plan is approved: hidden from its menu.
     const fn draft_hidden(self) -> bool {
         matches!(
             self,
-            Self::Start | Self::Rerun | Self::Done | Self::Verify | Self::Cancel | Self::Blocked
+            Self::Start
+                | Self::Rerun
+                | Self::Done
+                | Self::Verify
+                | Self::Cancel
+                | Self::Blocked
+                | Self::Eval
         )
+    }
+
+    /// Model trials (§21.4) are for leaves only: on a task with children they show greyed.
+    const fn eval(self) -> bool {
+        matches!(self, Self::Eval)
     }
 }
 
@@ -150,8 +188,13 @@ struct Menu {
     /// Archive, delete, stopping a run and cancelling ask twice: the first ⏎ arms the item and
     /// says what would happen.
     armed: Option<Item>,
-    /// Row y → item index, from the last draw.
-    hits: Vec<(u16, usize)>,
+    /// What the first ⏎ warned about; the arming survives a change of the menu (a verifier run
+    /// ending flips 启动/停止, a cancel lands) while that is unchanged or no run is left to stop.
+    armed_text: Option<String>,
+    /// The task has children: Eval is greyed.
+    parent: bool,
+    /// Each item's cells → item index, from the last draw (the menu can have two columns).
+    hits: Vec<(ratatui::layout::Rect, usize)>,
 }
 
 #[derive(Debug, Default)]
@@ -174,8 +217,29 @@ pub struct TreeView {
     asks: NeedsYou,
     /// The plan review card (T2) on the reviewed node.
     card: super::review::ReviewCard,
+    /// What shipping the finished tree did, from the root's history (#266).
+    shipped: super::ship::Shipped,
 }
 
+/// Eval opens the trial tab's preset chooser on the task, default preset first (§21.3's
+/// "Eval（quick）" + other presets + "Eval…" as one list: a page under the agent's terminal is
+/// short, and three items pushed the menu's last ones off it). Greyed on a parent.
+fn eval_item(task: &str, parent: bool) -> Effect {
+    if parent {
+        return Effect::error(vec![
+            "Eval 只对叶子任务：有子任务的任务组合太多（§21.4）".into(),
+        ]);
+    }
+    Effect::Many(vec![
+        Effect::Select(task.to_owned()),
+        Effect::Open {
+            tab: super::trial::TITLE,
+            cmd: "presets".into(),
+        },
+    ])
+}
+
+mod buttons;
 mod draw;
 mod edit;
 mod helpers;
@@ -236,6 +300,7 @@ impl TreeView {
         }
         out.extend([
             Item::Verify,
+            Item::Eval,
             Item::Child,
             Item::Rename,
             Item::Brief,
@@ -260,9 +325,30 @@ impl TreeView {
                 items: Self::items(d, n),
                 sel: 0,
                 armed: None,
+                armed_text: None,
+                parent: d.children(&n.id).next().is_some(),
                 hits: Vec::new(),
             });
         }
+    }
+
+    /// Live runs an armed item would stop: the node's own, or its subtree's for archive/delete.
+    fn live_in(d: &Data, n: &Node, item: Item) -> usize {
+        if matches!(item, Item::Archive | Item::Delete | Item::ArchiveForce) {
+            let ids: HashSet<&str> = subtree(d, &n.id).iter().map(|x| x.id.as_str()).collect();
+            d.runs
+                .values()
+                .filter(|r| live(r) && r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
+                .count()
+        } else {
+            usize::from(live_run(d, n).is_some())
+        }
+    }
+
+    /// What a first ⏎ warned about, to tell whether a second one still confirms the same thing.
+    fn consequence(d: &Data, n: &Node, item: Item) -> String {
+        Self::interrupt_text(d, n, item)
+            .unwrap_or_else(|| format!("{} live", Self::live_in(d, n, item)))
     }
 
     /// What the first ⏎ on an item that stops work says; None for the other items.
@@ -295,10 +381,14 @@ impl TreeView {
             self.menu = None;
             return Effect::None;
         };
+        if item.eval() {
+            return eval_item(&n.id, self.menu.take().is_some_and(|m| m.parent));
+        }
         if matches!(item, Item::Archive | Item::Delete | Item::ArchiveForce)
             && menu.armed != Some(item)
         {
             menu.armed = Some(item);
+            menu.armed_text = Some(Self::consequence(cx.data, &n, item));
             return Self::arm(cx, &n, item);
         }
         // Stray typing that reaches the page (text meant for the agent) must not stop work.
@@ -307,6 +397,7 @@ impl TreeView {
             && menu.armed != Some(item)
         {
             menu.armed = Some(item);
+            menu.armed_text = Some(Self::consequence(cx.data, &n, item));
             return Effect::error(vec![text]);
         }
         let title = n.title.clone();
@@ -355,6 +446,7 @@ impl TreeView {
                 "task.verify",
                 json!({"id": n.id}),
             ),
+            Item::Eval => Effect::None,
             Item::Child => prompt(format!("「{title}」下加子任务"), "child", String::new()),
             Item::Rename => prompt("改名".into(), &format!("title:{version}"), title.clone()),
             Item::Brief => prompt(
@@ -388,12 +480,7 @@ impl TreeView {
             .iter()
             .map(|x| x.id.as_str())
             .collect();
-        let lives = cx
-            .data
-            .runs
-            .values()
-            .filter(|r| live(r) && r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
-            .count();
+        let lives = Self::live_in(cx.data, n, item);
         let stops = if lives > 0 {
             format!("，先停掉 {lives} 个 run")
         } else {

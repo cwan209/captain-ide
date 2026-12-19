@@ -51,8 +51,25 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('runs: a copied home'
       CAPTAIN_WORKSPACE: w.repo,
       CAPTAIN_CLAUDE_PATH: '/usr/bin/false',
     };
+    // What the agent itself logged, for a failure: a crash, a signal, or nothing (SIGKILL).
+    const story = () =>
+      JSON.stringify(
+        w.agentLog().filter((e) => e.pid === agent && !e.t.startsWith('hook')),
+        null,
+        1,
+      );
+    // Before the copy starts: if the agent is already gone here, the copy cannot be what killed it.
+    expect(alive(agent), `agent died with its daemon, before the copy started:\n${story()}`).toBe(
+      true,
+    );
     const [prog, args] = daemonCommand();
-    const second = spawn(prog, args, { env, stdio: 'ignore' });
+    const second = spawn(prog, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let copyLog = '';
+    const keep = (d: Buffer) => {
+      copyLog += d.toString();
+    };
+    second.stdout.on('data', keep);
+    second.stderr.on('data', keep);
     try {
       await until('the copy daemon to answer', async () => {
         const r = await w.capArgv(['status', '--json'], { CAPTAIN_HOME: copy });
@@ -60,7 +77,9 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('runs: a copied home'
       });
       const copied = await w.capArgv(['run', 'get', run.id, '--json'], { CAPTAIN_HOME: copy });
       expect(copied.stdout).toContain('"interrupted"');
-      expect(alive(agent)).toBe(true);
+      // The copy saw the live agent and decided it was another home's, not that it was gone.
+      expect(copyLog, story()).toContain('left alone');
+      expect(alive(agent), `agent gone after the copy started:\n${story()}\n${copyLog}`).toBe(true);
     } finally {
       second.kill('SIGTERM');
       await new Promise((r) => second.once('exit', r));

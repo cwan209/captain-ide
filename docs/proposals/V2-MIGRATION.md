@@ -108,11 +108,13 @@ Luke 现在的安装不是发布包，而是 LaunchAgent `dev.captain.daemon` �
    - **保留切换后的改动（推荐）**：0017 只新增，摘掉它就回到 v16。daemon 停着时先 `capi db backup` 留一份，然后
      ```sh
      sqlite3 ~/.captain/captain.db "BEGIN;
+       DROP TABLE wiki_fts; DROP TABLE links; DROP TABLE artifacts; DROP TABLE wiki_pages;
        ALTER TABLE runs DROP COLUMN trial_id; ALTER TABLE runs DROP COLUMN variant;
        DROP TABLE trial_variants; DROP TABLE trials; DROP TABLE trial_results;
        PRAGMA user_version = 16; COMMIT;"
      ```
-     丢的只是实验记录（实验分支 `captain/<task>-try-<k>` 留在仓库里）。`DROP COLUMN` 要 SQLite 3.35+（macOS 自带的够）。
-     以后再加 0018+，这段要跟着补。
+     丢的是实验记录（实验分支 `captain/<task>-try-<k>` 留在仓库里）和 0018 的 wiki、产物、链接（wiki 页面先用
+     `capi wiki list --json` / `capi wiki show` 导出）。`DROP COLUMN` 要 SQLite 3.35+（macOS 自带的够）。
+     以后再加 0019+，这段要跟着补。
    - **整库还原**：把第 3 步的备份拷回 `~/.captain/captain.db`（删掉 `-wal`/`-shm`），切换后的改动会丢。
 4. Captain 回到无头模式，用同一个 session resume。

@@ -103,6 +103,12 @@ pub trait RunControl: Send + Sync {
         Box::pin(async { Ok(false) })
     }
 
+    /// The person answered the trust card of a run held at the trust check: start it again (#342).
+    /// False when the run is not held there. Default: nothing held.
+    fn start_again_after_trust<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+
     /// A permission ask whose hook still waits for the person's decision (TS
     /// `RunsService.isAwaitingApproval`).
     fn is_awaiting_approval(&self, ask_id: &str) -> bool;
@@ -172,6 +178,15 @@ impl RunControl for NoRuns {
 /// A run's row changed (state, session, usage …). Emitted by the runs domain after the commit.
 #[derive(Debug, Clone)]
 pub struct RunChanged(pub Run);
+
+/// A line the person submitted in a run's taken-over terminal (from their keys, never the daemon's).
+#[derive(Debug, Clone)]
+pub struct PersonTyped {
+    pub run_id: String,
+    pub text: String,
+    /// Sent with `run.send` (the TUI message box) rather than typed in a taken-over terminal.
+    pub sent: bool,
+}
 
 /// A neutral agent event of a run (TS `run.agent_event`).
 #[derive(Debug, Clone)]

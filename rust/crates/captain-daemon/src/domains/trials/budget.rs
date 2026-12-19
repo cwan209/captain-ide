@@ -183,6 +183,18 @@ pub fn resolve(
     if !(budget_usd.is_finite() && budget_usd > 0.0) {
         return Err(validation("the budget must be a positive number of USD"));
     }
+    let cap = per_variant_cap(budget_usd, variants.len());
+    if cap + 1e-9 < MIN_VARIANT_CAP_USD {
+        #[allow(clippy::cast_precision_loss)]
+        let need = MIN_VARIANT_CAP_USD * variants.len() as f64;
+        return Err(validation(format!(
+            "each variant's cap would be ${cap:.2}, below one turn's cost"
+        ))
+        .with_hint(format!(
+            "use --budget {need:.2} or more for {} variant(s): Claude checks the cap at turn end, so a cap this small only measures overspend",
+            variants.len()
+        )));
+    }
     let verifier = verifier
         .map(str::to_owned)
         .or_else(|| preset.and_then(|p| p.verifier.clone()))
@@ -212,6 +224,37 @@ pub fn check_daily(
     Ok(())
 }
 
+/// A trial whose past cost says it will not fit is refused before it spends anything (§21.4): its
+/// variants would only stop at their caps, with nothing to compare. No history, no refusal.
+pub fn check_estimate(
+    est: &Estimate,
+    budget_usd: f64,
+    remaining_usd: f64,
+) -> Result<(), CaptainError> {
+    let Some(total) = est.total_usd else {
+        return Ok(());
+    };
+    let limit = budget_usd.min(remaining_usd);
+    if total > limit + 1e-9 {
+        let what = if budget_usd <= remaining_usd {
+            format!("its budget of ${budget_usd:.2}")
+        } else {
+            format!("the ${remaining_usd:.2} left of today's trial budget")
+        };
+        return Err(validation(format!(
+            "past trials on tasks of this size cost ${total:.2} for these variants, more than {what}"
+        ))
+        .with_hint("raise --budget, run fewer variants, or check the estimate with --dry-run")
+        .with_data(json!({
+            "reason": "estimate_over_budget",
+            "estimateUsd": total,
+            "budgetUsd": budget_usd,
+            "remainingUsd": remaining_usd,
+        })));
+    }
+    Ok(())
+}
+
 #[must_use]
 pub fn remaining(cfg: &TrialsConfig, spent_usd: f64) -> f64 {
     (cfg.daily_budget_usd - spent_usd).max(0.0)
@@ -232,10 +275,13 @@ pub struct Estimate {
 pub fn estimate(avg: Option<f64>, samples: i64, variants: usize) -> Estimate {
     match avg {
         Some(a) if samples > 0 => {
+            // The total is the sum of the per-variant figures as shown, so the card's numbers
+            // add up (1.23 × 3 is 3.69, not round(3.702) = 3.70).
+            let each = round_cents(a);
             #[allow(clippy::cast_precision_loss)]
-            let total = a * variants as f64;
+            let total = each * variants as f64;
             Estimate {
-                per_variant_usd: vec![Some(round_cents(a)); variants],
+                per_variant_usd: vec![Some(each); variants],
                 total_usd: Some(round_cents(total)),
                 samples,
                 basis: "history",
@@ -250,6 +296,11 @@ pub fn estimate(avg: Option<f64>, samples: i64, variants: usize) -> Estimate {
     }
 }
 
+/// The smallest per-variant cap (§21.4). Claude checks `--max-budget-usd` only when a turn ends, and
+/// a first turn's cache write alone has cost sonnet $0.045 (12/19 acceptance), so a smaller cap
+/// stops a variant after it has already spent more than the cap. Haiku variants cost ~$0.005.
+pub const MIN_VARIANT_CAP_USD: f64 = 0.10;
+
 /// Each variant's `--max-budget-usd`: the budget split evenly (§21.4).
 #[must_use]
 pub fn per_variant_cap(budget_usd: f64, variants: usize) -> f64 {
@@ -257,6 +308,13 @@ pub fn per_variant_cap(budget_usd: f64, variants: usize) -> f64 {
     let n = variants.max(1) as f64;
     // Rounded down to a cent, so N caps never add up to more than the budget.
     (budget_usd / n * 100.0).floor() / 100.0
+}
+
+/// What was spent, to a tenth of a cent: a small trial's $0.073 must not read as $0.07, while
+/// float noise from summing runs (0.07300000001) still goes.
+#[must_use]
+pub fn round_mills(usd: f64) -> f64 {
+    (usd * 10_000.0).round() / 10_000.0
 }
 
 #[must_use]
@@ -315,6 +373,11 @@ mod tests {
         assert!(resolve(&cfg, None, None, Some(1.0), None, "x").is_err());
         assert!(resolve(&cfg, None, Some("nope"), Some(1.0), None, "x").is_err());
         assert!(resolve(&cfg, Some(&["haiku".into()]), None, Some(0.0), None, "x").is_err());
+        // 12/19: $0.05 over two variants let sonnet spend $0.045 against a $0.025 cap.
+        let two = ["sonnet:low".to_owned(), "haiku".to_owned()];
+        let small = resolve(&cfg, Some(&two), None, Some(0.05), None, "x").unwrap_err();
+        assert_eq!(small.code(), ErrorCode::Validation);
+        assert!(resolve(&cfg, Some(&two), None, Some(0.2), None, "x").is_ok());
     }
 
     #[test]
@@ -333,9 +396,17 @@ mod tests {
         assert!((per_variant_cap(5.0, 3) - 1.66).abs() < 1e-9);
         assert!((per_variant_cap(6.0, 2) - 3.0).abs() < 1e-9);
         assert_eq!(estimate(None, 0, 3).basis, "none");
+        let none = estimate(None, 0, 3);
+        assert!(check_estimate(&none, 0.01, 0.0).is_ok());
+        let past = estimate(Some(1.0), 4, 3);
+        assert!(check_estimate(&past, 3.0, 10.0).is_ok());
+        let err = check_estimate(&past, 2.0, 10.0).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Validation);
+        assert!(check_estimate(&past, 5.0, 2.5).is_err());
         let e = estimate(Some(1.234), 4, 3);
         assert_eq!(e.per_variant_usd, [Some(1.23); 3]);
-        assert_eq!(e.total_usd, Some(3.7));
+        assert_eq!(e.total_usd, Some(3.69));
+        assert!((round_mills(0.073_000_000_1) - 0.073).abs() < 1e-12);
     }
 
     #[test]

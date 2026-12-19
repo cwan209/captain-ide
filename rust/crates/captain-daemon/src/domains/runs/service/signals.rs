@@ -7,12 +7,13 @@ use captain_core::{AskKind, Confidence, Run, RunRole, RunState, UpdateRunParams,
 use serde_json::Value;
 
 use super::super::reduce::state_after;
+use super::RESTARTED_AT_TRUST;
 use crate::run_control::AgentEventMsg;
 use crate::supervisor;
 
 use super::{
-    ANSWER_IN_TERMINAL, MAX_TRUST_STARTS, NeedsUser, Queued, Request, Restart, Runs, TURN_FILE,
-    agent_state, lock, moved_on, source_name,
+    ANSWER_IN_TERMINAL, BLOCKED_AT_TRUST, MAX_TRUST_STARTS, NeedsUser, Queued, Request, Restart,
+    Runs, TURN_FILE, agent_state, lock, moved_on, source_name,
 };
 
 impl Runs {
@@ -222,7 +223,7 @@ impl Runs {
             return;
         }
         let start = lock(&self.st).requests.get(&run.id).cloned();
-        let owned = supervisor::trust::is_captain_owned(Path::new(cwd), &self.opts.worktrees_dir);
+        let owned = self.owned_dirs().contains(Path::new(cwd));
         let untrusted = match self.opts.host_env.get("HOME") {
             Some(home) if owned => {
                 supervisor::trust::claude_trust(cwd, Path::new(home))
@@ -267,6 +268,44 @@ impl Runs {
 
     /// The new start of a run stopped at the trust dialog: it carries on what the stopped run was
     /// given, its queued messages and (a leader) the asks routed to it.
+    /// The person answered the trust card of a run held `queued` at the trust check (#342): start
+    /// the request again in a new run, as an automatic restart does. False when the run is not
+    /// held there (or this daemon no longer has its request), so the answer is passed on instead.
+    pub async fn start_again_after_trust(&self, run_id: &str) -> bool {
+        let Ok(run) = self.get(run_id) else {
+            return false;
+        };
+        if run.state != RunState::Queued || run.last_signal.as_deref() != Some(BLOCKED_AT_TRUST) {
+            return false;
+        }
+        let (start, queued) = {
+            let mut st = lock(&self.st);
+            // Taking the request is the claim: a second answer finds nothing to start.
+            let Some(start) = st.requests.remove(run_id) else {
+                return false;
+            };
+            st.plans.remove(run_id);
+            (start, st.queued.remove(run_id).unwrap_or_default())
+        };
+        self.transition(
+            run_id,
+            RunState::Killed,
+            Confidence::Certain,
+            RESTARTED_AT_TRUST,
+            None,
+        );
+        let stale = self
+            .store
+            .query(|c| c.ask_open_stuck_of_run(run_id))
+            .unwrap_or_default();
+        for a in stale {
+            self.dismiss(&a.id, "the run was started again");
+        }
+        tracing::info!(run_id, "trust card answered; starting the run again");
+        self.restart_after_trust(run, start, queued).await;
+        true
+    }
+
     pub(super) async fn restart_after_trust(&self, run: Run, start: Request, queued: Vec<Queued>) {
         let carried = queued.len();
         let restart = Restart {

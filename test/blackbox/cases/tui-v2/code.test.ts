@@ -77,8 +77,8 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       expect(s).toContain('⏳ Readme');
 
       tui.write('\r');
-      s = await tui.waitFor('diff shared.txt');
-      expect(s).toContain(`+${a.id}`);
+      // The overlay's title can be on screen before the rest of its frame is: wait for both.
+      await tui.waitFor((x) => x.includes('diff shared.txt') && x.includes(`+${a.id}`));
       tui.write('q');
       await tui.waitFor((x) => !x.includes('diff shared.txt'));
 

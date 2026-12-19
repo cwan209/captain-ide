@@ -133,6 +133,34 @@ pub fn owned_by_run_dir(
     }
 }
 
+/// [`owned_by_run_dir`] on a fresh process listing. A listing that failed or came back empty says
+/// nothing about the process: it is `Foreign`, never `Gone`. `Gone` lets the caller go on to kill
+/// the recorded tree by pid and start time, and a copied home's records match the original's live
+/// agents exactly (12/19: under load `ps` came back empty once and a copy killed the original's
+/// agent).
+#[must_use]
+pub fn ownership_now(
+    proc: &ProcRef,
+    run_dir: &Path,
+    listed: std::io::Result<Vec<ProcRow>>,
+    command: impl Fn(i32) -> Option<String>,
+) -> Ownership {
+    match listed {
+        Ok(rows) if !rows.is_empty() => owned_by_run_dir(proc, run_dir, &rows, command),
+        Ok(_) => {
+            tracing::warn!(
+                pid = proc.pid,
+                "process list came back empty; leaving it alone"
+            );
+            Ownership::Foreign
+        }
+        Err(e) => {
+            tracing::warn!(pid = proc.pid, error = %e, "could not list processes; leaving it alone");
+            Ownership::Foreign
+        }
+    }
+}
+
 /// Whether `cmd` has the token `--settings <run_dir>/…` or `--settings=<run_dir>/…`, as the
 /// adapters launch every agent. A bare mention of the path is not enough: the same path under
 /// another root (`/Volumes/Backup/<home>/runs/r_1/`) or a `tail -f <run_dir>/output.log` would
@@ -391,6 +419,28 @@ mod tests {
         assert!(raw.contains("\"runId\"") && raw.contains("\"updatedAt\""));
         assert_eq!(read_proc_record(&p), Some(rec));
         assert_eq!(read_proc_record(&dir.path().join("none")), None);
+    }
+
+    #[test]
+    fn a_failed_or_empty_listing_is_never_gone() {
+        let r = ProcRef {
+            pid: 42,
+            start: "x".into(),
+        };
+        let dir = Path::new("/h/runs/r_1");
+        let ours = |_: i32| Some("claude --settings /h/runs/r_1/settings.json".to_owned());
+        assert_eq!(
+            ownership_now(&r, dir, Err(std::io::Error::other("ps")), ours),
+            Ownership::Foreign
+        );
+        assert_eq!(ownership_now(&r, dir, Ok(vec![]), ours), Ownership::Foreign);
+        let others = vec![ProcRow {
+            pid: 7,
+            ppid: 1,
+            pgid: 7,
+            start: "y".into(),
+        }];
+        assert_eq!(ownership_now(&r, dir, Ok(others), ours), Ownership::Gone);
     }
 
     #[tokio::test]

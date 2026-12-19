@@ -19,6 +19,7 @@ use super::tasks::Tasks;
 use super::trials::TrialPicks;
 use super::trials::Trials;
 use super::verify::Verify;
+use super::wiki::Wiki;
 use super::workspace_config;
 use crate::daemon::Daemon;
 use crate::domain::Domain;
@@ -48,25 +49,13 @@ pub struct TaskDomains {
     pub trials: Arc<Trials>,
     pub typed_input: Arc<TypedInputNotes>,
     pub report: Arc<Report>,
+    pub wiki: Arc<Wiki>,
 }
 
 impl TaskDomains {
     #[must_use]
     pub fn build(rt: &Arc<Runtime>, store: &Arc<Store>, limits: AgentLimits) -> Self {
-        let home = rt.config.home.clone();
-        let worktrees = Worktrees::new(WorktreeDeps {
-            store: Arc::clone(store),
-            workspace: workspace_config::workspace(&rt.config),
-            worktrees_dir: rt.config.worktrees_dir.clone(),
-            git_env: None,
-            on_removed: None,
-            integration: Some(Arc::new(move || {
-                workspace_config::load(&home)
-                    .git
-                    .integration
-                    .unwrap_or(IntegrationMode::Tree)
-            })),
-        });
+        let worktrees = build_worktrees(rt, store);
         let asks = Asks::new(Arc::clone(rt), Arc::clone(store));
         let limits = Arc::new(Limiter::new(limits, rt.clock.clone()));
         let tasks = Tasks::new(
@@ -120,8 +109,10 @@ impl TaskDomains {
         );
         let trials = Trials::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
         verify.plug_trials(Arc::clone(&trials));
-        let typed_input = TypedInputNotes::new(Arc::clone(rt), Arc::clone(store));
+        let typed_input =
+            TypedInputNotes::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&verify));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
+        let wiki = Wiki::new(Arc::clone(store));
         Self {
             worktrees,
             asks,
@@ -143,6 +134,7 @@ impl TaskDomains {
             trials,
             typed_input,
             report,
+            wiki,
         }
     }
 
@@ -168,6 +160,7 @@ impl TaskDomains {
             Arc::clone(&self.trials) as Arc<dyn Domain>,
             Arc::clone(&self.typed_input) as Arc<dyn Domain>,
             Arc::clone(&self.report) as Arc<dyn Domain>,
+            Arc::clone(&self.wiki) as Arc<dyn Domain>,
         ]
     }
 
@@ -176,4 +169,34 @@ impl TaskDomains {
             daemon.add(d);
         }
     }
+}
+
+/// Worktrees with their trust revoker, integration mode and per-repo setup read from config.
+fn build_worktrees(rt: &Arc<Runtime>, store: &Arc<Store>) -> Arc<Worktrees> {
+    let home = rt.config.home.clone();
+    let worktrees = Worktrees::new(WorktreeDeps {
+        store: Arc::clone(store),
+        workspace: workspace_config::workspace(&rt.config),
+        worktrees_dir: rt.config.worktrees_dir.clone(),
+        git_env: None,
+        on_removed: crate::supervisor::trust::trust_revoker(
+            rt.config.var("HOME").map(std::path::PathBuf::from),
+            rt.config.worktrees_dir.clone(),
+            rt.config.backups_dir.clone(),
+        ),
+        integration: Some(Arc::new(move || {
+            workspace_config::load(&home)
+                .git
+                .integration
+                .unwrap_or(IntegrationMode::Tree)
+        })),
+    });
+    {
+        let home = rt.config.home.clone();
+        let ws = workspace_config::workspace(&rt.config);
+        worktrees.set_setup(Arc::new(move |repo| {
+            workspace_config::setup_for(&workspace_config::load(&home).setup, &ws, repo)
+        }));
+    }
+    worktrees
 }

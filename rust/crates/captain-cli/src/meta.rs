@@ -10,7 +10,7 @@ use serde::Deserialize;
 const META_JSON: &str = include_str!("../cli-meta.json");
 
 /// Methods a test build of the daemon serves but the snapshot leaves out (TS `TEST_ONLY_METHODS`).
-pub const TEST_ONLY_METHODS: &[&str] = &["system.clockAdvance"];
+pub const TEST_ONLY_METHODS: &[&str] = &["system.checkState", "system.clockAdvance"];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MethodMeta {
