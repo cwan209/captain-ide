@@ -48,7 +48,10 @@ pub fn person_text(a: &Ask) -> Option<String> {
              也可以自己在那里开一次 claude，选 Yes, I trust this folder。"
         ));
     }
-    if b.starts_with("Run ") && b.contains(" when Captain stopped") {
+    // "when Captain stopped" until #4xx, "when the Captain daemon stopped" since.
+    if a.kind == "interrupted"
+        || (b.starts_with("Run ") && b.contains("Captain") && b.contains(" stopped"))
+    {
         return Some(interrupted(b).into());
     }
     if let Some(rest) = b.strip_prefix("Plan draft \"") {
