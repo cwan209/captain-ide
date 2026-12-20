@@ -625,6 +625,7 @@ fn percent_decode(s: &str) -> String {
 
 mod artifacts;
 mod cleanup;
+mod exclude;
 mod language;
 mod merge;
 mod pin;

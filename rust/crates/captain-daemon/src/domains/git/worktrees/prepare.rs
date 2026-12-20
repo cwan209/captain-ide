@@ -116,6 +116,13 @@ impl Worktrees {
     /// Called once for each worktree the daemon creates; never fails the worktree, it reports.
     pub(super) async fn prepare(&self, task_id: &str, path: &Path, repo: &Path, base_sha: &str) {
         let mut notes = Vec::new();
+        if let Some(common) = self.common_dir(repo).await {
+            match super::exclude::add_cache_excludes(Path::new(&common)) {
+                Ok(true) => tracing::info!(task_id, common, "cache excludes written"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!(task_id, common, error = %e, "cache excludes not written"),
+            }
+        }
         if let Some(n) = self.copy_hooks(path, repo).await {
             notes.push(n);
         }

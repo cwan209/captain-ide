@@ -92,6 +92,20 @@ async fn ensure_creates_once_and_records() {
     assert_ne!(x.unwrap().created, y.unwrap().created);
 }
 
+#[tokio::test]
+async fn a_new_worktree_keeps_caches_out_of_git_add_all() {
+    let f = fx();
+    let t = create(&f.store, json!({"title": "py"}));
+    let w = f.wt.ensure(&t.id).await.unwrap();
+    let p = Path::new(&w.path);
+    std::fs::create_dir(p.join("__pycache__")).unwrap();
+    std::fs::write(p.join("__pycache__/m.cpython-312.pyc"), "x").unwrap();
+    std::fs::write(p.join("m.py"), "x = 1\n").unwrap();
+    sh_git(p, &["add", "-A"]);
+    let staged = sh_git(p, &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged.trim(), "m.py");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tasks_started_together_each_get_a_worktree() {
     // A batch the scheduler dispatches at once: each task's `worktree add` must not trip over the
