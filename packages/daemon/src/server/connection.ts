@@ -323,6 +323,7 @@ export function handleConnection(
         case 'output':
         case 'lagged':
         case 'ended':
+        case 'credit':
           break;
       }
     }
