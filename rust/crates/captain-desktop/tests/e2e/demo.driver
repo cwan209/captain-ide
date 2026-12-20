@@ -25,6 +25,10 @@ wait 300
 click id:plan-submit
 wait 600
 find label:"只重试幂等调用：能不能和第 1 步合并？"
+# ⌘↵ right after sending a comment approves, as the bar's button says (#591).
+key cmd-enter
+wait 600
+find label:"已批准，开始按计划跑"
 # Drag a node onto another to move it.
 # The tree sits below the comments: scroll the right column first.
 scroll 863 500 0 -400
