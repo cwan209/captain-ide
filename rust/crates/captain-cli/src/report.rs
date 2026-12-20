@@ -442,6 +442,19 @@ pub fn render(r: &Report, cols: usize, color: bool) -> Vec<RLine> {
         out.push(vec![p("这个任务还没有报告", Tone::Dim)]);
         return out;
     };
+    if r.runs.is_empty() {
+        out.push(vec![
+            p("📊 ", Tone::Plain),
+            p(cut(&root.title, cols.saturating_sub(3)), Tone::Head),
+        ]);
+        out.push(vec![p(
+            "还没开始执行：开始执行后，这里出现每个任务的时间线、LLM/工具/等待占比和花费。",
+            Tone::Dim,
+        )]);
+        out.push(Vec::new());
+        tree(&mut out, r, cols);
+        return out;
+    }
     header(&mut out, r, root, cols, color);
     out.push(Vec::new());
     tree(&mut out, r, cols);
