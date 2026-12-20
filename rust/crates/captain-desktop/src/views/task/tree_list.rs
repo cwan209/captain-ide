@@ -27,6 +27,8 @@ pub enum TreeEvent {
     Open(String),
     /// A task menu entry was picked (after its confirm question, if it has one).
     Menu(String, Item),
+    /// `v`: the box-and-line diagram of this task's tree (as in the TUI).
+    Diagram(String),
 }
 
 #[derive(Debug)]
@@ -121,6 +123,7 @@ impl TreeList {
                 }
             }
             "enter" => cx.emit(TreeEvent::Open(self.sel.clone())),
+            "v" => cx.emit(TreeEvent::Diagram(self.sel.clone())),
             _ => return,
         }
         cx.stop_propagation();

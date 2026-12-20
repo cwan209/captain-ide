@@ -2,22 +2,26 @@
 //! page registration list (`pages`). `captain-desktop --panes [RUN_ID…]` keeps G0's terminal-grid
 //! window as a debugging entry.
 
+pub mod args;
 pub mod routes;
 
+pub mod dock;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod frame;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod nav;
+pub mod notes;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod notify;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod pages;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod panes;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub fn main() -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "--panes") {
-        return panes::main(&args[1..]);
+pub fn main(args: &[String]) -> std::process::ExitCode {
+    if let args::Launch::Panes(rest) = args::parse(args) {
+        return panes::main(&rest);
     }
     open_main_window();
     std::process::ExitCode::SUCCESS
@@ -33,6 +37,7 @@ fn open_main_window() {
             gpui_kit::init(cx);
             let env = captain_client::Env::from_process();
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
+            notify::start(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
                 titlebar: Some(TitlebarOptions {

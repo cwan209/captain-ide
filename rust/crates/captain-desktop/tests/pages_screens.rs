@@ -1,0 +1,294 @@
+//! Driver run of the app's pages on a fake store, with screenshots from GPUI's real offscreen
+//! renderer compared against tests/screens/<os>/ (see `screens/compare.rs`). Every step is a
+//! driver command line, the same a script sends the real app over `GPUI_KIT_DRIVER`.
+//!
+//! A page line adds its own section: fake answers in `answer`, steps in a function of its own.
+// A harness=false test binary is not cfg(test), so the test-only lint allowances do not apply.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+#[path = "screens/compare.rs"]
+mod compare;
+
+fn main() {
+    #[cfg(any(target_os = "macos", captain_desktop_linux))]
+    pages::run();
+}
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod pages {
+    use std::{
+        future::Future as _,
+        path::PathBuf,
+        pin::pin,
+        sync::Arc,
+        task::{Context as TaskCx, Poll, Waker},
+    };
+
+    use captain_desktop::app::{frame::Frame, nav, routes::Route};
+    use captain_desktop::store::Store;
+    use captain_desktop::store::model::{Ask, Captain, CaptainRun, Data, Node, Run as DaemonRun};
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Bounds, Context, HeadlessAppContext, WindowBounds,
+        WindowOptions,
+        assets::Assets,
+        base::Root,
+        component::{Theme, ThemeMode},
+        driver::Session,
+        point, px, size,
+    };
+    use serde_json::{Value, json};
+
+    use super::compare::{compare_all, scratch};
+
+    pub fn run() {
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_kit::platform::current_platform(true).text_system(),
+            Arc::new(Assets),
+            gpui_kit::platform::current_headless_renderer,
+        );
+        cx.update(gpui_kit::init);
+        cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
+        let mut run = Run {
+            session: Session::new(),
+            shots: Vec::new(),
+            out: scratch("pages-screens"),
+        };
+        let window = open(&mut cx);
+        run.session.add_window(window);
+
+        new_task(&mut cx, &mut run);
+        connectors(&mut cx, &mut run);
+        home(&mut cx, &mut run);
+
+        let failures = compare_all(&run.shots, &run.out);
+        assert!(
+            failures.is_empty(),
+            "screenshots differ:\n{}",
+            failures.join("\n")
+        );
+        println!("pages: {} screenshots match", run.shots.len());
+    }
+
+    /// Line N: ⌘N with the run-now checks, then a plan-first task in a new repo.
+    fn new_task(cx: &mut HeadlessAppContext, run: &mut Run) {
+        run.go(cx, Route::NewTask);
+        run.shot(cx, "n-01-new-task");
+        run.line(cx, "click id:new-task-title");
+        run.line(cx, "type 记账脚本");
+        run.line(cx, "click id:mode-run");
+        run.line(cx, "click id:new-task-submit");
+        run.find(cx, "id:error-repo");
+        run.find(cx, "id:error-brief");
+        run.shot(cx, "n-02-new-task-errors");
+        run.line(cx, "click id:mode-plan");
+        run.line(cx, "click id:repo-new");
+        run.line(cx, "click id:new-repo-name");
+        run.line(cx, "type ledger");
+        run.line(cx, "click id:new-task-submit");
+        assert_eq!(route(cx), Route::task("t-new"), "lands on the new task");
+    }
+
+    /// Line N: the connectors list, then a sign-in waiting for its callback.
+    fn connectors(cx: &mut HeadlessAppContext, run: &mut Run) {
+        run.go(cx, Route::Connectors);
+        run.find(cx, "id:status-jira");
+        run.shot(cx, "n-03-connectors");
+        run.line(cx, "click id:login-slack");
+        run.find(cx, "id:pending-url");
+        run.shot(cx, "n-04-connector-sign-in");
+    }
+
+    /// Line H: Home with a permission and a plan card, Y pressed once then twice, the sidebar's
+    /// task menu, and the Captain panel widened.
+    fn home(cx: &mut HeadlessAppContext, run: &mut Run) {
+        cx.update(|cx| nav::store(cx).update(cx, |s, cx| s.set_data(home_data(), cx)));
+        run.go(cx, Route::Home);
+        run.shot(cx, "h-01-home");
+        run.line(cx, "key y");
+        run.label(cx, "id:asks-notice", "再按一次 Y 确认");
+        run.shot(cx, "h-02-allow-armed");
+        run.line(cx, "key y");
+        run.label(cx, "id:asks-notice", "允许：已发出");
+        run.line(cx, "click id:task-t_root right");
+        run.shot(cx, "h-03-sidebar-menu");
+        run.line(cx, "key escape");
+        run.line(cx, "click id:captain-wide");
+        run.shot(cx, "h-04-captain-wide");
+    }
+
+    fn home_data() -> Data {
+        let node = |id: &str, parent: Option<&str>, title: &str, state: &str| Node {
+            id: id.into(),
+            title: title.into(),
+            parent_id: parent.map(Into::into),
+            display_state: state.into(),
+            ..Node::default()
+        };
+        let ask = |id: &str, task: &str, kind: &str, body: &str| Ask {
+            id: id.into(),
+            task_id: Some(task.into()),
+            kind: kind.into(),
+            body: body.into(),
+            state: "open".into(),
+            ..Ask::default()
+        };
+        let mut data = Data {
+            nodes: vec![
+                node("t_root", None, "重写登录流程", "running"),
+                node("t_a", Some("t_root"), "加重试", "running"),
+                node("t_b", Some("t_root"), "写测试", "done"),
+                node("t_docs", None, "整理文档", "draft"),
+            ],
+            loose_asks: vec![
+                ask("a_1", "t_a", "permission", "允许运行 cargo test？"),
+                ask(
+                    "a_2",
+                    "t_docs",
+                    "plan_review",
+                    "Plan draft \"整理文档\" waits for your review.",
+                ),
+            ],
+            captain: Some(Captain {
+                mode: "terminal".into(),
+                run: Some(CaptainRun {
+                    state: "idle".into(),
+                    model: "opus".into(),
+                    ctx_pct: Some(12.0),
+                    cost_usd: Some(0.42),
+                    ..CaptainRun::default()
+                }),
+                ..Captain::default()
+            }),
+            connected: true,
+            loaded: true,
+            ..Data::default()
+        };
+        data.runs.insert(
+            "r_cap".into(),
+            DaemonRun {
+                id: "r_cap".into(),
+                role: "captain".into(),
+                ..DaemonRun::default()
+            },
+        );
+        data
+    }
+
+    fn answer(method: &str) -> Value {
+        match method {
+            "system.repos" => {
+                json!({"workspace": "/w", "workspaceIsRepo": false, "repos": ["api", "web"]})
+            }
+            "repo.create" => json!({"repo": "ledger", "path": "/w/ledger",
+                "remote": {"state": "none", "url": null, "askId": null, "error": null}}),
+            "task.create" => json!({"task": {"id": "t-new", "version": 1}}),
+            "connector.list" => json!({"items": [
+                connector("jira", "connected", None),
+                connector("slack", "needs_login", None),
+                connector("linear", "error", Some("OAuth discovery failed: 404")),
+            ]}),
+            "connector.login" => json!({
+                "authorizeUrl": "https://auth.example.com/authorize?client_id=captain&state=x",
+                "expiresAt": "2026-12-20T05:00:00Z",
+            }),
+            _ => json!({}),
+        }
+    }
+
+    fn connector(name: &str, state: &str, error: Option<&str>) -> Value {
+        json!({
+            "name": name,
+            "url": format!("https://mcp.{name}.example.com/sse"),
+            "roles": ["worker", "captain"],
+            "autoApprove": ["search", "get_issue"],
+            "state": state,
+            "expiresAt": null,
+            "lastError": error,
+        })
+    }
+
+    struct Run {
+        session: Session,
+        shots: Vec<String>,
+        out: PathBuf,
+    }
+
+    impl Run {
+        fn line(&mut self, cx: &mut HeadlessAppContext, line: &str) -> Value {
+            let reply = cx
+                .update(|cx| self.session.execute(line, cx))
+                .unwrap_or_else(|| panic!("{line}: no reply"));
+            cx.run_until_parked();
+            let reply: Value = serde_json::from_str(&reply).expect("JSON reply");
+            assert_eq!(reply["ok"], true, "{line}: {reply}");
+            reply
+        }
+
+        fn find(&mut self, cx: &mut HeadlessAppContext, selector: &str) {
+            self.line(cx, "frame 1");
+            self.line(cx, &format!("find {selector}"));
+        }
+
+        fn label(&mut self, cx: &mut HeadlessAppContext, selector: &str, want: &str) {
+            self.line(cx, "frame 1");
+            let reply = self.line(cx, &format!("find {selector}"));
+            assert_eq!(reply["elements"][0]["label"], want, "{selector}: {reply}");
+        }
+
+        fn go(&mut self, cx: &mut HeadlessAppContext, to: Route) {
+            cx.update(|cx| nav::go(to, cx));
+            cx.run_until_parked();
+            self.line(cx, "frame 2");
+        }
+
+        fn shot(&mut self, cx: &mut HeadlessAppContext, name: &str) {
+            self.line(cx, "frame 2");
+            let path = self.out.join(format!("{name}.png"));
+            self.line(cx, &format!("screenshot '{}'", path.display()));
+            self.shots.push(name.to_owned());
+        }
+    }
+
+    fn route(cx: &mut HeadlessAppContext) -> Route {
+        cx.update(|cx| nav::navigator(cx).read(cx).current().clone())
+    }
+
+    fn open(cx: &mut HeadlessAppContext) -> AnyWindowHandle {
+        let data = Data {
+            connected: true,
+            loaded: true,
+            ..Data::default()
+        };
+        cx.update(|cx| {
+            let shell = nav::install(|_| Store::fake(data), cx);
+            shell.store.update(cx, |store, _| {
+                store.answer_with(|method, _| Ok(answer(method)));
+            });
+        });
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(1280.), px(820.)),
+            })),
+            ..Default::default()
+        };
+        let task = cx.update(|cx| {
+            cx.open_window(options, |window, cx| {
+                let frame = cx.new(|cx: &mut Context<Frame>| Frame::new(window, cx));
+                cx.new(|cx| Root::new(frame, window, cx))
+            })
+        });
+        cx.run_until_parked();
+        let mut task = pin!(task);
+        match task.as_mut().poll(&mut TaskCx::from_waker(Waker::noop())) {
+            Poll::Ready(opened) => opened.expect("the app window opens").into(),
+            Poll::Pending => panic!("the app window did not open"),
+        }
+    }
+}

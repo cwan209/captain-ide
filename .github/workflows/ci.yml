@@ -441,6 +441,14 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.rust_os) }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      # Line numbers only: panics still say where, and the 8 workspace crates (rebuilt every run, the
+      # cache holds only dependencies) compile and link faster than with full debug info.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     defaults:
       run:
         working-directory: rust
@@ -454,8 +462,24 @@ jobs:
       - run: cargo fmt --all --check
       # Small files keep parallel lines out of each other's way (scripts/file-size.sh).
       - run: scripts/file-size.sh
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      # On a PR, only the crates it changed and every crate depending on them; anything the script
+      # cannot place in one crate means the whole workspace (.github/scripts/rust-scope.py).
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        working-directory: .
+        run: |
+          pkgs=--workspace
+          if [ "$EVENT" = pull_request ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename') \
+            && [ "$(printf '%s\n' "$files" | grep -c .)" -lt 3000 ] && scope=$(printf '%s\n' "$files" | python3 .github/scripts/rust-scope.py); then
+            [ "$scope" = all ] || pkgs=$scope
+          fi
+          echo "crates: $pkgs"
+          echo "pkgs=$pkgs" >> "$GITHUB_OUTPUT"
+      - run: cargo clippy ${{ steps.scope.outputs.pkgs }} --all-targets --locked -- -D warnings
+      - run: cargo test ${{ steps.scope.outputs.pkgs }} --locked
 
   hourly-report:
     # Makes a red hourly run visible: the issue labelled ci-hourly names the commits since the last green

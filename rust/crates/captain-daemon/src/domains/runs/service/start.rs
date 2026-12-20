@@ -12,6 +12,7 @@ use tokio::sync::oneshot;
 
 use super::super::policy::{with_role_rules, with_trial_rules};
 use crate::domains::git::NOT_CHINESE_REPO;
+use crate::domains::git::land::{NO_ORIGIN_REPO, has_no_origin};
 use crate::run_control::StartRunRequest;
 use crate::supervisor::{self, StartResult};
 
@@ -288,6 +289,18 @@ impl Runs {
             *p = Some(p.take().map_or_else(
                 || NOT_CHINESE_REPO.to_owned(),
                 |a| format!("{a}\n\n{NOT_CHINESE_REPO}"),
+            ));
+        }
+        if matches!(req.role, RunRole::Worker | RunRole::Leader)
+            && !plain_place
+            && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
+            && let Ok(repo) = w.repo_for(Some(t)).await
+            && has_no_origin(w, std::path::Path::new(&repo)).await
+        {
+            let p = &mut spec.policy.append_prompt;
+            *p = Some(p.take().map_or_else(
+                || NO_ORIGIN_REPO.to_owned(),
+                |a| format!("{a}\n\n{NO_ORIGIN_REPO}"),
             ));
         }
         let plan = match adapter.plan(&spec) {
