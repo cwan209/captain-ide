@@ -4,6 +4,8 @@
 
 pub mod edit;
 pub mod model;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod view;
 
 #[cfg(test)]
 mod edit_tests;
