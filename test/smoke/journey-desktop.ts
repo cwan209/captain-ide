@@ -6,12 +6,14 @@
 //
 // The journey follows the desktop lines as they land (g1-lines.md "S"): a step whose page is not on
 // main yet is skipped with that reason, not failed. Steps: open → frame → connected → daemon
-// restart → reconnected → new task → its terminal → Needs-you card answered → task marked done.
+// restart → reconnected → new task → its terminal → Needs-you card answered → task marked done →
+// (window closed, daemon stopped) the app starts the daemon itself.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { Driver } from './driver.ts';
+import { runDesktopAutostart } from './journey-desktop-start.ts';
 import { runDesktopWork } from './journey-desktop-work.ts';
 import type { Recorder } from './steps.ts';
 
@@ -30,6 +32,8 @@ export interface DesktopDeps {
   socketDir: string;
   /** The environment the run's CLI gets (HOME, PATH, CAPTAIN_HOME…). */
   env: NodeJS.ProcessEnv;
+  /** Stops the run's daemon; undefined when launchd owns it. */
+  stopDaemon: (() => Promise<string>) | undefined;
   /** Stops and starts the run's daemon; resolves with what it did. */
   restartDaemon: () => Promise<string>;
   /** The run's `capi` (its fake HOME and Captain home). */
@@ -240,4 +244,16 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
     }
     d.log('smoke: desktop app closed');
   }
+
+  await runDesktopAutostart(rec, {
+    bin,
+    env: d.env,
+    socketDir: d.socketDir,
+    captainHome: d.captainHome,
+    size: DESKTOP_SIZE,
+    capi: d.capi,
+    stopDaemon: d.stopDaemon,
+    restartDaemon: d.restartDaemon,
+    ownProcess: d.ownProcess,
+  });
 }
