@@ -49,6 +49,9 @@ pub struct Status {
     pub pid: u32,
     pub started_at: String,
     pub live_runs: usize,
+    /// 1.28.0: the model of a run whose task and request name none, so a client can show what a
+    /// node without a model will run with (desktop plan tree, 12/20).
+    pub default_model: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,5 +131,6 @@ pub fn status(rt: &Runtime) -> Status {
         pid: std::process::id(),
         started_at: rt.started_at.clone(),
         live_runs: rt.runs().live_count(),
+        default_model: rt.config.default_model.clone(),
     }
 }
