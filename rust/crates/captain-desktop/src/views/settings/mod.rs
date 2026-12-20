@@ -221,3 +221,6 @@ pub fn open_in_editor(path: &Path) -> bool {
         .status()
         .is_ok_and(|s| s.code() == Some(0))
 }
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod view;
