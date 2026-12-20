@@ -264,11 +264,10 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
     } else {
         "info"
     };
-    let _ = tracing_subscriber::fmt()
-        .json()
-        .with_writer(std::io::stderr)
-        .with_env_filter(tracing_subscriber::EnvFilter::new(level))
-        .try_init();
+    let _ = tracing_subscriber::util::SubscriberInitExt::try_init(log_subscriber(
+        level,
+        std::io::stderr,
+    ));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("captaind")
@@ -278,8 +277,10 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         let rt = Runtime::new(config, Clock::system())?;
         let shutdown = rt.shutdown.clone();
         tokio::spawn(async move {
-            wait_for_signal().await;
+            let signal = wait_for_signal().await;
+            // Stop first, then say so: the log line is the one step here that can go wrong.
             shutdown.cancel();
+            tracing::info!(signal, "shutting down");
         });
         let Some(bound) = Daemon::bind(&rt).await? else {
             tracing::info!("another daemon is running; exiting");
@@ -297,6 +298,22 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         }
         Ok(0)
     })
+}
+
+/// The daemon's JSON log. Its stderr is often a pipe that outlives no one: a parent that started
+/// `capi daemon run` and then exited. tracing-subscriber reports a failed write with `eprintln!`,
+/// which panics when stderr is that same closed pipe, so every task that logged died; the signal
+/// task among them, and SIGTERM was ignored (#491). A lost log line must cost only the line.
+fn log_subscriber<W>(level: &str, writer: W) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
+{
+    tracing_subscriber::fmt()
+        .json()
+        .with_writer(writer)
+        .log_internal_errors(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::new(level))
+        .finish()
 }
 
 /// Crash loop (§7.5): this many crashes within the window put the daemon in safe mode.
@@ -426,7 +443,8 @@ fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, 
     ))
 }
 
-async fn wait_for_signal() {
+/// The name of the first stop signal that arrives.
+async fn wait_for_signal() -> &'static str {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
         signal(SignalKind::terminate()),
@@ -437,8 +455,8 @@ async fn wait_for_signal() {
         return std::future::pending().await;
     };
     tokio::select! {
-        _ = term.recv() => tracing::info!(signal = "SIGTERM", "shutting down"),
-        _ = int.recv() => tracing::info!(signal = "SIGINT", "shutting down"),
-        _ = hup.recv() => tracing::info!(signal = "SIGHUP", "shutting down"),
+        _ = term.recv() => "SIGTERM",
+        _ = int.recv() => "SIGINT",
+        _ = hup.recv() => "SIGHUP",
     }
 }
