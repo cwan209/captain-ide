@@ -1,6 +1,8 @@
 //! An ask that belongs to no task (a source that broke, a trial's budget) had no task window to
 //! answer it in, and the sidebar only said "answer it in Captain" (audit 12/19). ⏎ on its 🙋 row
-//! now opens this box at the bottom of the sidebar.
+//! now opens this box at the bottom of the sidebar. A permission (the daemon's "New GitHub
+//! repository" ask, #413) is allowed or denied with a key, never answered in words: typed text
+//! such as 允许 used to count as a deny.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -20,6 +22,8 @@ const QUESTION_ROWS: u16 = 6;
 pub struct Answer {
     pub ask: String,
     question: String,
+    /// `kind: permission`: a/d decide, nothing is typed.
+    permission: bool,
     text: String,
     cur: usize,
 }
@@ -29,6 +33,7 @@ pub enum Step {
     Stay,
     Cancel,
     Send { ask: String, text: String },
+    Decide { ask: String, allow: bool },
 }
 
 impl Answer {
@@ -37,12 +42,26 @@ impl Answer {
         Self {
             ask: a.id.clone(),
             question: person_text(a).unwrap_or_else(|| a.body.clone()),
+            permission: a.kind == "permission",
             text: String::new(),
             cur: 0,
         }
     }
 
     pub fn key(&mut self, k: &KeyEvent) -> Step {
+        if self.permission {
+            let decide = |allow| Step::Decide {
+                ask: self.ask.clone(),
+                allow,
+            };
+            return match k.code {
+                KeyCode::Char('a' | 'y') => decide(true),
+                KeyCode::Char('d' | 'n') => decide(false),
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Step::Cancel,
+                KeyCode::Esc => Step::Cancel,
+                _ => Step::Stay,
+            };
+        }
         match k.code {
             KeyCode::Esc => Step::Cancel,
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Step::Cancel,
@@ -82,9 +101,19 @@ impl Answer {
             Paragraph::new(self.question.clone()).wrap(Wrap { trim: false }),
             question,
         );
+        let y = inner.bottom().saturating_sub(2);
+        if self.permission {
+            f.render_widget(
+                Paragraph::new(vec![
+                    Line::styled("a 允许  d 拒绝", Style::default().fg(Color::Yellow)),
+                    Line::styled("Esc 取消", Style::default().fg(Color::DarkGray)),
+                ]),
+                Rect::new(inner.x, y, inner.width, 2),
+            );
+            return;
+        }
         let room = usize::from(inner.width.saturating_sub(2));
         let (shown, at) = edit::view(&self.text, self.cur, room);
-        let y = inner.bottom().saturating_sub(2);
         f.render_widget(
             Paragraph::new(vec![
                 Line::raw(format!("> {shown}")),
@@ -129,5 +158,33 @@ mod tests {
             }
         );
         assert_eq!(b.key(&k(KeyCode::Esc)), Step::Cancel);
+    }
+
+    #[test]
+    fn a_permission_is_decided_with_a_key_not_words() {
+        let a = Ask {
+            id: "a_2".into(),
+            kind: "permission".into(),
+            body: "New GitHub repository: Captain made the repository site".into(),
+            ..Ask::default()
+        };
+        let mut b = Answer::new(&a);
+        // 允许 typed as text used to become a deny (#413): letters other than a/d do nothing.
+        assert_eq!(b.key(&k(KeyCode::Char('允'))), Step::Stay);
+        assert_eq!(b.key(&k(KeyCode::Enter)), Step::Stay);
+        assert_eq!(
+            b.key(&k(KeyCode::Char('a'))),
+            Step::Decide {
+                ask: "a_2".into(),
+                allow: true
+            }
+        );
+        assert_eq!(
+            b.key(&k(KeyCode::Char('d'))),
+            Step::Decide {
+                ask: "a_2".into(),
+                allow: false
+            }
+        );
     }
 }
