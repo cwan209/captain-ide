@@ -5,6 +5,8 @@
 pub mod model;
 pub mod state;
 pub mod tree;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod view;
 
 #[cfg(test)]
 mod tests;
