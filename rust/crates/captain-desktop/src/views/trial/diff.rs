@@ -1,5 +1,5 @@
 //! A variant's diff as the tab shows it: the file list from `trial.diff`, then each file's patch
-//! read one by one (the most [`DIFF_FILES`]), handed to the shared diff view (line C's).
+//! read one by one (the most [`DIFF_FILES`]), drawn with gpui-kit's diff view like the code tab.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -90,5 +90,35 @@ impl DiffView {
     #[must_use]
     pub fn ready(&self) -> bool {
         self.pending == 0
+    }
+
+    /// Every patch read so far, as one unified diff for the diff view.
+    #[must_use]
+    pub fn patch(&self) -> String {
+        let parts: Vec<&str> = self
+            .files
+            .iter()
+            .filter_map(|f| f.patch.as_deref())
+            .collect();
+        parts.join("\n")
+    }
+
+    /// Files listed by name only: binary, unread past [`DIFF_FILES`], or failed.
+    #[must_use]
+    pub fn unshown(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter(|f| f.patch.is_none())
+            .map(|f| {
+                let why = if f.binary {
+                    "二进制文件".to_owned()
+                } else if let Some(e) = &f.error {
+                    format!("读不了：{e}")
+                } else {
+                    "文件太多，没读".to_owned()
+                };
+                (f.path.clone(), why)
+            })
+            .collect()
     }
 }

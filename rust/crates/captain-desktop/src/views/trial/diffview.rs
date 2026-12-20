@@ -1,107 +1,153 @@
-//! A variant diff, file by file. Until line C's shared diff view is in main this draws the patch
-//! lines itself with the app's diff tones; swapping to C's component is a one-call change here.
+//! A variant diff drawn with gpui-kit's `Diff` (split or unified, its default red/green: the one
+//! colour exception Luke kept, as in the code tab). Files without a patch are listed by name.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, IntoElement, SharedString, div};
+use gpui_kit::{AnyElement, Context, Entity, IntoElement, TestSupportExt as _, div, px};
 
-use super::diff::DiffView;
 use super::page::TrialPage;
 use crate::ui::tone::Tone;
 
-/// Lines shown per file before "…"; the whole patch is one click away in the code tab.
-const MAX_LINES: usize = 400;
+/// Tall enough for a screenful of patch; the tab itself scrolls past it.
+const DIFF_H: f32 = 520.0;
 
-pub(super) fn render(d: &DiffView, cx: &mut Context<TrialPage>) -> AnyElement {
-    let mut col = v_flex().id("trial-diff").gap_2().child(
-        h_flex()
-            .gap_2()
-            .child(div().text_lg().child(format!("改动 {}", d.title)))
-            .when(d.truncated, |h| {
-                h.child(
-                    div()
-                        .text_sm()
-                        .text_color(Tone::Caution.hsla(cx))
-                        .child("太长，已截断"),
-                )
-            })
-            .child(div().flex_1())
-            .child(
-                Button::new("diff-close")
-                    .label("关闭")
-                    .ghost()
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        p.state.close_diff();
-                        cx.notify();
-                    })),
-            ),
-    );
-    if !d.ready() {
-        col = col.child(
-            div()
-                .text_sm()
-                .text_color(Tone::Muted.hsla(cx))
-                .child("读取中…"),
-        );
-    } else if d.files.is_empty() {
-        col = col.child(
-            div()
-                .text_sm()
-                .text_color(Tone::Muted.hsla(cx))
-                .child("没有改动"),
-        );
-    }
-    for (i, f) in d.files.iter().enumerate() {
-        let counts = format!(
-            "+{} −{}",
-            f.additions.unwrap_or(0),
-            f.deletions.unwrap_or(0)
-        );
-        let mut file = v_flex()
-            .id(SharedString::from(format!("diff-file-{i}")))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(div().text_sm().child(f.path.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(Tone::Muted.hsla(cx))
-                            .child(counts),
-                    ),
-            );
-        let body = if f.binary {
-            Some("（二进制文件）".to_owned())
-        } else {
-            f.error.as_ref().map(|e| format!("（读不了：{e}）"))
-        };
-        if let Some(b) = body {
-            file = file.child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(b));
-        }
-        if let Some(p) = &f.patch {
-            for line in p.lines().take(MAX_LINES) {
-                let bg = if line.starts_with('+') && !line.starts_with("+++") {
-                    Some(Tone::DiffAdd)
-                } else if line.starts_with('-') && !line.starts_with("---") {
-                    Some(Tone::DiffDelete)
-                } else {
-                    None
+/// The diff view for the patches read so far, rebuilt only when they change.
+#[derive(Debug, Default)]
+pub struct DiffUi {
+    key: String,
+    state: Option<Entity<DiffState>>,
+    error: Option<String>,
+    pub(super) mode: Option<DiffMode>,
+}
+
+impl TrialPage {
+    /// Brings the diff view up to the state's diff once its patches are in.
+    pub(super) fn sync_diff(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.state.diff.as_ref().filter(|d| d.ready()) else {
+            if self.state.diff.is_none() {
+                self.diff_ui = DiffUi {
+                    mode: self.diff_ui.mode,
+                    ..DiffUi::default()
                 };
-                file = file.child(
-                    div()
-                        .font_family(crate::ui::mono(cx))
-                        .text_xs()
-                        .whitespace_nowrap()
-                        .when_some(bg, |d, t| d.bg(t.hsla(cx)))
-                        .when(line.starts_with("@@"), |d| {
-                            d.text_color(Tone::Muted.hsla(cx))
-                        })
-                        .child(line.to_owned()),
-                );
+            }
+            return;
+        };
+        let patch = d.patch();
+        let key = format!("{}#{}#{}", d.title, d.files.len(), patch.len());
+        if key == self.diff_ui.key {
+            return;
+        }
+        let mode = self.diff_ui.mode.unwrap_or(DiffMode::Split);
+        self.diff_ui.key = key;
+        self.diff_ui.state = None;
+        self.diff_ui.error = None;
+        if patch.is_empty() {
+            return;
+        }
+        match DiffFile::parse(&patch) {
+            Ok(files) => {
+                self.diff_ui.state = Some(cx.new(|cx| DiffState::new(files, cx).with_mode(mode)));
+            }
+            Err(e) => {
+                self.diff_ui.error =
+                    Some(format!("diff 读不懂：第 {} 行 {}", e.line(), e.message()));
             }
         }
-        col = col.child(file);
     }
-    col.into_any_element()
+
+    fn toggle_diff_mode(&mut self, cx: &mut Context<Self>) {
+        let next = if self.diff_ui.mode.unwrap_or(DiffMode::Split) == DiffMode::Split {
+            DiffMode::Unified
+        } else {
+            DiffMode::Split
+        };
+        self.diff_ui.mode = Some(next);
+        self.diff_ui.key.clear();
+        self.sync_diff(cx);
+        cx.notify();
+    }
+}
+
+fn muted(text: String, cx: &Context<TrialPage>) -> AnyElement {
+    div()
+        .text_sm()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(text)
+        .into_any_element()
+}
+
+pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<AnyElement> {
+    let d = page.state.diff.as_ref()?;
+    let ui = &page.diff_ui;
+    let split = ui.mode.unwrap_or(DiffMode::Split) == DiffMode::Split;
+    let head = h_flex()
+        .gap_2()
+        .child(div().text_lg().child(format!("改动 {}", d.title)))
+        .when(d.truncated, |h| {
+            h.child(
+                div()
+                    .text_sm()
+                    .text_color(Tone::Caution.hsla(cx))
+                    .child("太长，已截断"),
+            )
+        })
+        .child(div().flex_1())
+        .child(
+            Button::new("diff-mode")
+                .label(if split {
+                    "统一视图"
+                } else {
+                    "并排视图"
+                })
+                .ghost()
+                .on_click(cx.listener(|p, _, _, cx| p.toggle_diff_mode(cx))),
+        )
+        .child(
+            Button::new("diff-close")
+                .label("关闭")
+                .ghost()
+                .on_click(cx.listener(|p, _, _, cx| {
+                    p.state.close_diff();
+                    p.sync_diff(cx);
+                    cx.notify();
+                })),
+        );
+    let read = d
+        .files
+        .iter()
+        .filter(|f| f.patch.is_some() || f.error.is_some())
+        .count();
+    let body = if !d.ready() {
+        muted(format!("读取中… {read}/{}", d.files.len().max(1)), cx)
+    } else if d.files.is_empty() {
+        muted("没有改动".into(), cx)
+    } else if let Some(e) = &ui.error {
+        muted(e.clone(), cx)
+    } else if let Some(state) = &ui.state {
+        div()
+            .id("trial-diff-view")
+            .test_support()
+            .aria_label("diff")
+            .h(px(DIFF_H))
+            .child(Diff::new(state).line_number(true).sticky_header(true))
+            .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+    let unshown = if d.ready() { d.unshown() } else { Vec::new() };
+    Some(
+        v_flex()
+            .id("trial-diff")
+            .gap_2()
+            .child(head)
+            .child(body)
+            .children(
+                unshown
+                    .into_iter()
+                    .map(|(p, why)| muted(format!("{p}（{why}）"), cx)),
+            )
+            .into_any_element(),
+    )
 }
