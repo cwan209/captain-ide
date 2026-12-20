@@ -271,7 +271,9 @@ impl CodeView {
         };
         v_flex()
             .id("code-files")
+            // Fixed: as a flex child it shrank to fit whatever diff was open.
             .w(px(320.))
+            .flex_none()
             .h_full()
             .overflow_y_scroll()
             .border_r_1()
@@ -314,9 +316,10 @@ impl CodeView {
                 .test_support()
                 .aria_label("文件内容")
                 .size_full()
-                .overflow_y_scroll()
+                .overflow_scroll()
                 .p_3()
                 .font_family(crate::ui::mono(cx))
+                .whitespace_nowrap()
                 .text_sm()
                 .text_color(Tone::Text.hsla(cx))
                 .child(t.clone())
@@ -336,6 +339,9 @@ impl CodeView {
         };
         v_flex()
             .flex_1()
+            // Without it a long diff line widens the column past the window and pushes the
+            // mode button out of sight.
+            .min_w_0()
             .h_full()
             .when(matches!(self.shown, Shown::Patch { .. }), |d| {
                 d.child(
