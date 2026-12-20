@@ -27,7 +27,8 @@ pub enum Act {
         name: String,
         url: String,
     },
-    /// Removing takes this twice for the same connector (the menu's "要再确认").
+    /// Sent confirmed: the page's menu item asks "确定要移除？" first (`ui::menu` confirm), as
+    /// the TUI's second `D` does.
     Remove(String),
 }
 
@@ -48,8 +49,6 @@ pub struct Page {
     pub pending: Option<Pending>,
     /// The last outcome; `true` = it failed.
     pub notice: Option<(String, bool)>,
-    /// Armed by a first `Remove`.
-    pub armed: Option<String>,
     /// The call in flight, to read its answer.
     sent: Option<Act>,
 }
@@ -85,11 +84,8 @@ impl Page {
         })
     }
 
-    /// The call an action needs, or `None` when it needs none yet (a first remove).
-    pub fn act(&mut self, act: Act) -> Option<Call> {
-        if !matches!(act, Act::Remove(_)) {
-            self.armed = None;
-        }
+    /// The call an action needs.
+    pub fn act(&mut self, act: Act) -> Call {
         let call = match &act {
             Act::Login(name) => Call::new("connector.login", json!({"name": name})),
             Act::Complete(url) => Call::new("connector.complete", json!({"url": url.trim()})),
@@ -115,17 +111,10 @@ impl Page {
                 "connector.add",
                 json!({"name": name.trim(), "url": url.trim()}),
             ),
-            Act::Remove(name) => {
-                if self.armed.take().as_deref() != Some(name.as_str()) {
-                    self.armed = Some(name.clone());
-                    self.notice = Some((format!("再按一次移除 {name}（登录也会删掉）"), true));
-                    return None;
-                }
-                Call::new("connector.remove", json!({"name": name})).confirmed()
-            }
+            Act::Remove(name) => Call::new("connector.remove", json!({"name": name})).confirmed(),
         };
         self.sent = Some(act);
-        Some(call)
+        call
     }
 
     /// The answer to the last call. Returns the address to open in the browser on this Mac,

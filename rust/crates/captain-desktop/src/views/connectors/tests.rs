@@ -15,8 +15,7 @@ fn list(items: &[Value]) -> Vec<Conn> {
     parse_list(&json!({"items": items})).unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn checked(c: Option<Call>) -> Call {
-    let c = c.unwrap_or_else(|| panic!("expected a call"));
+fn checked(c: Call) -> Call {
     Api::get()
         .and_then(|a| a.check_params(c.method, &c.params))
         .unwrap_or_else(|e| panic!("{} {}: {e}", c.method, c.params));
@@ -97,23 +96,13 @@ fn tools_and_roles() {
 }
 
 #[test]
-fn remove_needs_a_second_ask_for_the_same_one() {
+fn remove_is_sent_confirmed_and_selection_falls_back() {
     let mut p = Page::default();
     p.set(list(&[
         item("a", "connected", &[]),
         item("b", "connected", &[]),
     ]));
-    assert_eq!(p.act(Act::Remove("a".into())), None);
-    assert_eq!(p.act(Act::Remove("b".into())), None, "another one re-arms");
-    assert_eq!(
-        p.act(Act::Login("b".into())).map(|c| c.method),
-        Some("connector.login")
-    );
-    assert_eq!(
-        p.act(Act::Remove("b".into())),
-        None,
-        "anything else disarms"
-    );
+    p.selected = Some("b".into());
     let c = checked(p.act(Act::Remove("b".into())));
     assert!(c.confirmed);
     p.answer(Ok(json!({"removed": true})), Instant::now());
