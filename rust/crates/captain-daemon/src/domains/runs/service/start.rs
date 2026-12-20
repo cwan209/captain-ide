@@ -379,6 +379,13 @@ impl Runs {
                 // Never answered by keystroke. Trust is written only for Captain's own worktrees
                 // (Luke, 12/14); any other directory is the person's call (spike §8).
                 self.touch(&id, Some(BLOCKED_AT_TRUST.into()), None);
+                // Captain's own card is the workspace trust card, which takes "trust" as an
+                // answer and starts Captain again (`captain/service/trust_ask.rs`). This one
+                // could not: answering it restarted Captain behind Captain's back, still
+                // untrusted, and left a fresh card each time.
+                if rec.run.role == RunRole::Captain {
+                    return self.get(&id);
+                }
                 self.needs_user(
                     &rec.run,
                     NeedsUser::WorkspaceTrust,

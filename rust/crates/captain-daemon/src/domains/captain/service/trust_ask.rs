@@ -4,10 +4,15 @@
 //! other answer leaves it to them (open `claude` there once). Only the workspace itself, never
 //! another directory: everything else stays the person's own call (spike §8).
 
-use captain_core::domains::asks::AskListParams;
-use captain_core::{AskKind, AskState, CreateAskParams};
+use captain_core::domains::asks::{AskListParams, DismissParams};
+use captain_core::{AskKind, AskState, CreateAskParams, Run, RunState};
 
 use super::Captain;
+use crate::domains::runs::service::BLOCKED_AT_TRUST;
+
+fn held_at_trust(run: &Run) -> bool {
+    run.state == RunState::Queued && run.last_signal.as_deref() == Some(BLOCKED_AT_TRUST)
+}
 
 /// Starts the card's body; the TUI matches it to word the card in Chinese.
 pub(super) const TRUST_ASK_MARK: &str = "Claude has not been trusted in the workspace ";
@@ -66,6 +71,67 @@ impl Captain {
             tracing::warn!(error = %e, "could not ask the person to trust the workspace");
         }
         false
+    }
+
+    /// After every start of Captain: held at the trust check, the person gets the card; started,
+    /// a card left open from before (trusted outside Captain) goes.
+    pub(super) async fn settle_trust_card(&self, run: &Run) {
+        if held_at_trust(run) {
+            self.workspace_trust_answered().await;
+            return;
+        }
+        let want = body(&self.opts.workspace);
+        let open = self
+            .store
+            .query(|c| {
+                c.ask_list(&AskListParams {
+                    state: Some(AskState::Open),
+                    route_to: Some("user".into()),
+                    limit: Some(200),
+                    ..AskListParams::default()
+                })
+            })
+            .map(|p| p.items)
+            .unwrap_or_default();
+        for a in open.into_iter().filter(|a| a.body == want) {
+            let p = DismissParams {
+                id: a.id,
+                reason: Some("Captain started".to_owned()),
+            };
+            if let Err(e) = self
+                .store
+                .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))
+            {
+                tracing::warn!(error = %e, "workspace trust card not closed");
+            }
+        }
+    }
+
+    /// The person answered an ask. On the workspace trust card with a yes, trust is written and a
+    /// Captain held at the trust check starts again with what it was given, instead of waiting for
+    /// the next message (desktop acceptance 12/20: Captain stayed stuck after "trust").
+    pub(super) async fn on_ask_answered(&self, ask_id: &str) {
+        let Ok(got) = self.store.query(|c| c.ask_get(ask_id)) else {
+            return;
+        };
+        let ask = got.ask;
+        if ask.body != body(&self.opts.workspace) || !ask.answer.as_deref().is_some_and(says_trust)
+        {
+            return;
+        }
+        let _g = self.serial.lock().await;
+        if !self.runs.grant_person_trust(&self.opts.workspace).await {
+            tracing::warn!("workspace trust answered but not written");
+            return;
+        }
+        let Some(held) = self.live().filter(held_at_trust) else {
+            return;
+        };
+        self.stop_for_switch(Some(&held)).await;
+        let brief = self.lock().launch_brief.clone();
+        if let Err(e) = self.launch(&brief, self.opts.terminal_default).await {
+            tracing::warn!(error = %e, "captain: start after the trust card failed");
+        }
     }
 }
 

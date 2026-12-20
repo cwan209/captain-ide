@@ -225,7 +225,8 @@ impl Core {
             &self.conn,
             "WHERE role = 'captain' AND session_ref IN (
                SELECT r.session_ref FROM runs r JOIN captain_messages m ON m.run_id = r.id
-               WHERE m.kind = 'user_text' AND r.session_ref IS NOT NULL)
+               WHERE m.kind = 'user_text' AND r.session_ref IS NOT NULL
+                 AND r.started_at IS NOT NULL)
              ORDER BY id DESC",
             &[],
         )?
