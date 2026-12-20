@@ -38,3 +38,38 @@ fn an_empty_home_says_what_to_do(cx: &mut TestAppContext) {
         assert!(w.try_find("home-tasks").is_some());
     });
 }
+
+#[gpui_kit::test]
+fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext) {
+    use captain_desktop::store::model::{Captain, CaptainRun, Run};
+    let mut data = support::sample();
+    data.captain = Some(Captain {
+        mode: "terminal".into(),
+        run: Some(CaptainRun {
+            state: "idle".into(),
+            model: "opus".into(),
+            ctx_pct: Some(12.0),
+            ..CaptainRun::default()
+        }),
+        ..Captain::default()
+    });
+    data.runs.insert(
+        "r_cap".into(),
+        Run {
+            id: "r_cap".into(),
+            role: "captain".into(),
+            ..Run::default()
+        },
+    );
+    let app = support::open(cx, data);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("captain-title").label(),
+            Some("Captain ○ 空闲 opus · ctx 12%")
+        );
+    });
+    app.window(cx, |w, cx| w.click("captain-wide", cx));
+    app.window(cx, |w, _| assert!(w.try_find("home-tasks").is_none()));
+    app.window(cx, |w, cx| w.click("captain-wide", cx));
+    app.window(cx, |w, _| assert!(w.try_find("home-tasks").is_some()));
+}

@@ -86,6 +86,12 @@ impl Store {
         }
     }
 
+    /// False for a fake store: there is no daemon to attach a terminal to.
+    #[must_use]
+    pub const fn is_live(&self) -> bool {
+        matches!(self.backend, Backend::Live(_))
+    }
+
     #[must_use]
     pub fn data(&self) -> &Data {
         &self.data
