@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use captain_client::Env;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, App, Context, Entity, SharedString, Subscription, TestSupportExt as _, WeakEntity,
@@ -17,8 +18,9 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Changed;
 use crate::ui::menu::Pick;
 use crate::ui::tone::Tone;
+use crate::views::settings::{Settings, browser, config_path};
 use crate::views::task::menu::Item;
-use crate::views::task::menu::calls::{self, Action};
+use crate::views::task::menu::calls::{self, Action, Call};
 use crate::views::task::run;
 
 pub struct TreePage {
@@ -91,7 +93,7 @@ impl TreePage {
 }
 
 /// What a picked menu entry does: daemon calls go through line P's shared runner;
-/// a form, a picker, the browser or the trial tab open on the task page.
+/// the browser opens in place; a form, a picker or the trial tab open on the task page.
 fn run_item(page: &WeakEntity<TreePage>, task: &str, item: &'static str, cx: &mut App) {
     let store = nav::store(cx);
     let data = store.read(cx).data().clone();
@@ -99,18 +101,10 @@ fn run_item(page: &WeakEntity<TreePage>, task: &str, item: &'static str, cx: &mu
         return;
     };
     match calls::action(&data, n, item) {
-        Action::Calls(list) => {
-            let task = run::run(&store, list, cx);
-            let page = page.clone();
-            cx.spawn(async move |cx| {
-                if let Some(notice) = task.await {
-                    let _ = page.update(cx, |p, cx| p.set_notice(notice, cx));
-                }
-            })
-            .detach();
-        }
-        // The task page owns forms, pickers and the browser entry.
-        Action::Form(_) | Action::Pick(_) | Action::OpenBrowser => nav::go(Route::task(task), cx),
+        Action::Calls(list) => run_calls(page, list, cx),
+        Action::OpenBrowser => open_browser(page, task, cx),
+        // The task page owns forms and pickers.
+        Action::Form(_) | Action::Pick(_) => nav::go(Route::task(task), cx),
         Action::OpenTrial => nav::go(
             Route::Task {
                 id: task.to_owned(),
@@ -119,6 +113,28 @@ fn run_item(page: &WeakEntity<TreePage>, task: &str, item: &'static str, cx: &mu
             cx,
         ),
         Action::Nothing => {}
+    }
+}
+
+fn run_calls(page: &WeakEntity<TreePage>, calls: Vec<Call>, cx: &mut App) {
+    let task = run::run(&nav::store(cx), calls, cx);
+    let page = page.clone();
+    cx.spawn(async move |cx| {
+        if let Some(notice) = task.await {
+            let _ = page.update(cx, |p, cx| p.set_notice(notice, cx));
+        }
+    })
+    .detach();
+}
+
+/// The tree's Chrome window, as the task page opens it; with Chrome headless, why not.
+fn open_browser(page: &WeakEntity<TreePage>, task: &str, cx: &mut App) {
+    let home = Env::from_process().captain_home();
+    match browser::open(&Settings::load(&config_path(&home)), task, "") {
+        browser::Open::Call(c) => run_calls(page, vec![Call::new(c.method, c.params, "")], cx),
+        browser::Open::Headless(why) => {
+            let _ = page.update(cx, |p, cx| p.set_notice((why, Tone::Muted), cx));
+        }
     }
 }
 
