@@ -67,7 +67,7 @@ test:blackbox <files>`) before merging, and whoever broke main fixes it first.
   add. Keep PRs under ~400 changed lines and one concern each.
 - External data is parsed with serde and checked against the protocol snapshot (`captain_protocol::Api`),
   never trusted. Errors are `CaptainError` with the snapshot's codes.
-- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`, 1.22.0 `wiki.*`/`artifact.*`, 1.23.0 trial `capUsd`/`overCap`, 1.24.0 `repo.create`, 1.25.0 `token.*`, 1.26.0 terminal `credit`, 1.27.0 run `agentStatus`); `captain-protocol` embeds it.
+- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`, 1.22.0 `wiki.*`/`artifact.*`, 1.23.0 trial `capUsd`/`overCap`, 1.24.0 `repo.create`, 1.25.0 `token.*`, 1.26.0 terminal `credit`, 1.27.0 run `agentStatus`, 1.28.0 status `defaultModel`); `captain-protocol` embeds it.
   Additions only, and through the L0 thread.
 - `core` commands stay synchronous, as in TS.
 - Tests that run `git` must remove every `GIT_*` variable from the child's env (git hooks export
