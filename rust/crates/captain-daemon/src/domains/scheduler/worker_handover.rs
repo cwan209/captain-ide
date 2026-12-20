@@ -10,11 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use captain_adapters::{AgentEvent, Origin};
 use captain_core::domains::runs::RunListParams;
+use captain_core::domains::tasks::HistoryParams;
 use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole, TaskIntent};
 use captain_protocol::CaptainError;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::policies::typed_input::TYPED_MARK;
 use crate::domains::text::clip;
 use crate::run_control::{AgentEventMsg, short_id};
 use crate::runtime::Runtime;
@@ -64,6 +66,22 @@ impl WorkerHandover {
         }))
     }
 
+    /// Whether the person said something to `run` (typed in its terminal or sent it a message).
+    fn person_spoke(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
+        let mark = format!("{TYPED_MARK} worker {run} ");
+        let history = self.store.query(|c| {
+            c.task_history(&HistoryParams {
+                id: task.to_owned(),
+                limit: Some(500),
+                cursor: None,
+            })
+        })?;
+        Ok(history
+            .items
+            .iter()
+            .any(|i| i.kind == "task.logged" && i.text.contains(&mark)))
+    }
+
     pub async fn on_turn_ended(&self, run_id: &str, last: &str) -> Result<(), CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
         let Some(task_id) = run.task_id.as_deref() else {
@@ -76,10 +94,13 @@ impl WorkerHandover {
         if task.intent != TaskIntent::Todo || task.archived_at.is_some() {
             return Ok(());
         }
-        // A main task's own worker is often a conversation with the person, who reads its
-        // terminal: quiet turns are normal there. Not after the person denied it something,
-        // though: it then tends to log a note and stop, and the task sits for good (#251).
-        if task.parent_id.is_none() && !self.was_denied(&task.id, &run.id)? {
+        // A main task's worker the person talks to in its terminal is a conversation: quiet turns
+        // are normal there. One nobody spoke to just stopped (desktop dogfood #594: a 直接跑 task
+        // sat idle for good), and so did one the person denied something (#251).
+        if task.parent_id.is_none()
+            && self.person_spoke(&task.id, &run.id)?
+            && !self.was_denied(&task.id, &run.id)?
+        {
             return Ok(());
         }
         // Its question is out (to its leader or the person): waiting is right.

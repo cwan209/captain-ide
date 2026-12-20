@@ -547,6 +547,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_main_task_worker_nobody_spoke_to_is_reminded_then_reported() {
+        // Desktop dogfood #594: a 直接跑 task's worker logged its result and stopped for good.
+        let h = Harness::new(true).await;
+        let task = h
+            .ok(
+                "task.create",
+                json!({"title": "solo", "brief": "b", "acceptance": "a"}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let worker = h.agent(RunRole::Worker, Some(&task)).run.unwrap().id;
+        let wh = &h.domains.worker_handover;
+        wh.on_turn_ended(&worker, "Logged the count.")
+            .await
+            .unwrap();
+        assert!(sent(&h)[0].1.contains("is still todo"));
+        wh.on_turn_ended(&worker, "Logged the count.")
+            .await
+            .unwrap();
+        let asks = open_asks(&h, &task);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].route_to, "user");
+    }
+
+    #[tokio::test]
     async fn a_main_task_worker_is_left_alone_until_the_person_denied_it_something() {
         let h = Harness::new(true).await;
         let task = h
@@ -561,6 +588,17 @@ mod tests {
         let worker = h.agent(RunRole::Worker, Some(&task)).run.unwrap().id;
         let wh = &h.domains.worker_handover;
         // A conversation in its terminal: quiet turns are normal.
+        let said = captain_core::domains::tasks::LogParams {
+            id: task.clone(),
+            kind: "note".into(),
+            text: format!(
+                "{} worker {worker} (take-over): what about tests?",
+                crate::domains::policies::typed_input::TYPED_MARK
+            ),
+        };
+        h.store
+            .command_as("user", |c, ctx| c.task_log(ctx, &said))
+            .unwrap();
         wh.on_turn_ended(&worker, "Anything else?").await.unwrap();
         assert!(sent(&h).is_empty());
         let p = captain_core::CreateAskParams {
