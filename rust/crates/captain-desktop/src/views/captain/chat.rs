@@ -39,15 +39,15 @@ struct Item {
     body: String,
 }
 
-/// The conversation in `captain.history`'s answer, oldest first. The daemon pages newest first.
+/// The conversation in `captain.history`'s answer, oldest first, as the daemon sends a page
+/// (#633: reversing it put the newest at the top).
 /// Something that does not parse reads as no conversation: the terminal view still has it all.
 #[must_use]
 pub fn lines(history: &Value) -> Vec<Line> {
     let Ok(page) = Page::deserialize(history) else {
         return Vec::new();
     };
-    let mut out: Vec<Line> = page
-        .items
+    page.items
         .into_iter()
         .filter_map(|i| {
             let who = match (i.origin.as_str(), i.kind.as_str()) {
@@ -60,9 +60,7 @@ pub fn lines(history: &Value) -> Vec<Line> {
             let text = i.body.trim().to_owned();
             (!text.is_empty()).then_some(Line { who, text })
         })
-        .collect();
-    out.reverse();
-    out
+        .collect()
 }
 
 #[cfg(test)]
@@ -78,12 +76,12 @@ mod tests {
                    "body": body, "ok": null, "createdAt": "2026-12-20T00:00:00Z"})
         };
         let page = json!({"nextCursor": null, "items": [
-            item("agent", "assistant_text", "好的，我去看一下 worker 的结果。"),
-            item("agent", "user_text", "Another Claude session sent a message: [agent] Run r_1 ended"),
-            item("user", "tool_call", "Bash: capi task list"),
-            item("user", "assistant_text", "我是 Captain，负责拆任务。"),
-            item("system", "event", "checkpoint"),
             item("user", "user_text", "  你好  "),
+            item("system", "event", "checkpoint"),
+            item("user", "assistant_text", "我是 Captain，负责拆任务。"),
+            item("user", "tool_call", "Bash: capi task list"),
+            item("agent", "user_text", "Another Claude session sent a message: [agent] Run r_1 ended"),
+            item("agent", "assistant_text", "好的，我去看一下 worker 的结果。"),
         ]});
         let got: Vec<(Who, String)> = lines(&page).into_iter().map(|l| (l.who, l.text)).collect();
         assert_eq!(

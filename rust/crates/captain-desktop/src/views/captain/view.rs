@@ -6,10 +6,12 @@
 use captain_client::{CallOptions, ClientOptions, Env};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div,
+    AnyElement, Entity, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window,
+    base::text::TextView, div,
 };
 use serde_json::json;
 
@@ -32,7 +34,8 @@ pub struct CaptainPanel {
     pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
-    chat: Vec<Line>,
+    /// The conversation, each line with its Markdown laid out.
+    chat: Vec<(Line, Entity<TextViewState>)>,
     /// The store's count of Captain events the conversation was last read at.
     chat_at: Option<u64>,
     scroll: ScrollHandle,
@@ -110,7 +113,13 @@ impl CaptainPanel {
             // A failed read keeps the last conversation: the terminal view has it all anyway.
             let Ok(page) = task.await else { return };
             let _ = this.update(cx, |this, cx| {
-                this.chat = chat::lines(&page);
+                this.chat = chat::lines(&page)
+                    .into_iter()
+                    .map(|l| {
+                        let md = cx.new(|cx| TextViewState::markdown(&l.text, cx));
+                        (l, md)
+                    })
+                    .collect();
                 this.scroll.scroll_to_bottom();
                 cx.notify();
             });
@@ -136,7 +145,7 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let lines = self.chat.iter().enumerate().map(|(i, l)| {
+        let lines = self.chat.iter().enumerate().map(|(i, (l, md))| {
             let you = l.who == Who::You;
             v_flex()
                 .id(SharedString::from(format!("captain-msg-{i}")))
@@ -153,7 +162,7 @@ impl CaptainPanel {
                     div()
                         .text_sm()
                         .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
-                        .child(l.text.clone()),
+                        .child(TextView::new(md)),
                 )
         });
         v_flex()
