@@ -3,6 +3,7 @@
 
 pub mod boxes;
 pub mod cells;
+pub mod holder;
 pub mod keys;
 pub mod mouse;
 pub mod palette;

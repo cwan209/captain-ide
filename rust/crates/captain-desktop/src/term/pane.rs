@@ -145,6 +145,8 @@ pub struct TermPane {
     focus: FocusHandle,
     wheel_px: f32,
     selecting: bool,
+    /// Focus at the last render: losing it hands an agent's run back (`holder.rs`).
+    was_focused: bool,
     _pump: Task<()>,
 }
 
@@ -170,6 +172,7 @@ impl TermPane {
             focus: cx.focus_handle(),
             wheel_px: 0.0,
             selecting: false,
+            was_focused: false,
             _pump: pump,
         }
     }
@@ -422,6 +425,13 @@ impl Render for TermPane {
         let shared = Rc::clone(&self.shared);
         let focus = self.focus.clone();
         let focused = focus.is_focused(window);
+        if self.was_focused
+            && !focused
+            && let Some(source) = &self.shared.borrow().source
+        {
+            source.release();
+        }
+        self.was_focused = focused;
         let this = cx.entity();
         div()
             .id("term-pane")
