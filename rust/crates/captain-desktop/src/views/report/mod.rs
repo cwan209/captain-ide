@@ -4,6 +4,10 @@
 
 pub mod fmt;
 pub mod model;
+pub mod summary;
+pub mod timeline;
 
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;
