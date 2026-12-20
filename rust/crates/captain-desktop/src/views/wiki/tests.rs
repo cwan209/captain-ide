@@ -1,0 +1,84 @@
+use serde_json::{Value, json};
+
+use crate::views::Call;
+
+use super::model::{
+    Kind, Target, author_label, link_groups, list_call, list_items, search_items, shown,
+    superseded_banner,
+};
+
+const W1: &str = "w_00000000000000000000000000000001";
+const W2: &str = "w_00000000000000000000000000000002";
+const T1: &str = "t_00000000000000000000000000000001";
+
+fn page(id: &str, title: &str, state: &str, updated: &str) -> Value {
+    json!({"id": id, "slug": title, "title": title, "kind": "decision", "state": state,
+        "supersededBy": if state == "superseded" { json!(W2) } else { Value::Null },
+        "supersededReason": if state == "superseded" { json!("改用 SQLite") } else { Value::Null },
+        "author": "run:r_00000000000000000000000000000001", "labels": [],
+        "createdAt": "2026-12-19T00:00:00Z", "updatedAt": updated, "version": 3})
+}
+
+#[test]
+fn list_puts_current_pages_first_newest_change_first() {
+    let items = list_items(json!({"items": [
+        page(W1, "旧决定", "superseded", "2026-12-20T09:00:00Z"),
+        page(W2, "新决定", "current", "2026-12-19T09:00:00Z"),
+        page("w_00000000000000000000000000000003", "最新", "current", "2026-12-20T01:00:00Z"),
+    ]}))
+    .unwrap_or_default();
+    let titles: Vec<&str> = items.iter().map(|i| i.page.title.as_str()).collect();
+    assert_eq!(titles, ["最新", "新决定", "旧决定"]);
+    assert!(items[2].page.superseded());
+    assert_eq!(items[0].page.kind.label(), "决定");
+    assert_eq!(author_label(&items[0].page.author), "agent");
+}
+
+#[test]
+fn search_keeps_rank_and_snippets() {
+    let items = search_items(json!({"items": [
+        {"page": page(W2, "新决定", "current", "2026-12-19T09:00:00Z"), "snippet": "用 SQLite 存"},
+    ]}))
+    .unwrap_or_default();
+    assert_eq!(items[0].snippet.as_deref(), Some("用 SQLite 存"));
+}
+
+#[test]
+fn a_query_searches_otherwise_lists_by_kind() {
+    assert_eq!(
+        list_call(" 数据库 ", None),
+        Call::new("wiki.search", json!({"query": "数据库"}))
+    );
+    assert_eq!(
+        list_call("", Some(Kind::Spec)),
+        Call::new("wiki.list", json!({"kind": "spec"}))
+    );
+    assert_eq!(list_call("  ", None), Call::new("wiki.list", json!({})));
+}
+
+#[test]
+fn a_page_shows_its_links_both_ways_and_why_it_was_superseded() {
+    let mut p = page(W1, "旧决定", "superseded", "2026-12-20T09:00:00Z");
+    p["body"] = json!("# 旧\n内容");
+    let s = shown(json!({"page": p, "links": [
+        {"direction": "out", "role": "source", "kind": "task", "id": T1, "title": "选数据库",
+         "state": "done", "deleted": false},
+        {"direction": "in", "role": "uses", "kind": "task", "id": "t_00000000000000000000000000000009",
+         "title": "旧任务", "state": null, "deleted": true},
+        {"direction": "in", "role": "supersedes", "kind": "wiki", "id": W2, "title": "新决定",
+         "state": "current", "deleted": false},
+    ]}))
+    .unwrap_or_default();
+    let groups = link_groups(&s.links);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].0, "任务");
+    assert_eq!(groups[0].1[0].target, Target::Task(T1.into()));
+    assert_eq!(groups[0].1[0].role, "来源 · 引用了");
+    assert_eq!(groups[0].1[1].label, "已删除的任务（旧任务）");
+    assert_eq!(groups[0].1[1].target, Target::Gone);
+    assert_eq!(groups[1].1[0].target, Target::Wiki(W2.into()));
+    assert_eq!(
+        superseded_banner(&s.page.summary),
+        Some(("这页已被取代：改用 SQLite".into(), Some(W2.into())))
+    );
+}

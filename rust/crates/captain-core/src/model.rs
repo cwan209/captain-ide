@@ -61,6 +61,11 @@ string_enum!(
     }
 );
 string_enum!(Confidence { Certain = "certain", Guessed = "guessed" });
+string_enum!(
+    /// OSC 7501 program status as the agent reports it (`clear` is not kept).
+    AgentStatus { Idle = "idle", Working = "working", Blocked = "blocked", Done = "done", Error = "error" }
+);
+string_enum!(AgentStatusKind { Permission = "permission", Question = "question", Auth = "auth" });
 string_enum!(AskKind {
     Question = "question", VerifyFail = "verify_fail", Stuck = "stuck", PlanReview = "plan_review",
     Permission = "permission", Interrupted = "interrupted", Event = "event",
@@ -276,6 +281,12 @@ pub struct Run {
     pub trial_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<i64>,
+    /// What the agent itself last said over OSC 7501; absent until it says something (1.27).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_status: Option<AgentStatus>,
+    /// Only means something while `agent_status` is blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_status_kind: Option<AgentStatusKind>,
 }
 
 /// A run as the daemon sees it: the wire [`Run`] plus process details and the run token, which

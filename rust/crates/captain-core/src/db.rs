@@ -50,6 +50,7 @@ pub const MIGRATIONS: &[Migration] = &[
     // Rust only from here: the TS daemon refuses v17+ (rollback = restore the pre-switch backup).
     migration!(17, "trials", "0017_trials.sql"),
     migration!(18, "wiki", "0018_wiki.sql"),
+    migration!(19, "run_agent_status", "0019_run_agent_status.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.

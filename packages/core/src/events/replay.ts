@@ -92,6 +92,9 @@ function apply(db: Db, e: Event): void {
     case 'artifact.added':
     case 'artifact.updated':
       return;
+    // A notice for clients (protocol 1.27, Rust daemon only); the commits are recorded elsewhere.
+    case 'task.commits_changed':
+      return;
     case 'plan.prose_set':
       db.prepare(
         `INSERT INTO plans (task_id, prose, version, updated_at) VALUES (@id, @prose, @version, @updatedAt)
