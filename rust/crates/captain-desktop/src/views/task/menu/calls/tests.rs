@@ -1,0 +1,113 @@
+use serde_json::json;
+
+use super::*;
+use crate::views::task::fixtures::{get, tree, with_run};
+
+#[test]
+fn eval_opens_the_trial_tab() {
+    let d = tree();
+    assert_eq!(action(&d, get(&d, "t_3"), Item::Eval), Action::OpenTrial);
+}
+#[test]
+fn stopping_and_throwing_away_ask_first_the_rest_do_not() {
+    let mut d = tree();
+    let n = get(&d, "t_3").clone();
+    assert!(confirm(&d, &n, Item::Start).is_none());
+    assert!(confirm(&d, &n, Item::Done).is_none());
+    assert!(confirm(&d, &n, Item::Cancel).is_some());
+    with_run(&mut d, "t_3", "r_1", "opus");
+    let n = get(&d, "t_3").clone();
+    let stop = confirm(&d, &n, Item::Stop);
+    assert!(stop.is_some_and(|c| c.text.contains("打断")));
+    assert!(confirm(&d, &n, Item::Done).is_some_and(|c| c.text.contains("停掉")));
+}
+
+#[test]
+fn delete_previews_with_a_dry_run_unless_runs_must_stop_first() {
+    let mut d = tree();
+    let c = confirm(&d, get(&d, "t_2"), Item::Delete);
+    let c = c.unwrap_or_else(|| unreachable!());
+    assert!(c.text.contains("2 个任务"), "{}", c.text);
+    let p = c.preview.unwrap_or_else(|| unreachable!());
+    assert!(p.dry_run);
+    assert_eq!(p.params, json!({"id": "t_2"}));
+    with_run(&mut d, "t_4", "r_9", "haiku");
+    let c = confirm(&d, get(&d, "t_2"), Item::Delete).unwrap_or_else(|| unreachable!());
+    assert!(c.preview.is_none());
+    assert!(c.text.contains("先停掉 1 个 run"));
+}
+
+#[test]
+fn delete_stops_the_subtrees_runs_then_deletes() {
+    let mut d = tree();
+    with_run(&mut d, "t_4", "r_9", "haiku");
+    with_run(&mut d, "t_3", "r_8", "haiku");
+    let Action::Calls(calls) = action(&d, get(&d, "t_2"), Item::Delete) else {
+        unreachable!()
+    };
+    let shape: Vec<(&str, bool)> = calls.iter().map(|c| (c.method, c.confirmed)).collect();
+    assert_eq!(shape, [("run.stop", true), ("task.delete", true)]);
+    assert_eq!(calls[0].params, json!({"id": "r_9", "force": true}));
+    assert_eq!(calls[1].params, json!({"id": "t_2", "force": true}));
+}
+
+#[test]
+fn state_changes_write_the_intent_against_the_version() {
+    let mut d = tree();
+    with_run(&mut d, "t_3", "r_1", "opus");
+    let Action::Calls(calls) = action(&d, get(&d, "t_3"), Item::Done) else {
+        unreachable!()
+    };
+    assert_eq!(calls[0].method, "task.update");
+    assert_eq!(
+        calls[0].params,
+        json!({"id": "t_3", "expectVersion": 3, "patch": {"intent": "done"}})
+    );
+    assert!(calls[0].ok.contains("run 会被停掉"));
+    let Action::Calls(stop) = action(&d, get(&d, "t_3"), Item::Stop) else {
+        unreachable!()
+    };
+    assert_eq!((stop[0].method, stop[0].confirmed), ("run.stop", true));
+    assert_eq!(stop[0].params, json!({"id": "r_1"}));
+}
+
+#[test]
+fn archive_stops_runs_and_force_is_confirmed() {
+    let d = tree();
+    let Action::Calls(a) = action(&d, get(&d, "t_1"), Item::Archive) else {
+        unreachable!()
+    };
+    assert_eq!(a[0].params, json!({"id": "t_1", "stopRuns": true}));
+    assert!(!a[0].confirmed);
+    let Action::Calls(f) = action(&d, get(&d, "t_1"), Item::ArchiveForce) else {
+        unreachable!()
+    };
+    assert_eq!(
+        f[0].params,
+        json!({"id": "t_1", "stopRuns": true, "force": true})
+    );
+    assert!(f[0].confirmed);
+    assert!(Item::ArchiveForce.destructive() && !Item::Archive.destructive());
+}
+
+#[test]
+fn the_ui_menu_has_separators_ids_and_confirms() {
+    use crate::ui::menu::Entry as UiEntry;
+    let mut d = tree();
+    with_run(&mut d, "t_3", "r_1", "opus");
+    let m = ui_menu(&d, get(&d, "t_3"));
+    assert!(m.clashing_keys().is_empty());
+    let seps = m
+        .entries
+        .iter()
+        .filter(|e| matches!(e, UiEntry::Separator))
+        .count();
+    assert_eq!(seps, 3);
+    assert_eq!(m.by_key("s").map(|i| i.id), Some("stop"));
+    assert!(m.by_key("s").is_some_and(|i| i.confirm.is_some()));
+    assert!(m.by_key("v").is_some_and(|i| i.confirm.is_none()));
+    assert_eq!(Item::from_id("archive-force"), Some(Item::ArchiveForce));
+    assert_eq!(Item::from_id("nope"), None);
+    // Eval on a parent is greyed: its key picks nothing.
+    assert!(ui_menu(&d, get(&d, "t_1")).by_key("t").is_none());
+}

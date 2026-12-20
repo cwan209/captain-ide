@@ -30,7 +30,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  full-ci:
+    # The whole CI set (ci.yml), Linux-hourly suites included, before anything is built to release: the
+    # tarballs only exist when it is green, and release.ts signs a run's tarballs. Not on PRs, whose
+    # own CI covers them.
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      issues: write
+
   build:
+    needs: full-ci
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
