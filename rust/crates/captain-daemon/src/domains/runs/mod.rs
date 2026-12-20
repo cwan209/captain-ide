@@ -554,6 +554,10 @@ impl RunControl for RunsDomain {
         Box::pin(self.runs.start_again_after_trust(run_id))
     }
 
+    fn network_decided<'a>(&'a self, ask: &'a captain_core::Ask) -> BoxFuture<'a, ()> {
+        Box::pin(self.runs.on_network_decided(ask))
+    }
+
     fn interrupt_run<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
         Box::pin(self.runs.interrupt_run(run_id))
     }

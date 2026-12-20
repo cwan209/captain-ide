@@ -1,9 +1,11 @@
-// Mac mini 12/17: a host the sandbox refused reached nobody. Claude's own network prompt cannot be
-// answered by a hook, so Captain files a Needs-you ask that names the host and says where to answer;
-// it closes once the agent moves on.
+// A host the agent's Bash sandbox refused (Mac mini 12/17, desktop dogfood #603). Claude 2.1.353
+// ends the turn and leaves its own prompt drawn under it; only a Notification hook says so, and the
+// prompt names the host. Captain files a Needs-you card in Chinese naming the host and the task:
+// Allow presses ctrl+x o (this run only, Claude retries by itself), Deny presses ctrl+x d and tells
+// the agent. The card stays open while the agent goes on, and closes when answered or the run ends.
 import { decidableInCaptain, type Ask, type Run, type Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -18,21 +20,81 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 20_000): Pro
 const asksOf = async (w: World, taskId: string, state = 'open') =>
   (await w.capJson<{ items: Ask[] }>`ask list --task-id ${taskId} --state ${state}`).items;
 
-describe.skipIf(!realDaemonAvailable())('refused network host', { timeout: 60_000 }, () => {
-  test('asks the person, naming the host, and closes once the agent moves on', async () => {
-    const w = await world({ agents: { worker: 'network-refused' } });
-    const { task } = await w.capJson<{ task: Task }>`task new ${'Fetch a page'}`;
-    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    await until('the network ask', async () => (await asksOf(w, task.id)).length > 0);
-    const [ask] = await asksOf(w, task.id);
-    expect(ask?.kind).toBe('permission');
-    expect(ask?.body).toContain('example.com:443');
-    expect(ask?.body).toContain('ctrl+x o');
-    // No hook can answer it, so no client may offer allow/deny.
-    expect(ask === undefined ? true : decidableInCaptain(ask)).toBe(false);
-    expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.state).toBe('idle');
+const keys = (w: World) =>
+  w
+    .agentLog()
+    .filter((e) => e.t === 'keys')
+    .map((e) => e['text']);
+// The fake agent reads its pty in cooked mode, so a lone ctrl+x key waits in the line buffer and
+// shows only as the terminal's echo ("^Xo"); real Claude reads raw keys.
+async function pressed(w: World, run: Run, key: string): Promise<boolean> {
+  if (keys(w).includes(`ctrl+x ${key}`)) return true;
+  const { text } = await w.capJson<{ text: string }>`run screen ${run.id}`;
+  return text.includes(`^X${key}`);
+}
+const typed = (w: World) =>
+  w
+    .agentLog()
+    .filter((e) => e.t === 'input')
+    .map((e) => String(e['text']));
 
-    await w.capJson`run send ${run.id} --text ${'do without it'}`;
-    await until('the ask to close', async () => (await asksOf(w, task.id)).length === 0);
-  });
-});
+async function refused(script: string): Promise<{ w: World; task: Task; run: Run; ask: Ask }> {
+  const w = await world({ agents: { worker: script } });
+  const { task } = await w.capJson<{ task: Task }>`task new ${'Fetch a page'}`;
+  const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+  await until('the network card', async () => (await asksOf(w, task.id)).length > 0);
+  const [ask] = await asksOf(w, task.id);
+  if (ask === undefined) throw new Error('no card');
+  return { w, task, run, ask };
+}
+
+describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+  'refused network host',
+  { timeout: 60_000 },
+  () => {
+    test('a Chinese card names the host and task; Allow answers the prompt with ctrl+x o', async () => {
+      const { w, task, run, ask } = await refused('network-refused-reports');
+      expect(ask.kind).toBe('permission');
+      expect(ask.body).toContain('example.com');
+      expect(ask.body).not.toContain('example.com:443');
+      expect(ask.body).toContain('Fetch a page');
+      expect(ask.body).toContain('沙箱');
+      expect(decidableInCaptain(ask)).toBe(true);
+      // The agent going on does not close it: the prompt still waits.
+      await new Promise((r) => setTimeout(r, 1500));
+      expect((await asksOf(w, task.id)).map((a) => a.id)).toEqual([ask.id]);
+
+      await w.capJson`ask decide ${ask.id} --decision allow`;
+      await until('ctrl+x o', () => pressed(w, run, 'o'));
+      expect(await asksOf(w, task.id)).toEqual([]);
+      // Claude retries by itself once the prompt is answered: nothing typed.
+      expect(typed(w).some((t) => t.includes('network access'))).toBe(false);
+    });
+
+    test('Deny answers the prompt with ctrl+x d and tells the agent', async () => {
+      const { w, run, ask } = await refused('network-refused-reports');
+      await w.capJson`ask decide ${ask.id} --decision deny`;
+      await until('ctrl+x d', () => pressed(w, run, 'd'));
+      await until('the agent told', () =>
+        Promise.resolve(
+          typed(w).some((t) => t.includes('did not allow network access to example.com')),
+        ),
+      );
+    });
+
+    test('with the prompt gone, Allow tells the agent to retry', async () => {
+      const { w, run, ask } = await refused('network-refused');
+      await w.capJson`ask decide ${ask.id} --decision allow`;
+      await until('the agent told', () =>
+        Promise.resolve(typed(w).some((t) => t.includes('allowed network access to example.com'))),
+      );
+      expect(await pressed(w, run, 'o')).toBe(false);
+    });
+
+    test('the card closes when the run ends', async () => {
+      const { w, task, run } = await refused('network-refused-reports');
+      await w.capJson`run stop ${run.id} --yes`;
+      await until('the card to close', async () => (await asksOf(w, task.id)).length === 0);
+    });
+  },
+);

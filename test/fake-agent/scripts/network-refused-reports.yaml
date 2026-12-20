@@ -1,5 +1,6 @@
 # network-refused as Claude Code 2.1.353 does it: the network prompt no longer blocks, so the
-# agent reports done over OSC 7501 when its turn ends, before the late Notification.
+# agent reports done over OSC 7501 when its turn ends, before the late Notification. The prompt
+# stays drawn under the turn until ctrl+x o/y/d answers it (Mac mini 12/20).
 - print: "\e]7501;state=working:app=claude-code\a"
 - emit:
     hook: PostToolUseFailure
@@ -9,6 +10,7 @@
       error: "Exit code 6\ncurl: (6) Could not resolve proxy\n<sandbox_violations> deny network-outbound example.com:443 </sandbox_violations>"
 - print: "\e]7501;state=done:app=claude-code\a"
 - stop: 'The sandbox blocked example.com.'
+- print: "╭ Allow example.com in the sandbox?\n╰ ctrl+x y always · ctrl+x o this session · ctrl+x d deny"
 - sleep: 300ms
 - emit:
     hook: Notification

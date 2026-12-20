@@ -233,6 +233,10 @@ impl Runs {
             .query(|c| c.ask_open_permissions_of_run(run_id))
             .unwrap_or_default();
         for p in open {
+            // A network card waits for the person whatever the agent does; the run's end closes it.
+            if event.is_some() && super::network::host_of(&p.ask).is_some() {
+                continue;
+            }
             let waited = self.is_awaiting_approval(&p.ask.id);
             let ran_it = p.request_id.as_ref().is_some_and(|r| answered.contains(r));
             if !waited || !is_tool || ran_it {
