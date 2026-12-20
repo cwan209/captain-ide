@@ -24,4 +24,4 @@ pub mod tree; // D
 pub mod trial; // E
 pub mod wiki; // C
 
-pub use call::Call;
+pub use call::{Call, failed};

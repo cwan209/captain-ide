@@ -1,2 +1,4 @@
-//! Line D 任务树图. Declared ahead in `views/mod.rs` so lines never edit that file; the line
-//! fills this in.
+//! The box-and-line task tree (TUI `v`, PR #409), as a page and as a compact piece the task page
+//! and home embed. Data, layout maths and navigation are platform-free; the GPUI view joins later.
+
+pub mod model;

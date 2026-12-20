@@ -6,7 +6,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::form::{Field, NewTask, RepoChoice};
-use crate::views::Call;
+use crate::views::{Call, failed};
 
 /// What happens next.
 #[derive(Debug, Clone, PartialEq)]
@@ -147,11 +147,11 @@ impl Flow {
                     format!("已经有 {name} 了：是仓库的话直接选它，否则换个名字"),
                 )
             }
-            Stage::Repo => (Some(Field::Repo), fail("新建仓库", e)),
-            Stage::Create => (None, fail("新建", e)),
+            Stage::Repo => (Some(Field::Repo), failed("新建仓库", e)),
+            Stage::Create => (None, failed("新建", e)),
             Stage::Get | Stage::Approve | Stage::Over => (
                 None,
-                format!("{}（草稿已建好，在计划页批准）", fail("批准", e)),
+                format!("{}（草稿已建好，在计划页批准）", failed("批准", e)),
             ),
         };
         Step::Failed {
@@ -159,17 +159,6 @@ impl Flow {
             message,
             task: self.id.clone(),
         }
-    }
-}
-
-/// The daemon's message and hint, in one line, behind what was being done.
-fn fail(label: &str, e: &CaptainError) -> String {
-    if e.code() == ErrorCode::DaemonUnavailable {
-        return format!("{label}失败：没连上 Captain 后台，连上后再试");
-    }
-    match &e.body.hint {
-        Some(h) => format!("{label}失败：{}（{h}）", e.body.message),
-        None => format!("{label}失败：{}", e.body.message),
     }
 }
 
