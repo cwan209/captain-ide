@@ -5,6 +5,8 @@
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+
+use super::holder::{self, Cmd};
 use std::thread;
 
 use captain_client::{ClientOptions, TermEvent, TerminalConnection};
@@ -14,7 +16,9 @@ use captain_mux::pty::{Env, Pty, PtySpec};
 pub enum Source {
     Run {
         id: String,
-        conn: TerminalConnection,
+        conn: Arc<TerminalConnection>,
+        /// Takes the run over before keys go to it (`holder.rs`).
+        hold: Sender<Cmd>,
     },
     Local {
         pty: Arc<Mutex<Pty>>,
@@ -31,10 +35,13 @@ impl Source {
     ) -> Result<(Self, Receiver<TermEvent>), String> {
         let (conn, rx) = TerminalConnection::attach(opts, run_id, cols, rows)
             .map_err(|e| format!("{run_id}: {}", e.body.message))?;
+        let conn = Arc::new(conn);
+        let hold = holder::spawn(opts.clone(), run_id.to_owned(), Arc::clone(&conn));
         Ok((
             Self::Run {
                 id: run_id.to_owned(),
                 conn,
+                hold,
             },
             rx,
         ))
@@ -87,13 +94,22 @@ impl Source {
 
     pub fn input(&self, bytes: &[u8]) {
         match self {
-            Self::Run { conn, .. } => conn.input(bytes),
+            Self::Run { hold, .. } => {
+                let _ = hold.send(Cmd::Input(bytes.to_vec()));
+            }
             Self::Local { pty } => {
                 let _ = pty
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .write(bytes);
             }
+        }
+    }
+
+    /// The person left the pane: hand an agent's run back so Captain's messages reach it again.
+    pub fn release(&self) {
+        if let Self::Run { hold, .. } = self {
+            let _ = hold.send(Cmd::Release);
         }
     }
 
