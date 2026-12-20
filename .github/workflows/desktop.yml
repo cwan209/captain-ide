@@ -1,18 +1,11 @@
 name: desktop
 
 # The native desktop app (rust/crates/captain-desktop, DESKTOP-PLAN.md). GPUI ships for macOS only,
-# so its UI tests, screenshot comparison and driver end-to-end run on macOS here. The `rust` job in
-# ci.yml still builds and tests the crate on both platforms without the driver.
+# so its UI tests, screenshot comparison and driver end-to-end run on macOS here, on PRs only: pushes to
+# main do not test a merge again (ci.yml). The `rust` job in ci.yml builds and tests the crate on
+# Linux on PRs and on both platforms in main's heavy runs.
 on:
   pull_request:
-    paths:
-      - 'rust/crates/captain-desktop/**'
-      - 'rust/Cargo.lock'
-      - 'rust/rust-toolchain.toml'
-      - 'rust/deny.toml'
-      - '.github/workflows/desktop.yml'
-  push:
-    branches: [main]
     paths:
       - 'rust/crates/captain-desktop/**'
       - 'rust/Cargo.lock'
