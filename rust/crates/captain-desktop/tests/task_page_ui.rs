@@ -6,6 +6,7 @@
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::store::model::Run;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 
@@ -69,4 +70,63 @@ fn tree_button_opens_the_diagram(cx: &mut TestAppContext) {
     let app = open_task(cx, "t_b");
     app.window(cx, |w, cx| w.click("task-tree", cx));
     assert_eq!(app.route(cx), Route::Tree { id: "t_b".into() });
+}
+
+#[gpui_kit::test]
+fn ended_run_replays_and_refuses_input(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    if let Some(n) = data.nodes.iter_mut().find(|n| n.id == "t_b") {
+        n.current_run_id = Some("r_1".into());
+    }
+    data.runs.insert(
+        "r_1".into(),
+        Run {
+            id: "r_1".into(),
+            task_id: Some("t_b".into()),
+            state: "exited".into(),
+            ended_at: Some("2026-12-20T08:00:00Z".into()),
+            ..Run::default()
+        },
+    );
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_b"));
+    // The ended run gets a (replay) terminal, not the black block or the "no run yet" hint.
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-pane").is_some());
+        assert!(w.try_find("term-empty").is_none());
+    });
+    app.window(cx, |w, cx| {
+        w.click("term-input", cx);
+        w.input("还在吗", cx);
+        w.press("enter", cx);
+    });
+    app.window(cx, |w, _| {
+        let notice = w.find("task-notice");
+        assert!(notice.label().unwrap_or("").contains("重跑"));
+    });
+    assert!(!app.calls(cx).iter().any(|c| c.method == "run.send"));
+}
+
+#[gpui_kit::test]
+fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_a");
+    // Archived or deleted elsewhere: `task.tree` no longer has the main task.
+    let mut data = support::sample();
+    data.nodes.clear();
+    app.set_data(cx, data);
+    assert_eq!(app.route(cx), Route::Home);
+}
+
+#[gpui_kit::test]
+fn archiving_the_tree_here_goes_to_the_archive(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_root");
+    app.window(cx, |w, cx| w.right_click("task-row-t_root", cx));
+    app.window(cx, |w, cx| support::click_label(w, "归档…", cx));
+    // It asks first; enter confirms.
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert!(app.calls(cx).iter().any(|c| c.method == "task.archive"));
+    let mut data = support::sample();
+    data.nodes.clear();
+    app.set_data(cx, data);
+    assert_eq!(app.route(cx), Route::Archive);
 }

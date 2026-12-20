@@ -6,6 +6,7 @@ pub mod forms;
 pub mod links;
 pub mod menu;
 pub mod pick;
+pub mod replay;
 pub mod rows;
 pub mod sequence;
 
