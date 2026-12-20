@@ -50,7 +50,13 @@ Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS packages above are fr
 | `captain-cli`      | client, protocol, mux (TUI client); links the daemon, never calls it from CLI code                                         |
 | `captain-desktop`  | client, protocol, mux (`Screen` only), gpui-kit; GPUI code macOS-only (`--cfg captain_desktop_linux` to build it on Linux) |
 
-Rules that are checked (`pnpm verify:rust`, CI job `rust` on Linux and macOS):
+Rules that are checked (`pnpm verify:rust`, CI job `rust`: macOS on PRs, Linux hourly on main):
+
+CI on a PR runs only `checks`, `e2e`, `blackbox` (TS) and `rust` (macOS). The Rust black-box suites,
+`e2e-rust` and Linux `rust` run hourly on main when it moved, and before every release; a red hourly
+run opens an issue labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or
+`capi` runs the black-box files it affects locally (`CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_REAL=1
+pnpm test:blackbox <files>`) before merging, and whoever broke an hourly run fixes it first.
 
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` (workspace lints: no `unwrap`/`expect`/`panic`
   outside tests, no `unsafe`, no printing from library code), `cargo test`.
