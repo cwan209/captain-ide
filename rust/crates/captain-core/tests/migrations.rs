@@ -217,7 +217,13 @@ fn rust_only_migrations_add_only_their_tables() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(
-        cols.ends_with(&["trial_id".to_owned(), "variant".to_owned()]),
+        cols.ends_with(&[
+            "trial_id".to_owned(),
+            "variant".to_owned(),
+            // v19: OSC 7501 program status.
+            "agent_status".to_owned(),
+            "agent_status_kind".to_owned(),
+        ]),
         "{cols:?}"
     );
 }
