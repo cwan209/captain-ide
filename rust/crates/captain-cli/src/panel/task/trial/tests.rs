@@ -92,11 +92,16 @@ fn a_leaf_with_no_trial_offers_eval_and_a_parent_refuses() {
 
     let parent = cx(&d, "t_1");
     let s = screen(70, 12, |f| v.draw(f, f.area(), &parent));
-    assert!(s.contains("有子任务的任务不做执行对比"), "{s}");
-    assert!(matches!(
-        v.key(&key('e'), &parent),
-        Effect::Notice(Notice { error: true, .. })
-    ));
+    // A parent lists its leaves to pick: ↓ then e selects that leaf and launches there.
+    assert!(s.contains("选一个") && s.contains("▸ ⚪ 写文章"), "{s}");
+    v.key(&code(KeyCode::Down), &parent);
+    let s = screen(70, 12, |f| v.draw(f, f.area(), &parent));
+    assert!(s.contains("▸ ⚪ 配域名"), "{s}");
+    let Effect::Many(e) = v.key(&key('e'), &parent) else {
+        panic!("e on a parent should pick a leaf");
+    };
+    assert_eq!(e[0], Effect::Select("t_3".into()));
+    assert!(matches!(&e[1], Effect::Open { cmd, .. } if cmd == "eval"));
 }
 
 #[test]
