@@ -17,6 +17,9 @@ fn keys_are_unique_in_every_menu() {
         let es = entries(&d, n);
         let keys: HashSet<char> = es.iter().map(|e| e.item.key()).collect();
         assert_eq!(keys.len(), es.len(), "{}", n.id);
+        let ids: HashSet<&str> = es.iter().map(|e| e.item.id()).collect();
+        assert_eq!(ids.len(), es.len(), "{}", n.id);
+        assert!(es.iter().all(|e| e.item.key().is_ascii_lowercase()));
     }
 }
 

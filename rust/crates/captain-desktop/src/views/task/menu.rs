@@ -54,8 +54,9 @@ impl Item {
         }
     }
 
-    /// The single key that picks the entry while the menu is open. Unique within a menu: Start and
-    /// Stop never show together, nor do Done/Cancel/Blocked and Reopen.
+    /// The single key that picks the entry while the menu is open: lower case (`ui::menu` folds
+    /// case). Unique within a menu: Start and Stop never show together, nor do Done/Cancel/Blocked
+    /// and Reopen.
     #[must_use]
     pub const fn key(self) -> char {
         match self {
@@ -72,8 +73,31 @@ impl Item {
             Self::Cancel => 'c',
             Self::Reopen => 'o',
             Self::Archive => 'a',
-            Self::ArchiveForce => 'A',
+            Self::ArchiveForce => 'f',
             Self::Delete => 'x',
+        }
+    }
+
+    /// What `ui::menu` handlers match on and driver scripts click (`menu-<id>`).
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Rerun => "rerun",
+            Self::Verify => "verify",
+            Self::Child => "child",
+            Self::Eval => "eval",
+            Self::Edit => "edit",
+            Self::Move => "move",
+            Self::Dep => "dep",
+            Self::Done => "done",
+            Self::Blocked => "blocked",
+            Self::Cancel => "cancel",
+            Self::Reopen => "reopen",
+            Self::Archive => "archive",
+            Self::ArchiveForce => "archive-force",
+            Self::Delete => "delete",
         }
     }
 
