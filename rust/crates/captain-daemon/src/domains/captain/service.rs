@@ -1013,6 +1013,7 @@ impl Captain {
         {
             self.ended(&now);
         }
+        self.settle_trust_card(&run).await;
         self.note(
             &run.id,
             &format!(
@@ -1268,6 +1269,14 @@ impl Captain {
         let j = &e.json;
         let kind = j.get("type").and_then(Value::as_str).unwrap_or_default();
         let actor = j.get("actor").and_then(Value::as_str).unwrap_or_default();
+        if kind == "ask.answered"
+            && actor == "user"
+            && let Some(me) = self.me.upgrade()
+        {
+            let id = e.entity_id.clone();
+            // Takes the serial lock: never inside this listener, which delivers Captain's input.
+            tokio::spawn(async move { me.on_ask_answered(&id).await });
+        }
         let current = self.lock().run_id.clone();
         if kind == "run.ended" && current.as_deref() == Some(e.entity_id.as_str()) {
             {
