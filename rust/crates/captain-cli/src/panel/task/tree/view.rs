@@ -26,7 +26,7 @@ impl TreeView {
                 at,
                 Line::styled(
                     format!("发布 {text}"),
-                    Style::default().fg(if *bad { Color::Red } else { Color::Green }),
+                    Style::default().fg(if *bad { Color::Yellow } else { Color::Green }),
                 ),
             );
         }
@@ -183,26 +183,8 @@ impl View for TreeView {
         if cx.sel_node().is_some_and(|n| n.phase == "draft") {
             out.push("2 计划页 y×2 批准".into());
         }
-        out.extend(
-            [
-                "↑↓ 选",
-                "v 图/列表",
-                "m 操作",
-                "⏎ agent",
-                "+ 子任务",
-                "s/o/E 大小/模型/effort",
-                "M 移动",
-                "b 依赖",
-                "d d 删",
-                "i 发消息",
-                "] 下一件",
-                "} 下一棵树",
-            ]
-            .map(String::from),
-        );
-        if cx.sel_node().is_some_and(|n| n.phase != "draft") {
-            out.push("t t 验收".into());
-        }
+        // The buttons above name the everyday keys; every other key is in `?` (Luke 12/20).
+        out.extend(["↑↓ 选", "m 操作（右键也行）", "? 全部按键", "Esc 主页"].map(String::from));
         out
     }
 

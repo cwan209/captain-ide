@@ -24,6 +24,25 @@ const PREFIX = '\x02';
 const ESC = '\x1b';
 const SIZE = { cols: 200, rows: 50 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const atHome = (s: string) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务');
+
+/** Sends `key` until Home shows: under CI load the first press can reach a pane still starting. */
+async function goHome(p: PtyCapi, key: string): Promise<void> {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    p.write(key);
+    try {
+      await p.waitFor(atHome, 3_000);
+      return;
+    } catch (e) {
+      if (Date.now() > end) throw e;
+      // A retry means the key was lost: say so in the CI log, with the screen it hit.
+      process.stderr.write(
+        `goHome: ${JSON.stringify(key)} did not reach Home; retrying. Screen:\n${p.screen()}\n`,
+      );
+    }
+  }
+}
 
 /** A left click (SGR 1006) on the first cell of `text`, which must be on screen. */
 async function press(p: PtyCapi, text: string): Promise<void> {
@@ -95,17 +114,15 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       await tui.waitFor((s) => !s.includes('标记完成'));
       tui.write('\r');
       await tui.waitFor((s) => s.includes('🌳1 任务') && s.includes('右键这件'));
-      await tui.waitFor('Esc 主页');
-      tui.write(ESC);
-      await tui.waitFor((s) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务'));
+      await tui.waitFor((s) => s.includes('Esc 主页') && /^ 树/m.test(s));
+      await goHome(tui, ESC);
 
       // From the agent pane, ⌥H: ESC h (Option as Meta) or ˙ (Option not Meta, macOS default).
       for (const alt of ['\x1bh', '˙']) {
         tui.write('\r');
         await press(tui, '[🤖 agent ⏎]');
         await tui.waitFor('⌥H 主页');
-        tui.write(alt);
-        await tui.waitFor((s) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务'));
+        await goHome(tui, alt);
       }
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);

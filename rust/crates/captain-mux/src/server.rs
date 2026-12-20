@@ -1595,9 +1595,9 @@ impl Server {
             y,
             " capi-mux ",
             Style {
-                fg: Col::Idx(0),
-                bg: Col::Idx(2),
-                attrs: 1,
+                fg: Col::Idx(250),
+                bg: Col::Idx(239),
+                attrs: 0,
             },
         );
         let copying = self
@@ -1675,9 +1675,11 @@ impl Server {
                 .find(|(pre, _)| tag.starts_with(pre.as_str()))
         });
         if let Some((_, name)) = named {
+            // Cyan = where the keys go, as the focused border; green is kept for success. Black
+            // from the 256 cube: bold turns palette black into grey on many terminals.
             let style = Style {
-                fg: Col::Idx(0),
-                bg: Col::Idx(2),
+                fg: Col::Idx(16),
+                bg: Col::Idx(6),
                 attrs: 1,
             };
             frame.text(x + 2, y, &format!(" {name} "), style)

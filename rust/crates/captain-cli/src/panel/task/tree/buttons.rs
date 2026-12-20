@@ -7,7 +7,26 @@ use super::super::Cx;
 use super::super::asks::{decidable_in_captain, leader_for};
 use super::super::review::SEND_BACK;
 use super::TreeView;
+use super::helpers::live;
 use crate::panel::buttons::Button;
+use crate::panel::model::Node;
+
+/// The step that moves the selected node on, by its state: approve a draft, start what has not
+/// run, talk to what runs, check what ran. Nothing for a closed node.
+fn primary(cx: &Cx<'_>, n: &Node) -> Option<Button> {
+    if matches!(n.intent.as_str(), "done" | "cancelled") || n.is_option {
+        return None;
+    }
+    if n.phase == "draft" {
+        return Some(Button::ch("📝", "去批准", "2", '2').primary());
+    }
+    Some(match cx.data.run_of(n) {
+        Some(r) if live(r) => Button::ch("💬", "发消息", "i", 'i').primary(),
+        Some(_) if n.verdict.is_none() => Button::ch("🔍", "验收", "t t", 't').primary(),
+        Some(_) => return None,
+        None => Button::ch("🚀", "开始", "g g", 'g').primary(),
+    })
+}
 
 impl TreeView {
     pub(super) fn button_list(&self, cx: &Cx<'_>) -> Vec<Button> {
@@ -24,19 +43,17 @@ impl TreeView {
         let Some(n) = cx.sel_node() else {
             return Vec::new();
         };
+        // One thing to do now, then the few everyday ones; the rest is in the menu (m, right
+        // click) and `?` (Luke 12/20: everything at one weight hid what mattered).
         let mut out = self.card_buttons(cx);
-        if n.phase == "draft" && out.is_empty() {
-            out.push(Button::ch("📝", "去批准", "2", '2').urgent());
+        if out.is_empty() {
+            out.extend(primary(cx, n));
         }
-        out.extend([
-            Button::ch("🧰", "操作", "m", 'm'),
-            Button::new("🤖", "agent", "⏎", KeyCode::Enter),
-            Button::ch("🌱", "子任务", "+", '+'),
-            Button::ch("💬", "发消息", "i", 'i'),
-        ]);
-        if n.phase != "draft" {
-            out.push(Button::ch("🔍", "验收", "t t", 't'));
+        out.push(Button::new("🤖", "agent", "⏎", KeyCode::Enter));
+        if n.phase == "draft" || cx.data.run_of(n).is_none() {
+            out.push(Button::ch("🌱", "子任务", "+", '+'));
         }
+        out.push(Button::ch("🧰", "操作", "m", 'm'));
         if cx.data.asks().next().is_some() {
             out.push(Button::ch("👉", "下一件", "]", ']'));
         }
