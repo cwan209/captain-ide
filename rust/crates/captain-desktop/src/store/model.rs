@@ -149,6 +149,31 @@ pub struct Captain {
     /// Model trial spend over the last 24 hours (§21.6), from `trial.presets`, not captain.status.
     #[serde(skip)]
     pub trial_spent_usd: Option<f64>,
+    /// Everything Captain's runs cost, from `run.cost` (desktop dogfood #600): its current run
+    /// counts only its own spend, so after a daemon restart resumes the session it starts near 0.
+    #[serde(skip)]
+    pub spent: Option<Spent>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Spent {
+    pub usd: f64,
+    pub is_estimate: bool,
+}
+
+impl Captain {
+    /// What to show as Captain's cost: all its runs when known, else its current run's.
+    #[must_use]
+    pub fn cost(&self) -> Option<(f64, bool)> {
+        self.spent
+            .map(|s| (s.usd, s.is_estimate))
+            .or_else(|| {
+                let r = self.run.as_ref()?;
+                Some((r.cost_usd?, r.cost_is_estimate))
+            })
+            .filter(|(c, _)| *c > 0.0)
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -185,9 +210,9 @@ impl Captain {
             if let Some(p) = r.ctx_pct {
                 parts.push(format!("ctx {}%", p.round()));
             }
-            if let Some(c) = r.cost_usd.filter(|c| *c > 0.0) {
-                parts.push(usd(c, r.cost_is_estimate));
-            }
+        }
+        if let Some((c, est)) = self.cost() {
+            parts.push(usd(c, est));
         }
         if let Some(at) = self.last_checkpoint_at.as_deref().and_then(unix_seconds) {
             parts.push(format!("checkpoint {}", ago(now_s - at)));
@@ -350,6 +375,7 @@ mod tests {
                 ..CaptainRun::default()
             }),
             trial_spent_usd: None,
+            spent: None,
         };
         let now = 1_797_663_383 + 190;
         assert_eq!(

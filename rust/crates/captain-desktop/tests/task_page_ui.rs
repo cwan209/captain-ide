@@ -96,6 +96,8 @@ fn ended_run_replays_without_an_input_box(cx: &mut TestAppContext) {
         assert!(w.try_find("term-pane").is_some());
         assert!(w.try_find("term-empty").is_none());
         assert!(w.try_find("term-input").is_none());
+        // No daemon here: the replay says it could not read the run, and that the run ended.
+        assert_eq!(w.find("term-status").label(), Some("已结束"));
     });
 }
 

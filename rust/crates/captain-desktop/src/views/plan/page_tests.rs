@@ -232,6 +232,33 @@ fn cmd_enter_approves(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
+    let (handle, _, store) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-draft", cx);
+        window.input("五次吧", cx);
+        window.click("plan-submit", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-enter"
+            } else {
+                "ctrl-enter"
+            },
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(calls(cx, &store, "plan.approve").len(), 1);
+}
+
+#[gpui_kit::test]
 fn a_long_plan_wraps_and_keeps_the_column_in_the_window(cx: &mut TestAppContext) {
     let (handle, page, _) = open(cx);
     let mut d = plan();

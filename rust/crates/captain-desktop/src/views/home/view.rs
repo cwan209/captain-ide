@@ -1,6 +1,8 @@
 //! Home: the Needs-you cards first (what waits on the person), then the table of main tasks.
-//! A click selects a row, a double click opens the task's page.
+//! A click selects a row, a double click opens the task's page, a right click opens the same task
+//! menu as the sidebar's.
 
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -14,9 +16,13 @@ use super::table::{self, TaskRow};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Store;
+use crate::ui::menu::{Menu, MenuExt as _, Pick};
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::captain::view::CaptainPanel;
+use crate::views::sidebar::menu::{self, Say};
+use crate::views::task::menu::Item;
+use crate::views::task::menu::calls::ui_menu;
 
 /// The page for `Route::Home`.
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
@@ -29,6 +35,8 @@ pub struct Home {
     cards: Entity<Cards>,
     captain: Entity<CaptainPanel>,
     selected: Option<String>,
+    /// How the last menu pick went: the text, and whether it failed.
+    notice: Option<(String, bool)>,
     _subs: Vec<Subscription>,
 }
 
@@ -55,12 +63,50 @@ impl Home {
             cards,
             captain,
             selected: None,
+            notice: None,
             _subs: subs,
         }
     }
 
     fn heading(text: String, cx: &App) -> impl IntoElement {
         div().text_sm().text_color(Tone::Muted.hsla(cx)).child(text)
+    }
+
+    /// Shows how a menu pick went, under the task table's heading.
+    pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
+        self.notice = Some((text, failed));
+        cx.notify();
+    }
+
+    fn notice(&self, cx: &App) -> Option<impl IntoElement> {
+        self.notice.clone().map(|(text, err)| {
+            div()
+                .id("home-notice")
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .text_sm()
+                .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                .child(text)
+        })
+    }
+
+    /// The sidebar's task menu for task `id`, and what a pick does.
+    fn menu_for(&self, id: &str, cx: &mut Context<Self>) -> Option<(Rc<Menu>, Pick)> {
+        let items = {
+            let d = self.store.read(cx).data();
+            ui_menu(d, d.node(id)?)
+        };
+        let this = cx.entity().downgrade();
+        let say: Say = Rc::new(move |text, failed, cx| {
+            let _ = this.update(cx, |h, cx| h.say(text, failed, cx));
+        });
+        let (store, id) = (self.store.clone(), id.to_owned());
+        let pick: Pick = Rc::new(move |picked, _, cx| {
+            if let Some(item) = Item::from_id(picked) {
+                menu::pick(&say, &store, &id, item, cx);
+            }
+        });
+        Some((Rc::new(items), pick))
     }
 
     fn row(&self, r: TaskRow, cx: &mut Context<Self>) -> AnyElement {
@@ -89,7 +135,7 @@ impl Home {
                 )
                 .child(div().text_xs().child(format!("{done}/{total}")))
         });
-        h_flex()
+        let line = h_flex()
             .id(SharedString::from(format!("home-task-{id}")))
             .test_support()
             .aria_label(SharedString::from(format!("{} · {}", r.title, r.status)))
@@ -145,8 +191,11 @@ impl Home {
                         nav::go(Route::Tree { id: tree.clone() }, cx);
                     })
                     .child("树图"),
-            )
-            .into_any_element()
+            );
+        match self.menu_for(&id, cx) {
+            Some((items, pick)) => line.captain_menu(items, pick).into_any_element(),
+            None => line.into_any_element(),
+        }
     }
 }
 
@@ -193,6 +242,7 @@ impl Render for Home {
                     .aria_label("任务")
                     .gap_1()
                     .child(Self::heading("任务（双击打开）".to_owned(), cx))
+                    .children(self.notice(cx))
                     .children(rows)
                     .when(empty, |l| {
                         l.child(
