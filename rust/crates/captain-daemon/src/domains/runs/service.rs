@@ -213,8 +213,8 @@ struct State {
     starting: HashMap<String, oneshot::Sender<bool>>,
     /// Runs the daemon's own shutdown is ending: their rows stay live for the next daemon (#246).
     shutdown_stops: HashSet<String>,
-    /// Hosts the person allowed per run on a network card (#603): (run id, host).
-    net_allowed: HashSet<(String, String)>,
+    /// The person's answer per run and host on a network card (#603): `true` = allowed.
+    net_decided: HashMap<(String, String), bool>,
 }
 
 pub struct Runs {

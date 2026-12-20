@@ -119,6 +119,12 @@ pub trait RunControl: Send + Sync {
         Box::pin(async {})
     }
 
+    /// Whether a network prompt the sandbox drew sits under the run's ended turn (#636); its card
+    /// is filed if so. Waits briefly for Claude to draw it. Default: none.
+    fn sandbox_prompt<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+
     /// A daemon-written message carrying the person's words to Captain (TS
     /// `CaptainService.relay`): starts Captain if it is off.
     fn relay_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;

@@ -122,6 +122,11 @@ impl WorkerHandover {
             return Ok(());
         }
         let rc = self.rt.run_control();
+        // The sandbox refused a host: the person is asked on a card, and a reminder now would
+        // start a turn that keeps Claude's own prompt from ever being reported (#636).
+        if rc.sandbox_prompt(&run.id).await {
+            return Ok(());
+        }
         if self.lock().reminded.insert(run.id.clone()) {
             let text = format!(
                 "[captain] Your turn ended and \"{}\" is still todo. If the work is done and committed, hand it over: `capi task set {} --intent verify --expect-version {}`. If you are stuck or need a decision, ask: `capi ask create --task-id {} --body \"…\"`. Otherwise carry on.",

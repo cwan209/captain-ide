@@ -21,11 +21,13 @@ use captain_core::{Ask, AskKind, Run};
 use regex::Regex;
 
 use super::{Runs, lock};
-use crate::run_control::short_id;
 use crate::supervisor::DeliverResult;
 
 const LEAD: &str = "沙箱拦下了网络访问";
 const HOST: &str = "主机：";
+/// How long a turn's end waits for Claude to draw its network prompt.
+const PROMPT_POLLS: u32 = 10;
+const PROMPT_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 /// When the screen names no host.
 const UNKNOWN: &str = "?";
 
@@ -55,9 +57,8 @@ fn body(run: &Run, title: Option<&str>, host: &str) -> String {
     let task = title.map_or_else(String::new, |t| format!("（任务「{t}」）"));
     [
         format!(
-            "{LEAD}：{} {}{task}想访问 {shown}，被拦下了。",
-            run.role.as_str(),
-            short_id(&run.id)
+            "{LEAD}：{}{task}想访问 {shown}，被拦下了。",
+            run.role.as_str()
         ),
         format!("允许：只对这次运行放行 {shown}，它会自己重试。拒绝：告诉它不能访问。"),
         String::new(),
@@ -108,14 +109,23 @@ impl Runs {
             .prompt_on_screen(&run.id)
             .or_else(|| hint.map(|h| bare(&h).to_owned()))
             .unwrap_or_else(|| UNKNOWN.to_owned());
-        let allowed = lock(&self.st)
-            .net_allowed
-            .contains(&(run.id.clone(), host.clone()));
-        if allowed && host != UNKNOWN {
-            if !self.press(&run.id, 'o').await {
-                tracing::warn!(run_id = %run.id, host, "could not allow a host already allowed");
+        let on_screen = self.prompt_on_screen(&run.id).is_some();
+        let decided = lock(&self.st)
+            .net_decided
+            .get(&(run.id.clone(), host.clone()))
+            .copied();
+        match decided {
+            // Already allowed for this run: answer the new prompt the same way, no second card.
+            Some(true) if on_screen => {
+                if !self.press(&run.id, 'o').await {
+                    tracing::warn!(run_id = %run.id, host, "could not allow a host already allowed");
+                }
+                return;
             }
-            return;
+            // A late hook for a prompt the person already answered: a bare key would be typed
+            // into Claude's input instead.
+            Some(_) if !on_screen => return,
+            _ => {}
         }
         let open = self
             .store
@@ -142,6 +152,33 @@ impl Runs {
         );
     }
 
+    /// Right after a turn ends: whether Claude drew a network prompt under it (or one's card is
+    /// open). Claude's own Notification comes ~6 s after an idle turn end, and never if a new turn
+    /// starts first (the handover reminder did, #636), so the card goes out now.
+    pub async fn sandbox_prompt_after_turn(&self, run_id: &str) -> bool {
+        for _ in 0..PROMPT_POLLS {
+            let Ok(run) = self.get(run_id) else {
+                return false;
+            };
+            if run.state.is_terminal() {
+                return false;
+            }
+            if self.prompt_on_screen(run_id).is_some() {
+                self.on_network_refused(&run, None).await;
+                return true;
+            }
+            let open = self
+                .store
+                .query(|c| c.ask_open_of_run(run_id))
+                .unwrap_or_default();
+            if open.iter().any(|a| host_of(a).is_some()) {
+                return true;
+            }
+            tokio::time::sleep(PROMPT_POLL).await;
+        }
+        false
+    }
+
     /// The person decided a network card.
     pub async fn on_network_decided(&self, ask: &Ask) {
         let (Some(host), Some(run_id)) = (host_of(ask), ask.run_id.as_deref()) else {
@@ -156,12 +193,12 @@ impl Runs {
             .prompt_on_screen(run_id)
             .is_some_and(|h| h == host || host == UNKNOWN);
         let pressed = on_screen && self.press(run_id, if allow { 'o' } else { 'd' }).await;
+        if host != UNKNOWN {
+            lock(&self.st)
+                .net_decided
+                .insert((run_id.to_owned(), host.clone()), allow);
+        }
         let text = if allow {
-            if host != UNKNOWN {
-                lock(&self.st)
-                    .net_allowed
-                    .insert((run_id.to_owned(), host.clone()));
-            }
             if pressed {
                 // Claude retries the command by itself once the prompt is answered.
                 return;
