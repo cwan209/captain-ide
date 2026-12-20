@@ -1,15 +1,19 @@
-//! The Captain panel: Captain's real terminal (its pty takes typing directly, no take-over), an
-//! input box under it for whole messages (Chinese always works there) and a title with its state,
-//! model, context and spend. Home shows it on the right; "放大" gives it the whole page.
+//! The Captain panel: the conversation with Captain (#601) or, one click away, its real terminal
+//! (its pty takes typing directly, no take-over); an input box under it for whole messages
+//! (Chinese always works there) and a title with its state, model, context and spend. Home shows
+//! it on the right; "放大" gives it the whole page.
 
 use captain_client::{CallOptions, ClientOptions, Env};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Entity, SharedString, Subscription, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    AnyElement, Entity, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window, div,
+};
 use serde_json::json;
 
+use super::chat::{self, Line, Who};
 use super::title::{State, empty_text, title};
 use crate::app::nav;
 use crate::store::Store;
@@ -26,6 +30,12 @@ pub struct CaptainPanel {
     pane: Option<(String, Entity<TermPane>)>,
     input: Entity<InputState>,
     pub wide: bool,
+    /// The real terminal instead of the conversation.
+    terminal: bool,
+    chat: Vec<Line>,
+    /// The store's count of Captain events the conversation was last read at.
+    chat_at: Option<u64>,
+    scroll: ScrollHandle,
     notice: Option<(String, bool)>,
     _subs: Vec<Subscription>,
 }
@@ -47,6 +57,7 @@ impl CaptainPanel {
         let subs = vec![
             cx.observe(&store, |this, _, cx| {
                 this.sync_pane(cx);
+                this.sync_chat(cx);
                 cx.notify();
             }),
             cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -60,11 +71,100 @@ impl CaptainPanel {
             pane: None,
             input,
             wide: false,
+            terminal: false,
+            chat: Vec::new(),
+            chat_at: None,
+            scroll: ScrollHandle::new(),
             notice: None,
             _subs: subs,
         };
         this.sync_pane(cx);
+        this.sync_chat(cx);
         this
+    }
+
+    /// Reads the conversation again when Captain's events moved since the last read.
+    fn sync_chat(&mut self, cx: &mut Context<Self>) {
+        let at = self
+            .store
+            .read(cx)
+            .data()
+            .bumps
+            .get("captain")
+            .copied()
+            .unwrap_or(0);
+        // A fake store (tests, driver scripts) is read only once Captain has news: other pages'
+        // tests count the calls their page makes.
+        if self.chat_at == Some(at) || (at == 0 && !self.store.read(cx).is_live()) {
+            return;
+        }
+        self.chat_at = Some(at);
+        let params = json!({"limit": 100});
+        let task =
+            self.store
+                .read(cx)
+                .call("captain.history", &params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            // A failed read keeps the last conversation: the terminal view has it all anyway.
+            let Ok(page) = task.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.chat = chat::lines(&page);
+                this.scroll.scroll_to_bottom();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
+        if self.chat.is_empty() {
+            let text = if self.pane.is_some() {
+                "还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。".to_owned()
+            } else {
+                empty
+            };
+            return div()
+                .id("captain-none")
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .flex_1()
+                .p_3()
+                .text_sm()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(text)
+                .into_any_element();
+        }
+        let lines = self.chat.iter().enumerate().map(|(i, l)| {
+            let you = l.who == Who::You;
+            v_flex()
+                .id(SharedString::from(format!("captain-msg-{i}")))
+                .test_support()
+                .aria_label(SharedString::from(format!("{}：{}", l.who.label(), l.text)))
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(l.who.label()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
+                        .child(l.text.clone()),
+                )
+        });
+        v_flex()
+            .id("captain-chat")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .p_3()
+            .gap_3()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(lines)
+            .into_any_element()
     }
 
     fn sync_pane(&mut self, cx: &mut Context<Self>) {
@@ -124,27 +224,31 @@ impl Render for CaptainPanel {
         };
         let heading = format!("Captain {state}");
         let empty = empty_text(self.store.read(cx).data());
-        let body = self.pane.as_ref().map_or_else(
-            || {
-                div()
-                    .id("captain-none")
-                    .test_support()
-                    .aria_label(SharedString::from(empty.clone()))
-                    .flex_1()
-                    .p_3()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(empty)
-                    .into_any_element()
-            },
-            |(_, pane)| {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(pane.clone())
-                    .into_any_element()
-            },
-        );
+        let body = if self.terminal {
+            self.pane.as_ref().map_or_else(
+                || {
+                    div()
+                        .id("captain-none")
+                        .test_support()
+                        .aria_label(SharedString::from(empty.clone()))
+                        .flex_1()
+                        .p_3()
+                        .text_sm()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(empty)
+                        .into_any_element()
+                },
+                |(_, pane)| {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(pane.clone())
+                        .into_any_element()
+                },
+            )
+        } else {
+            self.chat_view(empty, cx)
+        };
         let notice = self.notice.clone().map(|(text, _)| {
             div()
                 .id("captain-notice")
@@ -176,6 +280,15 @@ impl Render for CaptainPanel {
                             .text_sm()
                             .text_color(Tone::Muted.hsla(cx))
                             .child(t.detail),
+                    )
+                    .child(
+                        Button::new("captain-mode")
+                            .ghost()
+                            .label(if self.terminal { "对话" } else { "终端" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.terminal = !this.terminal;
+                                cx.notify();
+                            })),
                     )
                     .child(
                         Button::new("captain-wide")

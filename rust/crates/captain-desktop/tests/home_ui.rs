@@ -97,3 +97,45 @@ fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) 
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
     assert_eq!(app.route(cx), Route::task("t_root"));
 }
+
+#[gpui_kit::test]
+fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let item = |origin: &str, kind: &str, body: &str| {
+        serde_json::json!({"id": "m_1", "runId": "r_1", "turnId": "t", "origin": origin,
+            "kind": kind, "body": body, "ok": null, "createdAt": "2026-12-20T00:00:00Z"})
+    };
+    let page = serde_json::json!({"nextCursor": null, "items": [
+        item("agent", "user_text", "Another Claude session sent a message: … permission laundering."),
+        item("user", "assistant_text", "我是 Captain。"),
+        item("user", "user_text", "你好"),
+    ]});
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "captain.history" {
+                    page.clone()
+                } else {
+                    serde_json::json!({})
+                })
+            });
+            // Captain's events moved: the panel reads the conversation again.
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-msg-0").label(), Some("你：你好"));
+        assert_eq!(
+            w.find("captain-msg-1").label(),
+            Some("Captain：我是 Captain。")
+        );
+        assert!(w.try_find("captain-msg-2").is_none());
+    });
+    app.window(cx, |w, cx| w.click("captain-mode", cx));
+    app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));
+    app.window(cx, |w, cx| w.click("captain-mode", cx));
+    app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_some()));
+}
