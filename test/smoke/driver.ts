@@ -10,6 +10,7 @@ const Reply = z.looseObject({
   error: z.string().optional(),
   // `find` answers ok with count 0 when nothing matches.
   count: z.number().optional(),
+  elements: z.array(z.looseObject({ label: z.string().nullish() })).optional(),
 });
 export type DriverReply = z.infer<typeof Reply>;
 
@@ -90,6 +91,12 @@ export class Driver {
   async present(selector: string): Promise<boolean> {
     const r = await this.send(`find ${selector}`);
     return r.ok && (r.count ?? 0) > 0;
+  }
+
+  /** The accessible labels of what `selector` matches now (empty when nothing does). */
+  async labels(selector: string): Promise<string[]> {
+    const r = await this.send(`find ${selector}`);
+    return (r.elements ?? []).map((e) => e.label ?? '');
   }
 
   /** True once `selector` is on screen; polls `find` until the deadline. */

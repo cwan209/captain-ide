@@ -67,8 +67,15 @@ export async function runDesktopWork(
       await until('the worker terminal never appeared (id:term-title)', 120_000, () =>
         dr.present('id:term-title'),
       );
+      // term-diag (#586) records what the pane got from the daemon: kept for the blank-pane hunt (#583).
+      const diag = async (when: string): Promise<void> => {
+        const got = await dr.labels('id:term-diag');
+        ctx.note(`term-diag ${when}: ${got.length > 0 ? got.join(' | ') : '(absent)'}`);
+      };
+      await diag('when the pane appeared');
       // Let Claude Code draw its first screen before the screenshot.
       await sleep(15_000);
+      await diag('15 s later');
       ctx.note(
         `$ capi run list --task-id ${taskId}\n${await d.capi(['run', 'list', '--task-id', taskId])}`,
       );
