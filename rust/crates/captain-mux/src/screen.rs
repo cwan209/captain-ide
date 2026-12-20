@@ -16,6 +16,7 @@ use alacritty_terminal::vi_mode::ViMotion;
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
 
 use crate::render::{Style, cell_style, sgr};
+use crate::status::{self, Osc7501, ProgramStatus};
 
 /// Colours of the terminal the user looks at, so colour queries get a truthful answer.
 #[derive(Clone, Copy, Debug)]
@@ -248,6 +249,8 @@ pub struct Output {
     /// Desktop notifications the program sent (OSC 9 / 99 / 777, which the emulator does not
     /// act on), as complete sequences to pass on to the real terminal.
     pub notify: Vec<Vec<u8>>,
+    /// OSC 7501 status reports, in order (the probe is answered in `reply`).
+    pub status: Vec<ProgramStatus>,
     /// Text the program put on the clipboard (OSC 52), at most `MAX_CLIPBOARD` bytes. Only a
     /// client the person is looking at (the desktop pane) should act on it.
     pub clipboard: Option<String>,
@@ -311,27 +314,29 @@ impl Screen {
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> Output {
-        self.parser.advance(&mut self.term, bytes);
         let mut notify = Vec::new();
-        for &b in bytes {
+        let mut status = Vec::new();
+        // Bytes up to here went to the emulator. An OSC 7501 probe's answer must reach the program
+        // before the device-attributes reply that follows the probe, so the emulator is fed in
+        // pieces cut after each probe.
+        let mut fed = 0;
+        for (i, &b) in bytes.iter().enumerate() {
             let prev = self.ground;
             self.ground = prev.step(b);
-            match (prev, self.ground) {
+            let done = match (prev, self.ground) {
                 (ParseState::Esc, ParseState::Str) => {
                     self.osc = (b == b']').then(Vec::new);
+                    None
                 }
                 (ParseState::StrEsc, next) => {
                     let body = self.osc.take();
-                    if b == b'\\' {
-                        notify.extend(body.as_deref().and_then(notification));
-                    } else if next == ParseState::Str {
+                    if next == ParseState::Str {
                         // The ESC dropped the old string and began a new one.
                         self.osc = (b == b']').then(Vec::new);
                     }
+                    body.filter(|_| b == b'\\')
                 }
-                (ParseState::Str, ParseState::Ground) => {
-                    notify.extend(self.osc.take().as_deref().and_then(notification));
-                }
+                (ParseState::Str, ParseState::Ground) => self.osc.take(),
                 (ParseState::Str, ParseState::Str) => {
                     if let Some(body) = &mut self.osc {
                         if body.len() < MAX_OSC {
@@ -340,12 +345,27 @@ impl Screen {
                             self.osc = None;
                         }
                     }
+                    None
                 }
-                _ => {}
+                _ => None,
+            };
+            let Some(body) = done else { continue };
+            notify.extend(notification(&body));
+            match status::parse(&body) {
+                Some(Osc7501::Probe) => {
+                    self.parser.advance(&mut self.term, &bytes[fed..=i]);
+                    fed = i + 1;
+                    self.collector
+                        .with(|p| p.reply.extend_from_slice(status::PROBE_REPLY));
+                }
+                Some(Osc7501::Report(r)) => status.push(r),
+                None => {}
             }
         }
+        self.parser.advance(&mut self.term, &bytes[fed..]);
         let mut out: Output = self.collector.with(std::mem::take).into();
         out.notify = notify;
+        out.status = status;
         out
     }
 
@@ -822,6 +842,7 @@ impl From<Pending> for Output {
             title: p.title,
             bell: p.bell,
             notify: Vec::new(),
+            status: Vec::new(),
             clipboard: p.clipboard,
         }
     }
