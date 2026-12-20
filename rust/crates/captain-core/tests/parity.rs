@@ -293,6 +293,8 @@ fn replay(file: &Path) -> Vec<String> {
                         if k == "runs" {
                             r.remove("trial_id");
                             r.remove("variant");
+                            r.remove("agent_status");
+                            r.remove("agent_status_kind");
                         }
                         Value::Object(r)
                     })

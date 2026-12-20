@@ -7,7 +7,10 @@ use serde_json::json;
 
 use crate::domains::tasks::load_task;
 use crate::error::{ErrorExt, OrInternal, conflict, not_found, validation};
-use crate::model::{Confidence, CostSum, Run, RunPurpose, RunRecord, RunRole, RunState};
+use crate::model::{
+    AgentStatus, AgentStatusKind, Confidence, CostSum, Run, RunPurpose, RunRecord, RunRole,
+    RunState,
+};
 use crate::sql::{
     Obj, diff, insert_row, object, query, resolve_id, scalar, select, sql_to_json, to_columns,
     to_obj, update_row,
@@ -54,6 +57,8 @@ pub(crate) const COLUMNS: &[&str] = &[
     "ended_at",
     "trial_id",
     "variant",
+    "agent_status",
+    "agent_status_kind",
 ];
 
 fn select_sql() -> String {
@@ -231,6 +236,9 @@ pub struct UpdateRunParams {
         deserialize_with = "crate::json::double_option"
     )]
     pub diff_stat: Option<Option<String>>,
+    /// What the agent last said over OSC 7501 (program status), with why it is blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_status: Option<(AgentStatus, Option<AgentStatusKind>)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,6 +442,8 @@ impl Core {
                     ended_at: None,
                     trial_id: trial.as_ref().map(|t| t.trial_id.clone()),
                     variant: trial.as_ref().map(|t| t.variant),
+                    agent_status: None,
+                    agent_status_kind: None,
                 },
                 pid: None,
                 pgid: None,
@@ -586,9 +596,21 @@ impl Core {
             if let Some(v) = &p.diff_stat {
                 after.run.diff_stat.clone_from(v);
             }
-            Ok(RunResult {
-                run: write(tx, "run.updated", &before, after)?,
-            })
+            if let Some((status, kind)) = p.agent_status {
+                after.run.agent_status = Some(status);
+                after.run.agent_status_kind = kind;
+            }
+            let cleared_kind =
+                before.run.agent_status_kind.is_some() && after.run.agent_status_kind.is_none();
+            let run = write(tx, "run.updated", &before, after)?;
+            if cleared_kind {
+                // An absent field is not in the diff `write` stores; the new status in the same
+                // event already says the kind no longer applies.
+                let mut patch = Obj::new();
+                patch.insert("agentStatusKind".into(), serde_json::Value::Null);
+                write_run_obj(tx.conn, &run.run.id, &patch)?;
+            }
+            Ok(RunResult { run })
         })
     }
 
