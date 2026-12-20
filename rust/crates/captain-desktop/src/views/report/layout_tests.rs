@@ -147,3 +147,13 @@ fn hints_name_the_subtask_not_the_root() {
     assert_eq!(h[1].text, "等你用了 2 分钟");
     assert_eq!(h[1].saving, None);
 }
+
+#[test]
+fn a_run_without_a_model_is_named_by_its_llm_calls() {
+    let mut v = report();
+    v["runs"][1]["model"] = json!("");
+    let r = Report::parse(&v).unwrap_or_default();
+    let t = layout(&r, epoch_ms("2026-12-19T08:00:00.000Z").unwrap_or(0));
+    let captions: Vec<_> = t.lanes.iter().map(|l| l.caption.as_str()).collect();
+    assert_eq!(captions, ["leader · opus", "worker · sonnet"]);
+}

@@ -91,6 +91,9 @@ impl TrialPage {
 
     pub(super) fn send(&mut self, reqs: Vec<Req>, cx: &mut Context<Self>) {
         for req in reqs {
+            if let Some(b) = req.busy() {
+                self.state.busy = Some(b);
+            }
             let opts = CallOptions {
                 confirmed: req.confirmed(),
                 dry_run: req.dry_run(),

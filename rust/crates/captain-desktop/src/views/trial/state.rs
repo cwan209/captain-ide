@@ -59,6 +59,9 @@ pub struct TrialState {
     listing: Listing,
     /// A default-preset launch waiting for the presets.
     eval_waits: bool,
+    /// A start, pick or stop is out: what to say while the daemon works (a start makes a
+    /// worktree per variant and can take a while).
+    pub busy: Option<&'static str>,
 }
 
 const NOT_LEAF: &str = "只能对叶子任务跑试验：有子任务的任务组合太多（§21.4）";
@@ -394,9 +397,28 @@ impl TrialState {
         out
     }
 
-    pub(super) fn shown_in(&mut self, t: TrialView) {
-        if self.current().is_some_and(|c| c.id == t.trial) {
-            self.shown = Some(t);
+    /// A shown trial whose spend or state moved also moved the 24-hour total: read it again.
+    pub(super) fn shown_in(&mut self, t: TrialView) -> Vec<Req> {
+        if self.current().is_none_or(|c| c.id != t.trial) {
+            return Vec::new();
+        }
+        let moved = self.shown.as_ref().is_some_and(|old| {
+            old.trial == t.trial
+                && (old.state != t.state || (old.spent_usd - t.spent_usd).abs() > f64::EPSILON)
+        });
+        self.shown = Some(t);
+        if moved {
+            vec![Req::Presets]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The picked variant shows as picked at once, before the list is read again.
+    pub(super) fn picked(&mut self, trial: &str, variant: u32, reason: &str) {
+        if let Some(t) = self.shown.as_mut().filter(|t| t.trial == trial) {
+            t.picked_variant = Some(variant);
+            t.pick_reason = Some(reason.to_owned());
         }
     }
 

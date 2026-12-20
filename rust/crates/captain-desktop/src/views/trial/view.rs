@@ -22,6 +22,12 @@ use super::page::TrialPage;
 use super::state::{Launch, Notice};
 use crate::ui::tone::Tone;
 
+// Narrow enough that the row's buttons fit beside a terminal-width pane; when they don't, the
+// row wraps them under the numbers instead of clipping them.
+const MODEL_W: f32 = 120.0;
+const COST_W: f32 = 130.0;
+const DIFF_W: f32 = 120.0;
+
 fn tone(l: Look) -> Tone {
     match l {
         Look::Success => Tone::Success,
@@ -155,7 +161,7 @@ impl TrialPage {
             )
     }
 
-    fn launch_card(l: &Launch, cx: &mut Context<Self>) -> impl IntoElement {
+    fn launch_card(l: &Launch, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let what = match &l.spec {
             Spec::Preset(n) => format!("预设「{n}」"),
             Spec::Custom {
@@ -169,6 +175,10 @@ impl TrialPage {
         let est = l.estimate.as_ref().map_or_else(
             || "估算中…".to_owned(),
             |e| match e.total_usd {
+                Some(t) if e.samples == 0 => format!(
+                    "预估至少 ~{}（还没有历史，按各模型的底价估）",
+                    super::labels::usd(t)
+                ),
                 Some(t) => format!(
                     "预估 ~{}（参考 {} 次历史）",
                     super::labels::usd(t),
@@ -202,7 +212,7 @@ impl TrialPage {
                         Button::new("trial-start")
                             .label("开始")
                             .primary()
-                            .disabled(!ready)
+                            .disabled(!ready || busy)
                             .on_click(cx.listener(|p, _, _, cx| {
                                 p.act(cx, super::state::TrialState::confirm_launch);
                             })),
@@ -238,15 +248,16 @@ impl TrialPage {
                 "#{n} {} {outcome} {verdict} {cost}",
                 model_effort(v)
             )))
-            .gap_2()
+            .flex_wrap()
+            .gap_x_2()
             .py_1()
             .items_center()
             .when(marked, |d| d.bg(Tone::Selected.hsla(cx)))
             .child(cell(format!("{mark}#{n}"), Look::Plain, 44.0, cx))
-            .child(cell(model_effort(v), Look::Plain, 150.0, cx))
+            .child(cell(model_effort(v), Look::Plain, MODEL_W, cx))
             .child(cell(outcome, ol, 96.0, cx))
             .child(cell(verdict, vl, 96.0, cx))
-            .child(cell(cost, cl, 150.0, cx))
+            .child(cell(cost, cl, COST_W, cx))
             .child(cell(duration(v.duration_sec), Look::Dim, 56.0, cx))
             .child(cell(
                 v.turns.map_or("—".into(), |x| format!("{x} 轮")),
@@ -254,7 +265,7 @@ impl TrialPage {
                 56.0,
                 cx,
             ))
-            .child(cell(diff_label(v.diff.as_ref()), Look::Dim, 150.0, cx))
+            .child(cell(diff_label(v.diff.as_ref()), Look::Dim, DIFF_W, cx))
             .child(
                 Button::new(SharedString::from(format!("diff-{n}")))
                     .label("看改动")
@@ -274,6 +285,7 @@ impl TrialPage {
                     Button::new(SharedString::from(format!("pick-{n}")))
                         .label("选这个")
                         .compact()
+                        .disabled(self.state.busy.is_some())
                         .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
                 )
             })
@@ -283,13 +295,13 @@ impl TrialPage {
         let head = h_flex()
             .gap_2()
             .child(cell("", Look::Dim, 44.0, cx))
-            .child(cell("模型", Look::Dim, 150.0, cx))
+            .child(cell("模型", Look::Dim, MODEL_W, cx))
             .child(cell("结果", Look::Dim, 96.0, cx))
             .child(cell("验收", Look::Dim, 96.0, cx))
-            .child(cell("花费", Look::Dim, 150.0, cx))
+            .child(cell("花费", Look::Dim, COST_W, cx))
             .child(cell("时间", Look::Dim, 56.0, cx))
             .child(cell("轮数", Look::Dim, 56.0, cx))
-            .child(cell("改动", Look::Dim, 150.0, cx));
+            .child(cell("改动", Look::Dim, DIFF_W, cx));
         let rows: Vec<_> = t
             .variants
             .iter()
@@ -322,6 +334,7 @@ impl TrialPage {
                                 "停止试验"
                             })
                             .ghost()
+                            .disabled(self.state.busy.is_some())
                             .on_click(cx.listener(|p, _, _, cx| {
                                 let reqs = p.state.stop();
                                 p.send(reqs, cx);
@@ -342,6 +355,7 @@ impl TrialPage {
                     Button::new("pick-confirm")
                         .label("确定选它")
                         .primary()
+                        .disabled(self.state.busy.is_some())
                         .on_click(cx.listener(|p, _, w, cx| p.confirm_pick(w, cx))),
                 )
                 .child(
@@ -367,6 +381,8 @@ impl Render for TrialPage {
             muted("只能对叶子任务跑试验：在树里选一个没有子任务的任务。", cx).into_any_element()
         } else if let Some(t) = s.shown.clone() {
             self.table(&t, cx).into_any_element()
+        } else if s.list.is_empty() && s.busy.is_some() {
+            div().into_any_element()
         } else if s.list.is_empty() && s.task.is_some() {
             muted(
                 "这个任务还没跑过试验。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。",
@@ -390,6 +406,7 @@ impl Render for TrialPage {
                 .child(text)
         });
         let launch = s.launch.clone();
+        let busy = s.busy;
         let diff = s.diff.clone();
         v_flex()
             .id("trial")
@@ -400,7 +417,16 @@ impl Render for TrialPage {
             .child(self.header(cx))
             .children(self.presets_row(cx))
             .when(self.custom, |d| d.child(self.custom_form(cx)))
-            .children(launch.map(|l| Self::launch_card(&l, cx).into_any_element()))
+            .children(launch.map(|l| Self::launch_card(&l, busy.is_some(), cx).into_any_element()))
+            .children(busy.map(|b| {
+                div()
+                    .id("trial-busy")
+                    .test_support()
+                    .aria_label(SharedString::from(b))
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(format!("⏳ {b}"))
+            }))
             .children(notice)
             .child(body)
             .children(self.pick_box(cx))

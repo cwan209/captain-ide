@@ -226,3 +226,32 @@ fn stop_takes_two_presses() {
         }]
     );
 }
+
+#[test]
+fn a_write_says_what_it_waits_on_and_a_pick_shows_at_once() {
+    let mut s = opened();
+    let pick = Req::Pick {
+        trial: "tr_2".into(),
+        variant: 1,
+        reason: "cheapest".into(),
+    };
+    assert!(pick.busy().is_some());
+    s.busy = pick.busy();
+    let next = s.reply(&pick, ok(json!({"branch": "captain/t_1"})));
+    assert_eq!(s.busy, None);
+    assert_eq!(s.shown.as_ref().and_then(|t| t.picked_variant), Some(1));
+    assert!(next.contains(&Req::Presets));
+}
+
+#[test]
+fn spend_moving_reads_the_daily_total_again() {
+    let mut s = opened();
+    let show_req = Req::Show {
+        trial: "tr_2".into(),
+    };
+    // The same answer again: nothing to read.
+    assert!(s.reply(&show_req, ok(show("done"))).is_empty());
+    let mut more = show("done");
+    more["spentUsd"] = json!(0.5);
+    assert_eq!(s.reply(&show_req, ok(more)), [Req::Presets]);
+}

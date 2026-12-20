@@ -84,6 +84,19 @@ impl Req {
         }
     }
 
+    /// What the tab says while this write is out; reads say nothing.
+    #[must_use]
+    pub fn busy(&self) -> Option<&'static str> {
+        match self {
+            Self::Start { .. } => {
+                Some("正在开试验：给每个变体建 worktree、起 agent，可能要几十秒…")
+            }
+            Self::Pick { .. } => Some("正在选：合进任务分支、清理其他变体…"),
+            Self::Stop { .. } => Some("正在停…"),
+            _ => None,
+        }
+    }
+
     /// Sent with the dry-run call option.
     #[must_use]
     pub fn dry_run(&self) -> bool {

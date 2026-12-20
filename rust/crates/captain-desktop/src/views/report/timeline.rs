@@ -144,8 +144,17 @@ pub fn layout(r: &Report, now_ms: i64) -> Timeline {
     }
 }
 
+/// A run without a model of its own (headless trial runs) names the one its LLM calls used.
 fn caption(x: &Run) -> String {
-    [x.role.as_str(), x.model.as_str()]
+    let model = if x.model.is_empty() {
+        x.segments
+            .iter()
+            .find_map(|s| s.model.as_deref())
+            .unwrap_or("")
+    } else {
+        x.model.as_str()
+    };
+    [x.role.as_str(), model]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
