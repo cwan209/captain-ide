@@ -3,6 +3,7 @@
 
 pub mod live;
 pub mod model;
+pub mod start;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod handle;

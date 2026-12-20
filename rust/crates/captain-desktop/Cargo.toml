@@ -32,6 +32,12 @@ alacritty_terminal = "0.26.0"
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dependencies]
 gpui-kit = "=1.0.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Dock badge (`app::dock`): GPUI has no API for it. Same versions gpui's macOS platform uses.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+
 [features]
 # gpui-kit's in-process UI driver (e2e scripts, screenshots). Debug builds only.
 driver = ["gpui-kit/driver"]
@@ -46,6 +52,11 @@ serde_json.workspace = true
 # Needs the real offscreen renderer (Metal on macOS) and the driver; CI runs it in the desktop job.
 [[test]]
 name = "screens"
+harness = false
+required-features = ["driver"]
+
+[[test]]
+name = "pages_screens"
 harness = false
 required-features = ["driver"]
 

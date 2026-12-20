@@ -59,3 +59,22 @@ fn entries_go_to_their_pages(cx: &mut TestAppContext) {
         assert_eq!(w.find("sidebar-needs-you").label(), Some("等你处理"));
     });
 }
+
+#[gpui_kit::test]
+fn a_task_right_click_runs_the_shared_task_menu(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.right_click("task-t_b", cx));
+    app.window(cx, |w, cx| support::click_label(w, "启动 run", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        calls.last().map(|c| (c.method.clone(), c.params.clone())),
+        Some(("run.start".to_owned(), serde_json::json!({"taskId": "t_b"})))
+    );
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("sidebar-notice").label(), Some("已启动「写测试」"));
+    });
+    // A form opens on the task's page, which owns it.
+    app.window(cx, |w, cx| w.right_click("task-t_b", cx));
+    app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
+    assert_eq!(app.route(cx), Route::task("t_b"));
+}

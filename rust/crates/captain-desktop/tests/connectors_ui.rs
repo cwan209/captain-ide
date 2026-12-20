@@ -44,6 +44,8 @@ fn rows_show_status_and_sign_in_shows_the_address(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find("status-jira").label(), Some("已连接"));
         assert_eq!(w.find("status-slack").label(), Some("要登录"));
+        // The first connector is selected on load and its allow-list is ready to edit.
+        assert_eq!(w.find("tools-input").value(), Some("search"));
     });
     app.window(cx, |w, cx| w.click("login-slack", cx));
     let calls = app.calls(cx);

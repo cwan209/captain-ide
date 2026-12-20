@@ -118,14 +118,27 @@ impl Live {
 fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
     let mut data = Data::default();
     let mut failures = 0;
+    let mut tried_start = false;
     loop {
         match session(env, tx, shared, &mut data) {
             Ok(()) => return, // the app went away
             Err(e) => {
                 *shared.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                let changed = data.connected || data.error.as_deref() != Some(&e.body.message);
+                // A session that got connected starts the backoff over.
+                if data.connected {
+                    failures = 0;
+                }
+                let mut message = e.body.message.clone();
+                if !tried_start && super::start::should_start(env, &e) {
+                    tried_start = true;
+                    message = match super::start::start_daemon(env) {
+                        Ok(()) => "正在启动 captaind…".to_owned(),
+                        Err(why) => why,
+                    };
+                }
+                let changed = data.connected || data.error.as_deref() != Some(&message);
                 data.connected = false;
-                data.error = Some(e.body.message);
+                data.error = Some(message);
                 if changed && tx.send_blocking(data.clone()).is_err() {
                     return;
                 }
@@ -133,9 +146,6 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
         }
         thread::sleep(backoff(failures));
         failures = failures.saturating_add(1);
-        if data.connected {
-            failures = 0;
-        }
     }
 }
 

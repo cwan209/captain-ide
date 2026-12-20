@@ -1,0 +1,560 @@
+//! The task page (DESKTOP-PLAN mockup, screen 2): tabs on top; the 工作区 tab is the tree list with
+//! the selected node's detail on the left, its agent's terminal in the middle (title bar, input
+//! box under it) and the links column on the right. The other tabs belong to R/C/E: until they
+//! register a view in [`tab_view`], the tab says so.
+//!
+//! The page reads the store, never owns daemon state: tree, detail and links redraw from
+//! `store::Changed`; menu picks become calls ([`super::menu::calls`]) run in order through
+//! `Store::call` ([`super::sequence`]).
+
+use std::rc::Rc;
+
+use captain_client::{CallOptions, ClientOptions, Env};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, TestSupportExt as _,
+    Window, div, px,
+};
+use serde_json::json;
+
+use super::detail::detail;
+use super::detail_view::detail_view;
+use super::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
+use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
+use super::links_view::{LinkEvent, LinksPanel};
+use super::menu::Item;
+use super::menu::calls::{Action, Call, Form, action};
+use super::rows::terminal_title;
+use super::run::run;
+use super::tree_list::{TreeEvent, TreeList};
+use crate::app::nav::{self, Moved};
+use crate::app::routes::{Route, TaskTab};
+use crate::store::{Changed, Store};
+use crate::term::input_box::{OnSend, TermInput};
+use crate::term::pane::{Connect, TermPane};
+use crate::term::source::Source;
+use crate::term::splits::TermSplits;
+use crate::ui::tone::Tone;
+use crate::views::plan::PlanPage;
+use crate::views::report::page::ReportTab;
+use crate::views::settings::browser::{self, Open};
+use crate::views::settings::{Settings, config_path};
+use crate::views::trial::page::TrialPage;
+
+/// The page for a `Route::Task` (registered in `app/pages.rs`).
+pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
+    let (id, tab) = match route {
+        Route::Task { id, tab } => (id.clone(), *tab),
+        _ => (String::new(), TaskTab::Work),
+    };
+    cx.new(|cx| TaskPage::new(&id, tab, window, cx)).into()
+}
+
+/// The tabs other lines build; each is made on first show and kept.
+#[derive(Default)]
+struct Tabs {
+    plan: Option<Entity<PlanPage>>,
+    report: Option<Entity<ReportTab>>,
+    report_on: Option<String>,
+    trial: Option<Entity<TrialPage>>,
+    trial_on: Option<String>,
+}
+
+/// A tab whose view isn't built yet (the code tab, until line C's lands).
+fn tab_view(tab: TaskTab, cx: &App) -> gpui_kit::AnyElement {
+    let owner = match tab {
+        TaskTab::Code => "代码和 diff（C 线）",
+        _ => "",
+    };
+    div()
+        .id("tab-placeholder")
+        .test_support()
+        .size_full()
+        .p_4()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(format!("{owner}还在做"))
+        .into_any_element()
+}
+
+struct Pane {
+    run: String,
+    /// The run's pane; splits beside it are shells in the run's directory.
+    first: Entity<TermPane>,
+    splits: Entity<TermSplits>,
+}
+
+pub struct TaskPage {
+    store: Entity<Store>,
+    root: String,
+    tab: TaskTab,
+    tree: Entity<TreeList>,
+    links: Entity<LinksPanel>,
+    pane: Option<Pane>,
+    input: Entity<TermInput>,
+    notice: Option<(SharedString, Tone)>,
+    /// `bumps["task"]` when the links were last fetched.
+    links_at: Option<u64>,
+    /// Other lines' tabs, made the first time they show.
+    tabs: Tabs,
+    _subs: Vec<Subscription>,
+}
+
+impl std::fmt::Debug for TaskPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskPage")
+            .field("root", &self.root)
+            .field("tab", &self.tab)
+            .field("run", &self.pane.as_ref().map(|p| &p.run))
+            .finish_non_exhaustive()
+    }
+}
+
+impl TaskPage {
+    fn new(id: &str, tab: TaskTab, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let store = nav::store(cx);
+        let data = Rc::new(store.read(cx).data().clone());
+        let root = data.root_of(id).to_owned();
+        let tree = cx.new(|cx| {
+            let mut t = TreeList::new(Rc::clone(&data), root.clone(), cx);
+            t.select(id, cx);
+            t
+        });
+        let links = cx.new(|_| LinksPanel::default());
+        let page = cx.weak_entity();
+        let input = cx.new(|cx| {
+            let on_send: OnSend = Box::new(move |text, _, cx| {
+                let _ = page.update(cx, |p, cx| p.send_input(&text, cx));
+            });
+            TermInput::new("发给这个 agent（回车发送）", on_send, window, cx)
+        });
+        let subs = vec![
+            cx.subscribe(&store, |this, _, _: &Changed, cx| this.data_changed(cx)),
+            cx.subscribe_in(&tree, window, Self::tree_event),
+            cx.subscribe(&links, Self::link_event),
+            cx.subscribe(&nav::navigator(cx), |this, _, Moved(route), cx| {
+                if let Route::Task { tab, .. } = route {
+                    this.tab = *tab;
+                    cx.notify();
+                }
+            }),
+        ];
+        let mut page = Self {
+            store,
+            root,
+            tab,
+            tree,
+            links,
+            pane: None,
+            input,
+            notice: None,
+            links_at: None,
+            tabs: Tabs::default(),
+            _subs: subs,
+        };
+        page.data_changed(cx);
+        page
+    }
+
+    fn selected(&self, cx: &App) -> String {
+        self.tree.read(cx).selected().to_owned()
+    }
+
+    fn data_changed(&mut self, cx: &mut Context<Self>) {
+        let data = Rc::new(self.store.read(cx).data().clone());
+        self.tree
+            .update(cx, |t, cx| t.set_data(Rc::clone(&data), cx));
+        self.follow_run(cx);
+        let bump = data.bumps.get("task").copied().unwrap_or(0);
+        if self.links_at != Some(bump) {
+            self.links_at = Some(bump);
+            self.fetch_links(cx);
+        }
+        cx.notify();
+    }
+
+    /// The middle terminal shows the selected node's run (the live one, else the one that did the
+    /// work); a different run gets a fresh pane.
+    fn follow_run(&mut self, cx: &mut Context<Self>) {
+        let sel = self.selected(cx);
+        let store = self.store.read(cx);
+        let run = store
+            .data()
+            .node(&sel)
+            .and_then(|n| store.data().run_of(n))
+            .map(|r| (r.id.clone(), r.cwd.clone()));
+        match (run, &self.pane) {
+            (Some((r, _)), Some(p)) if p.run == r => {}
+            (Some((r, dir)), _) => {
+                let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
+                let id = r.clone();
+                let connect: Connect = Box::new(move |cols, rows| {
+                    opts.clone()
+                        .and_then(|o| Source::attach(&o, &id, cols, rows))
+                });
+                let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx));
+                let splits = cx.new(|_| {
+                    TermSplits::new(first.clone()).with_factory(Box::new(move |_, cx| {
+                        let argv = shell_in(&dir);
+                        let connect: Connect =
+                            Box::new(move |cols, rows| Source::local(&argv, cols, rows));
+                        Some(cx.new(|cx| TermPane::new("shell".into(), connect, cx)))
+                    }))
+                });
+                self.pane = Some(Pane {
+                    run: r,
+                    first,
+                    splits,
+                });
+            }
+            (None, _) => self.pane = None,
+        }
+    }
+
+    fn fetch_links(&mut self, cx: &mut Context<Self>) {
+        let [(m1, p1), (m2, p2)] = fetches(&self.root);
+        let store = self.store.read(cx);
+        let made = store.call(m1, &p1, &CallOptions::default(), cx);
+        let used = store.call(m2, &p2, &CallOptions::default(), cx);
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let made: Vec<Artifact> = made.await.map(|v| parse(&v)).unwrap_or_default();
+            let used: Vec<WikiPage> = used.await.map(|v| parse(&v)).unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                let data = this.store.read(cx).data().clone();
+                let title = |id: &str| data.node(id).map(|n| n.title.clone());
+                let g = groups(&root, &made, &used, &title);
+                let prs: Vec<String> = g
+                    .iter()
+                    .flat_map(|g| g.links.iter().filter_map(|l| l.pr.clone()))
+                    .collect();
+                this.links.update(cx, |l, cx| l.set_groups(g, cx));
+                for url in prs {
+                    this.refresh_pr(url, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_pr(&mut self, url: String, cx: &mut Context<Self>) {
+        let call = pr_fetch(&url);
+        let task = self
+            .store
+            .read(cx)
+            .call(call.method, &call.params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let line = task.await.ok().and_then(|v| pr_line(&v));
+            let _ = this.update(cx, |this, cx| {
+                this.links.update(cx, |l, cx| l.set_pr(&url, line, cx));
+            });
+        })
+        .detach();
+    }
+
+    fn link_event(&mut self, _: Entity<LinksPanel>, ev: &LinkEvent, cx: &mut Context<Self>) {
+        match ev {
+            LinkEvent::RefreshPr(url) => self.refresh_pr(url.clone(), cx),
+            LinkEvent::Wiki(slug) => nav::go(
+                Route::Wiki {
+                    slug: Some(slug.clone()),
+                },
+                cx,
+            ),
+            LinkEvent::Task(id) => nav::go(Route::task(id.clone()), cx),
+        }
+    }
+
+    fn tree_event(
+        &mut self,
+        _: &Entity<TreeList>,
+        ev: &TreeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ev {
+            TreeEvent::Select(_) => {
+                self.follow_run(cx);
+                cx.notify();
+            }
+            TreeEvent::Open(_) => {
+                if let Some(p) = &self.pane {
+                    let focus = p.first.read(cx).focus_handle().clone();
+                    focus.focus(window, cx);
+                }
+            }
+            TreeEvent::Diagram(id) => nav::go(Route::Tree { id: id.clone() }, cx),
+            TreeEvent::Menu(id, item) => {
+                let (id, item) = (id.clone(), *item);
+                self.menu_pick(&id, item, window, cx);
+            }
+        }
+    }
+
+    /// A menu entry picked on task `id` (its confirm question, if any, was already asked).
+    fn menu_pick(&mut self, id: &str, item: Item, window: &mut Window, cx: &mut Context<Self>) {
+        let data = self.store.read(cx).data().clone();
+        let Some(n) = data.node(id).cloned() else {
+            return;
+        };
+        let page = cx.entity().downgrade();
+        let send: Send = Rc::new(move |calls, _, cx| {
+            let _ = page.update(cx, |p, cx| p.run_calls(calls, cx));
+        });
+        match action(&data, &n, item) {
+            Action::Calls(calls) => self.run_calls(calls, cx),
+            Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),
+            Action::Form(Form::Child) => open_child(&n, send, window, cx),
+            Action::Form(Form::Edit) => open_edit(&n, send, window, cx),
+            Action::Pick(pick) => open_pick(&data, &n, pick, send, window, cx),
+            Action::OpenTrial => nav::go(
+                Route::Task {
+                    id: n.id.clone(),
+                    tab: TaskTab::Trial,
+                },
+                cx,
+            ),
+            Action::OpenBrowser => self.open_browser(&n.id, cx),
+            Action::Nothing => {}
+        }
+    }
+
+    /// Sends `calls` one after another; the notice line says how it ended.
+    pub fn run_calls(&mut self, calls: Vec<Call>, cx: &mut Context<Self>) {
+        let task = run(&self.store, calls, cx);
+        cx.spawn(async move |this, cx| {
+            let notice = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = notice.map(|(text, tone)| (text.into(), tone));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn send_input(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(run) = self.pane.as_ref().map(|p| p.run.clone()) else {
+            self.notice = Some(("没有在跑的 run，消息没发出去".into(), Tone::Muted));
+            cx.notify();
+            return;
+        };
+        self.run_calls(
+            vec![Call::new("run.send", json!({"id": run, "text": text}), "")],
+            cx,
+        );
+    }
+
+    /// The task tree's Chrome, or why it has no window.
+    fn open_browser(&mut self, id: &str, cx: &mut Context<Self>) {
+        let home = Env::from_process().captain_home();
+        let settings = Settings::load(&config_path(&home));
+        match browser::open(&settings, id, "") {
+            Open::Call(c) => self.run_calls(vec![Call::new(c.method, c.params, "")], cx),
+            Open::Headless(why) => {
+                self.notice = Some((why.into(), Tone::Muted));
+                cx.notify();
+            }
+        }
+    }
+
+    /// R's plan tab and E's report and trial tabs, pointed at the selected task.
+    fn other_tab(
+        &mut self,
+        tab: TaskTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let sel = self.selected(cx);
+        let data = self.store.read(cx).data().clone();
+        let store = self.store.clone();
+        match tab {
+            TaskTab::Plan => {
+                let root = self.root.clone();
+                let v = self
+                    .tabs
+                    .plan
+                    .get_or_insert_with(|| cx.new(|cx| PlanPage::new(root, window, cx)));
+                v.clone().into_any_element()
+            }
+            TaskTab::Report => {
+                let v = self
+                    .tabs
+                    .report
+                    .get_or_insert_with(|| cx.new(|cx| ReportTab::new(store, cx)))
+                    .clone();
+                if self.tabs.report_on.as_deref() != Some(sel.as_str()) {
+                    self.tabs.report_on = Some(sel.clone());
+                    v.update(cx, |r, cx| r.open(&sel, cx));
+                }
+                v.into_any_element()
+            }
+            _ => {
+                let v = self
+                    .tabs
+                    .trial
+                    .get_or_insert_with(|| cx.new(|cx| TrialPage::new(store, window, cx)))
+                    .clone();
+                if self.tabs.trial_on.as_deref() != Some(sel.as_str()) {
+                    self.tabs.trial_on = Some(sel.clone());
+                    let leaf = data.children(&sel).next().is_none();
+                    let title = data.node(&sel).map(|n| n.title.clone()).unwrap_or_default();
+                    v.update(cx, |t, cx| t.open(&sel, leaf, &title, cx));
+                }
+                v.into_any_element()
+            }
+        }
+    }
+
+    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let sel = self.selected(cx);
+        h_flex()
+            .id("task-tabs")
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .children(TaskTab::ALL.map(|t| {
+                let id = sel.clone();
+                let b = Button::new(SharedString::from(format!("tab-{t:?}").to_lowercase()))
+                    .label(t.label())
+                    .on_click(move |_, _, cx| {
+                        nav::go(
+                            Route::Task {
+                                id: id.clone(),
+                                tab: t,
+                            },
+                            cx,
+                        );
+                    });
+                if t == self.tab {
+                    b.primary()
+                } else {
+                    b.ghost()
+                }
+            }))
+            .child(div().flex_1())
+            .child({
+                let id = sel.clone();
+                Button::new("task-tree")
+                    .label("树图")
+                    .tooltip("v：这棵任务树的方框图")
+                    .ghost()
+                    .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
+            })
+    }
+
+    fn work(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let data = self.store.read(cx).data().clone();
+        let sel = self.selected(cx);
+        let node = data.node(&sel);
+        let detail = node.map(|n| detail_view(&detail(&data, n), cx));
+        let title = node.map_or_else(String::new, |n| terminal_title(&data, n));
+        let term = match &self.pane {
+            Some(p) => div().size_full().child(p.splits.clone()).into_any_element(),
+            None => div()
+                .id("term-empty")
+                .test_support()
+                .size_full()
+                .p_4()
+                .text_color(Tone::Muted.hsla(cx))
+                .child("还没有 run：右键任务 → 启动")
+                .into_any_element(),
+        };
+        h_flex()
+            .size_full()
+            .child(
+                v_flex()
+                    .w(px(300.))
+                    .h_full()
+                    .border_r_1()
+                    .border_color(Tone::Border.hsla(cx))
+                    .child(div().flex_1().min_h(px(120.)).child(self.tree.clone()))
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(Tone::Border.hsla(cx))
+                            .max_h(px(360.))
+                            .children(detail),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .child(
+                        div()
+                            .id("term-title")
+                            .test_support()
+                            .aria_label(SharedString::from(title.clone()))
+                            .px_2()
+                            .py_1()
+                            .text_sm()
+                            .border_b_1()
+                            .border_color(Tone::Border.hsla(cx))
+                            .child(title),
+                    )
+                    .child(div().flex_1().child(term))
+                    .child(div().p_1().child(self.input.clone())),
+            )
+            .child(
+                div()
+                    .w(px(260.))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(Tone::Border.hsla(cx))
+                    .child(self.links.clone()),
+            )
+    }
+}
+
+impl Render for TaskPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match self.tab {
+            TaskTab::Work => self.work(cx).into_any_element(),
+            TaskTab::Code => tab_view(self.tab, cx),
+            tab => self.other_tab(tab, window, cx),
+        };
+        let notice = self.notice.clone().map(|(text, tone)| {
+            div()
+                .id("task-notice")
+                .test_support()
+                .aria_label(text.clone())
+                .px_2()
+                .text_xs()
+                .text_color(tone.hsla(cx))
+                .child(text)
+        });
+        v_flex()
+            .id("task-page")
+            .test_support()
+            .size_full()
+            .child(self.tabs(cx))
+            .children(notice)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+impl gpui_kit::Focusable for TaskPage {
+    fn focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
+        self.tree.read(cx).focus_handle(cx)
+    }
+}
+
+/// A login shell started in `dir` (the run's worktree). The directory is passed as an argument,
+/// never spliced into the script, so odd characters in a path can't run as commands.
+fn shell_in(dir: &str) -> Vec<String> {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
+    if dir.is_empty() {
+        return vec![shell, "-l".into()];
+    }
+    vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "cd \"$1\" && exec \"$2\" -l".into(),
+        "sh".into(),
+        dir.to_owned(),
+        shell,
+    ]
+}
