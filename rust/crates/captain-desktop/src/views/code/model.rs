@@ -8,6 +8,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::views::Call;
+
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum FileStatus {
@@ -204,13 +206,6 @@ pub fn rows(d: &DiffResult) -> Vec<Row> {
     files.chain(pending).collect()
 }
 
-/// A daemon call the view hands to the store.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Call {
-    pub method: &'static str,
-    pub params: Value,
-}
-
 /// The whole node's diff, or one file's patch.
 #[must_use]
 pub fn diff_call(task_id: &str, path: Option<&str>) -> Call {
@@ -218,26 +213,17 @@ pub fn diff_call(task_id: &str, path: Option<&str>) -> Call {
         Some(p) => json!({"taskId": task_id, "path": p}),
         None => json!({"taskId": task_id}),
     };
-    Call {
-        method: "code.diff",
-        params,
-    }
+    Call::new("code.diff", params)
 }
 
 #[must_use]
 pub fn tree_call(task_id: &str) -> Call {
-    Call {
-        method: "code.tree",
-        params: json!({"taskId": task_id}),
-    }
+    Call::new("code.tree", json!({"taskId": task_id}))
 }
 
 #[must_use]
 pub fn read_call(task_id: &str, path: &str) -> Call {
-    Call {
-        method: "code.read",
-        params: json!({"taskId": task_id, "path": path}),
-    }
+    Call::new("code.read", json!({"taskId": task_id, "path": path}))
 }
 
 /// A daemon result is external data: parse it, and say what was wrong if it doesn't fit.

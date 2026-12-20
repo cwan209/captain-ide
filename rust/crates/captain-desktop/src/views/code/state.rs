@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::model::{Call, DiffResult, DiffView, Row, TreeResult, parse, rows, tree_call};
+use crate::views::Call;
+
+use super::model::{DiffResult, DiffView, Row, TreeResult, parse, rows, tree_call};
 
 /// A diff is a few git calls: while agents work, ask again at most this often.
 pub const STALE: Duration = Duration::from_secs(3);
