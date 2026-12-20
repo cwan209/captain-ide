@@ -49,7 +49,7 @@ fn entries_go_to_their_pages(cx: &mut TestAppContext) {
         ("sidebar-connectors", Route::Connectors),
         ("sidebar-archive", Route::Archive),
         ("sidebar-settings", Route::Settings),
-        ("sidebar-needs-you", Route::Home),
+        ("sidebar-needs-you", Route::NeedsYou),
     ] {
         app.window(cx, |w, cx| w.click(id, cx));
         assert_eq!(app.route(cx), to, "{id}");
@@ -75,6 +75,11 @@ fn a_task_right_click_runs_the_shared_task_menu(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find("sidebar-notice").label(), Some("已启动「写测试」"));
     });
+    // It goes after a while: it is not the task's state.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(7));
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("sidebar-notice").is_none()));
     // A form opens on the task's page, which owns it.
     app.window(cx, |w, cx| w.right_click("task-t_b", cx));
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));

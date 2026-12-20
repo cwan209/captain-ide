@@ -1,4 +1,4 @@
-//! Main tasks that finished since the person last looked: the sidebar marks them "新" (a neutral
+//! Main tasks that finished since the person last looked: the sidebar marks them "刚完成" (a neutral
 //! mark: green is for success itself, and the row's shape already says done) until they are opened.
 
 use std::collections::HashSet;

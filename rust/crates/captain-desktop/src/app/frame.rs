@@ -138,7 +138,7 @@ impl Frame {
                     .child(label)
                     // Taken here so a press with a little drift is a click, not a window move.
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(|_, _, cx| nav::go(Route::Home, cx)),
+                    .on_click(|_, _, cx| nav::go(Route::NeedsYou, cx)),
             );
         }
         // The app's own bar is the window's title bar: macOS keeps only its traffic lights,
