@@ -85,6 +85,7 @@ mod tests {
     #[test]
     fn body_round_trips() {
         let caller = Caller {
+            token: None,
             actor: "run:r_1".into(),
             kind: Role::Leader,
             run: Some(CallerRun {

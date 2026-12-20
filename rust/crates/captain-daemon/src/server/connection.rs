@@ -412,6 +412,7 @@ impl Conn {
                         credential.as_ref(),
                         &self.rt.user_key,
                         self.rt.runs().as_ref(),
+                        &self.rt.tokens,
                     ),
                 };
                 let caller = match caller {

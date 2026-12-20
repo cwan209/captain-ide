@@ -1378,6 +1378,7 @@ mod tests {
 
     fn verifier(run_id: &str, task: &str) -> Caller {
         Caller {
+            token: None,
             actor: format!("run:{run_id}"),
             kind: captain_protocol::Role::Verifier,
             run: Some(CallerRun {
