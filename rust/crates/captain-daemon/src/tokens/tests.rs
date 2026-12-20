@@ -207,4 +207,52 @@ mod methods {
             assert_eq!(e.code, ErrorCode::Forbidden);
         }
     }
+
+    #[tokio::test]
+    async fn a_scoped_token_changes_tasks_under_its_scope_and_is_recorded_as_itself() {
+        let h = Harness::new(true).await;
+        let root = create(&h.store, json!({"title": "outside work"}));
+        let other = create(&h.store, json!({"title": "not yours"}));
+        let t = Caller::of_token(crate::tokens::Grant {
+            id: "tk_0123456789abcdef0123456789abcdef".into(),
+            scope: Some(root.id.clone()),
+            writes: true,
+        });
+        let child = h
+            .call_as(
+                &t,
+                "task.create",
+                json!({"title": "child from MCP", "parentId": root.id}),
+                CallOptions::default(),
+            )
+            .await
+            .unwrap();
+        let child_id = child["task"]["id"].as_str().unwrap().to_owned();
+        let log = h
+            .call_as(
+                &t,
+                "task.log",
+                json!({"id": child_id, "kind": "note", "text": "progress from outside"}),
+                CallOptions::default(),
+            )
+            .await;
+        assert!(log.is_ok(), "{log:?}");
+        let refused = h
+            .call_as(
+                &t,
+                "task.log",
+                json!({"id": other.id, "kind": "note", "text": "x"}),
+                CallOptions::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Forbidden);
+        let history = h.ok("task.history", json!({"id": child_id})).await;
+        assert!(
+            history
+                .to_string()
+                .contains("token:tk_0123456789abcdef0123456789abcdef"),
+            "{history}"
+        );
+    }
 }

@@ -403,6 +403,7 @@ mod tests {
             format!("leader:{}", leader.id)
         );
         let caller = Caller {
+            token: None,
             actor: format!("run:{}", worker.id),
             kind: Role::Worker,
             run: Some(CallerRun {

@@ -6,6 +6,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use captain_protocol::{CaptainError, ErrorCode, Role};
+
+use crate::tokens::{ExternalTokens, Grant};
 use rand::RngCore;
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
@@ -27,6 +29,9 @@ pub struct Caller {
     pub actor: String,
     pub kind: Role,
     pub run: Option<CallerRun>,
+    /// An external caller's token (§22.3): what it may change. `None` for everyone else and for
+    /// an external caller without one, which is read-only.
+    pub token: Option<Grant>,
 }
 
 impl Caller {
@@ -36,6 +41,7 @@ impl Caller {
             actor: "user".into(),
             kind: Role::User,
             run: None,
+            token: None,
         }
     }
 
@@ -45,6 +51,18 @@ impl Caller {
             actor: "external".into(),
             kind: Role::External,
             run: None,
+            token: None,
+        }
+    }
+
+    /// An outside client that showed an external token.
+    #[must_use]
+    pub fn of_token(grant: Grant) -> Self {
+        Self {
+            actor: format!("token:{}", grant.id),
+            kind: Role::External,
+            run: None,
+            token: Some(grant),
         }
     }
 
@@ -59,6 +77,7 @@ impl Caller {
             actor,
             kind: run.role,
             run: Some(run),
+            token: None,
         }
     }
 }
@@ -149,6 +168,7 @@ pub fn identify(
     cred: Option<&Credential>,
     user_key: &UserKey,
     runs: &dyn RunTokens,
+    tokens: &ExternalTokens,
 ) -> Result<Caller, CaptainError> {
     match cred {
         None => Ok(Caller::external()),
@@ -171,10 +191,13 @@ pub fn identify(
                     "run token is not valid for a live run",
                 )
             }),
-        Some(Credential::Token { .. }) => Err(CaptainError::new(
-            ErrorCode::Forbidden,
-            "external tokens are not supported yet",
-        )),
+        Some(Credential::Token { id, secret }) => tokens
+            .verify(id, secret)
+            .map(Caller::of_token)
+            .ok_or_else(|| {
+                CaptainError::new(ErrorCode::Forbidden, "token is revoked, expired or wrong")
+                    .with_hint("the person can issue a new one: capi token create")
+            }),
     }
 }
 
@@ -194,6 +217,45 @@ mod tests {
         }
     }
 
+    fn no_tokens() -> ExternalTokens {
+        ExternalTokens::new(
+            "/nonexistent/tokens.json".into(),
+            crate::clock::Clock::fixed(0),
+        )
+    }
+
+    #[test]
+    fn a_token_identifies_an_external_caller_and_a_bad_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokens = ExternalTokens::new(dir.path().join("t.json"), crate::clock::Clock::fixed(0));
+        let (tok, bearer) = tokens.create(crate::tokens::NewToken {
+            label: "x".into(),
+            scope: None,
+            writes: false,
+            ttl_ms: 60_000,
+        });
+        let key = UserKey::from_secret("k".repeat(64).as_str());
+        let secret = bearer.split_once('.').unwrap().1.to_owned();
+        let good = Credential::Token {
+            id: tok.id.clone(),
+            secret,
+        };
+        let c = identify(Some(&good), &key, &OneRun, &tokens).unwrap();
+        assert_eq!(c.actor, format!("token:{}", tok.id));
+        assert_eq!(c.kind, Role::External);
+        assert!(!c.token.unwrap().writes);
+        let bad = Credential::Token {
+            id: tok.id,
+            secret: "wrong-secret-000000".into(),
+        };
+        let e = identify(Some(&bad), &key, &OneRun, &tokens).unwrap_err();
+        assert_eq!(
+            e.code(),
+            ErrorCode::Forbidden,
+            "never downgraded to plain external"
+        );
+    }
+
     #[test]
     fn identifies_each_credential() {
         let key = UserKey::from_secret("k".repeat(64).as_str());
@@ -201,24 +263,29 @@ mod tests {
             key: "k".repeat(64),
         };
         assert_eq!(
-            identify(Some(&user), &key, &OneRun).unwrap(),
+            identify(Some(&user), &key, &OneRun, &no_tokens()).unwrap(),
             Caller::user()
         );
         let wrong = Credential::User {
             key: "x".repeat(64),
         };
         assert_eq!(
-            identify(Some(&wrong), &key, &OneRun).unwrap_err().code(),
+            identify(Some(&wrong), &key, &OneRun, &no_tokens())
+                .unwrap_err()
+                .code(),
             ErrorCode::Forbidden
         );
         let run = Credential::Run {
             run_id: "r_1".into(),
             token: "good-token-123456".into(),
         };
-        let c = identify(Some(&run), &key, &OneRun).unwrap();
+        let c = identify(Some(&run), &key, &OneRun, &no_tokens()).unwrap();
         assert_eq!(c.actor, "run:r_1");
         assert_eq!(c.kind, Role::Worker);
-        assert_eq!(identify(None, &key, &OneRun).unwrap(), Caller::external());
+        assert_eq!(
+            identify(None, &key, &OneRun, &no_tokens()).unwrap(),
+            Caller::external()
+        );
     }
 
     #[test]
