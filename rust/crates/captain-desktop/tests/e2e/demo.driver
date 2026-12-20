@@ -1,26 +1,41 @@
 # G0-b demo, end to end against the real app through gpui-kit's driver (GPUI_KIT_DRIVER=stdin).
 # Run from an empty directory: screenshots and the recording land there.
 #   GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1024x640 captain-desktop-demo < demo.driver
-# The drag coordinates are the phrase "指数退避，最多重试 3 次" at 1024x640 (fits the CI runner's small display); the in-process test
-# (tests/screens.rs) computes them from the layout instead.
+# The plan tab is the real plan page over a fake store (src/demo/plan.rs); every step targets an
+# element id, so the script does not depend on layout. Selecting text to comment is covered by
+# tests/screens.rs, which computes the drag from the layout.
 windows
 record start demo.mp4 fps=30
 wait 800
 screenshot real-01-plan.png
-drag 146 224 to 316 224 duration=900
+# Right-click a tree node and set its model by the menu key.
+click id:plan-node-t_00000000000000000000000000000004 right
+wait 500
+screenshot real-02-node-menu.png
+key 2
 wait 400
-click id:comment-input
-type delay=70 为什么是 3 次？写操作也要退避吗？
+find label:"模型 → sonnet"
+# Comment on a whole node: the fake store keeps it and the page lists it back as a card.
+click id:plan-node-t_00000000000000000000000000000003 right
 wait 300
-click id:comment-add
-find id:comment-status
-# The card's label is "<quote>: <comment>": fails if the drag missed the phrase.
-find label:"指数退避，最多重试 3 次: 为什么是 3 次？写操作也要退避吗？"
-wait 1200
-screenshot real-02-commented.png
+key c
+click id:plan-draft
+type delay=70 能不能和第 1 步合并？
+wait 300
+click id:plan-submit
+wait 600
+find label:"只重试幂等调用：能不能和第 1 步合并？"
+# Drag a node onto another to move it.
+# The tree sits below the comments: scroll the right column first.
+scroll 863 500 0 -400
+wait 300
+drag id:plan-node-t_00000000000000000000000000000004 to id:plan-node-t_00000000000000000000000000000002 duration=900
+wait 600
+find label:"已把「重试日志接进 capi doctor」移到「client 层加指数退避」下面"
+screenshot real-03-edited.png
 click id:tab-diff
 wait 1500
-screenshot real-03-diff.png
+screenshot real-04-diff.png
 click id:home
 wait 800
 record stop

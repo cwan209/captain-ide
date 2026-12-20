@@ -28,7 +28,7 @@ mod screens {
         task::{Context as TaskCx, Poll, Waker},
     };
 
-    use captain_desktop::demo::{self, DemoApp, sample};
+    use captain_desktop::demo::{self, DemoApp, plan};
     use gpui_kit::{
         AnyWindowHandle, Entity, HeadlessAppContext,
         assets::Assets,
@@ -66,10 +66,13 @@ mod screens {
             &format!("drag {} {} to {} {} steps=6", from.0, from.1, to.0, to.1),
         );
         run.shot(&mut cx, "02-plan-selected");
-        run.line(&mut cx, "click id:comment-input");
+        run.line(&mut cx, "click id:plan-draft");
         run.line(&mut cx, "type 为什么是 3 次？写操作也要退避吗？");
-        run.line(&mut cx, "click id:comment-add");
-        run.expect_label(&mut cx, "id:comment-status", "已评论 #1");
+        run.line(&mut cx, "click id:plan-submit");
+        // The page re-reads its comments after the call lands.
+        cx.run_until_parked();
+        run.line(&mut cx, "frame 2");
+        run.expect_label(&mut cx, "id:plan-notice", "评论已加");
         run.shot(&mut cx, "03-plan-commented");
 
         run.line(&mut cx, "click id:tab-diff");
@@ -129,10 +132,10 @@ mod screens {
         cx: &mut HeadlessAppContext,
         app: &Entity<DemoApp>,
     ) -> ((f32, f32), (f32, f32)) {
-        let quote = "指数退避，最多重试 3 次";
-        let at = sample::PLAN.find(quote).expect("quote in plan");
+        let quote = "最多重试 3 次";
+        let at = plan::markdown().find(quote).expect("quote in plan");
         cx.update(|cx| {
-            let text = app.read(cx).plan.read(cx).text_state().read(cx);
+            let text = app.read(cx).plan.read(cx).text().read(cx);
             let caret = |offset, affinity| {
                 text.bounds_for_source_offset(offset, affinity)
                     .expect("the plan was painted")
