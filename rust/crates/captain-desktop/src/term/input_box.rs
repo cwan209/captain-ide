@@ -1,18 +1,23 @@
-//! The optional input box under a terminal (DESKTOP-PLAN §4: "终端下有输入框"): a one-line
-//! gpui-kit input where Chinese input methods always work, sending the whole message on ⏎. What
+//! The optional input box under a terminal (DESKTOP-PLAN §4: "终端下有输入框"): a gpui-kit text
+//! area where Chinese input methods always work. ⏎ sends the whole message, ⇧⏎ starts a new line
+//! (#590) and the box grows with it up to a few rows. What
 //! sending means is the owner's: `run.send` for an agent (the message lands as one paste, the way
 //! Captain's messages do), or typing into the pane for a local program.
 
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Subscription, Window, div};
+
+/// The box starts one row tall and grows with ⇧⏎ lines up to this many before it scrolls.
+const MIN_ROWS: usize = 1;
+const MAX_ROWS: usize = 6;
 
 /// Called with the trimmed message; the box is already cleared.
 pub type OnSend = Box<dyn Fn(String, &mut Window, &mut App)>;
 
 pub struct TermInput {
-    pub input: Entity<InputState>,
+    pub input: Entity<TextareaState>,
     /// A line under the box ("发送中…", an error), set by the owner.
     pub note: Option<SharedString>,
     _sub: Subscription,
@@ -34,12 +39,17 @@ impl TermInput {
         cx: &mut Context<Self>,
     ) -> Self {
         let placeholder = placeholder.into();
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(placeholder)
+                .submit_on_enter(true)
+                .auto_grow(MIN_ROWS, MAX_ROWS)
+        });
         let sub = cx.subscribe_in(
             &input,
             window,
             move |_, input, ev: &InputEvent, window, cx| {
-                // ⇧⏎ stays a newline-free no-op: a one-line box sends on plain ⏎ only.
+                // Plain ⏎ sends; ⇧⏎ has already put its newline in the text.
                 if let InputEvent::PressEnter { shift: false, .. } = ev {
                     let text = input.read(cx).value().trim().to_owned();
                     if text.is_empty() {
@@ -66,7 +76,7 @@ impl Render for TermInput {
             .flex()
             .flex_col()
             .gap_1()
-            .child(Input::new(&self.input))
+            .child(Textarea::new(&self.input).w_full())
             .children(self.note.clone().map(|n| {
                 div()
                     .id("term-input-note")
