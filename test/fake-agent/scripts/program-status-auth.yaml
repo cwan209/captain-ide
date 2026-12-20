@@ -1,0 +1,6 @@
+# Blocked on a sign-in, which no hook reports (only OSC 7501 does); moves on after a while.
+- print: "\e]7501;state=working:app=claude-code\a"
+- print: "\e]7501;state=blocked:app=claude-code:kind=auth\a"
+- sleep: 8s
+- print: "\e]7501;state=working:app=claude-code\a"
+- stop: 'Signed in again.'

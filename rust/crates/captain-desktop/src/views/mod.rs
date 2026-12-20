@@ -2,6 +2,7 @@
 //! data layer is platform-free so Linux CI tests it, its GPUI view builds where `app` does.
 
 pub mod archive;
+pub mod artifacts;
 pub mod asks;
 pub mod call;
 pub mod captain;
@@ -10,11 +11,13 @@ pub mod connectors;
 pub mod home;
 pub mod newtask;
 pub mod plan;
+pub mod report;
 pub mod settings;
 pub mod sidebar;
 pub mod status;
 pub mod task;
 pub mod tree;
+pub mod trial;
 pub mod wiki;
 
 pub use call::{Call, failed};

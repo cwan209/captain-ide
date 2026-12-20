@@ -1,0 +1,171 @@
+//! The artifacts list: every task's (route `Artifacts`) or one task's and its subtasks' (embedded
+//! in the task page's link column). Rows open where the artifact lives: a wiki page in the app, a
+//! PR or report in the browser; a local path is shown as text.
+
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyView, App, SharedString, Subscription, TestSupportExt as _, Window, div};
+use serde_json::{Value, json};
+
+use super::model::{Artifact, Open, Row, calls, groups, parse_list, refresh_on};
+use crate::app::nav;
+use crate::app::routes::Route;
+use crate::store::Store;
+use crate::ui::tone::Tone;
+use crate::views::Call;
+use crate::views::wiki::model::{Item, list_items};
+use captain_client::CallOptions;
+
+/// Builds the page for the `Artifacts` route: every task's artifacts.
+pub fn page(_route: &Route, _window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| ArtifactsView::new(None, cx)).into()
+}
+
+#[allow(missing_debug_implementations)] // holds a subscription
+pub struct ArtifactsView {
+    /// `None` = every task.
+    task_id: Option<String>,
+    items: Vec<Artifact>,
+    used: Vec<Item>,
+    error: Option<SharedString>,
+    /// The store's artifact event count when the list was last read.
+    seen: u64,
+    _subs: Vec<Subscription>,
+}
+
+/// How many artifact events the store has seen: a change means read the list again.
+fn events(store: &Store) -> u64 {
+    store
+        .data()
+        .bumps
+        .iter()
+        .filter(|(k, _)| refresh_on(k))
+        .map(|(_, n)| *n)
+        .sum()
+}
+
+impl ArtifactsView {
+    pub fn new(task_id: Option<String>, cx: &mut Context<Self>) -> Self {
+        let store = nav::store(cx);
+        let subs = vec![cx.observe(&store, |this, store, cx| {
+            let n = events(store.read(cx));
+            if n != this.seen {
+                this.seen = n;
+                this.load(cx);
+            }
+        })];
+        let mut this = Self {
+            task_id,
+            items: Vec::new(),
+            used: Vec::new(),
+            error: None,
+            seen: events(store.read(cx)),
+            _subs: subs,
+        };
+        this.load(cx);
+        this
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let reads: Vec<Call> = match &self.task_id {
+            Some(t) => calls(t).into(),
+            None => vec![Call::new("artifact.list", json!({}))],
+        };
+        for call in reads {
+            let task = nav::store(cx).read(cx).call(
+                call.method,
+                &call.params,
+                &CallOptions::default(),
+                cx,
+            );
+            let method = call.method;
+            cx.spawn(async move |this, cx| {
+                let reply: Result<Value, _> = task.await;
+                this.update(cx, |this, cx| {
+                    let done = if method == "wiki.list" {
+                        reply.and_then(list_items).map(|used| this.used = used)
+                    } else {
+                        reply.and_then(parse_list).map(|items| this.items = items)
+                    };
+                    this.error = done.err().map(|e| e.body.message.into());
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    fn row(group: &str, i: usize, r: Row, cx: &App) -> impl IntoElement {
+        let label: SharedString = r.label.into();
+        let notes = r.notes.join(" · ");
+        let open = r.open.clone();
+        div()
+            .id(SharedString::from(format!("artifact-{group}-{i}")))
+            .test_support()
+            .aria_label(label.clone())
+            .flex()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .when(!matches!(open, Open::Text(_)), Styled::cursor_pointer)
+            .hover(|d| d.bg(Tone::Selected.hsla(cx)))
+            .child(div().text_color(Tone::Text.hsla(cx)).child(label))
+            .when(!notes.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(notes),
+                )
+            })
+            .on_click(move |_, _, cx| match &open {
+                Open::Wiki(id) => nav::go(
+                    Route::Wiki {
+                        slug: Some(id.clone()),
+                    },
+                    cx,
+                ),
+                Open::Url(url) => cx.open_url(url),
+                Open::Text(_) => {}
+            })
+    }
+}
+
+impl Render for ArtifactsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let store = nav::store(cx);
+        let used: Vec<_> = self.used.iter().map(|i| i.page.clone()).collect();
+        let me = self.task_id.clone().unwrap_or_default();
+        let groups = {
+            let data = store.read(cx).data();
+            let title_of = |id: &str| data.node(id).map(|n| n.title.clone());
+            groups(&me, &self.items, &used, &title_of)
+        };
+        let empty = groups.is_empty();
+        v_flex()
+            .id("artifacts")
+            .size_full()
+            .p_4()
+            .gap_3()
+            .overflow_y_scroll()
+            .children(
+                self.error
+                    .clone()
+                    .map(|e| div().text_color(Tone::Muted.hsla(cx)).child(e)),
+            )
+            .when(empty, |d| {
+                d.child(div().text_color(Tone::Muted.hsla(cx)).child("还没有产出"))
+            })
+            .children(groups.into_iter().map(|(name, rows)| {
+                v_flex()
+                    .gap_1()
+                    .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(name))
+                    .children(
+                        rows.into_iter()
+                            .enumerate()
+                            .map(|(i, r)| Self::row(name, i, r, cx)),
+                    )
+            }))
+    }
+}

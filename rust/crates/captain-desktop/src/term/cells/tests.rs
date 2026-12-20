@@ -151,3 +151,18 @@ fn marks_tint_matches_and_underline_the_link() {
     assert!(style_at(2).underline && !style_at(0).underline);
     assert_eq!(style_at(7).bg, p.background);
 }
+
+#[test]
+fn wide_emoji_symbols_ask_for_the_emoji_font_and_cjk_does_not() {
+    let f = frame(
+        &screen(20, 1, "⚡ ✅ 中 😀 ❤\u{fe0f} ─"),
+        &Palette::default(),
+        false,
+    );
+    let emoji: Vec<String> = f.lines[0]
+        .iter()
+        .filter(|r| wants_emoji_font(r))
+        .map(|r| r.text.clone())
+        .collect();
+    assert_eq!(emoji, ["⚡", "✅", "😀", "❤\u{fe0f}"]);
+}

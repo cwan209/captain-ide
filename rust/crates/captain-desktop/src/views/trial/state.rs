@@ -1,0 +1,406 @@
+//! The trial tab's state and rules, platform-free: which trial is shown, launching with an
+//! estimate, diffs, pick and stop. Every action returns the calls to make ([`Req`]); the view
+//! sends them and gives each answer back to [`TrialState::reply`].
+
+use captain_protocol::CaptainError;
+use serde_json::Value;
+
+use super::diff::DiffView;
+use super::labels::{best, model_effort};
+use super::launch::{Spec, daemon_refusal, refusal, split_variants};
+use super::model::{Estimate, Presets, Stats, TrialItem, TrialView, list_items, parse};
+use super::req::Req;
+
+/// A launch waiting on its estimate, then on the person's go.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launch {
+    pub task: String,
+    pub spec: Spec,
+    pub estimate: Option<Estimate>,
+    /// Why it can't run (the daemon said so, or the estimate is over a limit).
+    pub refused: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    Info(String),
+    Error(String),
+}
+
+/// A list read is out; a change meanwhile reads again when it is answered, so the last change
+/// of a burst (a worker ending) is never lost.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    #[default]
+    Idle,
+    Out,
+    OutDue,
+}
+
+#[derive(Debug, Default)]
+pub struct TrialState {
+    pub task: Option<String>,
+    pub leaf: bool,
+    /// The task's trials, oldest first (ids are uuidv7).
+    pub list: Vec<TrialItem>,
+    /// The trial the person moved to, when not the newest.
+    chosen: Option<String>,
+    pub shown: Option<TrialView>,
+    pub presets: Option<Presets>,
+    pub stats: Option<Stats>,
+    pub launch: Option<Launch>,
+    /// A variant marked for a two-way diff.
+    pub marked: Option<u32>,
+    pub diff: Option<DiffView>,
+    stop_armed: bool,
+    pub notice: Option<Notice>,
+    /// The list could not be read.
+    pub failed: Option<String>,
+    listing: Listing,
+    /// A default-preset launch waiting for the presets.
+    eval_waits: bool,
+}
+
+const NOT_LEAF: &str = "只能对叶子任务跑试验：有子任务的任务组合太多（§21.4）";
+const NO_PRESETS: &str = "没有配置试验预设（config.json 的 trials.presets）";
+
+impl TrialState {
+    /// The tab shows `task`; a different task starts fresh.
+    pub fn open(&mut self, task: &str, leaf: bool) -> Vec<Req> {
+        if self.task.as_deref() != Some(task) {
+            *self = Self {
+                presets: self.presets.take(),
+                stats: self.stats.take(),
+                task: Some(task.to_owned()),
+                ..Self::default()
+            };
+        }
+        self.leaf = leaf;
+        let mut out = Vec::new();
+        if self.presets.is_none() {
+            out.push(Req::Presets);
+        }
+        if leaf {
+            out.extend(self.read_list());
+        }
+        out
+    }
+
+    /// Something about the task's trials moved (an event).
+    pub fn changed(&mut self) -> Vec<Req> {
+        if self.leaf {
+            self.read_list()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn read_list(&mut self) -> Vec<Req> {
+        let Some(task) = self.task.clone() else {
+            return Vec::new();
+        };
+        if self.listing != Listing::Idle {
+            self.listing = Listing::OutDue;
+            return Vec::new();
+        }
+        self.listing = Listing::Out;
+        vec![Req::List { task }]
+    }
+
+    /// The trial shown: the one moved to, else the newest.
+    #[must_use]
+    pub fn current(&self) -> Option<&TrialItem> {
+        self.chosen
+            .as_ref()
+            .and_then(|c| self.list.iter().find(|t| &t.id == c))
+            .or_else(|| self.list.last())
+    }
+
+    /// Moves to the previous or next trial of the task.
+    pub fn step(&mut self, next: bool) -> Vec<Req> {
+        let at = self
+            .current()
+            .and_then(|c| self.list.iter().position(|t| t.id == c.id))
+            .unwrap_or(0);
+        let to = if next {
+            (at + 1).min(self.list.len().saturating_sub(1))
+        } else {
+            at.saturating_sub(1)
+        };
+        let Some(id) = self.list.get(to).map(|t| t.id.clone()) else {
+            return Vec::new();
+        };
+        self.chosen = Some(id.clone());
+        self.marked = None;
+        vec![Req::Show { trial: id }]
+    }
+
+    /// Eval with a preset, or the default one.
+    pub fn eval(&mut self, preset: Option<String>) -> Vec<Req> {
+        if !self.leaf {
+            self.notice = Some(Notice::Error(NOT_LEAF.into()));
+            return Vec::new();
+        }
+        let name = preset.or_else(|| self.presets.as_ref().and_then(Presets::default_name));
+        match name {
+            Some(n) => self.estimate(Spec::Preset(n)),
+            None if self.presets.is_none() => {
+                self.eval_waits = true;
+                vec![Req::Presets]
+            }
+            None => {
+                self.notice = Some(Notice::Error(NO_PRESETS.into()));
+                Vec::new()
+            }
+        }
+    }
+
+    /// Eval with variants typed by hand.
+    ///
+    /// # Errors
+    /// Why the typed list can't run.
+    pub fn eval_custom(
+        &mut self,
+        typed: &str,
+        verifier: Option<String>,
+        budget: f64,
+    ) -> Result<Vec<Req>, String> {
+        if !self.leaf {
+            return Err(NOT_LEAF.into());
+        }
+        if budget.is_nan() || budget <= 0.0 {
+            return Err("预算要大于 0".into());
+        }
+        let variants = split_variants(typed)?;
+        Ok(self.estimate(Spec::Custom {
+            variants,
+            verifier,
+            budget,
+        }))
+    }
+
+    fn estimate(&mut self, spec: Spec) -> Vec<Req> {
+        let Some(task) = self.task.clone() else {
+            return Vec::new();
+        };
+        self.launch = Some(Launch {
+            task: task.clone(),
+            spec: spec.clone(),
+            estimate: None,
+            refused: None,
+        });
+        vec![Req::Estimate { task, spec }]
+    }
+
+    /// The person saw the estimate and said go.
+    pub fn confirm_launch(&mut self) -> Vec<Req> {
+        match self.launch.take() {
+            Some(l) if l.estimate.is_some() && l.refused.is_none() => vec![Req::Start {
+                task: l.task,
+                spec: l.spec,
+            }],
+            other => {
+                self.launch = other;
+                Vec::new()
+            }
+        }
+    }
+
+    pub fn cancel_launch(&mut self) {
+        self.launch = None;
+    }
+
+    /// One variant against its base.
+    pub fn diff_base(&mut self, variant: u32) -> Vec<Req> {
+        self.open_diff(variant, None)
+    }
+
+    /// Marks a variant; marking a second one diffs the two, the same one unmarks.
+    pub fn mark(&mut self, variant: u32) -> Vec<Req> {
+        match self.marked.take() {
+            Some(m) if m == variant => Vec::new(),
+            Some(m) => self.open_diff(m, Some(variant)),
+            None => {
+                self.marked = Some(variant);
+                Vec::new()
+            }
+        }
+    }
+
+    fn open_diff(&mut self, a: u32, b: Option<u32>) -> Vec<Req> {
+        let Some(t) = &self.shown else {
+            return Vec::new();
+        };
+        let trial = t.trial.clone();
+        self.diff = Some(DiffView {
+            title: DiffView::title(a, b),
+            a,
+            b,
+            pending: 1,
+            ..DiffView::default()
+        });
+        vec![Req::Diff {
+            trial,
+            a,
+            b,
+            path: None,
+        }]
+    }
+
+    pub fn close_diff(&mut self) {
+        self.diff = None;
+    }
+
+    /// The reason the pick box starts with: the suggestion's, else empty.
+    #[must_use]
+    pub fn suggested_reason(&self, variant: u32) -> String {
+        match &self.shown {
+            Some(t) if best(t) == Some(variant) => "验收全过里最便宜的".into(),
+            _ => String::new(),
+        }
+    }
+
+    /// # Errors
+    /// Why it can't be picked now.
+    pub fn pick(&self, variant: u32, reason: &str) -> Result<Req, String> {
+        let t = self.shown.as_ref().ok_or("还没有试验")?;
+        if t.state == "running" {
+            return Err("还有变体在跑：跑完（或停掉）再选".into());
+        }
+        let v = t
+            .variants
+            .iter()
+            .find(|v| v.variant == variant)
+            .ok_or("没有这个变体")?;
+        if reason.trim().is_empty() {
+            return Err(format!(
+                "选 #{}（{}）要写理由（进事件表和任务日志）",
+                variant,
+                model_effort(v)
+            ));
+        }
+        Ok(Req::Pick {
+            trial: t.trial.clone(),
+            variant,
+            reason: reason.trim().to_owned(),
+        })
+    }
+
+    /// Stop takes two presses: the first arms it and says what it costs.
+    pub fn stop(&mut self) -> Vec<Req> {
+        let Some(t) = self.shown.as_ref().filter(|t| t.state == "running") else {
+            return Vec::new();
+        };
+        if self.stop_armed {
+            self.stop_armed = false;
+            return vec![Req::Stop {
+                trial: t.trial.clone(),
+            }];
+        }
+        self.stop_armed = true;
+        self.notice = Some(Notice::Error(
+            "停掉还在跑的变体（已花的钱不退）。再按一次确认".into(),
+        ));
+        Vec::new()
+    }
+
+    /// Any other action disarms a pending stop.
+    pub fn disarm(&mut self) {
+        self.stop_armed = false;
+    }
+
+    #[must_use]
+    pub fn stop_armed(&self) -> bool {
+        self.stop_armed
+    }
+
+    /// The daemon's answer to `req`.
+    pub fn reply(&mut self, req: &Req, result: Result<Value, CaptainError>) -> Vec<Req> {
+        super::reply::apply(self, req, result)
+    }
+
+    pub(super) fn set_list(&mut self, task: &str, mut items: Vec<TrialItem>) -> Vec<Req> {
+        if self.task.as_deref() != Some(task) {
+            return Vec::new();
+        }
+        let due = self.listing == Listing::OutDue;
+        self.listing = Listing::Idle;
+        self.failed = None;
+        items.sort_by(|a, b| a.id.cmp(&b.id));
+        self.list = items;
+        let mut out: Vec<Req> = self
+            .current()
+            .map(|t| Req::Show {
+                trial: t.id.clone(),
+            })
+            .into_iter()
+            .collect();
+        if due {
+            out.extend(self.read_list());
+        }
+        out
+    }
+
+    pub(super) fn list_failed(&mut self, why: String) {
+        self.listing = Listing::Idle;
+        self.failed = Some(why);
+    }
+
+    pub(super) fn presets_in(&mut self, p: Option<Presets>) -> Vec<Req> {
+        if p.is_some() {
+            self.presets = p;
+        }
+        if !std::mem::take(&mut self.eval_waits) {
+            return Vec::new();
+        }
+        if self
+            .presets
+            .as_ref()
+            .and_then(Presets::default_name)
+            .is_some()
+        {
+            return self.eval(None);
+        }
+        self.notice = Some(Notice::Error(NO_PRESETS.into()));
+        Vec::new()
+    }
+
+    pub(super) fn estimated(&mut self, result: Result<Value, CaptainError>) {
+        let Some(l) = &self.launch else {
+            return;
+        };
+        let (estimate, refused) = match result {
+            Ok(v) => {
+                let e = v.get("estimate").and_then(|e| parse::<Estimate>(e).ok());
+                let r = e
+                    .as_ref()
+                    .and_then(|e| refusal(&l.spec, self.presets.as_ref(), e));
+                (e, r)
+            }
+            Err(e) => (None, Some(daemon_refusal(&e))),
+        };
+        if let Some(l) = &mut self.launch {
+            l.estimate = estimate;
+            l.refused = refused;
+        }
+    }
+
+    pub(super) fn after_write(&mut self) -> Vec<Req> {
+        // A new trial is the newest: show it, not the one moved to before.
+        self.chosen = None;
+        self.marked = None;
+        let mut out = vec![Req::Presets];
+        out.extend(self.read_list());
+        out
+    }
+
+    pub(super) fn shown_in(&mut self, t: TrialView) {
+        if self.current().is_some_and(|c| c.id == t.trial) {
+            self.shown = Some(t);
+        }
+    }
+
+    pub(super) fn list_of(v: &Value) -> Vec<TrialItem> {
+        list_items(v)
+    }
+}

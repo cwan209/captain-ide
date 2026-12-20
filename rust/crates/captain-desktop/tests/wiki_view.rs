@@ -1,0 +1,167 @@
+//! Headless tests of the wiki page: list, search, open a page, follow its links.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use captain_desktop::app::routes::Route;
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+use serde_json::{Value, json};
+
+const W1: &str = "w_00000000000000000000000000000001";
+const W2: &str = "w_00000000000000000000000000000002";
+
+fn page(id: &str, title: &str, state: &str) -> Value {
+    json!({"id": id, "slug": title, "title": title, "kind": "decision", "state": state,
+        "supersededBy": if state == "superseded" { json!(W2) } else { Value::Null },
+        "supersededReason": if state == "superseded" { json!("改用 SQLite") } else { Value::Null },
+        "author": "user", "labels": [], "createdAt": "2026-12-19T00:00:00Z",
+        "updatedAt": "2026-12-19T00:00:00Z", "version": 1, "body": "# 正文\n用 **SQLite**"})
+}
+
+#[allow(clippy::unnecessary_wraps)] // the store's answer signature
+fn answer(method: &str, params: &Value) -> Result<Value, captain_protocol::CaptainError> {
+    Ok(match method {
+        "wiki.list" => {
+            json!({"items": [page(W1, "旧决定", "superseded"), page(W2, "新决定", "current")]})
+        }
+        "wiki.search" => {
+            json!({"items": [{"page": page(W2, "新决定", "current"), "snippet": "用 SQLite"}]})
+        }
+        "wiki.show" => {
+            let id = params["id"].as_str().unwrap_or_default();
+            let p = if id == W1 {
+                page(W1, "旧决定", "superseded")
+            } else {
+                page(W2, "新决定", "current")
+            };
+            json!({"page": p, "links": [{"direction": "out", "role": "source", "kind": "task",
+                "id": "t_a", "title": "加重试", "state": "running", "deleted": false}]})
+        }
+        _ => json!({}),
+    })
+}
+
+fn open(cx: &mut TestAppContext, slug: Option<&str>) -> support::TestApp {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| app.store.update(cx, |s, _| s.answer_with(answer)));
+    app.go(
+        cx,
+        Route::Wiki {
+            slug: slug.map(Into::into),
+        },
+    );
+    app
+}
+
+#[gpui_kit::test]
+fn list_shows_current_pages_first_and_a_click_opens_the_page(cx: &mut TestAppContext) {
+    let app = open(cx, None);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find(("wiki-row", 0usize)).label(), Some("新决定"));
+        assert_eq!(w.find(("wiki-row", 1usize)).label(), Some("旧决定"));
+    });
+    app.window(cx, |w, cx| w.click(("wiki-row", 1usize), cx));
+    assert_eq!(
+        app.route(cx),
+        Route::Wiki {
+            slug: Some(W1.into())
+        }
+    );
+    app.window(cx, |w, _| assert!(w.try_find("wiki-superseded").is_some()));
+    // The banner leads to the page that replaced it.
+    app.window(cx, |w, cx| w.click("wiki-superseded-by", cx));
+    assert_eq!(
+        app.route(cx),
+        Route::Wiki {
+            slug: Some(W2.into())
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn a_link_to_a_task_opens_the_task(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W2));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("wiki-link-任务-0").label(), Some("加重试"));
+        assert!(w.try_find("wiki-superseded").is_none());
+    });
+    app.window(cx, |w, cx| w.click("wiki-link-任务-0", cx));
+    assert_eq!(app.route(cx), Route::task("t_a"));
+}
+
+#[gpui_kit::test]
+fn enter_in_the_search_box_searches(cx: &mut TestAppContext) {
+    let app = open(cx, None);
+    app.window(cx, |w, cx| {
+        w.click("wiki-search", cx);
+        w.input("数据库", cx);
+        w.press("enter", cx);
+    });
+    let calls = app.calls(cx);
+    let search = calls
+        .iter()
+        .find(|c| c.method == "wiki.search")
+        .expect("searched");
+    assert_eq!(search.params, json!({"query": "数据库"}));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find(("wiki-row", 0usize)).label(), Some("新决定"));
+    });
+}
+
+fn edit_answer(
+    conflict: bool,
+) -> impl FnMut(&str, &Value) -> Result<Value, captain_protocol::CaptainError> {
+    move |method, params| {
+        if method == "wiki.edit" && conflict {
+            return Err(captain_protocol::CaptainError::new(
+                captain_protocol::ErrorCode::Conflict,
+                "version 1 != 2",
+            ));
+        }
+        answer(method, params)
+    }
+}
+
+fn open_editing(cx: &mut TestAppContext, conflict: bool) -> support::TestApp {
+    let app = open(cx, Some(W2));
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(edit_answer(conflict)));
+    });
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    app.window(cx, |w, cx| w.click("wiki-save", cx));
+    app
+}
+
+#[gpui_kit::test]
+fn saving_an_edit_sends_the_version_it_started_from(cx: &mut TestAppContext) {
+    let app = open_editing(cx, false);
+    let calls = app.calls(cx);
+    let edit = calls
+        .iter()
+        .find(|c| c.method == "wiki.edit")
+        .expect("saved");
+    assert_eq!(edit.params["expectVersion"], json!(1));
+    assert!(edit.params["body"].as_str().unwrap().contains("再加一句。"));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("wiki-notice").label(), Some("已保存"));
+        assert!(w.try_find("wiki-save").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_crossed_save_keeps_the_text_and_says_so(cx: &mut TestAppContext) {
+    let app = open_editing(cx, true);
+    app.window(cx, |w, _| {
+        assert!(
+            w.find("wiki-notice")
+                .label()
+                .unwrap()
+                .starts_with("别人刚改过这页")
+        );
+        assert!(w.try_find("wiki-save").is_some(), "still editing");
+    });
+}

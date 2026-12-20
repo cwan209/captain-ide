@@ -4,6 +4,7 @@
 //! `--cfg captain_desktop_linux`.
 
 pub mod app;
+pub mod demo;
 pub mod store;
 pub mod term;
 pub mod ui;

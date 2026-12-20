@@ -1,0 +1,161 @@
+//! Headless UI test of the 试验 tab: real clicks through GPUI's test platform against canned
+//! daemon answers, checked by the calls the tab makes.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use captain_desktop::store::{Store, model::Data};
+use captain_desktop::views::trial::page::TrialPage;
+use gpui_kit::{
+    AppContext as _, Context, Entity, TestAppContext, WindowHandle, base::Root, px, size,
+    test::TestWindowExt as _,
+};
+use serde_json::{Value, json};
+
+type Log = Entity<Store>;
+
+fn answer(method: &str, state: &str) -> Value {
+    match method {
+        "trial.presets" => json!({"defaultPreset": "quick", "dailyBudgetUsd": 10.0,
+            "agentMaxBudgetUsd": 3.0, "spentTodayUsd": 1.0, "remainingUsd": 9.0,
+            "presets": {"quick": {"variants": ["haiku", "sonnet"], "verifier": "commands", "budgetUsd": 1.0}}}),
+        "trial.list" => json!({"items": [{"id": "tr_1", "state": state}]}),
+        "trial.show" => json!({"trial": "tr_1", "task": "t_1", "state": state, "budgetUsd": 1.0,
+            "spentUsd": 0.3, "verifier": "commands", "variants": [
+              {"variant": 1, "model": "haiku", "outcome": "finished", "costUsd": 0.1,
+               "verify": {"verdict": "pass", "passed": 3, "total": 3}},
+              {"variant": 2, "model": "sonnet", "effort": "medium", "outcome": "finished", "costUsd": 0.2,
+               "verify": {"verdict": "partial", "passed": 2, "total": 3}}]}),
+        "trial.start" => {
+            json!({"estimate": {"totalUsd": 0.4, "samples": 5}, "trial": {"id": "tr_2"}})
+        }
+        "trial.pick" => json!({"branch": "captain/t_1"}),
+        _ => json!({}),
+    }
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    state: &'static str,
+) -> (WindowHandle<Root>, Entity<TrialPage>, Log) {
+    cx.update(gpui_kit::init);
+    let store = cx.new(|_| {
+        let mut s = Store::fake(Data::default());
+        s.answer_with(move |method, _| Ok(answer(method, state)));
+        s
+    });
+    let mut page = None;
+    let st = store.clone();
+    let window = cx.open_window(
+        size(px(1200.), px(700.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| TrialPage::new(st, window, cx));
+            page = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let page = page.expect("built");
+    cx.update(|cx| page.update(cx, |p, cx| p.open("t_1", true, "改 CSS", cx)));
+    cx.run_until_parked();
+    (window, page, store)
+}
+
+type Call = (String, Value, bool, bool);
+
+fn calls(cx: &mut TestAppContext, log: &Log) -> Vec<Call> {
+    cx.update(|cx| {
+        log.read(cx)
+            .fake_calls()
+            .into_iter()
+            .map(|c| (c.method, c.params, c.confirmed, c.dry_run))
+            .collect()
+    })
+}
+
+fn methods(cx: &mut TestAppContext, log: &Log) -> Vec<String> {
+    calls(cx, log).into_iter().map(|c| c.0).collect()
+}
+
+#[gpui_kit::test]
+fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "done");
+    assert_eq!(
+        methods(cx, &log),
+        ["trial.presets", "trial.list", "trial.show"]
+    );
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("variant-1").label().map(str::to_owned);
+        assert_eq!(row.as_deref(), Some("#1 haiku 完成 通过 3/3 $0.10"));
+        assert!(window.find("variant-2").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn eval_estimates_first_then_starts_on_go(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "done");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("trial-eval", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let last = calls(cx, &log).last().cloned().unwrap();
+    assert_eq!(
+        (last.0.as_str(), last.2, last.3),
+        ("trial.start", false, true)
+    );
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("trial-start", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let started = calls(cx, &log)
+        .iter()
+        .filter(|c| c.0 == "trial.start" && c.2 && !c.3)
+        .count();
+    assert_eq!(started, 1, "{:?}", methods(cx, &log));
+}
+
+#[gpui_kit::test]
+fn pick_sends_the_reason(cx: &mut TestAppContext) {
+    let (handle, page, log) = open(cx, "done");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("pick-1", cx);
+        window.render_frame(cx);
+        window.click("pick-confirm", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let pick = calls(cx, &log).into_iter().find(|c| c.0 == "trial.pick");
+    let pick = pick.expect("picked");
+    assert_eq!(
+        pick.1,
+        json!({"trialId": "tr_1", "variant": 1, "reason": "验收全过里最便宜的"})
+    );
+    assert!(pick.2);
+    cx.update(|cx| assert!(page.read(cx).state().notice.is_some()));
+}
+
+#[gpui_kit::test]
+fn a_task_event_reads_the_list_again(cx: &mut TestAppContext) {
+    let (_, _, store) = open(cx, "running");
+    let lists = |cx: &mut TestAppContext| {
+        calls(cx, &store)
+            .iter()
+            .filter(|c| c.0 == "trial.list")
+            .count()
+    };
+    assert_eq!(lists(cx), 1);
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            let mut d = s.data().clone();
+            d.bumps.insert("task".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(lists(cx), 2);
+}

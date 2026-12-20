@@ -72,6 +72,8 @@ pub enum Action {
     Pick(Pick),
     /// The trial tab's preset chooser on this task (E's tab).
     OpenTrial,
+    /// The task tree's Chrome (`views::settings::browser::open`).
+    OpenBrowser,
     Nothing,
 }
 
@@ -170,6 +172,7 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Child => Action::Form(Form::Child),
         Item::Edit => Action::Form(Form::Edit),
         Item::Eval => Action::OpenTrial,
+        Item::Browser => Action::OpenBrowser,
         Item::Move => Action::Pick(Pick::Move),
         Item::Dep => Action::Pick(Pick::Dep),
         Item::Done => intent("done", "标为完成"),

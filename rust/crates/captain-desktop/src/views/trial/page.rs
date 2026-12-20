@@ -1,0 +1,175 @@
+//! The 试验 tab as a GPUI entity: holds [`TrialState`], sends the calls it returns through the
+//! app's [`Store`], and feeds each answer back. Trial events are task events: when the store has
+//! seen more of them, the tab reads its list again.
+
+use captain_client::CallOptions;
+use gpui_kit::component::input::InputState;
+use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
+
+use super::req::Req;
+use super::state::{Notice, TrialState};
+use crate::store::Store;
+
+/// Task and run events seen by the store: trial events count as task events.
+pub(crate) fn moves(store: &Entity<Store>, cx: &gpui_kit::App) -> u64 {
+    let b = &store.read(cx).data().bumps;
+    ["task", "run"].iter().filter_map(|k| b.get(*k)).sum()
+}
+
+pub struct TrialPage {
+    pub(super) state: TrialState,
+    store: Entity<Store>,
+    seen: u64,
+    _watch: Subscription,
+    pub(super) title: String,
+    /// The variant whose pick reason is being typed.
+    pub(super) picking: Option<u32>,
+    /// The custom-variants form is open.
+    pub(super) custom: bool,
+    pub(super) reason: Entity<InputState>,
+    pub(super) variants: Entity<InputState>,
+    pub(super) budget: Entity<InputState>,
+}
+
+impl std::fmt::Debug for TrialPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrialPage")
+            .field("state", &self.state)
+            .field("title", &self.title)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TrialPage {
+    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = |hint: &str, window: &mut Window, cx: &mut Context<Self>| {
+            let hint = hint.to_owned();
+            cx.new(|cx| InputState::new(window, cx).placeholder(hint))
+        };
+        let watch = cx.observe(&store, |page: &mut Self, store, cx| {
+            let n = moves(&store, cx);
+            if n != page.seen {
+                page.seen = n;
+                page.changed(cx);
+            }
+        });
+        Self {
+            state: TrialState::default(),
+            seen: moves(&store, cx),
+            store,
+            _watch: watch,
+            title: String::new(),
+            picking: None,
+            custom: false,
+            reason: input("为什么选它（进任务日志）", window, cx),
+            variants: input("opus:high, sonnet:medium（最多 4 个）", window, cx),
+            budget: input("预算美元，比如 2", window, cx),
+        }
+    }
+
+    #[must_use]
+    pub fn state(&self) -> &TrialState {
+        &self.state
+    }
+
+    /// The task page moved to `task`.
+    pub fn open(&mut self, task: &str, leaf: bool, title: &str, cx: &mut Context<Self>) {
+        if self.state.task.as_deref() != Some(task) {
+            self.picking = None;
+            self.custom = false;
+        }
+        title.clone_into(&mut self.title);
+        let reqs = self.state.open(task, leaf);
+        self.send(reqs, cx);
+    }
+
+    /// The store saw the task's trials move.
+    pub fn changed(&mut self, cx: &mut Context<Self>) {
+        let reqs = self.state.changed();
+        self.send(reqs, cx);
+    }
+
+    pub(super) fn send(&mut self, reqs: Vec<Req>, cx: &mut Context<Self>) {
+        for req in reqs {
+            let opts = CallOptions {
+                confirmed: req.confirmed(),
+                dry_run: req.dry_run(),
+                ..CallOptions::default()
+            };
+            let task = self
+                .store
+                .read(cx)
+                .call(req.method(), &req.params(), &opts, cx);
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |page, cx| {
+                    let next = page.state.reply(&req, result);
+                    page.send(next, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Runs an action on the state and sends what it asks for; any action disarms a stop.
+    pub(super) fn act(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut TrialState) -> Vec<Req>,
+    ) {
+        self.state.notice = None;
+        let reqs = f(&mut self.state);
+        self.send(reqs, cx);
+    }
+
+    pub(super) fn confirm_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(v) = self.picking else {
+            return;
+        };
+        let reason = self.reason.read(cx).value().to_string();
+        match self.state.pick(v, &reason) {
+            Ok(req) => {
+                self.picking = None;
+                self.reason.update(cx, |i, cx| i.set_value("", window, cx));
+                self.send(vec![req], cx);
+            }
+            Err(e) => {
+                self.state.notice = Some(Notice::Error(e));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn start_pick(&mut self, variant: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.disarm();
+        self.picking = Some(variant);
+        let initial = self.state.suggested_reason(variant);
+        self.reason
+            .update(cx, |i, cx| i.set_value(initial, window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn submit_custom(&mut self, cx: &mut Context<Self>) {
+        let typed = self.variants.read(cx).value().to_string();
+        let budget = self
+            .budget
+            .read(cx)
+            .value()
+            .trim()
+            .trim_start_matches('$')
+            .parse::<f64>()
+            .unwrap_or(0.0);
+        match self.state.eval_custom(&typed, None, budget) {
+            Ok(reqs) => {
+                self.custom = false;
+                self.send(reqs, cx);
+            }
+            Err(e) => {
+                self.state.notice = Some(Notice::Error(e));
+                cx.notify();
+            }
+        }
+    }
+}

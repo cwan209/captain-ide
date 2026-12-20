@@ -1,0 +1,199 @@
+//! A pane whose daemon went away comes back by itself. A daemon restart closes every attach; the
+//! app's Store reconnects within a second or two, but the pane held a dead socket and showed
+//! "captaind 断开了" for good (Mac mini, 12/20). The run may also not survive the restart: the
+//! daemon resumes the agent's session as a new run with `resumedFrom` set, so the pane follows
+//! that chain to the run that is live now.
+
+use std::sync::mpsc::Receiver;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use captain_client::{CallOptions, ClientOptions, Connection, TermEvent};
+use serde_json::{Value, json};
+
+use super::source::Source;
+
+/// How long a pane keeps trying before it says the daemon is gone.
+const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
+
+/// What the client says when the daemon closed an attach without an `ended` frame.
+const LOST: &str = "captaind 断开了";
+
+/// Where to attach again: the run, the connection options, and whether keys take it over.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub opts: ClientOptions,
+    pub run_id: String,
+    pub take_over: bool,
+}
+
+/// The live run that `old` became: `old` itself if it is still live, else the newest run in its
+/// `resumedFrom` chain that is. `runs` are the task's runs, `live` the ids of those running now.
+#[must_use]
+pub fn successor(runs: &[Value], live: &[String], old: &str) -> Option<String> {
+    let mut cur = old.to_owned();
+    let is_live = |id: &str| live.iter().any(|l| l == id);
+    let mut found = is_live(old).then(|| old.to_owned());
+    // Each hop moves to a run resumed from the current one; the bound stops a malformed cycle.
+    for _ in 0..runs.len() {
+        let next = runs
+            .iter()
+            .find(|r| r["resumedFrom"].as_str() == Some(cur.as_str()));
+        let Some(id) = next.and_then(|r| r["id"].as_str()) else {
+            break;
+        };
+        cur = id.to_owned();
+        if is_live(&cur) {
+            found = Some(cur.clone());
+        }
+    }
+    found
+}
+
+fn items(v: &Value) -> Vec<Value> {
+    v["items"]
+        .as_array()
+        .or_else(|| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn ids(runs: &[Value]) -> Vec<String> {
+    runs.iter()
+        .filter_map(|r| r["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `Err` while the daemon is unreachable; `Ok(None)` when the run ended and nothing took over.
+fn find_run(opts: &ClientOptions, old: &str) -> Result<Option<String>, String> {
+    let conn = Connection::connect(opts).map_err(|e| e.body.message)?;
+    let call = |method: &str, params: Value| {
+        conn.call(method, &params, &CallOptions::default())
+            .map_err(|e| e.body.message)
+    };
+    let run = call("run.get", json!({"id": old}))?;
+    let task = run["taskId"]
+        .as_str()
+        .or_else(|| run["run"]["taskId"].as_str());
+    let mut scope = json!({"limit": 200});
+    if let Some(t) = task {
+        scope["taskId"] = json!(t);
+    }
+    let all = items(&call("run.list", scope.clone())?);
+    scope["live"] = json!(true);
+    let live = ids(&items(&call("run.list", scope)?));
+    Ok(successor(&all, &live, old))
+}
+
+/// Forwards a run's events to the pane; when the daemon drops the attach, finds the run again,
+/// hands the pane its new source through `swap`, and carries on with the new events.
+pub fn forward(
+    mut rx: Receiver<TermEvent>,
+    events: &async_channel::Sender<TermEvent>,
+    swap: &std::sync::mpsc::Sender<Source>,
+    plan: Option<Plan>,
+    size: (u16, u16),
+) {
+    let mut plan = plan;
+    loop {
+        while let Ok(ev) = rx.recv() {
+            let lost = matches!(&ev, TermEvent::Error(m) if m == LOST);
+            if lost && plan.is_some() {
+                break;
+            }
+            if events.send_blocking(ev).is_err() {
+                return;
+            }
+        }
+        let Some(p) = plan.as_mut() else {
+            return;
+        };
+        let msg = format!("{LOST}，正在重连…");
+        if events.send_blocking(TermEvent::Error(msg)).is_err() {
+            return;
+        }
+        match reattach(p, size, events) {
+            Some((source, next)) => {
+                if swap.send(source).is_err() {
+                    return;
+                }
+                rx = next;
+            }
+            None => return,
+        }
+    }
+}
+
+fn reattach(
+    p: &mut Plan,
+    size: (u16, u16),
+    events: &async_channel::Sender<TermEvent>,
+) -> Option<(Source, Receiver<TermEvent>)> {
+    let started = Instant::now();
+    let mut wait = Duration::from_millis(500);
+    while started.elapsed() < GIVE_UP_AFTER {
+        thread::sleep(wait);
+        wait = (wait * 2).min(Duration::from_secs(5));
+        if events.is_closed() {
+            return None;
+        }
+        match find_run(&p.opts, &p.run_id) {
+            Ok(Some(id)) => {
+                if let Ok(pair) = Source::attach_run(&p.opts, &id, size.0, size.1, p.take_over) {
+                    p.run_id = id;
+                    return Some(pair);
+                }
+            }
+            Ok(None) => {
+                let _ =
+                    events.send_blocking(TermEvent::Error("run 已结束，没有接上的新 run".into()));
+                return None;
+            }
+            Err(_) => {}
+        }
+    }
+    let _ = events.send_blocking(TermEvent::Error(format!("{LOST}，5 分钟内没连上")));
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(id: &str, from: Option<&str>) -> Value {
+        json!({"id": id, "resumedFrom": from})
+    }
+
+    fn set(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_live_run_stays_and_a_resumed_one_is_followed_to_the_newest_live_run() {
+        let runs = [
+            run("r1", None),
+            run("r2", Some("r1")),
+            run("r3", Some("r2")),
+            run("other", None),
+        ];
+        assert_eq!(successor(&runs, &set(&["r1"]), "r1").as_deref(), Some("r1"));
+        assert_eq!(successor(&runs, &set(&["r3"]), "r1").as_deref(), Some("r3"));
+        assert_eq!(successor(&runs, &set(&["r2"]), "r1").as_deref(), Some("r2"));
+        assert_eq!(
+            successor(&runs, &set(&["other"]), "r1"),
+            None,
+            "not in the chain"
+        );
+        assert_eq!(
+            successor(&runs, &set(&[]), "r1"),
+            None,
+            "ended, nothing resumed"
+        );
+    }
+
+    #[test]
+    fn a_cycle_in_resumed_from_ends() {
+        let runs = [run("a", Some("b")), run("b", Some("a"))];
+        assert_eq!(successor(&runs, &set(&["b"]), "a").as_deref(), Some("b"));
+    }
+}

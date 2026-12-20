@@ -243,6 +243,35 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+/**
+ * Stop the run's own daemon, if one still runs in the foreground (a `--keep` run whose script has
+ * exited, #491): the pid in `<home>/captaind.pid`, which the daemon writes once it owns its
+ * socket. Only that pid's group, and only while its command line is still `… daemon run`, so a
+ * reused pid is never signalled. SIGTERM, up to `graceMs` for it to stop its agents, then SIGKILL.
+ */
+export async function stopRunDaemon(home: string, graceMs = 15_000): Promise<string> {
+  let pid: number;
+  try {
+    pid = Number(readFileSync(join(home, 'captaind.pid'), 'utf8').trim());
+  } catch {
+    return 'no daemon pid file';
+  }
+  if (!Number.isInteger(pid) || pid <= 1) return 'no daemon pid file';
+  const isDaemon = async (): Promise<boolean> => {
+    const r = await run('ps', ['-o', 'command=', '-p', String(pid)]).catch(() => ({ stdout: '' }));
+    return /\bdaemon run\b/.test(r.stdout);
+  };
+  if (!(await isDaemon())) return `daemon (pid ${String(pid)}) not running`;
+  killGroup(pid, 'SIGTERM');
+  const end = Date.now() + graceMs;
+  while (Date.now() < end) {
+    if (!(await isDaemon())) return `stopped daemon (pid ${String(pid)})`;
+    await sleep(200);
+  }
+  killGroup(pid, 'SIGKILL');
+  return `daemon (pid ${String(pid)}) ignored SIGTERM for ${String(graceMs / 1000)} s: killed`;
+}
+
 /** Wait for a slot (and any exclusive locks), then lay out the run's directories. */
 export async function acquireRun(opts: RunOptions): Promise<Run> {
   const root = resolve(opts.root ?? defaultRoot());
@@ -388,6 +417,7 @@ export async function collectGarbage(
     const id = name.replace(/\.x$/, '');
     if (!/^[0-9a-z]{6}$/.test(id) || live.has(id)) continue;
     const home = join(r, id);
+    if (name === id) log(`runs: ${id}: ${await stopRunDaemon(home)}`);
     await bootout(launchdLabel(home));
     rmSync(join(r, name), { recursive: true, force: true });
     log(`runs: removed ${name}; ${forgetTrust(join(r, name))}`);

@@ -7,6 +7,10 @@ use crate::views::task::fixtures::{get, tree, with_run};
 fn eval_opens_the_trial_tab() {
     let d = tree();
     assert_eq!(action(&d, get(&d, "t_3"), Item::Eval), Action::OpenTrial);
+    assert_eq!(
+        action(&d, get(&d, "t_3"), Item::Browser),
+        Action::OpenBrowser
+    );
 }
 #[test]
 fn stopping_and_throwing_away_ask_first_the_rest_do_not() {

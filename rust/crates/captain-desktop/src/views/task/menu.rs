@@ -21,6 +21,7 @@ pub enum Item {
     Verify,
     Child,
     Eval,
+    Browser,
     Edit,
     Move,
     Dep,
@@ -33,13 +34,14 @@ pub enum Item {
     Delete,
 }
 
-const ALL: [Item; 16] = [
+const ALL: [Item; 17] = [
     Item::Start,
     Item::Stop,
     Item::Rerun,
     Item::Verify,
     Item::Child,
     Item::Eval,
+    Item::Browser,
     Item::Edit,
     Item::Move,
     Item::Dep,
@@ -62,6 +64,7 @@ impl Item {
             Self::Verify => "验收（跑 verifier）",
             Self::Child => "加子任务…",
             Self::Eval => "Eval（模型试验）…",
+            Self::Browser => "打开浏览器",
             Self::Edit => "编辑标题、brief、验收、模型…",
             Self::Move => "移到别的任务下…",
             Self::Dep => "设依赖：哪个先做…",
@@ -86,6 +89,7 @@ impl Item {
             Self::Verify => 'v',
             Self::Child => 'n',
             Self::Eval => 't',
+            Self::Browser => 'w',
             Self::Edit => 'e',
             Self::Move => 'm',
             Self::Dep => 'l',
@@ -109,6 +113,7 @@ impl Item {
             Self::Verify => "verify",
             Self::Child => "child",
             Self::Eval => "eval",
+            Self::Browser => "browser",
             Self::Edit => "edit",
             Self::Move => "move",
             Self::Dep => "dep",
@@ -132,7 +137,7 @@ impl Item {
     #[must_use]
     pub const fn group(self) -> u8 {
         match self {
-            Self::Start | Self::Stop | Self::Rerun | Self::Verify | Self::Eval => 0,
+            Self::Start | Self::Stop | Self::Rerun | Self::Verify | Self::Eval | Self::Browser => 0,
             Self::Child | Self::Edit | Self::Move | Self::Dep => 1,
             Self::Done | Self::Blocked | Self::Cancel | Self::Reopen => 2,
             Self::Archive | Self::ArchiveForce | Self::Delete => 3,
@@ -227,7 +232,7 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
     } else if !closed(n) {
         items.push(Item::Start);
     }
-    items.extend([Item::Rerun, Item::Verify, Item::Eval]);
+    items.extend([Item::Rerun, Item::Verify, Item::Eval, Item::Browser]);
     items.extend([Item::Child, Item::Edit, Item::Move, Item::Dep]);
     if closed(n) {
         items.push(Item::Reopen);

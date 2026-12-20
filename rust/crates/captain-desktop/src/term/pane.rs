@@ -26,11 +26,14 @@ use super::keys::{self, Key, KeyPress, Modes, Mods};
 use super::mouse::{self, Button, Wheel};
 use super::palette::Palette;
 use super::perf::Samples;
+use super::reconnect;
 use super::search::Search;
 use super::source::Source;
+use crate::ui::menu::MenuExt as _;
 
 mod find;
 mod links;
+mod menu;
 
 /// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
@@ -72,6 +75,8 @@ pub struct Shared {
     pub link: Option<Match>,
     /// The program's last OSC 52 text, until the pane hands it to the clipboard.
     clipboard: Option<String>,
+    /// The run attached again after the daemon dropped it (`reconnect.rs`).
+    swaps: Option<std::sync::mpsc::Receiver<Source>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -91,17 +96,14 @@ impl Shared {
         };
         match connect(cols, rows) {
             Ok((source, rx)) => {
+                let plan = source.plan();
                 self.source = Some(source);
                 let tx = self.events.clone();
+                let (swap, swaps) = std::sync::mpsc::channel();
+                self.swaps = Some(swaps);
                 let _ = std::thread::Builder::new()
                     .name("pane-events".into())
-                    .spawn(move || {
-                        while let Ok(ev) = rx.recv() {
-                            if tx.send_blocking(ev).is_err() {
-                                return;
-                            }
-                        }
-                    });
+                    .spawn(move || reconnect::forward(rx, &tx, &swap, plan, (cols, rows)));
             }
             Err(e) => self.status = Some(e),
         }
@@ -180,6 +182,7 @@ impl TermPane {
             search: Search::default(),
             link: None,
             clipboard: None,
+            swaps: None,
         }));
         let pump = Self::pump(rx, cx);
         Self {
@@ -202,6 +205,12 @@ impl TermPane {
                 let more = this.update(cx, |pane, cx| {
                     let started = Instant::now();
                     let mut sh = pane.shared.borrow_mut();
+                    // A new source arrives before its first snapshot, on the same thread.
+                    if let Some(source) = sh.swaps.as_ref().and_then(|s| s.try_recv().ok()) {
+                        // A resumed run has a new id: the header and the input box follow it.
+                        pane.label = source.label();
+                        sh.source = Some(source);
+                    }
                     let mut parsed = sh.apply(first);
                     while started.elapsed() < PARSE_BUDGET {
                         match arx.try_recv() {
@@ -265,7 +274,9 @@ impl TermPane {
         if let Some(bytes) = keys::encode(&press, sh.modes()) {
             sh.send_typed(&bytes);
             drop(sh);
-            cx.stop_propagation();
+            if !shows_ime_the_key(&press) {
+                cx.stop_propagation();
+            }
             cx.notify();
         }
     }
@@ -374,6 +385,7 @@ impl Shared {
             TermEvent::Snapshot { data, cols, rows } => {
                 // A fresh screen at the daemon's size; the next layout resizes it to ours.
                 self.screen = Screen::new(cols, rows, SCROLLBACK);
+                self.status = None;
                 let _ = self.screen.write(&data);
                 return data.len();
             }
@@ -403,6 +415,16 @@ impl Shared {
 
 /// GPUI's keystroke as our platform-free key press. Option is Alt (Meta), as Claude Code expects
 /// for its Alt shortcuts; typing accented letters with Option goes through the input box.
+/// Shift + Enter is left unhandled after we send it, so GPUI also hands the event to the input
+/// method: an IME that toggles Chinese/English on a lone Shift tap (Sogou) otherwise sees only
+/// Shift go down and up and flips to English after every Shift+Enter newline. With nothing
+/// composing the IME answers with a command selector GPUI drops, so the key is not sent twice.
+/// Shift+Tab stays ours: going on, it would reach the window's focus-previous binding.
+fn shows_ime_the_key(press: &KeyPress) -> bool {
+    let m = press.mods;
+    m.shift && !m.ctrl && !m.alt && !m.cmd && press.key == Key::Enter
+}
+
 fn to_press(ev: &KeyDownEvent) -> Option<KeyPress> {
     let k = &ev.keystroke;
     let m = k.modifiers;
@@ -480,6 +502,7 @@ impl Render for TermPane {
         let this = cx.entity();
         let find = self.render_find(cx);
         let pointer = self.shared.borrow().link.is_some();
+        let (menu, pick) = (self.menu(), Self::menu_pick(cx));
         div()
             .id("term-pane")
             .test_support()
@@ -506,6 +529,7 @@ impl Render for TermPane {
                 .size_full(),
             )
             .children(find)
+            .captain_menu(menu, pick)
     }
 }
 
@@ -565,7 +589,9 @@ impl EntityInputHandler for TermPane {
     ) {
         let mut sh = self.shared.borrow_mut();
         sh.marked = None;
-        if !text.is_empty() {
+        // A lone control character is the echo of a key `key_down` already sent and showed the
+        // input method (`shows_ime_the_key`); sending it again would press Enter twice.
+        if !text.is_empty() && !text.chars().all(char::is_control) {
             // Committed input-method text (pinyin → 中文) and plain typing that went through the
             // input method: the program sees it as typed characters.
             sh.send_typed(&keys::paste(text, false));

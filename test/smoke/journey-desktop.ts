@@ -5,8 +5,8 @@
 // (where it is, its signature, its build hash).
 //
 // The journey follows the desktop lines as they land (g1-lines.md "S"): a step whose page is not on
-// main yet is skipped with that reason, not failed. Today: open → frame → connected → daemon restart
-// → reconnected.
+// main yet is skipped with that reason, not failed. Today: open → frame → connected →
+// daemon restart → reconnected → new task.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -31,6 +31,8 @@ export interface DesktopDeps {
   env: NodeJS.ProcessEnv;
   /** Stops and starts the run's daemon; resolves with what it did. */
   restartDaemon: () => Promise<string>;
+  /** The run's `capi` (its fake HOME and Captain home). */
+  capi: (args: readonly string[]) => Promise<string>;
   /** The run hands this pid to its slot, which kills it on release. */
   ownProcess: (pid: number) => void;
   log: (line: string) => void;
@@ -139,7 +141,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
           );
         // The title bar shows `connection` only while the store is not connected.
         const deadline = Date.now() + 20_000;
-        while ((await driver.send('find id:connection')).ok) {
+        while (await driver.present('id:connection')) {
           if (Date.now() > deadline)
             throw new Error('still not connected to the daemon after 20 s');
           await new Promise((r) => setTimeout(r, 500));
@@ -167,7 +169,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
           sawNotice ? 'saw the reconnecting notice' : 'the restart was too quick to see the notice',
         );
         const deadline = Date.now() + 30_000;
-        while ((await dr.send('find id:connection')).ok) {
+        while (await dr.present('id:connection')) {
           if (Date.now() > deadline) throw new Error('did not reconnect within 30 s');
           await new Promise((r) => setTimeout(r, 500));
         }
@@ -175,15 +177,57 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       },
     );
 
-    // Next, as the lines land (g1-lines.md): new task with ⌘N (N), Needs-you card → allow (H),
-    // the agent's terminal on the task page (P/T), task done (P). Each needs its page's element ids.
+    const newTask = {
+      id: 'desktop-new-task',
+      journey: JOURNEY,
+      title: 'Open New task (⌘N or the sidebar), fill it in, "直接跑", submit',
+      expect:
+        'The app has left the New task form for the new task (its page, or a placeholder titled 任务), and the evidence shows `capi task tree` listing the title typed into the form.',
+    };
+    const dr = driver;
+    if (!rec.passed('desktop-open') || dr === undefined) {
+      rec.skip(newTask, 'needs desktop-open');
+    } else {
+      await dr.send('key cmd-n');
+      if (!(await dr.waitFor('id:new-task-title', 3_000)) && (await dr.present('id:sidebar-new')))
+        await dr.send('click id:sidebar-new');
+      if (!(await dr.waitFor('id:new-task-title', 3_000))) {
+        rec.pending(newTask, 'neither ⌘N nor the sidebar opens the New task page yet (lines F/H)');
+      } else {
+        await rec.step(newTask, ['desktop-open'], async (ctx) => {
+          const title = `Desktop smoke ${String(Date.now() % 100_000)}`;
+          await dr.must('click id:new-task-title');
+          await dr.must(`type ${title}`);
+          await dr.must('click id:mode-run');
+          if (await dr.present('id:repo-workspace')) await dr.must('click id:repo-workspace');
+          await dr.must('click id:new-task-brief');
+          await dr.must('type Reply with the single word done. Do not edit any file.');
+          await dr.must('click id:new-task-acceptance');
+          await dr.must('type The reply is the word done.');
+          await dr.must('click id:new-task-submit');
+          // Leaving the form is the page's own success signal (it routes to the new task).
+          const deadline = Date.now() + 20_000;
+          while (await dr.present('id:new-task-title')) {
+            if (await dr.present('id:new-task-failure'))
+              throw new Error('the form shows new-task-failure');
+            if (Date.now() > deadline) throw new Error('still on the New task form after 20 s');
+            await new Promise((r) => setTimeout(r, 500));
+          }
+          const tree = await d.capi(['task', 'tree']);
+          ctx.note(`$ capi task tree\n${tree}`);
+          if (!tree.includes(title)) throw new Error(`capi task tree does not list "${title}"`);
+        });
+      }
+    }
+
+    // Next, as the lines land (g1-lines.md): Needs-you card → allow (H), the agent's terminal on
+    // the task page (P/T), task done (P). Each needs its page's element ids .
     for (const [id, title, line] of [
-      ['desktop-new-task', 'Create a task with ⌘N and start it', 'N'],
       ['desktop-needs-you', 'Answer a permission card in Needs you', 'H'],
       ['desktop-task-terminal', 'Watch the worker in the task page terminal', 'P/T'],
       ['desktop-task-done', 'The task finishes and shows as done', 'P'],
     ] as const) {
-      rec.skip(
+      rec.pending(
         { id, journey: JOURNEY, title, expect: '-' },
         `line ${line}'s page is not wired into the desktop journey yet`,
       );

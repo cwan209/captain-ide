@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use captain_adapters::{AgentEvent, Approvals, BlockedKind, RawSignal, RunContext};
-use captain_core::{AskKind, Confidence, Run, RunRole, RunState, UpdateRunParams, UsageParams};
+use captain_core::{
+    AgentStatus, AskKind, Confidence, Run, RunRole, RunState, UpdateRunParams, UsageParams,
+};
 use serde_json::Value;
 
 use super::super::reduce::state_after;
@@ -161,6 +163,12 @@ impl Runs {
                 self.close_stale_permissions(&id, "answered in the terminal", Some(event));
             }
             match event {
+                // Claude 2.1.353's network prompt no longer blocks: it ends the turn and reports
+                // done over OSC 7501, and an ask filed now would never close (Mac mini 12/20).
+                AgentEvent::Blocked {
+                    kind: BlockedKind::Network,
+                    ..
+                } if run.agent_status.is_some_and(|s| s != AgentStatus::Blocked) => {}
                 AgentEvent::Blocked {
                     kind: BlockedKind::Network,
                     detail,

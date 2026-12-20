@@ -1,0 +1,376 @@
+//! The connectors page drawn with gpui-kit: one row per connector with its status, tools and
+//! roles, a right-click menu (登录 L, 工具 T, 移除 D with confirmation), the pending sign-in's
+//! address with a paste box for a browser elsewhere, and an add form. Decisions live in `page.rs`.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use captain_client::CallOptions;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, Context, Entity, SharedString, Task, TestSupportExt as _, Window,
+    div, px,
+};
+use serde_json::json;
+
+use super::{Act, Conn, Page, ROLES, Status, parse_list};
+use crate::app::nav;
+use crate::app::routes::Route;
+use crate::ui::menu::{Menu, MenuExt as _};
+use crate::ui::tone::Tone;
+use crate::views::{Call, failed};
+
+pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| ConnectorsPage::new(window, cx)).into()
+}
+
+#[allow(missing_debug_implementations)] // holds GPUI entities
+pub struct ConnectorsPage {
+    pub page: Page,
+    tools: Entity<InputState>,
+    paste: Entity<InputState>,
+    add_name: Entity<InputState>,
+    add_url: Entity<InputState>,
+    loaded: Instant,
+    /// Reads the list again while a sign-in is pending; dropped with the page.
+    _ticker: Task<()>,
+}
+
+impl ConnectorsPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = |hint: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(hint))
+        };
+        let ticker = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let Ok(()) = this.update(cx, |p, cx| {
+                    if p.page.wants_reload(p.loaded, Instant::now()) {
+                        Self::reload(cx);
+                    }
+                }) else {
+                    return;
+                };
+            }
+        });
+        let page = Self {
+            page: Page::default(),
+            tools: input(
+                "允许的工具，逗号或空格分开；留空 = 不允许任何工具",
+                window,
+                cx,
+            ),
+            paste: input(
+                "在别的设备登录的话，把登录后浏览器地址栏的地址粘贴到这里",
+                window,
+                cx,
+            ),
+            add_name: input("名字，如 jira", window, cx),
+            add_url: input("https://…（MCP 服务器地址）", window, cx),
+            loaded: Instant::now(),
+            _ticker: ticker,
+        };
+        Self::reload(cx);
+        page
+    }
+
+    fn reload(cx: &mut Context<Self>) {
+        let store = nav::store(cx);
+        let task = store
+            .read(cx)
+            .call("connector.list", &json!({}), &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let r = task.await.and_then(|v| parse_list(&v));
+            let _ = this.update(cx, |p, cx| {
+                p.loaded = Instant::now();
+                match r {
+                    Ok(items) => p.page.set(items),
+                    Err(e) => p.page.notice = Some((failed("读连接器", &e), true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Runs an action: its call, then the answer, then a fresh list.
+    pub fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        let call: Call = self.page.act(act);
+        let opts = CallOptions {
+            confirmed: call.confirmed,
+            ..CallOptions::default()
+        };
+        let store = nav::store(cx);
+        let task = store.read(cx).call(call.method, &call.params, &opts, cx);
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |p, cx| {
+                if let Some(url) = p.page.answer(r, Instant::now()) {
+                    open_url(&url);
+                }
+                Self::reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn select(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.page.selected = Some(name.to_owned());
+        let tools = self
+            .page
+            .current()
+            .map(|c| c.auto_approve.join(", "))
+            .unwrap_or_default();
+        self.tools
+            .update(cx, |s, cx| s.set_value(tools, window, cx));
+        cx.notify();
+    }
+
+    fn menu() -> Menu {
+        Menu::new()
+            .item("login", "登录", Some('l'))
+            .item("tools", "改允许的工具", Some('t'))
+            .separator()
+            .item("remove", "移除", Some('d'))
+            .confirm("确定移除这个连接器？它的登录也会删掉。")
+    }
+
+    fn row(&self, c: &Conn, cx: &mut Context<Self>) -> AnyElement {
+        let name = c.name.clone();
+        let on = self.page.selected.as_deref() == Some(name.as_str());
+        let tone = match c.status() {
+            Status::Connected => Tone::Success,
+            Status::NeedsLogin | Status::Error => Tone::NeedsYou,
+        };
+        let weak = cx.entity().downgrade();
+        let pick_name = name.clone();
+        let pick: crate::ui::menu::Pick = Rc::new(move |id, window, cx| {
+            let n = pick_name.clone();
+            let _ = weak.update(cx, |p, cx| match id {
+                "login" => p.act(Act::Login(n), cx),
+                "tools" => {
+                    p.select(&n, window, cx);
+                    p.tools.update(cx, |s, cx| s.focus(window, cx));
+                }
+                "remove" => p.act(Act::Remove(n), cx),
+                _ => {}
+            });
+        });
+        let mut roles = h_flex().gap_1();
+        for role in ROLES {
+            let has = c.roles.iter().any(|r| r == role);
+            let n = name.clone();
+            roles = roles.child(
+                Button::new(SharedString::from(format!("role-{name}-{role}")))
+                    .compact()
+                    .label(role)
+                    .when(has, ButtonVariants::primary)
+                    .aria_selected(has)
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        p.act(Act::ToggleRole(n.clone(), role), cx);
+                    })),
+            );
+        }
+        let sel = name.clone();
+        h_flex()
+            .id(SharedString::from(format!("conn-{name}")))
+            .test_support()
+            .aria_label(SharedString::from(name.clone()))
+            .w_full()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .when(on, |d| d.bg(Tone::Selected.hsla(cx)))
+            .on_click(cx.listener(move |p, _, window, cx| p.select(&sel, window, cx)))
+            .child(
+                div()
+                    .w(px(120.))
+                    .text_color(Tone::Text.hsla(cx))
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("status-{name}")))
+                    .test_support()
+                    .aria_label(SharedString::from(c.status_text()))
+                    .w(px(220.))
+                    .text_color(tone.hsla(cx))
+                    .child(c.status_text()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(c.tools_text()),
+            )
+            .child(roles)
+            .child(
+                Button::new(SharedString::from(format!("login-{name}")))
+                    .label(if c.status() == Status::Connected {
+                        "重新登录"
+                    } else {
+                        "登录"
+                    })
+                    .on_click(cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx))),
+            )
+            .captain_menu(Rc::new(Self::menu()), pick)
+            .into_any_element()
+    }
+
+    fn detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = v_flex().gap_2();
+        if let Some(c) = self.page.current() {
+            let name = c.name.clone();
+            col = col
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(format!("{} · {}", c.name, c.url)),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.tools).id("tools-input")),
+                        )
+                        .child(
+                            Button::new("tools-save")
+                                .label("保存工具")
+                                .on_click(cx.listener(move |p, _, _, cx| {
+                                    let text = p.tools.read(cx).value().to_string();
+                                    p.act(Act::SetTools(name.clone(), text), cx);
+                                })),
+                        ),
+                );
+        }
+        if let Some(pending) = &self.page.pending {
+            col = col
+                .child(
+                    div()
+                        .id("pending-url")
+                        .test_support()
+                        .aria_label(SharedString::from(pending.url.clone()))
+                        .text_xs()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(format!("{} 的登录页：{}", pending.name, pending.url)),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.paste).id("paste-input")),
+                        )
+                        .child(
+                            Button::new("paste-done")
+                                .label("完成登录")
+                                .on_click(cx.listener(|p, _, _, cx| {
+                                    let url = p.paste.read(cx).value().to_string();
+                                    if !url.trim().is_empty() {
+                                        p.act(Act::Complete(url), cx);
+                                    }
+                                })),
+                        ),
+                );
+        }
+        col.into_any_element()
+    }
+
+    fn add_form(&self, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(160.))
+                    .child(Input::new(&self.add_name).id("add-name")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .child(Input::new(&self.add_url).id("add-url")),
+            )
+            .child(
+                Button::new("add")
+                    .label("添加")
+                    .on_click(cx.listener(|p, _, _, cx| {
+                        let name = p.add_name.read(cx).value().to_string();
+                        let url = p.add_url.read(cx).value().to_string();
+                        if !name.trim().is_empty() && !url.trim().is_empty() {
+                            p.act(Act::Add { name, url }, cx);
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for ConnectorsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = self.page.items.clone();
+        let mut list = v_flex().id("connector-list").w_full();
+        if items.is_empty() {
+            list = list.child(
+                div()
+                    .p_3()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child("还没有连接器。在下面添加一个 MCP 服务器（如 Jira、Slack）。"),
+            );
+        }
+        for c in &items {
+            list = list.child(self.row(c, cx));
+        }
+        let notice = self.page.notice.clone().map(|(text, bad)| {
+            div()
+                .id("notice")
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .text_sm()
+                .text_color(if bad { Tone::NeedsYou } else { Tone::Muted }.hsla(cx))
+                .child(text)
+        });
+        v_flex()
+            .id("connectors")
+            .size_full()
+            .overflow_y_scroll()
+            .p_6()
+            .gap_3()
+            .child(div().text_xl().text_color(Tone::Text.hsla(cx)).child("连接器"))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child("agent 通过 Captain 用这些 MCP 服务器；只允许列出的工具，其他一律拒绝。右键一行看全部操作。"),
+            )
+            .child(list)
+            .children(notice)
+            .child(self.detail(cx))
+            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child("添加连接器"))
+            .child(self.add_form(cx))
+    }
+}
+
+/// The sign-in page in the default browser on this Mac. No shell: the URL is one argument.
+fn open_url(url: &str) {
+    if !cfg!(target_os = "macos") || url.is_empty() {
+        return;
+    }
+    let _ = std::process::Command::new("open")
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
