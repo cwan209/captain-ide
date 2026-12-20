@@ -13,6 +13,12 @@ use crate::ui::tone::Tone;
 /// Lines shown per file before "…"; the whole patch is one click away in the code tab.
 const MAX_LINES: usize = 400;
 
+/// macOS has no font named "monospace": GPUI falls back to the proportional UI font there.
+#[cfg(target_os = "macos")]
+const MONO: &str = "Menlo";
+#[cfg(not(target_os = "macos"))]
+const MONO: &str = "monospace";
+
 pub(super) fn render(d: &DiffView, cx: &mut Context<TrialPage>) -> AnyElement {
     let mut col = v_flex().id("trial-diff").gap_2().child(
         h_flex()
@@ -90,7 +96,7 @@ pub(super) fn render(d: &DiffView, cx: &mut Context<TrialPage>) -> AnyElement {
                 };
                 file = file.child(
                     div()
-                        .font_family("monospace")
+                        .font_family(MONO)
                         .text_xs()
                         .whitespace_nowrap()
                         .when_some(bg, |d, t| d.bg(t.hsla(cx)))

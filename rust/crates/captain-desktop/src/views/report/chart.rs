@@ -115,7 +115,9 @@ fn axis(t: &Timeline, cx: &App) -> impl IntoElement {
     )
 }
 
-fn lane(r: &Report, i: usize, l: &Lane, cx: &App) -> impl IntoElement {
+/// `same_task`: the lane above is the same task's (a trial's variants, a rerun), so its title is
+/// left out and the caption (role · model) is what tells the lanes apart.
+fn lane(r: &Report, i: usize, l: &Lane, same_task: bool, cx: &App) -> impl IntoElement {
     let run = r.runs.iter().find(|x| x.run_id == l.run_id);
     let state = run.map_or("", |x| super::model::state_name(&x.state));
     #[allow(clippy::cast_precision_loss)]
@@ -165,7 +167,9 @@ fn lane(r: &Report, i: usize, l: &Lane, cx: &App) -> impl IntoElement {
                 .flex_none()
                 .pl(px(indent))
                 .pr_2()
-                .child(div().text_sm().truncate().child(title))
+                .when(!same_task, |d| {
+                    d.child(div().text_sm().truncate().child(title.clone()))
+                })
                 .child(muted(
                     format!("{}{}", l.caption, if l.live { " · 进行中" } else { "" }),
                     cx,
@@ -203,7 +207,10 @@ impl RenderOnce for ReportChart {
             .lanes
             .iter()
             .enumerate()
-            .map(|(i, l)| lane(r, i, l, cx).into_any_element())
+            .map(|(i, l)| {
+                let same = i > 0 && t.lanes[i - 1].task_id == l.task_id && l.task_id.is_some();
+                lane(r, i, l, same, cx).into_any_element()
+            })
             .collect();
         let hint_rows = hints(r);
         let hint_list = v_flex().gap_1().children(hint_rows.into_iter().map(|h| {
@@ -214,7 +221,8 @@ impl RenderOnce for ReportChart {
                         .text_color(if h.warn { Tone::Caution } else { Tone::Muted }.hsla(cx))
                         .child(if h.warn { "⚠" } else { "ℹ" }),
                 )
-                .child(div().text_sm().child(h.text))
+                // Long hints wrap instead of running off the page.
+                .child(div().flex_1().min_w(px(0.0)).text_sm().child(h.text))
                 .children(h.saving.map(|s| muted(format!("（{s}）"), cx)))
         }));
         v_flex()
