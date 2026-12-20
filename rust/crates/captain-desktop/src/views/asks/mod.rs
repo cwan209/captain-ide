@@ -1,0 +1,4 @@
+//! Needs you: the cards for what waits on the person, on Home and on a task's page. Platform-free:
+//! a card is data (what to show, which buttons, what each one calls); the GPUI view only draws it.
+
+pub mod wording;
