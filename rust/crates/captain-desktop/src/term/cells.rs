@@ -6,6 +6,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::search::Match;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use captain_mux::screen::Screen;
 
@@ -127,10 +128,38 @@ fn style_of(cell: &Cell, colors: &alacritty_terminal::term::color::Colors, p: &P
     }
 }
 
+/// Cells drawn differently on top of the program's own styling.
+#[derive(Debug, Default, Clone)]
+pub struct Marks {
+    pub found: Vec<Match>,
+    pub current: Option<Match>,
+    /// The link under the pointer (underlined).
+    pub link: Option<Match>,
+}
+
+impl Marks {
+    fn apply(&self, at: Point, style: &mut Style, p: &Palette) {
+        if self.current.as_ref().is_some_and(|m| m.contains(&at)) {
+            style.bg = p.found_current;
+        } else if self.found.iter().any(|m| m.contains(&at)) {
+            style.bg = p.found;
+        }
+        if self.link.as_ref().is_some_and(|m| m.contains(&at)) {
+            style.underline = true;
+        }
+    }
+}
+
 /// Reads the visible screen (scrollback view included). `show_cursor` is false for an unfocused
 /// pane or while composing with the input method (the preedit draws its own caret).
 #[must_use]
 pub fn frame(screen: &Screen, p: &Palette, show_cursor: bool) -> Frame {
+    frame_marked(screen, p, show_cursor, &Marks::default())
+}
+
+/// `frame`, with search matches and the hovered link drawn.
+#[must_use]
+pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Marks) -> Frame {
     let term = screen.term();
     let grid = term.grid();
     let colors = term.colors();
@@ -157,7 +186,9 @@ pub fn frame(screen: &Screen, p: &Palette, show_cursor: bool) -> Frame {
             }
             let wide = cell.flags.contains(Flags::WIDE_CHAR);
             let mut style = style_of(cell, colors, p);
-            if selection.is_some_and(|r| r.contains(Point::new(line, Column(x)))) {
+            let at = Point::new(line, Column(x));
+            marks.apply(at, &mut style, p);
+            if selection.is_some_and(|r| r.contains(at)) {
                 style.bg = p.selection;
             }
             let ch = if cell.c == '\0' { ' ' } else { cell.c };

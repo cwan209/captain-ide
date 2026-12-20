@@ -126,3 +126,28 @@ fn an_emoji_with_vs16_takes_the_blank_cell_after_it() {
     );
     assert_eq!(texts(&f, 0)[0], (0, 1, "\u{2764}\u{fe0f}".to_owned()));
 }
+
+#[test]
+fn marks_tint_matches_and_underline_the_link() {
+    use alacritty_terminal::index::{Column, Line, Point};
+    let p = Palette::default();
+    let s = screen(10, 1, "abcdef");
+    let at = |c| Point::new(Line(0), Column(c));
+    let marks = Marks {
+        found: vec![at(0)..=at(1), at(4)..=at(5)],
+        current: Some(at(4)..=at(5)),
+        link: Some(at(2)..=at(3)),
+    };
+    let f = frame_marked(&s, &p, false, &marks);
+    let runs = &f.lines[0];
+    let style_at = |col: u16| {
+        runs.iter()
+            .find(|r| r.col <= col && col < r.col + r.cells)
+            .unwrap()
+            .style
+    };
+    assert_eq!(style_at(0).bg, p.found);
+    assert_eq!(style_at(4).bg, p.found_current);
+    assert!(style_at(2).underline && !style_at(0).underline);
+    assert_eq!(style_at(7).bg, p.background);
+}
