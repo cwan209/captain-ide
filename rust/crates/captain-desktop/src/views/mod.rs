@@ -10,6 +10,7 @@ pub mod connectors;
 pub mod home;
 pub mod newtask;
 pub mod plan;
+pub mod report;
 pub mod settings;
 pub mod sidebar;
 pub mod status;
