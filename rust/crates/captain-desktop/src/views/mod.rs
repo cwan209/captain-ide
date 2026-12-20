@@ -1,4 +1,5 @@
-//! One directory per page (/mnt/project-files/desktop/g1-lines.md owns them by line). Each page
-//! keeps its platform-free logic buildable everywhere so Linux CI tests it.
+//! The app's pages. Each line owns its directory (/mnt/project-files/desktop/g1-lines.md); a page's
+//! data layer is platform-free so Linux CI tests it, its GPUI view builds where `app` does.
 
+pub mod code;
 pub mod plan;
