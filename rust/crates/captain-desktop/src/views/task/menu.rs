@@ -5,11 +5,13 @@
 //! single-key shortcut, and the TUI's one-line prompts become forms ([`Form`]).
 //!
 //! Platform-free on purpose: Linux CI tests every rule here; the GPUI menu only draws [`entries`]
-//! and hands the chosen [`Item`] on.
+//! and hands the chosen [`Item`] to [`calls::action`].
 
 use std::collections::HashSet;
 
 use crate::store::model::{Data, Node, Run};
+
+pub mod calls;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
@@ -30,6 +32,25 @@ pub enum Item {
     ArchiveForce,
     Delete,
 }
+
+const ALL: [Item; 16] = [
+    Item::Start,
+    Item::Stop,
+    Item::Rerun,
+    Item::Verify,
+    Item::Child,
+    Item::Eval,
+    Item::Edit,
+    Item::Move,
+    Item::Dep,
+    Item::Done,
+    Item::Blocked,
+    Item::Cancel,
+    Item::Reopen,
+    Item::Archive,
+    Item::ArchiveForce,
+    Item::Delete,
+];
 
 impl Item {
     #[must_use]
@@ -101,6 +122,12 @@ impl Item {
         }
     }
 
+    /// The entry a `ui::menu` pick names.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        ALL.into_iter().find(|i| i.id() == id)
+    }
+
     /// Entries are drawn in groups with a separator between them: run, plan, state, throw away.
     #[must_use]
     pub const fn group(self) -> u8 {
@@ -112,9 +139,9 @@ impl Item {
         }
     }
 
-    /// Drawn as a danger entry; never preselected.
+    /// Drawn as a destructive entry; never preselected.
     #[must_use]
-    pub const fn danger(self) -> bool {
+    pub const fn destructive(self) -> bool {
         matches!(self, Self::Delete | Self::ArchiveForce)
     }
 
