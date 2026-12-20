@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use captain_client::CallOptions;
+use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
@@ -226,6 +227,8 @@ impl PlanPage {
                 .into_any_element()
         } else {
             TextView::new(&self.doc)
+                // Task text is plain words, not HTML: `<name>` must show as written.
+                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
                 .selectable(true)
                 .on_selection_change(move |sel, _, cx| {
                     let range = sel
