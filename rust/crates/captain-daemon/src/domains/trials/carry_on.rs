@@ -10,10 +10,13 @@ use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::domains::trials::TrialFull;
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::domains::worktrees::DropCommitsParams;
-use captain_core::{TaskIntent, TrialCommands, TrialState, VerdictResult, VerdictStage};
+use captain_core::{
+    AskKind, CreateAskParams, TaskIntent, TrialCommands, TrialState, VerdictResult, VerdictStage,
+};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use crate::domains::git::{Worktrees, git_ok};
+use crate::run_control::short_id;
 use crate::store::Store;
 
 /// A pick can be changed only while the picked branch is still the task's own: once it was merged
@@ -194,4 +197,56 @@ pub async fn carry_on(
     };
     store.command_as("system", |c, ctx| c.task_update(ctx, &p))?;
     Ok(intent)
+}
+
+/// The pick stood but the task did not move on from it (12/20: only a log line said so, and the
+/// task sat as it was). A card in Needs you says what is left to do by hand.
+pub fn did_not_carry_on(store: &Store, task_id: &str, trial_id: &str, k: i64, err: &CaptainError) {
+    let task = short_id(task_id);
+    let p = CreateAskParams {
+        body: format!(
+            "Trial {} variant {k} was picked, but task {task} did not carry on from it: {}. Its branch holds the picked work; check the task (capi task get {task}) and set its intent yourself, or pick again.",
+            short_id(trial_id),
+            err.body.message
+        ),
+        task_id: Some(task_id.to_owned()),
+        kind: Some(AskKind::Stuck),
+        route_to: Some("user".into()),
+        ..CreateAskParams::default()
+    };
+    if let Err(e) = store.command_as("system", |c, ctx| c.ask_create(ctx, &p)) {
+        tracing::warn!(error = %e, "could not tell the person the task did not carry on");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::AskListParams;
+    use serde_json::json;
+
+    use super::*;
+    use crate::testkit;
+
+    #[test]
+    fn a_failed_carry_on_reaches_the_person() {
+        let rt = testkit::runtime();
+        let store = testkit::store(&rt);
+        let task = testkit::create(&store, json!({ "title": "Reverse" }));
+        let err = CaptainError::new(ErrorCode::Conflict, "version moved");
+        did_not_carry_on(&store, &task.id, "tr_01abcdef", 2, &err);
+        let asks = store
+            .query(|c| {
+                c.ask_list(&AskListParams {
+                    route_to: Some("user".into()),
+                    ..AskListParams::default()
+                })
+            })
+            .map(|p| p.items)
+            .unwrap_or_default();
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].kind, AskKind::Stuck);
+        assert_eq!(asks[0].task_id.as_deref(), Some(task.id.as_str()));
+        assert!(asks[0].body.contains("variant 2 was picked"));
+        assert!(asks[0].body.contains("version moved"));
+    }
 }
