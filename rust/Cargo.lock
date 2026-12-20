@@ -1208,6 +1208,7 @@ dependencies = [
  "captain-mux",
  "captain-protocol",
  "gpui-kit",
+ "serde",
  "serde_json",
  "unicode-width",
 ]
