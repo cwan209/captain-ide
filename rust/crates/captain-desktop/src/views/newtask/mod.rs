@@ -7,7 +7,7 @@
 pub mod flow;
 pub mod form;
 
-pub use flow::{Call, Flow, Step};
+pub use flow::{Flow, Step};
 pub use form::{Field, Form, Mode, NewTask, RepoChoice, Repos};
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::views::Call;
 
 const ID: &str = "t_0123456789abcdef0123456789abcdef";
 

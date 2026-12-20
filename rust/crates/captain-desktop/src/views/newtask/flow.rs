@@ -6,19 +6,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::form::{Field, NewTask, RepoChoice};
-
-/// One daemon call for the page to make.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Call {
-    pub method: &'static str,
-    pub params: Value,
-}
-
-impl Call {
-    fn new(method: &'static str, params: Value) -> Self {
-        Self { method, params }
-    }
-}
+use crate::views::Call;
 
 /// What happens next.
 #[derive(Debug, Clone, PartialEq)]
