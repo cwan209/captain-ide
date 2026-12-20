@@ -94,6 +94,8 @@ fn ended_run_replays_and_refuses_input(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert!(w.try_find("term-pane").is_some());
         assert!(w.try_find("term-empty").is_none());
+        // No daemon here: the replay says it could not read the run, and that the run ended.
+        assert_eq!(w.find("term-status").label(), Some("已结束"));
     });
     app.window(cx, |w, cx| {
         w.click("term-input", cx);

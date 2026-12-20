@@ -209,16 +209,20 @@ impl TaskPage {
             (Some((r, dir, ended, state)), _) => {
                 let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
                 let id = r.clone();
-                // An ended run has no pty to attach to: replay its last screen instead.
+                // An ended run has no pty to attach to: its pane is fed a replay of its last
+                // screen, loaded off the UI thread.
                 let connect: Connect = if ended {
-                    replay::connect(opts, id, state.0, state.1)
+                    Box::new(|_, _| Ok(Source::fed()))
                 } else {
+                    let opts = opts.clone();
                     Box::new(move |cols, rows| {
-                        opts.clone()
-                            .and_then(|o| Source::attach(&o, &id, cols, rows))
+                        opts.and_then(|o| Source::attach(&o, &id, cols, rows))
                     })
                 };
                 let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx));
+                if ended {
+                    Self::replay(&first, opts, r.clone(), state, cx);
+                }
                 let splits = cx.new(|_| {
                     TermSplits::new(first.clone()).with_factory(Box::new(move |_, cx| {
                         let argv = shell_in(&dir);
@@ -236,6 +240,29 @@ impl TaskPage {
             }
             (None, _) => self.pane = None,
         }
+    }
+
+    /// On the background executor rather than a thread of its own, so the replay reaches the pane
+    /// the same way in a headless test as in the app.
+    fn replay(
+        pane: &Entity<TermPane>,
+        opts: Result<ClientOptions, String>,
+        run: String,
+        (state, exit_code): (String, Option<i64>),
+        cx: &mut Context<Self>,
+    ) {
+        let load =
+            cx.background_spawn(async move { replay::load_or_say(opts, &run, &state, exit_code) });
+        let pane = pane.downgrade();
+        cx.spawn(async move |_, cx| {
+            let events = load.await;
+            let _ = pane.update(cx, |p, cx| {
+                for ev in events {
+                    p.feed(ev, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn fetch_links(&mut self, cx: &mut Context<Self>) {
