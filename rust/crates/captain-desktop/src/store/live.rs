@@ -1,0 +1,263 @@
+//! The connection to captaind behind the store: one thread that subscribes to events and refetches
+//! what they touch, as the TUI's `panel/store.rs` does. Any event of a kind refetches that kind's
+//! list, never patches it by hand, so a page can't drift from what the daemon derives (badges,
+//! display state). Pushed, never polled; reconnects by itself with backoff. No GPUI here.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use captain_client::{CallOptions, ClientOptions, Connection, Env};
+use captain_protocol::{Api, CaptainError, ErrorCode};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run};
+
+/// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
+const DEBOUNCE: Duration = Duration::from_millis(60);
+const TOPICS: [&str; 4] = ["task", "run", "ask", "captain"];
+
+/// The live connection, shared so calls go out on it.
+pub type Shared = Arc<Mutex<Option<Arc<Connection>>>>;
+pub type Reply = Result<Value, CaptainError>;
+
+#[derive(Debug)]
+pub struct Live {
+    /// A fresh copy of the whole cache after each change.
+    pub updates: async_channel::Receiver<Data>,
+    conn: Shared,
+}
+
+/// Which lists an event makes stale.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Dirty {
+    pub tree: bool,
+    pub runs: bool,
+    pub asks: bool,
+    pub captain: bool,
+    /// Counted in `bumps` only.
+    pub other: bool,
+}
+
+impl Dirty {
+    const ALL: Self = Self {
+        tree: true,
+        runs: true,
+        asks: true,
+        captain: true,
+        other: false,
+    };
+
+    /// Marks what `ev` touches and counts it in `bumps` (by entity and by type: comments, plans
+    /// and verdicts all arrive as `task` events) for pages that fetch their own data.
+    pub fn note(&mut self, ev: &Value, data: &mut Data) {
+        let entity = ev.get("entity").and_then(Value::as_str).unwrap_or("");
+        *data.bumps.entry(entity.to_owned()).or_default() += 1;
+        if let Some(t) = ev.get("type").and_then(Value::as_str) {
+            *data.bumps.entry(t.to_owned()).or_default() += 1;
+        }
+        self.other = true;
+        match entity {
+            "task" => self.tree = true,
+            // A run's state shows in its node's display state; Captain's run in its status.
+            "run" => {
+                self.runs = true;
+                self.tree = true;
+                self.captain = true;
+            }
+            "captain" => self.captain = true,
+            "ask" => {
+                self.asks = true;
+                self.tree = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Wait before reconnect attempt `n` (0-based): 0.5 s doubling to 8 s.
+#[must_use]
+pub fn backoff(n: u32) -> Duration {
+    Duration::from_millis(500u64.saturating_mul(1u64 << n.min(4)))
+}
+
+impl Live {
+    #[must_use]
+    pub fn start(env: Env) -> Self {
+        let (tx, rx) = async_channel::unbounded();
+        let conn: Shared = Arc::new(Mutex::new(None));
+        let shared = Arc::clone(&conn);
+        let _ = thread::Builder::new()
+            .name("store".into())
+            .spawn(move || run(&env, &tx, &shared));
+        Self { updates: rx, conn }
+    }
+
+    /// Sends a call; the answer arrives on the returned receiver.
+    pub fn call(
+        &self,
+        method: &str,
+        params: &Value,
+        opts: &CallOptions,
+    ) -> Result<std::sync::mpsc::Receiver<Reply>, CaptainError> {
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| CaptainError::new(ErrorCode::DaemonUnavailable, "还没连上 captaind"))?;
+        conn.start_call(method, params, opts)
+    }
+}
+
+fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
+    let mut data = Data::default();
+    let mut failures = 0;
+    loop {
+        match session(env, tx, shared, &mut data) {
+            Ok(()) => return, // the app went away
+            Err(e) => {
+                *shared.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                let changed = data.connected || data.error.as_deref() != Some(&e.body.message);
+                data.connected = false;
+                data.error = Some(e.body.message);
+                if changed && tx.send_blocking(data.clone()).is_err() {
+                    return;
+                }
+            }
+        }
+        thread::sleep(backoff(failures));
+        failures = failures.saturating_add(1);
+        if data.connected {
+            failures = 0;
+        }
+    }
+}
+
+/// One connection's life. `Ok` only when nobody listens any more.
+fn session(
+    env: &Env,
+    tx: &async_channel::Sender<Data>,
+    shared: &Shared,
+    data: &mut Data,
+) -> Result<(), CaptainError> {
+    let conn = Arc::new(Connection::connect(&ClientOptions::from_env(env)?)?);
+    let topics: Vec<String> = TOPICS.iter().map(|t| (*t).to_owned()).collect();
+    let sub = conn.subscribe(&topics, None)?;
+    *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&conn));
+    refresh(&conn, data, Dirty::ALL)?;
+    data.connected = true;
+    data.loaded = true;
+    data.error = None;
+    if tx.send_blocking(data.clone()).is_err() {
+        return Ok(());
+    }
+    let mut dirty = Dirty::default();
+    let mut since: Option<Instant> = None;
+    loop {
+        let wait = since.map_or(Duration::from_secs(3600), |s| {
+            DEBOUNCE.saturating_sub(s.elapsed())
+        });
+        match sub.events.recv_timeout(wait) {
+            Ok(ev) => {
+                dirty.note(&ev, data);
+                since.get_or_insert_with(Instant::now);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if dirty != Dirty::default() {
+                    refresh(&conn, data, dirty)?;
+                    if tx.send_blocking(data.clone()).is_err() {
+                        return Ok(());
+                    }
+                }
+                dirty = Dirty::default();
+                since = None;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(conn.closed().unwrap_or_else(|| {
+                    CaptainError::new(ErrorCode::DaemonUnavailable, "和 captaind 的连接断了")
+                }));
+            }
+        }
+    }
+}
+
+fn call<T: DeserializeOwned>(
+    conn: &Connection,
+    method: &str,
+    params: &Value,
+) -> Result<T, CaptainError> {
+    let v = conn.call(method, params, &CallOptions::default())?;
+    // External data: checked against the snapshot before it is trusted.
+    Api::get()?.check_result(method, &v)?;
+    serde_json::from_value(v)
+        .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{method}: {e}")))
+}
+
+fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), CaptainError> {
+    #[derive(serde::Deserialize)]
+    struct Tree {
+        nodes: Vec<Node>,
+        #[serde(default)]
+        deps: Vec<Dep>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Runs {
+        items: Vec<Run>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Asks {
+        trees: Vec<AskTree>,
+        loose: Vec<Ask>,
+    }
+    if dirty.tree {
+        let tree: Tree = call(conn, "task.tree", &json!({"depth": 32}))?;
+        data.nodes = tree.nodes;
+        data.deps = tree.deps;
+    }
+    if dirty.runs {
+        let runs: Runs = call(conn, "run.list", &json!({"limit": 500}))?;
+        data.runs = runs.items.into_iter().map(|r| (r.id.clone(), r)).collect();
+    }
+    if dirty.captain {
+        data.captain = Some(call::<Captain>(conn, "captain.status", &json!({}))?);
+    }
+    if dirty.asks {
+        let asks: Asks = call(conn, "ask.trees", &json!({"routeTo": "user"}))?;
+        data.ask_trees = asks.trees;
+        data.loose_asks = asks.loose;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_mark_what_to_refetch_and_count_bumps() {
+        let mut data = Data::default();
+        let mut d = Dirty::default();
+        d.note(&json!({"entity": "ask", "type": "ask.created"}), &mut data);
+        assert!(d.asks && d.tree && !d.runs);
+        d.note(
+            &json!({"entity": "task", "type": "comment.added"}),
+            &mut data,
+        );
+        assert_eq!(data.bumps.get("task"), Some(&1));
+        assert_eq!(data.bumps.get("comment.added"), Some(&1));
+        let mut w = Dirty::default();
+        w.note(&json!({"entity": "wiki"}), &mut data);
+        assert_eq!(
+            w,
+            Dirty {
+                other: true,
+                ..Dirty::default()
+            }
+        );
+        assert_eq!(backoff(0), Duration::from_millis(500));
+        assert_eq!(backoff(9), Duration::from_secs(8));
+    }
+}

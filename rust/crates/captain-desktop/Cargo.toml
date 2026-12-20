@@ -15,6 +15,7 @@ path = "src/main.rs"
 captain-client.workspace = true
 captain-mux.workspace = true
 captain-protocol.workspace = true
+async-channel = "2"
 serde.workspace = true
 serde_json.workspace = true
 unicode-width = "0.2"
@@ -26,7 +27,6 @@ alacritty_terminal = "0.26.0"
 # gpui-kit pins the gpui family (`links = "gpui"` allows one copy per build); bump both in one PR.
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dependencies]
 gpui-kit = "=1.0.0"
-async-channel = "2"
 
 [features]
 # gpui-kit's in-process UI driver (e2e scripts, screenshots). Debug builds only.
