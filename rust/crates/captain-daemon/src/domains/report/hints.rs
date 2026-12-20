@@ -19,6 +19,9 @@ pub struct RunView<'a> {
     pub run: &'a ReportRun,
     pub segs: &'a [Seg],
     pub task: Option<&'a Task>,
+    /// A trial variant's run (§21.2): variants run side by side on purpose, so a second one is
+    /// not rework (desktop acceptance 12/20).
+    pub trial: bool,
 }
 
 #[must_use]
@@ -308,6 +311,7 @@ fn rework(runs: &[RunView<'_>], out: &mut Vec<Hint>) {
     let mut by_task: HashMap<&str, Vec<&RunView<'_>>> = HashMap::new();
     for v in runs {
         if v.run.role == RunRole::Worker
+            && !v.trial
             && let Some(t) = v.run.task_id.as_deref()
         {
             by_task.entry(t).or_default().push(v);

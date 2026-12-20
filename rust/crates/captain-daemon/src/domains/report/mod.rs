@@ -116,10 +116,12 @@ impl Report {
             .collect();
         let views: Vec<RunView<'_>> = built
             .iter()
-            .map(|(r, segs)| RunView {
+            .zip(&inputs)
+            .map(|((r, segs), i)| RunView {
                 run: r,
                 segs,
                 task: r.task_id.as_deref().and_then(|id| by_id.get(id).copied()),
+                trial: i.run.trial_id.is_some(),
             })
             .collect();
         let hints = hints(&views, report_tasks.first());
