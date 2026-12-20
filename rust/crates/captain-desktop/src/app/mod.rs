@@ -2,6 +2,7 @@
 //! page registration list (`pages`). `captain-desktop --panes [RUN_ID…]` keeps G0's terminal-grid
 //! window as a debugging entry.
 
+pub mod args;
 pub mod routes;
 
 pub mod dock;
@@ -18,10 +19,9 @@ pub mod pages;
 mod panes;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub fn main() -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "--panes") {
-        return panes::main(&args[1..]);
+pub fn main(args: &[String]) -> std::process::ExitCode {
+    if let args::Launch::Panes(rest) = args::parse(args) {
+        return panes::main(&rest);
     }
     open_main_window();
     std::process::ExitCode::SUCCESS
