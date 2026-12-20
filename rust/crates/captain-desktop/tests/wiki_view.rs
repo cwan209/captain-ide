@@ -244,3 +244,12 @@ fn after_a_conflict_coming_back_or_cancelling_reads_the_page_again(cx: &mut Test
     assert_eq!(shows(&app, cx), before + 2);
     app.window(cx, |w, _| assert!(w.try_find("wiki-theirs").is_none()));
 }
+
+#[gpui_kit::test]
+fn the_breadcrumb_names_the_page_by_its_title(cx: &mut TestAppContext) {
+    // Opened by id (as the task page's links do): the crumb says the title, not the id.
+    let app = open(cx, Some(W2));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("crumb-2").label(), Some("新决定"));
+    });
+}
