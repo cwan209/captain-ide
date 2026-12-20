@@ -24,10 +24,16 @@ pub enum Tone {
     Selected,
     /// Keyboard focus ring and text selection.
     Focus,
-    /// An added line in a diff: blue, not green (green is success only).
+    /// An added line in a diff: a green tint. The one exception to green = success (Luke 12/20:
+    /// diffs stay red/green, as everywhere else); only as a line background, never on text.
     DiffAdd,
-    /// A removed line in a diff: amber with strikethrough, not red (red is needs-you only).
+    /// A removed line in a diff: a red tint, the same exception.
     DiffDelete,
+    /// Partly passed, over budget, worth a look but not waiting on the person. Amber.
+    Caution,
+    /// Categories in a chart or timeline (LLM / tool / sub-agent / waiting / Captain / idle):
+    /// six hues, none red or green, `Series(n % 6)`.
+    Series(u8),
 }
 
 impl Tone {
@@ -60,8 +66,17 @@ mod paint {
                 Self::Surface => t.secondary,
                 Self::Selected => t.foreground.opacity(0.08),
                 Self::Focus => t.ring,
-                Self::DiffAdd => t.blue.opacity(0.22),
-                Self::DiffDelete => t.yellow.opacity(0.22),
+                Self::DiffAdd => t.success.opacity(0.18),
+                Self::DiffDelete => t.danger.opacity(0.18),
+                Self::Caution => t.warning,
+                Self::Series(n) => match n % 6 {
+                    0 => t.blue,
+                    1 => t.cyan,
+                    2 => t.magenta,
+                    3 => t.yellow,
+                    4 => t.blue_light,
+                    _ => t.muted_foreground,
+                },
             }
         }
     }
