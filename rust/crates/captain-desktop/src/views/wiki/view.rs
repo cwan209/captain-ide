@@ -145,10 +145,11 @@ impl WikiView {
             "wiki.show",
             &json!({"id": slug}),
             cx,
-            |this, reply, cx| match reply.and_then(shown) {
+            move |this, reply, cx| match reply.and_then(shown) {
                 Ok(s) => {
                     let body = super::model::readable_body(&s.page.body);
                     this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
+                    remember_title(&slug, &s.page.summary.title, cx);
                     this.shown = Some(s);
                 }
                 Err(e) => this.error = Some(e.body.message.into()),
@@ -462,6 +463,8 @@ impl Render for WikiView {
             .child(
                 v_flex()
                     .flex_1()
+                    // Without it the column takes the title's width and a long title is cut.
+                    .min_w_0()
                     .h_full()
                     .children(
                         self.error
@@ -543,4 +546,27 @@ fn links_view(links: &[super::model::Link], cx: &App) -> Vec<gpui_kit::AnyElemen
         })
         .map(IntoElement::into_any_element)
         .collect()
+}
+
+/// Page titles by the route's slug or id, for the breadcrumb: the route alone has no title.
+#[derive(Debug, Default)]
+pub struct Titles(std::collections::HashMap<String, String>);
+
+impl gpui_kit::Global for Titles {}
+
+impl Titles {
+    /// The title of the page a `Wiki { slug }` route shows, once it has been read.
+    #[must_use]
+    pub fn of(slug: &str, cx: &App) -> Option<String> {
+        cx.try_global::<Self>().and_then(|t| t.0.get(slug).cloned())
+    }
+}
+
+fn remember_title(slug: &str, title: &str, cx: &mut App) {
+    let titles = cx.default_global::<Titles>();
+    if titles.0.get(slug).map(String::as_str) != Some(title) {
+        titles.0.insert(slug.to_owned(), title.to_owned());
+        // The title bar reads it on its next paint.
+        cx.refresh_windows();
+    }
 }

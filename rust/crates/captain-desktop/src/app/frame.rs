@@ -67,7 +67,17 @@ impl Frame {
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let data = self.store.read(cx).data();
         let route = self.nav.read(cx).current().clone();
-        let crumbs = route.crumbs(data);
+        let mut crumbs = route.crumbs(data);
+        // A wiki page's last crumb is its title once the page has been read.
+        if let (Route::Wiki { slug: Some(s) }, Some(last)) = (&route, crumbs.last_mut())
+            && let Some(t) = crate::views::wiki::view::Titles::of(s, cx)
+        {
+            last.0 = if t.chars().count() > 24 {
+                format!("{}…", t.chars().take(24).collect::<String>())
+            } else {
+                t
+            };
+        }
         let waiting = data.asks().count();
         let offline =
             (!data.connected).then(|| crate::store::notice::offline(data.error.as_deref()));
