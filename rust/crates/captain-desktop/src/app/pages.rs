@@ -17,6 +17,7 @@ use crate::ui::tone::Tone;
 pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     #[allow(clippy::match_single_binding)] // grows one arm per page line
     match route {
+        Route::Connectors => crate::views::connectors::view::page(route, window, cx),
         Route::NewTask => crate::views::newtask::page::page(route, window, cx),
         _ => cx.new(|_| Placeholder(title(route).into())).into(),
     }
