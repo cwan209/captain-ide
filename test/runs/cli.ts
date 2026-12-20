@@ -7,7 +7,8 @@
 //   node test/runs/cli.ts gc          # clean up runs whose owner died
 //
 // `acquire` prints shell assignments; the slot is held for as long as --pid lives (the calling
-// shell), so a crashed script frees it by itself. `release` removes the run's files (reports stay).
+// shell), so a crashed script frees it by itself. `release` stops the run's foreground daemon and
+// removes the run's files (reports stay).
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -19,6 +20,7 @@ import {
   launchdLabel,
   listRuns,
   type Exclusive,
+  stopRunDaemon,
 } from './runs.ts';
 
 const { values, positionals } = parseArgs({
@@ -62,6 +64,7 @@ async function main(): Promise<number> {
     case 'release': {
       if (arg === undefined || !/^[0-9a-z]{6}$/.test(arg)) throw new Error('release <run id>');
       const root = values.root;
+      err(`runs: ${arg}: ${await stopRunDaemon(join(root, arg))}`);
       for (const l of listRuns(root))
         if (l.lock?.id === arg) rmSync(join(root, 'slots', `${l.slot}.lock`), { force: true });
       rmSync(join(root, arg), { recursive: true, force: true });

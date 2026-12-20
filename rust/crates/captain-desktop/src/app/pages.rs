@@ -16,10 +16,13 @@ use crate::ui::tone::Tone;
 /// The view for `route`'s slot.
 pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     match route {
+        Route::Home => crate::views::home::view::page(window, cx),
         Route::Artifacts => crate::views::artifacts::view::page(route, window, cx),
         Route::Connectors => crate::views::connectors::view::page(route, window, cx),
         Route::NewTask => crate::views::newtask::page::page(route, window, cx),
+        Route::Tree { .. } => crate::views::tree::page::page(route, window, cx),
         Route::Wiki { .. } => crate::views::wiki::view::page(route, window, cx),
+        Route::Settings => crate::views::settings::view::page(route, window, cx),
         _ => cx.new(|_| Placeholder(title(route).into())).into(),
     }
 }
