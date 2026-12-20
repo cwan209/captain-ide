@@ -100,7 +100,13 @@ fn a_terminal_only_permission_takes_the_terminal_over_and_says_why_first() {
     let d = data(vec![ask("a_1", Some("t_2"), "permission", &body)]);
     let c = card(&d, &d.loose_asks[0]);
     assert_eq!(c.kind, Kind::TerminalPermission);
-    assert!(c.body[0].ends_with(ANSWER_IN_TERMINAL));
+    assert_eq!(
+        c.body[0],
+        "Claude Code 在它自己的对话框里问。点「去终端回答」到它的终端里答。"
+    );
+    let late = format!("Bash: ls\n\nCaptain stopped waiting for a decision. {ANSWER_IN_TERMINAL}");
+    let d = data(vec![ask("a_2", Some("t_2"), "permission", &late)]);
+    assert!(card(&d, &d.loose_asks[0]).body[0].starts_with("等了太久没人处理"));
     assert_eq!(
         c.buttons[0].act,
         Act::TakeOver {
