@@ -504,6 +504,7 @@ async function smoke(startedAt: number): Promise<number> {
       socketDir: R().side,
       env: cliEnv(daemonEnv()),
       restartDaemon,
+      capi,
       ownProcess: (pid) => {
         R().ownProcess(pid);
       },
