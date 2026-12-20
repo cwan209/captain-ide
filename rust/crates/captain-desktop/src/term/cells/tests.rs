@@ -1,0 +1,91 @@
+use super::*;
+
+fn screen(cols: u16, rows: u16, bytes: &str) -> Screen {
+    let mut s = Screen::new(cols, rows, 100);
+    let _ = s.write(bytes.as_bytes());
+    s
+}
+
+fn texts(f: &Frame, row: usize) -> Vec<(u16, u16, String)> {
+    f.lines[row]
+        .iter()
+        .map(|r| (r.col, r.cells, r.text.clone()))
+        .collect()
+}
+
+#[test]
+fn same_style_cells_join_into_one_run() {
+    let f = frame(&screen(10, 2, "abc"), &Palette::default(), false);
+    assert_eq!(texts(&f, 0), vec![(0, 10, "abc       ".to_owned())]);
+}
+
+#[test]
+fn wide_glyphs_stand_alone_and_cover_two_cells() {
+    let f = frame(&screen(8, 1, "a中b😀"), &Palette::default(), false);
+    assert_eq!(
+        texts(&f, 0),
+        vec![
+            (0, 1, "a".to_owned()),
+            (1, 2, "中".to_owned()),
+            (3, 1, "b".to_owned()),
+            (4, 2, "😀".to_owned()),
+            (6, 2, "  ".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn box_drawing_is_its_own_run() {
+    let f = frame(&screen(6, 1, "a╭─╮b"), &Palette::default(), false);
+    let runs = &f.lines[0];
+    assert_eq!(runs[1].text, "╭─╮");
+    assert!(runs[1].boxes);
+    assert!(!runs[0].boxes && !runs[2].boxes);
+}
+
+#[test]
+fn colour_change_splits_runs_and_resolves_rgb() {
+    let p = Palette::default();
+    let f = frame(&screen(6, 1, "a\x1b[31mb\x1b[38;2;1;2;3mc"), &p, false);
+    let runs = &f.lines[0];
+    assert_eq!(runs[0].style.fg, p.foreground);
+    assert_eq!(runs[1].style.fg, p.indexed(1));
+    assert_eq!(runs[2].style.fg, Rgb { r: 1, g: 2, b: 3 });
+    // Bold red is bright red.
+    let f = frame(&screen(4, 1, "\x1b[1;31mx"), &p, false);
+    assert_eq!(f.lines[0][0].style.fg, p.indexed(9));
+    // Inverse swaps.
+    let f = frame(&screen(4, 1, "\x1b[7mx"), &p, false);
+    assert_eq!(f.lines[0][0].style.bg, p.foreground);
+}
+
+#[test]
+fn cursor_cell_breaks_the_run() {
+    let f = frame(&screen(6, 1, "abc\x1b[1;2H"), &Palette::default(), true);
+    assert_eq!(
+        texts(&f, 0),
+        vec![
+            (0, 1, "a".to_owned()),
+            (1, 1, "b".to_owned()),
+            (2, 4, "c   ".to_owned()),
+        ]
+    );
+    assert_eq!(f.cursor.map(|c| (c.col, c.row)), Some((1, 0)));
+    let hidden = frame(&screen(6, 1, "abc\x1b[?25l"), &Palette::default(), true);
+    assert_eq!(hidden.cursor, None);
+}
+
+#[test]
+fn palette_cube_and_greys() {
+    let p = Palette::default();
+    assert_eq!(p.indexed(16), Rgb { r: 0, g: 0, b: 0 });
+    assert_eq!(
+        p.indexed(231),
+        Rgb {
+            r: 255,
+            g: 255,
+            b: 255
+        }
+    );
+    assert_eq!(p.indexed(232), Rgb { r: 8, g: 8, b: 8 });
+}

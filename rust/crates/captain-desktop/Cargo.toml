@@ -1,0 +1,37 @@
+[package]
+name = "captain-desktop"
+description = "Captain.app: the native desktop client (GPUI), a socket client of captaind like capi."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "captain-desktop"
+path = "src/main.rs"
+
+[dependencies]
+captain-client.workspace = true
+captain-mux.workspace = true
+captain-protocol.workspace = true
+serde_json.workspace = true
+unicode-width = "0.2"
+# The same alacritty the mux's `Screen` wraps: the painter reads its grid cells.
+alacritty_terminal = "0.26.0"
+
+# GPUI only builds where the app runs (macOS), or on Linux when asked with
+# RUSTFLAGS="--cfg captain_desktop_linux": CI's Linux job compiles only the platform-free logic.
+# gpui-kit pins the gpui family (`links = "gpui"` allows one copy per build); bump both in one PR.
+[target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dependencies]
+gpui-kit = "=1.0.0"
+async-channel = "2"
+
+[features]
+# gpui-kit's in-process UI driver (e2e scripts, screenshots). Debug builds only.
+driver = ["gpui-kit/driver"]
+
+[dev-dependencies]
+
+[lints]
+workspace = true
