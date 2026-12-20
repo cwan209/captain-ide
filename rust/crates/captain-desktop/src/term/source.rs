@@ -23,6 +23,9 @@ pub enum Source {
     Local {
         pty: Arc<Mutex<Pty>>,
     },
+    /// No program: the owner feeds output with `TermPane::feed` (a recorded run's replay, tests).
+    /// Keys and resizes go nowhere.
+    Fed,
 }
 
 impl Source {
@@ -72,6 +75,13 @@ impl Source {
         Ok((Self::Local { pty }, rx))
     }
 
+    /// A source fed by its owner; the receiver never yields.
+    #[must_use]
+    pub fn fed() -> (Self, Receiver<TermEvent>) {
+        let (_tx, rx) = mpsc::channel();
+        (Self::Fed, rx)
+    }
+
     /// What the pane header shows.
     #[must_use]
     pub fn label(&self) -> String {
@@ -81,6 +91,7 @@ impl Source {
                 "local pid {}",
                 pty.lock().unwrap_or_else(PoisonError::into_inner).pid()
             ),
+            Self::Fed => "replay".to_owned(),
         }
     }
 
@@ -88,7 +99,7 @@ impl Source {
     pub fn run_id(&self) -> Option<&str> {
         match self {
             Self::Run { id, .. } => Some(id),
-            Self::Local { .. } => None,
+            Self::Local { .. } | Self::Fed => None,
         }
     }
 
@@ -103,6 +114,7 @@ impl Source {
                     .unwrap_or_else(PoisonError::into_inner)
                     .write(bytes);
             }
+            Self::Fed => {}
         }
     }
 
@@ -122,6 +134,7 @@ impl Source {
                     .unwrap_or_else(PoisonError::into_inner)
                     .resize(cols, rows);
             }
+            Self::Fed => {}
         }
     }
 }
