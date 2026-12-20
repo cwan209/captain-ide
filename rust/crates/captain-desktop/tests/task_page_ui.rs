@@ -183,6 +183,19 @@ fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
         "{text}"
     );
     app.window(cx, |w, _| assert!(w.try_find("task-notice").is_some()));
+    // Asked once: a second click sends nothing more (#638).
+    app.window(cx, |w, cx| w.click("task-plan-ask", cx));
+    let asks = app
+        .calls(cx)
+        .iter()
+        .filter(|c| c.method == "captain.send")
+        .count();
+    assert_eq!(asks, 1);
+    // The success notice goes by itself (#631).
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("task-notice").is_none()));
 }
 
 #[gpui_kit::test]

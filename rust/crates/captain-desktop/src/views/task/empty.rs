@@ -2,6 +2,7 @@
 //! task nobody started. A draft gets one primary action (#589): nothing plans a 先做计划 task by
 //! itself, Captain writes plans, so the button asks Captain to plan this tree.
 
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
@@ -56,8 +57,14 @@ pub fn plan_request(data: &Data, root: &Node) -> Call {
     }
 }
 
-/// The column's element; `on_plan` runs when the draft's button is pressed.
-pub fn view(empty: Empty, on_plan: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
+/// The column's element; `on_plan` runs when the draft's button is pressed, which is off once
+/// `asked`.
+pub fn view(
+    empty: Empty,
+    asked: bool,
+    on_plan: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
     let muted = Tone::Muted.hsla(cx);
     match empty {
         Empty::Queued => div()
@@ -82,8 +89,13 @@ pub fn view(empty: Empty, on_plan: impl Fn(&mut App) + 'static, cx: &App) -> Any
             .child(
                 div().child(
                     Button::new("task-plan-ask")
-                        .label("让 Captain 做计划")
+                        .label(if asked {
+                            "已请 Captain 做计划"
+                        } else {
+                            "让 Captain 做计划"
+                        })
                         .primary()
+                        .disabled(asked)
                         .on_click(move |_, _, cx| on_plan(cx)),
                 ),
             )
