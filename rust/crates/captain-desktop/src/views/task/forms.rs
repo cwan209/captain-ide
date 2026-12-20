@@ -30,7 +30,7 @@ pub fn rerun_title(d: &Data, n: &Node) -> &'static str {
     if matches!(n.intent.as_str(), "done" | "cancelled") {
         "重新打开，用这个模型重跑"
     } else if live_run(d, n).is_some() {
-        "停掉现在的 run，用这个模型重跑"
+        "停掉现在的运行，用这个模型重跑"
     } else {
         "用这个模型重跑"
     }

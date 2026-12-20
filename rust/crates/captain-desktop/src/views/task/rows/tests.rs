@@ -49,7 +49,7 @@ fn arrows_step_and_stop_at_the_ends() {
 #[test]
 fn terminal_title_has_model_state_context_and_cost() {
     let mut d = tree();
-    assert_eq!(terminal_title(&d, get(&d, "t_3")), "任务t_3 · 还没有 run");
+    assert_eq!(terminal_title(&d, get(&d, "t_3")), "任务t_3 · 还没有运行");
     d.nodes[3].display_state = "running".into();
     d.nodes[3].badges.own_cost_usd = 0.25;
     with_run(&mut d, "t_3", "r_1", "sonnet");

@@ -84,7 +84,7 @@ pub fn terminal_title(d: &Data, n: &Node) -> String {
                 parts.push(format!("ctx {c:.0}%"));
             }
         }
-        None => parts.push("还没有 run".to_owned()),
+        None => parts.push("还没有运行".to_owned()),
     }
     if n.badges.own_cost_usd > 0.0 {
         parts.push(usd(n.badges.own_cost_usd, n.badges.cost_is_estimate));

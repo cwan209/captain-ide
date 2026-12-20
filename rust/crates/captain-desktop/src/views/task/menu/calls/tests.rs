@@ -38,7 +38,7 @@ fn delete_previews_with_a_dry_run_unless_runs_must_stop_first() {
     with_run(&mut d, "t_4", "r_9", "haiku");
     let c = confirm(&d, get(&d, "t_2"), Item::Delete).unwrap_or_else(|| unreachable!());
     assert!(c.preview.is_none());
-    assert!(c.text.contains("先停掉 1 个 run"));
+    assert!(c.text.contains("先停掉 1 个运行"));
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn state_changes_write_the_intent_against_the_version() {
         calls[0].params,
         json!({"id": "t_3", "expectVersion": 3, "patch": {"intent": "done"}})
     );
-    assert!(calls[0].ok.contains("run 会被停掉"));
+    assert!(calls[0].ok.contains("运行会被停掉"));
     let Action::Calls(stop) = action(&d, get(&d, "t_3"), Item::Stop) else {
         unreachable!()
     };

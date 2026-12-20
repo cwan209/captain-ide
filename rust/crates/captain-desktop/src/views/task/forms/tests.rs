@@ -101,7 +101,7 @@ fn a_failure_stops_the_rest() {
     let step = s.answer(Err(&err("run r_1 already ended")));
     assert_eq!(
         step,
-        Step::Failed("停不下 run：run r_1 already ended".into())
+        Step::Failed("停不下运行：run r_1 already ended".into())
     );
     assert!(s.next().is_none(), "run.start is not sent");
 }

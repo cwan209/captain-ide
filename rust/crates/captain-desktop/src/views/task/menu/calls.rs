@@ -92,16 +92,16 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
     let count = subtree(d, &n.id).len();
     let lives = subtree_live_runs(d, n).len();
     let stops = if lives > 0 {
-        format!("，先停掉 {lives} 个 run")
+        format!("，先停掉 {lives} 个运行")
     } else {
         String::new()
     };
     match item {
-        Item::Stop => ask(format!("停掉「{t}」的 run？agent 会被打断。"), "停止"),
-        Item::Cancel if live => ask(format!("取消「{t}」？正在跑的 run 会被停掉。"), "取消任务"),
+        Item::Stop => ask(format!("停掉「{t}」的运行？agent 会被打断。"), "停止"),
+        Item::Cancel if live => ask(format!("取消「{t}」？正在进行的运行会被停掉。"), "取消任务"),
         Item::Cancel => ask(format!("取消「{t}」？"), "取消任务"),
         Item::Done if live => ask(
-            format!("把「{t}」标为完成？正在跑的 run 会被停掉。"),
+            format!("把「{t}」标为完成？正在进行的运行会被停掉。"),
             "标为完成",
         ),
         Item::Archive => ask(
@@ -141,7 +141,7 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
     let intent = |to: &str, ok: &str| {
         // The daemon stops a done or cancelled task's runs; say so, it surprised on the Mac mini.
         let stops = if live_run(d, n).is_some() && matches!(to, "done" | "cancelled") {
-            "，正在跑的 run 会被停掉"
+            "，正在进行的运行会被停掉"
         } else {
             ""
         };
@@ -158,7 +158,7 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
                 Call::new(
                     "run.stop",
                     json!({"id": r.id}),
-                    format!("已停止「{t}」的 run"),
+                    format!("已停止「{t}」的运行"),
                 )
                 .confirmed(),
             ])

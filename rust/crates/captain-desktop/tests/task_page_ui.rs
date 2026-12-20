@@ -51,7 +51,7 @@ fn right_click_start_calls_run_start(cx: &mut TestAppContext) {
     let app = open_task(cx, "t_b");
     let before = app.window(cx, |w, _| w.find("task-row-t_b").bounds());
     app.window(cx, |w, cx| w.right_click("task-row-t_b", cx));
-    app.window(cx, |w, cx| support::click_label(w, "启动 run", cx));
+    app.window(cx, |w, cx| support::click_label(w, "启动运行", cx));
     // The outcome shows in the tab bar; the tree row stays where the pointer was.
     app.window(cx, |w, _| {
         assert!(w.try_find("task-notice").is_some());

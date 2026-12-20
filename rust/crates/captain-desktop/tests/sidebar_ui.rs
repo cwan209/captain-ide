@@ -64,7 +64,7 @@ fn entries_go_to_their_pages(cx: &mut TestAppContext) {
 fn a_task_right_click_runs_the_shared_task_menu(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.window(cx, |w, cx| w.right_click("task-t_b", cx));
-    app.window(cx, |w, cx| support::click_label(w, "启动 run", cx));
+    app.window(cx, |w, cx| support::click_label(w, "启动运行", cx));
     let calls = app.calls(cx);
     assert_eq!(
         calls.last().map(|c| (c.method.clone(), c.params.clone())),

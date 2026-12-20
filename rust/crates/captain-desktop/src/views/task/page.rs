@@ -321,7 +321,7 @@ impl TaskPage {
 
     fn send_input(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(run) = self.pane.as_ref().map(|p| p.run.clone()) else {
-            self.notice = Some(("没有在跑的 run，消息没发出去".into(), Tone::Muted));
+            self.notice = Some(("没有正在运行的 agent，消息没发出去".into(), Tone::Muted));
             cx.notify();
             return;
         };
@@ -471,7 +471,7 @@ impl TaskPage {
                 .size_full()
                 .p_4()
                 .text_color(Tone::Muted.hsla(cx))
-                .child("还没有 run：右键任务 → 启动")
+                .child("还没有运行：右键任务 → 启动运行")
                 .into_any_element(),
         };
         h_flex()
