@@ -83,6 +83,7 @@ impl Cards {
             Act::Text(kind) => self.open_input(&c.ask_id, *kind, window, cx),
             Act::TakeOver { run, task } => {
                 let send = Send {
+                    after: None,
                     label: "接管终端".into(),
                     call: crate::views::Call::new(
                         "run.takeover",
@@ -159,6 +160,15 @@ impl Cards {
                     && let Some(to) = then
                 {
                     nav::go(to, cx);
+                }
+                if reply.is_ok()
+                    && let Some(after) = send.after.clone()
+                {
+                    // The ask the call answered: nothing more to say about it.
+                    this.store
+                        .read(cx)
+                        .call(after.method, &after.params, &CallOptions::default(), cx)
+                        .detach();
                 }
                 cx.notify();
             });
