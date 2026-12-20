@@ -20,6 +20,11 @@ export const TerminalFrameType = {
   lagged: 6,
   /** daemon → client: the run ended. Payload is UTF-8 JSON { state, exitCode }. */
   ended: 7,
+  /**
+   * client → daemon, since 1.26.0, only after an attach with `credit`: payload u32 BE, output bytes
+   * (snapshot screen bytes included) the client has finished with and may be sent again.
+   */
+  credit: 8,
 } as const;
 
 export type TerminalFrameKind = keyof typeof TerminalFrameType;
