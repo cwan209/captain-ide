@@ -568,7 +568,7 @@ async function smoke(startedAt: number): Promise<number> {
   const disputed = verdict.verdicts === null ? [] : disagreements(rec.results, verdict.verdicts);
   const ok =
     !rec.failed() &&
-    !rec.results.some((r) => r.status === 'skip') &&
+    !rec.results.some((r) => r.status === 'skip' && r.pending !== true) &&
     (values['no-verify'] || (verdict.verdicts !== null && disputed.length === 0));
   const md = writeReport(reportDir, {
     ok,

@@ -5,7 +5,12 @@
 import { createConnection, type Socket } from 'node:net';
 import { z } from 'zod';
 
-const Reply = z.looseObject({ ok: z.boolean(), error: z.string().optional() });
+const Reply = z.looseObject({
+  ok: z.boolean(),
+  error: z.string().optional(),
+  // `find` answers ok with count 0 when nothing matches.
+  count: z.number().optional(),
+});
 export type DriverReply = z.infer<typeof Reply>;
 
 export class Driver {
@@ -81,11 +86,17 @@ export class Driver {
     return r;
   }
 
+  /** Is `selector` on screen now? */
+  async present(selector: string): Promise<boolean> {
+    const r = await this.send(`find ${selector}`);
+    return r.ok && (r.count ?? 0) > 0;
+  }
+
   /** True once `selector` is on screen; polls `find` until the deadline. */
   async waitFor(selector: string, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      if ((await this.send(`find ${selector}`)).ok) return true;
+      if (await this.present(selector)) return true;
       if (Date.now() >= deadline) return false;
       await new Promise((r) => setTimeout(r, 400));
     }

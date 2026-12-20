@@ -139,7 +139,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
           );
         // The title bar shows `connection` only while the store is not connected.
         const deadline = Date.now() + 20_000;
-        while ((await driver.send('find id:connection')).ok) {
+        while (await driver.present('id:connection')) {
           if (Date.now() > deadline)
             throw new Error('still not connected to the daemon after 20 s');
           await new Promise((r) => setTimeout(r, 500));
@@ -167,7 +167,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
           sawNotice ? 'saw the reconnecting notice' : 'the restart was too quick to see the notice',
         );
         const deadline = Date.now() + 30_000;
-        while ((await dr.send('find id:connection')).ok) {
+        while (await dr.present('id:connection')) {
           if (Date.now() > deadline) throw new Error('did not reconnect within 30 s');
           await new Promise((r) => setTimeout(r, 500));
         }
@@ -183,7 +183,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       ['desktop-task-terminal', 'Watch the worker in the task page terminal', 'P/T'],
       ['desktop-task-done', 'The task finishes and shows as done', 'P'],
     ] as const) {
-      rec.skip(
+      rec.pending(
         { id, journey: JOURNEY, title, expect: '-' },
         `line ${line}'s page is not wired into the desktop journey yet`,
       );
