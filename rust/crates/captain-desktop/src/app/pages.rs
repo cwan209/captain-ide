@@ -15,9 +15,9 @@ use crate::ui::tone::Tone;
 
 /// The view for `route`'s slot.
 pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
-    #[allow(clippy::match_single_binding)] // grows one arm per page line
     match route {
         Route::NewTask => crate::views::newtask::page::page(route, window, cx),
+        Route::Wiki { .. } => crate::views::wiki::view::page(route, window, cx),
         _ => cx.new(|_| Placeholder(title(route).into())).into(),
     }
 }
