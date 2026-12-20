@@ -48,7 +48,7 @@ beforeAll(() => {
   execFileSync(
     process.execPath,
     rust
-      ? [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, '--no-ui']
+      ? [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, '--no-ui', '--no-desktop']
       : [join(REPO_ROOT, 'scripts/release/build.ts'), '--out', dir],
     { stdio: 'pipe' },
   );

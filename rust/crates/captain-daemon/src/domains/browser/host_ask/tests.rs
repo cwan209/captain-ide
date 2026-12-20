@@ -41,6 +41,7 @@ async fn world() -> World {
     let agent = testkit::call(
         &rt,
         Caller {
+            token: None,
             actor: format!("run:{}", run.id),
             kind: Role::Worker,
             run: Some(CallerRun {

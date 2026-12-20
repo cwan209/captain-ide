@@ -1,0 +1,27 @@
+# G0-b demo, end to end against the real app through gpui-kit's driver (GPUI_KIT_DRIVER=stdin).
+# Run from an empty directory: screenshots and the recording land there.
+#   GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1024x640 captain-desktop-demo < demo.driver
+# The drag coordinates are the phrase "指数退避，最多重试 3 次" at 1024x640 (fits the CI runner's small display); the in-process test
+# (tests/screens.rs) computes them from the layout instead.
+windows
+record start demo.mp4 fps=30
+wait 800
+screenshot real-01-plan.png
+drag 146 224 to 316 224 duration=900
+wait 400
+click id:comment-input
+type delay=70 为什么是 3 次？写操作也要退避吗？
+wait 300
+click id:comment-add
+find id:comment-status
+# The card's label is "<quote>: <comment>": fails if the drag missed the phrase.
+find label:"指数退避，最多重试 3 次: 为什么是 3 次？写操作也要退避吗？"
+wait 1200
+screenshot real-02-commented.png
+click id:tab-diff
+wait 1500
+screenshot real-03-diff.png
+click id:home
+wait 800
+record stop
+quit

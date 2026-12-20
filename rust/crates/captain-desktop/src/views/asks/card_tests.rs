@@ -1,0 +1,204 @@
+use serde_json::json;
+
+use super::*;
+use crate::store::model::{Run, Verdict};
+
+fn node(id: &str, parent: Option<&str>, title: &str) -> Node {
+    Node {
+        id: id.into(),
+        title: title.into(),
+        parent_id: parent.map(Into::into),
+        display_state: "running".into(),
+        ..Node::default()
+    }
+}
+
+fn ask(id: &str, task: Option<&str>, kind: &str, body: &str) -> Ask {
+    Ask {
+        id: id.into(),
+        task_id: task.map(Into::into),
+        run_id: Some("r_1".into()),
+        kind: kind.into(),
+        body: body.into(),
+        state: "open".into(),
+        ..Ask::default()
+    }
+}
+
+fn data(asks: Vec<Ask>) -> Data {
+    Data {
+        nodes: vec![
+            node("t_1", None, "主任务"),
+            node("t_2", Some("t_1"), "子任务"),
+        ],
+        loose_asks: asks,
+        ..Data::default()
+    }
+}
+
+fn keys(c: &Card) -> String {
+    c.buttons.iter().map(|b| b.key).collect()
+}
+
+#[test]
+fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_leader() {
+    let mut d = data(vec![ask(
+        "a_1",
+        Some("t_2"),
+        "permission",
+        "Bash: rm -rf build",
+    )]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!((c.kind.label(), c.title.as_str()), ("要你允许", "子任务"));
+    assert_eq!(c.path, vec!["主任务".to_owned()]);
+    assert_eq!(keys(&c), "yn");
+    let allow = &c.buttons[0];
+    assert!(allow.twice);
+    let Act::Call(call) = &allow.act else {
+        panic!("{allow:?}")
+    };
+    assert_eq!(
+        (call.call.method, &call.call.params),
+        ("ask.decide", &json!({"id": "a_1", "decision": "allow"}))
+    );
+    assert_eq!(c.buttons[1].act, Act::Text(TextKind::Deny));
+    // A reason is optional for a deny, required for an answer.
+    assert_eq!(
+        submit("a_1", TextKind::Deny, "  不许 ").map(|c| c.call.params),
+        Some(json!({"id": "a_1", "decision": "deny", "message": "不许"}))
+    );
+    assert_eq!(
+        submit("a_1", TextKind::Deny, "").map(|c| c.call.params),
+        Some(json!({"id": "a_1", "decision": "deny"}))
+    );
+    assert_eq!(submit("a_1", TextKind::Answer, " "), None);
+
+    d.nodes[0].leader_run_id = Some("r_lead".into());
+    d.runs.insert(
+        "r_lead".into(),
+        Run {
+            id: "r_lead".into(),
+            ..Run::default()
+        },
+    );
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(keys(&c), "ynr");
+    let Act::Call(route) = &c.buttons[2].act else {
+        panic!()
+    };
+    assert_eq!(route.call.params["routeTo"], json!("leader:r_lead"));
+    // An ended leader cannot take it.
+    if let Some(r) = d.runs.get_mut("r_lead") {
+        r.ended_at = Some("2026-12-20T00:00:00Z".into());
+    }
+    assert_eq!(keys(&card(&d, &d.loose_asks[0])), "yn");
+}
+
+#[test]
+fn a_terminal_only_permission_takes_the_terminal_over_and_says_why_first() {
+    let body = format!("Bash: deploy\n\nClaude Code asks in its own dialog. {ANSWER_IN_TERMINAL}");
+    let d = data(vec![ask("a_1", Some("t_2"), "permission", &body)]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(c.kind, Kind::TerminalPermission);
+    assert!(c.body[0].ends_with(ANSWER_IN_TERMINAL));
+    assert_eq!(
+        c.buttons[0].act,
+        Act::TakeOver {
+            run: "r_1".into(),
+            task: "t_2".into()
+        }
+    );
+}
+
+#[test]
+fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
+    let mut d = data(vec![
+        ask(
+            "a_1",
+            Some("t_1"),
+            "plan_review",
+            "Plan draft \"写示例\" waits for your review.\nx",
+        ),
+        ask("a_2", Some("t_2"), "verify_fail", "tests failed"),
+        ask(
+            "a_3",
+            Some("t_2"),
+            "interrupted",
+            "Run r_1 was working when Captain stopped. Its session was resumed as r_2, but the step in progress may not have finished.",
+        ),
+        ask("a_4", None, "question", "用哪个域名？"),
+        ask(
+            "a_5",
+            Some("t_2"),
+            "stuck",
+            "The worktree of t_2 changed while it was being verified, so the verdict is void.",
+        ),
+    ]);
+    d.nodes[1].verdict = Some(Verdict {
+        stage: "commands".into(),
+        result: "fail".into(),
+        passed: Some(3),
+        total: Some(5),
+    });
+    let cs = cards(&d);
+    let summary: Vec<(Kind, String)> = cs.iter().map(|c| (c.kind, keys(c))).collect();
+    assert_eq!(
+        summary,
+        vec![
+            (Kind::PlanReview, "p".into()),
+            (Kind::VerifyFail, "tax".into()),
+            (Kind::Interrupted, "xa".into()),
+            (Kind::Question, "ax".into()),
+            (Kind::Void, "tax".into()),
+        ]
+    );
+    assert_eq!(cs[0].buttons[0].act, Act::OpenPlan("t_1".into()));
+    assert_eq!(cs[0].body, vec!["计划草稿「写示例」等你审。".to_owned()]);
+    assert_eq!(cs[1].body[0], "verdict FAIL 3/5 检查");
+    assert!(cs[1].buttons[0].twice);
+    assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
+    assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
+    assert!(cs[4].body[0].starts_with("验收作废"));
+}
+
+#[test]
+fn next_steps_through_every_ask_and_wraps() {
+    let d = data(vec![
+        ask("a_1", Some("t_1"), "question", "?"),
+        ask("a_2", Some("t_2"), "question", "?"),
+    ]);
+    assert_eq!(next(&d, None).as_deref(), Some("a_1"));
+    assert_eq!(next(&d, Some("a_1")).as_deref(), Some("a_2"));
+    assert_eq!(next(&d, Some("a_2")).as_deref(), Some("a_1"));
+    assert_eq!(next(&d, Some("gone")).as_deref(), Some("a_1"));
+    assert_eq!(next(&data(Vec::new()), None), None);
+}
+
+#[test]
+fn an_ask_user_question_goes_to_the_terminal_without_its_raw_json() {
+    let mut d = data(vec![ask(
+        "a_1",
+        Some("t_2"),
+        "permission",
+        r#"AskUserQuestion {"questions":[{"question":"用哪个?"}]}"#,
+    )]);
+    d.runs.insert(
+        "r_1".into(),
+        Run {
+            id: "r_1".into(),
+            agent_status: Some("blocked".into()),
+            agent_status_kind: Some("question".into()),
+            ..Run::default()
+        },
+    );
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(c.kind.label(), "问题，去终端回答");
+    assert!(!c.body.concat().contains('{'), "{:?}", c.body);
+    assert_eq!(
+        c.buttons[0].act,
+        Act::TakeOver {
+            run: "r_1".into(),
+            task: "t_2".into()
+        }
+    );
+}

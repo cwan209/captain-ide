@@ -5,6 +5,7 @@
 pub mod attach;
 pub mod daemon;
 pub mod hook;
+pub mod mcp;
 pub mod open;
 pub mod tui;
 
@@ -41,6 +42,12 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         summary: "Put a run's terminal in this one (raw passthrough). Ctrl+] detaches; the agent keeps running.",
         usage: attach::USAGE,
         run: attach::run,
+    },
+    LocalCommand {
+        path: &["mcp"],
+        summary: "Captain's MCP server on stdio for outside AI clients; forwards to the daemon with CAPTAIN_TOKEN.",
+        usage: mcp::USAGE,
+        run: mcp::run,
     },
     LocalCommand {
         path: &["open"],

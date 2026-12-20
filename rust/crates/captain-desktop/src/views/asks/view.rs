@@ -1,0 +1,274 @@
+//! The Needs-you cards as GPUI elements: each card's heading, task path, body and buttons, an
+//! input under a card for an answer or a reason to deny, and one line saying how the last call
+//! went. Home shows every card; a task page can show the ones of its tree (`only_root`).
+
+use captain_client::CallOptions;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
+    Window, div, px,
+};
+
+use super::card::{self, Act, Card, Send, TextKind};
+use crate::app::nav;
+use crate::app::routes::{Route, TaskTab};
+use crate::store::Store;
+use crate::ui::tone::Tone;
+use crate::views::failed;
+
+/// The input open under one card.
+struct Typing {
+    ask_id: String,
+    kind: TextKind,
+    state: Entity<InputState>,
+    _sub: Subscription,
+}
+
+#[allow(missing_debug_implementations)] // holds entities
+pub struct Cards {
+    store: Entity<Store>,
+    /// Show only the asks of this main task's tree.
+    only_root: Option<String>,
+    typing: Option<Typing>,
+    /// How the last call went: the text, and whether it failed.
+    notice: Option<(String, bool)>,
+    _subs: Vec<Subscription>,
+}
+
+impl Cards {
+    pub fn new(only_root: Option<String>, cx: &mut Context<Self>) -> Self {
+        let store = nav::store(cx);
+        let subs = vec![cx.observe(&store, |_, _, cx| cx.notify())];
+        Self {
+            store,
+            only_root,
+            typing: None,
+            notice: None,
+            _subs: subs,
+        }
+    }
+
+    /// The cards shown, in the daemon's order.
+    pub fn cards(&self, cx: &App) -> Vec<Card> {
+        let d = self.store.read(cx).data();
+        card::cards(d)
+            .into_iter()
+            .filter(|c| match (&self.only_root, &c.task_id) {
+                (None, _) => true,
+                (Some(root), Some(t)) => d.root_of(t) == root,
+                (Some(_), None) => false,
+            })
+            .collect()
+    }
+
+    /// Runs what a button does.
+    pub fn act(&mut self, c: &Card, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
+        match act {
+            Act::Call(send) => self.send(send.clone(), None, cx),
+            Act::Text(kind) => self.open_input(&c.ask_id, *kind, window, cx),
+            Act::TakeOver { run, task } => {
+                let send = Send {
+                    label: "接管终端".into(),
+                    call: crate::views::Call::new(
+                        "run.takeover",
+                        serde_json::json!({"id": run, "on": true}),
+                    ),
+                };
+                // The dialog waits in the agent's terminal, on its task page.
+                self.send(send, Some(Route::task(task.clone())), cx);
+            }
+            Act::OpenPlan(task) => nav::go(
+                Route::Task {
+                    id: task.clone(),
+                    tab: TaskTab::Plan,
+                },
+                cx,
+            ),
+            Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
+        }
+    }
+
+    fn send(&mut self, send: Send, then: Option<Route>, cx: &mut Context<Self>) {
+        let opts = CallOptions {
+            confirmed: send.call.confirmed,
+            ..CallOptions::default()
+        };
+        let task = self
+            .store
+            .read(cx)
+            .call(send.call.method, &send.call.params, &opts, cx);
+        self.notice = Some((format!("{}…", send.label), false));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let reply = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = Some(match &reply {
+                    Ok(_) => (format!("{}：已发出", send.label), false),
+                    Err(e) => (failed(&send.label, e), true),
+                });
+                if reply.is_ok()
+                    && let Some(to) = then
+                {
+                    nav::go(to, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_input(
+        &mut self,
+        ask_id: &str,
+        kind: TextKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hint = match kind {
+            TextKind::Deny => "为什么拒绝（可以不写），回车发出，Esc 取消",
+            TextKind::Answer => "你的回答，回车发出，Esc 取消",
+        };
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let sub = cx.subscribe_in(&state, window, |this, state, ev: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                let text = state.read(cx).value().to_string();
+                this.submit(&text, cx);
+            }
+        });
+        window.focus(&state.read(cx).focus_handle(cx), cx);
+        self.typing = Some(Typing {
+            ask_id: ask_id.to_owned(),
+            kind,
+            state,
+            _sub: sub,
+        });
+        cx.notify();
+    }
+
+    /// Sends what was typed under the open card (an empty answer sends nothing).
+    pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(t) = self.typing.take() else {
+            return;
+        };
+        if let Some(send) = card::submit(&t.ask_id, t.kind, text) {
+            self.send(send, None, cx);
+        }
+        cx.notify();
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.typing = None;
+        cx.notify();
+    }
+
+    fn card_element(&self, c: Card, cx: &mut Context<Self>) -> AnyElement {
+        let id = c.ask_id.clone();
+        let mut path = c.path.clone();
+        path.push(c.title.clone());
+        let mut buttons = h_flex().gap_2().pt_1();
+        for (i, b) in c.buttons.iter().enumerate() {
+            let label = format!("{} {}", b.label, b.key.to_ascii_uppercase());
+            let (card, act) = (c.clone(), b.act.clone());
+            buttons = buttons.child(
+                Button::new(SharedString::from(format!("ask-{id}-{i}")))
+                    .outline()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(&card, &act, window, cx);
+                    })),
+            );
+        }
+        let typing = self.typing.as_ref().filter(|t| t.ask_id == id).map(|t| {
+            h_flex()
+                .gap_2()
+                .pt_1()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("ask-{id}-input")))
+                        .test_support()
+                        .aria_label("写理由或回答，回车发送")
+                        .flex_1()
+                        .child(Input::new(&t.state)),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("ask-{id}-cancel")))
+                        .ghost()
+                        .label("取消")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                )
+        });
+        v_flex()
+            .id(SharedString::from(format!("ask-{id}")))
+            .test_support()
+            .aria_label(SharedString::from(format!(
+                "{} · {}",
+                c.kind.label(),
+                c.title
+            )))
+            .p_3()
+            .gap_1()
+            .rounded_md()
+            .border_1()
+            .border_l(px(3.))
+            // The card's edge is red: it waits on the person.
+            .border_color(Tone::NeedsYou.hsla(cx))
+            .bg(Tone::Surface.hsla(cx))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(Tone::NeedsYou.hsla(cx))
+                            .child(c.kind.label()),
+                    )
+                    .child(
+                        div()
+                            .text_color(Tone::Muted.hsla(cx))
+                            .child(path.join(" › ")),
+                    ),
+            )
+            .children(c.body.into_iter().map(|l| div().text_sm().child(l)))
+            .child(buttons)
+            .children(typing)
+            .into_any_element()
+    }
+}
+
+impl Render for Cards {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cards = self.cards(cx);
+        let notice = self.notice.clone().map(|(text, err)| {
+            div()
+                .id("asks-notice")
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .text_sm()
+                .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                .child(text)
+        });
+        let empty = cards.is_empty();
+        let elements: Vec<AnyElement> = cards
+            .into_iter()
+            .map(|c| self.card_element(c, cx))
+            .collect();
+        v_flex()
+            .id("asks")
+            .gap_2()
+            .children(notice)
+            .children(elements)
+            .when(empty, |l| {
+                l.child(
+                    div()
+                        .id("asks-empty")
+                        .test_support()
+                        .aria_label("没有等你处理的事")
+                        .text_sm()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child("没有等你处理的事"),
+                )
+            })
+    }
+}

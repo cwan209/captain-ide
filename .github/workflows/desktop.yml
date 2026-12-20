@@ -1,0 +1,86 @@
+name: desktop
+
+# The native desktop app (rust/crates/captain-desktop, DESKTOP-PLAN.md). GPUI ships for macOS only,
+# so its UI tests, screenshot comparison and driver end-to-end run on macOS here, on PRs only: pushes to
+# main do not test a merge again (ci.yml). The `rust` job in ci.yml builds and tests the crate on
+# Linux on PRs and on both platforms in main's heavy runs.
+on:
+  pull_request:
+    paths:
+      - 'rust/crates/captain-desktop/**'
+      - 'rust/Cargo.lock'
+      - 'rust/rust-toolchain.toml'
+      - 'rust/deny.toml'
+      - '.github/workflows/desktop.yml'
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  licenses:
+    # Zed's app crates are GPL; nothing GPL may enter the build (rust/deny.toml).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: rust/Cargo.toml
+          command: check licenses bans
+
+  macos:
+    runs-on: macos-latest
+    # Pushing review screenshots to a ci/ branch needs write access; nothing else does.
+    permissions:
+      contents: write
+    env:
+      OUT: ${{ github.workspace }}/desktop-out
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: desktop
+      - run: cargo clippy -p captain-desktop --all-targets --features driver --locked -- -D warnings
+      # Unit tests, headless UI tests (#[gpui_kit::test]) and tests/screens.rs: a driver run whose
+      # Metal screenshots must match tests/screens/macos/.
+      - run: cargo test -p captain-desktop --features driver --locked
+        env:
+          CAPTAIN_DESKTOP_SCREENS_OUT: ${{ env.OUT }}/screens
+      - name: Driver end to end against the real app
+        if: ${{ !cancelled() }}
+        run: |
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          cargo build -p captain-desktop --bin captain-desktop-demo --features driver --locked
+          mkdir -p "$OUT/real" && cd "$OUT/real"
+          set +e
+          GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1024x640 \
+            "$GITHUB_WORKSPACE/rust/target/debug/captain-desktop-demo" \
+            < "$GITHUB_WORKSPACE/rust/crates/captain-desktop/tests/e2e/demo.driver" > replies.jsonl
+          status=$?
+          set -e
+          cat replies.jsonl
+          for want in '已评论 #1'; do
+            grep -qF "$want" replies.jsonl || { echo "::error::missing reply: $want"; status=1; }
+          done
+          exit $status
+      - name: Publish screenshots and recording for review
+        # Artifacts are not reachable from the cloud sessions that build this app, so the images
+        # go to a throwaway branch per PR, overwritten on every run.
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -d "$OUT" ] || exit 0
+          cd "$OUT"
+          git init -q -b screens .
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -qm "desktop screenshots for $GITHUB_SHA"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "screens:refs/heads/ci/desktop-screens/pr-$PR"

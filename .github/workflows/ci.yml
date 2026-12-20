@@ -2,47 +2,125 @@ name: CI
 
 on:
   pull_request:
+  # Pushes to main do not test the merge again (the PR did). The run only decides whether the heavy set
+  # is due: at most once an hour, when main moved. The cron is a backstop, since GitHub delays or drops
+  # scheduled runs. Before a release, release-build.yml calls this workflow for the whole set;
+  # workflow_dispatch does the same by hand.
   push:
     branches: [main]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  # A new push to a PR cancels its older run. Every push to main runs to the end (grouped by sha), so a
-  # broken merge is never hidden behind the next one.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # A new push to a PR cancels its older run. Runs on main go one at a time and are never cancelled
+  # (a newer pending run replaces an older pending one), so two pushes cannot both start a heavy run.
+  # A release's call runs on its own.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.workflow == 'CI' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Required checks on main are `checks`, `e2e` and `blackbox`. The slow ones are split into parallel jobs,
-# and a small job with the required name passes only when every part passed (or was skipped because
-# the change cannot affect it), so branch protection keeps working without a change.
+# What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour):
+# - PR: the required checks `checks`, `e2e`, `blackbox` (TS jobs skip when the change cannot affect
+#   them) and `rust` on Linux; `rust` on macOS too when the PR touches code built only on macOS
+#   (a `target_os = "macos"` file outside captain-desktop, a Cargo manifest or the lockfile).
+#   captain-desktop's macOS build and tests are desktop.yml's.
+# - main (push or the cron), at most once an hour and only when main moved: the heavy set,
+#   blackbox-rust, blackbox-rust-cli, e2e-rust and `rust` on Linux and macOS. A red run opens (or
+#   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
+#   the next green one closes it. Otherwise a run on main is the `changes` job alone.
+# - workflow_dispatch / workflow_call (before a release): everything.
+# Branch protection is not strict, so the commit a merge makes on main is first tested by the next
+# heavy run, up to an hour later.
+# The slow suites are split into parallel jobs, and a small job with the required name passes only when
+# every part passed or was skipped, so branch protection keeps working without a change.
 
 jobs:
   changes:
-    # Whether the TS jobs can be affected. A PR that touches only rust/, docs/ or design/ cannot change
-    # their result: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read none of it
-    # (.prettierignore, eslint.config.js). Pushes to main always run everything.
+    # Which jobs this run needs.
+    # - ts: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read nothing under rust/,
+    #   docs/ or design/ (.prettierignore, eslint.config.js). Unreadable file list: true.
+    # - heavy: the hourly set (see the top of this file).
+    # - rust_os: where `rust` runs.
+    # - last_green: head of the last green heavy run, for the range a red run reports.
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
+      actions: read
     outputs:
       ts: ${{ steps.filter.outputs.ts }}
+      heavy: ${{ steps.filter.outputs.heavy }}
+      rust_os: ${{ steps.filter.outputs.rust_os }}
+      last_green: ${{ steps.filter.outputs.last_green }}
     steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
       - id: filter
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ github.workflow }}
           PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.sha }}
         run: |
-          if [ "$EVENT" != pull_request ]; then echo ts=true >> "$GITHUB_OUTPUT"; exit 0; fi
-          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
-          count=$(printf '%s\n' "$files" | grep -c . || true)
-          other=$(printf '%s\n' "$files" | grep -vE '^(rust|docs|design)/' | grep -c . || true)
-          # The files API stops at 3000; past that, assume everything is affected.
-          if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ] || [ "$other" -gt 0 ]; then ts=true; else ts=false; fi
-          echo "$count changed files, $other outside rust/ docs/ design/ -> ts=$ts"
-          echo "ts=$ts" >> "$GITHUB_OUTPUT"
+          out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
+          if [ "$EVENT" = pull_request ]; then
+            out heavy false
+            if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename'); then
+              out ts true; out rust_os '["ubuntu-latest", "macos-latest"]'; exit 0
+            fi
+            count=$(printf '%s\n' "$files" | grep -c . || true)
+            other=$(printf '%s\n' "$files" | grep -vcE '^(rust|docs|design)/' || true)
+            echo "$count changed files, $other outside rust/ docs/ design/"
+            # The files API stops at 3000; past that, assume everything is affected.
+            if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ] || [ "$other" -gt 0 ]; then out ts true; else out ts false; fi
+            mac=false
+            while IFS= read -r f; do
+              case "$f" in
+                rust/crates/captain-desktop/*) ;;
+                rust/Cargo.lock | rust/Cargo.toml | rust/rust-toolchain.toml | rust/crates/*/Cargo.toml) echo "macOS: $f"; mac=true ;;
+                rust/*.rs) if [ -f "$f" ] && grep -qE 'target_os *= *"macos"' "$f"; then echo "macOS: $f"; mac=true; fi ;;
+              esac
+            done <<< "$files"
+            [ "$count" -ge 3000 ] && mac=true
+            if [ "$mac" = true ]; then out rust_os '["ubuntu-latest", "macos-latest"]'; else out rust_os '["ubuntu-latest"]'; fi
+            exit 0
+          fi
+          if [ "$WORKFLOW" != CI ] || [ "$EVENT" = workflow_dispatch ]; then
+            out ts true; out heavy true; out rust_os '["ubuntu-latest", "macos-latest"]'; exit 0
+          fi
+          out ts false
+          # Push or cron on main. Walk back through main's runs: the newest heavy run (one whose Linux
+          # `rust` job was not skipped) says whether another is due, the newest green one is where the
+          # range of a red run starts. Runs on main go one at a time, so none of them is undecided.
+          now=$(date -u +%s); recent_t=""; recent_sha=""; green=""
+          while read -r id started sha concl; do
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "rust (ubuntu-latest)" and .conclusion != "skipped")] | length')
+            [ "$ran" -gt 0 ] || continue
+            if [ -z "$recent_t" ]; then recent_t=$(date -u -d "$started" +%s); recent_sha=$sha; fi
+            if [ "$concl" = success ]; then green=$sha; break; fi
+          done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&per_page=60" \
+            --jq '.workflow_runs[] | select(.event != "pull_request") | "\(.id) \(.run_started_at) \(.head_sha) \(.conclusion)"')
+          out last_green "$green"
+          if [ -n "$recent_t" ] && [ "$recent_sha" = "$SHA" ]; then
+            echo "the last heavy run already tested $SHA"; out heavy false; out rust_os '[]'; exit 0
+          fi
+          # 55 rather than 60 minutes, so the cron does not just miss the hour.
+          if [ -n "$recent_t" ] && [ $((now - recent_t)) -lt 3300 ]; then
+            echo "last heavy run started $(( (now - recent_t) / 60 )) min ago: not due"; out heavy false; out rust_os '[]'; exit 0
+          fi
+          out heavy true; out rust_os '["ubuntu-latest", "macos-latest"]'
+          {
+            echo "### Heavy run on main"
+            echo "This run: \`$SHA\`. Last green heavy run: \`${green:-none}\`."
+            if [ -n "$green" ]; then echo "New since then: https://github.com/$GITHUB_REPOSITORY/compare/$green...$SHA"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     # Type-aware lint is the slowest static check; it runs beside the others.
@@ -87,12 +165,14 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      # HEAD is the PR's merge commit and HEAD^1 the base it was merged onto, so the diff is this PR's
+      # own change. Comparing with the live base instead failed a re-run once main had added a snapshot
+      # since (#459): the newer file looked deleted.
       - uses: actions/checkout@v4
-      - env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
-          changed=$(git diff --name-only --diff-filter=a FETCH_HEAD HEAD -- 'packages/protocol/api/*.json')
+        with:
+          fetch-depth: 2
+      - run: |
+          changed=$(git diff --name-only --diff-filter=a HEAD^1 HEAD -- 'packages/protocol/api/*.json')
           if [ -n "$changed" ]; then
             echo "::error::frozen protocol snapshots were changed or removed: $changed"
             echo "Bump PROTOCOL_VERSION and run pnpm protocol:api instead (docs/PROTOCOL.md)."
@@ -102,7 +182,7 @@ jobs:
   checks:
     # The required check: every static and unit job above passed or was skipped as unaffected.
     needs: [changes, lint, static-unit, protocol-snapshots]
-    if: always()
+    if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -169,7 +249,7 @@ jobs:
   blackbox:
     # The required check: every black-box shard passed, or the change cannot affect the TS run.
     needs: [changes, blackbox-shard]
-    if: always()
+    if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -188,8 +268,10 @@ jobs:
   blackbox-rust-cli-shard:
     # Milestone A (docs/proposals/V2-RUST.md §12.4): the Rust `capi` on the unchanged TS daemon. Agents
     # and hooks call the Rust `capi` too. The old `capi tui` cases are left out: that TUI is being
-    # replaced, and its cases get rewritten for the new one. Sharded like blackbox; always runs, since
-    # it tests the Rust code.
+    # replaced, and its cases get rewritten for the new one. Sharded like blackbox. Hourly on main
+    # and before a release (see the top of this file).
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -220,21 +302,32 @@ jobs:
       - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3 -t '^(?!.*(capi tui|TUI)).*$'
 
   blackbox-rust-cli:
-    # One status for the shards above, under the job name earlier runs reported.
-    needs: blackbox-rust-cli-shard
-    if: always()
+    # One status for the shards above, under the job name earlier runs reported: every shard passed, or
+    # the change cannot affect them.
+    needs: [changes, blackbox-rust-cli-shard]
+    if: always() && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - env:
-          RESULT: ${{ needs.blackbox-rust-cli-shard.result }}
-        run: |
-          echo "shards: $RESULT"
-          [ "$RESULT" = success ]
+          NEEDS: ${{ toJSON(needs) }}
+        run: node -e "$GATE"
+    env:
+      GATE: |
+        const needs = JSON.parse(process.env.NEEDS);
+        let ok = needs.changes.result === 'success';
+        for (const [job, { result }] of Object.entries(needs)) {
+          console.log(`${job}: ${result}`);
+          if (result !== 'success' && result !== 'skipped') ok = false;
+        }
+        if (!ok) process.exit(1);
 
   blackbox-rust-shard:
     # Milestone B (docs/proposals/V2-RUST.md §12.4): the whole black-box suite against the Rust daemon
     # (`capi daemon run`) with the Rust `capi`. This is the v2 spec; without it a Rust PR can regress
     # the daemon with every other check green. Old TS-TUI cases skip themselves under the Rust CLI.
+    # Hourly on main and before a release (see the top of this file).
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -280,21 +373,32 @@ jobs:
           key: ${{ steps.release-tarball.outputs.cache-primary-key }}
 
   blackbox-rust:
-    # One status for the shards above, to add to main's required checks.
-    needs: blackbox-rust-shard
-    if: always()
+    # One status for the shards above, to add to main's required checks: every shard passed, or the
+    # change cannot affect them.
+    needs: [changes, blackbox-rust-shard]
+    if: always() && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - env:
-          RESULT: ${{ needs.blackbox-rust-shard.result }}
-        run: |
-          echo "shards: $RESULT"
-          [ "$RESULT" = success ]
+          NEEDS: ${{ toJSON(needs) }}
+        run: node -e "$GATE"
+    env:
+      GATE: |
+        const needs = JSON.parse(process.env.NEEDS);
+        let ok = needs.changes.result === 'success';
+        for (const [job, { result }] of Object.entries(needs)) {
+          console.log(`${job}: ${result}`);
+          if (result !== 'success' && result !== 'skipped') ok = false;
+        }
+        if (!ok) process.exit(1);
 
   e2e-rust:
     # The web UI against the real Rust daemon (e2e/real): methods, events, terminals, the confirm page
     # and auth as v2 really answers them. The mock-Transport e2e above cannot see any of that, and the
-    # UI is kept in v2 (V2-RUST.md §3), so both a UI and a daemon change can break it.
+    # UI is kept in v2 (V2-RUST.md §3), so both a UI and a daemon change can break it. Hourly on main and
+    # before a release.
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     env:
       CAPTAIN_BLACKBOX_REAL: '1'
@@ -328,11 +432,14 @@ jobs:
           path: test-results/
 
   rust:
-    # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/, on both platforms it ships to.
+    # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/. Linux on every PR, macOS
+    # when the PR touches macOS-only code, both on main's heavy runs (`changes`).
+    needs: changes
+    if: needs.changes.outputs.rust_os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.rust_os) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -349,3 +456,39 @@ jobs:
       - run: scripts/file-size.sh
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  hourly-report:
+    # Makes a red hourly run visible: the issue labelled ci-hourly names the commits since the last green
+    # hourly run, so the change that broke main can be found. A green run closes it.
+    needs: [changes, blackbox-rust-cli, blackbox-rust, e2e-rust, rust]
+    if: always() && github.event_name != 'pull_request' && github.workflow == 'CI' && needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          GREEN: ${{ needs.changes.outputs.last_green }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          failed=$(node -e 'const n=JSON.parse(process.env.NEEDS);console.log(Object.entries(n).filter(([,v])=>v.result!=="success"&&v.result!=="skipped").map(([k,v])=>k+": "+v.result).join(", "))')
+          issue=$(gh api "repos/$GITHUB_REPOSITORY/issues?labels=ci-hourly&state=open&per_page=1" --jq '.[0].number // ""')
+          if [ -z "$failed" ]; then
+            echo "heavy run green at $SHA"
+            [ -n "$issue" ] && gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$issue/comments" -f body="Green again at $SHA: $RUN_URL" >/dev/null \
+              && gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -f state=closed >/dev/null
+            exit 0
+          fi
+          range="since the last green heavy run (${GREEN:-none})"
+          [ -n "$GREEN" ] && range="$range: https://github.com/$GITHUB_REPOSITORY/compare/$GREEN...$SHA"
+          body=$(printf 'Heavy CI on main is red at %s.\n\nFailed: %s\nRun: %s\nCommits %s\n' "$SHA" "$failed" "$RUN_URL" "$range")
+          echo "$body" >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$GITHUB_REPOSITORY/labels" -f name=ci-hourly -f color=d73a4a >/dev/null 2>&1 || true
+          if [ -n "$issue" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$issue/comments" -f body="$body" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="Heavy CI on main is red" -f body="$body" -f 'labels[]=ci-hourly' >/dev/null
+          fi
+          exit 1

@@ -1,0 +1,123 @@
+//! The parts of the report around the timeline: where the time went by kind, the headline
+//! figures, a stretch's detail on hover, and the hints.
+
+use super::fmt::{dur, money, pct, tokens};
+use super::model::{Kind, Report, Segment, Totals, local_label};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Share {
+    pub kind: Kind,
+    pub ms: u64,
+    pub pct: u64,
+}
+
+/// The kinds that took any time, in legend order, with their share of the agents' time.
+#[must_use]
+pub fn shares(t: &Totals) -> Vec<Share> {
+    let whole = t.agent_ms();
+    Kind::ALL
+        .into_iter()
+        .zip(t.by_kind())
+        .filter(|(_, ms)| *ms > 0)
+        .map(|(kind, ms)| Share {
+            kind,
+            ms,
+            pct: pct(ms, whole),
+        })
+        .collect()
+}
+
+/// The headline: `墙钟 14m05s · agent 22m · 7 个运行 · 1.2M→35k tokens · ~$0.84`.
+#[must_use]
+pub fn headline(t: &Totals) -> Vec<String> {
+    let mut out = vec![
+        format!("墙钟 {}", dur(t.wall_ms)),
+        format!("agent {}", dur(t.agent_ms())),
+        format!("{} 个运行", t.runs),
+    ];
+    let tk = tokens(&t.tokens);
+    if !tk.is_empty() {
+        out.push(format!("{tk} tokens"));
+    }
+    out.push(money(t.cost_usd, t.cost_is_estimate));
+    out
+}
+
+/// What a stretch was, line by line, for its hover card.
+#[must_use]
+pub fn detail(s: &Segment) -> Vec<String> {
+    let kind = Kind::parse(&s.kind);
+    let name = kind.map_or_else(|| s.kind.clone(), |k| format!("{} {}", k.icon(), k.name()));
+    let merged = s
+        .merged
+        .map_or_else(String::new, |n| format!(" · 并了 {n} 段"));
+    let mut out = vec![format!("{name} · {}{merged}", dur(s.ms))];
+    let mut label = local_label(&s.label);
+    if let Some(tool) = &s.tool
+        && !label.starts_with(tool.as_str())
+    {
+        label = format!("{tool} {label}");
+    }
+    if !label.is_empty() {
+        out.push(label);
+    }
+    if s.ok == Some(false) {
+        out.push("✗ 这一步失败了".into());
+    }
+    let mut facts = Vec::new();
+    if let Some(m) = &s.model {
+        facts.push(m.clone());
+    }
+    if let Some(t) = &s.tokens {
+        let tk = tokens(t);
+        if !tk.is_empty() {
+            facts.push(format!("{tk} tokens"));
+        }
+    }
+    if let Some(c) = s.cost_usd {
+        // A stretch's cost is the run's cost shared by tokens: always an estimate.
+        facts.push(money(c, true));
+    }
+    if !facts.is_empty() {
+        out.push(facts.join(" · "));
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HintRow {
+    /// `warn` hints get the caution look; the rest read as notes.
+    pub warn: bool,
+    pub text: String,
+    /// `约可省 3m05s / $0.40`.
+    pub saving: Option<String>,
+}
+
+#[must_use]
+pub fn hints(r: &Report) -> Vec<HintRow> {
+    let root = r.root().map(|t| t.id.as_str());
+    r.hints
+        .iter()
+        .map(|h| {
+            let task = h
+                .task_id
+                .as_deref()
+                .filter(|id| Some(*id) != root)
+                .and_then(|id| r.task(id))
+                .map(|t| format!("［{}］", t.title))
+                .unwrap_or_default();
+            let mut saving = Vec::new();
+            if let Some(ms) = h.saving_ms.filter(|m| *m > 0) {
+                saving.push(dur(ms));
+            }
+            if let Some(usd) = h.saving_usd.filter(|u| *u > 0.0) {
+                saving.push(money(usd, false));
+            }
+            HintRow {
+                warn: h.severity == "warn",
+                text: format!("{task}{}", h.message),
+                saving: (!saving.is_empty()).then(|| format!("约可省 {}", saving.join(" / "))),
+            }
+        })
+        .collect()
+}

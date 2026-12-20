@@ -1,0 +1,39 @@
+//! "打开浏览器" for a task (Luke 12/20: the real Chrome window first, the in-app canvas later).
+//! The task page and the task menu call this; the daemon's shared browser (§20) starts the tree's
+//! Chrome, the same session its agents use. Whether that Chrome has a window is the daemon's
+//! `browser.headed` setting, so with it off the page says how to turn it on instead of starting a
+//! Chrome the person cannot see.
+
+use serde_json::json;
+
+use super::Settings;
+use crate::views::Call;
+
+/// What the entry does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Open {
+    Call(Call),
+    /// The browser runs without a window: tell the person, with a button to the settings file.
+    Headless(String),
+}
+
+/// Opens a tab on `url` (a blank page when empty) in the task tree's Chrome.
+#[must_use]
+pub fn open(settings: &Settings, task_id: &str, url: &str) -> Open {
+    if !settings.browser_headed() {
+        return Open::Headless(
+            "浏览器现在在后台跑，看不到窗口：在 config.json 里把 browser.headed 设成 true \
+             （下次启动 Chrome 时生效）"
+                .to_owned(),
+        );
+    }
+    let url = if url.trim().is_empty() {
+        "about:blank"
+    } else {
+        url.trim()
+    };
+    Open::Call(Call::new(
+        "browser.open",
+        json!({"taskId": task_id, "url": url}),
+    ))
+}

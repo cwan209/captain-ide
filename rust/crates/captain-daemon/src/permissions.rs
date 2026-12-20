@@ -4,7 +4,7 @@
 //! - `subtree`: every task the call names is the caller's task or below it.
 //! - `routed_to_me`: the ask the call names is routed to the caller.
 //!
-//! External tokens are refused until they exist: refusing is the safe direction.
+//! `token`: an external caller's token allows writes, in its subtree (§22.3).
 
 use std::collections::HashSet;
 
@@ -141,11 +141,39 @@ pub fn authorize(
             }
             Ok(())
         }
-        Perm::Token => Err(forbidden(format!(
-            "{method}: scope 'token' for {} is not enforceable yet",
-            role_name(caller.kind)
-        ))),
+        Perm::Token => token_scope(caller, method, p, lookup),
     }
+}
+
+/// An external caller's write (§22.3): only with a token that allows writes, and only on tasks in
+/// its scope. A call that names no task would act outside any subtree, so a scoped token may not.
+fn token_scope(
+    caller: &Caller,
+    method: &str,
+    p: &Map<String, Value>,
+    lookup: &dyn ScopeLookup,
+) -> Result<(), CaptainError> {
+    let Some(grant) = caller.token.as_ref().filter(|g| g.writes) else {
+        return Err(forbidden(format!("{method}: this client is read-only"))
+            .with_hint("the person can issue a token with writes: capi token create <label> --writes --scope <task>"));
+    };
+    let Some(root) = grant.scope.as_deref() else {
+        return Ok(());
+    };
+    let targets = targets_of(method, p, lookup)?;
+    if targets.is_empty() {
+        return Err(forbidden(format!(
+            "{method}: name a task under {root}, the only subtree this token may change"
+        )));
+    }
+    for t in &targets {
+        if !is_within(t, root, lookup)? {
+            return Err(forbidden(format!(
+                "{method}: {t} is outside this token's scope ({root})"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn targets_of(
@@ -360,5 +388,76 @@ mod tests {
             .unwrap();
         let err = check(&Caller::external(), method, &json!({})).unwrap_err();
         assert!(err.body.message.starts_with("external may not call"));
+    }
+
+    fn token(scope: Option<&str>, writes: bool) -> Caller {
+        Caller::of_token(crate::tokens::Grant {
+            id: "tk_1".into(),
+            scope: scope.map(str::to_owned),
+            writes,
+        })
+    }
+
+    #[test]
+    fn an_external_write_needs_a_token_that_allows_writes() {
+        assert_eq!(scope_of(Role::External, "task.update"), Some(Perm::Token));
+        let p = json!({"id": "t_grand"});
+        for caller in [Caller::external(), token(None, false)] {
+            let err = check(&caller, "task.update", &p).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Forbidden);
+            assert!(err.body.message.contains("read-only"));
+        }
+        assert!(check(&token(None, true), "task.update", &p).is_ok());
+        assert!(check(&token(None, true), "task.create", &json!({"title": "x"})).is_ok());
+        // reads stay open to every external caller
+        assert!(check(&Caller::external(), "task.get", &p).is_ok());
+    }
+
+    #[test]
+    fn a_scoped_token_writes_only_in_its_subtree() {
+        let t = token(Some("t_child"), true);
+        assert!(check(&t, "task.update", &json!({"id": "t_grand"})).is_ok());
+        assert!(check(&t, "task.create", &json!({"parentId": "t_child"})).is_ok());
+        assert!(check(&t, "run.stop", &json!({"id": "r_grand"})).is_ok());
+        assert!(check(&t, "run.start", &json!({"taskId": "t_grand"})).is_ok());
+        for (method, p) in [
+            ("task.update", json!({"id": "t_root"})),
+            ("task.update", json!({"id": "t_other"})),
+            ("run.stop", json!({"id": "r_other"})),
+            (
+                "task.move",
+                json!({"id": "t_grand", "newParentId": "t_other"}),
+            ),
+        ] {
+            let err = check(&t, method, &p).unwrap_err();
+            assert!(
+                err.body.message.contains("outside this token's scope"),
+                "{method} {p}"
+            );
+        }
+        let err = check(&t, "task.create", &json!({"title": "top"})).unwrap_err();
+        assert!(
+            err.body
+                .message
+                .contains("only subtree this token may change")
+        );
+    }
+
+    #[test]
+    fn no_token_reaches_what_only_the_person_may_do() {
+        let t = token(None, true);
+        for method in [
+            "plan.approve",
+            "ask.decide",
+            "task.verify",
+            "task.delete",
+            "run.takeover",
+        ] {
+            let err = check(&t, method, &json!({"id": "t_root"})).unwrap_err();
+            assert!(
+                err.body.message.starts_with("external may not call"),
+                "{method}"
+            );
+        }
     }
 }

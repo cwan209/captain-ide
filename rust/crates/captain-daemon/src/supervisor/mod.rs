@@ -5,6 +5,7 @@
 pub mod backend;
 pub mod inbox;
 pub mod keyframes;
+pub mod output;
 pub mod proc_tree;
 pub mod trust;
 pub mod typed_lines;
@@ -20,10 +21,11 @@ use captain_protocol::{CaptainError, ErrorCode};
 use nix::sys::signal::Signal;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 use crate::clock::Clock;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
+pub use backend::ProgramStatus;
 pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
 use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
 
@@ -50,6 +52,8 @@ pub trait SupervisorHooks: Send + Sync {
     fn exited(&self, run_id: &str, info: ExitInfo);
     /// The person submitted a line in a taken-over terminal (#343, #344).
     fn typed(&self, _run_id: &str, _line: String) {}
+    /// The agent reported its own status over OSC 7501.
+    fn program_status(&self, _run_id: &str, _status: ProgramStatus) {}
 }
 
 /// Claude's workspace trust (runs/trust.ts): whether a run in `dir` would stop at the trust
@@ -285,7 +289,7 @@ impl Supervisor {
         let log_path = dir.join("output.log");
         let (cols, rows) = self.opts.initial_size;
         let screen = self.opts.backend.screen(cols, rows, DEFAULT_SCROLLBACK);
-        let (out_tx, out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (out_tx, out_rx) = output::queue();
         let (exited, _) = watch::channel(None);
         let (finished, _) = watch::channel(None);
 
@@ -361,7 +365,7 @@ impl Supervisor {
         plan: &LaunchPlan,
         cols: u16,
         rows: u16,
-        out: &mpsc::UnboundedSender<Vec<u8>>,
+        out: &output::OutTx,
     ) -> Result<(Io, i32), CaptainError> {
         let mut argv = vec![plan.file.clone()];
         argv.extend(plan.args.iter().cloned());
@@ -385,7 +389,9 @@ impl Supervisor {
                     match std::io::Read::read(&mut reader, &mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if tx.send(buf.get(..n).unwrap_or_default().to_vec()).is_err() {
+                            // Blocks while the pump is behind: the pty then holds the program.
+                            let chunk = buf.get(..n).unwrap_or_default().to_vec();
+                            if tx.blocking_send(chunk).is_err() {
                                 break;
                             }
                         }
@@ -400,7 +406,7 @@ impl Supervisor {
         &self,
         run_id: &str,
         plan: &LaunchPlan,
-        out: &mpsc::UnboundedSender<Vec<u8>>,
+        out: &output::OutTx,
         exited: &watch::Sender<Option<Exit>>,
     ) -> Result<(Io, i32), CaptainError> {
         let mut child = tokio::process::Command::new(&plan.file)
@@ -437,7 +443,7 @@ impl Supervisor {
             let Some(stdout) = stdout else { return };
             let mut lines = tokio::io::BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let _ = tx.send(format!("{line}\r\n").into_bytes());
+                let _ = tx.send(format!("{line}\r\n").into_bytes()).await;
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -457,7 +463,7 @@ impl Supervisor {
                 }
                 let text =
                     String::from_utf8_lossy(buf.get(..n).unwrap_or_default()).replace('\n', "\r\n");
-                let _ = tx.send(text.into_bytes());
+                let _ = tx.send(text.into_bytes()).await;
             }
         });
         let exited = exited.clone();
@@ -489,7 +495,7 @@ impl Supervisor {
     async fn pump(
         self: Arc<Self>,
         m: Arc<Managed>,
-        mut out: mpsc::UnboundedReceiver<Vec<u8>>,
+        mut out: output::OutRx,
         mut log: tokio::fs::File,
         mut kf: Keyframes,
     ) {
@@ -505,16 +511,17 @@ impl Supervisor {
         loop {
             tokio::select! {
                 chunk = out.recv(), if out_open => match chunk {
-                    Some(bytes) => {
+                    Some(first) => {
+                        let bytes = output::batch(first, &mut out);
                         let _ = log.write_all(&bytes).await;
                         kf.offset += bytes.len() as u64;
-                        let replies = {
+                        let (replies, status) = {
                             let mut v = lock(&m.view);
                             let replies = v.screen.write(&bytes);
                             for (sink, _) in v.sinks.values() {
                                 sink.output(&bytes);
                             }
-                            replies
+                            (replies, v.screen.take_status())
                         };
                         if !replies.is_empty()
                             && let Io::Pty(p) = &m.io
@@ -522,6 +529,9 @@ impl Supervisor {
                             let _ = p.write(&replies);
                         }
                         self.opts.hooks.screen_changed(&m.run_id);
+                        for s in status {
+                            self.opts.hooks.program_status(&m.run_id, s);
+                        }
                     }
                     None => out_open = false,
                 },
@@ -931,6 +941,12 @@ impl TerminalClient for Client {
             entry.1 = Some((cols, rows));
         }
         apply_size(&self.m, None);
+    }
+
+    fn resync(&self, emit: &mut dyn FnMut(&str, u16, u16)) {
+        let v = lock(&self.m.view);
+        let (cols, rows) = v.screen.size();
+        emit(&v.screen.snapshot_ansi(true), cols, rows);
     }
 }
 

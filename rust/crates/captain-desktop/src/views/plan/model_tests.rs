@@ -1,0 +1,159 @@
+use super::super::data::fixtures::node;
+use super::super::data::{Anchor, Comment, Field, Plan, PlanDoc, ReviewAsk, Section};
+use super::*;
+
+fn data() -> PlanData {
+    let mut a = node("t_a", Some("t_r"), "后端");
+    a.brief = "重试三次".into();
+    a.wave = Some(0);
+    a.model = Some("sonnet".into());
+    let mut b = node("t_b", Some("t_r"), "前端");
+    b.wave = Some(0);
+    let mut c = node("t_c", Some("t_r"), "整合");
+    c.wave = Some(1);
+    let mut a1 = node("t_a1", Some("t_a"), "接口");
+    a1.wave = Some(0);
+    let mut root = node("t_r", None, "登录改版");
+    root.version = 4;
+    PlanData {
+        root_id: "t_r".into(),
+        nodes: vec![root, a, a1, b, c],
+        doc: Some(PlanDoc {
+            plan: Some(Plan {
+                prose: String::new(),
+                version: 1,
+            }),
+            markdown: "# 登录改版\n\n### 1 后端\n\n重试三次\n".into(),
+            sections: vec![
+                Section {
+                    task_id: "t_a".into(),
+                    field: Field::Title,
+                    line: 2,
+                    col: 6,
+                },
+                Section {
+                    task_id: "t_a".into(),
+                    field: Field::Brief,
+                    line: 4,
+                    col: 0,
+                },
+            ],
+        }),
+        ..PlanData::default()
+    }
+}
+
+fn thread(id: &str, field: Field, anchor: Option<Anchor>, state: &str) -> Thread {
+    Thread {
+        id: id.into(),
+        task_id: "t_a".into(),
+        field,
+        quote: if field == Field::Node {
+            String::new()
+        } else {
+            "三次".into()
+        },
+        anchor,
+        label: None,
+        state: state.into(),
+        comments: vec![Comment {
+            id: "c".into(),
+            author: "user".into(),
+            body: "五次吧".into(),
+        }],
+    }
+}
+
+#[test]
+fn no_bar_without_an_open_review() {
+    assert!(bar(&data()).is_none());
+}
+
+#[test]
+fn the_bar_says_what_approve_would_refuse_and_who_wrote_the_note() {
+    let mut d = data();
+    d.reviews = vec![ReviewAsk {
+        id: "a_1".into(),
+        task_id: Some("t_r".into()),
+        kind: "plan_review".into(),
+        author: "captain".into(),
+        body: "请审核\nSend it back to Captain\n---\n先做后端".into(),
+    }];
+    d.nodes[3].acceptance = String::new();
+    d.threads = vec![thread(
+        "ct_1",
+        Field::Brief,
+        Some(Anchor { start: 2, end: 4 }),
+        "open",
+    )];
+    let b = bar(&d).unwrap_or_else(|| unreachable!());
+    assert_eq!(
+        b.lines,
+        [
+            "计划等你批准 · 4 个子任务",
+            "1 个缺 brief 或完成条件：前端",
+            "1 条评论没解决",
+            "Captain：先做后端",
+        ]
+    );
+    assert!(b.can_send_back);
+    assert_eq!(b.approve.call.params["expectVersion"], 4);
+}
+
+#[test]
+fn cards_follow_the_document_with_orphans_last() {
+    let mut d = data();
+    d.threads = vec![
+        thread("ct_gone", Field::Brief, None, "orphaned"),
+        thread(
+            "ct_brief",
+            Field::Brief,
+            Some(Anchor { start: 2, end: 4 }),
+            "open",
+        ),
+        thread("ct_node", Field::Node, None, "open"),
+        thread(
+            "ct_done",
+            Field::Brief,
+            Some(Anchor { start: 2, end: 4 }),
+            "resolved",
+        ),
+    ];
+    let c = cards(&d);
+    let ids: Vec<&str> = c.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["ct_node", "ct_brief", "ct_done", "ct_gone"]);
+    assert_eq!(c[0].quote, "后端");
+    assert_eq!(c[1].comments, [("你".to_owned(), "五次吧".to_owned())]);
+    let md = d.doc.as_ref().map_or("", |x| x.markdown.as_str());
+    assert_eq!(c[1].range.clone().map(|r| &md[r]), Some("三次"));
+    assert!(c[3].orphaned && !c[2].orphaned && c[2].resolved);
+}
+
+#[test]
+fn rows_are_in_batch_order_with_one_heading_per_batch() {
+    let mut d = data();
+    d.threads = vec![thread(
+        "ct_1",
+        Field::Brief,
+        Some(Anchor { start: 2, end: 4 }),
+        "open",
+    )];
+    let r = rows(&d);
+    let got: Vec<(&str, usize, Option<&str>)> = r
+        .iter()
+        .map(|r| (r.title.as_str(), r.depth, r.batch.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("登录改版", 0, None),
+            ("后端", 1, Some("批次 1")),
+            ("接口", 2, Some("批次 1")),
+            ("前端", 1, None),
+            ("整合", 1, Some("批次 2")),
+        ]
+    );
+    assert_eq!(r[1].facts, "sonnet · 批次 1");
+    assert_eq!(r[1].open_comments, 1);
+    assert!(r[1].draft && !r[1].option);
+}

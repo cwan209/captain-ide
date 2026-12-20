@@ -1,0 +1,26 @@
+//! The task page's 试验 tab (line E, TECH_DESIGN §21): a leaf's model trials side by side,
+//! Eval launches with their estimate, diffs between variants, pick, stats. Rules and data are
+//! platform-free (Linux CI tests them); `page`/`view` are the GPUI side.
+
+pub mod diff;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod diffview;
+pub mod labels;
+pub mod launch;
+pub mod model;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod page;
+mod reply;
+pub mod req;
+pub mod state;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod view;
+
+#[cfg(test)]
+mod launch_tests;
+#[cfg(test)]
+mod req_tests;
+#[cfg(test)]
+mod state_tests;
+#[cfg(test)]
+mod tests;

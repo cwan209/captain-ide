@@ -1,0 +1,428 @@
+//! The daemon's state as the pages read it: only the fields they draw, parsed leniently from the
+//! results of `task.tree`, `run.list`, `ask.trees` and `captain.status` (already checked against
+//! the snapshot). Ported from the TUI's `panel/model.rs` with the same names, so a page's spec in
+//! the TUI reads the same here. No GPUI: Linux CI tests whatever reads it.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Badges {
+    pub done: u32,
+    pub total: u32,
+    pub running: u32,
+    pub failed: u32,
+    pub asks_for_user: u32,
+    /// The whole subtree's spend; `own_cost_usd` is this node's runs alone.
+    pub cost_usd: f64,
+    pub own_cost_usd: f64,
+    pub cost_is_estimate: bool,
+}
+
+/// A node's newest verdict, as `task.tree` gives it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Verdict {
+    pub stage: String,
+    pub result: String,
+    pub passed: Option<u32>,
+    pub total: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dep {
+    pub blocker_id: String,
+    pub blocked_id: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Node {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+    pub display_state: String,
+    pub intent: String,
+    pub child_count: u32,
+    pub badges: Badges,
+    pub current_run_id: Option<String>,
+    pub leader_run_id: Option<String>,
+    pub picked_run_id: Option<String>,
+    pub archived_at: Option<String>,
+    pub is_option: bool,
+    pub version: u64,
+    pub phase: String,
+    pub brief: String,
+    pub acceptance: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub size: Option<String>,
+    pub verdict: Option<Verdict>,
+    pub wave: Option<u32>,
+    pub on_critical_path: bool,
+    pub repo: Option<String>,
+    pub no_repo: bool,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Ask {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub run_id: Option<String>,
+    pub kind: String,
+    pub body: String,
+    pub state: String,
+    pub author: String,
+    pub route_to: String,
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AskTree {
+    pub root_id: String,
+    pub title: String,
+    pub asks: Vec<Ask>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Run {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub state: String,
+    pub role: String,
+    pub model: String,
+    /// `plan_check` for a verifier that reads a split rather than finished work.
+    pub purpose: Option<String>,
+    pub ended_at: Option<String>,
+    pub taken_over: bool,
+    /// Where it works: a worktree, or a no-repo tree's plain directory.
+    pub cwd: String,
+    pub cost_usd: Option<f64>,
+    pub cost_is_estimate: bool,
+    pub last_signal_at: Option<String>,
+    pub ctx_pct: Option<f64>,
+    /// From the agent's own status (OSC 7501, protocol 1.27.0): idle, working, blocked, done, error.
+    pub agent_status: Option<String>,
+    /// Why it is blocked: permission, question or auth.
+    pub agent_status_kind: Option<String>,
+}
+
+impl Run {
+    /// Waiting for the person's next message. Claude reports `done` when a turn ends, not `idle`.
+    #[must_use]
+    pub fn awaits_input(&self) -> bool {
+        matches!(self.agent_status.as_deref(), Some("idle" | "done"))
+    }
+}
+
+/// Captain's status line in the sidebar: its pane is a real terminal, with no room of its own for
+/// the model or the last checkpoint (V2-RUST §4.3, T3).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Captain {
+    pub mode: String,
+    pub pending_turns: u64,
+    pub last_checkpoint_at: Option<String>,
+    pub run: Option<CaptainRun>,
+    /// Model trial spend over the last 24 hours (§21.6), from `trial.presets`, not captain.status.
+    #[serde(skip)]
+    pub trial_spent_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainRun {
+    pub state: String,
+    pub model: String,
+    pub ctx_pct: Option<f64>,
+    /// What Captain has spent (§8.3: "Captain 的花费在聊天标题"); its pane has no title of its own.
+    pub cost_usd: Option<f64>,
+    pub cost_is_estimate: bool,
+}
+
+impl Captain {
+    /// `captain 💤 · opus · ctx 40% · $1.25 · checkpoint 3 分钟前`, as the TS TUI's header had it.
+    #[must_use]
+    pub fn label(&self, now_s: i64) -> String {
+        self.parts(now_s).join(" · ")
+    }
+
+    /// The label's parts, so a narrow pane breaks the line between them, never inside one.
+    #[must_use]
+    pub fn parts(&self, now_s: i64) -> Vec<String> {
+        if self.mode == "off" || self.mode.is_empty() {
+            return vec!["captain ⚫ 未启动".into()];
+        }
+        let state = self.run.as_ref().map_or("", |r| r.state.as_str());
+        let busy = state == "working" || state == "starting" || self.pending_turns > 0;
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(r) = &self.run {
+            if !r.model.is_empty() {
+                parts.push(r.model.clone());
+            }
+            if let Some(p) = r.ctx_pct {
+                parts.push(format!("ctx {}%", p.round()));
+            }
+            if let Some(c) = r.cost_usd.filter(|c| *c > 0.0) {
+                parts.push(usd(c, r.cost_is_estimate));
+            }
+        }
+        if let Some(at) = self.last_checkpoint_at.as_deref().and_then(unix_seconds) {
+            parts.push(format!("checkpoint {}", ago(now_s - at)));
+        }
+        parts.insert(0, format!("captain {}", if busy { "🔄" } else { "💤" }));
+        if let Some(spent) = self.trial_spent_usd.filter(|s| *s > 0.0) {
+            parts.push(format!("实验 24h {}", usd(spent, false)));
+        }
+        parts
+    }
+}
+
+/// `$1.25`, `~$0.042` for an estimate: the TUI's cost format.
+#[must_use]
+pub fn usd(amount: f64, estimate: bool) -> String {
+    let s = if amount >= 100.0 {
+        format!("{amount:.0}")
+    } else if amount >= 0.1 {
+        format!("{amount:.2}")
+    } else {
+        format!("{amount:.3}")
+    };
+    format!("{}${s}", if estimate { "~" } else { "" })
+}
+
+/// "3 分钟前" from seconds elapsed.
+#[must_use]
+pub fn ago(s: i64) -> String {
+    let s = s.max(0);
+    match s {
+        0..60 => "刚刚".into(),
+        60..3600 => format!("{} 分钟前", s / 60),
+        3600..86_400 => format!("{} 小时前", s / 3600),
+        _ => format!("{} 天前", s / 86_400),
+    }
+}
+
+/// Seconds since 1970 of a protocol timestamp (`2026-12-19T06:56:23.866Z`, always UTC).
+#[must_use]
+pub fn unix_seconds(t: &str) -> Option<i64> {
+    let num = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    // Days from the civil date (H. Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Data {
+    /// Depth-first, as `task.tree` returns them.
+    pub nodes: Vec<Node>,
+    pub deps: Vec<Dep>,
+    pub ask_trees: Vec<AskTree>,
+    pub loose_asks: Vec<Ask>,
+    pub runs: HashMap<String, Run>,
+    pub connected: bool,
+    pub loaded: bool,
+    pub error: Option<String>,
+    /// Events seen per entity kind since the panel started: views that fetch their own data
+    /// (plan docs, comments, a node's detail) refetch when the count of their kind moves.
+    pub bumps: HashMap<String, u64>,
+    pub captain: Option<Captain>,
+}
+
+impl Data {
+    pub fn top_level(&self) -> impl Iterator<Item = &Node> {
+        self.nodes
+            .iter()
+            .filter(|n| n.parent_id.is_none() && n.archived_at.is_none())
+    }
+
+    #[must_use]
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    pub fn children<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Node> {
+        self.nodes
+            .iter()
+            .filter(move |n| n.parent_id.as_deref() == Some(id) && n.archived_at.is_none())
+    }
+
+    /// Every ask waiting on the person, tree by tree, then the ones outside any tree.
+    pub fn asks(&self) -> impl Iterator<Item = &Ask> {
+        self.ask_trees
+            .iter()
+            .flat_map(|t| t.asks.iter())
+            .chain(self.loose_asks.iter())
+    }
+
+    /// The run whose terminal a node shows: the live one, else the one that did the work.
+    #[must_use]
+    pub fn run_of(&self, n: &Node) -> Option<&Run> {
+        let id = n
+            .current_run_id
+            .as_ref()
+            .or(n.leader_run_id.as_ref())
+            .or(n.picked_run_id.as_ref())?;
+        self.runs.get(id)
+    }
+
+    #[must_use]
+    pub fn root_of<'a>(&'a self, id: &'a str) -> &'a str {
+        let mut cur = id;
+        while let Some(p) = self.node(cur).and_then(|n| n.parent_id.as_deref()) {
+            cur = p;
+        }
+        cur
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn run_reads_agent_status_and_done_counts_as_waiting() {
+        let r: Run = serde_json::from_value(serde_json::json!({
+            "id": "r1", "agentStatus": "blocked", "agentStatusKind": "question"
+        }))
+        .unwrap();
+        assert_eq!(r.agent_status_kind.as_deref(), Some("question"));
+        assert!(!r.awaits_input());
+        for s in ["idle", "done"] {
+            let r = Run {
+                agent_status: Some(s.into()),
+                ..Run::default()
+            };
+            assert!(r.awaits_input());
+        }
+    }
+
+    #[test]
+    fn captain_label_has_model_context_and_checkpoint() {
+        use super::{Captain, CaptainRun, unix_seconds};
+        let at = "2026-12-19T06:56:23.866Z";
+        assert_eq!(unix_seconds(at), Some(1_797_663_383));
+        let c = Captain {
+            mode: "terminal".into(),
+            pending_turns: 0,
+            last_checkpoint_at: Some(at.into()),
+            run: Some(CaptainRun {
+                state: "idle".into(),
+                model: "opus".into(),
+                ctx_pct: Some(41.6),
+                ..CaptainRun::default()
+            }),
+            trial_spent_usd: None,
+        };
+        let now = 1_797_663_383 + 190;
+        assert_eq!(
+            c.label(now),
+            "captain 💤 · opus · ctx 42% · checkpoint 3 分钟前"
+        );
+        assert_eq!(
+            c.label(now - 180),
+            "captain 💤 · opus · ctx 42% · checkpoint 刚刚"
+        );
+        // Trial spend over the last 24 hours (§21.6), only once something was spent.
+        let mut spent = c.clone();
+        spent.trial_spent_usd = Some(4.12);
+        assert!(spent.label(now - 180).ends_with(" · 实验 24h $4.12"));
+        spent.trial_spent_usd = Some(0.0);
+        assert!(!spent.label(now - 180).contains("实验"));
+        // §8.3: Captain's cost shows in its status line, from captain.status's run.
+        let status: Captain = serde_json::from_value(serde_json::json!({
+            "mode": "headless",
+            "pendingTurns": 1,
+            "lastCheckpointAt": null,
+            "run": {"state": "working", "model": "opus", "ctxPct": null,
+                    "costUsd": 1.254, "costIsEstimate": false},
+        }))
+        .unwrap();
+        assert_eq!(status.label(now), "captain 🔄 · opus · $1.25");
+        let mut est = status.clone();
+        if let Some(r) = est.run.as_mut() {
+            r.cost_usd = Some(0.0421);
+            r.cost_is_estimate = true;
+        }
+        assert_eq!(est.label(now), "captain 🔄 · opus · ~$0.042");
+        let mut none = status;
+        if let Some(r) = none.run.as_mut() {
+            r.cost_usd = Some(0.0);
+        }
+        assert_eq!(none.label(now), "captain 🔄 · opus");
+        let off = Captain {
+            mode: "off".into(),
+            ..Captain::default()
+        };
+        assert_eq!(off.label(now), "captain ⚫ 未启动");
+    }
+
+    use super::*;
+
+    fn node(id: &str, parent: Option<&str>, state: &str) -> Node {
+        Node {
+            id: id.into(),
+            title: id.into(),
+            parent_id: parent.map(Into::into),
+            display_state: state.into(),
+            ..Node::default()
+        }
+    }
+
+    #[test]
+    fn tree_helpers_follow_parents_and_runs() {
+        let mut d = Data {
+            nodes: vec![
+                node("t_1", None, "running"),
+                node("t_2", Some("t_1"), "running"),
+            ],
+            ..Data::default()
+        };
+        d.nodes[1].current_run_id = Some("r_1".into());
+        d.runs.insert(
+            "r_1".into(),
+            Run {
+                id: "r_1".into(),
+                state: "idle".into(),
+                ..Run::default()
+            },
+        );
+        assert_eq!(
+            d.run_of(&d.nodes[1]).map(|r| r.state.as_str()),
+            Some("idle")
+        );
+        d.loose_asks.push(Ask {
+            task_id: Some("t_2".into()),
+            ..Ask::default()
+        });
+        assert_eq!(d.asks().count(), 1);
+        assert_eq!(d.root_of("t_2"), "t_1");
+        assert_eq!(d.top_level().count(), 1);
+        assert_eq!(d.children("t_1").count(), 1);
+        assert_eq!(usd(0.0421, true), "~$0.042");
+        assert_eq!(usd(123.4, false), "$123");
+    }
+
+    #[test]
+    fn parses_task_tree_nodes_leniently() {
+        let n: Node = serde_json::from_value(serde_json::json!({
+            "id": "t_1", "title": "A", "parentId": null, "displayState": "todo",
+            "badges": {"done": 1, "total": 3, "costUsd": 0.5}, "somethingNew": true
+        }))
+        .unwrap();
+        assert_eq!((n.badges.done, n.badges.total), (1, 3));
+    }
+}

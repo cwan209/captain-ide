@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use captain_core::WorktreeRecord;
-use captain_core::domains::worktrees::CommitsParams;
+use captain_core::domains::worktrees::{CommitsChangedParams, CommitsParams};
 use captain_protocol::CaptainError;
 
 use super::pin::refs;
@@ -51,10 +51,19 @@ impl Worktrees {
             run_id: run_id.map(str::to_owned),
             shas,
         };
-        Ok(self
+        let added = self
             .store()
             .command_as("system", |c, ctx| c.task_commits_scanned(ctx, &p))?
-            .added)
+            .added;
+        if added != 0 {
+            let p = CommitsChangedParams {
+                task_id: task_id.to_owned(),
+                added,
+            };
+            self.store()
+                .command_as("system", |c, ctx| c.task_commits_changed(ctx, &p))?;
+        }
+        Ok(added)
     }
 
     pub(super) async fn live_record(

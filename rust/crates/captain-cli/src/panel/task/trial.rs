@@ -38,6 +38,7 @@ mod actions;
 mod data;
 mod draw;
 mod launch;
+mod leaves;
 #[cfg(test)]
 mod tests;
 
@@ -105,8 +106,10 @@ pub struct TrialTab {
     /// The preset chooser (`p`): index into the names, then "custom" as the last row.
     chooser: Option<usize>,
     custom: Option<Custom>,
-    /// Row y → variant index, from the last draw.
+    /// Row y → variant index (leaf index on a parent), from the last draw.
     hits: Vec<(u16, usize)>,
+    /// On a parent: the leaf the cursor is on.
+    leaf_cursor: usize,
 }
 
 impl TrialTab {
@@ -176,10 +179,7 @@ impl View for TrialTab {
         if let Some(e) = &self.failed {
             msg(f, format!("读不了试验：{e}"));
         } else if !leaf(cx) {
-            msg(
-                f,
-                "有子任务的任务不做执行对比（§21.4），选一个叶子任务。".into(),
-            );
+            self.draw_leaves(f, inner, cx);
         } else if let Some(t) = self.view_of(cx.sel).cloned() {
             self.draw_trial(f, inner, cx, &t);
         } else if self.lists.contains_key(cx.sel) {
@@ -211,6 +211,9 @@ impl View for TrialTab {
         if self.chooser.is_some() {
             return self.chooser_key(key, cx);
         }
+        if !leaf(cx) {
+            return self.leaves_key(key, cx);
+        }
         let armed = self.stop_armed.take();
         let count = self.view_of(cx.sel).map_or(0, |t| t.variants.len());
         match key.code {
@@ -238,6 +241,17 @@ impl View for TrialTab {
         if self.launch.is_some() || self.chooser.is_some() {
             return vec!["⏎ 确定".into(), "Esc 取消".into()];
         }
+        if !leaf(cx) {
+            return [
+                "↑↓ 选叶子任务",
+                "⏎ 打开它的试验",
+                "e 直接跑默认预设",
+                "p 预设",
+                "E 自定义",
+            ]
+            .map(String::from)
+            .to_vec();
+        }
         let mut out = Vec::new();
         if let Some(t) = self.view_of(cx.sel) {
             out.extend(["↑↓ 选变体".into(), "⏎ diff".into(), "v 两个比".into()]);
@@ -258,6 +272,9 @@ impl View for TrialTab {
         let Some(i) = self.hits.iter().find(|(r, _)| *r == y).map(|(_, i)| *i) else {
             return Effect::None;
         };
+        if !leaf(cx) {
+            return self.click_leaf(i, cx, m == Mouse::Double);
+        }
         self.cursor = i;
         if m == Mouse::Double
             && let Some(t) = self.view_of(cx.sel).cloned()

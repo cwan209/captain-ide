@@ -1,0 +1,157 @@
+//! The store as pages see it: one GPUI entity holding the cached [`Data`], updated by pushes from
+//! [`Live`] (never polled), and the one way to call the daemon. Pages read `store.read(cx).data()`
+//! in `render` and `cx.observe(&store, …)` to re-render; tests build a [`Store::fake`] instead.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use captain_client::{CallOptions, Env};
+use captain_protocol::{CaptainError, ErrorCode};
+use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
+use serde_json::Value;
+
+use super::live::{Live, Reply};
+use super::model::Data;
+
+/// Emitted after `data` changed (also notifies observers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Changed;
+
+/// A recorded call of a fake store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FakeCall {
+    pub method: String,
+    pub params: Value,
+    pub confirmed: bool,
+    pub dry_run: bool,
+}
+
+type Answer = Box<dyn FnMut(&str, &Value) -> Reply>;
+
+#[derive(Default)]
+struct Fake {
+    calls: Vec<FakeCall>,
+    answer: Option<Answer>,
+}
+
+enum Backend {
+    Live(Arc<Live>),
+    Fake(Rc<RefCell<Fake>>),
+}
+
+pub struct Store {
+    data: Data,
+    backend: Backend,
+    _pump: Task<()>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Store")
+            .field("data", &self.data)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EventEmitter<Changed> for Store {}
+
+impl Store {
+    /// Connects to captaind (socket from `env`, as capi finds it) and keeps `data` current.
+    pub fn live(env: Env, cx: &mut Context<Self>) -> Self {
+        let live = Arc::new(Live::start(env));
+        let updates = live.updates.clone();
+        let pump = cx.spawn(async move |this, cx| {
+            while let Ok(data) = updates.recv().await {
+                if this.update(cx, |s, cx| s.set_data(data, cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            data: Data::default(),
+            backend: Backend::Live(live),
+            _pump: pump,
+        }
+    }
+
+    /// A store with fixed data and no daemon: calls are recorded and answered `{}` unless
+    /// [`Store::answer_with`] says otherwise. For headless tests and driver scripts.
+    #[must_use]
+    pub fn fake(data: Data) -> Self {
+        Self {
+            data,
+            backend: Backend::Fake(Rc::default()),
+            _pump: Task::ready(()),
+        }
+    }
+
+    /// False for a fake store: there is no daemon to attach a terminal to.
+    #[must_use]
+    pub const fn is_live(&self) -> bool {
+        matches!(self.backend, Backend::Live(_))
+    }
+
+    #[must_use]
+    pub fn data(&self) -> &Data {
+        &self.data
+    }
+
+    pub fn set_data(&mut self, data: Data, cx: &mut Context<Self>) {
+        if data != self.data {
+            self.data = data;
+            cx.emit(Changed);
+            cx.notify();
+        }
+    }
+
+    /// Calls a daemon method. `opts.confirmed` for stop/cancel/delete, `opts.dry_run` for the
+    /// preview before a delete, as the TUI sends them. The result is not checked here: a page
+    /// parses what it needs (external data, `unknown` until parsed).
+    pub fn call(&self, method: &str, params: &Value, opts: &CallOptions, cx: &App) -> Task<Reply> {
+        match &self.backend {
+            Backend::Fake(fake) => {
+                let mut f = fake.borrow_mut();
+                f.calls.push(FakeCall {
+                    method: method.to_owned(),
+                    params: params.clone(),
+                    confirmed: opts.confirmed,
+                    dry_run: opts.dry_run,
+                });
+                let reply = f.answer.as_mut().map_or_else(
+                    || Ok(Value::Object(serde_json::Map::new())),
+                    |a| a(method, params),
+                );
+                Task::ready(reply)
+            }
+            Backend::Live(live) => match live.call(method, params, opts) {
+                Err(e) => Task::ready(Err(e)),
+                // The reader thread answers on a std channel: wait for it off the UI thread.
+                Ok(rx) => cx.background_spawn(async move {
+                    rx.recv().unwrap_or_else(|_| {
+                        Err(CaptainError::new(
+                            ErrorCode::DaemonUnavailable,
+                            "和 captaind 的连接断了",
+                        ))
+                    })
+                }),
+            },
+        }
+    }
+
+    /// How a fake store answers calls from now on.
+    pub fn answer_with(&mut self, answer: impl FnMut(&str, &Value) -> Reply + 'static) {
+        if let Backend::Fake(f) = &self.backend {
+            f.borrow_mut().answer = Some(Box::new(answer));
+        }
+    }
+
+    /// The calls a fake store received, oldest first (empty for a live one).
+    #[must_use]
+    pub fn fake_calls(&self) -> Vec<FakeCall> {
+        match &self.backend {
+            Backend::Fake(f) => f.borrow().calls.clone(),
+            Backend::Live(_) => Vec::new(),
+        }
+    }
+}

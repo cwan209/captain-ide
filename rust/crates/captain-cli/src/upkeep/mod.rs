@@ -4,7 +4,9 @@
 //! a protocol method.
 
 pub mod checks;
+pub mod desktop_app;
 pub mod doctor;
+pub mod foreground;
 pub mod launchd;
 pub mod layout;
 pub mod self_update;
@@ -90,6 +92,11 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
             say(ctx.out, line);
         }
         return Ok(0);
+    }
+    if verb == "stop"
+        && let Some(code) = stop_foreground(&l.home, ctx)?
+    {
+        return Ok(code);
     }
     if !cfg!(target_os = "macos") {
         say(
@@ -205,6 +212,34 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
         }
         _ => Err(usage(format!("unknown daemon command {verb}")).with_hint(DAEMON_USAGE)),
     }
+}
+
+/// `capi daemon stop` by the daemon's pid file: a foreground daemon, or launchd's (a SIGTERM exits
+/// it with 0, and `KeepAlive` leaves it stopped, as `launchctl kill` does). `None`: a daemon answers
+/// but no pid file names it (one started before pid files), so on macOS launchd is asked as before.
+fn stop_foreground(home: &std::path::Path, ctx: &mut Ctx<'_>) -> Result<Option<i32>, CaptainError> {
+    let Some(pid) = foreground::daemon_pid(home) else {
+        if !probe_daemon(&ctx.env) {
+            say(
+                ctx.out,
+                &format!("captaind is not running ({})", home.display()),
+            );
+            return Ok(Some(6));
+        }
+        return Ok(None);
+    };
+    let r = foreground::stop(pid, Duration::from_secs(30))
+        .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("kill {pid}: {e}")))?;
+    say(
+        ctx.out,
+        &match r {
+            foreground::Stopped::Exited(_) => format!("stopped captaind (pid {pid})"),
+            foreground::Stopped::Stopping(_) => {
+                format!("sent SIGTERM to captaind (pid {pid}); it is still stopping its agents")
+            }
+        },
+    );
+    Ok(Some(0))
 }
 
 /// The uid launchd's `gui/<uid>` domain is named after.

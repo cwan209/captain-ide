@@ -1,5 +1,5 @@
 {
-  "protocol": "1.24.0",
+  "protocol": "1.27.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -772,6 +772,28 @@
       "examples": [
         "capi task verify t_9c1d",
         "capi task verify t_9c1d --verifiers haiku,sonnet"
+      ],
+      "hidden": false
+    },
+    "token.create": {
+      "summary": "Issue a token for an outside client such as the MCP server: read-only, or with --writes allowed to change tasks and runs under --scope (a task) until it expires. The secret is shown once.",
+      "examples": [
+        "capi token create \"claude desktop\"",
+        "capi token create \"outside claude\" --writes --scope t_7f3a --ttl-hours 8"
+      ],
+      "hidden": false
+    },
+    "token.list": {
+      "summary": "External tokens that have not expired or been revoked. Secrets are never shown again.",
+      "examples": [
+        "capi token list"
+      ],
+      "hidden": false
+    },
+    "token.revoke": {
+      "summary": "Revoke an external token at once; clients using it are refused from the next call.",
+      "examples": [
+        "capi token revoke tk_1a2b"
       ],
       "hidden": false
     },

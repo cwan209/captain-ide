@@ -1,0 +1,174 @@
+//! Headless tests of the terminal pane's ⌘F bar, ⌘-click links and OSC 52: real key and pointer
+//! events through GPUI's test platform, output fed by the test (`Source::fed`) so no reader thread
+//! makes the scheduler nondeterministic.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+// Helpers outside #[test] fns are not test code to clippy; this whole file is.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use captain_client::TermEvent;
+use captain_desktop::term::pane::{Connect, TermPane};
+use captain_desktop::term::source::Source;
+use gpui_kit::{
+    AppContext as _, Context, Entity, Modifiers, MouseButton, TestAppContext, WindowHandle,
+    base::Root,
+    point, px, size,
+    test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
+};
+
+fn open(cx: &mut TestAppContext, output: &str) -> (WindowHandle<Root>, Entity<TermPane>) {
+    cx.update(gpui_kit::init);
+    let mut pane = None;
+    let window = cx.open_window(
+        size(px(800.), px(400.)),
+        |window, cx: &mut Context<Root>| {
+            let connect: Connect = Box::new(|_, _| Ok(Source::fed()));
+            let view = cx.new(|cx| TermPane::new("test".into(), connect, cx));
+            let handle = view.read(cx).focus_handle().clone();
+            window.focus(&handle, cx);
+            pane = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let pane = pane.expect("the window ran its builder");
+    cx.update_window(window.into(), |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let bytes = output.replace('\n', "\r\n").into_bytes();
+    pane.update(cx, |p, cx| p.feed(TermEvent::Output(bytes), cx));
+    cx.run_until_parked();
+    (window, pane)
+}
+
+#[gpui_kit::test]
+fn cmd_f_finds_scrolls_back_and_esc_closes(cx: &mut TestAppContext) {
+    let out: String = std::iter::once("needle-one\n".to_owned())
+        .chain((0..200).map(|i| format!("line {i}\n")))
+        .collect();
+    let (win, pane) = open(cx, &out);
+    cx.update_window(win.into(), |_, w, cx| {
+        w.press("cmd-f", cx);
+        assert!(w.find("term-find").visible());
+        w.input("needle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let sh = pane.read(cx).shared.borrow();
+        assert_eq!(sh.search.query(), "needle");
+        assert!(sh.search.current.is_some(), "jumped to the match");
+        assert!(sh.screen.display_offset() > 0, "scrolled back to it");
+    });
+    cx.update_window(win.into(), |_, w, cx| w.input("-zzz", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(win.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("term-find-missing").visible());
+        w.press("escape", cx);
+        assert!(w.try_find("term-find").is_none(), "closed");
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(pane.read(cx).shared.borrow().search.query(), ""));
+}
+
+#[gpui_kit::test]
+fn cmd_click_opens_web_links_only(cx: &mut TestAppContext) {
+    let (win, pane) = open(
+        cx,
+        "\x1b]8;;https://example.com/x\x1b\\WEB\x1b]8;;\x1b\\ \
+         \x1b]8;;file:///bin/sh\x1b\\FILE\x1b]8;;\x1b\\ end\n",
+    );
+    let cell = cx.update(|cx| pane.read(cx).shared.borrow().cell);
+    let at = |col: f32| point(cell.width * (col + 0.5), cell.height * 0.5);
+    let cmd = Modifiers {
+        platform: true,
+        ..Modifiers::default()
+    };
+    cx.update_window(win.into(), |_, w, cx| {
+        w.change_modifiers(cmd, cx);
+        w.pointer_down(at(5.0), MouseButton::Left, cx);
+        w.pointer_up(at(5.0), MouseButton::Left, cx);
+    })
+    .unwrap();
+    assert_eq!(cx.opened_url(), None, "file: links never open");
+    cx.update_window(win.into(), |_, w, cx| {
+        w.pointer_move(at(1.0), None, cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(pane.read(cx).shared.borrow().link.is_some(), "underlined"));
+    cx.update_window(win.into(), |_, w, cx| {
+        w.pointer_down(at(1.0), MouseButton::Left, cx);
+    })
+    .unwrap();
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/x"));
+}
+
+#[gpui_kit::test]
+fn osc52_writes_the_clipboard_of_the_focused_pane_only(cx: &mut TestAppContext) {
+    // "复制" in base64.
+    let (win, pane) = open(cx, "\x1b]52;c;5aSN5Yi2\x07done\n");
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(text.as_deref(), Some("复制"));
+
+    cx.update_window(win.into(), |_, w, cx| {
+        w.blur(cx);
+        w.render_frame(cx);
+    })
+    .unwrap();
+    // "x" in base64: a pane the person is not in leaves the clipboard alone.
+    let bytes = b"\x1b]52;c;eA==\x07".to_vec();
+    pane.update(cx, |p, cx| p.feed(TermEvent::Output(bytes), cx));
+    cx.run_until_parked();
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(text.as_deref(), Some("复制"));
+}
+
+/// Clicks the open menu's item by its accessible label.
+fn pick(cx: &mut TestAppContext, win: WindowHandle<Root>, label: &str) {
+    cx.update_window(win.into(), |_, w, cx| {
+        w.render_frame(cx);
+        let at = w.find_by_label(label).bounds().center();
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+fn right_click(cx: &mut TestAppContext, win: WindowHandle<Root>) {
+    cx.update_window(win.into(), |_, w, cx| w.right_click("term-pane", cx))
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn right_click_copies_the_selection_pastes_and_finds(cx: &mut TestAppContext) {
+    let (win, pane) = open(cx, "hello world\n");
+    let cell = cx.update(|cx| pane.read(cx).shared.borrow().cell);
+    let at = |col: f32| point(cell.width * (col + 0.5), cell.height * 0.5);
+    cx.update_window(win.into(), |_, w, cx| {
+        w.pointer_down(at(0.0), MouseButton::Left, cx);
+        w.pointer_move(at(4.0), Some(MouseButton::Left), cx);
+        w.pointer_up(at(4.0), MouseButton::Left, cx);
+    })
+    .unwrap();
+    right_click(cx, win);
+    pick(cx, win, "复制  ⌘C");
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(text.as_deref(), Some("hello"));
+
+    right_click(cx, win);
+    pick(cx, win, "粘贴  ⌘V");
+    cx.update(|cx| {
+        let sh = pane.read(cx).shared.borrow();
+        assert!(sh.perf.key_at.is_some(), "the paste went to the program");
+        assert!(
+            sh.screen.selection_text().is_none(),
+            "typing clears the selection"
+        );
+    });
+
+    right_click(cx, win);
+    pick(cx, win, "查找  ⌘F");
+    cx.update_window(win.into(), |_, w, _| assert!(w.find("term-find").visible()))
+        .unwrap();
+}

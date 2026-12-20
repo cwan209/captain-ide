@@ -43,6 +43,13 @@ export const RunSchema = z.object({
   createdAt: TimestampSchema,
   startedAt: TimestampSchema.nullable(),
   endedAt: TimestampSchema.nullable(),
+  /**
+   * What the agent itself last said over OSC 7501 (program status); absent until it says
+   * something, and for agents that do not report. Since 1.27.
+   */
+  agentStatus: z.enum(['idle', 'working', 'blocked', 'done', 'error']).optional(),
+  /** Why it is blocked; only means something while agentStatus is blocked. Since 1.27. */
+  agentStatusKind: z.enum(['permission', 'question', 'auth']).optional(),
 });
 export type Run = z.infer<typeof RunSchema>;
 

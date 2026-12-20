@@ -1,0 +1,444 @@
+//! What the plan page reads for one tree: its nodes with plan-time fields, PLAN.md as `plan.get`
+//! generates it, the comment threads, and the open plan review. Parsed leniently from results
+//! already checked against the snapshot. Same rules as the TUI's `panel/task/plandata.rs`.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanNode {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub title: String,
+    pub brief: String,
+    pub acceptance: String,
+    pub phase: String,
+    pub intent: String,
+    pub archived_at: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub size: Option<String>,
+    pub is_option: bool,
+    pub wave: Option<u32>,
+    pub on_critical_path: bool,
+    pub child_count: u32,
+    pub version: u64,
+}
+
+impl PlanNode {
+    fn live(&self) -> bool {
+        self.archived_at.is_none() && self.intent != "cancelled"
+    }
+}
+
+/// Which text of a task a section or comment is on.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    Title,
+    Brief,
+    Acceptance,
+    PlanProse,
+    Node,
+}
+
+impl Field {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Brief => "brief",
+            Self::Acceptance => "acceptance",
+            Self::PlanProse => "plan_prose",
+            Self::Node => "node",
+        }
+    }
+}
+
+/// Where a field PLAN.md copies verbatim starts in it.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Section {
+    pub task_id: String,
+    pub field: Field,
+    pub line: usize,
+    /// UTF-16 units into `line` where the field starts (after `# ` and the like).
+    #[serde(default)]
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Plan {
+    pub prose: String,
+    pub version: u64,
+}
+
+/// `plan.get`'s answer.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanDoc {
+    pub plan: Option<Plan>,
+    pub markdown: String,
+    pub sections: Vec<Section>,
+}
+
+impl PlanDoc {
+    #[must_use]
+    pub fn prose(&self) -> &str {
+        self.plan.as_ref().map_or("", |p| p.prose.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+pub struct Anchor {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Comment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Thread {
+    pub id: String,
+    pub task_id: String,
+    pub field: Field,
+    #[serde(default)]
+    pub quote: String,
+    #[serde(default)]
+    pub anchor: Option<Anchor>,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub state: String,
+    #[serde(default)]
+    pub comments: Vec<Comment>,
+}
+
+impl Thread {
+    #[must_use]
+    pub fn resolved(&self) -> bool {
+        self.state == "resolved"
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewAsk {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub kind: String,
+    pub author: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunInfo {
+    pub id: String,
+    pub role: String,
+    pub purpose: Option<String>,
+}
+
+/// One tree's plan, as the plan tab and the review card draw it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlanData {
+    pub root_id: String,
+    /// Depth-first from the root, as `task.tree` returns them.
+    pub nodes: Vec<PlanNode>,
+    pub doc: Option<PlanDoc>,
+    pub threads: Vec<Thread>,
+    /// Open `plan_review` asks on the tree.
+    pub reviews: Vec<ReviewAsk>,
+    /// Every open ask as last read, kept so a refetched tree re-filters them.
+    pub all_reviews: Vec<ReviewAsk>,
+    pub runs: HashMap<String, RunInfo>,
+    pub loaded: bool,
+    pub error: Option<String>,
+}
+
+/// What `plan.approve` would refuse, counted the way the card says it (TS `planSummary`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub drafts: usize,
+    pub missing: Vec<String>,
+    pub options: usize,
+}
+
+impl PlanData {
+    #[must_use]
+    pub fn node(&self, id: &str) -> Option<&PlanNode> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    #[must_use]
+    pub fn root(&self) -> Option<&PlanNode> {
+        self.node(&self.root_id)
+    }
+
+    /// Live (not archived) nodes in tree order.
+    pub fn live(&self) -> impl Iterator<Item = &PlanNode> {
+        self.nodes.iter().filter(|n| n.archived_at.is_none())
+    }
+
+    /// Live nodes as the plan tree lists them: each parent then its children, siblings in batch
+    /// order (unbatched last), the daemon's order within a batch (#308).
+    #[must_use]
+    pub fn ordered(&self) -> Vec<&PlanNode> {
+        let live: Vec<&PlanNode> = self.live().collect();
+        let has = |id: &str| live.iter().any(|n| n.id == id);
+        let kids = |parent: Option<&str>| {
+            let mut k: Vec<(usize, &PlanNode)> = live
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| match parent {
+                    Some(p) => n.parent_id.as_deref() == Some(p),
+                    None => n.parent_id.as_deref().is_none_or(|p| !has(p)),
+                })
+                .map(|(i, n)| (i, *n))
+                .collect();
+            k.sort_by_key(|(i, n)| (n.wave.unwrap_or(u32::MAX), *i));
+            k.into_iter().map(|(_, n)| n).collect::<Vec<_>>()
+        };
+        let mut out = Vec::with_capacity(live.len());
+        let mut stack: Vec<&PlanNode> = kids(None).into_iter().rev().collect();
+        while let Some(n) = stack.pop() {
+            out.push(n);
+            stack.extend(kids(Some(n.id.as_str())).into_iter().rev());
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn depth(&self, id: &str) -> usize {
+        let mut d = 0;
+        let mut cur = self.node(id).and_then(|n| n.parent_id.as_deref());
+        while let Some(p) = cur {
+            d += 1;
+            cur = self.node(p).and_then(|n| n.parent_id.as_deref());
+        }
+        d
+    }
+
+    #[must_use]
+    pub fn has_drafts(&self) -> bool {
+        self.live().any(|n| n.phase == "draft")
+    }
+
+    #[must_use]
+    pub fn open_threads(&self) -> usize {
+        self.threads.iter().filter(|t| !t.resolved()).count()
+    }
+
+    #[must_use]
+    pub fn open_on(&self, task: &str) -> usize {
+        self.threads
+            .iter()
+            .filter(|t| !t.resolved() && t.task_id == task)
+            .count()
+    }
+
+    #[must_use]
+    pub fn review(&self) -> Option<&ReviewAsk> {
+        self.reviews.first()
+    }
+
+    /// Unpicked split options (#108) are alternatives, not parts of the plan: counted apart.
+    #[must_use]
+    pub fn summary(&self) -> Summary {
+        let all: Vec<&PlanNode> = self.nodes.iter().filter(|n| n.live()).collect();
+        let options = all.iter().filter(|n| n.is_option).count();
+        let mut in_option: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for n in &all {
+            if n.is_option
+                || n.parent_id
+                    .as_deref()
+                    .is_some_and(|p| in_option.contains(p))
+            {
+                in_option.insert(&n.id);
+            }
+        }
+        let live: Vec<&&PlanNode> = all
+            .iter()
+            .filter(|n| !in_option.contains(n.id.as_str()))
+            .collect();
+        let parents: std::collections::HashSet<&str> =
+            live.iter().filter_map(|n| n.parent_id.as_deref()).collect();
+        let drafts: Vec<&&&PlanNode> = live.iter().filter(|n| n.phase == "draft").collect();
+        let missing = drafts
+            .iter()
+            .filter(|n| !parents.contains(n.id.as_str()))
+            .filter(|n| n.brief.trim().is_empty() || n.acceptance.trim().is_empty())
+            .map(|n| n.title.clone())
+            .collect();
+        Summary {
+            drafts: drafts.len(),
+            missing,
+            options,
+        }
+    }
+
+    /// Who wrote a comment, in words: a run reads as its job (计划检查, worker, leader) (#194).
+    #[must_use]
+    pub fn author(&self, author: &str) -> String {
+        if author == "user" {
+            return "你".into();
+        }
+        if author == "captain" {
+            return "Captain".into();
+        }
+        if let Some(run) = author.strip_prefix("run:") {
+            return self.runs.get(run).map_or_else(
+                || "agent".into(),
+                |r| {
+                    if r.purpose.as_deref() == Some("plan_check") {
+                        "计划检查".into()
+                    } else {
+                        r.role.clone()
+                    }
+                },
+            );
+        }
+        author.split(':').next().unwrap_or(author).to_owned()
+    }
+}
+
+/// `sonnet · high · 大小 M · 批次 2 · 关键`: the plan-time facts of a node, never run state, so a
+/// running tree reads the same as when it was approved (#162).
+#[must_use]
+pub fn plan_facts(n: &PlanNode) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    parts.extend(n.model.clone());
+    parts.extend(n.effort.clone());
+    if let Some(s) = &n.size {
+        parts.push(format!("大小 {s}"));
+    }
+    if let (Some(w), Some(_)) = (n.wave, &n.parent_id) {
+        parts.push(format!(
+            "批次 {}{}",
+            w + 1,
+            if n.on_critical_path { " · 关键" } else { "" }
+        ));
+    }
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+
+    #[must_use]
+    pub fn node(id: &str, parent: Option<&str>, title: &str) -> PlanNode {
+        PlanNode {
+            id: id.into(),
+            parent_id: parent.map(Into::into),
+            title: title.into(),
+            brief: "b".into(),
+            acceptance: "a".into(),
+            phase: "draft".into(),
+            intent: "todo".into(),
+            ..PlanNode::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::node;
+    use super::*;
+
+    #[test]
+    fn summary_counts_missing_leaves_and_options() {
+        let mut d = PlanData {
+            root_id: "t_r".into(),
+            nodes: vec![
+                node("t_r", None, "root"),
+                node("t_a", Some("t_r"), "A"),
+                node("t_b", Some("t_r"), "B"),
+            ],
+            ..PlanData::default()
+        };
+        d.nodes[0].brief = String::new();
+        d.nodes[2].acceptance = String::new();
+        let s = d.summary();
+        assert_eq!(s.drafts, 3);
+        // The root has children: its own brief is not required.
+        assert_eq!(s.missing, vec!["B".to_owned()]);
+        d.nodes[1].is_option = true;
+        d.nodes.push(node("t_c", Some("t_a"), "C"));
+        d.nodes[3].brief = String::new();
+        let s = d.summary();
+        assert_eq!(s.options, 1);
+        assert_eq!(s.missing, vec!["B".to_owned()]);
+    }
+
+    #[test]
+    fn the_tree_lists_children_in_batch_order() {
+        let mut d = PlanData {
+            root_id: "t_r".into(),
+            nodes: vec![
+                node("t_r", None, "root"),
+                node("t_z", Some("t_r"), "整合与最终验证"),
+                node("t_a", Some("t_r"), "A"),
+                node("t_a1", Some("t_a"), "A1"),
+                node("t_b", Some("t_r"), "B"),
+            ],
+            ..PlanData::default()
+        };
+        for (i, w) in [(1, 2), (2, 0), (4, 1)] {
+            d.nodes[i].wave = Some(w);
+        }
+        let order: Vec<&str> = d.ordered().iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(order, ["root", "A", "A1", "B", "整合与最终验证"]);
+    }
+
+    #[test]
+    fn facts_and_authors() {
+        let mut n = node("t_a", Some("t_r"), "A");
+        n.model = Some("sonnet".into());
+        n.size = Some("M".into());
+        n.wave = Some(0);
+        assert_eq!(plan_facts(&n), "sonnet · 大小 M · 批次 1");
+        let mut d = PlanData::default();
+        d.runs.insert(
+            "r_1".into(),
+            RunInfo {
+                id: "r_1".into(),
+                role: "worker".into(),
+                purpose: Some("plan_check".into()),
+            },
+        );
+        assert_eq!(d.author("user"), "你");
+        assert_eq!(d.author("run:r_1"), "计划检查");
+        assert_eq!(d.author("run:r_2"), "agent");
+        assert_eq!(d.author("captain"), "Captain");
+    }
+
+    #[test]
+    fn parses_plan_get_and_threads() {
+        let doc: PlanDoc = serde_json::from_value(serde_json::json!({
+            "plan": {"rootTaskId": "t_1", "prose": "p", "version": 2, "approvedAt": null, "approvedBy": null},
+            "markdown": "# x\n",
+            "sections": [{"taskId": "t_1", "field": "plan_prose", "line": 2, "col": 0}]
+        }))
+        .unwrap();
+        assert_eq!(doc.prose(), "p");
+        assert_eq!(doc.sections[0].field, Field::PlanProse);
+        let t: Thread = serde_json::from_value(serde_json::json!({
+            "id": "ct_1", "rootId": "t_1", "taskId": "t_1", "field": "brief", "quote": "q",
+            "prefix": "", "suffix": "", "anchor": {"start": 0, "end": 1}, "label": null,
+            "state": "open", "comments": [{"id": "c_1", "threadId": "ct_1", "author": "user", "body": "x", "createdAt": "2026-01-01T00:00:00Z"}],
+            "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(t.anchor, Some(Anchor { start: 0, end: 1 }));
+    }
+}

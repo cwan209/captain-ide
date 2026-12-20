@@ -1,0 +1,88 @@
+//! Editing a page's body: the draft keeps the version it started from, so a save that crosses
+//! someone else's edit (another agent, the TUI) is refused by the daemon and the text is kept.
+
+use captain_protocol::{CaptainError, ErrorCode};
+use serde_json::{Value, json};
+
+use super::model::{Page, Shown};
+use crate::views::Call;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub id: String,
+    /// The page version the draft started from (`wiki.edit`'s `expectVersion`).
+    pub version: u64,
+    original: String,
+    pub text: String,
+}
+
+/// How a save ended, for the view's notice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saved {
+    /// Saved: the draft now starts from this page.
+    Ok,
+    /// Someone saved first. The draft is kept; reload the page, then save again.
+    Conflict,
+    /// The daemon said no (e.g. a page you may not edit); the draft is kept.
+    Refused(String),
+}
+
+impl Draft {
+    #[must_use]
+    pub fn of(page: &Page) -> Self {
+        Self {
+            id: page.summary.id.clone(),
+            version: page.summary.version,
+            original: page.body.clone(),
+            text: page.body.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn dirty(&self) -> bool {
+        self.text != self.original
+    }
+
+    /// `None` when there is nothing to save.
+    #[must_use]
+    pub fn save_call(&self) -> Option<Call> {
+        self.dirty().then(|| {
+            Call::new(
+                "wiki.edit",
+                json!({"id": self.id, "expectVersion": self.version, "body": self.text}),
+            )
+        })
+    }
+
+    pub fn on_save(&mut self, reply: Result<Value, CaptainError>) -> Saved {
+        let page = reply.and_then(|v| {
+            serde_json::from_value::<Shown>(v).map_err(|e| {
+                CaptainError::new(
+                    ErrorCode::Validation,
+                    format!("wiki.edit 的结果读不懂：{e}"),
+                )
+            })
+        });
+        match page {
+            Ok(Shown { page, .. }) => {
+                self.version = page.summary.version;
+                self.original.clone_from(&page.body);
+                Saved::Ok
+            }
+            Err(e) if e.code() == ErrorCode::Conflict => Saved::Conflict,
+            Err(e) => Saved::Refused(e.body.message),
+        }
+    }
+
+    /// After a conflict: take the newer page's version and text as the base, keep the user's text.
+    pub fn rebase(&mut self, newer: &Page) {
+        self.version = newer.summary.version;
+        self.original.clone_from(&newer.body);
+    }
+
+    /// The newer page's body differs from what the draft started with: the view shows both.
+    #[must_use]
+    pub fn base(&self) -> &str {
+        &self.original
+    }
+}

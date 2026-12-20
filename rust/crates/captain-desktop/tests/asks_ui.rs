@@ -1,0 +1,114 @@
+//! Headless tests of the Needs-you cards (line H): every button answers with the daemon's own
+//! method, a plan card goes to the plan, and an empty list says so. Cards alone, fake store.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use captain_desktop::app::nav;
+use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::store::model::{Ask, Data};
+use captain_desktop::store::{FakeCall, Store};
+use captain_desktop::views::asks::view::Cards;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, TestAppContext, Window, WindowHandle, base::Root, px, size,
+};
+use serde_json::json;
+
+struct Open {
+    handle: WindowHandle<Root>,
+    store: Entity<Store>,
+}
+
+fn open(cx: &mut TestAppContext, data: Data) -> Open {
+    cx.update(gpui_kit::init);
+    let shell = cx.update(|cx| nav::install(|_| Store::fake(data), cx));
+    let handle = cx.open_window(
+        size(px(900.), px(700.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| Cards::new(None, cx));
+            Root::new(view, window, cx)
+        },
+    );
+    cx.run_until_parked();
+    Open {
+        handle,
+        store: shell.store,
+    }
+}
+
+impl Open {
+    fn window<R>(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut Window, &mut gpui_kit::App) -> R,
+    ) -> R {
+        let out = cx
+            .update_window(self.handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                f(window, cx)
+            })
+            .expect("window open");
+        cx.run_until_parked();
+        out
+    }
+
+    fn calls(&self, cx: &mut TestAppContext) -> Vec<FakeCall> {
+        cx.update(|cx| self.store.read(cx).fake_calls())
+    }
+}
+
+#[gpui_kit::test]
+fn a_permission_is_allowed_or_denied_with_a_reason(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("ask-a_1").label(), Some("要你允许 · 加重试"));
+    });
+    app.window(cx, |w, cx| w.click("ask-a_1-0", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        (calls[0].method.as_str(), &calls[0].params),
+        ("ask.decide", &json!({"id": "a_1", "decision": "allow"}))
+    );
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("asks-notice").label(), Some("允许：已发出"));
+    });
+    // Deny opens an input under the card; Enter sends the reason.
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("别动生产库", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        calls.last().map(|c| c.params.clone()),
+        Some(json!({"id": "a_1", "decision": "deny", "message": "别动生产库"}))
+    );
+}
+
+#[gpui_kit::test]
+fn a_plan_card_goes_to_the_plan_and_no_card_says_so(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_2".into(),
+        task_id: Some("t_root".into()),
+        kind: "plan_review".into(),
+        body: "Plan draft \"重写登录流程\" waits for your review.".into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |w, cx| w.click("ask-a_2-0", cx));
+    let route = cx.update(|cx| nav::navigator(cx).read(cx).current().clone());
+    assert_eq!(
+        route,
+        Route::Task {
+            id: "t_root".into(),
+            tab: TaskTab::Plan
+        }
+    );
+    let mut d = support::sample();
+    d.loose_asks.clear();
+    cx.update(|cx| app.store.update(cx, |s, cx| s.set_data(d, cx)));
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("asks-empty").is_some()));
+}

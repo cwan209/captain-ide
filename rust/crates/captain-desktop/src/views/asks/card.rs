@@ -1,0 +1,334 @@
+//! One Needs-you card: what an ask says in the person's words and the buttons that answer it, with
+//! the same methods the TUI's card calls (`captain-cli` `panel/task/asks.rs`). The view draws it and
+//! sends what a button returns; nothing here talks to the daemon.
+
+use serde_json::{Value, json};
+
+use super::wording;
+use crate::store::model::{Ask, Data, Node};
+use crate::views::Call;
+
+/// The daemon ends a permission it can no longer decide in Captain with this line
+/// (protocol `ANSWER_IN_TERMINAL`).
+pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// An agent's tool permission, decided here.
+    Permission,
+    /// A permission only the agent's terminal can answer: the card takes the terminal over.
+    TerminalPermission,
+    /// Claude's multiple-choice question (`AskUserQuestion`). The daemon files it as a permission
+    /// whose body is the tool's raw JSON; only the run's `agentStatusKind` tells it apart (1.27.0).
+    /// Allowing it would not answer it: the choice is made in the agent's terminal.
+    TerminalQuestion,
+    /// A plan draft waiting for approval: answered on the plan page.
+    PlanReview,
+    VerifyFail,
+    /// A verdict voided because the worktree changed during the check (#304).
+    Void,
+    /// A run that was going when captaind stopped: a note to acknowledge.
+    Interrupted,
+    /// A question, a stuck agent, an event: answered in words.
+    Question,
+}
+
+impl Kind {
+    #[must_use]
+    pub fn of(d: &Data, a: &Ask) -> Self {
+        let asks_question = a
+            .run_id
+            .as_ref()
+            .and_then(|r| d.runs.get(r))
+            .is_some_and(|r| r.agent_status_kind.as_deref() == Some("question"));
+        match a.kind.as_str() {
+            "permission" if asks_question => Self::TerminalQuestion,
+            "permission" if a.body.ends_with(ANSWER_IN_TERMINAL) => Self::TerminalPermission,
+            "permission" => Self::Permission,
+            "plan_review" => Self::PlanReview,
+            "verify_fail" => Self::VerifyFail,
+            "interrupted" => Self::Interrupted,
+            _ if wording::is_void(a) => Self::Void,
+            _ => Self::Question,
+        }
+    }
+
+    /// The card's heading, before the task's name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Permission | Self::TerminalPermission => "要你允许",
+            Self::TerminalQuestion => "问题，去终端回答",
+            Self::PlanReview => "计划等你批准",
+            Self::VerifyFail => "验收没过",
+            Self::Void => "验收作废",
+            Self::Interrupted => "重启时中断",
+            Self::Question => "问你",
+        }
+    }
+}
+
+/// A daemon call a button makes; `label` names it in the notice that reports how it went.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Send {
+    pub label: String,
+    pub call: Call,
+}
+
+fn send(label: impl Into<String>, method: &'static str, params: Value) -> Send {
+    Send {
+        label: label.into(),
+        call: Call::new(method, params),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKind {
+    /// Deny a permission; the text is the reason, and may be empty.
+    Deny,
+    Answer,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    Call(Send),
+    /// Open the card's input; what is typed goes through [`submit`].
+    Text(TextKind),
+    /// `run.takeover`, then put the keyboard in the task's terminal, where the dialog waits.
+    TakeOver {
+        run: String,
+        task: String,
+    },
+    OpenPlan(String),
+    OpenTask(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Button {
+    /// Its single-key shortcut while the card has focus.
+    pub key: char,
+    pub label: &'static str,
+    pub act: Act,
+    /// The key must be pressed twice: it allows an agent or starts a paid run, and a key meant for
+    /// another pane must not do that (Luke 12/19). A click is deliberate and goes at once.
+    pub twice: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub ask_id: String,
+    pub task_id: Option<String>,
+    pub kind: Kind,
+    /// The task's name; an ask outside any task is Captain's.
+    pub title: String,
+    /// The main task and the parents above the task, outermost first (empty on a main task).
+    pub path: Vec<String>,
+    pub body: Vec<String>,
+    pub buttons: Vec<Button>,
+}
+
+/// Every open card, tree by tree in the daemon's order, then the asks outside any tree.
+#[must_use]
+pub fn cards(d: &Data) -> Vec<Card> {
+    d.asks().map(|a| card(d, a)).collect()
+}
+
+#[must_use]
+pub fn card(d: &Data, a: &Ask) -> Card {
+    let kind = Kind::of(d, a);
+    let node = a.task_id.as_deref().and_then(|t| d.node(t));
+    Card {
+        ask_id: a.id.clone(),
+        task_id: a.task_id.clone(),
+        kind,
+        title: node.map_or_else(|| "Captain".to_owned(), |n| n.title.clone()),
+        path: node.map(|n| path(d, n)).unwrap_or_default(),
+        body: body(a, kind, node),
+        buttons: buttons(d, a, kind, node),
+    }
+}
+
+/// The ask after `current` (`]`), wrapping to the first; the first when nothing is current.
+#[must_use]
+pub fn next(d: &Data, current: Option<&str>) -> Option<String> {
+    let ids: Vec<&str> = d.asks().map(|a| a.id.as_str()).collect();
+    let at = current.and_then(|c| ids.iter().position(|i| *i == c));
+    let i = at.map_or(0, |i| (i + 1) % ids.len().max(1));
+    ids.get(i).map(|s| (*s).to_owned())
+}
+
+/// The call for what was typed into a card's input; `None` when there is nothing to send.
+#[must_use]
+pub fn submit(ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
+    let text = text.trim();
+    match kind {
+        TextKind::Deny => {
+            let mut params = json!({"id": ask_id, "decision": "deny"});
+            if !text.is_empty() {
+                params["message"] = json!(text);
+            }
+            Some(send("拒绝", "ask.decide", params))
+        }
+        TextKind::Answer if text.is_empty() => None,
+        TextKind::Answer => Some(send(
+            "回答",
+            "ask.answer",
+            json!({"id": ask_id, "text": text}),
+        )),
+    }
+}
+
+/// The nearest live leader on or above a node: where "转给负责人" sends a permission (#194).
+#[must_use]
+pub fn leader_for(d: &Data, n: &Node) -> Option<String> {
+    let mut cur = Some(n);
+    while let Some(node) = cur {
+        if let Some(run) = node.leader_run_id.as_ref().and_then(|r| d.runs.get(r))
+            && run.ended_at.is_none()
+        {
+            return Some(run.id.clone());
+        }
+        cur = node.parent_id.as_deref().and_then(|p| d.node(p));
+    }
+    None
+}
+
+/// `PASS`, `PARTIAL 10/12`, `FAIL`; a failed verify command reads `FAIL 检查`.
+#[must_use]
+pub fn verdict_text(n: &Node) -> Option<String> {
+    let v = n.verdict.as_ref()?;
+    let score = match (v.passed, v.total) {
+        (Some(p), Some(t)) => format!(" {p}/{t}"),
+        _ => String::new(),
+    };
+    let stage = if v.stage == "commands" && v.result != "pass" {
+        " 检查"
+    } else {
+        ""
+    };
+    Some(format!("{}{score}{stage}", v.result.to_uppercase()))
+}
+
+fn path(d: &Data, n: &Node) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = n.parent_id.as_deref().and_then(|p| d.node(p));
+    while let Some(p) = cur {
+        out.push(p.title.clone());
+        cur = p.parent_id.as_deref().and_then(|q| d.node(q));
+    }
+    out.reverse();
+    out
+}
+
+fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
+    if kind == Kind::TerminalQuestion {
+        return vec!["Agent 用选择题问你，选项在它的终端里，去那里选。".to_owned()];
+    }
+    if kind == Kind::TerminalPermission {
+        // Why and where go first: a clipped card cut exactly that off (Mac mini 12/17).
+        return match a.body.rfind("\n\n") {
+            Some(cut) => vec![a.body[cut + 2..].to_owned(), a.body[..cut].to_owned()],
+            None => vec![a.body.clone()],
+        };
+    }
+    let text = wording::person_text(a).unwrap_or_else(|| a.body.clone());
+    let verdict = (kind == Kind::VerifyFail)
+        .then(|| node.and_then(verdict_text))
+        .flatten();
+    match verdict {
+        Some(v) => vec![format!("verdict {v}"), text],
+        None => vec![text],
+    }
+}
+
+fn button(key: char, label: &'static str, act: Act) -> Button {
+    Button {
+        key,
+        label,
+        act,
+        twice: false,
+    }
+}
+
+fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
+    let dismiss = |label| {
+        button(
+            'x',
+            label,
+            Act::Call(send(label, "ask.dismiss", json!({"id": a.id}))),
+        )
+    };
+    let answer = button('a', "回答", Act::Text(TextKind::Answer));
+    let reverify = node.map(|n| Button {
+        twice: true,
+        ..button(
+            't',
+            "重新验收",
+            Act::Call(send(
+                format!("重新验收「{}」", n.title),
+                "task.verify",
+                json!({"id": n.id}),
+            )),
+        )
+    });
+    match kind {
+        Kind::Permission => {
+            let mut out = vec![
+                Button {
+                    twice: true,
+                    ..button(
+                        'y',
+                        "允许",
+                        Act::Call(send(
+                            "允许",
+                            "ask.decide",
+                            json!({"id": a.id, "decision": "allow"}),
+                        )),
+                    )
+                },
+                button('n', "拒绝并说明", Act::Text(TextKind::Deny)),
+            ];
+            if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
+                out.push(button(
+                    'r',
+                    "转给负责人",
+                    Act::Call(send(
+                        "转给负责人",
+                        "ask.route",
+                        json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
+                    )),
+                ));
+            }
+            out
+        }
+        Kind::TerminalPermission | Kind::TerminalQuestion => match (&a.run_id, &a.task_id) {
+            (Some(run), Some(task)) => vec![button(
+                'y',
+                "去终端回答",
+                Act::TakeOver {
+                    run: run.clone(),
+                    task: task.clone(),
+                },
+            )],
+            _ => Vec::new(),
+        },
+        Kind::PlanReview => a
+            .task_id
+            .iter()
+            .map(|t| button('p', "去计划页", Act::OpenPlan(t.clone())))
+            .collect(),
+        Kind::VerifyFail | Kind::Void => reverify
+            .into_iter()
+            .chain([answer, dismiss("不处理")])
+            .collect(),
+        Kind::Interrupted => vec![
+            dismiss("知道了"),
+            button('a', "给它留话", Act::Text(TextKind::Answer)),
+        ],
+        Kind::Question => vec![answer, dismiss("不处理")],
+    }
+}
+
+#[cfg(test)]
+#[path = "card_tests.rs"]
+mod tests;

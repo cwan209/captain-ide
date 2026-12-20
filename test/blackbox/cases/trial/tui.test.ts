@@ -193,16 +193,16 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust' || CLI_IMPL !== 'rust'
       expect(await tui.exited).toBe(0);
     });
 
-    test('a task with children has no Eval: the tab says why', async () => {
+    test('a task with children lists its leaves; ⏎ opens one, its trials there', async () => {
       const w = await world({ agents: { worker: 'trial-work', verifier: 'verify-pass' } });
       config(w, 30);
       const { task: parent } = await w.capJson<{ task: Task }>`task new ${'Site'}`;
       await w.capJson`task new ${'Header'} --parent ${parent.id} --brief ${'b'} --acceptance ${'a'}`;
       const { tui, tab } = await trialTab(w, 'Site');
       tui.write(tab);
-      await tui.waitFor('有子任务的任务不做执行对比');
-      tui.write('e');
-      await tui.waitFor('只能对叶子任务跑试验');
+      await tui.waitFor((s) => s.includes('选一个') && s.includes('▸ ⚪ Header'));
+      tui.write('\r');
+      await tui.waitFor((s) => s.includes('试验 · Header') && s.includes('还没跑过试验'));
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
     });

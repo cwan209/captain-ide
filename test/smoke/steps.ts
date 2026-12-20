@@ -19,6 +19,8 @@ export type StepStatus = 'pass' | 'fail' | 'skip';
 
 export interface StepResult extends StepSpec {
   status: StepStatus;
+  /** Skipped on purpose: the feature has not landed yet. Does not make the run fail. */
+  pending?: true;
   /** What the script's own assertion said when it failed. */
   error?: string;
   /** File name inside the report directory. */
@@ -49,6 +51,8 @@ export class Recorder {
   readonly results: StepResult[] = [];
   private page: Page | undefined;
   private beforeShot: (() => Promise<void>) | undefined;
+  /** Takes the screenshot itself (the desktop journey: the app's own window through its driver). */
+  private shooter: ((path: string) => Promise<void>) | undefined;
 
   private readonly reportDir: string;
   private readonly log: (line: string) => void;
@@ -64,6 +68,10 @@ export class Recorder {
     this.beforeShot = beforeShot;
   }
 
+  attachShooter(shooter: ((path: string) => Promise<void>) | undefined): void {
+    this.shooter = shooter;
+  }
+
   failed(): boolean {
     return this.results.some((r) => r.status === 'fail');
   }
@@ -75,6 +83,12 @@ export class Recorder {
   skip(spec: StepSpec, why: string): void {
     this.results.push({ ...spec, status: 'skip', error: why, ms: 0 });
     this.log(`- ${spec.id} skipped: ${why}`);
+  }
+
+  /** A step planned for a feature that is not on main yet: listed as skipped, not a failure. */
+  pending(spec: StepSpec, why: string): void {
+    this.results.push({ ...spec, status: 'skip', pending: true, error: why, ms: 0 });
+    this.log(`- ${spec.id} pending: ${why}`);
   }
 
   /** Run one step; `needs` lists step ids that must have passed first. */
@@ -114,8 +128,16 @@ export class Recorder {
   }
 
   private async screenshot(id: string): Promise<string | undefined> {
-    if (this.page === undefined || this.page.isClosed()) return undefined;
     const file = `${String(this.results.length + 1).padStart(2, '0')}-${id}.png`;
+    if (this.shooter !== undefined) {
+      try {
+        await this.shooter(join(this.reportDir, file));
+        return file;
+      } catch {
+        return undefined;
+      }
+    }
+    if (this.page === undefined || this.page.isClosed()) return undefined;
     try {
       await this.beforeShot?.();
       await this.page.screenshot({ path: join(this.reportDir, file), fullPage: false });
