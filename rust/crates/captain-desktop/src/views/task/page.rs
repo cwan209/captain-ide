@@ -21,6 +21,7 @@ use serde_json::json;
 
 use super::detail::detail;
 use super::detail_view::detail_view;
+use super::empty;
 use super::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
 use super::links_view::{LinkEvent, LinksPanel};
@@ -362,6 +363,15 @@ impl TaskPage {
         .detach();
     }
 
+    /// A draft's primary action (#589): Captain writes plans, so ask it for this tree's.
+    fn ask_captain_to_plan(&mut self, cx: &mut Context<Self>) {
+        let data = self.store.read(cx).data().clone();
+        if let Some(root) = data.node(&self.root) {
+            let call = empty::plan_request(&data, root);
+            self.run_calls(vec![call], cx);
+        }
+    }
+
     fn send_input(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(run) = self
             .pane
@@ -517,24 +527,14 @@ impl TaskPage {
         let queued = node
             .and_then(|n| data.run_of(n))
             .is_some_and(|r| r.state == QUEUED);
-        let term = match &self.pane {
-            Some(p) => div().size_full().child(p.splits.clone()).into_any_element(),
-            None if queued => div()
-                .id("term-queued")
-                .test_support()
-                .size_full()
-                .p_4()
-                .text_color(Tone::Muted.hsla(cx))
-                .child("排队中：agent 一启动，终端就接上")
-                .into_any_element(),
-            None => div()
-                .id("term-empty")
-                .test_support()
-                .size_full()
-                .p_4()
-                .text_color(Tone::Muted.hsla(cx))
-                .child("还没有运行：右键任务 → 启动运行")
-                .into_any_element(),
+        let term = if let Some(p) = &self.pane {
+            div().size_full().child(p.splits.clone()).into_any_element()
+        } else {
+            let page = cx.entity().downgrade();
+            let on_plan = move |cx: &mut App| {
+                let _ = page.update(cx, TaskPage::ask_captain_to_plan);
+            };
+            empty::view(empty::kind(&data, node, queued), on_plan, cx)
         };
         h_flex()
             .size_full()

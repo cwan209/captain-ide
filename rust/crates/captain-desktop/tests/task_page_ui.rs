@@ -163,3 +163,30 @@ fn a_queued_run_gets_its_terminal_once_it_has_started(cx: &mut TestAppContext) {
         assert!(w.try_find("term-queued").is_none());
     });
 }
+
+#[gpui_kit::test]
+fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    for n in &mut data.nodes {
+        n.phase = "draft".into();
+    }
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_b"));
+    // A plan-first draft says what comes first, with one primary button instead of "start a run".
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-draft").is_some());
+        assert!(w.try_find("term-empty").is_none());
+    });
+    app.window(cx, |w, cx| w.click("task-plan-ask", cx));
+    let calls = app.calls(cx);
+    let ask = calls
+        .iter()
+        .find(|c| c.method == "captain.send")
+        .expect("asked Captain");
+    let text = ask.params["text"].as_str().unwrap_or("");
+    assert!(
+        text.contains("重写登录流程") && text.contains("t_root"),
+        "{text}"
+    );
+    app.window(cx, |w, _| assert!(w.try_find("task-notice").is_some()));
+}
