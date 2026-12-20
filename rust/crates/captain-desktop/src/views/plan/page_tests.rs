@@ -257,3 +257,44 @@ fn a_long_plan_wraps_and_keeps_the_column_in_the_window(cx: &mut TestAppContext)
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn angle_brackets_in_task_text_show_as_written(cx: &mut TestAppContext) {
+    let (_, page, _) = open(cx);
+    let mut d = plan();
+    if let Some(doc) = d.doc.as_mut() {
+        doc.markdown = "用 `<name>` 或 <name> 命名\n".into();
+    }
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    let shown = cx.update(|cx| {
+        page.read(cx)
+            .text()
+            .read(cx)
+            .rendered_text()
+            .as_str()
+            .to_owned()
+    });
+    assert_eq!(shown.trim_end(), "用 <name> 或 <name> 命名");
+}
+
+#[gpui_kit::test]
+fn a_long_review_note_wraps_and_keeps_the_buttons_on_screen(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    d.reviews[0].body = format!(
+        "请审核\nSend it back to Captain\n---\n{}",
+        "请看看这里的拆分。".repeat(60)
+    );
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let width = window.viewport_size().width;
+        for id in ["plan-approve", "plan-send-back"] {
+            let b = window.find(id).bounds();
+            assert!(b.right() <= width, "{id} {b:?} past {width:?}");
+        }
+    })
+    .unwrap();
+}
