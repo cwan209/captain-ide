@@ -5,13 +5,18 @@ installs Captain from scratch on a real Mac with real Claude Code and walks the 
 journeys in `capi tui`, the main interface, the way a person would, then checks the browser version
 lightly. TECH_DESIGN §9.5, §17.9.
 
-Two tiers, both all-haiku by default:
+Three tiers, all-haiku by default:
 
 - **Quick (`--cli`)**: the same journeys through `capi` only. No TUI, no browser, no screenshots;
   the verifier judges each step from the command output. Run it after every fix.
 - **Full (default)**: `capi tui` in a real pseudo-terminal (keys and SGR mouse bytes as a terminal
   sends them), a screenshot of the terminal after every step, then a light check of the browser
   version. Run it before a merge and nightly.
+- **Desktop (`--desktop`, macOS)**: the tarball with Captain.app, installed by install.sh into the
+  run's HOME; checks the app's signature and build hash, then opens a driver build of the app
+  (`--features driver`, debug: gpui-kit's driver refuses release builds) and drives its real window
+  over the driver socket, a screenshot of the window after every step (`test/smoke/journey-desktop.ts`).
+  Steps whose desktop page has not landed yet are reported as skipped.
 
 The TUI screenshots are the headless xterm's screen (colours included) drawn into a page: the pty and
 the screen are real, the pixels are redrawn, because an unattended nightly run can't record a
@@ -20,6 +25,7 @@ Terminal.app window without a person granting Screen Recording.
 ```sh
 node test/smoke/run.ts --cli           # quick tier, v2 (Rust) build, daemon in the foreground
 node test/smoke/run.ts                 # full tier: this checkout's build, installed with a throwaway key
+node test/smoke/run.ts --desktop       # desktop tier: Captain.app + its window through the driver
 node test/smoke/run.ts --launchd       # …with the daemon registered under launchd (one such run at a time)
 node test/smoke/run.ts --impl ts       # the frozen v1 (TS) build instead
 node test/smoke/run.ts --release v0.2.0   # the real install.sh and signed tarball of a release
