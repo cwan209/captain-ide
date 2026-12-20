@@ -11,17 +11,25 @@ use std::process::{Command, Stdio};
 use captain_client::Env;
 use captain_protocol::{CaptainError, ErrorCode};
 
-/// Which `capi` to run: `$CAPTAIN_CAPI`, else the one installed next to this app's binary, else
-/// whatever `capi` is on PATH.
+/// Which `capi` to run: `$CAPTAIN_CAPI`, else one next to this app's binary, else install.sh's
+/// (`$CAPTAIN_HOME/daemon/current/bin/capi`, then the `~/.local/bin/capi` shim), else `capi` on
+/// PATH. An app opened from Finder or the Dock gets no `~/.local/bin` on PATH, so PATH comes last.
 #[must_use]
 pub fn capi_path(env: &Env, own_exe: Option<&Path>) -> PathBuf {
     if let Some(p) = env.get("CAPTAIN_CAPI").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
     }
+    let installed = env.captain_home().join("daemon/current/bin/capi");
+    let shim = env
+        .get("HOME")
+        .map(|h| Path::new(h).join(".local/bin/capi"));
     own_exe
         .and_then(Path::parent)
         .map(|dir| dir.join("capi"))
-        .filter(|p| p.is_file())
+        .into_iter()
+        .chain([installed])
+        .chain(shim)
+        .find(|p| p.is_file())
         .unwrap_or_else(|| PathBuf::from("capi"))
 }
 
@@ -124,5 +132,25 @@ mod tests {
             "Could not find service \"dev.captain.daemon.x\" in domain for user gui: 501"
         ));
         assert!(!no_agent("Bootstrap failed: 5: Input/output error"));
+    }
+
+    #[test]
+    fn finds_the_installed_capi_without_path() {
+        let d = tempfile::tempdir().unwrap();
+        let (home, cap) = (d.path().join("u"), d.path().join("c"));
+        let env = |h: &Path, c: &Path| {
+            let (h, c) = (h.display().to_string(), c.display().to_string());
+            Env::from_pairs([("HOME", h.as_str()), ("CAPTAIN_HOME", c.as_str())])
+        };
+        let e = env(&home, &cap);
+        assert_eq!(capi_path(&e, None), PathBuf::from("capi"));
+        let shim = home.join(".local/bin/capi");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(&shim, "").unwrap();
+        assert_eq!(capi_path(&e, None), shim);
+        let installed = cap.join("daemon/current/bin/capi");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::write(&installed, "").unwrap();
+        assert_eq!(capi_path(&e, None), installed);
     }
 }
