@@ -20,29 +20,50 @@ concurrency:
 
 jobs:
   changes:
-    # Whether the TS jobs can be affected. A PR that touches only rust/, docs/ or design/ cannot change
-    # their result: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read none of it
-    # (.prettierignore, eslint.config.js). Pushes to main always run everything.
+    # Which jobs a change can affect, from the files it touches. A PR is compared with its base, a push
+    # to main with the commit before it (a squash merge is one commit).
+    # - ts: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read nothing under rust/,
+    #   docs/ or design/ (.prettierignore, eslint.config.js).
+    # - rust_cli: the black-box suites on the Rust capi/daemon and e2e-rust build captain-cli, which does
+    #   not depend on captain-desktop, and the Linux release tarball leaves Captain.app out
+    #   (scripts/release/build-rust.ts), so a change only under rust/crates/captain-desktop/, docs/ or
+    #   design/ cannot change their result. Cargo.lock and rust/Cargo.toml are outside that, so a
+    #   desktop PR that adds a dependency still runs everything.
+    # When the file list cannot be read, everything runs.
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       ts: ${{ steps.filter.outputs.ts }}
+      rust_cli: ${{ steps.filter.outputs.rust_cli }}
     steps:
       - id: filter
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
-          if [ "$EVENT" != pull_request ]; then echo ts=true >> "$GITHUB_OUTPUT"; exit 0; fi
-          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          all() { echo "$1 -> everything runs"; echo ts=true >> "$GITHUB_OUTPUT"; echo rust_cli=true >> "$GITHUB_OUTPUT"; exit 0; }
+          if [ "$EVENT" = pull_request ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename') || all "files API failed"
+          else
+            case "$BEFORE" in ''|0000000000000000000000000000000000000000) all "no previous commit";; esac
+            # The compare API lists at most 300 files; a longer list counts as unreadable below.
+            files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$SHA" --jq '.files[].filename') || all "compare API failed"
+          fi
           count=$(printf '%s\n' "$files" | grep -c . || true)
-          other=$(printf '%s\n' "$files" | grep -vE '^(rust|docs|design)/' | grep -c . || true)
-          # The files API stops at 3000; past that, assume everything is affected.
-          if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ] || [ "$other" -gt 0 ]; then ts=true; else ts=false; fi
-          echo "$count changed files, $other outside rust/ docs/ design/ -> ts=$ts"
+          # The files API stops at 3000 and compare at 300; past that, assume everything is affected.
+          if [ "$count" -eq 0 ] || [ "$count" -ge 300 ]; then all "$count changed files"; fi
+          other=$(printf '%s\n' "$files" | grep -vcE '^(rust|docs|design)/' || true)
+          nondesktop=$(printf '%s\n' "$files" | grep -vcE '^(rust/crates/captain-desktop|docs|design)/' || true)
+          [ "$other" -gt 0 ] && ts=true || ts=false
+          [ "$nondesktop" -gt 0 ] && rust_cli=true || rust_cli=false
+          echo "$count changed files; outside rust/ docs/ design/: $other -> ts=$ts; outside captain-desktop/ docs/ design/: $nondesktop -> rust_cli=$rust_cli"
           echo "ts=$ts" >> "$GITHUB_OUTPUT"
+          echo "rust_cli=$rust_cli" >> "$GITHUB_OUTPUT"
 
   lint:
     # Type-aware lint is the slowest static check; it runs beside the others.
@@ -189,7 +210,9 @@ jobs:
     # Milestone A (docs/proposals/V2-RUST.md §12.4): the Rust `capi` on the unchanged TS daemon. Agents
     # and hooks call the Rust `capi` too. The old `capi tui` cases are left out: that TUI is being
     # replaced, and its cases get rewritten for the new one. Sharded like blackbox; always runs, since
-    # it tests the Rust code.
+    # it tests the Rust code, unless the change is only in captain-desktop (see `changes`).
+    needs: changes
+    if: needs.changes.outputs.rust_cli == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -220,21 +243,32 @@ jobs:
       - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3 -t '^(?!.*(capi tui|TUI)).*$'
 
   blackbox-rust-cli:
-    # One status for the shards above, under the job name earlier runs reported.
-    needs: blackbox-rust-cli-shard
+    # One status for the shards above, under the job name earlier runs reported: every shard passed, or
+    # the change cannot affect them.
+    needs: [changes, blackbox-rust-cli-shard]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
-          RESULT: ${{ needs.blackbox-rust-cli-shard.result }}
-        run: |
-          echo "shards: $RESULT"
-          [ "$RESULT" = success ]
+          NEEDS: ${{ toJSON(needs) }}
+        run: node -e "$GATE"
+    env:
+      GATE: |
+        const needs = JSON.parse(process.env.NEEDS);
+        let ok = needs.changes.result === 'success';
+        for (const [job, { result }] of Object.entries(needs)) {
+          console.log(`${job}: ${result}`);
+          if (result !== 'success' && result !== 'skipped') ok = false;
+        }
+        if (!ok) process.exit(1);
 
   blackbox-rust-shard:
     # Milestone B (docs/proposals/V2-RUST.md §12.4): the whole black-box suite against the Rust daemon
     # (`capi daemon run`) with the Rust `capi`. This is the v2 spec; without it a Rust PR can regress
     # the daemon with every other check green. Old TS-TUI cases skip themselves under the Rust CLI.
+    # Skipped when the change is only in captain-desktop (see `changes`).
+    needs: changes
+    if: needs.changes.outputs.rust_cli == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -280,21 +314,32 @@ jobs:
           key: ${{ steps.release-tarball.outputs.cache-primary-key }}
 
   blackbox-rust:
-    # One status for the shards above, to add to main's required checks.
-    needs: blackbox-rust-shard
+    # One status for the shards above, to add to main's required checks: every shard passed, or the
+    # change cannot affect them.
+    needs: [changes, blackbox-rust-shard]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
-          RESULT: ${{ needs.blackbox-rust-shard.result }}
-        run: |
-          echo "shards: $RESULT"
-          [ "$RESULT" = success ]
+          NEEDS: ${{ toJSON(needs) }}
+        run: node -e "$GATE"
+    env:
+      GATE: |
+        const needs = JSON.parse(process.env.NEEDS);
+        let ok = needs.changes.result === 'success';
+        for (const [job, { result }] of Object.entries(needs)) {
+          console.log(`${job}: ${result}`);
+          if (result !== 'success' && result !== 'skipped') ok = false;
+        }
+        if (!ok) process.exit(1);
 
   e2e-rust:
     # The web UI against the real Rust daemon (e2e/real): methods, events, terminals, the confirm page
     # and auth as v2 really answers them. The mock-Transport e2e above cannot see any of that, and the
-    # UI is kept in v2 (V2-RUST.md §3), so both a UI and a daemon change can break it.
+    # UI is kept in v2 (V2-RUST.md §3), so both a UI and a daemon change can break it. A change only in
+    # captain-desktop can do neither (see `changes`).
+    needs: changes
+    if: needs.changes.outputs.rust_cli == 'true'
     runs-on: ubuntu-latest
     env:
       CAPTAIN_BLACKBOX_REAL: '1'
