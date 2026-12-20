@@ -3,7 +3,9 @@
 //! visible area are built. The same view, with [`Metrics::compact`], is the piece the task page
 //! and home embed.
 //!
-//! Click selects and double-click opens the task; keys, wheel and drag come in `input`.
+//! Input: wheel pans, ⌘/Ctrl+wheel zooms about the pointer, dragging the background pans, click
+//! selects, double-click (or Enter) opens the task, arrows move, `F` fits, `V` switches to the
+//! indented list, `+`/`-` zoom.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -11,7 +13,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, EventEmitter, FocusHandle, Focusable, PathBuilder, SharedString,
+    App, Context, EventEmitter, FocusHandle, Focusable, PathBuilder, Pixels, Point, SharedString,
     TestSupportExt as _, Window, canvas, div, point, px,
 };
 
@@ -23,6 +25,7 @@ use crate::store::model::{Data, Node};
 use crate::ui::menu::{Menu, Pick};
 use crate::ui::tone::Tone;
 
+mod input;
 mod node;
 
 /// Builds a node's right-click menu and what picking an item does (line P's task menu).
@@ -49,6 +52,10 @@ pub struct TreeView {
     focus: FocusHandle,
     /// The area's size from the last paint (screen pixels).
     area: Rc<Cell<(f32, f32)>>,
+    /// The area's top-left in window pixels, for zooming about the pointer.
+    origin: Rc<Cell<(f32, f32)>>,
+    /// Where a background drag last was, while panning.
+    drag: Option<Point<Pixels>>,
     menu: Option<MenuHook>,
 }
 
@@ -85,6 +92,8 @@ impl TreeView {
             fitted: false,
             focus: cx.focus_handle(),
             area: Rc::new(Cell::new((0., 0.))),
+            origin: Rc::new(Cell::new((0., 0.))),
+            drag: None,
             menu: None,
         }
     }
@@ -154,7 +163,7 @@ impl TreeView {
         cx.notify();
     }
 
-    pub fn step(&mut self, dir: Dir, cx: &mut Context<Self>) {
+    fn step(&mut self, dir: Dir, cx: &mut Context<Self>) {
         let (it, l) = self.shown();
         let (parents, depths) = Layout::shape(&it);
         let from = self
@@ -206,10 +215,11 @@ impl TreeView {
         let dep = Tone::Muted.hsla(cx);
         let edges: Vec<_> = l.edges.iter().map(|(_, p)| *p).collect();
         let dep_lines: Vec<_> = l.deps.iter().map(|(_, _, p)| *p).collect();
-        let area = Rc::clone(&self.area);
+        let (area, origin) = (Rc::clone(&self.area), Rc::clone(&self.origin));
         let lines = canvas(
             move |bounds, _, _| {
                 area.set((f32::from(bounds.size.width), f32::from(bounds.size.height)));
+                origin.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y)));
             },
             move |bounds, (), window, _| {
                 let at = |(x, y): (f32, f32)| {
@@ -308,6 +318,11 @@ impl Render for TreeView {
             .flex()
             .flex_col()
             .bg(Tone::Background.hsla(cx))
+            .on_key_down(cx.listener(Self::key_down))
+            .on_scroll(cx.listener(Self::wheel))
+            .on_mouse_down(gpui_kit::MouseButton::Left, cx.listener(Self::drag_start))
+            .on_mouse_move(cx.listener(Self::drag_move))
+            .on_mouse_up(gpui_kit::MouseButton::Left, cx.listener(Self::drag_end))
             .child(body)
             .child(self.footer(cx))
     }
