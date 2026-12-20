@@ -1,0 +1,21 @@
+# network-refused as Claude Code 2.1.353 does it: the network prompt no longer blocks, so the
+# agent reports done over OSC 7501 when its turn ends, before the late Notification.
+- print: "\e]7501;state=working:app=claude-code\a"
+- emit:
+    hook: PostToolUseFailure
+    payload:
+      tool_name: Bash
+      tool_input: { command: 'curl -sS https://example.com' }
+      error: "Exit code 6\ncurl: (6) Could not resolve proxy\n<sandbox_violations> deny network-outbound example.com:443 </sandbox_violations>"
+- print: "\e]7501;state=done:app=claude-code\a"
+- stop: 'The sandbox blocked example.com.'
+- sleep: 300ms
+- emit:
+    hook: Notification
+    payload:
+      message: A sandboxed command needs network access
+      notification_type: permission_prompt
+- sleep: 1s
+- print: "\e]7501;state=done:app=claude-code\a"
+- wait_input: {}
+- stop: 'ok'

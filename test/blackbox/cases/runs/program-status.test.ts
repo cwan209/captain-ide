@@ -48,5 +48,19 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(ask?.body).toContain('terminal');
       await until('the ask to close', async () => (await open()).length === 0);
     });
+
+    test('a network prompt after the agent said done files no ask (it would never close)', async () => {
+      const w = await world({ agents: { worker: 'network-refused-reports' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Fetch a page'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      // The ask would be filed while handling this very signal.
+      await until(
+        'the network prompt seen',
+        async () => (await runOf(w, run.id)).lastSignal === 'blocked:network',
+      );
+      const asks = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id} --state open`)
+        .items;
+      expect(asks).toEqual([]);
+    });
   },
 );
