@@ -16,6 +16,7 @@ use crate::ui::tone::Tone;
 /// The view for `route`'s slot.
 pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     match route {
+        Route::Home => crate::views::home::view::page(window, cx),
         Route::NewTask => crate::views::newtask::page::page(route, window, cx),
         Route::Wiki { .. } => crate::views::wiki::view::page(route, window, cx),
         _ => cx.new(|_| Placeholder(title(route).into())).into(),
