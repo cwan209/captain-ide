@@ -3,6 +3,7 @@
 //! build on macOS, or on Linux with `--cfg captain_desktop_linux`.
 
 pub mod term;
+pub mod views;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod app;
