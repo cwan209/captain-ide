@@ -5,5 +5,6 @@ pub mod call;
 pub mod code;
 pub mod newtask;
 pub mod plan;
+pub mod wiki;
 
 pub use call::Call;
