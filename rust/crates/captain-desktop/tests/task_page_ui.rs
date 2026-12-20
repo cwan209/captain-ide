@@ -184,3 +184,27 @@ fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
     );
     app.window(cx, |w, _| assert!(w.try_find("task-notice").is_some()));
 }
+
+#[gpui_kit::test]
+fn coming_back_shows_the_task_not_the_child_seen_last(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_root");
+    app.window(cx, |w, cx| w.click("task-row-t_a", cx));
+    let title = |app: &support::TestApp, cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            w.find("term-title").label().unwrap_or("").to_owned()
+        })
+    };
+    assert!(title(&app, cx).starts_with("加重试"));
+    // A tab change keeps the child.
+    app.window(cx, |w, cx| w.click("tab-plan", cx));
+    app.window(cx, |w, cx| w.click("tab-work", cx));
+    assert!(title(&app, cx).starts_with("加重试"));
+    // Home, then the main task again (the sidebar's click): the main task, not the child.
+    app.go(cx, Route::Home);
+    app.go(cx, Route::task("t_root"));
+    assert!(
+        title(&app, cx).starts_with("重写登录流程"),
+        "{}",
+        title(&app, cx)
+    );
+}
