@@ -23,6 +23,13 @@ pub enum Landing {
 /// to push, the push fails, and Captain relayed "push 失败" to the person as a worry.
 pub const NO_ORIGIN_REPO: &str = "This repository has no remote (no `origin`): do not run `git push` and do not report a missing push. Commit on your branch; Captain merges it locally and lands the finished work on the repository's main branch.";
 
+/// How a worker pushes, appended only where the repository has an `origin`: in a repository
+/// without one it contradicted [`NO_ORIGIN_REPO`] (Mac mini check 12/20).
+pub const ORIGIN_PUSH_WORKER: &str = "Push with `git push origin captain/<your task id>`. A push with a `:` refspec (`HEAD:captain/…`) is refused by a fixed rule, not by anyone’s decision: run that plain form instead, which needs nobody’s approval, also when the brief or a message says otherwise.";
+
+/// The leader's side of [`ORIGIN_PUSH_WORKER`].
+pub const ORIGIN_PUSH_LEADER: &str = "Pushing is never the person’s job: each worker pushes its own branch with `git push origin captain/<its task id>` (a refspec with `:` is refused, so a worker whose push is refused should use that form), Captain merges finished subtasks into this task’s branch, and when the tree passes Captain pushes it and opens its PR. Never ask the person or a worker to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log). A worker whose push was refused hit a fixed rule against `:` refspecs (`HEAD:captain/…`), not a permission decision: answer it yourself with the plain form and tell it to run that; never ask the person about a push.";
+
 /// True when the repository has no `origin` to push to at all.
 pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> bool {
     let opts = worktrees.git_options(repo);
