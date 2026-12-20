@@ -112,3 +112,26 @@ fn a_plan_card_goes_to_the_plan_and_no_card_says_so(cx: &mut TestAppContext) {
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("asks-empty").is_some()));
 }
+
+#[gpui_kit::test]
+fn keys_answer_the_current_card_and_allow_needs_two_presses(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let mut second = data.loose_asks[0].clone();
+    second.id = "a_9".into();
+    data.loose_asks.push(second);
+    let app = open(cx, data);
+    // A click on a card makes it current and gives the cards the keys.
+    app.window(cx, |w, cx| w.click("ask-a_1", cx));
+    app.window(cx, |w, cx| w.press("]", cx));
+    app.window(cx, |w, cx| w.press("y", cx));
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("asks-notice").label(), Some("再按一次 Y 确认"));
+    });
+    app.window(cx, |w, cx| w.press("y", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        calls.last().map(|c| c.params.clone()),
+        Some(json!({"id": "a_9", "decision": "allow"}))
+    );
+}

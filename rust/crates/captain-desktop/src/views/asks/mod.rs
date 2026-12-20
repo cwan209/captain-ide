@@ -2,6 +2,7 @@
 //! a card is data (what to show, which buttons, what each one calls); the GPUI view only draws it.
 
 pub mod card;
+pub mod keys;
 pub mod wording;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
