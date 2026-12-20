@@ -218,3 +218,29 @@ fn a_page_shown_again_or_opened_for_editing_is_read_again(cx: &mut TestAppContex
         .expect("saved");
     assert_eq!(edit.params["expectVersion"], json!(2));
 }
+
+#[gpui_kit::test]
+fn after_a_conflict_coming_back_or_cancelling_reads_the_page_again(cx: &mut TestAppContext) {
+    let app = open_editing(cx, true);
+    let shows = |app: &support::TestApp, cx: &mut TestAppContext| {
+        app.calls(cx)
+            .iter()
+            .filter(|c| c.method == "wiki.show")
+            .count()
+    };
+    // Still editing after the crossed save: coming back refreshes their version.
+    let before = shows(&app, cx);
+    app.go(cx, Route::Home);
+    app.go(
+        cx,
+        Route::Wiki {
+            slug: Some(W2.into()),
+        },
+    );
+    assert_eq!(shows(&app, cx), before + 1);
+    app.window(cx, |w, _| assert!(w.try_find("wiki-theirs").is_some()));
+    // Cancelling shows the page as it is now, not as it was when editing began.
+    app.window(cx, |w, cx| w.click("wiki-cancel", cx));
+    assert_eq!(shows(&app, cx), before + 2);
+    app.window(cx, |w, _| assert!(w.try_find("wiki-theirs").is_none()));
+}
