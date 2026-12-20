@@ -11,10 +11,15 @@ publish.workspace = true
 name = "captain-desktop"
 path = "src/main.rs"
 
+[[bin]]
+name = "captain-desktop-demo"
+path = "src/bin/captain-desktop-demo.rs"
+
 [dependencies]
 captain-client.workspace = true
 captain-mux.workspace = true
 captain-protocol.workspace = true
+async-channel = "2"
 serde.workspace = true
 serde_json.workspace = true
 unicode-width = "0.2"
@@ -26,7 +31,6 @@ alacritty_terminal = "0.26.0"
 # gpui-kit pins the gpui family (`links = "gpui"` allows one copy per build); bump both in one PR.
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dependencies]
 gpui-kit = "=1.0.0"
-async-channel = "2"
 
 [features]
 # gpui-kit's in-process UI driver (e2e scripts, screenshots). Debug builds only.
@@ -36,6 +40,14 @@ driver = ["gpui-kit/driver"]
 
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dev-dependencies]
 gpui-kit = { version = "=1.0.0", features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json.workspace = true
+
+# Needs the real offscreen renderer (Metal on macOS) and the driver; CI runs it in the desktop job.
+[[test]]
+name = "screens"
+harness = false
+required-features = ["driver"]
 
 [lints]
 workspace = true
