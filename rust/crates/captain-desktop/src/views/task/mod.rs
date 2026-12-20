@@ -16,6 +16,8 @@ pub(crate) mod fixtures;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod detail_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod empty;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod forms_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod links_view;

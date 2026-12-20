@@ -165,6 +165,15 @@ impl From<GitError> for CaptainError {
 
 /// git, failing on a non-zero exit; returns trimmed stdout.
 pub async fn git_ok(cwd: &Path, args: &[&str], opts: &GitOptions) -> Result<String, GitError> {
+    Ok(git_ok_untrimmed(cwd, args, opts).await?.trim().to_owned())
+}
+
+/// [`git_ok`] with stdout as git wrote it: for output whose whitespace is content (a patch).
+pub async fn git_ok_untrimmed(
+    cwd: &Path,
+    args: &[&str],
+    opts: &GitOptions,
+) -> Result<String, GitError> {
     let out = git(cwd, args, opts).await;
     if out.code != 0 {
         return Err(GitError {
@@ -172,7 +181,7 @@ pub async fn git_ok(cwd: &Path, args: &[&str], opts: &GitOptions) -> Result<Stri
             output: out,
         });
     }
-    Ok(out.stdout.trim().to_owned())
+    Ok(out.stdout)
 }
 
 #[derive(Debug, Clone, Default)]

@@ -130,7 +130,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
             "a_3",
             Some("t_2"),
             "interrupted",
-            "Run r_1 was working when Captain stopped. Its session was resumed as r_2, but the step in progress may not have finished.",
+            "Run r_1 was working when Captain stopped; resuming it failed. Start it again.",
         ),
         ask("a_4", None, "question", "用哪个域名？"),
         ask(
@@ -238,4 +238,36 @@ fn an_ask_user_question_is_known_by_its_tool_and_shows_each_question_even_when_c
         c.body,
         vec!["选项在它的终端里，点「去终端回答」去那里选。".to_owned()]
     );
+}
+
+#[test]
+fn a_run_that_carried_on_after_a_restart_is_a_quiet_note_without_ids() {
+    let resumed = "Run r_01a2932009 was working when the Captain daemon stopped. Its session was resumed as r_01a2932081, but the step in progress may not have finished.";
+    let failed = "Run r_01a2932009 was working when the Captain daemon stopped; resuming it failed. Start it again.";
+    let d = data(vec![
+        ask("a_1", Some("t_2"), "interrupted", resumed),
+        ask("a_2", Some("t_2"), "interrupted", failed),
+    ]);
+    // Only the run that did not come back waits on the person.
+    let waiting: Vec<&str> = d.asks().map(|a| a.id.as_str()).collect();
+    assert_eq!(waiting, vec!["a_2"]);
+    let cs = cards(&d);
+    let summary: Vec<(&str, Kind, String)> = cs
+        .iter()
+        .map(|c| (c.ask_id.as_str(), c.kind, keys(c)))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("a_2", Kind::Interrupted, "xa".into()),
+            ("a_1", Kind::Note, "x".into()),
+        ]
+    );
+    for c in &cs {
+        let text = c.body.concat();
+        assert!(!text.contains("r_01"), "{text}");
+        assert!(!text.contains("Run "), "{text}");
+    }
+    assert_eq!(cs[1].kind.label(), "重启后接着跑了");
+    assert_eq!(next(&d, Some("a_2")).as_deref(), Some("a_1"));
 }

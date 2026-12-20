@@ -30,8 +30,10 @@ pub enum Kind {
     VerifyFail,
     /// A verdict voided because the worktree changed during the check (#304).
     Void,
-    /// A run that was going when captaind stopped: a note to acknowledge.
+    /// A run that was going when captaind stopped and did not simply carry on.
     Interrupted,
+    /// A run that carried on after a restart: said quietly, not red (#592).
+    Note,
     /// A question, a stuck agent, an event: answered in words.
     Question,
 }
@@ -53,6 +55,7 @@ impl Kind {
             "permission" => Self::Permission,
             "plan_review" => Self::PlanReview,
             "verify_fail" => Self::VerifyFail,
+            "interrupted" if a.is_note() => Self::Note,
             "interrupted" => Self::Interrupted,
             _ if wording::is_void(a) => Self::Void,
             _ => Self::Question,
@@ -69,6 +72,7 @@ impl Kind {
             Self::VerifyFail => "验收没过",
             Self::Void => "验收作废",
             Self::Interrupted => "重启时中断",
+            Self::Note => "重启后接着跑了",
             Self::Question => "问你",
         }
     }
@@ -133,10 +137,11 @@ pub struct Card {
     pub buttons: Vec<Button>,
 }
 
-/// Every open card, tree by tree in the daemon's order, then the asks outside any tree.
+/// Every open card, tree by tree in the daemon's order, then the asks outside any tree; notes
+/// last, under what waits on the person.
 #[must_use]
 pub fn cards(d: &Data) -> Vec<Card> {
-    d.asks().map(|a| card(d, a)).collect()
+    d.asks().chain(d.notes()).map(|a| card(d, a)).collect()
 }
 
 #[must_use]
@@ -157,7 +162,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
 /// The ask after `current` (`]`), wrapping to the first; the first when nothing is current.
 #[must_use]
 pub fn next(d: &Data, current: Option<&str>) -> Option<String> {
-    let ids: Vec<&str> = d.asks().map(|a| a.id.as_str()).collect();
+    let ids: Vec<&str> = d.asks().chain(d.notes()).map(|a| a.id.as_str()).collect();
     let at = current.and_then(|c| ids.iter().position(|i| *i == c));
     let i = at.map_or(0, |i| (i + 1) % ids.len().max(1));
     ids.get(i).map(|s| (*s).to_owned())
@@ -362,6 +367,7 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             dismiss("知道了"),
             button('a', "给它留话", Act::Text(TextKind::Answer)),
         ],
+        Kind::Note => vec![dismiss("知道了")],
         Kind::Question => vec![answer, dismiss("不处理")],
     }
 }

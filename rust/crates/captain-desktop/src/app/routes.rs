@@ -144,12 +144,15 @@ impl Route {
                 out.push(("Wiki".to_owned(), Self::Wiki { slug: None }));
                 // A link by id (task page, artifacts) has no title here: no ids on screen.
                 if let Some(s) = slug {
+                    // A slug can be a whole question: keep the bar to one short line.
                     let label = if s.starts_with("w_") {
-                        "页面"
+                        "页面".to_owned()
+                    } else if s.chars().count() > 24 {
+                        format!("{}…", s.chars().take(24).collect::<String>())
                     } else {
-                        s.as_str()
+                        s.clone()
                     };
-                    out.push((label.to_owned(), self.clone()));
+                    out.push((label, self.clone()));
                 }
             }
         }

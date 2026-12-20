@@ -41,6 +41,10 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("blockedby", "adddep"),
     ("removedependency", "removedep"),
     ("rmdep", "removedep"),
+    // `task` has no list: its tree is the list (desktop dogfood #593, Captain's first command).
+    ("list", "tree"),
+    ("ls", "list"),
+    ("ls", "tree"),
 ];
 
 fn verb_key(word: &str) -> String {
@@ -110,16 +114,17 @@ impl CommandTable {
             return None;
         }
         let vk = verb_key(verb);
-        let key = SYNONYMS
-            .iter()
-            .find(|(s, _)| *s == vk)
-            .map_or(vk.clone(), |(_, m)| (*m).to_owned());
-        let hit = self.commands.iter().find(|c| {
-            let mut parts = c.method.split('.');
-            let (m_noun, m_verb) = (parts.next(), parts.next());
-            c.path.first() == Some(noun)
-                && m_noun == Some(noun.as_str())
-                && m_verb.is_some_and(|v| verb_key(v) == key)
+        // The verb as written first, then what it may stand for, in table order.
+        let keys = std::iter::once(vk.as_str())
+            .chain(SYNONYMS.iter().filter(|(s, _)| *s == vk).map(|(_, m)| *m));
+        let hit = keys.into_iter().find_map(|key| {
+            self.commands.iter().find(|c| {
+                let mut parts = c.method.split('.');
+                let (m_noun, m_verb) = (parts.next(), parts.next());
+                c.path.first() == Some(noun)
+                    && m_noun == Some(noun.as_str())
+                    && m_verb.is_some_and(|v| verb_key(v) == key)
+            })
         })?;
         Some(Hit {
             command: hit,
@@ -159,6 +164,12 @@ mod tests {
             t.guess(&w("task edit a")).unwrap().command.method,
             "task.update"
         );
+        assert_eq!(
+            t.guess(&w("task list")).unwrap().command.method,
+            "task.tree"
+        );
+        assert_eq!(t.guess(&w("task ls")).unwrap().command.method, "task.tree");
+        assert_eq!(t.guess(&w("ask ls")).unwrap().command.method, "ask.list");
         assert!(t.matches(&w("run signal")).is_none(), "plumbing is hidden");
         assert!(!t.under(&w("task")).is_empty());
     }

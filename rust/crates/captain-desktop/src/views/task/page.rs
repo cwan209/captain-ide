@@ -21,6 +21,7 @@ use serde_json::json;
 
 use super::detail::detail;
 use super::detail_view::detail_view;
+use super::empty;
 use super::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
 use super::links_view::{LinkEvent, LinksPanel};
@@ -213,16 +214,20 @@ impl TaskPage {
             (Some((r, dir, ended, state)), _) => {
                 let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
                 let id = r.clone();
-                // An ended run has no pty to attach to: replay its last screen instead.
+                // An ended run has no pty to attach to: its pane is fed a replay of its last
+                // screen, loaded off the UI thread.
                 let connect: Connect = if ended {
-                    replay::connect(opts, id, state.0, state.1)
+                    Box::new(|_, _| Ok(Source::fed()))
                 } else {
+                    let opts = opts.clone();
                     Box::new(move |cols, rows| {
-                        opts.clone()
-                            .and_then(|o| Source::attach(&o, &id, cols, rows))
+                        opts.and_then(|o| Source::attach(&o, &id, cols, rows))
                     })
                 };
                 let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx));
+                if ended {
+                    Self::replay(&first, opts, r.clone(), state, cx);
+                }
                 let splits = cx.new(|_| {
                     TermSplits::new(first.clone()).with_factory(Box::new(move |_, cx| {
                         let argv = shell_in(&dir);
@@ -240,6 +245,29 @@ impl TaskPage {
             }
             (None, _) => self.pane = None,
         }
+    }
+
+    /// On the background executor rather than a thread of its own, so the replay reaches the pane
+    /// the same way in a headless test as in the app.
+    fn replay(
+        pane: &Entity<TermPane>,
+        opts: Result<ClientOptions, String>,
+        run: String,
+        (state, exit_code): (String, Option<i64>),
+        cx: &mut Context<Self>,
+    ) {
+        let load =
+            cx.background_spawn(async move { replay::load_or_say(opts, &run, &state, exit_code) });
+        let pane = pane.downgrade();
+        cx.spawn(async move |_, cx| {
+            let events = load.await;
+            let _ = pane.update(cx, |p, cx| {
+                for ev in events {
+                    p.feed(ev, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn fetch_links(&mut self, cx: &mut Context<Self>) {
@@ -364,6 +392,15 @@ impl TaskPage {
             });
         })
         .detach();
+    }
+
+    /// A draft's primary action (#589): Captain writes plans, so ask it for this tree's.
+    fn ask_captain_to_plan(&mut self, cx: &mut Context<Self>) {
+        let data = self.store.read(cx).data().clone();
+        if let Some(root) = data.node(&self.root) {
+            let call = empty::plan_request(&data, root);
+            self.run_calls(vec![call], cx);
+        }
     }
 
     fn send_input(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -521,24 +558,14 @@ impl TaskPage {
         let queued = node
             .and_then(|n| data.run_of(n))
             .is_some_and(|r| r.state == QUEUED);
-        let term = match &self.pane {
-            Some(p) => div().size_full().child(p.splits.clone()).into_any_element(),
-            None if queued => div()
-                .id("term-queued")
-                .test_support()
-                .size_full()
-                .p_4()
-                .text_color(Tone::Muted.hsla(cx))
-                .child("排队中：agent 一启动，终端就接上")
-                .into_any_element(),
-            None => div()
-                .id("term-empty")
-                .test_support()
-                .size_full()
-                .p_4()
-                .text_color(Tone::Muted.hsla(cx))
-                .child("还没有运行：右键任务 → 启动运行")
-                .into_any_element(),
+        let term = if let Some(p) = &self.pane {
+            div().size_full().child(p.splits.clone()).into_any_element()
+        } else {
+            let page = cx.entity().downgrade();
+            let on_plan = move |cx: &mut App| {
+                let _ = page.update(cx, TaskPage::ask_captain_to_plan);
+            };
+            empty::view(empty::kind(&data, node, queued), on_plan, cx)
         };
         h_flex()
             .size_full()

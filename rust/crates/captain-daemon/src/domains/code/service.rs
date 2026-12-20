@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::paths::{clean_rel, inside, is_file, looks_binary};
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::worktrees::IntegrationMode;
-use crate::domains::git::{GitOptions, Worktrees, git, git_ok};
+use crate::domains::git::{GitOptions, Worktrees, git, git_ok, git_ok_untrimmed};
 use crate::store::Store;
 
 pub const CODE_DEFAULT_MAX_BYTES: usize = 1024 * 1024;
@@ -804,7 +804,8 @@ impl Code {
                 args.push(old);
             }
             args.push(&f.path);
-            git_ok(Path::new(&c.cwd), &args, &self.opts(&c.cwd, None))
+            // Not git_ok(): it trims, and a patch's last context line can be a single space.
+            git_ok_untrimmed(Path::new(&c.cwd), &args, &self.opts(&c.cwd, None))
                 .await
                 .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?
         };
@@ -1287,6 +1288,25 @@ mod tests {
 
     async fn err(h: &Harness, method: &str, params: serde_json::Value) -> ErrorCode {
         h.user(method, params).await.unwrap_err().code
+    }
+
+    #[tokio::test]
+    async fn a_patch_keeps_its_trailing_blank_context_line() {
+        // Desktop dogfood #588: trimmed git output lost a last context line that is one space, and
+        // the hunk no longer matched its header.
+        let h = Harness::new(true).await;
+        commit_file(&h.ws, "m.py", "a\nb\n\n");
+        let t = task(&h, "a").await;
+        let wt = h.domains.worktrees.ensure(&t).await.unwrap();
+        fs::write(Path::new(&wt.path).join("m.py"), "A\nb\n\n").unwrap();
+        let d = h
+            .ok("code.diff", json!({"taskId": t, "path": "m.py"}))
+            .await;
+        let patch = d["patch"].as_str().unwrap();
+        assert!(
+            patch.ends_with("@@ -1,3 +1,3 @@\n-a\n+A\n b\n \n"),
+            "{patch:?}"
+        );
     }
 
     #[tokio::test]

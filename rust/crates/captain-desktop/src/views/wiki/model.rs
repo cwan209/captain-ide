@@ -261,3 +261,21 @@ pub fn superseded_banner(p: &Summary) -> Option<(String, Option<String>)> {
     );
     Some((why, p.superseded_by.clone()))
 }
+
+/// A page body as shown. Decision pages written before 12/20 open with
+/// `**Question** (run:r_…, a_…):` and `**Answer** (user, time):`: the ids and the English go.
+#[must_use]
+pub fn readable_body(body: &str) -> String {
+    body.lines()
+        .map(|l| {
+            if l.starts_with("**Question** (") && l.ends_with("):") {
+                "**问题**"
+            } else if l.starts_with("**Answer** (") && l.ends_with("):") {
+                "**回答**"
+            } else {
+                l
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

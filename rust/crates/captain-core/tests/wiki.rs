@@ -299,6 +299,9 @@ fn the_persons_answer_to_a_question_becomes_a_decision() {
     assert_eq!(shown.page.author, "user");
     assert_eq!(shown.page.title, "Postgres or SQLite for the cache?");
     assert!(shown.page.body.contains("SQLite: one less service"));
+    // Read by people: no run or ask ids.
+    assert!(shown.page.body.starts_with("**问题**"));
+    assert!(!shown.page.body.contains("a_") && !shown.page.body.contains("run:"));
     assert_eq!(shown.links[0].id, tid);
 
     // Captain answering (routed to it) records nothing: decisions are the person's (§22.7).

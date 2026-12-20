@@ -3,6 +3,7 @@
 //! going back does not rebuild them (a task page keeps its terminals); the oldest go first.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -68,12 +69,8 @@ impl Frame {
         let route = self.nav.read(cx).current().clone();
         let crumbs = route.crumbs(data);
         let waiting = data.asks().count();
-        let offline = (!data.connected).then(|| {
-            data.error.clone().map_or_else(
-                || "正在连接 captaind…".to_owned(),
-                |e| format!("未连接：{e}"),
-            )
-        });
+        let offline =
+            (!data.connected).then(|| crate::store::notice::offline(data.error.as_deref()));
         let last = crumbs.len().saturating_sub(1);
         let mut bar = h_flex()
             .id("title-bar")
@@ -107,7 +104,7 @@ impl Frame {
             });
         }
         bar = bar.child(div().flex_1());
-        if let Some(note) = offline {
+        if let Some((note, detail)) = offline {
             bar = bar.child(
                 div()
                     .id("connection")
@@ -115,7 +112,11 @@ impl Frame {
                     .aria_label(SharedString::from(note.clone()))
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
-                    .child(note),
+                    .child(note)
+                    // The daemon's own words, for whoever needs to dig.
+                    .when_some(detail, |d, detail| {
+                        d.tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+                    }),
             );
         }
         if waiting > 0 {

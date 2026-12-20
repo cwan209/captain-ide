@@ -129,38 +129,22 @@ fn keyframe(r: &Value) -> Option<(u64, Screen)> {
     Some((k["offset"].as_u64()?, (data, dim("cols")?, dim("rows")?)))
 }
 
-/// The pane's source for an ended run: a fed source whose events a thread loads and sends.
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub fn connect(
+/// The replay's events, or a line saying why there is none (blocking: run it off the UI thread).
+#[must_use]
+pub fn load_or_say(
     opts: Result<ClientOptions, String>,
-    run: String,
-    state: String,
+    run: &str,
+    state: &str,
     exit_code: Option<i64>,
-) -> crate::term::pane::Connect {
-    Box::new(move |_, _| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("run-replay".into())
-            .spawn(move || {
-                let evs = opts
-                    .and_then(|o| load(&o, &run, &state, exit_code))
-                    .unwrap_or_else(|e| {
-                        let msg = format!("读不到这次运行的输出：{e}");
-                        vec![
-                            TermEvent::Output(msg.into_bytes()),
-                            TermEvent::Output(end_line(&state)),
-                            end_event(&state, exit_code),
-                        ]
-                    });
-                for ev in evs {
-                    if tx.send(ev).is_err() {
-                        return;
-                    }
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        Ok((crate::term::source::Source::Fed, rx))
-    })
+) -> Vec<TermEvent> {
+    opts.and_then(|o| load(&o, run, state, exit_code))
+        .unwrap_or_else(|e| {
+            vec![
+                TermEvent::Output(format!("读不到这次运行的输出：{e}").into_bytes()),
+                TermEvent::Output(end_line(state)),
+                end_event(state, exit_code),
+            ]
+        })
 }
 
 #[cfg(test)]

@@ -248,13 +248,17 @@ impl Sidebar {
                 );
             }
             let menu = Rc::new(ui_menu(d, n));
-            let (this, store, menu_id) = (cx.entity().downgrade(), self.store.clone(), id.clone());
+            let this = cx.entity().downgrade();
+            let say: super::menu::Say = Rc::new(move |text, failed, cx| {
+                let _ = this.update(cx, |s, cx| s.say(text, failed, cx));
+            });
+            let (store, menu_id) = (self.store.clone(), id.clone());
             out.push(
                 line.captain_menu(
                     menu,
                     Rc::new(move |picked, _, cx| {
                         if let Some(item) = Item::from_id(picked) {
-                            super::menu::pick(&this, &store, &menu_id, item, cx);
+                            super::menu::pick(&say, &store, &menu_id, item, cx);
                         }
                     }),
                 )

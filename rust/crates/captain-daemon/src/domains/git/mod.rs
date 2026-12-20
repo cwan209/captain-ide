@@ -8,7 +8,9 @@ pub mod repo_guard;
 pub mod ship;
 pub mod worktrees;
 
-pub use cmd::{GhOptions, GitError, GitOptions, GitPin, git, git_ok, run_gh, safe_args};
+pub use cmd::{
+    GhOptions, GitError, GitOptions, GitPin, git, git_ok, git_ok_untrimmed, run_gh, safe_args,
+};
 pub use worktrees::{
     IntegrationMode, MergeProblem, NOT_CHINESE_REPO, RepoOf, SubtreeWorktrees, TaskPlace,
     Worktrees, branch_of, branch_target,

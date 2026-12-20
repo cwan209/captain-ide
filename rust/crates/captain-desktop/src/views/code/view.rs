@@ -329,7 +329,14 @@ impl CodeView {
                 .test_support()
                 .aria_label("diff")
                 .size_full()
-                .child(Diff::new(state).line_number(true).sticky_header(true))
+                .child(
+                    // Wrapped, not clipped: split columns otherwise cut long lines at their edge
+                    // and only a shared sideways scroll shows the rest (desktop dogfood #604).
+                    Diff::new(state)
+                        .line_number(true)
+                        .sticky_header(true)
+                        .soft_wrap(true),
+                )
                 .into_any_element(),
         };
         let label = if self.mode == DiffMode::Split {
