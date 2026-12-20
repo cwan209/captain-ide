@@ -51,6 +51,7 @@ fn open_main_window() {
             gpui_kit::init(cx);
             let env = captain_client::Env::from_process();
             let place_file = window_state::path(&env.captain_home());
+            crate::ui::appearance::install(crate::ui::appearance::path(&env.captain_home()), cx);
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
             shell::install(cx);
             notify::start(cx);
@@ -91,6 +92,10 @@ fn open_main_window() {
                                 .await;
                             window_state::save(&file, p);
                         });
+                    })
+                    .detach();
+                    cx.observe_window_appearance(window, |_, window, cx| {
+                        crate::ui::appearance::system_changed(window, cx);
                     })
                     .detach();
                     frame::Frame::new(window, cx)
