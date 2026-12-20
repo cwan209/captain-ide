@@ -95,6 +95,22 @@ impl Sidebar {
         }
         self.click(d, row, now)
     }
+
+    /// A right click on a task row: select it and open its action menu, as `m` would (Luke 12/20:
+    /// right click = the row's actions). Anywhere else it only closes an open menu.
+    pub fn right_click_at(&mut self, d: &Data, row: u16) -> Effect {
+        self.last_click = None;
+        // An armed delete's warning goes with the menu, as on Esc.
+        if self.menu.take().is_some_and(|m| m.armed) {
+            self.notice = None;
+        }
+        let Some((_, id)) = self.hits.iter().find(|(y, _)| *y == row).cloned() else {
+            return Effect::None;
+        };
+        self.ask_sel = None;
+        self.sel = Some(id);
+        self.key(d, &super::Key::Menu)
+    }
 }
 
 #[cfg(test)]
@@ -198,5 +214,32 @@ mod tests {
         let _ = draw(&mut s, &d);
         assert_eq!(s.click_at(&d, 30, 0, Instant::now()), Effect::None);
         assert!(s.menu.is_none());
+    }
+
+    #[test]
+    fn right_click_on_a_row_selects_it_and_opens_its_menu() {
+        let mut d = data();
+        d.nodes.push(Node {
+            id: "t_2".into(),
+            title: "旅行".into(),
+            intent: "todo".into(),
+            version: 1,
+            ..Node::default()
+        });
+        let mut s = Sidebar::default();
+        let rows = draw(&mut s, &d);
+        let y = rows
+            .iter()
+            .position(|r| r.contains("旅行"))
+            .and_then(|y| u16::try_from(y).ok())
+            .unwrap_or(0);
+        assert_eq!(s.right_click_at(&d, y), Effect::None);
+        assert_eq!(s.sel.as_deref(), Some("t_2"));
+        assert!(s.menu.as_ref().is_some_and(|m| m.task == "t_2"));
+        // Off any row: the menu closes, the selection stays.
+        let _ = draw(&mut s, &d);
+        assert_eq!(s.right_click_at(&d, 19), Effect::None);
+        assert!(s.menu.is_none());
+        assert_eq!(s.sel.as_deref(), Some("t_2"));
     }
 }

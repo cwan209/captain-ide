@@ -78,5 +78,37 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
     });
+
+    test('right click on a home row opens its actions; Esc and ⌥H (each spelling) go home', async () => {
+      const w = await world();
+      await w.capJson<{ task: Task }>`task new ${'第一件'}`;
+      await w.capJson<{ task: Task }>`task new ${'右键这件'}`;
+      servers.push(`${w.home}/mux/sock`);
+      const tui = ptyCapi(w, ['tui'], SIZE);
+      await tui.waitFor('右键这件');
+      const { x, y } = tui.at('右键这件');
+      const at = `${String(x + 1)};${String(y + 1)}`;
+      tui.write(`\x1b[<2;${at}M\x1b[<2;${at}m`);
+      await tui.waitFor('标记完成');
+      // The menu is the right-clicked row's: ⏎ on its first item opens that task.
+      tui.write(ESC);
+      await tui.waitFor((s) => !s.includes('标记完成'));
+      tui.write('\r');
+      await tui.waitFor((s) => s.includes('🌳1 任务') && s.includes('右键这件'));
+      await tui.waitFor('Esc 主页');
+      tui.write(ESC);
+      await tui.waitFor((s) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务'));
+
+      // From the agent pane, ⌥H: ESC h (Option as Meta) or ˙ (Option not Meta, macOS default).
+      for (const alt of ['\x1bh', '˙']) {
+        tui.write('\r');
+        await press(tui, '[🤖 agent ⏎]');
+        await tui.waitFor('⌥H 主页');
+        tui.write(alt);
+        await tui.waitFor((s) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务'));
+      }
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
   },
 );

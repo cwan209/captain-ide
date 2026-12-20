@@ -151,6 +151,10 @@ impl Page {
             self.disarm();
             return out;
         }
+        if k.code == KeyCode::Esc && self.views.get(self.tab).is_some_and(|v| v.idle()) {
+            self.disarm();
+            return vec![Out::Home];
+        }
         let typing = self.views.get(self.tab).is_some_and(|v| v.typing());
         if !typing
             && let KeyCode::Char(c @ '1'..='9') = k.code
