@@ -6,5 +6,6 @@ pub mod code;
 pub mod connectors;
 pub mod newtask;
 pub mod plan;
+pub mod settings;
 
 pub use call::{Call, failed};
