@@ -43,6 +43,10 @@ stdio, for clients that only start programs (Claude Desktop):
   tasks, take-over, connectors, the browser. Those stay yours.
 - Events record the client as `token:<id>`.
 
+With Claude Code, also keep it from going around the token: on the Mac mini check (12/20) Claude's
+first move with a read-only token was to run `capi` in Bash, which acts as you. Start it with
+`--disallowedTools Bash` for such sessions, or add a permission rule that denies `Bash(capi *)`.
+
 Honest limit: a local client with a shell (Claude Code) can read `~/.captain/user.key` and use
 `capi` as you. The token boundary is real for clients without a shell, and for the rest it keeps
 mistakes in scope and makes the event log say who did what.
