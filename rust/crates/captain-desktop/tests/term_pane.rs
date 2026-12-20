@@ -1,6 +1,6 @@
-//! Headless tests of the terminal pane's ⌘F bar, ⌘-click links and OSC 52: real key and pointer
-//! events through GPUI's test platform, output fed by the test (`Source::fed`) so no reader thread
-//! makes the scheduler nondeterministic.
+//! Headless tests of the terminal pane's ⌘F bar, ⌘-click links, OSC 52, status line and ended-run
+//! replay: real key and pointer events through GPUI's test platform, output fed by the test
+//! (`Source::fed`) so no reader thread makes the scheduler nondeterministic.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 // Helpers outside #[test] fns are not test code to clippy; this whole file is.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -206,6 +206,28 @@ fn the_status_shows_on_the_pane_until_the_screen_is_live_again(cx: &mut TestAppC
         assert!(w.try_find("term-status").is_none(), "live again");
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn an_ended_run_shows_its_last_screen_and_exit_code(cx: &mut TestAppContext) {
+    use captain_desktop::views::task::replay;
+    let (win, pane) = open(cx, "");
+    let keyframe = (b"\x1b[2J\x1b[Hall tests passed".to_vec(), 80, 24);
+    for ev in replay::events(Some(keyframe), b"\r\nbye".to_vec(), "exited", Some(3)) {
+        pane.update(cx, |p, cx| p.feed(ev, cx));
+    }
+    cx.run_until_parked();
+    cx.update_window(win.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find_by_label("已结束 · 退出码 3").visible());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let sh = pane.read(cx).shared.borrow();
+        let text = sh.screen.text(24);
+        assert!(text.contains("all tests passed"), "{text}");
+        assert!(text.contains("运行已结束"), "{text}");
+    });
 }
 
 /// The sizes a pane's connect was called with.

@@ -195,7 +195,7 @@ impl TaskPage {
                     r.id.clone(),
                     r.cwd.clone(),
                     replay::ended(r),
-                    r.state.clone(),
+                    (r.state.clone(), r.exit_code),
                 )
             });
         match (run, &self.pane) {
@@ -205,7 +205,7 @@ impl TaskPage {
                 let id = r.clone();
                 // An ended run has no pty to attach to: replay its last screen instead.
                 let connect: Connect = if ended {
-                    replay::connect(opts, id, state)
+                    replay::connect(opts, id, state.0, state.1)
                 } else {
                     Box::new(move |cols, rows| {
                         opts.clone()
