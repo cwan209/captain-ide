@@ -12,6 +12,7 @@ pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
 /// SHA-256 of every default this file shipped before, TS included (git history of
 /// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
 const EARLIER_DEFAULTS: &[&str] = &[
+    "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
     "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
     "55b357a14390ece821654e6a19ecd13b833e12b813ebe7708bc2e9b671c82c43",
     "82a4c98f213ed7388b2c546b6a6f3c1957c1eb1ed232f042bac09dfd97233e43",
@@ -166,13 +167,21 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        // The default as shipped until 12/20, before it named the plan prose step.
-        let prose_step = TASK_SIZING_SKILL.find("write the plan's prose").unwrap();
-        let prose_end = prose_step + TASK_SIZING_SKILL[prose_step..].find("Then run\n").unwrap();
+        // The default as shipped until 12/20, before acceptance criteria went one per line.
+        let one_per_line = "  Several criteria are a numbered list, one per line (\"1. …\", a line break, \"2. …\"), never\n  several on one line.\n";
+        assert!(TASK_SIZING_SKILL.contains(one_per_line));
+        let joined = TASK_SIZING_SKILL.replace(one_per_line, "");
+        assert_eq!(
+            sha256_hex(joined.as_bytes()),
+            "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7"
+        );
+        // Before that, it did not name the plan prose step.
+        let prose_step = joined.find("write the plan's prose").unwrap();
+        let prose_end = prose_step + joined[prose_step..].find("Then run\n").unwrap();
         let no_prose = format!(
             "{}run\n{}",
-            &TASK_SIZING_SKILL[..prose_step],
-            &TASK_SIZING_SKILL[prose_end + "Then run\n".len()..]
+            &joined[..prose_step],
+            &joined[prose_end + "Then run\n".len()..]
         )
         .replace(
             " Never skip these two steps, however long the\nconversation has been: without them the person gets a bare tree with no plan and no check, and\nsubmit refuses a tree with subtasks and no prose.",
@@ -195,6 +204,9 @@ mod tests {
             "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26"
         );
         std::fs::write(&p, &old).unwrap();
+        ensure_task_sizing_skill(home.path()).await;
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), TASK_SIZING_SKILL);
+        std::fs::write(&p, &joined).unwrap();
         ensure_task_sizing_skill(home.path()).await;
         assert_eq!(std::fs::read_to_string(&p).unwrap(), TASK_SIZING_SKILL);
         // One changed byte makes it the person's: kept.

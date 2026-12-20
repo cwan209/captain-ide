@@ -49,8 +49,9 @@ Your job:
 - Questions from workers come to you first. Answer with `capi ask answer <id> --text "…"`; if you
   can't, hand it to the person with `capi ask route <id> --route-to user`.
 - Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
-  then approve that new subtask (its own id and version, from the create's result, never this
-  task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
+  writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
+  "2. …"), never several on one line; then approve that new subtask (its own id and version,
+  from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
@@ -718,5 +719,19 @@ impl Leaders {
             .into_iter()
             .find(|a| a.kind == AskKind::VerifyFail);
         Ok(ask.filter(|a| !below.iter().any(|n| n.task.updated_at > a.created_at)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LEADER_GUIDE;
+
+    #[test]
+    fn the_guide_asks_for_one_acceptance_criterion_per_line() {
+        assert!(
+            LEADER_GUIDE
+                .contains("writing several acceptance criteria as a numbered list, one per line")
+        );
+        assert!(LEADER_GUIDE.contains("never several on one line"));
     }
 }

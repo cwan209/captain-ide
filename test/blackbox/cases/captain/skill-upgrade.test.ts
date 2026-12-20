@@ -1,7 +1,8 @@
 // The plan's prose step (12/20) is a rule in the task-sizing skill. The daemon writes that
 // skill once and keeps a file the person edited; a file still byte-for-byte an earlier default
 // is brought up to date, else an install made before the rule never gets it. Rust daemon only:
-// the frozen TS daemon never rewrites the file.
+// the frozen TS daemon never rewrites the file. Later edits to the default (criteria one per line)
+// are taken out first, so EARLIER stays the 12/20 default that skills.rs lists.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -14,11 +15,19 @@ const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
-/** The default as shipped until 12/20: today's without the prose step (Luke 12/20). */
+/** Added after the prose step; skills.rs takes it out the same way. */
+const ONE_PER_LINE =
+  '  Several criteria are a numbered list, one per line ("1. …", a line break, "2. …"), never\n  several on one line.\n';
+/**
+ * The default as shipped until 12/20: today's without the one-per-line rule and without the prose
+ * step (Luke 12/20).
+ */
 const EARLIER = (() => {
-  const start = CURRENT.indexOf(RULE);
-  const end = CURRENT.indexOf('Then run\n', start) + 'Then run\n'.length;
-  return `${CURRENT.slice(0, start)}run\n${CURRENT.slice(end)}`
+  if (!CURRENT.includes(ONE_PER_LINE)) throw new Error('task_sizing.md lost the one-per-line rule');
+  const base = CURRENT.replace(ONE_PER_LINE, '');
+  const start = base.indexOf(RULE);
+  const end = base.indexOf('Then run\n', start) + 'Then run\n'.length;
+  return `${base.slice(0, start)}run\n${base.slice(end)}`
     .replace(
       ' Never skip these two steps, however long the\nconversation has been: without them the person gets a bare tree with no plan and no check, and\nsubmit refuses a tree with subtasks and no prose.',
       '',
