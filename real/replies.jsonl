@@ -1,0 +1,35 @@
+{"ok":true,"windows":[{"id":4294967297,"title":"Captain — G0-b 组件演示","width":1024.0,"height":640.0,"visible":false,"denied":false,"target":true}]}
+{"ok":true,"path":"demo.mp4","fps":30}
+{"ok":true}
+{"ok":true,"path":"real-01-plan.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"from":{"x":146.0,"y":224.0},"to":{"x":316.0,"y":224.0}}
+{"ok":true}
+{"ok":true,"x":874.5,"y":533.0,"clicks":1}
+{"ok":true,"characters":18}
+{"ok":true}
+{"ok":true,"x":874.5,"y":577.0,"clicks":1}
+{"ok":true,"count":1,"elements":[{"role":null,"label":"已评论 #1","value":null,"bounds":{"x":741.0,"y":605.0,"width":267.0,"height":19.0},"visible":true,"focused":null,"disabled":null,"path":["view-4294967307","gpui_component::window_border::WindowBorder","window-backdrop","root","view-4294967297","view-4294967298","comments","comment-status"]}]}
+{"ok":true,"count":1,"elements":[{"role":null,"label":"指数退避，最多重试 3 次: 为什么是 3 次？写操作也要退避吗？","value":null,"bounds":{"x":741.0,"y":100.0,"width":267.0,"height":64.0},"visible":true,"focused":null,"disabled":null,"path":["view-4294967307","gpui_component::window_border::WindowBorder","window-backdrop","root","view-4294967297","view-4294967298","comments","comment-1"]}]}
+{"ok":true}
+{"ok":true,"path":"real-02-commented.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"x":222.0,"y":24.0,"clicks":1}
+{"ok":true}
+{"ok":true,"path":"real-03-diff.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"x":298.0,"y":24.0,"clicks":1}
+{"ok":true}
+{"ok":true,"x":484.0,"y":232.0,"clicks":1}
+{"ok":true}
+{"ok":true,"path":"real-04-menu.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"x":548.0,"y":277.0,"clicks":1}
+{"ok":true,"count":1,"elements":[{"role":null,"label":"已拆分：幂等调用清单 下加了一个草稿子任务","value":null,"bounds":{"x":0.0,"y":49.0,"width":1024.0,"height":39.0},"visible":true,"focused":null,"disabled":null,"path":["view-4294967307","gpui_component::window_border::WindowBorder","window-backdrop","root","view-4294967297","view-4294967306","tree-status"]}]}
+{"ok":true}
+{"ok":true,"x":676.0,"y":232.0,"clicks":1}
+{"ok":true}
+{"ok":true,"x":740.0,"y":313.0,"clicks":1}
+{"ok":true,"count":1,"elements":[{"role":null,"label":"已删除：重试日志（共 2 个）","value":null,"bounds":{"x":0.0,"y":49.0,"width":1024.0,"height":39.0},"visible":true,"focused":null,"disabled":null,"path":["view-4294967307","gpui_component::window_border::WindowBorder","window-backdrop","root","view-4294967297","view-4294967306","tree-status"]}]}
+{"ok":true}
+{"ok":true,"path":"real-05-tree-edited.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"x":48.0,"y":24.0,"clicks":1}
+{"ok":true}
+{"ok":true,"path":"demo.mp4","frames":499,"duplicated":309,"duration_ms":16633}
+{"ok":true}
