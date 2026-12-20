@@ -1,0 +1,146 @@
+//! Where a pane's bytes come from: a daemon run (attach, the product path), or a local program on
+//! our own pty (`--local`, for render and flood tests without a daemon). Both deliver
+//! `captain_client::TermEvent`s on a channel, so the pane does not care which.
+
+use std::io::Read;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use captain_client::{ClientOptions, TermEvent, TerminalConnection};
+use captain_mux::pty::{Env, Pty, PtySpec};
+
+#[derive(Debug)]
+pub enum Source {
+    Run {
+        id: String,
+        conn: TerminalConnection,
+    },
+    Local {
+        pty: Arc<Mutex<Pty>>,
+    },
+}
+
+impl Source {
+    /// Attaches a daemon run. `run_id` must be a full id.
+    pub fn attach(
+        opts: &ClientOptions,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        let (conn, rx) = TerminalConnection::attach(opts, run_id, cols, rows)
+            .map_err(|e| format!("{run_id}: {}", e.body.message))?;
+        Ok((
+            Self::Run {
+                id: run_id.to_owned(),
+                conn,
+            },
+            rx,
+        ))
+    }
+
+    /// Runs `argv` on a pty of our own.
+    pub fn local(
+        argv: &[String],
+        cols: u16,
+        rows: u16,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        let spec = PtySpec {
+            argv: argv.to_vec(),
+            cwd: None,
+            env: Env::Inherit(vec![("TERM".into(), "xterm-256color".into())]),
+            cols,
+            rows,
+        };
+        let pty = Pty::spawn(&spec).map_err(|e| format!("{}: {e}", argv.join(" ")))?;
+        let reader = pty.reader().map_err(|e| e.to_string())?;
+        let pty = Arc::new(Mutex::new(pty));
+        let (tx, rx) = mpsc::channel();
+        let waiter = Arc::clone(&pty);
+        thread::Builder::new()
+            .name("local-pty".into())
+            .spawn(move || pump_local(reader, &tx, &waiter))
+            .map_err(|e| e.to_string())?;
+        Ok((Self::Local { pty }, rx))
+    }
+
+    /// What the pane header shows.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Run { id, .. } => id.clone(),
+            Self::Local { pty } => format!(
+                "local pid {}",
+                pty.lock().unwrap_or_else(PoisonError::into_inner).pid()
+            ),
+        }
+    }
+
+    #[must_use]
+    pub fn run_id(&self) -> Option<&str> {
+        match self {
+            Self::Run { id, .. } => Some(id),
+            Self::Local { .. } => None,
+        }
+    }
+
+    pub fn input(&self, bytes: &[u8]) {
+        match self {
+            Self::Run { conn, .. } => conn.input(bytes),
+            Self::Local { pty } => {
+                let _ = pty
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .write(bytes);
+            }
+        }
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        match self {
+            Self::Run { conn, .. } => conn.resize(cols, rows),
+            Self::Local { pty } => {
+                let _ = pty
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .resize(cols, rows);
+            }
+        }
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        // A local program dies with its pane; a daemon run keeps going (the connection detaches).
+        if let Self::Local { pty } = self {
+            let _ = pty
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .kill(libc_sighup());
+        }
+    }
+}
+
+const fn libc_sighup() -> i32 {
+    1
+}
+
+fn pump_local(mut reader: Box<dyn Read + Send>, tx: &Sender<TermEvent>, pty: &Mutex<Pty>) {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if tx.send(TermEvent::Output(buf[..n].to_vec())).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+    let exit = pty.lock().unwrap_or_else(PoisonError::into_inner).wait();
+    let _ = tx.send(TermEvent::Ended {
+        state: "exited".into(),
+        exit_code: exit.ok().and_then(|e| e.code).map(i64::from),
+    });
+}

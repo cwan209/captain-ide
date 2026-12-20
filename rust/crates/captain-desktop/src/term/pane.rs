@@ -1,0 +1,566 @@
+//! One terminal pane as a GPUI view: feeds the source's bytes to a `Screen`, paints it (`paint.rs`),
+//! and turns keys, the input method, the wheel and the mouse into bytes for the program.
+//! Structure after herdr-app's `TerminalView` (Apache-2.0): state shared with the canvas through an
+//! `Rc<RefCell<_>>`, preedit kept client-side until the input method commits it.
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::term::TermMode;
+use captain_client::TermEvent;
+use captain_mux::screen::Screen;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, ClipboardItem, ElementInputHandler, EntityInputHandler, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollEvent, Size, Task, UTF16Selection, Window, canvas, div, point, px, size,
+};
+
+use super::keys::{self, Key, KeyPress, Modes, Mods};
+use super::mouse::{self, Button, Wheel};
+use super::palette::Palette;
+use super::perf::Samples;
+use super::source::Source;
+
+/// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
+const PARSE_BUDGET: Duration = Duration::from_millis(6);
+const SCROLLBACK: usize = 10_000;
+
+/// Opens a pane's source at `cols` × `rows`.
+pub type Connect = Box<dyn FnOnce(u16, u16) -> Result<(Source, Receiver<TermEvent>), String>>;
+
+#[derive(Debug, Default)]
+pub struct PanePerf {
+    /// Prepaint + paint of this pane.
+    pub paint: Samples,
+    /// Key sent → first frame painted after the program answered.
+    pub echo: Samples,
+    pub key_at: Option<Instant>,
+    pub answered: bool,
+    pub bytes: u64,
+}
+
+/// What the canvas reads and writes each frame.
+pub struct Shared {
+    pub screen: Screen,
+    pub palette: Palette,
+    pub source: Option<Source>,
+    /// Connects the source once the first layout knows the pane's size: attaching at a guessed
+    /// size replays the snapshot at that size, and the reflow to the real one leaves stale rows.
+    pub connect: Option<Connect>,
+    events: async_channel::Sender<TermEvent>,
+    /// Input-method composition, drawn at the caret, never sent until committed.
+    pub marked: Option<String>,
+    /// Pane origin and cell size from the last layout, for mouse hits and the candidate window.
+    pub origin: Point<Pixels>,
+    pub cell: Size<Pixels>,
+    pub perf: PanePerf,
+    pub status: Option<String>,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("screen", &self.screen)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Shared {
+    /// Called from layout with the pane's real size: connects the source on first use.
+    pub fn connect_at(&mut self, cols: u16, rows: u16) {
+        let Some(connect) = self.connect.take() else {
+            return;
+        };
+        match connect(cols, rows) {
+            Ok((source, rx)) => {
+                self.source = Some(source);
+                let tx = self.events.clone();
+                let _ = std::thread::Builder::new()
+                    .name("pane-events".into())
+                    .spawn(move || {
+                        while let Ok(ev) = rx.recv() {
+                            if tx.send_blocking(ev).is_err() {
+                                return;
+                            }
+                        }
+                    });
+            }
+            Err(e) => self.status = Some(e),
+        }
+    }
+
+    pub fn send(&mut self, bytes: &[u8]) {
+        if let Some(s) = &self.source {
+            s.input(bytes);
+        }
+    }
+
+    /// Typed input: scrolls back to the live screen and starts the echo clock.
+    fn send_typed(&mut self, bytes: &[u8]) {
+        if self.screen.display_offset() > 0 {
+            self.screen.scroll(Scroll::Bottom);
+        }
+        let _ = self.screen.clear_selection();
+        if self.perf.key_at.is_none() {
+            self.perf.key_at = Some(Instant::now());
+            self.perf.answered = false;
+        }
+        self.send(bytes);
+    }
+
+    fn modes(&self) -> Modes {
+        let m = self.screen.mode();
+        Modes {
+            kitty: captain_mux::screen::kitty_flags(m),
+            app_cursor: m.contains(TermMode::APP_CURSOR),
+        }
+    }
+
+    /// The cell under a window position, clamped to the pane.
+    fn cell_at(&self, pos: Point<Pixels>) -> (u16, u16) {
+        let (cols, rows) = self.screen.size();
+        let width = f32::from(self.cell.width).max(1.0);
+        let height = f32::from(self.cell.height).max(1.0);
+        let col = (f32::from(pos.x - self.origin.x) / width).floor().max(0.0);
+        let row = (f32::from(pos.y - self.origin.y) / height).floor().max(0.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (col, row) = (col as u16, row as u16);
+        (
+            col.min(cols.saturating_sub(1)),
+            row.min(rows.saturating_sub(1)),
+        )
+    }
+}
+
+#[derive(Debug)]
+pub struct TermPane {
+    pub shared: Rc<RefCell<Shared>>,
+    pub label: String,
+    focus: FocusHandle,
+    wheel_px: f32,
+    selecting: bool,
+    _pump: Task<()>,
+}
+
+impl TermPane {
+    pub fn new(label: String, connect: Connect, cx: &mut Context<Self>) -> Self {
+        let (events, rx) = async_channel::unbounded::<TermEvent>();
+        let shared = Rc::new(RefCell::new(Shared {
+            screen: Screen::new(80, 24, SCROLLBACK),
+            palette: Palette::default(),
+            source: None,
+            connect: Some(connect),
+            events,
+            marked: None,
+            origin: Point::default(),
+            cell: size(px(8.), px(16.)),
+            perf: PanePerf::default(),
+            status: None,
+        }));
+        let pump = Self::pump(rx, cx);
+        Self {
+            shared,
+            label,
+            focus: cx.focus_handle(),
+            wheel_px: 0.0,
+            selecting: false,
+            _pump: pump,
+        }
+    }
+
+    /// Moves events from the reader thread onto the UI thread, parsing at most `PARSE_BUDGET` per
+    /// turn so six flooding panes still leave the keyboard responsive.
+    fn pump(arx: async_channel::Receiver<TermEvent>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Ok(first) = arx.recv().await {
+                let more = this.update(cx, |pane, cx| {
+                    let started = Instant::now();
+                    let mut sh = pane.shared.borrow_mut();
+                    sh.apply(first);
+                    while started.elapsed() < PARSE_BUDGET {
+                        match arx.try_recv() {
+                            Ok(ev) => sh.apply(ev),
+                            Err(_) => break,
+                        }
+                    }
+                    drop(sh);
+                    cx.notify();
+                    !arx.is_empty()
+                });
+                match more {
+                    Ok(true) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1))
+                            .await;
+                    }
+                    Ok(false) => {}
+                    Err(_) => return,
+                }
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        if k.modifiers.platform {
+            match k.key.as_str() {
+                "c" => self.copy(cx),
+                "v" => self.paste(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        let Some(press) = to_press(ev) else {
+            return;
+        };
+        let mut sh = self.shared.borrow_mut();
+        if let Some(bytes) = keys::encode(&press, sh.modes()) {
+            sh.send_typed(&bytes);
+            drop(sh);
+            cx.stop_propagation();
+            cx.notify();
+        }
+        let _ = window;
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.shared.borrow().screen.selection_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            return;
+        };
+        let mut sh = self.shared.borrow_mut();
+        let bracketed = sh.screen.mode().contains(TermMode::BRACKETED_PASTE);
+        sh.send_typed(&keys::paste(&text, bracketed));
+        drop(sh);
+        cx.notify();
+    }
+
+    fn scroll(&mut self, ev: &ScrollEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        let mut sh = self.shared.borrow_mut();
+        let line_h = sh.cell.height;
+        self.wheel_px += f32::from(ev.delta.pixel_delta(line_h).y);
+        let h = f32::from(line_h).max(1.0);
+        #[allow(clippy::cast_possible_truncation)]
+        let lines = (self.wheel_px / h).trunc() as i32;
+        if lines == 0 {
+            return;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        {
+            self.wheel_px -= lines as f32 * h;
+        }
+        let (col, row) = sh.cell_at(ev.position);
+        match mouse::wheel(sh.screen.mode(), lines, col, row) {
+            Wheel::Send(bytes) => sh.send(&bytes),
+            Wheel::Scroll(n) => sh.screen.scroll(Scroll::Delta(n)),
+        }
+        drop(sh);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let mut sh = self.shared.borrow_mut();
+        let (col, row) = sh.cell_at(ev.position);
+        let mode = sh.screen.mode();
+        // Shift forces our own selection even when the program wants the mouse, as in iTerm.
+        if mouse::reporting(mode) && !ev.modifiers.shift {
+            if let Some(b) = mouse::report(mode, Button::Left, col, row, true, false) {
+                sh.send(&b);
+            }
+        } else {
+            sh.screen.select_start(col, row, ev.modifiers.alt);
+            self.selecting = true;
+        }
+        drop(sh);
+        cx.notify();
+    }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let mut sh = self.shared.borrow_mut();
+        let (col, row) = sh.cell_at(ev.position);
+        if self.selecting {
+            sh.screen.select_update(col, row);
+        } else if sh.screen.mode().contains(TermMode::MOUSE_DRAG)
+            && let Some(b) = mouse::report(sh.screen.mode(), Button::Left, col, row, true, true)
+        {
+            sh.send(&b);
+        }
+        drop(sh);
+        cx.notify();
+    }
+
+    fn mouse_up(&mut self, ev: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        let mut sh = self.shared.borrow_mut();
+        if self.selecting {
+            self.selecting = false;
+        } else if mouse::reporting(sh.screen.mode()) {
+            let (col, row) = sh.cell_at(ev.position);
+            if let Some(b) = mouse::report(sh.screen.mode(), Button::Left, col, row, false, false) {
+                sh.send(&b);
+            }
+        }
+        drop(sh);
+        cx.notify();
+    }
+}
+
+impl Shared {
+    fn apply(&mut self, ev: TermEvent) {
+        match ev {
+            TermEvent::Snapshot { data, cols, rows } => {
+                // A fresh screen at the daemon's size; the next layout resizes it to ours.
+                self.screen = Screen::new(cols, rows, SCROLLBACK);
+                let _ = self.screen.write(&data);
+            }
+            TermEvent::Output(bytes) => {
+                self.perf.bytes += bytes.len() as u64;
+                // Query answers come from the daemon's own screen; ours would answer twice.
+                let _ = self.screen.write(&bytes);
+                if self.perf.key_at.is_some() {
+                    self.perf.answered = true;
+                }
+            }
+            TermEvent::Ended { state, exit_code } => {
+                self.status = Some(match exit_code {
+                    Some(c) => format!("{state} ({c})"),
+                    None => state,
+                });
+            }
+            TermEvent::Error(e) => self.status = Some(e),
+        }
+    }
+}
+
+/// GPUI's keystroke as our platform-free key press. Option is Alt (Meta), as Claude Code expects
+/// for its Alt shortcuts; typing accented letters with Option goes through the input box.
+fn to_press(ev: &KeyDownEvent) -> Option<KeyPress> {
+    let k = &ev.keystroke;
+    let m = k.modifiers;
+    let key = match k.key.as_str() {
+        "enter" => Key::Enter,
+        "tab" => Key::Tab,
+        "backspace" => Key::Backspace,
+        "escape" => Key::Escape,
+        "space" => Key::Space,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        "insert" => Key::Insert,
+        "delete" => Key::Delete,
+        name => {
+            if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
+                && (1..=12).contains(&n)
+            {
+                Key::F(n)
+            } else {
+                let mut it = name.chars();
+                match (it.next(), it.next()) {
+                    (Some(c), None) => Key::Char(c.to_ascii_lowercase()),
+                    _ => return None,
+                }
+            }
+        }
+    };
+    let text = match key {
+        Key::Space => Some(" ".to_owned()),
+        Key::Char(c) if m.alt => Some(if m.shift {
+            c.to_ascii_uppercase().to_string()
+        } else {
+            c.to_string()
+        }),
+        Key::Char(_) => k.key_char.clone(),
+        _ => None,
+    };
+    Some(KeyPress {
+        key,
+        mods: Mods {
+            shift: m.shift,
+            alt: m.alt,
+            ctrl: m.control,
+            cmd: m.platform,
+        },
+        text,
+        repeat: ev.is_held,
+    })
+}
+
+impl Focusable for TermPane {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for TermPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shared = Rc::clone(&self.shared);
+        let focus = self.focus.clone();
+        let focused = focus.is_focused(window);
+        let this = cx.entity();
+        div()
+            .id("term-pane")
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_scroll(cx.listener(Self::scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        super::paint::prepaint(&shared, bounds, focused, window, cx)
+                    },
+                    move |bounds, prepared, window, cx| {
+                        super::paint::paint(&prepared, bounds, window, cx);
+                        window.handle_input(&focus, ElementInputHandler::new(bounds, this), cx);
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+impl EntityInputHandler for TermPane {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted: &mut Option<Range<usize>>,
+        _w: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let marked = self.shared.borrow().marked.clone().unwrap_or_default();
+        let units: Vec<u16> = marked.encode_utf16().collect();
+        let range = range.start.min(units.len())..range.end.min(units.len());
+        *adjusted = Some(range.clone());
+        Some(String::from_utf16_lossy(&units[range]))
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled: bool,
+        _w: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let len = self
+            .shared
+            .borrow()
+            .marked
+            .as_ref()
+            .map_or(0, |m| m.encode_utf16().count());
+        Some(UTF16Selection {
+            range: len..len,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(&self, _w: &mut Window, _cx: &mut Context<Self>) -> Option<Range<usize>> {
+        self.shared
+            .borrow()
+            .marked
+            .as_ref()
+            .filter(|m| !m.is_empty())
+            .map(|m| 0..m.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
+        self.shared.borrow_mut().marked = None;
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _range: Option<Range<usize>>,
+        text: &str,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut sh = self.shared.borrow_mut();
+        sh.marked = None;
+        if !text.is_empty() {
+            // Committed input-method text (pinyin → 中文) and plain typing that went through the
+            // input method: the program sees it as typed characters.
+            sh.send_typed(&keys::paste(text, false));
+        }
+        drop(sh);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _range: Option<Range<usize>>,
+        text: &str,
+        _selected: Option<Range<usize>>,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shared.borrow_mut().marked = (!text.is_empty()).then(|| text.to_owned());
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        _element: Bounds<Pixels>,
+        _w: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let sh = self.shared.borrow();
+        let (col, row) = sh
+            .screen
+            .term()
+            .grid()
+            .cursor
+            .point
+            .column
+            .0
+            .try_into()
+            .ok()
+            .zip(u16::try_from(sh.screen.term().grid().cursor.point.line.0.max(0)).ok())?;
+        let col: u16 = col;
+        let before = sh.marked.as_deref().map_or(0, |m| {
+            let units: Vec<u16> = m.encode_utf16().collect();
+            let head = String::from_utf16_lossy(&units[..range.start.min(units.len())]);
+            unicode_width::UnicodeWidthStr::width(head.as_str())
+        });
+        let before = u16::try_from(before).unwrap_or(u16::MAX);
+        let x = sh.origin.x + sh.cell.width * (f32::from(col) + f32::from(before));
+        let y = sh.origin.y + sh.cell.height * f32::from(row);
+        Some(Bounds::new(point(x, y), sh.cell))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: Point<Pixels>,
+        _w: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
