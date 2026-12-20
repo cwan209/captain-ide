@@ -1,0 +1,239 @@
+//! `Route::Archive`: archived main tasks with their trees. 恢复 brings one back; 删除 first asks
+//! the daemon what a delete would take (dry run), shows it, and only the second press on the same
+//! task deletes for good. The list is fetched with `task.tree --includeArchived` (the store's
+//! cache leaves archived tasks out) and refetched when the store sees task events.
+
+use captain_client::CallOptions;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyView, App, Context, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::model::{Act, Archive, entries};
+use crate::app::nav;
+use crate::app::routes::Route;
+use crate::store::Changed;
+use crate::store::model::Node;
+use crate::ui::tone::Tone;
+use crate::views::call::failed;
+
+pub struct ArchivePage {
+    state: Archive,
+    loaded: bool,
+    _follow: Subscription,
+}
+
+impl std::fmt::Debug for ArchivePage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArchivePage")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The page for `Route::Archive` (registered in `app/pages.rs`).
+pub fn page(_: &Route, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(ArchivePage::new).into()
+}
+
+impl ArchivePage {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let store = nav::store(cx);
+        // Archived elsewhere (sidebar, Captain, the tree menu): keep the list current.
+        let follow = cx.subscribe(&store, |_, _, _: &Changed, cx| Self::load(cx));
+        Self::load(cx);
+        Self {
+            state: Archive::default(),
+            loaded: false,
+            _follow: follow,
+        }
+    }
+
+    #[must_use]
+    pub fn state(&self) -> &Archive {
+        &self.state
+    }
+
+    fn load(cx: &mut Context<Self>) {
+        let params = json!({"depth": 32, "includeArchived": true});
+        let task = nav::store(cx)
+            .read(cx)
+            .call("task.tree", &params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |p, cx| {
+                p.loaded = true;
+                match res {
+                    Ok(v) => p.state.set(entries(&parse(&v))),
+                    Err(e) => p.state.notice = Some((failed("读归档", &e), true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        let title = |p: &Self, id: &str| p.state.title(id);
+        let (method, params, opts, ok) = match &act {
+            Act::Restore(id) => (
+                "task.unarchive",
+                json!({"id": id}),
+                CallOptions::default(),
+                format!("已恢复「{}」", title(self, id)),
+            ),
+            Act::Preview(id) => (
+                "task.delete",
+                json!({"id": id}),
+                CallOptions {
+                    dry_run: true,
+                    ..CallOptions::default()
+                },
+                String::new(),
+            ),
+            Act::Delete(id) => (
+                "task.delete",
+                json!({"id": id, "force": true}),
+                CallOptions {
+                    confirmed: true,
+                    ..CallOptions::default()
+                },
+                format!("已彻底删除「{}」", title(self, id)),
+            ),
+        };
+        let task = nav::store(cx).read(cx).call(method, &params, &opts, cx);
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |p, cx| {
+                match (&act, res) {
+                    (Act::Preview(id), Ok(v)) => p.state.armed_with(id, &v),
+                    (_, Ok(_)) => p.state.notice = Some((ok, false)),
+                    (Act::Restore(_), Err(e)) => p.state.notice = Some((failed("恢复", &e), true)),
+                    (_, Err(e)) => p.state.notice = Some((failed("删除", &e), true)),
+                }
+                if !matches!(act, Act::Preview(_)) {
+                    Self::load(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn entry(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let e = &self.state.entries[i];
+        let id = e.root.id.clone();
+        let armed = self
+            .state
+            .armed
+            .as_ref()
+            .filter(|(a, _)| *a == id)
+            .map(|(_, s)| s.clone());
+        let muted = Tone::Muted.hsla(cx);
+        let (rid, did) = (id.clone(), id.clone());
+        v_flex()
+            .id(SharedString::from(format!("archived-{id}")))
+            .test_support()
+            .aria_label(SharedString::from(e.root.title.clone()))
+            .gap_1()
+            .p_3()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(Tone::Border.hsla(cx))
+            .bg(Tone::Surface.hsla(cx))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().child(e.root.title.clone()))
+                    .child(
+                        Button::new(SharedString::from(format!("restore-{id}")))
+                            .ghost()
+                            .label("恢复")
+                            .on_click(cx.listener(move |p, _, _, cx| {
+                                let act = p.state.restore(&rid);
+                                p.act(act, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("delete-{id}")))
+                            .ghost()
+                            .label(if armed.is_some() {
+                                "确认彻底删除"
+                            } else {
+                                "删除"
+                            })
+                            .on_click(cx.listener(move |p, _, _, cx| {
+                                let act = p.state.delete(&did);
+                                p.act(act, cx);
+                            })),
+                    ),
+            )
+            .children(e.kids.iter().map(|(depth, k)| {
+                #[allow(clippy::cast_precision_loss)] // depths are tiny.
+                let indent = *depth as f32 * 16.;
+                div()
+                    .pl(px(indent))
+                    .text_sm()
+                    .text_color(muted)
+                    .child(format!("└ {}", k.title))
+            }))
+            .children(armed.map(|s| {
+                div()
+                    .id(SharedString::from(format!("armed-{id}")))
+                    .test_support()
+                    .aria_label(SharedString::from(s.clone()))
+                    .text_sm()
+                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .child(format!("{s}。再按一次“确认彻底删除”，不能恢复"))
+            }))
+    }
+}
+
+fn parse(v: &Value) -> Vec<Node> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Tree {
+        nodes: Vec<Node>,
+    }
+    Tree::deserialize(v).unwrap_or_default().nodes
+}
+
+impl Render for ArchivePage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list: Vec<_> = (0..self.state.entries.len())
+            .map(|i| self.entry(i, cx).into_any_element())
+            .collect();
+        let empty = (self.loaded && list.is_empty()).then(|| {
+            div()
+                .text_color(Tone::Muted.hsla(cx))
+                .child("没有归档的任务")
+        });
+        let notice = self.state.notice.clone().map(|(text, error)| {
+            div()
+                .id("archive-notice")
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .text_sm()
+                .text_color(if error { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                .child(text)
+        });
+        v_flex()
+            .id("archive")
+            .size_full()
+            .overflow_y_scroll()
+            .p_4()
+            .gap_3()
+            .child(
+                div()
+                    .text_lg()
+                    .child(format!("已归档（{}）", self.state.entries.len())),
+            )
+            .children(notice)
+            .children(empty)
+            .children(list)
+    }
+}
