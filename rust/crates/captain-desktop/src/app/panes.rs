@@ -336,9 +336,8 @@ impl Render for Workspace {
     }
 }
 
-pub fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let specs = parse_args(&args);
+pub fn main(args: &[String]) -> ExitCode {
+    let specs = parse_args(args);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {

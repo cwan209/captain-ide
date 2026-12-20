@@ -109,6 +109,18 @@ pub struct Run {
     pub cost_is_estimate: bool,
     pub last_signal_at: Option<String>,
     pub ctx_pct: Option<f64>,
+    /// From the agent's own status (OSC 7501, protocol 1.27.0): idle, working, blocked, done, error.
+    pub agent_status: Option<String>,
+    /// Why it is blocked: permission, question or auth.
+    pub agent_status_kind: Option<String>,
+}
+
+impl Run {
+    /// Waiting for the person's next message. Claude reports `done` when a turn ends, not `idle`.
+    #[must_use]
+    pub fn awaits_input(&self) -> bool {
+        matches!(self.agent_status.as_deref(), Some("idle" | "done"))
+    }
 }
 
 /// Captain's status line in the sidebar: its pane is a real terminal, with no room of its own for
@@ -281,6 +293,23 @@ impl Data {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn run_reads_agent_status_and_done_counts_as_waiting() {
+        let r: Run = serde_json::from_value(serde_json::json!({
+            "id": "r1", "agentStatus": "blocked", "agentStatusKind": "question"
+        }))
+        .unwrap();
+        assert_eq!(r.agent_status_kind.as_deref(), Some("question"));
+        assert!(!r.awaits_input());
+        for s in ["idle", "done"] {
+            let r = Run {
+                agent_status: Some(s.into()),
+                ..Run::default()
+            };
+            assert!(r.awaits_input());
+        }
+    }
+
     #[test]
     fn captain_label_has_model_context_and_checkpoint() {
         use super::{Captain, CaptainRun, unix_seconds};
