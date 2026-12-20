@@ -7,3 +7,4 @@ pub mod actions;
 pub mod anchor;
 pub mod data;
 pub mod fetch;
+pub mod model;
