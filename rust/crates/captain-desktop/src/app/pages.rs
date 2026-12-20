@@ -24,7 +24,7 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
         Route::Tree { .. } => crate::views::tree::page::page(route, window, cx),
         Route::Wiki { .. } => crate::views::wiki::view::page(route, window, cx),
         Route::Settings => crate::views::settings::view::page(route, window, cx),
-        Route::Task { .. } => cx.new(|_| Placeholder(title(route).into())).into(),
+        _ => cx.new(|_| Placeholder(title(route).into())).into(),
     }
 }
 
