@@ -429,7 +429,24 @@ impl TaskPage {
                     b.ghost()
                 }
             }))
-            .child(div().flex_1())
+            // The last call's outcome sits in the tab bar, so it never pushes the panes down
+            // (a row that appears above them moved the tree under the pointer).
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children(self.notice.clone().map(|(text, tone)| {
+                        div()
+                            .id("task-notice")
+                            .test_support()
+                            .aria_label(text.clone())
+                            .px_2()
+                            .text_xs()
+                            .truncate()
+                            .text_color(tone.hsla(cx))
+                            .child(text)
+                    })),
+            )
             .child({
                 let id = sel.clone();
                 Button::new("task-tree")
@@ -510,22 +527,11 @@ impl Render for TaskPage {
             TaskTab::Work => self.work(cx).into_any_element(),
             tab => self.other_tab(tab, window, cx),
         };
-        let notice = self.notice.clone().map(|(text, tone)| {
-            div()
-                .id("task-notice")
-                .test_support()
-                .aria_label(text.clone())
-                .px_2()
-                .text_xs()
-                .text_color(tone.hsla(cx))
-                .child(text)
-        });
         v_flex()
             .id("task-page")
             .test_support()
             .size_full()
             .child(self.tabs(cx))
-            .children(notice)
             .child(div().flex_1().min_h_0().child(body))
     }
 }

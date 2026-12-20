@@ -126,10 +126,14 @@ mod attach {
             return;
         };
         let (id, pick) = (item.id, Rc::clone(pick));
+        // The OK button repeats the entry ("停止 run"), so the person reads what they confirm.
+        let ok = SharedString::from(item.label.clone());
         window.open_alert_dialog(cx, move |alert, _, _| {
             let pick = Rc::clone(&pick);
             alert
                 .confirm()
+                .ok_text(ok.clone())
+                .cancel_text("取消")
                 .title(SharedString::from(question.clone()))
                 .on_ok(move |_, window, cx| {
                     pick(id, window, cx);
