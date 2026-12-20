@@ -3,3 +3,5 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-print-in-tests = true
 doc-valid-idents = ["TECH_DESIGN", "UUIDv7", ".."]
+# ErrorBody (the protocol error envelope) is 200+ bytes by design; boxing it everywhere buys nothing.
+large-error-threshold = 256

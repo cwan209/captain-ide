@@ -35,3 +35,5 @@ print_stdout = "deny"
 print_stderr = "deny"
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
+# 1.100 pedantic: `assert!(x.is_empty())` is the house style in tests.
+assert_is_empty = "allow"

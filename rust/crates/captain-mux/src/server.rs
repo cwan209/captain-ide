@@ -1261,7 +1261,7 @@ impl Server {
                 self.set_zoom(on);
             }
             PrefixKey::Char('o') => {
-                let ids = self.layout().map(Node::leaves).unwrap_or_default();
+                let ids = self.layout().map_or_else(Vec::new, Node::leaves);
                 let f = self.focus();
                 if let Some(pos) = ids.iter().position(|p| *p == f) {
                     self.set_focus(ids[(pos + 1) % ids.len()]);
