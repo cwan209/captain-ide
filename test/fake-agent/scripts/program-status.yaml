@@ -1,0 +1,9 @@
+# Reports its own status over OSC 7501 as Claude Code >= 2.1.295 does (BEL-terminated): working,
+# then blocked on a question, waiting for input; after the answer, working, then idle at its stop.
+- print: "\e]7501;state=working:app=claude-code\a"
+- sleep: 300ms
+- print: "\e]7501;state=blocked:app=claude-code:kind=question:msg=V2hpY2ggb25lPw==\a"
+- wait_input: {}
+- print: "\e]7501;state=working:app=claude-code\a"
+- print: "\e]7501;state=idle:app=claude-code\a"
+- stop: 'Done.'
