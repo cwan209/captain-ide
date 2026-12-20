@@ -47,3 +47,42 @@ fn enter_sends_the_whole_message_and_clears(cx: &mut TestAppContext) {
     );
     cx.update(|cx| assert_eq!(view.read(cx).input.read(cx).value().as_ref(), ""));
 }
+
+#[gpui_kit::test]
+fn shift_enter_starts_a_new_line_that_is_sent_with_the_message(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let got = Rc::clone(&sent);
+    let win = cx.open_window(
+        size(px(600.), px(200.)),
+        |window, cx: &mut Context<Root>| {
+            let v = cx.new(|cx| {
+                TermInput::new(
+                    "发消息",
+                    Box::new(move |text, _, _| got.borrow_mut().push(text)),
+                    window,
+                    cx,
+                )
+            });
+            Root::new(v, window, cx)
+        },
+    );
+    cx.update_window(win.into(), |_, w, cx| {
+        w.click("term-input", cx);
+        let one_row = w.find("term-input").bounds().size.height;
+        w.input("做完后请顺便", cx);
+        w.press("shift-enter", cx);
+        w.input("在 README 里加一个列表的例子。", cx);
+        assert!(
+            w.find("term-input").bounds().size.height > one_row,
+            "the box grows with the second line"
+        );
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        *sent.borrow(),
+        vec!["做完后请顺便\n在 README 里加一个列表的例子。".to_owned()]
+    );
+}
