@@ -64,5 +64,30 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust' || IMPL !== 'rust'
       tui.write('G');
       await tui.waitFor('可以优化的地方');
     });
+
+    test('a plan check alone is no report: 还没开始执行, the check listed under 计划阶段', async () => {
+      const w = await world({ agents: { verifier: 'plan-check' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship login'}`;
+      await w.capJson`task new API --parent ${root.id} --brief ${'Add /login'} --acceptance ${'200 on good creds'}`;
+      await w.capJson`task new UI --parent ${root.id} --brief ${'Build the form'} --acceptance ${'it works'}`;
+      const started = await w.capJson<{ runId: string }>`plan check ${root.id}`;
+      await until('the check to end', async () => {
+        const r = await w.capJson<{ run: Run }>`run get ${started.runId}`;
+        return r.run.endedAt !== null;
+      });
+      const { stdout: text } = await w.cap`task report ${root.id}`;
+      expect(text).toContain('还没开始执行');
+      expect(text).not.toContain('次运行');
+
+      servers.push(`${w.home}/mux/sock`);
+      const tui = ptyCapi(w, ['tui'], { cols: 160, rows: 40 });
+      await tui.waitFor('Ship login');
+      tui.write('\r');
+      const bar = await tui.waitFor((x) => /\d 报告/.test(x));
+      tui.write(/(\d) 报告/.exec(bar)?.[1] ?? '4');
+      const s = await tui.waitFor((x) => x.includes('还没开始执行') && x.includes('计划阶段'));
+      expect(s).toContain('🔍 计划检查');
+      expect(s).toContain(started.runId);
+    });
   },
 );
