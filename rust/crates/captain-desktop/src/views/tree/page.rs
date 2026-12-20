@@ -2,6 +2,7 @@
 //! from the store and follows its pushes; double-click opens the task page; right-click is line
 //! P's task menu, whose calls, forms and pickers all run here.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use captain_client::Env;
@@ -54,6 +55,7 @@ impl TreePage {
         let data = store.read(cx).data().clone();
         let root = id.map(|i| data.root_of(i).to_owned());
         let shown = root.clone();
+        let seen = Cell::new(root.as_deref().is_some_and(|r| data.node(r).is_some()));
         let page = cx.entity().downgrade();
         let hook: MenuHook = Rc::new(move |d, n| {
             let (page, task) = (page.clone(), n.id.clone());
@@ -72,11 +74,13 @@ impl TreePage {
             let data = store.read(cx).data().clone();
             // The tree went away under the page (archived or deleted here or elsewhere): an empty
             // diagram says nothing, so go where it went.
+            // Only once it was there: a task just created may not be in the store yet.
             if let Some(root) = &shown {
                 match data.node(root) {
                     Some(n) if n.archived_at.is_some() => return nav::go(Route::Archive, cx),
-                    None => return nav::go(Route::Home, cx),
-                    Some(_) => {}
+                    None if seen.get() => return nav::go(Route::Home, cx),
+                    None => {}
+                    Some(_) => seen.set(true),
                 }
             }
             this.view.update(cx, |v, cx| v.set_data(data, cx));
