@@ -33,6 +33,15 @@ pub struct Shown {
 /// The page's text for `md`. Lines inside code fences stay as written.
 #[must_use]
 pub fn shown(md: &str) -> Shown {
+    shown_plain(md, &[])
+}
+
+/// As [`shown`], with Markdown escaped inside `plain` (file offsets): task titles, briefs and
+/// acceptance are plain words, and `**要**` there must not turn bold and lose its stars (dogfood
+/// #638). An escape is a `\` inserted before the mark: a swap of nothing in the file, so the mark
+/// keeps its place on both sides.
+#[must_use]
+pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
     let mut out = Shown::default();
     let mut fenced = false;
     let mut src = 0;
@@ -52,7 +61,22 @@ pub fn shown(md: &str) -> Shown {
                 out.text.push_str(&to);
                 out.text.push_str(&raw[line.len()..]);
             }
-            None => out.text.push_str(raw),
+            None if plain.is_empty() => out.text.push_str(raw),
+            None => {
+                for (i, ch) in raw.char_indices() {
+                    let at = src + i;
+                    if ch.is_ascii_punctuation() && plain.iter().any(|r| r.contains(&at)) {
+                        out.swaps.push(Swap {
+                            src: at,
+                            src_len: 0,
+                            shown: out.text.len(),
+                            shown_len: 1,
+                        });
+                        out.text.push('\\');
+                    }
+                    out.text.push(ch);
+                }
+            }
         }
         src += raw.len();
     }
@@ -191,6 +215,28 @@ mod tests {
         let at = md.find("要小心").unwrap_or_default();
         let r = at..at + "要小心".len();
         assert_eq!(&s.text[s.range_to_shown(&r)], "要小心");
+    }
+
+    #[test]
+    fn plain_fields_keep_their_marks_and_offsets() {
+        let md = "## Plan\n\n**重点**\n\n验收：**粗体** 和 _x_\n";
+        let at = md.find("**粗体**").unwrap_or_default();
+        let field = at..md.len() - 1;
+        let s = shown_plain(md, std::slice::from_ref(&field));
+        assert_eq!(
+            s.text,
+            "## 计划\n\n**重点**\n\n验收：\\*\\*粗体\\*\\* 和 \\_x\\_\n"
+        );
+        // Every file offset in the field lands on the same character on the page and back.
+        for (i, ch) in md[field.clone()].char_indices() {
+            let src = field.start + i;
+            let page = s.to_shown(src);
+            assert_eq!(s.text[page..].chars().next(), Some(ch), "at {src}");
+            assert_eq!(s.to_source(page), src);
+        }
+        let quote = at..at + "**粗体**".len();
+        let on_page = s.range_to_shown(&quote);
+        assert_eq!(s.range_to_source(&on_page), quote);
     }
 
     #[test]

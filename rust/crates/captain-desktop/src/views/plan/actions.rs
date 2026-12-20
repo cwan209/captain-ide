@@ -62,7 +62,7 @@ pub fn send_back(ask: &ReviewAsk, note: &str) -> Option<Action> {
     (can_send_back(ask) && !note.is_empty()).then(|| {
         action(
             "要求修改",
-            "已打回，备注发给了 captain",
+            "已打回，备注发给了 Captain",
             "ask.answer",
             json!({"id": ask.id, "text": note}),
         )

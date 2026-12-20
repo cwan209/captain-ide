@@ -17,11 +17,11 @@ use gpui_kit::{
 };
 
 use super::actions::{Action, refusal};
-use super::anchor::highlights;
+use super::anchor::{highlights, spans};
 use super::comments::Draft;
-use super::data::PlanData;
+use super::data::{Field, PlanData};
 use super::fetch::{apply, reads};
-use super::labels::{Shown, shown};
+use super::labels::{Shown, shown_plain};
 use crate::app::nav;
 use crate::store::Store;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -136,7 +136,19 @@ impl PlanPage {
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
         if md != self.shown {
             self.shown = md.to_owned();
-            self.labels = shown(md);
+            // Titles, briefs and acceptance are plain words; only the plan's prose is Markdown.
+            let mut plain: Vec<Range<usize>> = self
+                .data
+                .doc
+                .as_ref()
+                .map(|doc| spans(&self.data, doc))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| matches!(s.field, Field::Title | Field::Brief | Field::Acceptance))
+                .map(|s| s.range)
+                .collect();
+            plain.sort_by_key(|r| r.start);
+            self.labels = shown_plain(md, &plain);
             let text = self.labels.text.clone();
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;

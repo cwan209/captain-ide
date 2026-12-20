@@ -370,3 +370,29 @@ fn send_back_opens_its_box_in_the_bar(cx: &mut TestAppContext) {
     .unwrap();
     assert!(calls(cx, &store, "ask.answer").is_empty());
 }
+
+#[gpui_kit::test]
+fn task_text_keeps_its_stars_while_the_prose_is_markdown(cx: &mut TestAppContext) {
+    let (_, page, _) = open(cx);
+    let mut d = plan();
+    d.nodes[1].title = "**后端** 先做".into();
+    if let Some(doc) = d.doc.as_mut() {
+        doc.markdown = MD.replace("### 1 后端", "### 1 **后端** 先做");
+        if let Some(p) = doc.plan.as_mut() {
+            p.prose = "先做后端，**重试**三次再报错".into();
+        }
+        doc.markdown = doc.markdown.replace("先做后端，重试", "先做后端，**重试**");
+    }
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    let shown = cx.update(|cx| {
+        page.read(cx)
+            .text()
+            .read(cx)
+            .rendered_text()
+            .as_str()
+            .to_owned()
+    });
+    assert!(shown.contains("**后端** 先做"), "{shown}");
+    assert!(shown.contains("先做后端，重试三次"), "{shown}");
+}
