@@ -7,5 +7,7 @@ pub mod connectors;
 pub mod newtask;
 pub mod plan;
 pub mod settings;
+pub mod status;
+pub mod tree;
 
 pub use call::{Call, failed};
