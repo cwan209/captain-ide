@@ -74,17 +74,28 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
     expect((await stuck())[0]?.body).toMatch(/ended its turn twice/);
   });
 
-  test("a main task's worker that stops quietly is left alone: often a conversation", async () => {
-    const w = await world({
-      agents: { worker: 'says-done' },
-      env: { CAPTAIN_WORKER_HANDOVER: '1' },
-    });
-    const { task } = await w.capJson<{ task: Task }>`task new ${'Chat about notes'} --brief ${'b'}`;
-    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(inputsOf(w, run.id).filter((t) => t.includes('is still todo'))).toEqual([]);
-  });
+  // Desktop dogfood #594: a 直接跑 task's worker logged its result and sat idle for good. Only a
+  // worker the person talks to in its terminal is left alone (unit-tested in the scheduler).
+  test.skipIf(IMPL !== 'rust')(
+    "a main task's worker nobody spoke to that stops quietly is reminded, then the person asked",
+    async () => {
+      const w = await world({
+        agents: { worker: 'says-done' },
+        env: { CAPTAIN_WORKER_HANDOVER: '1' },
+      });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Count lines'} --brief ${'b'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await until('the reminder', () =>
+        Promise.resolve(inputsOf(w, run.id).some((t) => t.includes('is still todo'))),
+      );
+      const stuck = async () =>
+        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
+          (a) => a.kind === 'stuck' && a.state === 'open',
+        );
+      await until('a stuck ask for the person', async () => (await stuck()).length === 1);
+      expect((await stuck())[0]).toMatchObject({ routeTo: 'user' });
+    },
+  );
 
   // Fixed in the Rust daemon only: the TS daemon is frozen (V2-RUST, bug fixes only if Luke asks).
   test.skipIf(IMPL === 'ts')(
