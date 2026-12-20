@@ -4,6 +4,7 @@
 
 pub mod store;
 pub mod term;
+pub mod views;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod app;

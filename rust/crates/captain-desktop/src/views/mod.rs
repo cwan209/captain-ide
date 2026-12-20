@@ -1,4 +1,5 @@
-//! The app's pages, one folder per line (desktop/g1-lines.md). A page's data and logic build
-//! everywhere so Linux CI tests them; its GPUI view only where GPUI builds.
+//! The app's pages. Each line owns its directory (/mnt/project-files/desktop/g1-lines.md); a page's
+//! data layer is platform-free so Linux CI tests it, its GPUI view builds where `app` does.
 
+pub mod code;
 pub mod report;
