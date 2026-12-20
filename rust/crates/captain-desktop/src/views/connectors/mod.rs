@@ -20,6 +20,18 @@ pub use page::{Act, PENDING_RELOAD, Page, Pending};
 /// The roles a connector can be given, in the daemon's order.
 pub const ROLES: [&str; 4] = ["captain", "leader", "worker", "verifier"];
 
+/// What a role is called on screen; the protocol keeps the English names.
+#[must_use]
+pub fn role_label(role: &str) -> &str {
+    match role {
+        "captain" => "Captain",
+        "leader" => "负责人",
+        "worker" => "干活的",
+        "verifier" => "验收",
+        other => other,
+    }
+}
+
 /// One `connector.list` item.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

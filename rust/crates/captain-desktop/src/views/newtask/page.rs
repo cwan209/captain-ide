@@ -46,7 +46,7 @@ impl NewTaskPage {
         let brief = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
-                .placeholder("brief：背景、范围、怎么做（先做计划时可以留空，交给 Captain 拆）")
+                .placeholder("背景、范围、怎么做（先做计划时可以留空，交给 Captain 拆）")
         });
         let acceptance = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -311,9 +311,9 @@ impl NewTaskPage {
 
     fn texts(&self, run: bool, cx: &App) -> gpui_kit::Div {
         let (brief_hint, accept_hint) = if run {
-            ("brief（直接跑必须写）", "验收标准（直接跑必须写）")
+            ("说明（直接跑必须写）", "验收标准（直接跑必须写）")
         } else {
-            ("brief", "验收标准")
+            ("说明", "验收标准")
         };
         v_flex()
             .gap_3()
@@ -322,7 +322,7 @@ impl NewTaskPage {
                 div()
                     .id("new-task-brief")
                     .test_support()
-                    .aria_label("brief")
+                    .aria_label("说明")
                     .child(Textarea::new(&self.brief)),
             )
             .children(self.error(Field::Brief, cx))
@@ -374,13 +374,25 @@ impl NewTaskPage {
         for opt in options {
             row = row.child(Self::choice(
                 format!("{prefix}-{opt}"),
-                *opt,
+                option_label(opt),
                 cur == Some(*opt),
                 cx,
                 move |p| set(&mut p.form, Some((*opt).to_owned())),
             ));
         }
         row.into_any_element()
+    }
+}
+
+/// Effort levels read in Chinese; model names are product names and stay as they are.
+fn option_label(opt: &'static str) -> &'static str {
+    match opt {
+        "low" => "低",
+        "medium" => "中",
+        "high" => "高",
+        "xhigh" => "很高",
+        "max" => "最高",
+        other => other,
     }
 }
 
@@ -474,7 +486,7 @@ impl Render for NewTaskPage {
             .child(self.texts(run, cx))
             .child(label("模型", cx))
             .child(models)
-            .child(label("effort", cx))
+            .child(label("思考力度", cx))
             .child(efforts)
     }
 }

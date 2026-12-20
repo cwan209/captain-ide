@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use serde_json::json;
 
-use super::{Act, Conn, Page, ROLES, Status, parse_list};
+use super::{Act, Conn, Page, ROLES, Status, parse_list, role_label};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -181,7 +181,7 @@ impl ConnectorsPage {
             roles = roles.child(
                 Button::new(SharedString::from(format!("role-{name}-{role}")))
                     .compact()
-                    .label(role)
+                    .label(role_label(role))
                     .when(has, ButtonVariants::primary)
                     .aria_selected(has)
                     .on_click(cx.listener(move |p, _, _, cx| {
