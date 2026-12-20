@@ -242,6 +242,8 @@ impl PlanPage {
             .test_support()
             .aria_label("计划正文")
             .flex_1()
+            // Long lines wrap inside the document instead of pushing the column off the window.
+            .min_w_0()
             .h_full()
             .overflow_y_scroll()
             .p_5()
