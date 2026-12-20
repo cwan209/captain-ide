@@ -27,3 +27,16 @@ impl Call {
         self
     }
 }
+
+/// A failed call in one line for the page: what was being done, the daemon's message and hint.
+/// The client's own English for a missing daemon is not for the person (TUI #264).
+#[must_use]
+pub fn failed(label: &str, e: &captain_protocol::CaptainError) -> String {
+    if e.code() == captain_protocol::ErrorCode::DaemonUnavailable {
+        return format!("{label}失败：没连上 Captain 后台，连上后再试");
+    }
+    match &e.body.hint {
+        Some(h) => format!("{label}失败：{}（{h}）", e.body.message),
+        None => format!("{label}失败：{}", e.body.message),
+    }
+}

@@ -3,7 +3,8 @@
 
 pub mod call;
 pub mod code;
+pub mod connectors;
 pub mod newtask;
 pub mod plan;
 
-pub use call::Call;
+pub use call::{Call, failed};
