@@ -83,6 +83,18 @@ pub struct Ask {
     pub created_at: Option<String>,
 }
 
+impl Ask {
+    /// A run that was working when captaind stopped and carried on after the restart (#592): the
+    /// daemon still opens an ask for it, but the person has nothing to do. A run that did not come
+    /// back, or lost its background work, still waits on them.
+    #[must_use]
+    pub fn is_note(&self) -> bool {
+        self.kind == "interrupted"
+            && self.body.contains(" was resumed as ")
+            && !self.body.contains("background processes are gone")
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AskTree {
@@ -264,8 +276,18 @@ impl Data {
             .filter(move |n| n.parent_id.as_deref() == Some(id) && n.archived_at.is_none())
     }
 
-    /// Every ask waiting on the person, tree by tree, then the ones outside any tree.
+    /// Every ask waiting on the person, tree by tree, then the ones outside any tree. Notes
+    /// ([`Ask::is_note`]) are left out: nothing waits on the person there.
     pub fn asks(&self) -> impl Iterator<Item = &Ask> {
+        self.all_asks().filter(|a| !a.is_note())
+    }
+
+    /// The open asks that only tell the person something, in the same order as [`Self::asks`].
+    pub fn notes(&self) -> impl Iterator<Item = &Ask> {
+        self.all_asks().filter(|a| a.is_note())
+    }
+
+    fn all_asks(&self) -> impl Iterator<Item = &Ask> {
         self.ask_trees
             .iter()
             .flat_map(|t| t.asks.iter())

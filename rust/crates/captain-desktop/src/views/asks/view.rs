@@ -12,7 +12,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px,
 };
 
-use super::card::{self, Act, Card, Send, TextKind};
+use super::card::{self, Act, Card, Kind, Send, TextKind};
 use super::keys::{self, Press};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -264,6 +264,11 @@ impl Cards {
                         .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 )
         });
+        let edge = if c.kind == Kind::Note {
+            Tone::Muted
+        } else {
+            Tone::NeedsYou
+        };
         v_flex()
             .id(SharedString::from(format!("ask-{id}")))
             .test_support()
@@ -277,8 +282,8 @@ impl Cards {
             .rounded_md()
             .border_1()
             .border_l(px(3.))
-            // The card's edge is red: it waits on the person.
-            .border_color(Tone::NeedsYou.hsla(cx))
+            // The card's edge is red: it waits on the person. A note does not.
+            .border_color(edge.hsla(cx))
             .bg(if current {
                 Tone::Selected
             } else {
@@ -296,11 +301,7 @@ impl Cards {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_color(Tone::NeedsYou.hsla(cx))
-                            .child(c.kind.label()),
-                    )
+                    .child(div().text_color(edge.hsla(cx)).child(c.kind.label()))
                     .child(
                         div()
                             .flex_1()
