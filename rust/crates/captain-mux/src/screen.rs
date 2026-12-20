@@ -48,6 +48,7 @@ struct Pending {
     reply: Vec<u8>,
     title: Option<Title>,
     bell: bool,
+    clipboard: Option<String>,
 }
 
 /// Collects what the emulator reports while parsing; `Screen::write` hands it back.
@@ -91,6 +92,10 @@ impl EventListener for Collector {
             TermEvent::Title(t) => self.with(|p| p.title = Some(Title::Set(t))),
             TermEvent::ResetTitle => self.with(|p| p.title = Some(Title::Reset)),
             TermEvent::Bell => self.with(|p| p.bell = true),
+            // OSC 52 store only; a program never gets to read the clipboard back.
+            TermEvent::ClipboardStore(_, text) if text.len() <= MAX_CLIPBOARD => {
+                self.with(|p| p.clipboard = Some(text));
+            }
             _ => {}
         }
     }
@@ -243,7 +248,12 @@ pub struct Output {
     /// Desktop notifications the program sent (OSC 9 / 99 / 777, which the emulator does not
     /// act on), as complete sequences to pass on to the real terminal.
     pub notify: Vec<Vec<u8>>,
+    /// Text the program put on the clipboard (OSC 52), at most `MAX_CLIPBOARD` bytes. Only a
+    /// client the person is looking at (the desktop pane) should act on it.
+    pub clipboard: Option<String>,
 }
+
+pub const MAX_CLIPBOARD: usize = 1024 * 1024;
 
 /// Longest OSC we keep while looking for notifications; longer ones (clipboard images) are not
 /// notifications and are only skipped.
@@ -812,6 +822,7 @@ impl From<Pending> for Output {
             title: p.title,
             bell: p.bell,
             notify: Vec::new(),
+            clipboard: p.clipboard,
         }
     }
 }
