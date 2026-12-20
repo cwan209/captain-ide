@@ -3,6 +3,10 @@
 //! or for reading around a change.
 
 pub mod model;
+pub mod state;
+pub mod tree;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tree_tests;
