@@ -3,5 +3,6 @@
 //! planfetch,review,comments}.rs`); its logic is ported here because the desktop may not depend on
 //! `captain-cli`.
 
+pub mod anchor;
 pub mod data;
 pub mod fetch;
