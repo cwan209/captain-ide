@@ -37,6 +37,7 @@ use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::term::splits::TermSplits;
 use crate::ui::tone::Tone;
+use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
 use crate::views::settings::browser::{self, Open};
@@ -60,22 +61,7 @@ struct Tabs {
     report_on: Option<String>,
     trial: Option<Entity<TrialPage>>,
     trial_on: Option<String>,
-}
-
-/// A tab whose view isn't built yet (the code tab, until line C's lands).
-fn tab_view(tab: TaskTab, cx: &App) -> gpui_kit::AnyElement {
-    let owner = match tab {
-        TaskTab::Code => "代码和 diff（C 线）",
-        _ => "",
-    };
-    div()
-        .id("tab-placeholder")
-        .test_support()
-        .size_full()
-        .p_4()
-        .text_color(Tone::Muted.hsla(cx))
-        .child(format!("{owner}还在做"))
-        .into_any_element()
+    code: Option<Entity<CodeView>>,
 }
 
 struct Pane {
@@ -377,6 +363,15 @@ impl TaskPage {
                     .get_or_insert_with(|| cx.new(|cx| PlanPage::new(root, window, cx)));
                 v.clone().into_any_element()
             }
+            TaskTab::Code => {
+                let v = self
+                    .tabs
+                    .code
+                    .get_or_insert_with(|| cx.new(|cx| CodeView::new(sel.clone(), cx)))
+                    .clone();
+                v.update(cx, |c, cx| c.set_task(&sel, cx));
+                v.into_any_element()
+            }
             TaskTab::Report => {
                 let v = self
                     .tabs
@@ -513,7 +508,6 @@ impl Render for TaskPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.tab {
             TaskTab::Work => self.work(cx).into_any_element(),
-            TaskTab::Code => tab_view(self.tab, cx),
             tab => self.other_tab(tab, window, cx),
         };
         let notice = self.notice.clone().map(|(text, tone)| {
