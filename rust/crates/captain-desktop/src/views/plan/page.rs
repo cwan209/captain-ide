@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use captain_client::CallOptions;
+use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
@@ -220,12 +221,14 @@ impl PlanPage {
         let pick_this = this.clone();
         let body = if self.source {
             div()
-                .font_family("monospace")
+                .font_family(crate::ui::mono(cx))
                 .text_sm()
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element()
         } else {
             TextView::new(&self.doc)
+                // Task text is plain words, not HTML: `<name>` must show as written.
+                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
                 .selectable(true)
                 .on_selection_change(move |sel, _, cx| {
                     let range = sel
@@ -242,6 +245,8 @@ impl PlanPage {
             .test_support()
             .aria_label("计划正文")
             .flex_1()
+            // Long lines wrap inside the document instead of pushing the column off the window.
+            .min_w_0()
             .h_full()
             .overflow_y_scroll()
             .p_5()

@@ -34,6 +34,8 @@ impl PlanPage {
                 .child(
                     v_flex()
                         .flex_1()
+                        // Long lines wrap here; the buttons keep their size and stay on screen.
+                        .min_w_0()
                         .gap_1()
                         .child(
                             div()
@@ -46,11 +48,13 @@ impl PlanPage {
                 .child(
                     Button::new("plan-approve")
                         .primary()
+                        .flex_none()
                         .label("批准并开始 ⌘↵")
                         .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
                 )
                 .children(b.can_send_back.then(|| {
                     Button::new("plan-send-back")
+                        .flex_none()
                         .label("要求修改")
                         .on_click(cx.listener(move |p, _, window, cx| {
                             p.start(Draft::SendBack(ask.clone()), window, cx);

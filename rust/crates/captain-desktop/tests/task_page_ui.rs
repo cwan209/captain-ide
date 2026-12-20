@@ -39,11 +39,8 @@ fn page_shows_tree_terminal_and_tabs(cx: &mut TestAppContext) {
             tab: TaskTab::Plan,
         }
     );
-    // Other lines' tabs show their own views; the code tab says who is building it.
-    app.window(cx, |w, _| assert!(w.try_find("tab-placeholder").is_none()));
-    app.window(cx, |w, cx| w.click("tab-code", cx));
-    app.window(cx, |w, _| assert!(w.try_find("tab-placeholder").is_some()));
-    for tab in ["tab-report", "tab-trial", "tab-work"] {
+    // Every tab shows its line's view, and 工作区 comes back with its terminal column.
+    for tab in ["tab-code", "tab-report", "tab-trial", "tab-work"] {
         app.window(cx, |w, cx| w.click(tab, cx));
     }
     app.window(cx, |w, _| assert!(w.try_find("term-empty").is_some()));
@@ -52,8 +49,14 @@ fn page_shows_tree_terminal_and_tabs(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn right_click_start_calls_run_start(cx: &mut TestAppContext) {
     let app = open_task(cx, "t_b");
+    let before = app.window(cx, |w, _| w.find("task-row-t_b").bounds());
     app.window(cx, |w, cx| w.right_click("task-row-t_b", cx));
-    app.window(cx, |w, cx| support::click_label(w, "启动 run", cx));
+    app.window(cx, |w, cx| support::click_label(w, "启动运行", cx));
+    // The outcome shows in the tab bar; the tree row stays where the pointer was.
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-notice").is_some());
+        assert_eq!(w.find("task-row-t_b").bounds(), before);
+    });
     let calls = app.calls(cx);
     assert!(
         calls.iter().any(|c| c.method == "run.start"),

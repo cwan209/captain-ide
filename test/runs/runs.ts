@@ -2,7 +2,7 @@
 // everything it touches derives from that id: its Captain home, socket, web ports, worktrees,
 // launchd label and report directory. At most six runs hold a slot at once (lock files in
 // <root>/slots/; four until Luke raised it on 12/19); a run that needs the desktop (a real terminal window) or launchd also takes that
-// exclusive lock, so those run one at a time. Test code, not product: TS is fine here.
+// exclusive lock, so those run one at a time, first come first served. Test code, not product: TS is fine here.
 //
 // Layout under <root> (default ~/.captain-runs):
 //   <id>/               CAPTAIN_HOME (so the launchd label, derived from its name, carries the id)
@@ -27,7 +27,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 
@@ -141,6 +141,31 @@ function tryLock(path: string, info: LockInfo): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Waiters for an exclusive lock queue up first come, first served: polling alone let a newcomer
+ * that happened to poll first take the lock over a run that had waited an hour (12/20). A ticket is
+ * a file named by its arrival time; a ticket whose pid is gone no longer holds the line.
+ */
+function takeTicket(queue: string, info: LockInfo): string {
+  mkdirSync(queue, { recursive: true });
+  const path = join(queue, `${String(Date.now()).padStart(15, '0')}-${info.id}.json`);
+  writeFileSync(path, `${JSON.stringify(info)}\n`, { mode: 0o600 });
+  return path;
+}
+
+function firstInLine(ticket: string): boolean {
+  const queue = dirname(ticket);
+  for (const name of readdirSync(queue).sort()) {
+    const path = join(queue, name);
+    if (path === ticket) return true;
+    const waiter = readLock(path);
+    if (waiter !== undefined && alive(waiter.pid)) return false;
+    // A waiter that died (or a ticket half written long ago) gives up its place.
+    if (waiter !== undefined) rmSync(path, { force: true });
+  }
+  return true;
 }
 
 /** The label captain-cli's upkeep gives a Captain home that is not ~/.captain. */
@@ -298,11 +323,16 @@ export async function acquireRun(opts: RunOptions): Promise<Run> {
     // Exclusive locks first: a run waiting for the desktop should not sit on a slot meanwhile.
     for (const ex of opts.exclusive ?? []) {
       const path = join(slots, `${ex}.lock`);
-      while (!tryLock(path, info())) {
-        if (Date.now() > deadline) throw new Error(`gave up waiting for the ${ex} lock`);
-        if (!waited) log(`runs: waiting for the ${ex} lock (${readLock(path)?.id ?? '?'})`);
-        waited = true;
-        await sleep(2000);
+      const ticket = takeTicket(join(slots, `${ex}.queue`), info());
+      try {
+        while (!(firstInLine(ticket) && tryLock(path, info()))) {
+          if (Date.now() > deadline) throw new Error(`gave up waiting for the ${ex} lock`);
+          if (!waited) log(`runs: waiting for the ${ex} lock (${readLock(path)?.id ?? '?'})`);
+          waited = true;
+          await sleep(2000);
+        }
+      } finally {
+        rmSync(ticket, { force: true });
       }
       held.push(path);
     }

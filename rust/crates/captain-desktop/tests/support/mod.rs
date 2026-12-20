@@ -34,7 +34,11 @@ pub struct TestApp {
 /// Opens the frame at 1280×820 on a fake store holding `data`.
 pub fn open(cx: &mut TestAppContext, data: Data) -> TestApp {
     cx.update(gpui_kit::init);
-    let shell = cx.update(|cx| nav::install(|_| Store::fake(data), cx));
+    let shell = cx.update(|cx| {
+        let shell = nav::install(|_| Store::fake(data), cx);
+        captain_desktop::app::shell::install(cx);
+        shell
+    });
     let mut frame = None;
     let handle = cx.open_window(
         size(px(1280.), px(820.)),

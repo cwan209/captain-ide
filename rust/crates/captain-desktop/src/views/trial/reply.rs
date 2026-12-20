@@ -12,6 +12,9 @@ pub(super) fn apply(
     req: &Req,
     result: Result<Value, CaptainError>,
 ) -> Vec<Req> {
+    if matches!(req, Req::Start { .. } | Req::Pick { .. } | Req::Stop { .. }) {
+        s.busy = None;
+    }
     match req {
         Req::List { task } => match result {
             Ok(v) => s.set_list(task, TrialState::list_of(&v)),
@@ -20,12 +23,10 @@ pub(super) fn apply(
                 Vec::new()
             }
         },
-        Req::Show { .. } => {
-            if let Some(t) = result.ok().and_then(|v| parse::<TrialView>(&v).ok()) {
-                s.shown_in(t);
-            }
-            Vec::new()
-        }
+        Req::Show { .. } => match result.ok().and_then(|v| parse::<TrialView>(&v).ok()) {
+            Some(t) => s.shown_in(t),
+            None => Vec::new(),
+        },
         Req::Presets => s.presets_in(result.ok().and_then(|v| parse::<Presets>(&v).ok())),
         Req::Stats => {
             if let Some(st) = result.ok().and_then(|v| parse::<Stats>(&v).ok()) {
@@ -57,6 +58,14 @@ pub(super) fn apply(
                 s.notice = Some(Notice::Info(if matches!(req, Req::Stop { .. }) {
                     "试验停了".into()
                 } else {
+                    if let Req::Pick {
+                        trial,
+                        variant,
+                        reason,
+                    } = req
+                    {
+                        s.picked(trial, *variant, reason);
+                    }
                     let branch = v.get("branch").and_then(Value::as_str).unwrap_or("");
                     format!("选好了：任务现在用 {branch}，其他变体的 worktree 已清理")
                 }));

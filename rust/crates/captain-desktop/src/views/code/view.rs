@@ -243,7 +243,7 @@ impl CodeView {
                 .hover(|d| d.bg(Tone::Selected.hsla(cx)))
                 .child(
                     div()
-                        .font_family("monospace")
+                        .font_family(crate::ui::mono(cx))
                         .text_color(Tone::Text.hsla(cx))
                         .child(label),
                 )
@@ -316,7 +316,7 @@ impl CodeView {
                 .size_full()
                 .overflow_y_scroll()
                 .p_3()
-                .font_family("monospace")
+                .font_family(crate::ui::mono(cx))
                 .text_sm()
                 .text_color(Tone::Text.hsla(cx))
                 .child(t.clone())

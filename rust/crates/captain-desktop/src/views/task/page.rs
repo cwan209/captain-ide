@@ -37,6 +37,7 @@ use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::term::splits::TermSplits;
 use crate::ui::tone::Tone;
+use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
 use crate::views::settings::browser::{self, Open};
@@ -60,22 +61,7 @@ struct Tabs {
     report_on: Option<String>,
     trial: Option<Entity<TrialPage>>,
     trial_on: Option<String>,
-}
-
-/// A tab whose view isn't built yet (the code tab, until line C's lands).
-fn tab_view(tab: TaskTab, cx: &App) -> gpui_kit::AnyElement {
-    let owner = match tab {
-        TaskTab::Code => "代码和 diff（C 线）",
-        _ => "",
-    };
-    div()
-        .id("tab-placeholder")
-        .test_support()
-        .size_full()
-        .p_4()
-        .text_color(Tone::Muted.hsla(cx))
-        .child(format!("{owner}还在做"))
-        .into_any_element()
+    code: Option<Entity<CodeView>>,
 }
 
 struct Pane {
@@ -335,7 +321,7 @@ impl TaskPage {
 
     fn send_input(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(run) = self.pane.as_ref().map(|p| p.run.clone()) else {
-            self.notice = Some(("没有在跑的 run，消息没发出去".into(), Tone::Muted));
+            self.notice = Some(("没有正在运行的 agent，消息没发出去".into(), Tone::Muted));
             cx.notify();
             return;
         };
@@ -376,6 +362,15 @@ impl TaskPage {
                     .plan
                     .get_or_insert_with(|| cx.new(|cx| PlanPage::new(root, window, cx)));
                 v.clone().into_any_element()
+            }
+            TaskTab::Code => {
+                let v = self
+                    .tabs
+                    .code
+                    .get_or_insert_with(|| cx.new(|cx| CodeView::new(sel.clone(), cx)))
+                    .clone();
+                v.update(cx, |c, cx| c.set_task(&sel, cx));
+                v.into_any_element()
             }
             TaskTab::Report => {
                 let v = self
@@ -434,7 +429,24 @@ impl TaskPage {
                     b.ghost()
                 }
             }))
-            .child(div().flex_1())
+            // The last call's outcome sits in the tab bar, so it never pushes the panes down
+            // (a row that appears above them moved the tree under the pointer).
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children(self.notice.clone().map(|(text, tone)| {
+                        div()
+                            .id("task-notice")
+                            .test_support()
+                            .aria_label(text.clone())
+                            .px_2()
+                            .text_xs()
+                            .truncate()
+                            .text_color(tone.hsla(cx))
+                            .child(text)
+                    })),
+            )
             .child({
                 let id = sel.clone();
                 Button::new("task-tree")
@@ -459,7 +471,7 @@ impl TaskPage {
                 .size_full()
                 .p_4()
                 .text_color(Tone::Muted.hsla(cx))
-                .child("还没有 run：右键任务 → 启动")
+                .child("还没有运行：右键任务 → 启动运行")
                 .into_any_element(),
         };
         h_flex()
@@ -513,25 +525,13 @@ impl Render for TaskPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.tab {
             TaskTab::Work => self.work(cx).into_any_element(),
-            TaskTab::Code => tab_view(self.tab, cx),
             tab => self.other_tab(tab, window, cx),
         };
-        let notice = self.notice.clone().map(|(text, tone)| {
-            div()
-                .id("task-notice")
-                .test_support()
-                .aria_label(text.clone())
-                .px_2()
-                .text_xs()
-                .text_color(tone.hsla(cx))
-                .child(text)
-        });
         v_flex()
             .id("task-page")
             .test_support()
             .size_full()
             .child(self.tabs(cx))
-            .children(notice)
             .child(div().flex_1().min_h_0().child(body))
     }
 }

@@ -128,6 +128,46 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// The fixed pages under the task list.
+    fn pages(route: &Route, cx: &App) -> impl IntoElement {
+        v_flex()
+            .border_t_1()
+            .border_color(Tone::Border.hsla(cx))
+            .pt_1()
+            .child(Self::entry(
+                "sidebar-wiki",
+                "Wiki",
+                matches!(route, Route::Wiki { .. }),
+                Route::Wiki { slug: None },
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-artifacts",
+                "Artifacts",
+                *route == Route::Artifacts,
+                Route::Artifacts,
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-connectors",
+                "连接器",
+                *route == Route::Connectors,
+                Route::Connectors,
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-archive",
+                "归档",
+                *route == Route::Archive,
+                Route::Archive,
+                0,
+                cx,
+            ))
+    }
+
     fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let store = self.store.read(cx);
         let d = store.data();
@@ -286,35 +326,6 @@ impl Render for Sidebar {
                     }),
             )
             .children(self.notice(cx))
-            .child(
-                v_flex()
-                    .border_t_1()
-                    .border_color(Tone::Border.hsla(cx))
-                    .pt_1()
-                    .child(Self::entry(
-                        "sidebar-wiki",
-                        "Wiki",
-                        matches!(route, Route::Wiki { .. }),
-                        Route::Wiki { slug: None },
-                        0,
-                        cx,
-                    ))
-                    .child(Self::entry(
-                        "sidebar-connectors",
-                        "连接器",
-                        route == Route::Connectors,
-                        Route::Connectors,
-                        0,
-                        cx,
-                    ))
-                    .child(Self::entry(
-                        "sidebar-archive",
-                        "归档",
-                        route == Route::Archive,
-                        Route::Archive,
-                        0,
-                        cx,
-                    )),
-            )
+            .child(Self::pages(&route, cx))
     }
 }

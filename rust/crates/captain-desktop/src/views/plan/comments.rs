@@ -107,6 +107,7 @@ impl PlanPage {
         v_flex()
             .id("plan-column")
             .w(px(340.))
+            .flex_none()
             .h_full()
             .overflow_y_scroll()
             .p_4()

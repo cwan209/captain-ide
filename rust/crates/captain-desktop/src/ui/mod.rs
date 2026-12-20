@@ -1,4 +1,17 @@
-//! Shared pieces every page uses: colour meanings ([`tone`]) and right-click menus ([`menu`]).
+//! Shared pieces every page uses: colour meanings ([`tone`]), right-click menus ([`menu`]) and
+//! buttons, cards, rows and empty states (`parts`).
 
 pub mod menu;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod parts;
 pub mod tone;
+
+/// The monospace family for code and plain text files: the theme's, which gpui-kit checks is
+/// installed (its diff view uses it too). macOS has no font named "monospace": asking for that
+/// name falls back to a proportional face.
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+#[must_use]
+pub fn mono(cx: &gpui_kit::App) -> gpui_kit::SharedString {
+    use gpui_kit::component::ActiveTheme as _;
+    cx.theme().mono_font_family.clone()
+}
