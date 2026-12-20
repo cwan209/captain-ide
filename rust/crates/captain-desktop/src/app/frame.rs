@@ -3,9 +3,11 @@
 //! going back does not rebuild them (a task page keeps its terminals); the oldest go first.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, Entity, SharedString, Subscription, TestSupportExt as _, Window, div, px};
+use gpui_kit::{
+    AnyView, Entity, MouseButton, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+};
 
 use super::nav::{self, Nav};
 use super::pages;
@@ -76,12 +78,9 @@ impl Frame {
         let mut bar = h_flex()
             .id("title-bar")
             .w_full()
-            .h(px(40.))
-            .px_3()
+            .h_full()
+            .pr_3()
             .gap_2()
-            .border_b_1()
-            .border_color(Tone::Border.hsla(cx))
-            .bg(Tone::Surface.hsla(cx))
             .child(
                 Button::new("home")
                     .ghost()
@@ -136,10 +135,14 @@ impl Frame {
                     .border_1()
                     .border_color(Tone::NeedsYou.hsla(cx))
                     .child(label)
+                    // Taken here so a press with a little drift is a click, not a window move.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(|_, _, cx| nav::go(Route::Home, cx)),
             );
         }
-        bar
+        // The app's own bar is the window's title bar: macOS keeps only its traffic lights,
+        // drawn over the bar's left padding (`TitleBar::title_bar_options` in `app::main`).
+        TitleBar::new().child(bar)
     }
 }
 

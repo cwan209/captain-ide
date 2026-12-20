@@ -116,6 +116,10 @@ impl NewRepos {
 
     pub async fn create(&self, p: CreateParams, call: &Call) -> Result<Created, CaptainError> {
         check_name(&p.name)?;
+        // task.create refuses a repo in Captain's home, as when the workspace is set inside it:
+        // the new repository does not exist yet, so check where it would go.
+        self.worktrees
+            .refuse_home(&self.worktrees.workspace().to_string_lossy())?;
         let path = self.worktrees.workspace().join(&p.name);
         let github = p.github.unwrap_or(false);
         let exists = path.symlink_metadata().is_ok();

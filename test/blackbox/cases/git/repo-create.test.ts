@@ -110,8 +110,13 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('repo.create', { timeou
       }, 'the worker to start');
       return args[args.indexOf('--append-system-prompt') + 1] ?? '';
     };
-    expect(await promptOf('solo')).toContain('has no remote');
+    const solo = await promptOf('solo');
+    expect(solo).toContain('has no remote');
+    // Telling it how to push as well contradicted that (Mac mini check 12/20).
+    expect(solo).not.toContain('git push origin captain/');
     // The world's own repository pushes to its origin as before.
-    expect(await promptOf(null)).not.toContain('has no remote');
+    const home = await promptOf(null);
+    expect(home).not.toContain('has no remote');
+    expect(home).toContain('Push with `git push origin captain/');
   });
 });

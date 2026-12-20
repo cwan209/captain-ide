@@ -39,11 +39,8 @@ fn page_shows_tree_terminal_and_tabs(cx: &mut TestAppContext) {
             tab: TaskTab::Plan,
         }
     );
-    // Other lines' tabs show their own views; the code tab says who is building it.
-    app.window(cx, |w, _| assert!(w.try_find("tab-placeholder").is_none()));
-    app.window(cx, |w, cx| w.click("tab-code", cx));
-    app.window(cx, |w, _| assert!(w.try_find("tab-placeholder").is_some()));
-    for tab in ["tab-report", "tab-trial", "tab-work"] {
+    // Every tab shows its line's view, and 工作区 comes back with its terminal column.
+    for tab in ["tab-code", "tab-report", "tab-trial", "tab-work"] {
         app.window(cx, |w, cx| w.click(tab, cx));
     }
     app.window(cx, |w, _| assert!(w.try_find("term-empty").is_some()));

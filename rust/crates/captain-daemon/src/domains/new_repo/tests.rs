@@ -155,3 +155,17 @@ async fn captain_asks_before_a_github_copy() {
     assert!(told, "Captain hears the answer");
     assert_eq!(git_out(&h.ws.join("site"), &["remote"]), "");
 }
+
+#[tokio::test]
+async fn nothing_is_made_where_no_task_could_work() {
+    // Desktop line N 12/20: a workspace inside Captain's home got the repo, then task.create
+    // refused it and left it behind.
+    let h = Harness::workspace_in_home().await;
+    let e = h
+        .user("repo.create", json!({"name": "x"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert!(e.message.contains("Captain's home"), "{}", e.message);
+    assert!(!h.ws.join("x").exists());
+}

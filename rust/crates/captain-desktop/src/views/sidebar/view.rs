@@ -73,46 +73,6 @@ impl Sidebar {
         })
     }
 
-    /// Wiki, connectors, archive and settings, under a line at the bottom.
-    fn bottom(route: &Route, cx: &App) -> impl IntoElement {
-        v_flex()
-            .border_t_1()
-            .border_color(Tone::Border.hsla(cx))
-            .pt_1()
-            .child(Self::entry(
-                "sidebar-wiki",
-                "Wiki",
-                matches!(route, Route::Wiki { .. }),
-                Route::Wiki { slug: None },
-                0,
-                cx,
-            ))
-            .child(Self::entry(
-                "sidebar-connectors",
-                "连接器",
-                *route == Route::Connectors,
-                Route::Connectors,
-                0,
-                cx,
-            ))
-            .child(Self::entry(
-                "sidebar-archive",
-                "归档",
-                *route == Route::Archive,
-                Route::Archive,
-                0,
-                cx,
-            ))
-            .child(Self::entry(
-                "sidebar-settings",
-                "设置",
-                *route == Route::Settings,
-                Route::Settings,
-                0,
-                cx,
-            ))
-    }
-
     /// Shows how a menu pick went.
     pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
         self.notice = Some((text, failed));
@@ -166,6 +126,54 @@ impl Sidebar {
                 )
             })
             .into_any_element()
+    }
+
+    /// The fixed pages under the task list.
+    fn pages(route: &Route, cx: &App) -> impl IntoElement {
+        v_flex()
+            .border_t_1()
+            .border_color(Tone::Border.hsla(cx))
+            .pt_1()
+            .child(Self::entry(
+                "sidebar-wiki",
+                "Wiki",
+                matches!(route, Route::Wiki { .. }),
+                Route::Wiki { slug: None },
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-artifacts",
+                "Artifacts",
+                *route == Route::Artifacts,
+                Route::Artifacts,
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-connectors",
+                "连接器",
+                *route == Route::Connectors,
+                Route::Connectors,
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-archive",
+                "归档",
+                *route == Route::Archive,
+                Route::Archive,
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-settings",
+                "设置",
+                *route == Route::Settings,
+                Route::Settings,
+                0,
+                cx,
+            ))
     }
 
     fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -326,6 +334,6 @@ impl Render for Sidebar {
                     }),
             )
             .children(self.notice(cx))
-            .child(Self::bottom(&route, cx))
+            .child(Self::pages(&route, cx))
     }
 }
