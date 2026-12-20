@@ -27,6 +27,7 @@ use super::{agent_setup, spool};
 
 mod approvals;
 mod lifecycle;
+mod program_status;
 mod records;
 mod recovery;
 mod signals;
@@ -251,6 +252,11 @@ impl SupervisorHooks for Hooks {
     fn exited(&self, run_id: &str, info: ExitInfo) {
         if let Some(r) = self.0.upgrade() {
             r.on_exited(run_id, info);
+        }
+    }
+    fn program_status(&self, run_id: &str, status: supervisor::ProgramStatus) {
+        if let Some(r) = self.0.upgrade() {
+            r.on_program_status(run_id, &status);
         }
     }
     fn typed(&self, run_id: &str, line: String) {

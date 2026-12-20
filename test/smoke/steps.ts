@@ -49,6 +49,8 @@ export class Recorder {
   readonly results: StepResult[] = [];
   private page: Page | undefined;
   private beforeShot: (() => Promise<void>) | undefined;
+  /** Takes the screenshot itself (the desktop journey: the app's own window through its driver). */
+  private shooter: ((path: string) => Promise<void>) | undefined;
 
   private readonly reportDir: string;
   private readonly log: (line: string) => void;
@@ -62,6 +64,10 @@ export class Recorder {
   attachPage(page: Page | undefined, beforeShot?: () => Promise<void>): void {
     this.page = page;
     this.beforeShot = beforeShot;
+  }
+
+  attachShooter(shooter: ((path: string) => Promise<void>) | undefined): void {
+    this.shooter = shooter;
   }
 
   failed(): boolean {
@@ -114,8 +120,16 @@ export class Recorder {
   }
 
   private async screenshot(id: string): Promise<string | undefined> {
-    if (this.page === undefined || this.page.isClosed()) return undefined;
     const file = `${String(this.results.length + 1).padStart(2, '0')}-${id}.png`;
+    if (this.shooter !== undefined) {
+      try {
+        await this.shooter(join(this.reportDir, file));
+        return file;
+      } catch {
+        return undefined;
+      }
+    }
+    if (this.page === undefined || this.page.isClosed()) return undefined;
     try {
       await this.beforeShot?.();
       await this.page.screenshot({ path: join(this.reportDir, file), fullPage: false });

@@ -22,27 +22,54 @@ pub enum Source {
     Run {
         id: String,
         conn: Arc<TerminalConnection>,
-        /// Takes the run over before keys go to it (`holder.rs`).
-        hold: Sender<Cmd>,
+        /// Takes the run over before keys go to it (`holder.rs`); `None` for a run the daemon
+        /// passes keys to directly (Captain's own terminal).
+        hold: Option<Sender<Cmd>>,
     },
     Local {
         pty: Arc<Mutex<Pty>>,
     },
+    /// No program: the owner feeds output with `TermPane::feed` (a recorded run's replay, tests).
+    /// Keys and resizes go nowhere.
+    Fed,
 }
 
 impl Source {
-    /// Attaches a daemon run. `run_id` must be a full id.
+    /// Attaches an agent's run. `run_id` must be a full id. The person's first key takes the run
+    /// over; leaving the pane hands it back.
     pub fn attach(
         opts: &ClientOptions,
         run_id: &str,
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Receiver<TermEvent>), String> {
+        Self::attach_run(opts, run_id, cols, rows, true)
+    }
+
+    /// Attaches Captain's own terminal, whose keys the daemon takes without a take-over (a
+    /// take-over would hold every agent message while the cursor sits in the pane).
+    pub fn attach_direct(
+        opts: &ClientOptions,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        Self::attach_run(opts, run_id, cols, rows, false)
+    }
+
+    fn attach_run(
+        opts: &ClientOptions,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+        take_over: bool,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
         let (conn, rx) =
             TerminalConnection::attach_metered(opts, run_id, cols, rows, Some(CREDIT_WINDOW))
                 .map_err(|e| format!("{run_id}: {}", e.body.message))?;
         let conn = Arc::new(conn);
-        let hold = holder::spawn(opts.clone(), run_id.to_owned(), Arc::clone(&conn));
+        let hold =
+            take_over.then(|| holder::spawn(opts.clone(), run_id.to_owned(), Arc::clone(&conn)));
         Ok((
             Self::Run {
                 id: run_id.to_owned(),
@@ -78,6 +105,13 @@ impl Source {
         Ok((Self::Local { pty }, rx))
     }
 
+    /// A source fed by its owner; the receiver never yields.
+    #[must_use]
+    pub fn fed() -> (Self, Receiver<TermEvent>) {
+        let (_tx, rx) = mpsc::channel();
+        (Self::Fed, rx)
+    }
+
     /// What the pane header shows.
     #[must_use]
     pub fn label(&self) -> String {
@@ -87,6 +121,7 @@ impl Source {
                 "local pid {}",
                 pty.lock().unwrap_or_else(PoisonError::into_inner).pid()
             ),
+            Self::Fed => "replay".to_owned(),
         }
     }
 
@@ -94,21 +129,25 @@ impl Source {
     pub fn run_id(&self) -> Option<&str> {
         match self {
             Self::Run { id, .. } => Some(id),
-            Self::Local { .. } => None,
+            Self::Local { .. } | Self::Fed => None,
         }
     }
 
     pub fn input(&self, bytes: &[u8]) {
         match self {
-            Self::Run { hold, .. } => {
+            Self::Run {
+                hold: Some(hold), ..
+            } => {
                 let _ = hold.send(Cmd::Input(bytes.to_vec()));
             }
+            Self::Run { conn, .. } => conn.input(bytes),
             Self::Local { pty } => {
                 let _ = pty
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .write(bytes);
             }
+            Self::Fed => {}
         }
     }
 
@@ -121,7 +160,10 @@ impl Source {
 
     /// The person left the pane: hand an agent's run back so Captain's messages reach it again.
     pub fn release(&self) {
-        if let Self::Run { hold, .. } = self {
+        if let Self::Run {
+            hold: Some(hold), ..
+        } = self
+        {
             let _ = hold.send(Cmd::Release);
         }
     }
@@ -135,6 +177,7 @@ impl Source {
                     .unwrap_or_else(PoisonError::into_inner)
                     .resize(cols, rows);
             }
+            Self::Fed => {}
         }
     }
 }

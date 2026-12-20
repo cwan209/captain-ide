@@ -10,9 +10,9 @@ use std::time::Instant;
 
 use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
 use gpui_kit::{
-    App, BorderStyle, Bounds, FontStyle, FontWeight, Hsla, Pixels, Point, SharedString, Size,
-    StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font, outline, point, px,
-    rgb, size,
+    App, BorderStyle, Bounds, FontStyle, FontWeight, Hsla, PathBuilder, Pixels, Point,
+    SharedString, Size, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font,
+    outline, point, px, rgb, size,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -27,6 +27,12 @@ const LINE_HEIGHT: f32 = 1.3;
 const FAMILY: &str = "Menlo";
 #[cfg(not(target_os = "macos"))]
 const FAMILY: &str = "DejaVu Sans Mono";
+/// Text asking for emoji presentation (VS16: ❤️ ⚠️) is shaped with the colour emoji font: the
+/// monospace font, or its first fallback, often has a plain text glyph for the base character.
+#[cfg(target_os = "macos")]
+const EMOJI: &str = "Apple Color Emoji";
+#[cfg(not(target_os = "macos"))]
+const EMOJI: &str = "Noto Color Emoji";
 
 pub struct Prepared {
     shared: Rc<RefCell<Shared>>,
@@ -82,7 +88,13 @@ pub fn prepaint(
         }
     }
     let show_cursor = focused && sh.marked.is_none();
-    let frame = cells::frame(&sh.screen, &sh.palette, true);
+    let shm = &mut *sh;
+    let marks = cells::Marks {
+        found: shm.search.visible(&shm.screen),
+        current: shm.search.current.clone(),
+        link: shm.link.clone(),
+    };
+    let frame = cells::frame_marked(&shm.screen, &shm.palette, true, &marks);
     let mut frame = frame;
     if !show_cursor && let Some(c) = frame.cursor.as_mut() {
         // Unfocused panes keep a hollow cursor; composing hides it under the preedit.
@@ -104,7 +116,11 @@ pub fn prepaint(
 }
 
 fn text_run(len: usize, run: &Run, color: Hsla) -> TextRun {
-    let mut f = font(FAMILY);
+    let mut f = font(if run.glyph && run.text.contains('\u{fe0f}') {
+        EMOJI
+    } else {
+        FAMILY
+    });
     if run.style.bold {
         f.weight = FontWeight::BOLD;
     }
@@ -168,6 +184,42 @@ fn paint_text(
     );
 }
 
+/// ╭╮╰╯ as a quarter curve whose straight ends sit exactly where ─ and │ in the next cells run
+/// (the same snapped 1 px line), so a rounded box closes without a step.
+fn paint_rounded(
+    [_, right, _, down]: [bool; 4],
+    origin: Point<Pixels>,
+    cell: Size<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let scale = window.scale_factor();
+    let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
+    let dot = px(1.0 / scale);
+    // Centre of the 1 px line the straight pieces paint (their top/left edge is snapped).
+    let cx = snap(origin.x + cell.width / 2.0 - dot / 2.0) + dot / 2.0;
+    let cy = snap(origin.y + cell.height / 2.0 - dot / 2.0) + dot / 2.0;
+    let rad = (cell.width / 2.0).min(cell.height / 2.0);
+    let (hx, sx) = if right {
+        (origin.x + cell.width, 1.0)
+    } else {
+        (origin.x, -1.0)
+    };
+    let (vy, sy) = if down {
+        (origin.y + cell.height, 1.0)
+    } else {
+        (origin.y, -1.0)
+    };
+    let mut path = PathBuilder::stroke(dot);
+    path.move_to(point(cx, vy));
+    path.line_to(point(cx, cy + rad * sy));
+    path.curve_to(point(cx + rad * sx, cy), point(cx, cy));
+    path.line_to(point(hx, cy));
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
 /// The slot `cells` wide at column `col` of the row whose top is `top`.
 fn slot(p: &Prepared, col: u16, top: Pixels, cells: f32) -> Bounds<Pixels> {
     Bounds::new(
@@ -182,6 +234,10 @@ fn paint_run(run: &Run, y: Pixels, p: &Prepared, color: Hsla, window: &mut Windo
         for (i, ch) in run.text.chars().enumerate() {
             let col = run.col + u16::try_from(i).unwrap_or(u16::MAX);
             let origin = slot(p, col, y, 1.0).origin;
+            if let Some(arms) = boxes::rounded(ch) {
+                paint_rounded(arms, origin, cell, color, window);
+                continue;
+            }
             match boxes::rects(ch, f32::from(cell.width), f32::from(cell.height)) {
                 Some(rects) => {
                     let scale = window.scale_factor();
