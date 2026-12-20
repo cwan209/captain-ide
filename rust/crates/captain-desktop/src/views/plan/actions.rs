@@ -148,6 +148,9 @@ pub fn refusal(a: &Action, e: &CaptainError) -> String {
         .and_then(|d| d.get("problems"))
         .and_then(Value::as_array);
     let Some(problems) = problems.filter(|_| a.call.method == "plan.approve") else {
+        if e.body.message.contains("deadlock") {
+            return deadlock(&a.label, &e.body.message);
+        }
         return failed(&a.label, e);
     };
     let parts: Vec<String> = problems
@@ -171,6 +174,24 @@ pub fn refusal(a: &Action, e: &CaptainError) -> String {
         })
         .collect();
     format!("批准被拒：{}", parts.join("；"))
+}
+
+/// A move or dependency the daemon refused because some task could never start (§5.2), in words:
+/// the daemon names those tasks by their quoted titles; without any, the reason alone.
+fn deadlock(label: &str, message: &str) -> String {
+    let titles: Vec<String> = message
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("「{t}」"))
+        .collect();
+    let who = if titles.is_empty() {
+        "有任务".to_owned()
+    } else {
+        titles.join("")
+    };
+    format!("{label}失败：会卡死，{who}永远开始不了（上级要等子任务都做完，子任务就不能再等上级）")
 }
 
 #[cfg(test)]
