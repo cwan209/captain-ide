@@ -444,11 +444,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    env:
-      # Line numbers only: panics still say where, and the 8 workspace crates (rebuilt every run, the
-      # cache holds only dependencies) compile and link faster than with full debug info.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     defaults:
       run:
         working-directory: rust
