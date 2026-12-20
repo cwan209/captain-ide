@@ -558,6 +558,10 @@ impl RunControl for RunsDomain {
         Box::pin(self.runs.on_network_decided(ask))
     }
 
+    fn sandbox_prompt<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(self.runs.sandbox_prompt_after_turn(run_id))
+    }
+
     fn interrupt_run<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
         Box::pin(self.runs.interrupt_run(run_id))
     }

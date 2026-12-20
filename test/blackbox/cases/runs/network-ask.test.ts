@@ -96,5 +96,25 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await w.capJson`run stop ${run.id} --yes`;
       await until('the card to close', async () => (await asksOf(w, task.id)).length === 0);
     });
+
+    test('a prompt under an ended turn gets its card at once, with no handover reminder (#636)', async () => {
+      const w = await world({
+        agents: { worker: 'network-prompt-silent' },
+        env: { CAPTAIN_WORKER_HANDOVER: '1' },
+      });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Pages'} --brief ${'b'}`;
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Fetch a page'} --parent ${root.id} --brief ${'b'} --acceptance ${'a'}`;
+      const started = Date.now();
+      await w.capJson`run start ${task.id}`;
+      await until('the network card', async () => (await asksOf(w, task.id)).length > 0, 10_000);
+      expect(Date.now() - started).toBeLessThan(10_000);
+      const [ask] = await asksOf(w, task.id);
+      expect(ask?.body).toContain('example.org');
+      expect(ask?.body).not.toMatch(/r_[0-9a-f]{8}/u);
+      await new Promise((r) => setTimeout(r, 3000));
+      expect(typed(w).some((t) => t.includes('is still todo'))).toBe(false);
+    });
   },
 );

@@ -1,0 +1,13 @@
+# A worker whose curl the sandbox refused, as on 2.1.353 when a new turn would start before Claude's
+# Notification (~6 s after an idle turn end): the prompt is drawn under the turn and no hook says so
+# (desktop dogfood #636).
+- emit:
+    hook: PostToolUseFailure
+    payload:
+      tool_name: Bash
+      tool_input: { command: 'curl -sS https://example.org' }
+      error: "Exit code 56\ncurl: (56) CONNECT tunnel failed, response 403"
+- print: "╭ Allow example.org in the sandbox?\n╰ ctrl+x y always · ctrl+x o this session · ctrl+x d deny"
+- stop: 'The sandbox blocked example.org.'
+- wait_input: {}
+- stop: 'ok'
