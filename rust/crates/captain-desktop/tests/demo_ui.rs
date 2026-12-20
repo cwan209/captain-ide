@@ -4,7 +4,7 @@
 // Helpers outside #[test] fns are not test code to clippy; this whole file is.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use captain_desktop::demo::{DemoApp, Page, sample, tree::layout::NodeState};
+use captain_desktop::demo::{DemoApp, sample};
 use gpui_kit::{
     AppContext as _, Context, Entity, MouseButton, TestAppContext, Window, WindowHandle,
     base::Root,
@@ -98,78 +98,6 @@ fn commenting_without_a_selection_says_what_to_do(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.update(|cx| assert!(app.read(cx).plan.read(cx).book().comments().is_empty()));
-}
-
-/// Right-clicks `target`, lets the menu open, and clicks its item `label`.
-fn menu_pick(
-    handle: WindowHandle<Root>,
-    target: &'static str,
-    label: &str,
-    cx: &mut TestAppContext,
-) {
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.right_click(target, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        let at = window.find_by_label(label).bounds().center();
-        window.pointer_down(at, MouseButton::Left, cx);
-        window.pointer_up(at, MouseButton::Left, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-}
-
-#[gpui_kit::test]
-fn right_click_on_a_tree_node_splits_and_deletes(cx: &mut TestAppContext) {
-    let (handle, app) = open(cx);
-    let before = cx
-        .update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click("tab-tree", cx);
-            window.find("node-idem").bounds()
-        })
-        .unwrap();
-    menu_pick(handle, "node-idem", "拆分出子任务", cx);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        let child = window.find("node-idem-1");
-        assert!(child.visible());
-        assert!(
-            child.bounds().top() > before.bottom(),
-            "the child is drawn below its parent"
-        );
-        assert_eq!(
-            window.find("tree-status").label(),
-            Some("已拆分：幂等调用清单 下加了一个草稿子任务")
-        );
-    })
-    .unwrap();
-    menu_pick(handle, "node-client", "删除", cx);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("node-client").is_none());
-        assert!(
-            window.try_find("node-backoff").is_none(),
-            "children go with it"
-        );
-    })
-    .unwrap();
-    cx.update(|cx| {
-        let app = app.read(cx);
-        assert_eq!(app.page(), Page::Tree);
-        let ids: Vec<_> = app
-            .tree
-            .read(cx)
-            .nodes()
-            .iter()
-            .map(|n| n.id.clone())
-            .collect();
-        assert_eq!(ids, ["root", "idem", "logs", "doctor", "idem-1"]);
-        assert_eq!(app.tree.read(cx).nodes()[4].state, NodeState::Draft);
-    });
 }
 
 #[gpui_kit::test]

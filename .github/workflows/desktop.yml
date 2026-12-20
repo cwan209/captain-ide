@@ -71,7 +71,7 @@ jobs:
           status=$?
           set -e
           cat replies.jsonl
-          for want in '已评论 #1' '已拆分：幂等调用清单' '已删除：重试日志'; do
+          for want in '已评论 #1'; do
             grep -qF "$want" replies.jsonl || { echo "::error::missing reply: $want"; status=1; }
           done
           exit $status

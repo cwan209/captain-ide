@@ -80,3 +80,12 @@ fn groups_run_in_order_and_danger_is_last() {
     assert!(groups.windows(2).all(|w| w[0] <= w[1]), "{groups:?}");
     assert_eq!(es.last().map(|e| e.item), Some(Item::Delete));
 }
+
+#[test]
+fn browser_entry_is_on_w_and_left_for_drafts() {
+    let mut d = tree();
+    assert_eq!(by_key(&d, get(&d, "t_1"), 'w'), Some(Item::Browser));
+    d.nodes[3].phase = "draft".into();
+    assert!(items(&d, "t_3").contains(&Item::Browser));
+    assert_eq!(Item::from_id("browser"), Some(Item::Browser));
+}

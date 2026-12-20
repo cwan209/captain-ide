@@ -2,9 +2,11 @@
 //! on a fake store that records the calls.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::component::text::CaretAffinity;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, TestAppContext, WindowHandle, base::Root, px, size,
+    AppContext as _, Context, Entity, MouseButton, TestAppContext, WindowHandle, base::Root, point,
+    px, size,
 };
 
 use super::data::fixtures::node;
@@ -120,4 +122,109 @@ fn the_page_reads_its_tree_and_the_bar_approves_it(cx: &mut TestAppContext) {
     let approve = calls(cx, &store, "plan.approve");
     assert_eq!(approve.len(), 1);
     assert_eq!(approve[0].params["expectVersion"], 7);
+}
+
+#[gpui_kit::test]
+fn selecting_words_and_commenting_sends_the_quote(cx: &mut TestAppContext) {
+    let (handle, page, store) = open(cx);
+    let at = MD.find("重试三次").unwrap();
+    let quote = at..at + "重试三次".len();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let text = page.read(cx).doc.clone();
+        let caret = |offset, affinity| {
+            text.read(cx)
+                .bounds_for_source_offset(offset, affinity)
+                .expect("the plan was painted")
+        };
+        let from = caret(quote.start, CaretAffinity::Downstream);
+        let to = caret(quote.end, CaretAffinity::Upstream);
+        let (from, to) = (
+            point(from.origin.x + px(1.), from.center().y),
+            point(to.origin.x - px(1.), to.center().y),
+        );
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+        window.click("plan-draft", cx);
+        window.input("五次吧", cx);
+        window.click("plan-submit", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let add = calls(cx, &store, "comment.add");
+    assert_eq!(add.len(), 1, "{add:?}");
+    let p = &add[0].params;
+    assert_eq!(
+        (
+            p["taskId"].as_str(),
+            p["field"].as_str(),
+            p["quote"].as_str(),
+            p["body"].as_str()
+        ),
+        (
+            Some("t_0001"),
+            Some("plan_prose"),
+            Some("重试三次"),
+            Some("五次吧")
+        )
+    );
+    assert_eq!(p["prefix"], "先做后端，");
+}
+
+#[gpui_kit::test]
+fn commenting_with_nothing_selected_says_what_to_do(cx: &mut TestAppContext) {
+    let (handle, _, store) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-draft", cx);
+        window.input("x", cx);
+        window.click("plan-submit", cx);
+        window.render_frame(cx);
+        let notice = window
+            .find("plan-notice")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(notice.starts_with("先在计划正文里选中"), "{notice}");
+    })
+    .unwrap();
+    assert!(calls(cx, &store, "comment.add").is_empty());
+}
+
+#[gpui_kit::test]
+fn send_back_needs_a_note_and_goes_to_captain(cx: &mut TestAppContext) {
+    let (handle, _, store) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-send-back", cx);
+        window.input("先补回滚方案", cx);
+        window.click("plan-submit", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let answer = calls(cx, &store, "ask.answer");
+    assert_eq!(answer.len(), 1);
+    assert_eq!(answer[0].params["text"], "先补回滚方案");
+    assert_eq!(answer[0].params["id"], "a_0001");
+}
+
+#[gpui_kit::test]
+fn cmd_enter_approves(cx: &mut TestAppContext) {
+    let (handle, _, store) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-doc", cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-enter"
+            } else {
+                "ctrl-enter"
+            },
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(calls(cx, &store, "plan.approve").len(), 1);
 }

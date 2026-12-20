@@ -3,12 +3,16 @@
 
 pub mod detail;
 pub mod menu;
+pub mod pick;
 pub mod rows;
+pub mod sequence;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod detail_view;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod run;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod tree_list;

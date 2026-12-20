@@ -1,18 +1,23 @@
 //! The plan tab (TUI plan tab, mockup screen 3): PLAN.md rendered with open comments highlighted,
 //! the review bar, the comment column and the plan tree. This file holds the state and the
-//! document; `bar.rs` draws the review bar. All decisions live in the platform-free modules beside it.
+//! document; `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
 use std::ops::Range;
 
 use captain_client::CallOptions;
 use gpui_kit::base::text::TextView;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Subscription, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, TestSupportExt as _,
+    Window, div,
+};
 
 use super::actions::{Action, refusal};
 use super::anchor::highlights;
+use super::comments::Draft;
 use super::data::PlanData;
 use super::fetch::{apply, reads};
 use crate::app::nav;
@@ -28,9 +33,15 @@ pub struct PlanPage {
     pub(super) doc: Entity<TextViewState>,
     shown: String,
     highlights_stale: bool,
+    /// The last selection, kept while the person clicks into the comment box.
+    pub(super) pending: Option<Range<usize>>,
+    pub(super) draft: Entity<InputState>,
+    pub(super) drafting: Draft,
     /// The last notice: (text, is an error).
     pub(super) notice: Option<(String, bool)>,
     pub(super) source: bool,
+    /// Lets ⌘↵ reach the page while nothing inside it has focus.
+    focus: FocusHandle,
     store: Entity<Store>,
     _store: Subscription,
 }
@@ -45,7 +56,7 @@ impl std::fmt::Debug for PlanPage {
 }
 
 impl PlanPage {
-    pub fn new(task: impl Into<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
         let mut page = Self {
@@ -55,8 +66,12 @@ impl PlanPage {
             doc: cx.new(|cx| TextViewState::markdown("", cx).hit_testable(true)),
             shown: String::new(),
             highlights_stale: false,
+            pending: None,
+            draft: cx.new(|cx| InputState::new(window, cx).placeholder("选中计划里的文字，写评论")),
+            drafting: Draft::Comment,
             notice: None,
             source: false,
+            focus: cx.focus_handle(),
             store,
             _store: sub,
         };
@@ -112,6 +127,7 @@ impl PlanPage {
             self.shown = md.to_owned();
             let text = self.shown.clone();
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
+            self.pending = None;
         }
         self.highlights_stale = true;
         cx.notify();
@@ -172,9 +188,21 @@ impl PlanPage {
         .detach();
     }
 
+    /// ⌘↵ (Ctrl+↵ off macOS) approves while the review bar shows, as its button says.
+    fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        if ev.keystroke.key != "enter" || !(m.platform || m.control) {
+            return;
+        }
+        if let Some(b) = super::model::bar(&self.data) {
+            cx.stop_propagation();
+            self.run(b.approve, cx);
+        }
+    }
+
     fn document(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
-        let menu = Menu::new().item(
+        let menu = Menu::new().item("comment", "评论选中文字", Some('c')).item(
             "source",
             if self.source {
                 "看渲染"
@@ -183,6 +211,7 @@ impl PlanPage {
             },
             Some('s'),
         );
+        let pick_this = this.clone();
         let body = if self.source {
             div()
                 .font_family("monospace")
@@ -190,7 +219,17 @@ impl PlanPage {
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element()
         } else {
-            TextView::new(&self.doc).selectable(true).into_any_element()
+            TextView::new(&self.doc)
+                .selectable(true)
+                .on_selection_change(move |sel, _, cx| {
+                    let range = sel
+                        .and_then(|s| s.source_range.clone())
+                        .filter(|r| !r.is_empty());
+                    if range.is_some() {
+                        let _ = this.update(cx, |p, _| p.pending = range);
+                    }
+                })
+                .into_any_element()
         };
         div()
             .id("plan-doc")
@@ -203,11 +242,15 @@ impl PlanPage {
             .child(body)
             .captain_menu(
                 std::rc::Rc::new(menu),
-                std::rc::Rc::new(move |_, _, cx| {
-                    let _ = this.update(cx, |p, cx| {
-                        p.source = !p.source;
-                        p.highlights_stale = true;
-                        cx.notify();
+                std::rc::Rc::new(move |id, window, cx| {
+                    let _ = pick_this.update(cx, |p, cx| {
+                        if id == "comment" {
+                            p.start(Draft::Comment, window, cx);
+                        } else {
+                            p.source = !p.source;
+                            p.highlights_stale = true;
+                            cx.notify();
+                        }
                     });
                 }),
             )
@@ -219,6 +262,17 @@ impl Render for PlanPage {
         self.paint_highlights(cx);
         v_flex()
             .id("plan-page")
+            .track_focus(&self.focus)
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|p, _, window, cx| {
+                    // A click on plain text focuses nothing; keep ⌘↵ working anyway.
+                    if !p.focus.contains_focused(window, cx) {
+                        window.focus(&p.focus, cx);
+                    }
+                }),
+            )
+            .on_key_down(cx.listener(Self::key))
             .size_full()
             .children(self.bar(cx))
             .child(
@@ -226,7 +280,8 @@ impl Render for PlanPage {
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .child(self.document(cx)),
+                    .child(self.document(cx))
+                    .child(self.column(cx)),
             )
     }
 }

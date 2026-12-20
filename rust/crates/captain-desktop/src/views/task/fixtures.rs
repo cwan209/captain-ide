@@ -1,6 +1,6 @@
 //! Small trees for the task page's tests.
 
-use crate::store::model::{Data, Node, Run};
+use crate::store::model::{Data, Dep, Node, Run};
 
 pub fn node(id: &str, parent: Option<&str>) -> Node {
     Node {
@@ -46,6 +46,13 @@ pub fn with_run(d: &mut Data, task: &str, id: &str, model: &str) {
     );
     if let Some(n) = d.nodes.iter_mut().find(|n| n.id == task) {
         n.current_run_id = Some(id.into());
+    }
+}
+
+pub fn dep(first: &str, then: &str) -> Dep {
+    Dep {
+        blocker_id: first.into(),
+        blocked_id: then.into(),
     }
 }
 

@@ -6,11 +6,14 @@
 pub mod actions;
 pub mod anchor;
 pub mod data;
+pub mod edits;
 pub mod fetch;
 pub mod model;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod bar;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod comments;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

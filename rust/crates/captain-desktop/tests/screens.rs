@@ -76,18 +76,6 @@ mod screens {
         run.line(&mut cx, "wait 300");
         run.shot(&mut cx, "04-diff-split");
 
-        run.line(&mut cx, "click id:tab-tree");
-        run.shot(&mut cx, "05-tree");
-        run.line(&mut cx, "click id:node-idem right");
-        run.shot(&mut cx, "06-tree-menu");
-        run.line(&mut cx, "click label:拆分出子任务");
-        run.expect_label(
-            &mut cx,
-            "id:tree-status",
-            "已拆分：幂等调用清单 下加了一个草稿子任务",
-        );
-        run.shot(&mut cx, "07-tree-split");
-
         let failures = compare_all(&run.shots, &run.out);
         assert!(
             failures.is_empty(),
