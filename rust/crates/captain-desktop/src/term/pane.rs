@@ -28,9 +28,11 @@ use super::palette::Palette;
 use super::perf::Samples;
 use super::search::Search;
 use super::source::Source;
+use crate::ui::menu::MenuExt as _;
 
 mod find;
 mod links;
+mod menu;
 
 /// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
@@ -480,6 +482,7 @@ impl Render for TermPane {
         let this = cx.entity();
         let find = self.render_find(cx);
         let pointer = self.shared.borrow().link.is_some();
+        let (menu, pick) = (self.menu(), Self::menu_pick(cx));
         div()
             .id("term-pane")
             .test_support()
@@ -506,6 +509,7 @@ impl Render for TermPane {
                 .size_full(),
             )
             .children(find)
+            .captain_menu(menu, pick)
     }
 }
 

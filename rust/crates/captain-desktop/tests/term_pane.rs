@@ -12,7 +12,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Modifiers, MouseButton, TestAppContext, WindowHandle,
     base::Root,
     point, px, size,
-    test::{TestEventExt as _, TestWindowExt as _},
+    test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
 };
 
 fn open(cx: &mut TestAppContext, output: &str) -> (WindowHandle<Root>, Entity<TermPane>) {
@@ -120,4 +120,55 @@ fn osc52_writes_the_clipboard_of_the_focused_pane_only(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let text = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(text.as_deref(), Some("复制"));
+}
+
+/// Clicks the open menu's item by its accessible label.
+fn pick(cx: &mut TestAppContext, win: WindowHandle<Root>, label: &str) {
+    cx.update_window(win.into(), |_, w, cx| {
+        w.render_frame(cx);
+        let at = w.find_by_label(label).bounds().center();
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+fn right_click(cx: &mut TestAppContext, win: WindowHandle<Root>) {
+    cx.update_window(win.into(), |_, w, cx| w.right_click("term-pane", cx))
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn right_click_copies_the_selection_pastes_and_finds(cx: &mut TestAppContext) {
+    let (win, pane) = open(cx, "hello world\n");
+    let cell = cx.update(|cx| pane.read(cx).shared.borrow().cell);
+    let at = |col: f32| point(cell.width * (col + 0.5), cell.height * 0.5);
+    cx.update_window(win.into(), |_, w, cx| {
+        w.pointer_down(at(0.0), MouseButton::Left, cx);
+        w.pointer_move(at(4.0), Some(MouseButton::Left), cx);
+        w.pointer_up(at(4.0), MouseButton::Left, cx);
+    })
+    .unwrap();
+    right_click(cx, win);
+    pick(cx, win, "复制  ⌘C");
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(text.as_deref(), Some("hello"));
+
+    right_click(cx, win);
+    pick(cx, win, "粘贴  ⌘V");
+    cx.update(|cx| {
+        let sh = pane.read(cx).shared.borrow();
+        assert!(sh.perf.key_at.is_some(), "the paste went to the program");
+        assert!(
+            sh.screen.selection_text().is_none(),
+            "typing clears the selection"
+        );
+    });
+
+    right_click(cx, win);
+    pick(cx, win, "查找  ⌘F");
+    cx.update_window(win.into(), |_, w, _| assert!(w.find("term-find").visible()))
+        .unwrap();
 }
