@@ -61,6 +61,7 @@ impl Home {
         let id = r.id.clone();
         let selected = self.selected.as_deref() == Some(id.as_str());
         let open = id.clone();
+        let tree = id.clone();
         let progress = r.progress.map(|(done, total)| {
             let frac = f32::from(u16::try_from(done).unwrap_or(u16::MAX))
                 / f32::from(u16::try_from(total.max(1)).unwrap_or(u16::MAX));
@@ -124,6 +125,20 @@ impl Home {
                     .text_sm()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(r.activity),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("home-tree-{id}")))
+                    .test_support()
+                    .aria_label("看树图")
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .hover(|s| s.text_color(Tone::Text.hsla(cx)))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        nav::go(Route::Tree { id: tree.clone() }, cx);
+                    })
+                    .child("树图"),
             )
             .into_any_element()
     }

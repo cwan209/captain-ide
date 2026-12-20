@@ -25,6 +25,14 @@ fn home_shows_the_cards_and_rows_open_on_double_click(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), Route::Home);
     app.window(cx, |w, cx| w.double_click("home-task-t_root", cx));
     assert_eq!(app.route(cx), Route::task("t_root"));
+    app.go(cx, Route::Home);
+    app.window(cx, |w, cx| w.click("home-tree-t_root", cx));
+    assert_eq!(
+        app.route(cx),
+        Route::Tree {
+            id: "t_root".into()
+        }
+    );
 }
 
 #[gpui_kit::test]
