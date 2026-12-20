@@ -10,8 +10,9 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::actions::{comment, reply, send_back, toggle_resolved};
+use super::actions::{comment, comment_node, reply, send_back, toggle_resolved};
 use super::anchor::quote_at;
+use super::edits::split;
 use super::model::{Card, cards};
 use super::page::PlanPage;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -23,6 +24,10 @@ pub enum Draft {
     Comment,
     Reply(String),
     SendBack(String),
+    /// A comment on a whole plan tree node.
+    Node(String),
+    /// The title of a new draft child under this node.
+    Split(String),
 }
 
 impl PlanPage {
@@ -62,6 +67,12 @@ impl PlanPage {
                 .find(|a| a.id == ask)
                 .and_then(|a| send_back(a, &text))
                 .ok_or("要求修改要写一句为什么"),
+            Draft::Node(task) => comment_node(&task, &text).ok_or("评论是空的"),
+            Draft::Split(task) => self
+                .data
+                .node(&task)
+                .and_then(|n| split(n, &text))
+                .ok_or("子任务要有个标题"),
         };
         match action {
             Err(why) => self.notice = Some((why.to_owned(), true)),
@@ -90,6 +101,8 @@ impl PlanPage {
             Draft::Comment => "评论选中的文字",
             Draft::Reply(_) => "回复这条评论",
             Draft::SendBack(_) => "要求修改：写给 Captain 的一句话",
+            Draft::Node(_) => "评论整个节点",
+            Draft::Split(_) => "新子任务的标题",
         };
         v_flex()
             .id("plan-column")
@@ -128,6 +141,7 @@ impl PlanPage {
                     })
                     .child(text.clone())
             }))
+            .child(self.outline(cx))
     }
 
     fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {

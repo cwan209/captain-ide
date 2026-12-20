@@ -2,11 +2,12 @@ name: CI
 
 on:
   pull_request:
+  # Pushes to main do not test the merge again (the PR did). The run only decides whether the heavy set
+  # is due: at most once an hour, when main moved. The cron is a backstop, since GitHub delays or drops
+  # scheduled runs. Before a release, release-build.yml calls this workflow for the whole set;
+  # workflow_dispatch does the same by hand.
   push:
     branches: [main]
-  # The heavy Rust suites run on main once an hour, only when main moved since the last hourly run
-  # (Luke 12/20: PRs queued behind ~900 jobs an hour). Before a release, release-build.yml calls this
-  # workflow for the whole set; workflow_dispatch does the same by hand.
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -16,20 +17,24 @@ permissions:
   contents: read
 
 concurrency:
-  # A new push to a PR cancels its older run. Every other run goes to the end (grouped by event and
-  # sha), so a broken merge is never hidden behind the next one and the hourly run never waits on a
-  # push run of the same commit.
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # A new push to a PR cancels its older run. Runs on main go one at a time and are never cancelled
+  # (a newer pending run replaces an older pending one), so two pushes cannot both start a heavy run.
+  # A release's call runs on its own.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.workflow == 'CI' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# What runs where:
+# What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour):
 # - PR: the required checks `checks`, `e2e`, `blackbox` (TS jobs skip when the change cannot affect
-#   them) and `rust` on macOS, the platform Captain.app ships on.
-# - push to main: the TS jobs, filtered the same way.
-# - hourly on main (schedule): blackbox-rust, blackbox-rust-cli, e2e-rust and `rust` on Linux. A red
-#   run opens (or comments on) the issue labelled ci-hourly with the commit range since the last green
-#   hourly run; the next green run closes it.
+#   them) and `rust` on Linux; `rust` on macOS too when the PR touches code built only on macOS
+#   (a `target_os = "macos"` file outside captain-desktop, a Cargo manifest or the lockfile).
+#   captain-desktop's macOS build and tests are desktop.yml's.
+# - main (push or the cron), at most once an hour and only when main moved: the heavy set,
+#   blackbox-rust, blackbox-rust-cli, e2e-rust and `rust` on Linux and macOS. A red run opens (or
+#   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
+#   the next green one closes it. Otherwise a run on main is the `changes` job alone.
 # - workflow_dispatch / workflow_call (before a release): everything.
+# Branch protection is not strict, so the commit a merge makes on main is first tested by the next
+# heavy run, up to an hour later.
 # The slow suites are split into parallel jobs, and a small job with the required name passes only when
 # every part passed or was skipped, so branch protection keeps working without a change.
 
@@ -37,11 +42,10 @@ jobs:
   changes:
     # Which jobs this run needs.
     # - ts: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read nothing under rust/,
-    #   docs/ or design/ (.prettierignore, eslint.config.js). A PR is compared with its base, a push to
-    #   main with the commit before it (a squash merge is one commit). Unreadable file list: true.
-    # - heavy: the hourly set. On a schedule, only when main's head differs from the last hourly run's.
+    #   docs/ or design/ (.prettierignore, eslint.config.js). Unreadable file list: true.
+    # - heavy: the hourly set (see the top of this file).
     # - rust_os: where `rust` runs.
-    # - last_green: head of the last green hourly run, for the range a red run reports.
+    # - last_green: head of the last green heavy run, for the range a red run reports.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -53,58 +57,70 @@ jobs:
       rust_os: ${{ steps.filter.outputs.rust_os }}
       last_green: ${{ steps.filter.outputs.last_green }}
     steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
       - id: filter
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ github.workflow }}
           PR: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
-          ts_from_files() {
+          if [ "$EVENT" = pull_request ]; then
+            out heavy false
+            if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename'); then
+              out ts true; out rust_os '["ubuntu-latest", "macos-latest"]'; exit 0
+            fi
             count=$(printf '%s\n' "$files" | grep -c . || true)
-            # The files API stops at 3000 and compare at 300; past that, assume everything is affected.
-            if [ "$count" -eq 0 ] || [ "$count" -ge 300 ]; then out ts true; return; fi
             other=$(printf '%s\n' "$files" | grep -vcE '^(rust|docs|design)/' || true)
             echo "$count changed files, $other outside rust/ docs/ design/"
-            [ "$other" -gt 0 ] && out ts true || out ts false
-          }
-          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&branch=main&per_page=1"
-          case "$EVENT" in
-            pull_request)
-              out heavy false; out rust_os '["macos-latest"]'
-              if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename'); then ts_from_files; else out ts true; fi ;;
-            push)
-              out heavy false; out rust_os '[]'
-              case "$BEFORE" in ''|0000000000000000000000000000000000000000) out ts true; exit 0;; esac
-              if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$SHA" --jq '.files[].filename'); then ts_from_files; else out ts true; fi ;;
-            schedule)
-              out ts false
-              last=$(gh api "$runs&status=completed" --jq '.workflow_runs[0].head_sha // ""')
-              # A green hourly run that skipped (main had not moved) proves nothing, so look for the last
-              # one whose Linux `rust` job ran.
-              green=""
-              for id in $(gh api "${runs%per_page=1}per_page=30&status=success" --jq '.workflow_runs[].id'); do
-                if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.name == "rust (ubuntu-latest)" and .conclusion == "success") | .name' | grep -q .; then
-                  green=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .head_sha); break
-                fi
-              done
-              out last_green "$green"
-              if [ "$last" = "$SHA" ]; then
-                echo "main is still at $SHA, the head of the last hourly run: nothing to do"
-                out heavy false; out rust_os '[]'
-              else
-                out heavy true; out rust_os '["ubuntu-latest"]'
-                {
-                  echo "### Hourly run on main"
-                  echo "This run: \`$SHA\`. Last green hourly run: \`${green:-none}\`."
-                  if [ -n "$green" ]; then echo "New since then: https://github.com/$GITHUB_REPOSITORY/compare/$green...$SHA"; fi
-                } >> "$GITHUB_STEP_SUMMARY"
-              fi ;;
-            *)
-              out ts true; out heavy true; out rust_os '["ubuntu-latest", "macos-latest"]' ;;
-          esac
+            # The files API stops at 3000; past that, assume everything is affected.
+            if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ] || [ "$other" -gt 0 ]; then out ts true; else out ts false; fi
+            mac=false
+            while IFS= read -r f; do
+              case "$f" in
+                rust/crates/captain-desktop/*) ;;
+                rust/Cargo.lock | rust/Cargo.toml | rust/rust-toolchain.toml | rust/crates/*/Cargo.toml) echo "macOS: $f"; mac=true ;;
+                rust/*.rs) if [ -f "$f" ] && grep -qE 'target_os *= *"macos"' "$f"; then echo "macOS: $f"; mac=true; fi ;;
+              esac
+            done <<< "$files"
+            [ "$count" -ge 3000 ] && mac=true
+            if [ "$mac" = true ]; then out rust_os '["ubuntu-latest", "macos-latest"]'; else out rust_os '["ubuntu-latest"]'; fi
+            exit 0
+          fi
+          if [ "$WORKFLOW" != CI ] || [ "$EVENT" = workflow_dispatch ]; then
+            out ts true; out heavy true; out rust_os '["ubuntu-latest", "macos-latest"]'; exit 0
+          fi
+          out ts false
+          # Push or cron on main. Walk back through main's runs: the newest heavy run (one whose Linux
+          # `rust` job was not skipped) says whether another is due, the newest green one is where the
+          # range of a red run starts. Runs on main go one at a time, so none of them is undecided.
+          now=$(date -u +%s); recent_t=""; recent_sha=""; green=""
+          while read -r id started sha concl; do
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "rust (ubuntu-latest)" and .conclusion != "skipped")] | length')
+            [ "$ran" -gt 0 ] || continue
+            if [ -z "$recent_t" ]; then recent_t=$(date -u -d "$started" +%s); recent_sha=$sha; fi
+            if [ "$concl" = success ]; then green=$sha; break; fi
+          done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&per_page=60" \
+            --jq '.workflow_runs[] | select(.event != "pull_request") | "\(.id) \(.run_started_at) \(.head_sha) \(.conclusion)"')
+          out last_green "$green"
+          if [ -n "$recent_t" ] && [ "$recent_sha" = "$SHA" ]; then
+            echo "the last heavy run already tested $SHA"; out heavy false; out rust_os '[]'; exit 0
+          fi
+          # 55 rather than 60 minutes, so the cron does not just miss the hour.
+          if [ -n "$recent_t" ] && [ $((now - recent_t)) -lt 3300 ]; then
+            echo "last heavy run started $(( (now - recent_t) / 60 )) min ago: not due"; out heavy false; out rust_os '[]'; exit 0
+          fi
+          out heavy true; out rust_os '["ubuntu-latest", "macos-latest"]'
+          {
+            echo "### Heavy run on main"
+            echo "This run: \`$SHA\`. Last green heavy run: \`${green:-none}\`."
+            if [ -n "$green" ]; then echo "New since then: https://github.com/$GITHUB_REPOSITORY/compare/$green...$SHA"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     # Type-aware lint is the slowest static check; it runs beside the others.
@@ -166,7 +182,7 @@ jobs:
   checks:
     # The required check: every static and unit job above passed or was skipped as unaffected.
     needs: [changes, lint, static-unit, protocol-snapshots]
-    if: always()
+    if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -233,7 +249,7 @@ jobs:
   blackbox:
     # The required check: every black-box shard passed, or the change cannot affect the TS run.
     needs: [changes, blackbox-shard]
-    if: always()
+    if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -416,8 +432,8 @@ jobs:
           path: test-results/
 
   rust:
-    # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/. On PRs only macOS, where
-    # Captain.app's GPUI code builds; Linux hourly on main and before a release (`changes`).
+    # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/. Linux on every PR, macOS
+    # when the PR touches macOS-only code, both on main's heavy runs (`changes`).
     needs: changes
     if: needs.changes.outputs.rust_os != '[]'
     strategy:
@@ -445,7 +461,7 @@ jobs:
     # Makes a red hourly run visible: the issue labelled ci-hourly names the commits since the last green
     # hourly run, so the change that broke main can be found. A green run closes it.
     needs: [changes, blackbox-rust-cli, blackbox-rust, e2e-rust, rust]
-    if: always() && github.event_name == 'schedule' && needs.changes.outputs.heavy == 'true'
+    if: always() && github.event_name != 'pull_request' && github.workflow == 'CI' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -460,19 +476,19 @@ jobs:
           failed=$(node -e 'const n=JSON.parse(process.env.NEEDS);console.log(Object.entries(n).filter(([,v])=>v.result!=="success"&&v.result!=="skipped").map(([k,v])=>k+": "+v.result).join(", "))')
           issue=$(gh api "repos/$GITHUB_REPOSITORY/issues?labels=ci-hourly&state=open&per_page=1" --jq '.[0].number // ""')
           if [ -z "$failed" ]; then
-            echo "hourly run green at $SHA"
+            echo "heavy run green at $SHA"
             [ -n "$issue" ] && gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$issue/comments" -f body="Green again at $SHA: $RUN_URL" >/dev/null \
               && gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -f state=closed >/dev/null
             exit 0
           fi
-          range="since the last green hourly run (${GREEN:-none})"
+          range="since the last green heavy run (${GREEN:-none})"
           [ -n "$GREEN" ] && range="$range: https://github.com/$GITHUB_REPOSITORY/compare/$GREEN...$SHA"
-          body=$(printf 'Hourly CI on main is red at %s.\n\nFailed: %s\nRun: %s\nCommits %s\n' "$SHA" "$failed" "$RUN_URL" "$range")
+          body=$(printf 'Heavy CI on main is red at %s.\n\nFailed: %s\nRun: %s\nCommits %s\n' "$SHA" "$failed" "$RUN_URL" "$range")
           echo "$body" >> "$GITHUB_STEP_SUMMARY"
           gh api "repos/$GITHUB_REPOSITORY/labels" -f name=ci-hourly -f color=d73a4a >/dev/null 2>&1 || true
           if [ -n "$issue" ]; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$issue/comments" -f body="$body" >/dev/null
           else
-            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="Hourly CI on main is red" -f body="$body" -f 'labels[]=ci-hourly' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="Heavy CI on main is red" -f body="$body" -f 'labels[]=ci-hourly' >/dev/null
           fi
           exit 1
