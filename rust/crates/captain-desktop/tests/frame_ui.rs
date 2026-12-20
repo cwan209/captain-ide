@@ -47,7 +47,7 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
         assert!(w.try_find("needs-you").is_none());
         assert_eq!(
             w.find("connection").label(),
-            Some("未连接：captaind is not running")
+            Some("未连接：captaind 没在运行")
         );
     });
 }
