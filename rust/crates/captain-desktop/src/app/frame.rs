@@ -1,0 +1,171 @@
+//! The window frame every page sits in: a title bar (Home, breadcrumb, connection state, the red
+//! "等你处理 N"), the sidebar on the left and the current page. Page views are kept per slot so
+//! going back does not rebuild them (a task page keeps its terminals); the oldest go first.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyView, Entity, SharedString, Subscription, TestSupportExt as _, Window, div, px};
+
+use super::nav::{self, Nav};
+use super::pages;
+use super::routes::Route;
+use crate::store::Store;
+use crate::ui::tone::Tone;
+
+/// Page views kept alive for back/forward.
+const KEEP: usize = 8;
+
+#[allow(missing_debug_implementations)] // holds views, which are not Debug
+pub struct Frame {
+    store: Entity<Store>,
+    nav: Entity<Nav>,
+    sidebar: AnyView,
+    /// Most recent last.
+    pages: Vec<(String, AnyView)>,
+    _subs: Vec<Subscription>,
+}
+
+impl Frame {
+    /// Needs `nav::install` to have run.
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (store, nav) = (nav::store(cx), nav::navigator(cx));
+        let subs = vec![
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe_in(&nav, window, |this, _, window, cx| this.show(window, cx)),
+        ];
+        let sidebar = pages::sidebar(window, cx);
+        let mut this = Self {
+            store,
+            nav,
+            sidebar,
+            pages: Vec::new(),
+            _subs: subs,
+        };
+        this.show(window, cx);
+        this
+    }
+
+    /// Makes sure the current route's page view exists and is the newest.
+    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let route = self.nav.read(cx).current().clone();
+        let slot = route.slot();
+        let view = match self.pages.iter().position(|(s, _)| *s == slot) {
+            Some(i) => self.pages.remove(i).1,
+            None => pages::page(&route, window, cx),
+        };
+        self.pages.push((slot, view));
+        if self.pages.len() > KEEP {
+            self.pages.remove(0);
+        }
+        cx.notify();
+    }
+
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let data = self.store.read(cx).data();
+        let route = self.nav.read(cx).current().clone();
+        let crumbs = route.crumbs(data);
+        let waiting = data.asks().count();
+        let offline = (!data.connected).then(|| {
+            data.error.clone().map_or_else(
+                || "正在连接 captaind…".to_owned(),
+                |e| format!("未连接：{e}"),
+            )
+        });
+        let last = crumbs.len().saturating_sub(1);
+        let mut bar = h_flex()
+            .id("title-bar")
+            .w_full()
+            .h(px(40.))
+            .px_3()
+            .gap_2()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .bg(Tone::Surface.hsla(cx))
+            .child(
+                Button::new("home")
+                    .ghost()
+                    .label("主页")
+                    .tooltip("主页 ⌘0")
+                    .on_click(|_, _, cx| nav::go(Route::Home, cx)),
+            );
+        for (i, (label, to)) in crumbs.into_iter().enumerate().skip(1) {
+            bar = bar.child(div().text_color(Tone::Muted.hsla(cx)).child("›"));
+            let id = SharedString::from(format!("crumb-{i}"));
+            bar = bar.child(if i == last {
+                div()
+                    .id(id)
+                    .test_support()
+                    .aria_label(SharedString::from(label.clone()))
+                    .child(label)
+                    .into_any_element()
+            } else {
+                Button::new(id)
+                    .ghost()
+                    .label(label)
+                    .on_click(move |_, _, cx| nav::go(to.clone(), cx))
+                    .into_any_element()
+            });
+        }
+        bar = bar.child(div().flex_1());
+        if let Some(note) = offline {
+            bar = bar.child(
+                div()
+                    .id("connection")
+                    .test_support()
+                    .aria_label(SharedString::from(note.clone()))
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(note),
+            );
+        }
+        if waiting > 0 {
+            // Red only here: it is the one thing on the bar that waits on the person.
+            let label = format!("等你处理 {waiting}");
+            bar = bar.child(
+                div()
+                    .id("needs-you")
+                    .test_support()
+                    .aria_label(SharedString::from(label.clone()))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .border_1()
+                    .border_color(Tone::NeedsYou.hsla(cx))
+                    .child(label)
+                    .on_click(|_, _, cx| nav::go(Route::Home, cx)),
+            );
+        }
+        bar
+    }
+}
+
+impl Render for Frame {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.pages.last().map(|(_, v)| v.clone());
+        v_flex()
+            .id("frame")
+            .size_full()
+            .bg(Tone::Background.hsla(cx))
+            .text_color(Tone::Text.hsla(cx))
+            .child(self.title_bar(cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("sidebar")
+                            .w(px(240.))
+                            .h_full()
+                            .border_r_1()
+                            .border_color(Tone::Border.hsla(cx))
+                            .child(self.sidebar.clone()),
+                    )
+                    .child(div().id("page").flex_1().min_w_0().h_full().children(page)),
+            )
+    }
+}

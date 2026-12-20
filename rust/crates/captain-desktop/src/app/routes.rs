@@ -91,6 +91,17 @@ impl Route {
         }
     }
 
+    /// Which page view shows this route: a task's tabs share one view (its terminal stays put
+    /// while the tab changes), so the frame keeps views by slot, and a page reads its tab from
+    /// the navigator.
+    #[must_use]
+    pub fn slot(&self) -> String {
+        match self {
+            Self::Task { id, .. } => format!("task-{id}"),
+            other => other.key(),
+        }
+    }
+
     /// The breadcrumb: Home first, then for a task its ancestors (by title, never by id: no ids on
     /// screen), then the page itself. Every entry but the last is a link.
     #[must_use]
@@ -221,6 +232,7 @@ mod tests {
         let lost = Route::task("zzz").crumbs(&Data::default());
         assert_eq!(lost[1].0, "任务");
         assert_eq!(r.key(), "task-c-plan");
+        assert_eq!(r.slot(), Route::task("c").slot());
     }
 
     #[test]
