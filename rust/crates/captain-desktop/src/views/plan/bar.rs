@@ -1,0 +1,53 @@
+//! The red "计划等你批准" bar across the top of the plan tab (TUI review card, #138): the only red
+//! on the page, because it is the one thing waiting on the person.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
+
+use super::model::bar;
+use super::page::PlanPage;
+use crate::ui::tone::Tone;
+
+impl PlanPage {
+    pub(super) fn bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let b = bar(&self.data)?;
+        let red = Tone::NeedsYou.hsla(cx);
+        let approve = b.approve.clone();
+        let mut lines = b.lines.iter();
+        let head = lines.next().cloned().unwrap_or_default();
+        Some(
+            h_flex()
+                .id("plan-bar")
+                .test_support()
+                .aria_label(SharedString::from(b.lines.join("\n")))
+                .w_full()
+                .px_5()
+                .py_3()
+                .gap_4()
+                .bg(red.opacity(0.08))
+                .border_b_1()
+                .border_color(red)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_color(red)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(head),
+                        )
+                        .children(lines.map(|l| div().text_sm().child(l.clone()))),
+                )
+                .child(
+                    Button::new("plan-approve")
+                        .primary()
+                        .label("批准并开始 ⌘↵")
+                        .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
+                )
+                .into_any_element(),
+        )
+    }
+}
