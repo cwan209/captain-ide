@@ -292,6 +292,7 @@ impl captain_daemon::terminal::TerminalClient for Typed {
         self.0.lock().unwrap().extend_from_slice(bytes);
     }
     fn resize(&self, _: u16, _: u16) {}
+    fn resync(&self, _: &mut dyn FnMut(&str, u16, u16)) {}
 }
 
 impl captain_daemon::terminal::TerminalHost for OneTerminal {

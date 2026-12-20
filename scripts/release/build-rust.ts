@@ -3,7 +3,7 @@
 // install.sh, and BUILD_HASH. No Node and no native modules: the tarball runs on its own.
 //
 //   node scripts/release/build-rust.ts [--out dist/release] [--target <rust triple>] [--no-ui]
-//                                      [--version <tag>]
+//                                      [--no-desktop] [--version <tag>]
 //
 // Output: <out>/captain-<hash>-<os>-<arch>.tar.gz and its .sha256. Sign it separately with
 // scripts/release/sign.ts on the machine that holds the offline key. The build hash is compiled
@@ -13,6 +13,9 @@
 // PLATFORM (`darwin-arm64`). Both sit inside the signed bytes, so `capi self-update` trusts them over
 // the unsigned release list: it refuses a build older than the installed one, or for another
 // platform.
+//
+// macOS tarballs also carry Captain.app (the GPUI desktop client, rust/crates/captain-desktop/bundle),
+// which install.sh puts in ~/Applications. --no-desktop leaves it out (tests that only install the CLI).
 //
 // `scripts/release/build.ts` still builds the frozen TS tarball.
 import { execFileSync } from 'node:child_process';
@@ -36,6 +39,8 @@ const { values } = parseArgs({
     target: { type: 'string' },
     // The black-box install test does not need the UI and should not wait for a Vite build.
     'no-ui': { type: 'boolean', default: false },
+    // GPUI builds only on macOS and takes minutes; the CLI install tests do not need the app.
+    'no-desktop': { type: 'boolean', default: false },
     version: { type: 'string' },
   },
 });
@@ -72,7 +77,9 @@ mkdirSync(join(stage, 'bin'), { recursive: true });
 // Its own target dir, so a release build never reuses objects compiled with another build hash
 // and the debug build the black-box suite uses stays untouched.
 const targetDir = join(root, 'rust', 'target', 'release-tarball');
-execFileSync('cargo', ['build', '--release', '--locked', '-p', 'captain-cli', '--target', target], {
+const desktop = plat.os === 'darwin' && !values['no-desktop'];
+const crates = ['-p', 'captain-cli', ...(desktop ? ['-p', 'captain-desktop'] : [])];
+execFileSync('cargo', ['build', '--release', '--locked', ...crates, '--target', target], {
   cwd: join(root, 'rust'),
   stdio: ['ignore', 'inherit', 'inherit'],
   env: {
@@ -85,6 +92,14 @@ execFileSync('cargo', ['build', '--release', '--locked', '-p', 'captain-cli', '-
 const bin = join(stage, 'bin', 'capi');
 cpSync(join(targetDir, target, 'release', 'capi'), bin);
 chmodSync(bin, 0o755);
+
+if (desktop) {
+  const bundle = join(root, 'rust', 'crates', 'captain-desktop', 'bundle', 'package.sh');
+  const args = ['--bin', join(targetDir, target, 'release', 'captain-desktop')];
+  args.push('--out', stage, '--hash', hash);
+  if (values.version !== undefined) args.push('--version', values.version);
+  execFileSync('sh', [bundle, ...args], { stdio: ['ignore', 'inherit', 'inherit'] });
+}
 
 // The browser version (§9.4): the daemon serves `ui/` beside `bin/` (captain-daemon config.rs).
 if (!values['no-ui']) {
