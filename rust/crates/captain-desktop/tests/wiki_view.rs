@@ -109,3 +109,59 @@ fn enter_in_the_search_box_searches(cx: &mut TestAppContext) {
         assert_eq!(w.find(("wiki-row", 0usize)).label(), Some("新决定"));
     });
 }
+
+fn edit_answer(
+    conflict: bool,
+) -> impl FnMut(&str, &Value) -> Result<Value, captain_protocol::CaptainError> {
+    move |method, params| {
+        if method == "wiki.edit" && conflict {
+            return Err(captain_protocol::CaptainError::new(
+                captain_protocol::ErrorCode::Conflict,
+                "version 1 != 2",
+            ));
+        }
+        answer(method, params)
+    }
+}
+
+fn open_editing(cx: &mut TestAppContext, conflict: bool) -> support::TestApp {
+    let app = open(cx, Some(W2));
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(edit_answer(conflict)));
+    });
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    app.window(cx, |w, cx| w.click("wiki-save", cx));
+    app
+}
+
+#[gpui_kit::test]
+fn saving_an_edit_sends_the_version_it_started_from(cx: &mut TestAppContext) {
+    let app = open_editing(cx, false);
+    let calls = app.calls(cx);
+    let edit = calls
+        .iter()
+        .find(|c| c.method == "wiki.edit")
+        .expect("saved");
+    assert_eq!(edit.params["expectVersion"], json!(1));
+    assert!(edit.params["body"].as_str().unwrap().contains("再加一句。"));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("wiki-notice").label(), Some("已保存"));
+        assert!(w.try_find("wiki-save").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_crossed_save_keeps_the_text_and_says_so(cx: &mut TestAppContext) {
+    let app = open_editing(cx, true);
+    app.window(cx, |w, _| {
+        assert!(
+            w.find("wiki-notice")
+                .label()
+                .unwrap()
+                .starts_with("别人刚改过这页")
+        );
+        assert!(w.try_find("wiki-save").is_some(), "still editing");
+    });
+}

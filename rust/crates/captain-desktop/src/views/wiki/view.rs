@@ -2,7 +2,8 @@
 //! on the right (superseded banner, markdown body, links both ways). Clicking a page or a link
 //! navigates, so back/forward and the breadcrumb work as everywhere else.
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -12,6 +13,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
+use super::edit::{Draft, Saved};
 use super::model::{
     Item, Shown, Target, author_label, link_groups, list_call, list_items, search_items, shown,
     superseded_banner,
@@ -39,6 +41,10 @@ pub struct WikiView {
     body: Option<Entity<TextViewState>>,
     /// Why the list or the page could not be read; shown in place, muted.
     error: Option<SharedString>,
+    /// Editing the open page: the draft and its text box.
+    editing: Option<(Draft, Entity<TextareaState>)>,
+    /// The last save's outcome, in words.
+    notice: Option<SharedString>,
     _subs: Vec<Subscription>,
 }
 
@@ -58,6 +64,8 @@ impl WikiView {
             shown: None,
             body: None,
             error: None,
+            editing: None,
+            notice: None,
             _subs: subs,
         };
         this.load_list(cx);
@@ -126,6 +134,109 @@ impl WikiView {
         );
     }
 
+    fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.shown else {
+            return;
+        };
+        let draft = Draft::of(&s.page);
+        let body = draft.text.clone();
+        let text = cx.new(|cx| TextareaState::new(window, cx).default_value(body));
+        // Typing goes straight into the body.
+        text.update(cx, |s, cx| s.focus(window, cx));
+        self.editing = Some((draft, text));
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn cancel_edit(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some((draft, text)) = &mut self.editing else {
+            return;
+        };
+        draft.text = text.read(cx).value().to_string();
+        let Some(call) = draft.save_call() else {
+            self.editing = None;
+            self.notice = Some("没有改动".into());
+            cx.notify();
+            return;
+        };
+        Self::call(call.method, &call.params, cx, |this, reply, cx| {
+            let Some((draft, _)) = &mut this.editing else {
+                return;
+            };
+            match draft.on_save(reply) {
+                Saved::Ok => {
+                    this.editing = None;
+                    this.notice = Some("已保存".into());
+                    this.load_page(cx);
+                }
+                Saved::Conflict => {
+                    this.notice = Some(
+                        "别人刚改过这页。你的文字还在；已拿到最新版本，再点保存会用你的文字覆盖它。"
+                            .into(),
+                    );
+                    this.rebase(cx);
+                }
+                Saved::Refused(why) => this.notice = Some(format!("没保存：{why}").into()),
+            }
+        });
+    }
+
+    /// After a conflict: read the newer page and make it the draft's base, keeping the text.
+    fn rebase(&mut self, cx: &mut Context<Self>) {
+        let Some((draft, _)) = &self.editing else {
+            return;
+        };
+        let id = draft.id.clone();
+        Self::call("wiki.show", &json!({"id": id}), cx, |this, reply, _| {
+            if let (Ok(s), Some((draft, _))) = (reply.and_then(shown), &mut this.editing) {
+                draft.rebase(&s.page);
+            }
+        });
+    }
+
+    fn actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let editing = self.editing.is_some();
+        h_flex()
+            .gap_2()
+            .when(!editing, |d| {
+                d.child(
+                    Button::new("wiki-edit")
+                        .ghost()
+                        .label("编辑")
+                        .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx))),
+                )
+            })
+            .when(editing, |d| {
+                d.child(
+                    Button::new("wiki-save")
+                        .primary()
+                        .label("保存")
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                )
+                .child(
+                    Button::new("wiki-cancel")
+                        .ghost()
+                        .label("取消")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_edit(cx))),
+                )
+            })
+            .children(self.notice.clone().map(|n| {
+                div()
+                    .id("wiki-notice")
+                    .test_support()
+                    .aria_label(n.clone())
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(n)
+            }))
+    }
+
     fn list(&self, cx: &Context<Self>) -> impl IntoElement {
         let open = self.shown.as_ref().map(|s| s.page.summary.id.clone());
         let rows = self.items.iter().enumerate().map(|(i, item)| {
@@ -192,7 +303,9 @@ impl WikiView {
             )
     }
 
-    fn page_view(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn page_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let actions = self.actions(cx).into_any_element();
+        let cx: &App = cx;
         let Some(s) = &self.shown else {
             let hint = if self.slug.is_some() {
                 "读取中…"
@@ -235,7 +348,72 @@ impl WikiView {
                         })
                 }))
         });
-        let links = link_groups(&s.links).into_iter().map(|(name, rows)| {
+        let links = links_view(&s.links, cx);
+        v_flex()
+            .id("wiki-page")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .p_6()
+            .gap_3()
+            .children(banner)
+            .child(
+                div()
+                    .text_xl()
+                    .text_color(Tone::Text.hsla(cx))
+                    .child(p.title.clone()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(format!("{} · {}", p.kind.label(), author_label(&p.author))),
+            )
+            .child(actions)
+            .when_some(self.editing.as_ref().map(|(_, t)| t.clone()), |d, t| {
+                d.child(
+                    div()
+                        .id("wiki-editor")
+                        .test_support()
+                        .aria_label("编辑正文")
+                        .h(px(360.))
+                        .child(Textarea::new(&t)),
+                )
+            })
+            .when(self.editing.is_none(), |d| {
+                d.children(self.body.as_ref().map(TextView::new))
+            })
+            .child(div().h(px(1.)).bg(Tone::Border.hsla(cx)))
+            .children(links)
+    }
+}
+
+impl Render for WikiView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .id("wiki")
+            .size_full()
+            .items_start()
+            .child(self.list(cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .children(
+                        self.error
+                            .clone()
+                            .map(|e| div().p_2().text_color(Tone::Muted.hsla(cx)).child(e)),
+                    )
+                    .child(self.page_view(cx)),
+            )
+    }
+}
+
+/// The page's links, grouped; a click navigates (a deleted task has nowhere to go).
+fn links_view(links: &[super::model::Link], cx: &App) -> Vec<gpui_kit::AnyElement> {
+    link_groups(links)
+        .into_iter()
+        .map(|(name, rows)| {
             v_flex()
                 .gap_1()
                 .child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(name))
@@ -266,50 +444,7 @@ impl WikiView {
                             }
                         })
                 }))
-        });
-        v_flex()
-            .id("wiki-page")
-            .flex_1()
-            .h_full()
-            .overflow_y_scroll()
-            .p_6()
-            .gap_3()
-            .children(banner)
-            .child(
-                div()
-                    .text_xl()
-                    .text_color(Tone::Text.hsla(cx))
-                    .child(p.title.clone()),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(format!("{} · {}", p.kind.label(), author_label(&p.author))),
-            )
-            .children(self.body.as_ref().map(TextView::new))
-            .child(div().h(px(1.)).bg(Tone::Border.hsla(cx)))
-            .children(links)
-    }
-}
-
-impl Render for WikiView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .id("wiki")
-            .size_full()
-            .items_start()
-            .child(self.list(cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .children(
-                        self.error
-                            .clone()
-                            .map(|e| div().p_2().text_color(Tone::Muted.hsla(cx)).child(e)),
-                    )
-                    .child(self.page_view(cx)),
-            )
-    }
+        })
+        .map(IntoElement::into_any_element)
+        .collect()
 }

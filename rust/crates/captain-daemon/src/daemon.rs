@@ -286,6 +286,9 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
             tracing::info!("another daemon is running; exiting");
             return Ok(0);
         };
+        // The socket is ours: say which process serves it, so `capi daemon stop` can stop a
+        // daemon that launchd does not manage (one run in the foreground).
+        let pid_file = PidFile::write(&rt.config.home);
         let (daemon, store) = assemble(&rt)?;
         let epoch = i64::try_from(rt.epoch()).unwrap_or(i64::MAX);
         match daemon.serve_on(bound).await? {
@@ -296,8 +299,43 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
             }
             Outcome::AnotherDaemon => tracing::info!("another daemon is running; exiting"),
         }
+        drop(pid_file);
         Ok(0)
     })
+}
+
+/// `$CAPTAIN_HOME/captaind.pid`, removed when the daemon stops, unless a later daemon wrote its own.
+struct PidFile(Option<std::path::PathBuf>);
+
+impl PidFile {
+    const NAME: &str = "captaind.pid";
+
+    fn write(home: &std::path::Path) -> Self {
+        let path = home.join(Self::NAME);
+        let tmp = home.join(format!("{}.{}", Self::NAME, std::process::id()));
+        let done = std::fs::write(&tmp, format!("{}\n", std::process::id()))
+            .and_then(|()| std::fs::rename(&tmp, &path));
+        match done {
+            Ok(()) => Self(Some(path)),
+            Err(e) => {
+                // Only `capi daemon stop` of a foreground daemon needs it; serving does not.
+                tracing::warn!(error = %e, path = %path.display(), "could not write pid file");
+                let _ = std::fs::remove_file(&tmp);
+                Self(None)
+            }
+        }
+    }
+}
+
+impl Drop for PidFile {
+    fn drop(&mut self) {
+        let Some(path) = &self.0 else { return };
+        let ours =
+            std::fs::read_to_string(path).is_ok_and(|s| s.trim() == std::process::id().to_string());
+        if ours {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// The daemon's JSON log. Its stderr is often a pipe that outlives no one: a parent that started
