@@ -1,6 +1,4 @@
 //! Fixed content for the demo window, so screenshots are reproducible.
-use super::tree::layout::{NodeState, TreeNode};
-
 pub const PLAN: &str = "# 计划：给 capi 加重试\n\n\
 目标：网络抖动时 `capi` 不要直接失败。\n\n\
 ## 步骤\n\n\
@@ -35,22 +33,3 @@ pub const PATCH: &str = r#"diff --git a/src/client.rs b/src/client.rs
  
      fn send(&self, method: &str, params: &Value) -> Result<Value> {
 "#;
-
-#[must_use]
-pub fn tree() -> Vec<TreeNode> {
-    let n = |id: &str, parent: Option<usize>, title: &str, state: NodeState| TreeNode {
-        id: id.into(),
-        parent,
-        title: title.into(),
-        state,
-    };
-    vec![
-        n("root", None, "capi 网络重试", NodeState::Running),
-        n("client", Some(0), "client 层退避", NodeState::Running),
-        n("idem", Some(0), "幂等调用清单", NodeState::NeedsYou),
-        n("logs", Some(0), "重试日志", NodeState::Todo),
-        n("backoff", Some(1), "指数退避", NodeState::Done),
-        n("tests", Some(1), "断网测试", NodeState::Running),
-        n("doctor", Some(3), "doctor 展示", NodeState::Draft),
-    ]
-}

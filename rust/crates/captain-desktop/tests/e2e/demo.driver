@@ -21,20 +21,6 @@ screenshot real-02-commented.png
 click id:tab-diff
 wait 1500
 screenshot real-03-diff.png
-click id:tab-tree
-wait 1000
-click id:node-idem right
-wait 900
-screenshot real-04-menu.png
-click label:拆分出子任务
-find id:tree-status
-wait 1200
-click id:node-logs right
-wait 700
-click label:删除
-find id:tree-status
-wait 1200
-screenshot real-05-tree-edited.png
 click id:home
 wait 800
 record stop

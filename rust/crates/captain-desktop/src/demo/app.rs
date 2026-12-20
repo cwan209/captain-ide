@@ -12,23 +12,21 @@ use gpui_kit::{
     div, px, size,
 };
 
-use super::{diff::DiffPanel, plan::PlanPanel, tree::TreePanel};
+use super::{diff::DiffPanel, plan::PlanPanel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Plan,
     Diff,
-    Tree,
 }
 
 impl Page {
-    const ALL: [Self; 3] = [Self::Plan, Self::Diff, Self::Tree];
+    const ALL: [Self; 2] = [Self::Plan, Self::Diff];
 
     fn id(self) -> &'static str {
         match self {
             Self::Plan => "tab-plan",
             Self::Diff => "tab-diff",
-            Self::Tree => "tab-tree",
         }
     }
 
@@ -36,7 +34,6 @@ impl Page {
         match self {
             Self::Plan => "计划评论",
             Self::Diff => "代码 diff",
-            Self::Tree => "任务树",
         }
     }
 }
@@ -46,7 +43,6 @@ pub struct DemoApp {
     page: Page,
     pub plan: Entity<PlanPanel>,
     pub diff: Entity<DiffPanel>,
-    pub tree: Entity<TreePanel>,
 }
 
 impl DemoApp {
@@ -55,7 +51,6 @@ impl DemoApp {
             page: Page::Plan,
             plan: cx.new(|cx| PlanPanel::new(window, cx)),
             diff: cx.new(DiffPanel::new),
-            tree: cx.new(|_| TreePanel::new()),
         }
     }
 
@@ -76,7 +71,6 @@ impl Render for DemoApp {
         let body = match self.page {
             Page::Plan => self.plan.clone().into_any_element(),
             Page::Diff => self.diff.clone().into_any_element(),
-            Page::Tree => self.tree.clone().into_any_element(),
         };
         v_flex()
             .size_full()
