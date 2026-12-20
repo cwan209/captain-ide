@@ -26,6 +26,7 @@ use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line
 use super::links_view::{LinkEvent, LinksPanel};
 use super::menu::Item;
 use super::menu::calls::{Action, Call, Form, action};
+use super::replay;
 use super::rows::terminal_title;
 use super::run::run;
 use super::tree_list::{TreeEvent, TreeList};
@@ -66,6 +67,8 @@ struct Tabs {
 
 struct Pane {
     run: String,
+    /// Replaying an ended run: read-only, nothing to send to.
+    ended: bool,
     /// The run's pane; splits beside it are shells in the run's directory.
     first: Entity<TermPane>,
     splits: Entity<TermSplits>,
@@ -169,16 +172,28 @@ impl TaskPage {
             .data()
             .node(&sel)
             .and_then(|n| store.data().run_of(n))
-            .map(|r| (r.id.clone(), r.cwd.clone()));
+            .map(|r| {
+                (
+                    r.id.clone(),
+                    r.cwd.clone(),
+                    replay::ended(r),
+                    r.state.clone(),
+                )
+            });
         match (run, &self.pane) {
-            (Some((r, _)), Some(p)) if p.run == r => {}
-            (Some((r, dir)), _) => {
+            (Some((r, _, ended, _)), Some(p)) if p.run == r && p.ended == ended => {}
+            (Some((r, dir, ended, state)), _) => {
                 let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
                 let id = r.clone();
-                let connect: Connect = Box::new(move |cols, rows| {
-                    opts.clone()
-                        .and_then(|o| Source::attach(&o, &id, cols, rows))
-                });
+                // An ended run has no pty to attach to: replay its last screen instead.
+                let connect: Connect = if ended {
+                    replay::connect(opts, id, state)
+                } else {
+                    Box::new(move |cols, rows| {
+                        opts.clone()
+                            .and_then(|o| Source::attach(&o, &id, cols, rows))
+                    })
+                };
                 let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx));
                 let splits = cx.new(|_| {
                     TermSplits::new(first.clone()).with_factory(Box::new(move |_, cx| {
@@ -190,6 +205,7 @@ impl TaskPage {
                 });
                 self.pane = Some(Pane {
                     run: r,
+                    ended,
                     first,
                     splits,
                 });
@@ -320,8 +336,16 @@ impl TaskPage {
     }
 
     fn send_input(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(run) = self.pane.as_ref().map(|p| p.run.clone()) else {
-            self.notice = Some(("没有正在运行的 agent，消息没发出去".into(), Tone::Muted));
+        let Some(run) = self
+            .pane
+            .as_ref()
+            .filter(|p| !p.ended)
+            .map(|p| p.run.clone())
+        else {
+            self.notice = Some((
+                "没有正在运行的 agent，消息没发出去：右键任务 → 重跑".into(),
+                Tone::Muted,
+            ));
             cx.notify();
             return;
         };
