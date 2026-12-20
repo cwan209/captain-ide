@@ -356,7 +356,11 @@ async function main(): Promise<number> {
   slot = await acquireRun({
     kind: values.cli ? 'smoke-cli' : values.desktop ? 'smoke-desktop' : 'smoke',
     root: values.root,
-    exclusive: values.launchd ? ['launchd'] : [],
+    // Opening a GUI window takes the Mac's desktop lock (test/runs): one windowed test at a time.
+    exclusive: [
+      ...(values.launchd ? (['launchd'] as const) : []),
+      ...(values.desktop ? (['desktop'] as const) : []),
+    ],
     log,
   });
   const release = async () => {
@@ -504,6 +508,9 @@ async function smoke(startedAt: number): Promise<number> {
       socketDir: R().side,
       env: cliEnv(daemonEnv()),
       restartDaemon,
+      stopDaemon: values.launchd
+        ? undefined
+        : async () => (daemon === undefined ? 'no daemon was running' : stopDaemon(daemon)),
       capi,
       ownProcess: (pid) => {
         R().ownProcess(pid);
