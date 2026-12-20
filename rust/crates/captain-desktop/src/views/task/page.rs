@@ -66,6 +66,10 @@ struct Tabs {
     code: Option<Entity<CodeView>>,
 }
 
+/// The box under the terminal. Claude's own `›` prompt is right above it, so it says what it is
+/// for: typing Chinese and several lines, which the terminal prompt makes awkward (#602).
+const AGENT_HINT: &str = "在这里输入，发给 Claude（中文、多行都行）：回车发送，⇧回车换行";
+
 /// The run state before the daemon has started the agent's process.
 const QUEUED: &str = "queued";
 
@@ -124,7 +128,7 @@ impl TaskPage {
             let on_send: OnSend = Box::new(move |text, _, cx| {
                 let _ = page.update(cx, |p, cx| p.send_input(&text, cx));
             });
-            TermInput::new("发给这个 agent（回车发送）", on_send, window, cx)
+            TermInput::new(AGENT_HINT, on_send, window, cx)
         });
         let subs = vec![
             cx.subscribe(&store, |this, _, _: &Changed, cx| this.data_changed(cx)),

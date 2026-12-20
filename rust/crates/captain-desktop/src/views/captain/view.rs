@@ -52,8 +52,10 @@ pub fn captain_run(d: &Data) -> Option<String> {
 impl CaptainPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("跟 Captain 说（回车发送）"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("在这里输入，发给 Captain（中文也行）：回车发送")
+        });
         let subs = vec![
             cx.observe(&store, |this, _, cx| {
                 this.sync_pane(cx);
