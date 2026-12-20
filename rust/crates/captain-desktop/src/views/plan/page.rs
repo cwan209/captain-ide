@@ -79,6 +79,12 @@ impl PlanPage {
         page
     }
 
+    /// The rendered PLAN.md, for tests and driver scripts that place the pointer on its text.
+    #[must_use]
+    pub fn text(&self) -> &Entity<TextViewState> {
+        &self.doc
+    }
+
     /// Reads the tree again when the store's state moved, as the TUI's `Feed` does.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let (root, bumps) = {

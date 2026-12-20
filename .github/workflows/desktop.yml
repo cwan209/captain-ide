@@ -71,9 +71,10 @@ jobs:
           status=$?
           set -e
           cat replies.jsonl
-          for want in '已评论 #1'; do
+          for want in '模型 → sonnet' '只重试幂等调用：能不能和第 1 步合并？' '已把「重试日志接进 capi doctor」'; do
             grep -qF "$want" replies.jsonl || { echo "::error::missing reply: $want"; status=1; }
           done
+          ! grep -qF '"ok":false' replies.jsonl || { echo "::error::a driver step failed"; status=1; }
           exit $status
       - name: Publish screenshots and recording for review
         # Artifacts are not reachable from the cloud sessions that build this app, so the images

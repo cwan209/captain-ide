@@ -12,7 +12,9 @@ use gpui_kit::{
     div, px, size,
 };
 
-use super::{diff::DiffPanel, plan::PlanPanel};
+use super::{diff::DiffPanel, plan};
+use crate::app::nav;
+use crate::views::plan::PlanPage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -32,7 +34,7 @@ impl Page {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Plan => "计划评论",
+            Self::Plan => "计划评审",
             Self::Diff => "代码 diff",
         }
     }
@@ -41,15 +43,20 @@ impl Page {
 #[derive(Debug)]
 pub struct DemoApp {
     page: Page,
-    pub plan: Entity<PlanPanel>,
+    pub plan: Entity<PlanPage>,
     pub diff: Entity<DiffPanel>,
 }
 
 impl DemoApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The plan page reads the app's store: a fake one with a fixed plan, unless a test or the
+        // app already installed one.
+        if !cx.has_global::<nav::Shell>() {
+            nav::install(|_| plan::store(), cx);
+        }
         Self {
             page: Page::Plan,
-            plan: cx.new(|cx| PlanPanel::new(window, cx)),
+            plan: cx.new(|cx| PlanPage::new(plan::ROOT, window, cx)),
             diff: cx.new(DiffPanel::new),
         }
     }
