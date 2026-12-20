@@ -7,72 +7,98 @@
 //! fresh snapshot: a slow client sees the latest screen, never a backlog (after herdr's viewers).
 //!
 //! `take` runs under the run's view lock (the supervisor fans output out there), and so does the
-//! snapshot a grant triggers, so no output falls between "starved" and the snapshot.
+//! snapshot a grant triggers, so no output falls between "starved" and the snapshot. `take` and
+//! `grant` share one lock of their own: with separate atomics a grant could read "not starved"
+//! just before a concurrent `take` set it, ask for no snapshot, and leave the client starved with
+//! credit in hand and nothing more to grant (a pane re-attached to a resumed Claude run went
+//! silent this way, Mac mini 12/20).
 
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// A client may not bank more than this, whatever it grants.
 const MAX_CREDIT: i64 = 1 << 32;
 
 #[derive(Debug)]
-pub struct Flow {
-    credit: AtomicI64,
+struct Inner {
+    credit: i64,
     /// Output was dropped since the last snapshot: the client's screen is stale.
-    starved: AtomicBool,
+    starved: bool,
 }
+
+#[derive(Debug)]
+pub struct Flow(Mutex<Inner>);
 
 impl Flow {
     #[must_use]
     pub fn new(window: u32) -> Self {
-        Self {
-            credit: AtomicI64::new(i64::from(window)),
-            starved: AtomicBool::new(false),
-        }
+        Self(Mutex::new(Inner {
+            credit: i64::from(window),
+            starved: false,
+        }))
+    }
+
+    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether `len` bytes of output go to the client. A chunk may overdraw: holding it back would
     /// only delay the bytes the client is about to ask for.
     pub fn take(&self, len: usize) -> bool {
-        if self.starved.load(Ordering::SeqCst) {
+        let mut f = self.inner();
+        if f.starved {
             return false;
         }
-        if self.credit.load(Ordering::SeqCst) <= 0 {
-            self.starved.store(true, Ordering::SeqCst);
+        if f.credit <= 0 {
+            f.starved = true;
+            tracing::debug!(
+                credit = f.credit,
+                "terminal client starved: dropping output"
+            );
             return false;
         }
-        self.charge(len);
+        f.credit = f.credit.saturating_sub(as_credit(len));
         true
     }
 
     /// Counts bytes sent outside `take` (the attach snapshot).
     pub fn charge(&self, len: usize) {
-        let len = i64::try_from(len).unwrap_or(MAX_CREDIT);
-        self.credit.fetch_sub(len, Ordering::SeqCst);
+        let mut f = self.inner();
+        f.credit = f.credit.saturating_sub(as_credit(len));
     }
 
     /// Adds the client's grant. True when the client went without output and can now take a
     /// snapshot.
     pub fn grant(&self, bytes: u32) -> bool {
-        let now = self
-            .credit
-            .fetch_add(i64::from(bytes), Ordering::SeqCst)
-            .saturating_add(i64::from(bytes));
-        if now > MAX_CREDIT {
-            self.credit.store(MAX_CREDIT, Ordering::SeqCst);
+        let mut f = self.inner();
+        f.credit = f.credit.saturating_add(i64::from(bytes)).min(MAX_CREDIT);
+        let resync = f.starved && f.credit > 0;
+        if f.starved {
+            tracing::debug!(
+                credit = f.credit,
+                bytes,
+                resync,
+                "credit granted while starved"
+            );
         }
-        self.starved() && now > 0
+        resync
     }
 
     #[must_use]
     pub fn starved(&self) -> bool {
-        self.starved.load(Ordering::SeqCst)
+        self.inner().starved
     }
 
     /// A snapshot of `len` screen bytes replaced everything dropped.
     pub fn resynced(&self, len: usize) {
-        self.starved.store(false, Ordering::SeqCst);
-        self.charge(len);
+        let mut f = self.inner();
+        f.starved = false;
+        f.credit = f.credit.saturating_sub(as_credit(len));
+        tracing::debug!(credit = f.credit, len, "terminal client resynced");
     }
+}
+
+fn as_credit(len: usize) -> i64 {
+    i64::try_from(len).unwrap_or(MAX_CREDIT)
 }
 
 /// The screen bytes in a `snapshot` payload (`[u32 BE header len][header][screen]`): what the
@@ -131,5 +157,21 @@ mod tests {
         p.extend_from_slice("中".as_bytes());
         assert_eq!(snapshot_screen_len(&p), 3);
         assert_eq!(snapshot_screen_len(&[1]), 0);
+    }
+
+    #[test]
+    fn a_grant_racing_the_take_that_starves_still_asks_for_the_snapshot() {
+        use std::sync::Arc;
+        for _ in 0..2000 {
+            let f = Arc::new(Flow::new(1));
+            assert!(f.take(1), "spends the window");
+            let taker = Arc::clone(&f);
+            let t = std::thread::spawn(move || taker.take(1));
+            let asked = f.grant(1);
+            let took = t.join().unwrap_or(true);
+            // Starved with credit and no snapshot asked for: the client would wait forever.
+            let stuck = f.starved() && !asked;
+            assert!(!stuck, "took={took} asked={asked}");
+        }
     }
 }
