@@ -6,6 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
 
+use super::comments::Draft;
 use super::model::bar;
 use super::page::PlanPage;
 use crate::ui::tone::Tone;
@@ -15,6 +16,7 @@ impl PlanPage {
         let b = bar(&self.data)?;
         let red = Tone::NeedsYou.hsla(cx);
         let approve = b.approve.clone();
+        let ask = b.ask_id.clone();
         let mut lines = b.lines.iter();
         let head = lines.next().cloned().unwrap_or_default();
         Some(
@@ -47,6 +49,13 @@ impl PlanPage {
                         .label("批准并开始 ⌘↵")
                         .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
                 )
+                .children(b.can_send_back.then(|| {
+                    Button::new("plan-send-back")
+                        .label("要求修改")
+                        .on_click(cx.listener(move |p, _, window, cx| {
+                            p.start(Draft::SendBack(ask.clone()), window, cx);
+                        }))
+                }))
                 .into_any_element(),
         )
     }

@@ -1,0 +1,193 @@
+//! The comment column of the plan tab: every thread in document order (click to scroll to its
+//! words, right-click to reply or resolve), the box that writes a comment, a reply or a send-back
+//! note, and the last notice.
+
+use std::rc::Rc;
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div, px};
+
+use super::actions::{comment, reply, send_back, toggle_resolved};
+use super::anchor::quote_at;
+use super::model::{Card, cards};
+use super::page::PlanPage;
+use crate::ui::menu::{Menu, MenuExt as _};
+use crate::ui::tone::Tone;
+
+/// What the box under the comment column is typing: a new comment, a reply, or a send-back note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Draft {
+    Comment,
+    Reply(String),
+    SendBack(String),
+}
+
+impl PlanPage {
+    /// The comment box's text went in: a comment on the selection, a reply, or a send-back note.
+    pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.draft.read(cx).value().to_string();
+        let action = match self.drafting.clone() {
+            Draft::Comment => {
+                let sel = self
+                    .doc
+                    .read(cx)
+                    .selected_source_range()
+                    .filter(|r| !r.is_empty())
+                    .or_else(|| self.pending.clone());
+                let quote = sel.and_then(|s| {
+                    self.data
+                        .doc
+                        .as_ref()
+                        .and_then(|d| quote_at(&self.data, d, s))
+                });
+                match quote {
+                    None => Err("先在计划正文里选中要评论的文字（标题和任务信息行不能评论）"),
+                    Some(q) => comment(&q, &text).ok_or("评论是空的"),
+                }
+            }
+            Draft::Reply(id) => self
+                .data
+                .threads
+                .iter()
+                .find(|t| t.id == id)
+                .and_then(|t| reply(t, &text))
+                .ok_or("回复是空的"),
+            Draft::SendBack(ask) => self
+                .data
+                .reviews
+                .iter()
+                .find(|a| a.id == ask)
+                .and_then(|a| send_back(a, &text))
+                .ok_or("要求修改要写一句为什么"),
+        };
+        match action {
+            Err(why) => self.notice = Some((why.to_owned(), true)),
+            Ok(a) => {
+                self.run(a, cx);
+                self.pending = None;
+                self.drafting = Draft::Comment;
+                self.draft.update(cx, |s, cx| s.set_value("", window, cx));
+                gpui_kit::base::TextSelection::clear(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn start(&mut self, d: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        self.drafting = d;
+        self.draft.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = Tone::Muted.hsla(cx);
+        let all = cards(&self.data);
+        let open = all.iter().filter(|c| !c.resolved).count();
+        let hint = match &self.drafting {
+            Draft::Comment => "评论选中的文字",
+            Draft::Reply(_) => "回复这条评论",
+            Draft::SendBack(_) => "要求修改：写给 Captain 的一句话",
+        };
+        v_flex()
+            .id("plan-column")
+            .w(px(340.))
+            .h_full()
+            .p_4()
+            .gap_3()
+            .border_l_1()
+            .border_color(Tone::Border.hsla(cx))
+            .bg(Tone::Surface.hsla(cx))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(format!("评论 · {open} 条没解决")),
+            )
+            .children(all.iter().map(|c| self.card(c, cx)))
+            .child(div().text_xs().text_color(muted).child(hint))
+            .child(Input::new(&self.draft).id("plan-draft"))
+            .child(
+                Button::new("plan-submit")
+                    .label("发送")
+                    .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
+            )
+            .children(self.notice.as_ref().map(|(text, error)| {
+                div()
+                    .id("plan-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_xs()
+                    .text_color(if *error {
+                        Tone::NeedsYou.hsla(cx)
+                    } else {
+                        muted
+                    })
+                    .child(text.clone())
+            }))
+    }
+
+    fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {
+        let muted = Tone::Muted.hsla(cx);
+        let thread = self.data.threads.iter().find(|t| t.id == c.id).cloned();
+        let label = if c.resolved { "重新打开" } else { "解决" };
+        let menu = Menu::new()
+            .item("reply", "回复", Some('r'))
+            .item("resolve", label, Some('x'));
+        let (this, id, range) = (cx.entity().downgrade(), c.id.clone(), c.range.clone());
+        let pick: crate::ui::menu::Pick = Rc::new(move |which, window, cx| {
+            let (id, thread) = (id.clone(), thread.clone());
+            let _ = this.update(cx, |p, cx| match which {
+                "reply" => p.start(Draft::Reply(id), window, cx),
+                _ => {
+                    if let Some(t) = &thread {
+                        p.run(toggle_resolved(t), cx);
+                    }
+                }
+            });
+        });
+        let reveal = range.clone();
+        let doc = self.doc.clone();
+        v_flex()
+            .id(SharedString::from(format!("plan-card-{}", c.id)))
+            .test_support()
+            .aria_label(SharedString::from(format!(
+                "{}：{}",
+                c.quote,
+                c.comments.first().map_or("", |x| x.1.as_str())
+            )))
+            .p_2()
+            .gap_1()
+            .rounded_md()
+            .border_1()
+            .border_color(Tone::Border.hsla(cx))
+            .bg(Tone::Background.hsla(cx))
+            .when(c.resolved || c.orphaned, |d| d.opacity(0.7))
+            .on_click(move |_, _, cx| {
+                if let Some(r) = reveal.clone() {
+                    let _ = doc.update(cx, |s, cx| s.reveal_range(r, cx));
+                }
+            })
+            .child(div().text_xs().text_color(muted).child(format!(
+                "{}「{}」",
+                if c.orphaned {
+                    "原文找不到了 · "
+                } else if c.resolved {
+                    "已解决 · "
+                } else {
+                    ""
+                },
+                c.quote
+            )))
+            .children(
+                c.comments
+                    .iter()
+                    .map(|(who, body)| div().text_sm().child(format!("{who}：{body}"))),
+            )
+            .captain_menu(Rc::new(menu), pick)
+            .into_any_element()
+    }
+}
