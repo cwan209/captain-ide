@@ -20424,6 +20424,11 @@
               "minimum": 1,
               "type": "integer"
             },
+            "credit": {
+              "maximum": 67108864,
+              "minimum": 1,
+              "type": "integer"
+            },
             "rows": {
               "maximum": 1000,
               "minimum": 1,
@@ -20845,7 +20850,8 @@
     "resize": 4,
     "detach": 5,
     "lagged": 6,
-    "ended": 7
+    "ended": 7,
+    "credit": 8
   },
   "idPrefixes": {
     "task": "t",
