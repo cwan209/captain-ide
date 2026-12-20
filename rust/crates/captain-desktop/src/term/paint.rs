@@ -74,6 +74,7 @@ pub fn prepaint(
         fit(bounds.size.width, cell.width).max(2),
         fit(bounds.size.height, cell.height),
     );
+    sh.connect_at(cols, rows);
     if sh.screen.size() != (cols, rows) {
         sh.screen.resize(cols, rows);
         if let Some(s) = &sh.source {
@@ -137,13 +138,21 @@ fn paint_text(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let line = window.text_system().shape_line(
-        SharedString::from(text.to_owned()),
-        px(FONT_SIZE),
-        &[text_run(text.len(), run, color)],
-        None,
-    );
+    let shape = |font_size: Pixels, window: &mut Window| {
+        window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            font_size,
+            &[text_run(text.len(), run, color)],
+            None,
+        )
+    };
+    let mut line = shape(px(FONT_SIZE), window);
     let room = slot.size.width;
+    // A glyph wider than its cells (an emoji the grid counts as narrow, ⚠️) would cover its
+    // neighbour: shrink it to fit instead.
+    if room > px(0.) && line.width > room * 1.1 {
+        line = shape(px(FONT_SIZE) * (room / line.width), window);
+    }
     let dx = if line.width < room {
         (room - line.width) / 2.0
     } else {
@@ -175,11 +184,17 @@ fn paint_run(run: &Run, y: Pixels, p: &Prepared, color: Hsla, window: &mut Windo
             let origin = slot(p, col, y, 1.0).origin;
             match boxes::rects(ch, f32::from(cell.width), f32::from(cell.height)) {
                 Some(rects) => {
+                    let scale = window.scale_factor();
+                    // Whole device pixels: a 1 px line on a half pixel rasterises to nothing.
+                    let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
+                    let dot = px(1.0 / scale);
                     for r in rects {
-                        let b = Bounds::new(
-                            point(origin.x + cell.width * r.x, origin.y + cell.height * r.y),
-                            size(cell.width * r.w, cell.height * r.h),
-                        );
+                        // Snap both edges, so neighbouring cells' lines meet exactly.
+                        let x0 = snap(origin.x + cell.width * r.x);
+                        let y0 = snap(origin.y + cell.height * r.y);
+                        let x1 = snap(origin.x + cell.width * (r.x + r.w)).max(x0 + dot);
+                        let y1 = snap(origin.y + cell.height * (r.y + r.h)).max(y0 + dot);
+                        let b = Bounds::new(point(x0, y0), size(x1 - x0, y1 - y0));
                         window.paint_quad(fill(b, color.opacity(r.alpha)));
                     }
                 }
@@ -195,8 +210,16 @@ fn paint_run(run: &Run, y: Pixels, p: &Prepared, color: Hsla, window: &mut Windo
         }
         return;
     }
-    if run.cells == 2 {
-        paint_text(&run.text, run, color, slot(p, run.col, y, 2.0), window, cx);
+    if run.glyph {
+        let cells = f32::from(run.cells);
+        paint_text(
+            &run.text,
+            run,
+            color,
+            slot(p, run.col, y, cells),
+            window,
+            cx,
+        );
         return;
     }
     // ASCII stretches shape together; everything else alone, on its own cell.
@@ -388,6 +411,7 @@ fn paint_preedit(p: &Prepared, origin: Point<Pixels>, window: &mut Window, cx: &
                 ..cells::Style::default()
             },
             boxes: false,
+            glyph: false,
         };
         let glyph = Bounds::new(point(col_x, at.y), size(cell.width * wf, cell.height));
         paint_text(&ch.to_string(), &run, fg, glyph, window, cx);

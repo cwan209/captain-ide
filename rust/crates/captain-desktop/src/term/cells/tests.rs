@@ -35,6 +35,17 @@ fn wide_glyphs_stand_alone_and_cover_two_cells() {
 }
 
 #[test]
+fn emoji_clusters_are_one_glyph() {
+    let f = frame(&screen(12, 1, "👍🏽🇨🇳x"), &Palette::default(), false);
+    let runs = &f.lines[0];
+    assert_eq!(runs[0].text, "👍🏽");
+    assert!(runs[0].glyph);
+    assert_eq!(runs[1].text, "🇨🇳");
+    assert_eq!(runs[1].col, runs[0].col + runs[0].cells);
+    assert!(runs[2].text.starts_with('x'));
+}
+
+#[test]
 fn box_drawing_is_its_own_run() {
     let f = frame(&screen(6, 1, "a╭─╮b"), &Palette::default(), false);
     let runs = &f.lines[0];

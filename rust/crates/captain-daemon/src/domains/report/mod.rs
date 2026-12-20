@@ -85,7 +85,13 @@ impl Report {
         let mut inputs = Vec::new();
         for t in &tasks {
             let asks = self.asks_of(&t.task.id)?;
-            for run in self.runs_of(&t.task.id)? {
+            // A plan check reads the split before any work: it is planning, not execution, and a
+            // task that has not started has no report yet (Luke 12/20).
+            let work = self
+                .runs_of(&t.task.id)?
+                .into_iter()
+                .filter(|r| r.purpose != Some(captain_core::RunPurpose::PlanCheck));
+            for run in work {
                 let steps = self.steps_of(&run);
                 let mine = asks
                     .iter()

@@ -131,6 +131,22 @@ impl Asks {
     }
 
     pub fn answer(&self, call: &Call, p: &AnswerParams) -> Result<Ask, CaptainError> {
+        // The daemon's own permission asks act only on Allow: an answer in words (允许) was
+        // recorded and then read as a deny (#413).
+        let before = self.store.query(|c| c.ask_get(&p.id))?.ask;
+        if before.state == AskState::Open
+            && (super::repo_asks::parse(&before).is_some()
+                || super::new_repo::remote::parse(&before).is_some())
+        {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                format!("{} is a permission: allow or deny it", short_id(&before.id)),
+            )
+            .with_hint(format!(
+                "capi ask decide {} --decision allow (or deny)",
+                short_id(&before.id)
+            )));
+        }
         let ask = self
             .store
             .command(call, |c, ctx| c.ask_answer_recording(ctx, p))?

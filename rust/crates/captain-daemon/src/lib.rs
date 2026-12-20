@@ -13,6 +13,7 @@ pub mod dispatch;
 pub mod domain;
 pub mod domains;
 pub mod events;
+pub mod mcp;
 pub mod permissions;
 pub mod run_control;
 pub mod runtime;
@@ -22,6 +23,7 @@ pub mod supervisor;
 pub mod terminal;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod tokens;
 pub mod web;
 
 pub use caller::{Caller, CallerRun};

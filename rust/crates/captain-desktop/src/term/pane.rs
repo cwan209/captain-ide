@@ -30,6 +30,9 @@ use super::source::Source;
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
 const SCROLLBACK: usize = 10_000;
 
+/// Opens a pane's source at `cols` × `rows`.
+pub type Connect = Box<dyn FnOnce(u16, u16) -> Result<(Source, Receiver<TermEvent>), String>>;
+
 #[derive(Debug, Default)]
 pub struct PanePerf {
     /// Prepaint + paint of this pane.
@@ -46,6 +49,10 @@ pub struct Shared {
     pub screen: Screen,
     pub palette: Palette,
     pub source: Option<Source>,
+    /// Connects the source once the first layout knows the pane's size: attaching at a guessed
+    /// size replays the snapshot at that size, and the reflow to the real one leaves stale rows.
+    pub connect: Option<Connect>,
+    events: async_channel::Sender<TermEvent>,
     /// Input-method composition, drawn at the caret, never sent until committed.
     pub marked: Option<String>,
     /// Pane origin and cell size from the last layout, for mouse hits and the candidate window.
@@ -65,6 +72,29 @@ impl std::fmt::Debug for Shared {
 }
 
 impl Shared {
+    /// Called from layout with the pane's real size: connects the source on first use.
+    pub fn connect_at(&mut self, cols: u16, rows: u16) {
+        let Some(connect) = self.connect.take() else {
+            return;
+        };
+        match connect(cols, rows) {
+            Ok((source, rx)) => {
+                self.source = Some(source);
+                let tx = self.events.clone();
+                let _ = std::thread::Builder::new()
+                    .name("pane-events".into())
+                    .spawn(move || {
+                        while let Ok(ev) = rx.recv() {
+                            if tx.send_blocking(ev).is_err() {
+                                return;
+                            }
+                        }
+                    });
+            }
+            Err(e) => self.status = Some(e),
+        }
+    }
+
     pub fn send(&mut self, bytes: &[u8]) {
         if let Some(s) = &self.source {
             s.input(bytes);
@@ -119,28 +149,21 @@ pub struct TermPane {
 }
 
 impl TermPane {
-    pub fn new(
-        source: Result<(Source, Receiver<TermEvent>), String>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let (source, rx, status) = match source {
-            Ok((s, rx)) => (Some(s), Some(rx), None),
-            Err(e) => (None, None, Some(e)),
-        };
-        let label = source
-            .as_ref()
-            .map_or_else(|| "-".to_owned(), Source::label);
+    pub fn new(label: String, connect: Connect, cx: &mut Context<Self>) -> Self {
+        let (events, rx) = async_channel::unbounded::<TermEvent>();
         let shared = Rc::new(RefCell::new(Shared {
             screen: Screen::new(80, 24, SCROLLBACK),
             palette: Palette::default(),
-            source,
+            source: None,
+            connect: Some(connect),
+            events,
             marked: None,
             origin: Point::default(),
             cell: size(px(8.), px(16.)),
             perf: PanePerf::default(),
-            status,
+            status: None,
         }));
-        let pump = rx.map_or_else(|| Task::ready(()), |rx| Self::pump(rx, cx));
+        let pump = Self::pump(rx, cx);
         Self {
             shared,
             label,
@@ -153,17 +176,7 @@ impl TermPane {
 
     /// Moves events from the reader thread onto the UI thread, parsing at most `PARSE_BUDGET` per
     /// turn so six flooding panes still leave the keyboard responsive.
-    fn pump(rx: Receiver<TermEvent>, cx: &mut Context<Self>) -> Task<()> {
-        let (tx, arx) = async_channel::unbounded::<TermEvent>();
-        let _ = std::thread::Builder::new()
-            .name("pane-events".into())
-            .spawn(move || {
-                while let Ok(ev) = rx.recv() {
-                    if tx.send_blocking(ev).is_err() {
-                        return;
-                    }
-                }
-            });
+    fn pump(arx: async_channel::Receiver<TermEvent>, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             while let Ok(first) = arx.recv().await {
                 let more = this.update(cx, |pane, cx| {

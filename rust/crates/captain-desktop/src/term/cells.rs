@@ -32,6 +32,9 @@ pub struct Run {
     pub style: Style,
     /// Box-drawing and block characters: painted as rectangles so lines join across cells.
     pub boxes: bool,
+    /// One glyph across all its cells: a wide character, or an emoji cluster the grid split over
+    /// several cells (skin tone, ZWJ family, flag).
+    pub glyph: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,13 +163,24 @@ pub fn frame(screen: &Screen, p: &Palette, show_cursor: bool) -> Frame {
             if let Some(zw) = cell.zerowidth() {
                 text.extend(zw.iter());
             }
+            if let Some(last) = runs.last_mut()
+                && joins_cluster(&last.text, ch)
+            {
+                last.text.push_str(&text);
+                last.cells += if wide { 2 } else { 1 };
+                last.glyph = true;
+                continue;
+            }
             let boxes = is_box(ch);
             // Wide glyphs and the cursor cell stand alone, so each lands exactly on its cells.
-            let alone = wide || (cursor_on && cursor.line == line && cursor.column.0 == x);
+            let alone = wide
+                || is_regional(ch)
+                || (cursor_on && cursor.line == line && cursor.column.0 == x);
             let cells = if wide { 2 } else { 1 };
             match runs.last_mut() {
                 Some(last)
                     if !alone
+                        && !last.glyph
                         && last.style == style
                         && last.boxes == boxes
                         && last.text.chars().count() == usize::from(last.cells)
@@ -181,6 +195,7 @@ pub fn frame(screen: &Screen, p: &Palette, show_cursor: bool) -> Frame {
                     text,
                     style,
                     boxes,
+                    glyph: wide,
                 }),
             }
         }
@@ -207,6 +222,26 @@ pub fn frame(screen: &Screen, p: &Palette, show_cursor: bool) -> Frame {
         ),
         scrolled: (offset, grid.history_size()),
     }
+}
+
+fn is_regional(c: char) -> bool {
+    ('\u{1f1e6}'..='\u{1f1ff}').contains(&c)
+}
+
+/// Whether `ch` continues the emoji cluster that `prev` (a run's text) ends with. alacritty gives
+/// each of these its own cell; drawn apart they show as 👍 + a colour square, three faces for a
+/// family, or "CN" boxes for 🇨🇳.
+fn joins_cluster(prev: &str, ch: char) -> bool {
+    let Some(last) = prev.chars().last() else {
+        return false;
+    };
+    if last == '\u{200d}' {
+        return true;
+    }
+    if ('\u{1f3fb}'..='\u{1f3ff}').contains(&ch) {
+        return !last.is_ascii();
+    }
+    is_regional(ch) && prev.chars().rev().take_while(|c| is_regional(*c)).count() % 2 == 1
 }
 
 fn last_is_alone(last: &Run, cursor_on: bool, cursor: Point, line: Line) -> bool {
