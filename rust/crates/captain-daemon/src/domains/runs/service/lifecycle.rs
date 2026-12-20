@@ -245,6 +245,16 @@ impl Runs {
 
     // ---- stop --------------------------------------------------------------------------------
 
+    /// The person asked to stop this run (`run.stop` as the user).
+    pub fn note_stopped_by_person(&self, run_id: &str) {
+        lock(&self.st).stopped_by_person.insert(run_id.to_owned());
+    }
+
+    /// True once for a run the person stopped.
+    pub fn take_stopped_by_person(&self, run_id: &str) -> bool {
+        lock(&self.st).stopped_by_person.remove(run_id)
+    }
+
     /// `finished`: the daemon ends a run whose work is done, so it reads as a normal end.
     pub async fn stop_run(&self, r: &str, opts: StopOptions) -> Result<Run, CaptainError> {
         let run = self.get(r)?;
