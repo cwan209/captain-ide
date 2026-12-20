@@ -12,6 +12,9 @@ use crate::views::Call;
 /// (protocol `ANSWER_IN_TERMINAL`).
 pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";
 
+/// Claude's multiple-choice tool. Its permission ask carries the questions as JSON.
+const ASK_USER_QUESTION: &str = "AskUserQuestion";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// An agent's tool permission, decided here.
@@ -40,7 +43,10 @@ impl Kind {
             .run_id
             .as_ref()
             .and_then(|r| d.runs.get(r))
-            .is_some_and(|r| r.agent_status_kind.as_deref() == Some("question"));
+            .is_some_and(|r| r.agent_status_kind.as_deref() == Some("question"))
+            // The run's status can lag the ask, or be gone once it is answered: the tool's name
+            // still says it is a question.
+            || a.body.starts_with(ASK_USER_QUESTION);
         match a.kind.as_str() {
             "permission" if asks_question => Self::TerminalQuestion,
             "permission" if a.body.ends_with(ANSWER_IN_TERMINAL) => Self::TerminalPermission,
@@ -222,7 +228,9 @@ fn path(d: &Data, n: &Node) -> Vec<String> {
 
 fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
     if kind == Kind::TerminalQuestion {
-        return vec!["Agent 用选择题问你，选项在它的终端里，去那里选。".to_owned()];
+        let mut lines = questions(&a.body);
+        lines.push("选项在它的终端里，点「去终端回答」去那里选。".to_owned());
+        return lines;
     }
     if kind == Kind::TerminalPermission {
         // Why and where go first: a clipped card cut exactly that off (Mac mini 12/17).
@@ -239,6 +247,22 @@ fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
         Some(v) => vec![format!("verdict {v}"), text],
         None => vec![text],
     }
+}
+
+/// The question texts in an `AskUserQuestion` body. The daemon caps long JSON, so each
+/// `"question"` string is read on its own rather than parsing the whole document.
+fn questions(body: &str) -> Vec<String> {
+    let key = "\"question\"";
+    body.match_indices(key)
+        .filter_map(|(at, _)| {
+            let rest = body[at + key.len()..].trim_start().strip_prefix(':')?;
+            serde_json::Deserializer::from_str(rest.trim_start())
+                .into_iter::<String>()
+                .next()?
+                .ok()
+        })
+        .filter(|q| !q.trim().is_empty())
+        .collect()
 }
 
 /// The daemon's English line on why a permission went to the terminal, in Chinese. A line it
