@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
+use alacritty_terminal::term::search::Match;
 use captain_client::TermEvent;
 use captain_mux::screen::Screen;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, ClipboardItem, ElementInputHandler, EntityInputHandler, FocusHandle, Focusable,
@@ -24,7 +26,11 @@ use super::keys::{self, Key, KeyPress, Modes, Mods};
 use super::mouse::{self, Button, Wheel};
 use super::palette::Palette;
 use super::perf::Samples;
+use super::search::Search;
 use super::source::Source;
+
+mod find;
+mod links;
 
 /// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
@@ -60,6 +66,12 @@ pub struct Shared {
     pub cell: Size<Pixels>,
     pub perf: PanePerf,
     pub status: Option<String>,
+    /// ⌘F state; an empty query highlights nothing.
+    pub search: Search,
+    /// The link under the pointer while ⌘ is held.
+    pub link: Option<Match>,
+    /// The program's last OSC 52 text, until the pane hands it to the clipboard.
+    clipboard: Option<String>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -147,6 +159,7 @@ pub struct TermPane {
     selecting: bool,
     /// Focus at the last render: losing it hands an agent's run back (`holder.rs`).
     was_focused: bool,
+    find: Option<find::FindBar>,
     _pump: Task<()>,
 }
 
@@ -164,6 +177,9 @@ impl TermPane {
             cell: size(px(8.), px(16.)),
             perf: PanePerf::default(),
             status: None,
+            search: Search::default(),
+            link: None,
+            clipboard: None,
         }));
         let pump = Self::pump(rx, cx);
         Self {
@@ -173,6 +189,7 @@ impl TermPane {
             wheel_px: 0.0,
             selecting: false,
             was_focused: false,
+            find: None,
             _pump: pump,
         }
     }
@@ -196,6 +213,7 @@ impl TermPane {
                         source.grant(parsed);
                     }
                     drop(sh);
+                    pane.flush_clipboard(cx);
                     cx.notify();
                     !arx.is_empty()
                 });
@@ -212,17 +230,29 @@ impl TermPane {
         })
     }
 
+    /// Output from the owner rather than the source (`Source::fed`): a replay, or a test.
+    pub fn feed(&mut self, ev: TermEvent, cx: &mut Context<Self>) {
+        self.shared.borrow_mut().apply(ev);
+        self.flush_clipboard(cx);
+        cx.notify();
+    }
+
     #[must_use]
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Keys typed in the find bar bubble through here: they are the bar's.
+        if !self.focus.is_focused(window) {
+            return;
+        }
         let k = &ev.keystroke;
         if k.modifiers.platform {
             match k.key.as_str() {
                 "c" => self.copy(cx),
                 "v" => self.paste(cx),
+                "f" => self.open_find(window, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -238,7 +268,6 @@ impl TermPane {
             cx.stop_propagation();
             cx.notify();
         }
-        let _ = window;
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
@@ -284,6 +313,9 @@ impl TermPane {
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if ev.modifiers.platform && self.click_link(ev.position, cx) {
+            return;
+        }
         let mut sh = self.shared.borrow_mut();
         let (col, row) = sh.cell_at(ev.position);
         let mode = sh.screen.mode();
@@ -301,6 +333,9 @@ impl TermPane {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.hover_link(ev.position, ev.modifiers) {
+            cx.notify();
+        }
         if ev.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -345,7 +380,10 @@ impl Shared {
             TermEvent::Output(bytes) => {
                 self.perf.bytes += bytes.len() as u64;
                 // Query answers come from the daemon's own screen; ours would answer twice.
-                let _ = self.screen.write(&bytes);
+                let out = self.screen.write(&bytes);
+                if out.clipboard.is_some() {
+                    self.clipboard = out.clipboard;
+                }
                 if self.perf.key_at.is_some() {
                     self.perf.answered = true;
                 }
@@ -440,9 +478,15 @@ impl Render for TermPane {
         }
         self.was_focused = focused;
         let this = cx.entity();
+        let find = self.render_find(cx);
+        let pointer = self.shared.borrow().link.is_some();
         div()
             .id("term-pane")
+            .test_support()
+            .aria_label(self.label.clone())
+            .relative()
             .size_full()
+            .when(pointer, Styled::cursor_pointer)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_scroll(cx.listener(Self::scroll))
@@ -461,6 +505,7 @@ impl Render for TermPane {
                 )
                 .size_full(),
             )
+            .children(find)
     }
 }
 

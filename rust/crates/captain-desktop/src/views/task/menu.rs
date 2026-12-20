@@ -1,0 +1,239 @@
+//! The task right-click menu, one for the whole app: the task page's tree, the sidebar (H), the
+//! tree diagram (D) and the home table all show these entries and run these calls. Same actions and
+//! the same daemon methods as the TUI's `m` menu (`captain-cli/src/panel/task/tree.rs`); what
+//! differs is the shape: a desktop menu greys what it can't do instead of erroring, each entry has a
+//! single-key shortcut, and the TUI's one-line prompts become forms ([`Form`]).
+//!
+//! Platform-free on purpose: Linux CI tests every rule here; the GPUI menu only draws [`entries`]
+//! and hands the chosen [`Item`] on.
+
+use std::collections::HashSet;
+
+use crate::store::model::{Data, Node, Run};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Item {
+    Start,
+    Stop,
+    Rerun,
+    Verify,
+    Child,
+    Eval,
+    Edit,
+    Move,
+    Dep,
+    Done,
+    Blocked,
+    Cancel,
+    Reopen,
+    Archive,
+    ArchiveForce,
+    Delete,
+}
+
+impl Item {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Start => "启动 run",
+            Self::Stop => "停止 run",
+            Self::Rerun => "换模型重跑…",
+            Self::Verify => "验收（跑 verifier）",
+            Self::Child => "加子任务…",
+            Self::Eval => "Eval（模型试验）…",
+            Self::Edit => "编辑标题、brief、验收、模型…",
+            Self::Move => "移到别的任务下…",
+            Self::Dep => "设依赖：哪个先做…",
+            Self::Done => "标为完成",
+            Self::Blocked => "标为卡住",
+            Self::Cancel => "取消任务",
+            Self::Reopen => "重新打开",
+            Self::Archive => "归档…",
+            Self::ArchiveForce => "归档，丢弃没提交的改动…",
+            Self::Delete => "删除…",
+        }
+    }
+
+    /// The single key that picks the entry while the menu is open: lower case (`ui::menu` folds
+    /// case). Unique within a menu: Start and Stop never show together, nor do Done/Cancel/Blocked
+    /// and Reopen.
+    #[must_use]
+    pub const fn key(self) -> char {
+        match self {
+            Self::Start | Self::Stop => 's',
+            Self::Rerun => 'r',
+            Self::Verify => 'v',
+            Self::Child => 'n',
+            Self::Eval => 't',
+            Self::Edit => 'e',
+            Self::Move => 'm',
+            Self::Dep => 'l',
+            Self::Done => 'd',
+            Self::Blocked => 'b',
+            Self::Cancel => 'c',
+            Self::Reopen => 'o',
+            Self::Archive => 'a',
+            Self::ArchiveForce => 'f',
+            Self::Delete => 'x',
+        }
+    }
+
+    /// What `ui::menu` handlers match on and driver scripts click (`menu-<id>`).
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Rerun => "rerun",
+            Self::Verify => "verify",
+            Self::Child => "child",
+            Self::Eval => "eval",
+            Self::Edit => "edit",
+            Self::Move => "move",
+            Self::Dep => "dep",
+            Self::Done => "done",
+            Self::Blocked => "blocked",
+            Self::Cancel => "cancel",
+            Self::Reopen => "reopen",
+            Self::Archive => "archive",
+            Self::ArchiveForce => "archive-force",
+            Self::Delete => "delete",
+        }
+    }
+
+    /// Entries are drawn in groups with a separator between them: run, plan, state, throw away.
+    #[must_use]
+    pub const fn group(self) -> u8 {
+        match self {
+            Self::Start | Self::Stop | Self::Rerun | Self::Verify | Self::Eval => 0,
+            Self::Child | Self::Edit | Self::Move | Self::Dep => 1,
+            Self::Done | Self::Blocked | Self::Cancel | Self::Reopen => 2,
+            Self::Archive | Self::ArchiveForce | Self::Delete => 3,
+        }
+    }
+
+    /// Drawn as a danger entry; never preselected.
+    #[must_use]
+    pub const fn danger(self) -> bool {
+        matches!(self, Self::Delete | Self::ArchiveForce)
+    }
+
+    /// What a draft can't do before its plan is approved (TUI `draft_hidden`).
+    const fn draft_hidden(self) -> bool {
+        matches!(
+            self,
+            Self::Start
+                | Self::Rerun
+                | Self::Done
+                | Self::Verify
+                | Self::Cancel
+                | Self::Blocked
+                | Self::Eval
+        )
+    }
+}
+
+/// One menu line. `disabled` says why when the entry shows greyed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub item: Item,
+    pub disabled: Option<&'static str>,
+}
+
+/// The run a stop or rerun acts on.
+#[must_use]
+pub fn live_run<'a>(d: &'a Data, n: &Node) -> Option<&'a Run> {
+    n.current_run_id
+        .as_ref()
+        .and_then(|id| d.runs.get(id))
+        .filter(|r| is_live(r))
+}
+
+/// The protocol's terminal states: an interrupted run has ended too.
+#[must_use]
+pub fn is_live(r: &Run) -> bool {
+    r.ended_at.is_none() && !matches!(r.state.as_str(), "exited" | "killed" | "interrupted")
+}
+
+/// The node and everything under it, archived children included.
+#[must_use]
+pub fn subtree<'a>(d: &'a Data, id: &str) -> Vec<&'a Node> {
+    let mut out = Vec::new();
+    let mut stack = vec![id.to_owned()];
+    while let Some(cur) = stack.pop() {
+        if let Some(n) = d.node(&cur) {
+            out.push(n);
+        }
+        stack.extend(
+            d.nodes
+                .iter()
+                .filter(|n| n.parent_id.as_deref() == Some(cur.as_str()))
+                .map(|n| n.id.clone()),
+        );
+    }
+    out
+}
+
+/// Live runs in the node's subtree: what archive and delete stop first.
+#[must_use]
+pub fn subtree_live_runs<'a>(d: &'a Data, n: &Node) -> Vec<&'a Run> {
+    let ids: HashSet<&str> = subtree(d, &n.id).iter().map(|x| x.id.as_str()).collect();
+    let mut runs: Vec<&Run> = d
+        .runs
+        .values()
+        .filter(|r| is_live(r) && r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
+        .collect();
+    runs.sort_by(|a, b| a.id.cmp(&b.id));
+    runs
+}
+
+fn closed(n: &Node) -> bool {
+    matches!(n.intent.as_str(), "done" | "cancelled")
+}
+
+/// The menu for `n`, in draw order; group changes are where separators go.
+#[must_use]
+pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
+    let mut items = Vec::new();
+    if live_run(d, n).is_some() {
+        items.push(Item::Stop);
+    } else if !closed(n) {
+        items.push(Item::Start);
+    }
+    items.extend([Item::Rerun, Item::Verify, Item::Eval]);
+    items.extend([Item::Child, Item::Edit, Item::Move, Item::Dep]);
+    if closed(n) {
+        items.push(Item::Reopen);
+    } else {
+        items.push(Item::Done);
+        if n.intent != "blocked" {
+            items.push(Item::Blocked);
+        }
+        items.push(Item::Cancel);
+    }
+    items.extend([Item::Archive, Item::ArchiveForce, Item::Delete]);
+    if n.phase == "draft" {
+        items.retain(|i| !i.draft_hidden());
+    }
+    let parent = d.children(&n.id).next().is_some();
+    items
+        .into_iter()
+        .map(|item| Entry {
+            item,
+            disabled: (item == Item::Eval && parent)
+                .then_some("Eval 只对叶子任务：有子任务的任务组合太多"),
+        })
+        .collect()
+}
+
+/// The entry `key` picks in `n`'s menu, if any and not greyed.
+#[must_use]
+pub fn by_key(d: &Data, n: &Node, key: char) -> Option<Item> {
+    entries(d, n)
+        .into_iter()
+        .find(|e| e.item.key() == key && e.disabled.is_none())
+        .map(|e| e.item)
+}
+
+#[cfg(test)]
+mod tests;
