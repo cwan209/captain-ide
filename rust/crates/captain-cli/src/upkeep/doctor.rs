@@ -15,6 +15,7 @@ use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, db_backup_check,
     global_claude_hooks, home_check, on_path, short, workspace_check,
 };
+use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
 use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, install_layout, installed_build, is_our_shim};
 use super::{Env, call_daemon, probe_daemon};
@@ -401,6 +402,14 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
         ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE")),
     ));
     if let Some(c) = home_check(&l.home) {
+        checks.push(c);
+    }
+    if d.macos
+        && let Some(c) = app_check(
+            &app_path(d.env),
+            installed.as_ref().map(|b| b.hash.as_str()),
+        )
+    {
         checks.push(c);
     }
     checks
