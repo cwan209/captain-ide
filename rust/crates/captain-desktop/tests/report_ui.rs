@@ -49,7 +49,7 @@ fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("lane-0").label(),
-            Some("暗色模式 worker · sonnet 已结束")
+            Some("暗色模式 执行 · sonnet 已结束")
         );
         assert_eq!(
             window.find("bar-0-1").label(),
