@@ -112,7 +112,7 @@ export async function runDesktopWork(
       id: 'desktop-task-done',
       journey: JOURNEY,
       title: `Right-click the task in its tree → 标为完成 (confirm if a run is live)`,
-      expect: `The task page for "${taskTitle}" with the task shown as done (a done mark / 完成), and a notice about it. The evidence shows the task's phase is done.`,
+      expect: `The task page for "${taskTitle}" with the task shown as done (a done mark / 完成), and a notice about it. The evidence shows the task as done (phase or displayState).`,
     },
     ['desktop-task-terminal'],
     async (ctx) => {
@@ -127,7 +127,10 @@ export async function runDesktopWork(
       await until('the task is not done', 30_000, async () => {
         const got = await d.capi(['task', 'get', taskId, '--json']);
         phase = /"phase"\s*:\s*"([a-z_]+)"/.exec(got)?.[1] ?? '';
-        return phase === 'done';
+        // 标为完成 sets the intent; displayState turns done while phase stays where the work left it.
+        const shown = /"displayState"\s*:\s*"([a-z_]+)"/.exec(got)?.[1] ?? '';
+        if (shown === 'done' && phase !== 'done') phase = `${phase} (displayState done)`;
+        return phase === 'done' || shown === 'done';
       });
       ctx.note(`task ${taskId} phase: ${phase}`);
       await sleep(1_500);
