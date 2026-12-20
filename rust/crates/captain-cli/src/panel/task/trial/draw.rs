@@ -195,7 +195,7 @@ impl TrialTab {
         {
             head.push(Span::styled(
                 " · 有变体超出上限（按轮检查，最多多花一轮）",
-                Style::default().fg(Color::Red),
+                Style::default().fg(Color::Yellow),
             ));
         }
         if count > 1 {
@@ -298,8 +298,9 @@ pub(super) fn variant_cells(var: &Variant, suggested: bool) -> Vec<Span<'static>
         verdict_label(var.verify.as_ref())
     };
     let outcome_style = match var.outcome.as_str() {
-        "failed" | "over_budget" => Style::default().fg(Color::Red),
-        "asked" => Style::default().fg(Color::Yellow),
+        "failed" | "over_budget" => Style::default().fg(Color::Yellow),
+        // It waits on the person.
+        "asked" => Style::default().fg(Color::Red),
         "running" => Style::default().fg(Color::Cyan),
         _ => Style::default(),
     };

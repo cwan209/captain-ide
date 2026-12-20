@@ -308,11 +308,7 @@ fn brief_keeps_line_breaks_through_the_prompt() {
     let d = data();
     let mut p = page();
     p.key(&key('m'), &d);
-    let s = screen(60, 30, |f| p.draw(f, &d));
-    let first = row_of(&s, "启动 run");
-    for _ in first..row_of(&s, "改 brief…") {
-        p.key(&code(KeyCode::Down), &d);
-    }
+    down_to(&mut p, &d, "改 brief…");
     p.key(&code(KeyCode::Enter), &d);
     for c in "line one".chars() {
         p.key(&key(c), &d);
@@ -417,11 +413,21 @@ fn with_run(state: &str) -> Data {
 fn menu_on(p: &mut Page, d: &Data, label: &str) {
     p.key(&key('j'), d);
     p.key(&key('m'), d);
-    let s = screen(60, 30, |f| p.draw(f, d));
-    let first = row_of(&s, "┐").saturating_add(1);
-    for _ in first..row_of(&s, label) {
+    down_to(p, d, label);
+}
+
+/// Down in the open menu until its ▸ is on `label` (group names sit between items).
+fn down_to(p: &mut Page, d: &Data, label: &str) {
+    for _ in 0..30 {
+        let s = screen(60, 30, |f| p.draw(f, d));
+        if s.lines()
+            .any(|l| l.contains('▸') && l.contains(label) && l.contains('│'))
+        {
+            return;
+        }
         p.key(&code(KeyCode::Down), d);
     }
+    panic!("menu never reached {label}");
 }
 
 #[test]

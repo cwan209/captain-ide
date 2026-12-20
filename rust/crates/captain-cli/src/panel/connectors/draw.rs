@@ -17,7 +17,8 @@ fn dim() -> Style {
 pub fn state_span(c: &Conn) -> Span<'static> {
     let (text, color) = match c.state.as_str() {
         "connected" => ("已连接", Color::Green),
-        "needs_login" => ("未登录", Color::Yellow),
+        // Only the person can sign in.
+        "needs_login" => ("未登录", Color::Red),
         "error" => ("出错", Color::Red),
         other => return Span::raw(other.to_owned()),
     };

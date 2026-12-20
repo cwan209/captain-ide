@@ -661,12 +661,13 @@ fn line_style(a: &Ask, l: &str) -> Style {
     }
 }
 
+/// The card waits on the person: red, the one colour kept for that (Luke 12/20).
 fn accent() -> Style {
-    Style::default().fg(Color::Cyan)
+    Style::default().fg(Color::Red)
 }
 
 fn keys() -> Style {
-    Style::default().fg(Color::Yellow)
+    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
 }
 
 #[cfg(test)]

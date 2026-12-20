@@ -47,9 +47,10 @@ fn style(t: Tone) -> Style {
         Tone::Llm => Style::default().fg(Color::Magenta),
         Tone::Tool => Style::default().fg(Color::Cyan),
         Tone::Subagent => Style::default().fg(Color::Blue),
-        Tone::Wait | Tone::Warn => Style::default().fg(Color::Yellow),
-        Tone::Captain => Style::default().fg(Color::Green),
-        Tone::Bad => Style::default().fg(Color::Red),
+        // A failed tool call is history, not a call to act: yellow, never red (Luke 12/20).
+        Tone::Wait | Tone::Warn | Tone::Bad => Style::default().fg(Color::Yellow),
+        // Not green: green means succeeded.
+        Tone::Captain => Style::default().fg(Color::LightBlue),
     }
 }
 

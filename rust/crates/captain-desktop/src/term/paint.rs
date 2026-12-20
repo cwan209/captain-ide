@@ -306,7 +306,7 @@ fn paint_cursor(p: &Prepared, origin: Point<Pixels>, window: &mut Window, cx: &m
     let color = hsla(p.shared.borrow().palette.cursor);
     match c.shape {
         CursorShape::Beam => {
-            window.paint_quad(fill(Bounds::new(at, size(px(2.), cell.height)), color))
+            window.paint_quad(fill(Bounds::new(at, size(px(2.), cell.height)), color));
         }
         CursorShape::Underline => window.paint_quad(fill(
             Bounds::new(point(at.x, at.y + cell.height - px(2.)), size(w, px(2.))),
