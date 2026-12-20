@@ -82,7 +82,13 @@ pub fn prepaint(
         }
     }
     let show_cursor = focused && sh.marked.is_none();
-    let frame = cells::frame(&sh.screen, &sh.palette, true);
+    let shm = &mut *sh;
+    let marks = cells::Marks {
+        found: shm.search.visible(&shm.screen),
+        current: shm.search.current.clone(),
+        link: shm.link.clone(),
+    };
+    let frame = cells::frame_marked(&shm.screen, &shm.palette, true, &marks);
     let mut frame = frame;
     if !show_cursor && let Some(c) = frame.cursor.as_mut() {
         // Unfocused panes keep a hollow cursor; composing hides it under the preedit.
