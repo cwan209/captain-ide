@@ -196,13 +196,11 @@ impl Scheduler {
     async fn dispatch(&self, task: &TaskNode) {
         let started = async {
             let brief = self.store.query(|c| c.task_brief(&task.task.id))?.brief;
-            let model = task
-                .task
-                .model
-                .clone()
-                .unwrap_or_else(|| self.rt.config.default_model.clone());
+            let (model, effort) =
+                crate::domains::tasks::inherit::model_and_effort(&self.store, &task.task)?;
+            let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
             let mut req = StartRunRequest::new(&task.task.id, RunRole::Worker, brief, model);
-            req.effort.clone_from(&task.task.effort);
+            req.effort = effort;
             self.rt.run_control().start_run(req, "system").await
         }
         .await;

@@ -749,6 +749,7 @@ impl Domain for Tasks {
     }
 }
 
+pub mod inherit;
 mod moves;
 mod repo_outside;
 

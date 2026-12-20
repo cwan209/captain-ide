@@ -163,13 +163,12 @@ impl Integration {
 
         let note = conflict_note(&task, p);
         let prev = self.stopped_worker(&task.id).await?;
-        let model = task
-            .model
-            .clone()
+        let (model, effort) = crate::domains::tasks::inherit::model_and_effort(&self.store, &task)?;
+        let model = model
             .or_else(|| prev.as_ref().map(|r| r.model.clone()))
             .unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut base = StartRunRequest::new(&task.id, RunRole::Worker, String::new(), model);
-        base.effort.clone_from(&task.effort);
+        base.effort = effort;
         let rc = self.rt.run_control();
         let mut run = None;
         if let Some(prev) = prev.filter(|r| r.session_ref.is_some()) {

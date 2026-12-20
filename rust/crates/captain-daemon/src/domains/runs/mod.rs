@@ -271,10 +271,12 @@ impl RunsDomain {
             Some(b) => b,
             None => self.store.query(|c| c.task_brief(&task.id))?.brief,
         };
-        let effort = p.effort.or(task.effort.clone());
+        let (tree_model, tree_effort) =
+            crate::domains::tasks::inherit::model_and_effort(&self.store, &task)?;
+        let effort = p.effort.or(tree_effort);
         let model = p
             .model
-            .or(task.model.clone())
+            .or(tree_model)
             .unwrap_or_else(|| self.runs.opts.default_model.clone());
         let mut req = StartRunRequest::new(&task.id, role, brief, model);
         req.effort = effort;
