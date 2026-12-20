@@ -7,12 +7,12 @@ use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
 use super::nav::{self, GoBack, GoForward, GoHome};
 use super::routes::Route;
 
-actions!(captain, [NewTask, Search, Quit]);
+actions!(captain, [NewTask, Search, Settings, Quit]);
 
 #[cfg(target_os = "macos")]
-pub const KEYS: [&str; 3] = ["cmd-n", "cmd-k", "cmd-q"];
+pub const KEYS: [&str; 4] = ["cmd-n", "cmd-k", "cmd-q", "cmd-,"];
 #[cfg(not(target_os = "macos"))]
-pub const KEYS: [&str; 3] = ["ctrl-n", "ctrl-k", "ctrl-q"];
+pub const KEYS: [&str; 4] = ["ctrl-n", "ctrl-k", "ctrl-q", "ctrl-,"];
 
 /// Menus, app-level keys and their handlers. Call after `nav::install`.
 pub fn install(cx: &mut App) {
@@ -20,8 +20,10 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(KEYS[0], NewTask, None),
         KeyBinding::new(KEYS[1], Search, None),
         KeyBinding::new(KEYS[2], Quit, None),
+        KeyBinding::new(KEYS[3], Settings, None),
     ]);
     cx.on_action(|_: &NewTask, cx| nav::go(Route::NewTask, cx));
+    cx.on_action(|_: &Settings, cx| nav::go(Route::Settings, cx));
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Search, cx| {
         // The front window; the first one when none is active (headless tests, a just-opened app).
@@ -33,7 +35,11 @@ pub fn install(cx: &mut App) {
         }
     });
     cx.set_menus([
-        Menu::new("Captain").items([MenuItem::action("退出 Captain", Quit)]),
+        Menu::new("Captain").items([
+            MenuItem::action("设置…", Settings),
+            MenuItem::separator(),
+            MenuItem::action("退出 Captain", Quit),
+        ]),
         Menu::new("编辑").items([
             MenuItem::os_action("撤销", Undo, OsAction::Undo),
             MenuItem::os_action("重做", Redo, OsAction::Redo),

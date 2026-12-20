@@ -141,4 +141,8 @@ fn search_box_opens_a_task_and_new_task_has_a_key(cx: &mut TestAppContext) {
         w.press(captain_desktop::app::shell::KEYS[0], cx);
     });
     assert_eq!(app.route(cx), Route::NewTask);
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[3], cx);
+    });
+    assert_eq!(app.route(cx), Route::Settings);
 }
