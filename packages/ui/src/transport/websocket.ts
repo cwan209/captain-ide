@@ -451,6 +451,7 @@ function openTerminal(
           case 'detach':
           case 'input':
           case 'resize':
+          case 'credit':
             break;
         }
       }
