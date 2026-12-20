@@ -59,7 +59,10 @@ impl Dirty {
             *data.bumps.entry(t.to_owned()).or_default() += 1;
         }
         self.other = true;
+        let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
         match entity {
+            // New commits change only the code page, which refetches on its bump.
+            "task" if kind == "task.commits_changed" => {}
             "task" => self.tree = true,
             // A run's state shows in its node's display state; Captain's run in its status.
             "run" => {
@@ -248,6 +251,13 @@ mod tests {
         );
         assert_eq!(data.bumps.get("task"), Some(&1));
         assert_eq!(data.bumps.get("comment.added"), Some(&1));
+        let mut d = Dirty::default();
+        d.note(
+            &json!({"entity": "task", "type": "task.commits_changed", "id": "t1"}),
+            &mut data,
+        );
+        assert!(!d.tree && d.other);
+        assert_eq!(data.bumps.get("task.commits_changed"), Some(&1));
         let mut w = Dirty::default();
         w.note(&json!({"entity": "wiki"}), &mut data);
         assert_eq!(

@@ -1,2 +1,3 @@
-//! Line D 归档页. Declared ahead in `views/mod.rs` so lines never edit that file; the line
-//! fills this in.
+//! Archived main tasks with their trees (TUI `^b h`): restore, or delete for good after a dry run.
+
+pub mod model;
