@@ -3,7 +3,7 @@
 // Claude Code, a screenshot after every step, a light check of the browser version, and an
 // independent Claude that judges each step from the screenshots alone. See test/smoke/README.md.
 //
-//   node test/smoke/run.ts [--cli] [--impl rust|ts] [--launchd] [--release <tag>] [--keep] [--headed]
+//   node test/smoke/run.ts [--cli | --desktop] [--impl rust|ts] [--launchd] [--release <tag>] [--keep] [--headed]
 //                          [--video] [--report-issue]
 //
 // Runs in a §13 slot (test/runs/runs.ts, docs/proposals/V2-RUST.md §13): its own id, Captain home,
@@ -42,6 +42,7 @@ import { runWebCheck } from './journey.ts';
 import { runTuiJourney } from './journey-tui.ts';
 import { runTuiJourneyV2, TUI_V2_SIZE } from './journey-tui-v2.ts';
 import { runCliJourney } from './journey-cli.ts';
+import { runDesktopJourney } from './journey-desktop.ts';
 import { reportIssue, writeReport } from './report.ts';
 import { Recorder } from './steps.ts';
 import { showTerminal } from './termshot.ts';
@@ -64,6 +65,8 @@ const { values } = parseArgs({
     keep: { type: 'boolean', default: false },
     headed: { type: 'boolean', default: false },
     cli: { type: 'boolean', default: false },
+    // macOS: the desktop tier (journey-desktop.ts) instead of the TUI journeys.
+    desktop: { type: 'boolean', default: false },
     video: { type: 'boolean', default: false },
     'no-verify': { type: 'boolean', default: false },
     'report-issue': { type: 'boolean', default: false },
@@ -78,6 +81,8 @@ const die = (msg: string): never => {
 
 if (values.impl !== 'rust' && values.impl !== 'ts') die('--impl rust|ts');
 const rust = values.impl === 'rust';
+if (values.desktop && (values.cli || !rust || process.platform !== 'darwin'))
+  die('--desktop needs macOS and --impl rust, and not --cli');
 const realHome = homedir();
 const isMac = process.platform === 'darwin';
 if (values.launchd && !isMac) die('--launchd needs macOS');
@@ -179,7 +184,9 @@ async function buildTarball(): Promise<{ tarball: string; pubkey: string; out: s
   const dir = join(R().side, 'build');
   mkdirSync(dir, { recursive: true });
   const script = rust ? 'scripts/release/build-rust.ts' : 'scripts/release/build.ts';
-  const r = await run(process.execPath, [join(REPO_ROOT, script), '--out', dir], {
+  // Captain.app takes a release GPUI build; only the desktop tier looks at it.
+  const desktop = rust && !values.desktop ? ['--no-desktop'] : [];
+  const r = await run(process.execPath, [join(REPO_ROOT, script), '--out', dir, ...desktop], {
     cwd: REPO_ROOT,
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -347,7 +354,7 @@ async function main(): Promise<number> {
   const startedAt = Date.now();
   await collectGarbage(values.root, log);
   slot = await acquireRun({
-    kind: values.cli ? 'smoke-cli' : 'smoke',
+    kind: values.cli ? 'smoke-cli' : values.desktop ? 'smoke-desktop' : 'smoke',
     root: values.root,
     exclusive: values.launchd ? ['launchd'] : [],
     log,
@@ -373,7 +380,7 @@ async function smoke(startedAt: number): Promise<number> {
   await prepare();
   log(`smoke: run ${R().id}, report in ${reportDir}`);
   const rec = new Recorder(reportDir, log);
-  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${rust ? 'Rust (v2)' : 'TS (v1)'}, daemon ${values.launchd ? 'under launchd' : 'in the foreground'}, ${values.cli ? 'CLI only (quick tier)' : 'TUI + light web check (full tier)'}`;
+  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${rust ? 'Rust (v2)' : 'TS (v1)'}, daemon ${values.launchd ? 'under launchd' : 'in the foreground'}, ${values.cli ? 'CLI only (quick tier)' : values.desktop ? 'desktop app (desktop tier)' : 'TUI + light web check (full tier)'}`;
   let daemon: ChildProcess | undefined;
 
   let tarball: { tarball: string; pubkey: string } | undefined;
@@ -479,18 +486,31 @@ async function smoke(startedAt: number): Promise<number> {
     },
   );
 
+  const restartDaemon = async (): Promise<string> => {
+    if (values.launchd) {
+      await launchctl(['kickstart', '-k', `gui/${String(userInfo().uid)}/${label}`]);
+      return `launchctl kickstart -k ${label}`;
+    }
+    const stopped = daemon === undefined ? 'no daemon was running' : await stopDaemon(daemon);
+    daemon = startDaemon();
+    return `${stopped}; started it again (pid ${String(daemon.pid ?? '?')})`;
+  };
   if (values.cli) {
     await runCliJourney(rec, { capi, workerModel: values['worker-model'] });
-  } else {
-    await fullJourney(rec, async () => {
-      if (values.launchd) {
-        await launchctl(['kickstart', '-k', `gui/${String(userInfo().uid)}/${label}`]);
-        return `launchctl kickstart -k ${label}`;
-      }
-      const stopped = daemon === undefined ? 'no daemon was running' : await stopDaemon(daemon);
-      daemon = startDaemon();
-      return `${stopped}; started it again (pid ${String(daemon.pid ?? '?')})`;
+  } else if (values.desktop) {
+    await runDesktopJourney(rec, {
+      fakeHome: R().fakeHome,
+      captainHome,
+      socketDir: R().side,
+      env: cliEnv(daemonEnv()),
+      restartDaemon,
+      ownProcess: (pid) => {
+        R().ownProcess(pid);
+      },
+      log,
     });
+  } else {
+    await fullJourney(rec, restartDaemon);
   }
 
   // Cost of the whole run as Captain itself accounts it.
