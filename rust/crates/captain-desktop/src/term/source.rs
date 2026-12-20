@@ -17,8 +17,9 @@ pub enum Source {
     Run {
         id: String,
         conn: Arc<TerminalConnection>,
-        /// Takes the run over before keys go to it (`holder.rs`).
-        hold: Sender<Cmd>,
+        /// Takes the run over before keys go to it (`holder.rs`); `None` for a run the daemon
+        /// passes keys to directly (Captain's own terminal).
+        hold: Option<Sender<Cmd>>,
     },
     Local {
         pty: Arc<Mutex<Pty>>,
@@ -29,17 +30,40 @@ pub enum Source {
 }
 
 impl Source {
-    /// Attaches a daemon run. `run_id` must be a full id.
+    /// Attaches an agent's run. `run_id` must be a full id. The person's first key takes the run
+    /// over; leaving the pane hands it back.
     pub fn attach(
         opts: &ClientOptions,
         run_id: &str,
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Receiver<TermEvent>), String> {
+        Self::attach_run(opts, run_id, cols, rows, true)
+    }
+
+    /// Attaches Captain's own terminal, whose keys the daemon takes without a take-over (a
+    /// take-over would hold every agent message while the cursor sits in the pane).
+    pub fn attach_direct(
+        opts: &ClientOptions,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        Self::attach_run(opts, run_id, cols, rows, false)
+    }
+
+    fn attach_run(
+        opts: &ClientOptions,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+        take_over: bool,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
         let (conn, rx) = TerminalConnection::attach(opts, run_id, cols, rows)
             .map_err(|e| format!("{run_id}: {}", e.body.message))?;
         let conn = Arc::new(conn);
-        let hold = holder::spawn(opts.clone(), run_id.to_owned(), Arc::clone(&conn));
+        let hold =
+            take_over.then(|| holder::spawn(opts.clone(), run_id.to_owned(), Arc::clone(&conn)));
         Ok((
             Self::Run {
                 id: run_id.to_owned(),
@@ -105,9 +129,12 @@ impl Source {
 
     pub fn input(&self, bytes: &[u8]) {
         match self {
-            Self::Run { hold, .. } => {
+            Self::Run {
+                hold: Some(hold), ..
+            } => {
                 let _ = hold.send(Cmd::Input(bytes.to_vec()));
             }
+            Self::Run { conn, .. } => conn.input(bytes),
             Self::Local { pty } => {
                 let _ = pty
                     .lock()
@@ -120,7 +147,10 @@ impl Source {
 
     /// The person left the pane: hand an agent's run back so Captain's messages reach it again.
     pub fn release(&self) {
-        if let Self::Run { hold, .. } = self {
+        if let Self::Run {
+            hold: Some(hold), ..
+        } = self
+        {
             let _ = hold.send(Cmd::Release);
         }
     }
