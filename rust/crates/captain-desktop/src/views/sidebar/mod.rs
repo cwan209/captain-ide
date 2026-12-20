@@ -1,2 +1,8 @@
-//! Line H 侧栏. Declared ahead in `views/mod.rs` so lines never edit that file; the line
-//! fills this in.
+//! The left sidebar: Home, Needs you with its count, the main tasks with the current one unfolded,
+//! and the entries at the bottom. Platform-free state here; the GPUI view draws it.
+
+pub mod rows;
+pub mod unseen;
+
+#[cfg(test)]
+mod tests;
