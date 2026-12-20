@@ -101,7 +101,10 @@ async function pick(tui: PtyCapi, label: string): Promise<void> {
   const marked = (s: string): string => {
     const lines = s.split('\n');
     const top = lines.findIndex((l) => l.includes('┌ 操作'));
-    const line = top < 0 ? '' : (lines.slice(top + 1).find((l) => l.includes('│▸')) ?? '');
+    const box = top < 0 ? [] : lines.slice(top + 1);
+    const bottom = box.findIndex((l) => l.includes('└'));
+    // The ▸ can sit in the second column, so look anywhere inside the box.
+    const line = box.slice(0, bottom < 0 ? box.length : bottom).find((l) => l.includes('▸')) ?? '';
     // Only the marked item: in two columns the same line holds the other column's item too.
     return /▸(.*?)(?: {3,}|│|$)/.exec(line)?.[1] ?? '';
   };
