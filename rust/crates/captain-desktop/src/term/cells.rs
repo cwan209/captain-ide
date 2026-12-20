@@ -191,11 +191,7 @@ pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Mar
             if selection.is_some_and(|r| r.contains(at)) {
                 style.bg = p.selection;
             }
-            let ch = if cell.c == '\0' { ' ' } else { cell.c };
-            let mut text = ch.to_string();
-            if let Some(zw) = cell.zerowidth() {
-                text.extend(zw.iter());
-            }
+            let (ch, text) = cell_text(cell);
             if let Some(last) = runs.last_mut()
                 && joins_cluster(&last.text, ch)
             {
@@ -265,6 +261,16 @@ pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Mar
         ),
         scrolled: (offset, grid.history_size()),
     }
+}
+
+/// The cell's character (NUL drawn as a space) and its text with zero-width marks.
+fn cell_text(cell: &Cell) -> (char, String) {
+    let ch = if cell.c == '\0' { ' ' } else { cell.c };
+    let mut text = ch.to_string();
+    if let Some(zw) = cell.zerowidth() {
+        text.extend(zw.iter());
+    }
+    (ch, text)
 }
 
 fn cursor_view(screen: &Screen) -> CursorView {
