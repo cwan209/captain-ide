@@ -21,6 +21,9 @@ use crate::views::status::Status;
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
 
+/// How long a menu pick's outcome stays under the tasks.
+const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
+
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Sidebar {
     store: Entity<Store>,
@@ -73,10 +76,24 @@ impl Sidebar {
         })
     }
 
-    /// Shows how a menu pick went.
+    /// Shows how a menu pick went. It goes after a while (#604: it read as the task's state long
+    /// after the fact); a failure stays until the next pick.
     pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
-        self.notice = Some((text, failed));
+        self.notice = Some((text.clone(), failed));
         cx.notify();
+        if failed {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(t, _)| *t == text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The page moved to task `id`: select it, unfold its main task, and it is no longer news.
@@ -244,7 +261,7 @@ impl Sidebar {
                         .border_1()
                         .border_color(Tone::Border.hsla(cx))
                         .text_color(Tone::Muted.hsla(cx))
-                        .child("新"),
+                        .child("刚完成"),
                 );
             }
             let menu = Rc::new(ui_menu(d, n));
@@ -297,8 +314,8 @@ impl Render for Sidebar {
             .child(Self::entry(
                 "sidebar-needs-you",
                 "等你处理",
-                false,
-                Route::Home,
+                route == Route::NeedsYou,
+                Route::NeedsYou,
                 waiting,
                 cx,
             ))

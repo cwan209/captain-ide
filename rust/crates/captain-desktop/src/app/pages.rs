@@ -18,6 +18,7 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
         Route::Home => crate::views::home::view::page(window, cx),
         Route::Artifacts => crate::views::artifacts::view::page(route, window, cx),
         Route::Connectors => crate::views::connectors::view::page(route, window, cx),
+        Route::NeedsYou => crate::views::asks::page::page(window, cx),
         Route::NewTask => crate::views::newtask::page::page(route, window, cx),
         Route::Task { .. } => crate::views::task::page::page(route, window, cx),
         Route::Tree { .. } => crate::views::tree::page::page(route, window, cx),

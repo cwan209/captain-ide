@@ -36,7 +36,13 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.press(KEYS[1], cx));
     assert_eq!(app.route(cx), Route::task("t_root"));
     app.window(cx, |w, cx| w.click("needs-you", cx));
-    assert_eq!(app.route(cx), Route::Home);
+    assert_eq!(app.route(cx), Route::NeedsYou);
+    // Only the cards there: no task table, no Captain.
+    app.window(cx, |w, _| {
+        assert!(w.try_find("ask-a_1").is_some());
+        assert!(w.try_find("home-tasks").is_none());
+        assert!(w.try_find("captain-title").is_none());
+    });
     // No asks: no red counter. Disconnected: the reason shows, in grey.
     let mut d = support::sample();
     d.loose_asks.clear();

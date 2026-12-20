@@ -47,6 +47,8 @@ pub enum Route {
     /// Artifacts of every task (C).
     Artifacts,
     Connectors,
+    /// Only the Needs-you cards (H).
+    NeedsYou,
     /// ⌘N (N).
     NewTask,
     Settings,
@@ -82,6 +84,7 @@ impl Route {
             Self::Archive => "archive".into(),
             Self::Artifacts => "artifacts".into(),
             Self::Connectors => "connectors".into(),
+            Self::NeedsYou => "needs-you".into(),
             Self::NewTask => "new-task".into(),
             Self::Settings => "settings".into(),
             Self::Task { id, tab } => format!("task-{id}-{tab:?}").to_lowercase(),
@@ -115,6 +118,7 @@ impl Route {
             Self::Archive => fixed("归档", &mut out),
             Self::Artifacts => fixed("Artifacts", &mut out),
             Self::Connectors => fixed("连接器", &mut out),
+            Self::NeedsYou => fixed("等你处理", &mut out),
             Self::NewTask => fixed("新任务", &mut out),
             Self::Settings => fixed("设置", &mut out),
             Self::Task { id, .. } | Self::Tree { id } => {

@@ -6,4 +6,6 @@ pub mod keys;
 pub mod wording;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod page;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;
