@@ -1,0 +1,128 @@
+//! Helpers for headless UI tests of the app (every page line uses these): open the real frame on
+//! a fake store with fixed data, then drive it with gpui-kit's test events.
+//!
+//! ```ignore
+//! mod support;
+//! let app = support::open(cx, support::sample());
+//! app.window(cx, |w, cx| w.click("needs-you", cx));
+//! assert_eq!(app.route(cx), Route::Home);
+//! ```
+#![allow(
+    dead_code,
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::unused_self
+)]
+
+use captain_desktop::app::frame::Frame;
+use captain_desktop::app::nav;
+use captain_desktop::app::routes::Route;
+use captain_desktop::store::model::{Ask, Data, Node};
+use captain_desktop::store::{FakeCall, Store};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AppContext as _, Context, Entity, MouseButton, TestAppContext, Window, WindowHandle,
+    base::Root, px, size,
+};
+
+pub struct TestApp {
+    pub handle: WindowHandle<Root>,
+    pub frame: Entity<Frame>,
+    pub store: Entity<Store>,
+}
+
+/// Opens the frame at 1280×820 on a fake store holding `data`.
+pub fn open(cx: &mut TestAppContext, data: Data) -> TestApp {
+    cx.update(gpui_kit::init);
+    let shell = cx.update(|cx| nav::install(|_| Store::fake(data), cx));
+    let mut frame = None;
+    let handle = cx.open_window(
+        size(px(1280.), px(820.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| Frame::new(window, cx));
+            frame = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    cx.run_until_parked();
+    TestApp {
+        handle,
+        frame: frame.expect("the window ran its builder"),
+        store: shell.store,
+    }
+}
+
+impl TestApp {
+    /// Runs `f` against the window after a fresh frame, then lets effects settle.
+    pub fn window<R>(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut Window, &mut gpui_kit::App) -> R,
+    ) -> R {
+        let out = cx
+            .update_window(self.handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                f(window, cx)
+            })
+            .expect("window open");
+        cx.run_until_parked();
+        out
+    }
+
+    pub fn route(&self, cx: &mut TestAppContext) -> Route {
+        cx.update(|cx| nav::navigator(cx).read(cx).current().clone())
+    }
+
+    pub fn go(&self, cx: &mut TestAppContext, to: Route) {
+        cx.update(|cx| nav::go(to, cx));
+        cx.run_until_parked();
+    }
+
+    pub fn set_data(&self, cx: &mut TestAppContext, data: Data) {
+        cx.update(|cx| self.store.update(cx, |s, cx| s.set_data(data, cx)));
+        cx.run_until_parked();
+    }
+
+    pub fn calls(&self, cx: &mut TestAppContext) -> Vec<FakeCall> {
+        cx.update(|cx| self.store.read(cx).fake_calls())
+    }
+}
+
+/// Clicks the element whose accessibility label is `label` (menu items have no ids).
+pub fn click_label(window: &mut Window, label: &str, cx: &mut gpui_kit::App) {
+    let at = window.find_by_label(label).bounds().center();
+    window.pointer_down(at, MouseButton::Left, cx);
+    window.pointer_up(at, MouseButton::Left, cx);
+}
+
+pub fn node(id: &str, parent: Option<&str>, title: &str, state: &str) -> Node {
+    Node {
+        id: id.into(),
+        title: title.into(),
+        parent_id: parent.map(Into::into),
+        display_state: state.into(),
+        ..Node::default()
+    }
+}
+
+/// A small connected tree: one main task with two children, one ask waiting on the person.
+pub fn sample() -> Data {
+    Data {
+        nodes: vec![
+            node("t_root", None, "重写登录流程", "running"),
+            node("t_a", Some("t_root"), "加重试", "running"),
+            node("t_b", Some("t_root"), "写测试", "todo"),
+        ],
+        loose_asks: vec![Ask {
+            id: "a_1".into(),
+            task_id: Some("t_a".into()),
+            kind: "permission".into(),
+            body: "允许运行 cargo test？".into(),
+            state: "open".into(),
+            ..Ask::default()
+        }],
+        connected: true,
+        loaded: true,
+        ..Data::default()
+    }
+}

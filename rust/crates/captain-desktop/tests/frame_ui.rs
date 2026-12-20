@@ -1,0 +1,116 @@
+//! Headless tests of the app frame and the shared menu: real events through GPUI's test platform.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use std::rc::Rc;
+
+use captain_desktop::app::nav::KEYS;
+use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::ui::menu::{Menu, MenuExt as _};
+use gpui_kit::prelude::*;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{Context, TestAppContext, TestSupportExt as _, Window, base::Root, div, px, size};
+
+#[gpui_kit::test]
+fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_a".into(),
+            tab: TaskTab::Plan,
+        },
+    );
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("crumb-1").label(), Some("重写登录流程"));
+        assert_eq!(w.find("needs-you").label(), Some("等你处理 1"));
+    });
+    // The parent crumb opens the parent's page.
+    app.window(cx, |w, cx| w.click("crumb-1", cx));
+    assert_eq!(app.route(cx), Route::task("t_root"));
+    // ⌘0 (ctrl-0 off macOS) is Home from anywhere; ⌘[ goes back.
+    app.window(cx, |w, cx| w.press(KEYS[0], cx));
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, cx| w.press(KEYS[1], cx));
+    assert_eq!(app.route(cx), Route::task("t_root"));
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    assert_eq!(app.route(cx), Route::Home);
+    // No asks: no red counter. Disconnected: the reason shows, in grey.
+    let mut d = support::sample();
+    d.loose_asks.clear();
+    d.connected = false;
+    d.error = Some("captaind is not running".into());
+    app.set_data(cx, d);
+    app.window(cx, |w, _| {
+        assert!(w.try_find("needs-you").is_none());
+        assert_eq!(
+            w.find("connection").label(),
+            Some("未连接：captaind is not running")
+        );
+    });
+}
+
+struct Row {
+    picked: Vec<&'static str>,
+}
+
+impl Render for Row {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = Rc::new(
+            Menu::new()
+                .item("stop", "停止", Some('s'))
+                .separator()
+                .item("delete", "删除", Some('d'))
+                .confirm("确定删除？"),
+        );
+        let this = cx.entity().downgrade();
+        div().size_full().child(
+            div()
+                .id("row")
+                .test_support()
+                .w(px(200.))
+                .h(px(30.))
+                .child("任务行")
+                .captain_menu(
+                    menu,
+                    Rc::new(move |id, _, cx| {
+                        let _ = this.update(cx, |r, _| r.picked.push(id));
+                    }),
+                ),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn menu_items_run_by_click_and_by_key(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut row = None;
+    let handle = cx.open_window(
+        size(px(600.), px(400.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|_| Row { picked: Vec::new() });
+            row = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let row = row.unwrap();
+    cx.run_until_parked();
+    let mut act = |f: &dyn Fn(&mut Window, &mut gpui_kit::App)| {
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            f(w, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    act(&|w, cx| w.right_click("row", cx));
+    act(&|w, cx| support::click_label(w, "停止", cx));
+    // The key works while the menu is open, and a confirm item asks first.
+    act(&|w, cx| w.right_click("row", cx));
+    act(&|w, cx| w.press("d", cx));
+    act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_some()));
+    act(&|w, cx| w.press("enter", cx));
+    cx.update(|cx| assert_eq!(row.read(cx).picked, ["stop", "delete"]));
+}
