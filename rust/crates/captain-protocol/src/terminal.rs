@@ -20,10 +20,13 @@ pub enum TerminalFrameType {
     Lagged = 6,
     /// daemon → client: the run ended. Payload is UTF-8 JSON `{state, exitCode}`.
     Ended = 7,
+    /// client → daemon (1.26.0), after an attach with `credit`: u32 BE bytes the client is done
+    /// with and may be sent again.
+    Credit = 8,
 }
 
 impl TerminalFrameType {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Snapshot,
         Self::Output,
         Self::Input,
@@ -31,6 +34,7 @@ impl TerminalFrameType {
         Self::Detach,
         Self::Lagged,
         Self::Ended,
+        Self::Credit,
     ];
 
     #[must_use]
@@ -43,6 +47,7 @@ impl TerminalFrameType {
             Self::Detach => "detach",
             Self::Lagged => "lagged",
             Self::Ended => "ended",
+            Self::Credit => "credit",
         }
     }
 
@@ -78,6 +83,23 @@ pub fn encode_resize(cols: u16, rows: u16) -> Vec<u8> {
     out.extend_from_slice(&cols.to_be_bytes());
     out.extend_from_slice(&rows.to_be_bytes());
     out
+}
+
+#[must_use]
+pub fn encode_credit(bytes: u32) -> Vec<u8> {
+    let mut out = vec![TerminalFrameType::Credit as u8, 0, 0, 0, 4];
+    out.extend_from_slice(&bytes.to_be_bytes());
+    out
+}
+
+pub fn decode_credit(payload: &[u8]) -> Result<u32, CaptainError> {
+    match payload {
+        [a, b, c, d] => Ok(u32::from_be_bytes([*a, *b, *c, *d])),
+        _ => Err(CaptainError::new(
+            ErrorCode::Validation,
+            "credit payload must be 4 bytes",
+        )),
+    }
 }
 
 pub fn decode_resize(payload: &[u8]) -> Result<(u16, u16), CaptainError> {
@@ -136,12 +158,15 @@ mod tests {
             encode_terminal_frame(TerminalFrameType::Output, "中文\x1b[0m".as_bytes()).unwrap();
         bytes.extend(encode_resize(120, 40));
         bytes.extend(encode_terminal_frame(TerminalFrameType::Detach, &[]).unwrap());
+        bytes.extend(encode_credit(70_000));
         let mut d = TerminalFrameDecoder::default();
         let mut got = Vec::new();
         for b in &bytes {
             got.extend(d.push(&[*b]).unwrap());
         }
-        assert_eq!(got.len(), 3);
+        assert_eq!(got.len(), 4);
+        assert_eq!(decode_credit(&got[3].payload).unwrap(), 70_000);
+        assert!(decode_credit(&[1, 2]).is_err());
         assert_eq!(got[0].payload, "中文\x1b[0m".as_bytes());
         assert_eq!(decode_resize(&got[1].payload).unwrap(), (120, 40));
         assert_eq!(got[2].kind, TerminalFrameType::Detach);
