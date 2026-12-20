@@ -43,6 +43,12 @@ impl Home {
             cx.observe(&store, |_, _, cx| cx.notify()),
             // "放大" gives Captain the whole page.
             cx.observe(&captain, |_, _, cx| cx.notify()),
+            // Coming back to Home gives the cards the keys again.
+            cx.observe_in(&nav::navigator(cx), window, |this, nav, window, cx| {
+                if *nav.read(cx).current() == Route::Home {
+                    window.focus(&this.cards.read(cx).focus_handle(cx), cx);
+                }
+            }),
         ];
         Self {
             store,

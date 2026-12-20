@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Entity, SharedString, Subscription, TestSupportExt as _, Window, div};
 use serde_json::json;
 
-use super::title::{State, title};
+use super::title::{State, empty_text, title};
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::model::Data;
@@ -93,18 +93,16 @@ impl CaptainPanel {
         if text.is_empty() {
             return;
         }
-        let Some(run) = captain_run(self.store.read(cx).data()) else {
-            self.notice = Some(("Captain 没在运行，发不出去".into(), true));
-            cx.notify();
-            return;
+        // A live Captain gets the words in its terminal; with none, captain.send starts one.
+        let (method, params) = match captain_run(self.store.read(cx).data()) {
+            Some(run) => ("run.send", json!({"id": run, "text": text})),
+            None => ("captain.send", json!({"text": text})),
         };
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
-        let task = self.store.read(cx).call(
-            "run.send",
-            &json!({"id": run, "text": text}),
-            &CallOptions::default(),
-            cx,
-        );
+        let task = self
+            .store
+            .read(cx)
+            .call(method, &params, &CallOptions::default(), cx);
         cx.spawn(async move |this, cx| {
             let reply = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -125,15 +123,18 @@ impl Render for CaptainPanel {
             State::Off => "· 未启动",
         };
         let heading = format!("Captain {state}");
+        let empty = empty_text(self.store.read(cx).data());
         let body = self.pane.as_ref().map_or_else(
             || {
                 div()
                     .id("captain-none")
+                    .test_support()
+                    .aria_label(SharedString::from(empty.clone()))
                     .flex_1()
                     .p_3()
                     .text_sm()
                     .text_color(Tone::Muted.hsla(cx))
-                    .child("Captain 没在运行。captaind 起来后它会自己启动。")
+                    .child(empty)
                     .into_any_element()
             },
             |(_, pane)| {
