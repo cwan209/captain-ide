@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use captain_client::CallOptions;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, App, Context, Entity, SharedString, Subscription, TestSupportExt as _, WeakEntity,
@@ -18,14 +17,14 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Changed;
 use crate::ui::menu::Pick;
 use crate::ui::tone::Tone;
-use crate::views::call::failed;
 use crate::views::task::menu::Item;
-use crate::views::task::menu::calls::{self, Action, Call};
+use crate::views::task::menu::calls::{self, Action};
+use crate::views::task::run;
 
 pub struct TreePage {
     view: Entity<TreeView>,
-    /// The last menu result, and whether it failed.
-    notice: Option<(String, bool)>,
+    /// The last menu result and its tone.
+    notice: Option<(String, Tone)>,
     _subs: Vec<Subscription>,
 }
 
@@ -85,14 +84,14 @@ impl TreePage {
         &self.view
     }
 
-    fn set_notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
-        self.notice = Some((text, error));
+    fn set_notice(&mut self, notice: (String, Tone), cx: &mut Context<Self>) {
+        self.notice = Some(notice);
         cx.notify();
     }
 }
 
-/// What a picked menu entry does: daemon calls run here in order and stop at the first failure;
-/// a form, a picker or the trial tab open on the task page, which owns them.
+/// What a picked menu entry does: daemon calls go through line P's shared runner;
+/// a form, a picker, the browser or the trial tab open on the task page.
 fn run_item(page: &WeakEntity<TreePage>, task: &str, item: &'static str, cx: &mut App) {
     let store = nav::store(cx);
     let data = store.read(cx).data().clone();
@@ -100,8 +99,18 @@ fn run_item(page: &WeakEntity<TreePage>, task: &str, item: &'static str, cx: &mu
         return;
     };
     match calls::action(&data, n, item) {
-        Action::Calls(list) => run_calls(page.clone(), item.label(), list, cx),
-        Action::Form(_) | Action::Pick(_) => nav::go(Route::task(task), cx),
+        Action::Calls(list) => {
+            let task = run::run(&store, list, cx);
+            let page = page.clone();
+            cx.spawn(async move |cx| {
+                if let Some(notice) = task.await {
+                    let _ = page.update(cx, |p, cx| p.set_notice(notice, cx));
+                }
+            })
+            .detach();
+        }
+        // The task page owns forms, pickers and the browser entry.
+        Action::Form(_) | Action::Pick(_) | Action::OpenBrowser => nav::go(Route::task(task), cx),
         Action::OpenTrial => nav::go(
             Route::Task {
                 id: task.to_owned(),
@@ -113,38 +122,9 @@ fn run_item(page: &WeakEntity<TreePage>, task: &str, item: &'static str, cx: &mu
     }
 }
 
-fn run_calls(page: WeakEntity<TreePage>, label: &'static str, calls: Vec<Call>, cx: &mut App) {
-    let store = nav::store(cx);
-    cx.spawn(async move |cx| {
-        let mut outcome = None;
-        for c in calls {
-            let opts = CallOptions {
-                confirmed: c.confirmed,
-                dry_run: c.dry_run,
-                ..CallOptions::default()
-            };
-            let task = cx.update(|cx| store.read(cx).call(c.method, &c.params, &opts, cx));
-            match task.await {
-                Ok(_) => outcome = Some((c.ok.clone(), false)),
-                Err(e) if c.tolerate.is_some_and(|t| e.body.message.contains(t)) => {
-                    outcome = Some((c.ok.clone(), false));
-                }
-                Err(e) => {
-                    outcome = Some((failed(label, &e), true));
-                    break;
-                }
-            }
-        }
-        if let Some((text, error)) = outcome {
-            let _ = page.update(cx, |p, cx| p.set_notice(text, error, cx));
-        }
-    })
-    .detach();
-}
-
 impl Render for TreePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let notice = self.notice.clone().map(|(text, error)| {
+        let notice = self.notice.clone().map(|(text, tone)| {
             div()
                 .id("tree-notice")
                 .test_support()
@@ -152,7 +132,7 @@ impl Render for TreePage {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .text_color(if error { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                .text_color(tone.hsla(cx))
                 .child(text)
         });
         div()
