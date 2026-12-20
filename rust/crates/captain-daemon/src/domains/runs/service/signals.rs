@@ -89,14 +89,15 @@ impl Runs {
                 ts: at.clone(),
                 event: event.clone(),
             });
-            if let AgentEvent::UserInput { text, .. } = event {
-                self.took_input(&id, text);
+            if let AgentEvent::UserInput { text, mid_turn, .. } = event {
+                self.took_input(&id, text, *mid_turn);
             }
             if let AgentEvent::TurnEnded {
                 background_work, ..
             } = event
             {
                 self.note_turn_end(&id, *background_work, &at);
+                self.queue_used(&id);
                 if let Some(me) = self.me() {
                     let id = id.clone();
                     tokio::spawn(async move { me.on_turn_end_network(&id).await });
