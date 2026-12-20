@@ -220,6 +220,23 @@ impl Tasks {
             Some(pid) => Some(self.phase_of(pid)?),
             None => None,
         };
+        // Under a draft, work is part of a plan nobody approved yet: an approved subtask there ran
+        // at once (desktop acceptance 12/20, a leader refused plan.approve went round it this way).
+        if parent_phase == Some(TaskPhase::Draft)
+            && p.phase == Some(TaskPhase::Approved)
+            && let Some(pid) = &p.parent_id
+        {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                format!(
+                    "task {} is a draft: a subtask under it is part of a plan the person has not approved",
+                    short_id(pid)
+                ),
+            )
+            .with_hint(
+                "leave --phase off (the subtask joins the draft); the plan runs once the person approves it",
+            ));
+        }
         if !call.opts.dry_run {
             let draft =
                 p.option == Some(true) || p.phase.or(parent_phase) == Some(TaskPhase::Draft);
@@ -316,13 +333,13 @@ impl Tasks {
         if picking && task.parent_id.as_deref() == Some(own.as_str()) {
             return Err(forbidden(
                 "plan.pick: the options for your own task are the user\u{2019}s to pick",
-                "ask the user (capi ask new) to pick one",
+                "ask the person to pick one: capi ask create \"<question>\" --route-to user",
             ));
         }
         if !picking && task.id == own {
             return Err(forbidden(
                 "plan.approve: a leader approves drafts below its task, not its own plan",
-                "ask the user (capi ask new) to approve this plan",
+                "ask the person to approve it: capi ask create \"<question>\" --route-to user",
             ));
         }
         Ok(())
