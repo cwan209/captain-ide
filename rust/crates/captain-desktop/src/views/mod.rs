@@ -2,6 +2,7 @@
 //! data layer is platform-free so Linux CI tests it, its GPUI view builds where `app` does.
 
 pub mod archive;
+pub mod artifacts;
 pub mod asks;
 pub mod call;
 pub mod captain;
