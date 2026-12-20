@@ -21,7 +21,7 @@ pub enum Evidence {
 pub struct Detail {
     pub title: String,
     pub status: Status,
-    /// `PASS 2/2 · 草稿 · worker · sonnet · high · 大小 M · 1/3 · $0.25 · 仓库 x`.
+    /// `PASS 2/2 · 草稿 · sonnet · high · 大小 M · 1/3 · $0.25 · 仓库 x`.
     pub meta: String,
     /// `批次 2 · 关键`, for a subtask the scheduler placed.
     pub wave: Option<String>,
@@ -29,7 +29,8 @@ pub struct Detail {
     pub waits: Vec<String>,
     pub holds: Vec<String>,
     pub evidence: Option<(Evidence, String)>,
-    /// `worker · sonnet · working`, plus whether the person has its keyboard.
+    /// `执行者 · sonnet`, plus whether the person has its keyboard. Its state is the status's
+    /// (#599: one state word per thing).
     pub run: Option<String>,
     pub cost: Option<String>,
     /// A draft's alternative splits waiting for a pick.
@@ -64,6 +65,18 @@ fn checking(d: &Data, n: &Node, plan: bool) -> bool {
     })
 }
 
+/// The agent's role as the person reads it.
+#[must_use]
+pub fn role_name(role: &str) -> &str {
+    match role {
+        "leader" => "负责人",
+        "worker" => "执行者",
+        "verifier" => "验收者",
+        "captain" => "Captain",
+        other => other,
+    }
+}
+
 /// `PASS 2/2`, `FAIL 1/3 检查`, or the void wording.
 fn verdict(d: &Data, n: &Node) -> Option<String> {
     if voided(d, &n.id) {
@@ -89,27 +102,19 @@ pub fn meta(d: &Data, n: &Node) -> String {
         return format!("方案 · {}", n.brief.lines().next().unwrap_or(""));
     }
     let mut parts: Vec<String> = Vec::new();
-    if checking(d, n, false) {
-        parts.push("验证中…".into());
-    } else if checking(d, n, true) {
-        parts.push("计划检查中…".into());
-    } else if let Some(v) = verdict(d, n) {
+    // A running check is the status's word (验收中) and the evidence line's, not the meta's.
+    if !checking(d, n, false)
+        && !checking(d, n, true)
+        && let Some(v) = verdict(d, n)
+    {
         parts.push(v);
     }
     if n.phase == "draft" {
         parts.push("草稿".into());
     }
-    // With a run, its own model stands in for the planned one.
-    match d.run_of(n) {
-        Some(r) => {
-            parts.push(if is_plan_check(r) {
-                "计划检查".into()
-            } else {
-                r.role.clone()
-            });
-            parts.push(r.model.clone());
-        }
-        None => parts.extend(n.model.clone()),
+    // With a run, the run line names its agent and model; without, the planned model.
+    if d.run_of(n).is_none() {
+        parts.extend(n.model.clone());
     }
     parts.extend(n.effort.clone());
     if let Some(s) = &n.size {
@@ -157,7 +162,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     let title_of = |id: &str| d.node(id).map_or("?".to_owned(), |x| x.title.clone());
     // While a check runs the old verdict is hidden, so it is never read as the new one.
     let evidence = if checking(d, n, false) {
-        Some((Evidence::Checking, "检查中…（verifier 在验收）".to_owned()))
+        Some((Evidence::Checking, "验收中…".to_owned()))
     } else if checking(d, n, true) {
         Some((
             Evidence::Checking,
@@ -170,18 +175,19 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         })
     };
     let run = d.run_of(n).map(|r| {
-        let state = if is_live(r) {
-            r.state.as_str()
-        } else {
-            "已结束"
-        };
+        let state = if is_live(r) { "" } else { " · 已结束" };
         // Taken over = keys go to its terminal, not to Captain (#250).
         let mine = if r.taken_over && is_live(r) {
             " · 你在它的终端里"
         } else {
             ""
         };
-        format!("{} · {} · {state}{mine}", r.role, r.model)
+        let who = if is_plan_check(r) {
+            "计划检查"
+        } else {
+            role_name(&r.role)
+        };
+        format!("{who} · {}{state}{mine}", r.model)
     });
     Detail {
         title: n.title.clone(),
