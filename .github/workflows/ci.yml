@@ -199,24 +199,6 @@ jobs:
         }
         if (!ok) process.exit(1);
 
-  e2e:
-    # Stopped (Luke 12/20: only the CLI and the desktop app are maintained; this was the web UI on a
-    # mock Transport). Kept as a skipped job only because `e2e` is still a required check on main;
-    # delete it once branch protection drops it.
-    if: false
-    runs-on: ubuntu-latest
-    steps:
-      - run: 'true'
-
-  blackbox:
-    # Stopped (Luke 12/20): the TS daemon's black-box run; the TS daemon is frozen and replaced by the
-    # Rust one (blackbox-rust below). Kept as a skipped job only because `blackbox` is still a required
-    # check on main; delete it once branch protection drops it.
-    if: false
-    runs-on: ubuntu-latest
-    steps:
-      - run: 'true'
-
   blackbox-rust-shard:
     # Milestone B (docs/proposals/V2-RUST.md §12.4): the whole black-box suite against the Rust daemon
     # (`capi daemon run`) with the Rust `capi`. This is the v2 spec; without it a Rust PR can regress

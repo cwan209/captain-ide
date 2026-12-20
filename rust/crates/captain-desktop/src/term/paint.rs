@@ -59,6 +59,15 @@ fn cell_size(window: &Window) -> Size<Pixels> {
     size(w, px(h))
 }
 
+/// Smaller than this, the pane is still being laid out: no attach, no resize.
+const MIN_COLS: u16 = 20;
+const MIN_ROWS: u16 = 4;
+
+#[must_use]
+const fn usable(cols: u16, rows: u16) -> bool {
+    cols >= MIN_COLS && rows >= MIN_ROWS
+}
+
 /// Fits the screen to the bounds (resizing the program's pty when the cell count changed) and reads
 /// the frame to paint.
 pub fn prepaint(
@@ -80,8 +89,14 @@ pub fn prepaint(
         fit(bounds.size.width, cell.width).max(2),
         fit(bounds.size.height, cell.height),
     );
-    sh.connect_at(cols, rows);
-    if sh.screen.size() != (cols, rows) {
+    // A first layout can hand the pane a sliver (a tab not yet shown, a flex row before it grows).
+    // Attaching or resizing at that size shrinks the run's own pty and screen, which every client
+    // shares: a quiet program then shows nothing until it prints again (#562).
+    let usable = usable(cols, rows);
+    if usable {
+        sh.connect_at(cols, rows);
+    }
+    if usable && sh.screen.size() != (cols, rows) {
         sh.screen.resize(cols, rows);
         if let Some(s) = &sh.source {
             s.resize(cols, rows);
