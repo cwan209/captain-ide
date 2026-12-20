@@ -84,6 +84,13 @@ impl PlanPage {
         page
     }
 
+    /// Lets ⌘↵ work as soon as the page shows: a page reached from a card's 去计划页 had no focus
+    /// anywhere (#649).
+    #[must_use]
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     /// The rendered PLAN.md, for tests and driver scripts that place the pointer on its text.
     #[must_use]
     pub fn text(&self) -> &Entity<TextViewState> {
@@ -293,6 +300,7 @@ impl Render for PlanPage {
         self.paint_highlights(cx);
         v_flex()
             .id("plan-page")
+            .test_support()
             .track_focus(&self.focus)
             .on_mouse_down(
                 gpui_kit::MouseButton::Left,

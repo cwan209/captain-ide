@@ -221,3 +221,21 @@ fn coming_back_shows_the_task_not_the_child_seen_last(cx: &mut TestAppContext) {
         title(&app, cx)
     );
 }
+
+#[gpui_kit::test]
+fn the_plan_tab_takes_focus_so_cmd_enter_works(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let plan = Route::Task {
+        id: "t_b".into(),
+        tab: TaskTab::Plan,
+    };
+    app.go(cx, plan.clone());
+    let focused = |app: &support::TestApp, cx: &mut TestAppContext| {
+        app.window(cx, |w, _| w.find("plan-page").focused())
+    };
+    assert_eq!(focused(&app, cx), Some(true));
+    // Away to 工作区 and back: the tab takes focus again.
+    app.window(cx, |w, cx| w.click("tab-work", cx));
+    app.window(cx, |w, cx| w.click("tab-plan", cx));
+    assert_eq!(focused(&app, cx), Some(true));
+}

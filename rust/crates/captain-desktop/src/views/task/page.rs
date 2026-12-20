@@ -64,6 +64,8 @@ struct Tabs {
     trial: Option<Entity<TrialPage>>,
     trial_on: Option<String>,
     code: Option<Entity<CodeView>>,
+    /// The plan tab took focus since it was last switched to.
+    plan_focused: bool,
 }
 
 /// The box under the terminal. Claude's own `›` prompt is right above it, so it says what it is
@@ -506,8 +508,13 @@ impl TaskPage {
                 let v = self
                     .tabs
                     .plan
-                    .get_or_insert_with(|| cx.new(|cx| PlanPage::new(root, window, cx)));
-                v.clone().into_any_element()
+                    .get_or_insert_with(|| cx.new(|cx| PlanPage::new(root, window, cx)))
+                    .clone();
+                if !std::mem::replace(&mut self.tabs.plan_focused, true) {
+                    let focus = v.read(cx).focus_handle();
+                    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                }
+                v.into_any_element()
             }
             TaskTab::Code => {
                 let v = self
@@ -678,6 +685,9 @@ impl TaskPage {
 
 impl Render for TaskPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tab != TaskTab::Plan {
+            self.tabs.plan_focused = false;
+        }
         let body = match self.tab {
             TaskTab::Work => self.work(cx).into_any_element(),
             tab => self.other_tab(tab, window, cx),

@@ -65,7 +65,14 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
             None => {
                 for (i, ch) in raw.char_indices() {
                     let at = src + i;
-                    if ch.is_ascii_punctuation() && plain.iter().any(|r| r.contains(&at)) {
+                    let inside = plain.iter().any(|r| r.contains(&at));
+                    // A line break inside the text stays a line break (a `\` before it is
+                    // Markdown's hard break), so numbered criteria keep one per line (#650).
+                    let hard_break = ch == '\n'
+                        && inside
+                        && !md[..at].ends_with('\n')
+                        && md[at + 1..].chars().next().is_some_and(|c| c != '\n');
+                    if (ch.is_ascii_punctuation() && inside) || hard_break {
                         out.swaps.push(Swap {
                             src: at,
                             src_len: 0,
@@ -237,6 +244,22 @@ mod tests {
         let quote = at..at + "**粗体**".len();
         let on_page = s.range_to_shown(&quote);
         assert_eq!(s.range_to_source(&on_page), quote);
+    }
+
+    #[test]
+    fn line_breaks_in_plain_text_stay_line_breaks() {
+        let md = "验收：\n1. 能登录\n2. 能退出\n\n下一段\n";
+        let field = 0..md.find("\n\n").unwrap_or_default();
+        let s = shown_plain(md, std::slice::from_ref(&field));
+        assert_eq!(s.text, "验收：\\\n1\\. 能登录\\\n2\\. 能退出\n\n下一段\n");
+        for (i, ch) in md[field.clone()].char_indices() {
+            let src = field.start + i;
+            assert_eq!(
+                s.text[s.to_shown(src)..].chars().next(),
+                Some(ch),
+                "at {src}"
+            );
+        }
     }
 
     #[test]
