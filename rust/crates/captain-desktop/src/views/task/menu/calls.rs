@@ -215,7 +215,7 @@ pub fn ui_menu(d: &Data, n: &Node) -> UiMenu {
             .item(e.item.id(), e.item.label(), Some(e.item.key()))
             .disabled(e.disabled.is_some());
         if let Some(c) = confirm(d, n, e.item) {
-            m = m.confirm(c.text);
+            m = m.confirm_with(c.text, c.button);
         }
     }
     m

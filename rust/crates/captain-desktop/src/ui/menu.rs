@@ -14,6 +14,8 @@ pub struct Item {
     pub disabled: bool,
     /// Asks "确定要…？" before the handler runs (delete, cancel, reset).
     pub confirm: Option<String>,
+    /// The confirm dialog's OK button ("彻底删除"); the item's label when unset.
+    pub confirm_button: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +43,7 @@ impl Menu {
             key: key.map(|k| k.to_ascii_lowercase()),
             disabled: false,
             confirm: None,
+            confirm_button: None,
         }));
         self
     }
@@ -50,6 +53,16 @@ impl Menu {
     pub fn confirm(mut self, question: impl Into<String>) -> Self {
         if let Some(Entry::Item(i)) = self.entries.last_mut() {
             i.confirm = Some(question.into());
+        }
+        self
+    }
+
+    /// The last item asks `question`, and its OK button says `button`.
+    #[must_use]
+    pub fn confirm_with(mut self, question: impl Into<String>, button: impl Into<String>) -> Self {
+        if let Some(Entry::Item(i)) = self.entries.last_mut() {
+            i.confirm = Some(question.into());
+            i.confirm_button = Some(button.into());
         }
         self
     }
@@ -127,7 +140,11 @@ mod attach {
         };
         let (id, pick) = (item.id, Rc::clone(pick));
         // The OK button repeats the entry ("停止 run"), so the person reads what they confirm.
-        let ok = SharedString::from(item.label.clone());
+        let ok = SharedString::from(
+            item.confirm_button
+                .clone()
+                .unwrap_or_else(|| item.label.clone()),
+        );
         window.open_alert_dialog(cx, move |alert, _, _| {
             let pick = Rc::clone(&pick);
             alert
