@@ -7,7 +7,7 @@ mod support;
 
 use captain_desktop::app::nav;
 use captain_desktop::app::routes::{Route, TaskTab};
-use captain_desktop::store::model::{Ask, Data};
+use captain_desktop::store::model::{Ask, Data, Run};
 use captain_desktop::store::{FakeCall, Store};
 use captain_desktop::views::asks::view::Cards;
 use gpui_kit::test::TestWindowExt as _;
@@ -139,4 +139,49 @@ fn keys_answer_the_current_card_and_allow_needs_two_presses(cx: &mut TestAppCont
         calls.last().map(|c| c.params.clone()),
         Some(json!({"id": "a_9", "decision": "allow"}))
     );
+}
+
+#[gpui_kit::test]
+fn a_multiple_choice_question_shows_its_text_and_opens_the_terminal(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_q".into(),
+        task_id: Some("t_root".into()),
+        run_id: Some("r_q".into()),
+        kind: "permission".into(),
+        body: "AskUserQuestion\n\n{\"questions\": [{\"question\": \"用哪个数据库？\", \"options\": [{\"label\": \"PostgreSQL\"}]}]}".into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    data.runs.insert(
+        "r_q".into(),
+        Run {
+            id: "r_q".into(),
+            agent_status: Some("blocked".into()),
+            agent_status_kind: Some("question".into()),
+            ..Run::default()
+        },
+    );
+    let app = open(cx, data);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("ask-a_q").label(),
+            Some("问题，去终端回答 · 重写登录流程")
+        );
+        let body = w
+            .find("ask-a_q-body")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(body.starts_with("用哪个数据库？"), "{body}");
+        assert!(!body.contains('{'), "{body}");
+    });
+    app.window(cx, |w, cx| w.click("ask-a_q-0", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        (calls[0].method.as_str(), &calls[0].params),
+        ("run.takeover", &json!({"id": "r_q", "on": true}))
+    );
+    let route = cx.update(|cx| nav::navigator(cx).read(cx).current().clone());
+    assert_eq!(route, Route::task("t_root"));
 }

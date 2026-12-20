@@ -113,3 +113,21 @@ fn approve_refusal_names_each_node() {
         "计划检查失败：stale"
     );
 }
+
+#[test]
+fn a_deadlock_refusal_is_in_words_with_titles() {
+    let a = action("移动", "已移动", "task.move", json!({}));
+    let e = CaptainError::new(
+        ErrorCode::Validation,
+        r#"this move would deadlock with the task tree: "写测试", "部署" could never start"#,
+    );
+    assert_eq!(
+        refusal(&a, &e),
+        "移动失败：会卡死，「写测试」「部署」永远开始不了（上级要等子任务都做完，子任务就不能再等上级）"
+    );
+    let bare = CaptainError::new(
+        ErrorCode::Validation,
+        "this move would deadlock with the task tree: t_1 could never start",
+    );
+    assert!(refusal(&a, &bare).starts_with("移动失败：会卡死，有任务永远开始不了"));
+}

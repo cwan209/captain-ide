@@ -35,14 +35,14 @@ interface Diff {
   note: string | null;
 }
 
-async function doneTrial(w: World): Promise<{ task: Task; id: string }> {
+async function doneTrial(w: World, phase = 'approved'): Promise<{ task: Task; id: string }> {
   writeFileSync(
     join(w.home, 'config.json'),
     JSON.stringify({ verify: { commands: ['test -f work.txt'] } }),
   );
   const { task } = await w.capJson<{
     task: Task;
-  }>`task new ${'Add a greeting'} --brief ${'write work.txt'} --acceptance ${'work.txt exists'} --size ${'M'}`;
+  }>`task new ${'Add a greeting'} --brief ${'write work.txt'} --acceptance ${'work.txt exists'} --size ${'M'} --phase ${phase}`;
   const started = await w.capJson<{
     trial: { id: string } | null;
   }>`trial start ${task.id} --variants ${'sonnet:medium,haiku:high'} --budget ${'2'} --verifier ${'opus'}`;
@@ -244,5 +244,19 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout
     expect(existsSync(`${own}-try-1`)).toBe(false);
     expect(existsSync(`${own}-try-2`)).toBe(false);
     expect(branches(w)).toEqual([]);
+  });
+
+  test('a pass picked on a draft task takes it out of draft', async () => {
+    // Desktop acceptance 12/20 (line E): the task was done but still showed as a draft.
+    const w = await world({
+      agents: { worker: 'trial-work', verifier: 'verify-pass' },
+    });
+    const { task, id } = await doneTrial(w, 'draft');
+    await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'passed'}`;
+    // displayState is derived on the wire, outside the stored Task type.
+    const { task: after } = await w.capJson<{
+      task: Task & { displayState?: string };
+    }>`task get ${task.id}`;
+    expect(after).toMatchObject({ intent: 'done', phase: 'approved', displayState: 'done' });
   });
 });

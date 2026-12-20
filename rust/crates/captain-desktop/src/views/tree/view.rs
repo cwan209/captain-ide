@@ -180,8 +180,8 @@ impl TreeView {
     }
 
     pub fn fit(&mut self, cx: &mut Context<Self>) {
-        let (_, l) = self.shown();
-        self.view.fit(l.size());
+        let (it, l) = self.shown();
+        self.fit_to(&it, &l);
         cx.notify();
     }
 
@@ -195,8 +195,21 @@ impl TreeView {
         cx.notify();
     }
 
+    /// A tree too big to fit whole keeps the selection in view.
+    fn fit_to(&mut self, it: &[Item], l: &Layout) {
+        self.view.fit(l.size());
+        let sel = self.selected.as_deref();
+        if let Some(b) = it
+            .iter()
+            .position(|x| Some(x.id.as_str()) == sel)
+            .and_then(|i| l.boxes.get(i))
+        {
+            self.view.follow(*b);
+        }
+    }
+
     /// Takes the size measured at the last paint; the first known size fits the tree.
-    fn sync_area(&mut self, l: &Layout) {
+    fn sync_area(&mut self, it: &[Item], l: &Layout) {
         let (w, h) = self.area.get();
         if w <= 0. || h <= 0. {
             return;
@@ -204,7 +217,7 @@ impl TreeView {
         self.view.size = (w, h);
         if !self.fitted {
             self.fitted = true;
-            self.view.fit(l.size());
+            self.fit_to(it, l);
         }
     }
 
@@ -296,7 +309,7 @@ impl TreeView {
 impl Render for TreeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (it, l) = self.shown();
-        self.sync_area(&l);
+        self.sync_area(&it, &l);
         self.view.clamp(l.size());
         let body = if it.is_empty() {
             div()

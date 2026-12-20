@@ -49,8 +49,11 @@ impl TreeView {
             .when(item.status == crate::views::status::Status::Draft, |d| {
                 d.border_dashed()
             })
+            // A thicker focus border alone read as grey on the Mac mini: fill it too.
             .when(selected, |d| {
-                d.border_2().border_color(Tone::Focus.hsla(cx))
+                d.border_2()
+                    .border_color(Tone::Focus.hsla(cx))
+                    .bg(Tone::Selected.hsla(cx))
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);

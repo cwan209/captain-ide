@@ -200,11 +200,42 @@ fn an_ask_user_question_goes_to_the_terminal_without_its_raw_json() {
     let c = card(&d, &d.loose_asks[0]);
     assert_eq!(c.kind.label(), "问题，去终端回答");
     assert!(!c.body.concat().contains('{'), "{:?}", c.body);
+    assert_eq!(c.body[0], "用哪个?");
     assert_eq!(
         c.buttons[0].act,
         Act::TakeOver {
             run: "r_1".into(),
             task: "t_2".into()
         }
+    );
+}
+
+#[test]
+fn an_ask_user_question_is_known_by_its_tool_and_shows_each_question_even_when_cut() {
+    // What the daemon sends: summary, blank line, pretty JSON capped mid-way, with no run
+    // status (it lags the ask, or the run is gone).
+    let body = "AskUserQuestion\n\n{\n  \"questions\": [\n    {\n      \"question\": \"部署到哪个环境？\",\n      \"header\": \"环境\",\n      \"options\": [{\"label\": \"staging\"}]\n    },\n    {\n      \"question\": \"要不要\\\"先\\\"备份？\",\n      \"opt\n… (120 more characters not shown)";
+    let d = data(vec![ask("a_1", Some("t_2"), "permission", body)]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(c.kind, Kind::TerminalQuestion);
+    assert_eq!(
+        c.body,
+        vec![
+            "部署到哪个环境？".to_owned(),
+            "要不要\"先\"备份？".to_owned(),
+            "选项在它的终端里，点「去终端回答」去那里选。".to_owned(),
+        ]
+    );
+    // No question text to read: the card still says where to answer, never the JSON.
+    let d = data(vec![ask(
+        "a_1",
+        Some("t_2"),
+        "permission",
+        "AskUserQuestion\n\n{\"x\": 1}",
+    )]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(
+        c.body,
+        vec!["选项在它的终端里，点「去终端回答」去那里选。".to_owned()]
     );
 }

@@ -173,6 +173,41 @@ fn right_click_copies_the_selection_pastes_and_finds(cx: &mut TestAppContext) {
         .unwrap();
 }
 
+#[gpui_kit::test]
+fn the_status_shows_on_the_pane_until_the_screen_is_live_again(cx: &mut TestAppContext) {
+    let (win, pane) = open(cx, "hello\n");
+    cx.update_window(win.into(), |_, w, _| {
+        assert!(w.try_find("term-status").is_none(), "nothing to say");
+    })
+    .unwrap();
+    pane.update(cx, |p, cx| {
+        p.feed(TermEvent::Error("captaind 断开了，正在重连…".into()), cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(win.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("term-status").visible());
+        assert!(w.find_by_label("captaind 断开了，正在重连…").visible());
+    })
+    .unwrap();
+    pane.update(cx, |p, cx| {
+        p.feed(
+            TermEvent::Snapshot {
+                data: b"back".to_vec(),
+                cols: 80,
+                rows: 24,
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.update_window(win.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("term-status").is_none(), "live again");
+    })
+    .unwrap();
+}
+
 /// The sizes a pane's connect was called with.
 type Asked = std::rc::Rc<std::cell::RefCell<Vec<(u16, u16)>>>;
 

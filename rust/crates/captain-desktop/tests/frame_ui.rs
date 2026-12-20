@@ -63,7 +63,7 @@ impl Render for Row {
                 .item("stop", "停止", Some('s'))
                 .separator()
                 .item("delete", "删除", Some('d'))
-                .confirm("确定删除？"),
+                .confirm_with("确定删除？", "彻底删除"),
         );
         let this = cx.entity().downgrade();
         div().size_full().child(
@@ -111,6 +111,18 @@ fn menu_items_run_by_click_and_by_key(cx: &mut TestAppContext) {
     act(&|w, cx| w.right_click("row", cx));
     act(&|w, cx| w.press("d", cx));
     act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_some()));
+    act(&|w, _| {
+        assert!(
+            w.try_find_by_label("取消").is_some(),
+            "cancel button in Chinese"
+        );
+        assert!(
+            w.try_find_by_label("彻底删除").is_some(),
+            "the item's own OK text"
+        );
+        assert!(w.try_find_by_label("Cancel").is_none());
+        assert!(w.try_find_by_label("OK").is_none());
+    });
     act(&|w, cx| w.press("enter", cx));
     cx.update(|cx| assert_eq!(row.read(cx).picked, ["stop", "delete"]));
 }
