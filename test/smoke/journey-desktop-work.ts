@@ -120,9 +120,11 @@ export async function runDesktopWork(
       await until('no task page', 15_000, () => dr.present('id:task-page'));
       await dr.must(`click id:task-row-${taskId} right`);
       await dr.must('click label:标为完成');
-      // A live run asks first; the confirm button carries the same label.
+      // A live run asks first. The confirm button should carry the item's label; until the menu
+      // wrapper passes it through, the dialog shows the platform's "OK".
       await sleep(800);
       if (await dr.present('label:标为完成')) await dr.must('click label:标为完成');
+      else if (await dr.present('label:OK')) await dr.must('click label:OK');
       let phase = '';
       await until('the task is not done', 30_000, async () => {
         const got = await d.capi(['task', 'get', taskId, '--json']);
