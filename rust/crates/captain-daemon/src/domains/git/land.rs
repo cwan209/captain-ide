@@ -19,6 +19,10 @@ pub enum Landing {
     Blocked(String),
 }
 
+/// Appended to a worker's prompt in a repository with no `origin` (Luke 12/20): its prompt says
+/// to push, the push fails, and Captain relayed "push 失败" to the person as a worry.
+pub const NO_ORIGIN_REPO: &str = "This repository has no remote (no `origin`): do not run `git push` and do not report a missing push. Commit on your branch; Captain merges it locally and lands the finished work on the repository's main branch.";
+
 /// True when the repository has no `origin` to push to at all.
 pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> bool {
     let opts = worktrees.git_options(repo);

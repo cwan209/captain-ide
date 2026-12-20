@@ -442,6 +442,10 @@ impl Sidebar {
                 if let Some(t) = d.asks().find_map(|a| a.task_id.clone()) {
                     return Effect::OpenAsk(t);
                 }
+                // One with no task opens the answer box, as ⏎ on its 🙋 row does (#413).
+                if let Some(a) = d.asks().find(|a| a.task_id.is_none()) {
+                    return Effect::Answer(a.id.clone());
+                }
                 self.notice = Some(Notice {
                     lines: vec!["没有等你的事".into()],
                     error: false,

@@ -327,3 +327,22 @@ fn a_main_task_shows_what_its_tree_asks_and_what_failed() {
     let other = out.lines().find(|l| l.contains("Fix CI")).unwrap_or("");
     assert!(!other.contains('🙋') && !other.contains('❌'), "{other}");
 }
+
+#[test]
+fn bracket_reaches_an_ask_with_no_task() {
+    use crate::panel::model::Ask;
+    // #413: Captain's GitHub ask belongs to no task; `]` said 没有等你的事 with it listed.
+    let mut d = data();
+    d.loose_asks = vec![Ask {
+        id: "a_9".into(),
+        kind: "permission".into(),
+        body: "New GitHub repository: …".into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let mut s = Sidebar::default();
+    assert_eq!(s.key(&d, &Key::Char(']')), Effect::Answer("a_9".into()));
+    d.loose_asks.clear();
+    assert_eq!(s.key(&d, &Key::Char(']')), Effect::None);
+    assert!(s.notice.is_some());
+}
