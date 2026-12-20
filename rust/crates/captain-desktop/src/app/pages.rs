@@ -18,6 +18,7 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     match route {
         Route::Connectors => crate::views::connectors::view::page(route, window, cx),
         Route::NewTask => crate::views::newtask::page::page(route, window, cx),
+        Route::Tree { .. } => crate::views::tree::page::page(route, window, cx),
         Route::Wiki { .. } => crate::views::wiki::view::page(route, window, cx),
         _ => cx.new(|_| Placeholder(title(route).into())).into(),
     }
