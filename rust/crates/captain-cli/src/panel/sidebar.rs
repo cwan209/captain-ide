@@ -933,8 +933,6 @@ fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
         .map(|(i, a)| {
             let style = if i == menu.sel {
                 Style::default().add_modifier(Modifier::REVERSED)
-            } else if *a == Action::Delete {
-                Style::default().fg(Color::Red)
             } else {
                 Style::default()
             };

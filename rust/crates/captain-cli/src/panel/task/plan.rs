@@ -29,7 +29,6 @@ const DIM: Color = Color::Rgb(0x8B, 0x93, 0x9E);
 const FAINT: Color = Color::Rgb(0x55, 0x5C, 0x66);
 const CURSOR_BG: Color = Color::Rgb(0x1C, 0x20, 0x27);
 const PICKED_BG: Color = Color::Rgb(0x26, 0x3A, 0x55);
-const RED: Color = Color::Rgb(0xE0, 0x6C, 0x75);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Focus {
@@ -226,10 +225,10 @@ pub(crate) fn md_style(s: MdStyle) -> Style {
 
 const fn tone_style(t: Tone) -> Style {
     match t {
-        Tone::Head => Style::new().fg(ACCENT),
+        // A comment whose quote is gone reads like a heading's accent, not an alarm.
+        Tone::Head | Tone::Orphan => Style::new().fg(ACCENT),
         Tone::Body => Style::new(),
         Tone::Done => Style::new().fg(FAINT),
-        Tone::Orphan => Style::new().fg(RED),
     }
 }
 
@@ -436,10 +435,14 @@ impl PlanView {
             let facts = plan_facts(n);
             if !facts.is_empty() {
                 let critical = n.on_critical_path && n.parent_id.is_some();
-                let fg = if critical { RED } else { DIM };
+                let st = if critical {
+                    Style::default().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(DIM)
+                };
                 lines.push(Line::from(Span::styled(
                     truncate(&format!("{pad}   {facts}"), w),
-                    Style::default().fg(fg),
+                    st,
                 )));
             }
         }
