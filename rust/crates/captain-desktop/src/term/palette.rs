@@ -10,6 +10,10 @@ pub struct Palette {
     pub cursor: Rgb,
     pub selection: Rgb,
     pub preedit_bg: Rgb,
+    /// Search matches, and the one the person is on. Neutral tints: red and green are reserved
+    /// for "needs you" and "success" (DESKTOP-PLAN §4).
+    pub found: Rgb,
+    pub found_current: Rgb,
     ansi: [Rgb; 16],
 }
 
@@ -29,6 +33,8 @@ impl Default for Palette {
             cursor: rgb(0x00d0_d0d0),
             selection: rgb(0x0044_4a58),
             preedit_bg: rgb(0x0033_3a48),
+            found: rgb(0x0040_4f6e),
+            found_current: rgb(0x0063_7fb8),
             ansi: [
                 rgb(0x0000_0000),
                 rgb(0x00d7_5f5f),

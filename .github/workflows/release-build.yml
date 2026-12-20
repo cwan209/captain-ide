@@ -17,6 +17,7 @@ on:
     paths:
       - scripts/install.sh
       - scripts/release/**
+      - rust/crates/captain-desktop/bundle/**
       - .github/workflows/release-build.yml
       - rust/crates/captain-daemon/src/config.rs
       - rust/crates/captain-client/src/env.rs
@@ -99,6 +100,20 @@ jobs:
           for i in $(seq 1 40); do "$HOME/.local/bin/capi" status && break; sleep 0.5; done
           "$HOME/.local/bin/capi" status | grep -q "buildHash: $(cat "$CAPTAIN_HOME/daemon/current/BUILD_HASH")"
           curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4990/ || true
+          if [ "$RUNNER_OS" = macOS ]; then
+            # install.sh moved Captain.app into ~/Applications, signed, with this build's hash.
+            app="$HOME/Applications/Captain.app"
+            codesign --verify --strict --verbose=2 "$app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CaptainBuildHash' "$app/Contents/Info.plist")" \
+              = "$(cat "$CAPTAIN_HOME/daemon/current/BUILD_HASH")"
+            test ! -e "$CAPTAIN_HOME/daemon/current/Captain.app"
+            # It starts and stays up next to the daemon (a crash at launch exits at once).
+            "$app/Contents/MacOS/captain-desktop" >"$work/desktop.log" 2>&1 &
+            desktop=$!
+            sleep 8
+            kill -0 "$desktop" || { cat "$work/desktop.log"; exit 1; }
+            kill "$desktop"
+          fi
           kill "$daemon"
       - uses: actions/upload-artifact@v4
         with:

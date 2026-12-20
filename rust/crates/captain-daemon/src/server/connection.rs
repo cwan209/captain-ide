@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use captain_protocol::frame::{FrameDecoder, encode_frame};
 use captain_protocol::terminal::{
-    TerminalFrameDecoder, TerminalFrameType, decode_resize, encode_terminal_frame,
+    TerminalFrameDecoder, TerminalFrameType, decode_credit, decode_resize, encode_terminal_frame,
 };
 use captain_protocol::{
     Api, CaptainError, ErrorBody, ErrorCode, PROTOCOL_VERSION, Role, is_compatible_protocol,
@@ -26,7 +26,9 @@ use crate::dispatch::Dispatcher;
 use crate::domain::CallOptions;
 use crate::events::{Committed, PAGE, PublishedEvent};
 use crate::runtime::Runtime;
-use crate::terminal::{TerminalClient, TerminalSink};
+use crate::terminal::{TerminalClient, TerminalSink, encode_snapshot};
+
+use super::credit::{Flow, snapshot_screen_len};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// A client this far behind is dropped (`lagged`) and resubscribes or re-attaches (§9.1).
@@ -82,6 +84,8 @@ enum ClientFrame {
         run_id: String,
         cols: u16,
         rows: u16,
+        #[serde(default)]
+        credit: Option<u32>,
     },
 }
 
@@ -163,6 +167,7 @@ enum State {
 struct TerminalState {
     decoder: TerminalFrameDecoder,
     client: Box<dyn TerminalClient>,
+    flow: Option<Arc<Flow>>,
 }
 
 /// The connection's read side: chunks of bytes, in order. `None` is end of stream.
@@ -412,6 +417,7 @@ impl Conn {
                         credential.as_ref(),
                         &self.rt.user_key,
                         self.rt.runs().as_ref(),
+                        &self.rt.tokens,
                     ),
                 };
                 let caller = match caller {
@@ -436,7 +442,13 @@ impl Conn {
                 Ok(())
             }
             State::Attach(caller) => {
-                let Ok(ClientFrame::Attach { run_id, cols, rows }) = Self::parse(msg) else {
+                let Ok(ClientFrame::Attach {
+                    run_id,
+                    cols,
+                    rows,
+                    credit,
+                }) = Self::parse(msg)
+                else {
                     self.fail(&usage("terminal connections must attach first"));
                     return Ok(());
                 };
@@ -453,7 +465,7 @@ impl Conn {
                     );
                     return Ok(());
                 }
-                self.attach(&run_id, cols, rows)
+                self.attach(&run_id, cols, rows, credit)
             }
             State::Control(caller) => {
                 let Ok(frame) = Self::parse(msg) else {
@@ -588,9 +600,17 @@ impl Conn {
         self.rt.shutdown.child_token()
     }
 
-    fn attach(&mut self, run_id: &str, cols: u16, rows: u16) -> Result<(), CaptainError> {
+    fn attach(
+        &mut self,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+        credit: Option<u32>,
+    ) -> Result<(), CaptainError> {
+        let flow = credit.map(|c| Arc::new(Flow::new(c)));
         let sink = Box::new(Sink {
             outbox: self.outbox.clone(),
+            flow: flow.clone(),
         });
         let Some(attached) = self.rt.terminals().attach(run_id, cols, rows, sink) else {
             self.fail(
@@ -609,9 +629,13 @@ impl Conn {
             self.outbox
                 .terminal(TerminalFrameType::Output, &attached.pending);
         }
+        if let Some(f) = &flow {
+            f.charge(snapshot_screen_len(&attached.snapshot) + attached.pending.len());
+        }
         self.state = State::Terminal(TerminalState {
             decoder: TerminalFrameDecoder::default(),
             client: attached.client,
+            flow,
         });
         let rest = self.json.take_rest();
         if rest.is_empty() {
@@ -635,6 +659,13 @@ impl Conn {
                     let (cols, rows) = decode_resize(&f.payload)?;
                     t.client.resize(cols, rows);
                 }
+                TerminalFrameType::Credit => {
+                    if let Some(flow) = &t.flow
+                        && flow.grant(decode_credit(&f.payload)?)
+                    {
+                        resync(&*t.client, flow, &self.outbox);
+                    }
+                }
                 TerminalFrameType::Detach => {
                     self.state = State::Closed;
                     self.outbox.end();
@@ -650,12 +681,29 @@ impl Conn {
     }
 }
 
+/// A starved client's fresh screen. Under the run's view lock, so output can't slip in between.
+fn resync(client: &dyn TerminalClient, flow: &Flow, outbox: &Outbox) {
+    client.resync(&mut |screen, cols, rows| {
+        if flow.starved() {
+            outbox.terminal(
+                TerminalFrameType::Snapshot,
+                &encode_snapshot(screen, cols, rows),
+            );
+            flow.resynced(screen.len());
+        }
+    });
+}
+
 struct Sink {
     outbox: Outbox,
+    flow: Option<Arc<Flow>>,
 }
 
 impl TerminalSink for Sink {
     fn output(&self, bytes: &[u8]) {
+        if self.flow.as_ref().is_some_and(|f| !f.take(bytes.len())) {
+            return;
+        }
         if self.outbox.backlog() > MAX_BACKLOG {
             self.outbox.terminal(TerminalFrameType::Lagged, &[]);
             self.outbox.end();

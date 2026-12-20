@@ -1209,6 +1209,7 @@ dependencies = [
  "captain-protocol",
  "gpui-kit",
  "image",
+ "serde",
  "serde_json",
  "unicode-width",
 ]
@@ -1219,6 +1220,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "base64 0.22.1",
  "crossterm",
  "libc",
  "portable-pty",

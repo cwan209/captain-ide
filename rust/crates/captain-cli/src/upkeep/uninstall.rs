@@ -9,6 +9,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
 
 use super::Env;
+use super::desktop_app::{app_path, is_our_app};
 use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, install_layout, is_our_shim};
 
 pub const UNINSTALL_USAGE: &str = "capi uninstall [--purge] --yes   (preview with --dry-run)";
@@ -36,6 +37,13 @@ pub fn plan_uninstall(env: &Env, purge: bool, macos: bool) -> UninstallPlan {
         } else if p.exists() {
             keep.push(format!("{} (not written by Captain)", p.display()));
         }
+    }
+    // Before the builds go: the app is ours only while its build is still installed here.
+    let app = app_path(env);
+    if is_our_app(&app, &l) {
+        remove.push(app);
+    } else if app.exists() {
+        keep.push(format!("{} (not this install's)", app.display()));
     }
     let wt = l.home.join("worktrees");
     let mut worktrees: Vec<PathBuf> = std::fs::read_dir(&wt)

@@ -19,6 +19,7 @@ path = "src/bin/captain-desktop-demo.rs"
 captain-client.workspace = true
 captain-mux.workspace = true
 captain-protocol.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 unicode-width = "0.2"
 # The same alacritty the mux's `Screen` wraps: the painter reads its grid cells.

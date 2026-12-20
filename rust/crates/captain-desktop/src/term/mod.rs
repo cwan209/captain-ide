@@ -3,10 +3,13 @@
 
 pub mod boxes;
 pub mod cells;
+pub mod holder;
 pub mod keys;
+pub mod link;
 pub mod mouse;
 pub mod palette;
 pub mod perf;
+pub mod search;
 pub mod source;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

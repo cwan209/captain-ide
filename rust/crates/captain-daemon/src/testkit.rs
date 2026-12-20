@@ -370,6 +370,7 @@ impl Harness {
             captain_core::RunRole::Verifier => captain_protocol::Role::Verifier,
         };
         crate::caller::Caller {
+            token: None,
             actor: if kind == captain_protocol::Role::Captain {
                 "captain".into()
             } else {

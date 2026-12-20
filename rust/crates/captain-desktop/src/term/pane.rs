@@ -145,6 +145,8 @@ pub struct TermPane {
     focus: FocusHandle,
     wheel_px: f32,
     selecting: bool,
+    /// Focus at the last render: losing it hands an agent's run back (`holder.rs`).
+    was_focused: bool,
     _pump: Task<()>,
 }
 
@@ -170,6 +172,7 @@ impl TermPane {
             focus: cx.focus_handle(),
             wheel_px: 0.0,
             selecting: false,
+            was_focused: false,
             _pump: pump,
         }
     }
@@ -182,12 +185,15 @@ impl TermPane {
                 let more = this.update(cx, |pane, cx| {
                     let started = Instant::now();
                     let mut sh = pane.shared.borrow_mut();
-                    sh.apply(first);
+                    let mut parsed = sh.apply(first);
                     while started.elapsed() < PARSE_BUDGET {
                         match arx.try_recv() {
-                            Ok(ev) => sh.apply(ev),
+                            Ok(ev) => parsed += sh.apply(ev),
                             Err(_) => break,
                         }
+                    }
+                    if let Some(source) = &sh.source {
+                        source.grant(parsed);
                     }
                     drop(sh);
                     cx.notify();
@@ -327,12 +333,14 @@ impl TermPane {
 }
 
 impl Shared {
-    fn apply(&mut self, ev: TermEvent) {
+    /// Applies one event; returns the output bytes it parsed, which the pane grants back.
+    fn apply(&mut self, ev: TermEvent) -> usize {
         match ev {
             TermEvent::Snapshot { data, cols, rows } => {
                 // A fresh screen at the daemon's size; the next layout resizes it to ours.
                 self.screen = Screen::new(cols, rows, SCROLLBACK);
                 let _ = self.screen.write(&data);
+                return data.len();
             }
             TermEvent::Output(bytes) => {
                 self.perf.bytes += bytes.len() as u64;
@@ -341,6 +349,7 @@ impl Shared {
                 if self.perf.key_at.is_some() {
                     self.perf.answered = true;
                 }
+                return bytes.len();
             }
             TermEvent::Ended { state, exit_code } => {
                 self.status = Some(match exit_code {
@@ -350,6 +359,7 @@ impl Shared {
             }
             TermEvent::Error(e) => self.status = Some(e),
         }
+        0
     }
 }
 
@@ -422,6 +432,13 @@ impl Render for TermPane {
         let shared = Rc::clone(&self.shared);
         let focus = self.focus.clone();
         let focused = focus.is_focused(window);
+        if self.was_focused
+            && !focused
+            && let Some(source) = &self.shared.borrow().source
+        {
+            source.release();
+        }
+        self.was_focused = focused;
         let this = cx.entity();
         div()
             .id("term-pane")

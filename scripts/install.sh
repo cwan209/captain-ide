@@ -14,11 +14,13 @@
 #   --version <tag>      a release tag instead of the newest (stable if any, else prerelease)
 #   --workspace <dir>    the repository Captain works in (passed to the daemon)
 #   --no-launchd         install files only; do not register or start the daemon
+#   --no-desktop         macOS: leave Captain.app out of ~/Applications
 #
 # What it does: get the tarball and its signature → check the Ed25519 signature with
 # `ssh-keygen -Y verify` (OpenSSH 8.1+, on every current Mac and Linux) → unpack to
 # ~/.captain/daemon/<hash>/ → point ~/.captain/daemon/current at it → ~/.local/bin/capi →
-# `capi daemon install` (a LaunchAgent running `capi daemon run`) → `capi status`.
+# `capi daemon install` (a LaunchAgent running `capi daemon run`) → `capi status`. On macOS the
+# tarball also carries Captain.app (the desktop client), which goes to ~/Applications/Captain.app.
 #
 # The signature: <tarball>.sshsig is the release key's signature in OpenSSH's envelope. Only when
 # that file is missing (an update started by an older capi that fetched only the raw .sig) does it
@@ -44,14 +46,15 @@ captain_install() {
   version=""
   workspace=""
   launchd=1
+  desktop=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --from) from="${2:?--from needs a file}"; shift 2 ;;
       --version) version="${2:?--version needs a tag}"; shift 2 ;;
       --workspace) workspace="${2:?--workspace needs a directory}"; shift 2 ;;
       --no-launchd) launchd=0; shift ;;
-      --no-desktop) shift ;;
-      -h | --help) sed -n '2,27p' "$0" 2>/dev/null || true; return 0 ;;
+      --no-desktop) desktop=0; shift ;;
+      -h | --help) sed -n '2,30p' "$0" 2>/dev/null || true; return 0 ;;
       *) die "unknown option $1" ;;
     esac
   done
@@ -128,6 +131,35 @@ captain_install() {
     mv "$work/$asset" "$work/captain.tar.gz"
     mv "$work/$asset.sshsig" "$work/captain.tar.gz.sshsig"
   fi
+
+  # Captain.app → ~/Applications. Moved, not copied: the bundle is large and the build directory
+  # does not need it. curl and gh set no quarantine flag, so Gatekeeper does not ask; the ad-hoc
+  # signature from the build is checked and kept.
+  install_app() {
+    apps="${CAPTAIN_APPS_DIR:-$HOME/Applications}"
+    app="$apps/Captain.app"
+    mkdir -p "$apps"
+    # Replace only our own app (same bundle id): a Captain.app from somewhere else stays.
+    if [ -e "$app" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
+      "$app/Contents/Info.plist" 2>/dev/null || true)" != dev.captain.desktop ]; then
+      say "warning: $app is not Captain's desktop app; leaving it, not installing the app"
+      rm -rf "$1"
+      return 0
+    fi
+    codesign --verify --strict "$1" 2>/dev/null || die "the signature of Captain.app does not check out"
+    rm -rf "$apps/.Captain.app.new" "$apps/.Captain.app.old"
+    mv "$1" "$apps/.Captain.app.new"
+    xattr -dr com.apple.quarantine "$apps/.Captain.app.new" 2>/dev/null || true
+    # Two renames: the app is missing only between them, never half-written. A running app keeps
+    # its old files until it quits.
+    if [ -e "$app" ]; then mv "$app" "$apps/.Captain.app.old"; fi
+    mv "$apps/.Captain.app.new" "$app"
+    rm -rf "$apps/.Captain.app.old"
+    # So Spotlight and `open -a Captain` find it before Finder has looked at the folder.
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+      -f "$app" >/dev/null 2>&1 || true
+    say "installed $app (quit and reopen it if it was running)"
+  }
 
   # Verify before unpacking anything.
   tgz="$work/captain.tar.gz"
@@ -209,6 +241,10 @@ EOF
     say "removed the old $bindir/cap shim; the command is now capi"
   fi
   say "installed build $hash in $dest"
+
+  if [ "$os" = darwin ] && [ "$desktop" = 1 ] && [ -d "$dest/Captain.app" ]; then
+    install_app "$dest/Captain.app"
+  fi
 
   if [ "$launchd" = 1 ]; then
     # Through `current`, so a later upgrade only moves the link and restarts.
