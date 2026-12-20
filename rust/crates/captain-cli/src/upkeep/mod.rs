@@ -4,6 +4,7 @@
 //! a protocol method.
 
 pub mod checks;
+pub mod desktop_app;
 pub mod doctor;
 pub mod launchd;
 pub mod layout;
