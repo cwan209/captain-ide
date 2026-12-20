@@ -1,6 +1,6 @@
-//! The G0 window: up to six terminal panes in a grid, each with an input box under it that sends a
-//! whole message with `run.send` (where Chinese input always works). The real app frame (sidebar,
-//! home, task pages) is G1's; this is the smallest window that proves the pane.
+//! The G0 window, kept as a debugging entry (`captain-desktop --panes`): up to six terminal panes in
+//! a grid, each with an input box under it that sends a whole message with `run.send` (where
+//! Chinese input always works).
 //!
 //! `captain-desktop [RUN_ID…]` attaches those runs; with none, the live runs (up to six).
 //! `captain-desktop --local CMD [--local CMD…]` runs programs on our own ptys instead (render and
@@ -17,12 +17,13 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Entity, SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, rgb, size,
+    WindowOptions, div, px, size,
 };
 use serde_json::{Value, json};
 
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
+use crate::ui::tone::Tone;
 
 const MAX_PANES: usize = 6;
 
@@ -263,9 +264,13 @@ impl Render for Workspace {
             3
         };
         let rows = n.div_ceil(cols);
-        let mut grid = v_flex().size_full().gap_1().p_1().bg(rgb(0x0011_1113));
+        let mut grid = v_flex()
+            .size_full()
+            .gap_1()
+            .p_1()
+            .bg(Tone::Background.hsla(cx));
         if let Some(e) = &self.error {
-            grid = grid.child(div().text_color(rgb(0x00e0_6c6c)).child(e.clone()));
+            grid = grid.child(div().text_color(Tone::NeedsYou.hsla(cx)).child(e.clone()));
         }
         for r in 0..rows {
             let mut row = div().flex().flex_row().flex_1().gap_1().min_h_0();
@@ -293,9 +298,9 @@ impl Render for Workspace {
                     .gap_2()
                     .px_1()
                     .text_xs()
-                    .text_color(rgb(0x009a_9aa2))
+                    .text_color(Tone::Muted.hsla(cx))
                     .child(div().flex_shrink_0().child(pane.label.clone()))
-                    .children(status.map(|s| div().text_color(rgb(0x00e0_6c6c)).child(s)))
+                    .children(status.map(|s| div().text_color(Tone::NeedsYou.hsla(cx)).child(s)))
                     .child(div().flex_1())
                     .child(
                         div()
@@ -311,7 +316,7 @@ impl Render for Workspace {
                     footer = footer.child(
                         div()
                             .text_xs()
-                            .text_color(rgb(0x009a_9aa2))
+                            .text_color(Tone::Muted.hsla(cx))
                             .child(note.clone()),
                     );
                 }

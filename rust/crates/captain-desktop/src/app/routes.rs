@@ -1,0 +1,241 @@
+//! Every place in the app, as a value: navigation, the breadcrumb and Home (⌘0) all speak in
+//! `Route`s, so a page never builds another page itself. Platform-free, so Linux CI tests it.
+//!
+//! Adding a page: add a variant here (one line, alphabetical within its group) and register its
+//! view in `app/pages.rs`.
+
+use crate::store::model::Data;
+
+/// The tabs of a task page (P owns the page, R/C/E fill the tabs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TaskTab {
+    #[default]
+    Work,
+    Plan,
+    Code,
+    Report,
+    Trial,
+}
+
+impl TaskTab {
+    pub const ALL: [Self; 5] = [
+        Self::Work,
+        Self::Plan,
+        Self::Code,
+        Self::Report,
+        Self::Trial,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Work => "工作区",
+            Self::Plan => "计划",
+            Self::Code => "代码",
+            Self::Report => "报告",
+            Self::Trial => "试验",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub enum Route {
+    #[default]
+    Home,
+    /// The archive page (D).
+    Archive,
+    /// Artifacts of every task (C).
+    Artifacts,
+    Connectors,
+    /// ⌘N (N).
+    NewTask,
+    Settings,
+    /// A task's page at one tab.
+    Task {
+        id: String,
+        tab: TaskTab,
+    },
+    /// The box-and-line diagram of the tree a task is in (D).
+    Tree {
+        id: String,
+    },
+    /// The wiki list, or one page by slug (C).
+    Wiki {
+        slug: Option<String>,
+    },
+}
+
+impl Route {
+    #[must_use]
+    pub fn task(id: impl Into<String>) -> Self {
+        Self::Task {
+            id: id.into(),
+            tab: TaskTab::Work,
+        }
+    }
+
+    /// Stable id for driver scripts and page caches (`route-task-t_1-plan`).
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::Home => "home".into(),
+            Self::Archive => "archive".into(),
+            Self::Artifacts => "artifacts".into(),
+            Self::Connectors => "connectors".into(),
+            Self::NewTask => "new-task".into(),
+            Self::Settings => "settings".into(),
+            Self::Task { id, tab } => format!("task-{id}-{tab:?}").to_lowercase(),
+            Self::Tree { id } => format!("tree-{id}"),
+            Self::Wiki { slug: None } => "wiki".into(),
+            Self::Wiki { slug: Some(s) } => format!("wiki-{s}"),
+        }
+    }
+
+    /// The breadcrumb: Home first, then for a task its ancestors (by title, never by id: no ids on
+    /// screen), then the page itself. Every entry but the last is a link.
+    #[must_use]
+    pub fn crumbs(&self, data: &Data) -> Vec<(String, Self)> {
+        let mut out = vec![("主页".to_owned(), Self::Home)];
+        let fixed = |label: &str, out: &mut Vec<(String, Self)>| {
+            out.push((label.to_owned(), self.clone()));
+        };
+        match self {
+            Self::Home => {}
+            Self::Archive => fixed("归档", &mut out),
+            Self::Artifacts => fixed("Artifacts", &mut out),
+            Self::Connectors => fixed("连接器", &mut out),
+            Self::NewTask => fixed("新任务", &mut out),
+            Self::Settings => fixed("设置", &mut out),
+            Self::Task { id, .. } | Self::Tree { id } => {
+                let mut chain = Vec::new();
+                let mut cur = data.node(id);
+                // A cycle in bad data must not hang the frame.
+                while let Some(n) = cur.filter(|_| chain.len() < 64) {
+                    chain.push((n.title.clone(), Self::task(n.id.clone())));
+                    cur = n.parent_id.as_deref().and_then(|p| data.node(p));
+                }
+                if chain.is_empty() {
+                    chain.push(("任务".to_owned(), Self::task(id.clone())));
+                }
+                chain.reverse();
+                out.extend(chain);
+                match self {
+                    Self::Tree { .. } => fixed("任务树", &mut out),
+                    // The page itself is the last crumb, at the tab it is on.
+                    _ => {
+                        if let Some(last) = out.last_mut() {
+                            last.1 = self.clone();
+                        }
+                    }
+                }
+            }
+            Self::Wiki { slug } => {
+                out.push(("Wiki".to_owned(), Self::Wiki { slug: None }));
+                if let Some(s) = slug {
+                    out.push((s.clone(), self.clone()));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Back/forward history; Home is always one step (⌘0) and does not clear it.
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    back: Vec<Route>,
+    current: Route,
+    forward: Vec<Route>,
+}
+
+impl History {
+    const LIMIT: usize = 100;
+
+    #[must_use]
+    pub fn current(&self) -> &Route {
+        &self.current
+    }
+
+    /// Returns false when `to` is where we already are.
+    pub fn go(&mut self, to: Route) -> bool {
+        if to == self.current {
+            return false;
+        }
+        self.back.push(std::mem::replace(&mut self.current, to));
+        if self.back.len() > Self::LIMIT {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+        true
+    }
+
+    pub fn back(&mut self) -> bool {
+        let Some(prev) = self.back.pop() else {
+            return false;
+        };
+        self.forward
+            .push(std::mem::replace(&mut self.current, prev));
+        true
+    }
+
+    pub fn forward(&mut self) -> bool {
+        let Some(next) = self.forward.pop() else {
+            return false;
+        };
+        self.back.push(std::mem::replace(&mut self.current, next));
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::model::Node;
+
+    fn node(id: &str, parent: Option<&str>) -> Node {
+        Node {
+            id: id.into(),
+            title: format!("T {id}"),
+            parent_id: parent.map(Into::into),
+            ..Node::default()
+        }
+    }
+
+    #[test]
+    fn task_crumbs_walk_up_by_title() {
+        let data = Data {
+            nodes: vec![node("a", None), node("b", Some("a")), node("c", Some("b"))],
+            ..Data::default()
+        };
+        let r = Route::Task {
+            id: "c".into(),
+            tab: TaskTab::Plan,
+        };
+        let labels: Vec<_> = r.crumbs(&data).into_iter().map(|c| c.0).collect();
+        assert_eq!(labels, ["主页", "T a", "T b", "T c"]);
+        assert_eq!(r.crumbs(&data).last().map(|c| c.1.clone()), Some(r.clone()));
+        let tree = Route::Tree { id: "b".into() };
+        let labels: Vec<_> = tree.crumbs(&data).into_iter().map(|c| c.0).collect();
+        assert_eq!(labels, ["主页", "T a", "T b", "任务树"]);
+        // Unknown task (not loaded yet): no id on screen.
+        let lost = Route::task("zzz").crumbs(&Data::default());
+        assert_eq!(lost[1].0, "任务");
+        assert_eq!(r.key(), "task-c-plan");
+    }
+
+    #[test]
+    fn history_goes_back_and_forward() {
+        let mut h = History::default();
+        assert!(!h.go(Route::Home));
+        assert!(h.go(Route::task("a")));
+        assert!(h.go(Route::Settings));
+        assert!(h.back());
+        assert_eq!(h.current(), &Route::task("a"));
+        assert!(h.forward());
+        assert_eq!(h.current(), &Route::Settings);
+        assert!(!h.forward());
+        h.back();
+        h.go(Route::Home);
+        assert!(!h.forward(), "a new step drops the forward list");
+    }
+}
