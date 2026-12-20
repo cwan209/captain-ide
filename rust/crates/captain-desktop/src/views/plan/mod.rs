@@ -4,3 +4,4 @@
 //! `captain-cli`.
 
 pub mod data;
+pub mod fetch;
