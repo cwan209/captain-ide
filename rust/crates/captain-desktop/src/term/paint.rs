@@ -116,7 +116,7 @@ pub fn prepaint(
 }
 
 fn text_run(len: usize, run: &Run, color: Hsla) -> TextRun {
-    let mut f = font(if run.glyph && run.text.contains('\u{fe0f}') {
+    let mut f = font(if super::cells::wants_emoji_font(run) {
         EMOJI
     } else {
         FAMILY

@@ -297,6 +297,20 @@ fn is_blank(
         && style_of(cell, colors, p).bg == style.bg
 }
 
+/// Whether a run is drawn with the colour emoji font. The text font has monochrome glyphs for
+/// some emoji (⚡ ⭐ ✅ ☕) and would win over the emoji font's fallback, so a wide symbol from
+/// the emoji-presentation blocks, or anything asking for emoji presentation (VS16), names it.
+#[must_use]
+pub fn wants_emoji_font(run: &Run) -> bool {
+    let Some(first) = run.text.chars().next() else {
+        return false;
+    };
+    run.glyph
+        && (run.text.contains('\u{fe0f}')
+            || ('\u{231a}'..='\u{2bff}').contains(&first)
+            || first >= '\u{1f000}')
+}
+
 fn is_regional(c: char) -> bool {
     ('\u{1f1e6}'..='\u{1f1ff}').contains(&c)
 }
