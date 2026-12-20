@@ -2,13 +2,20 @@
 //! run as `agentStatus` so clients see it the moment it changes. Run state still comes from hooks;
 //! the two are compared once the agent has kept a status for a while, and a disagreement is logged,
 //! so we learn where either source is wrong before trusting this one with more.
+//!
+//! One thing only this signal sees: the agent blocked on the person with no hook saying so (a
+//! sign-in that expired, a dialog no hook covers). After [`SETTLE`] with no open ask for the run,
+//! the person is asked to answer in the terminal; the ask closes once the agent moves on.
 
 use std::time::Duration;
 
-use captain_core::{AgentStatus, AgentStatusKind, RunState, UpdateRunParams};
+use captain_core::{AgentStatus, AgentStatusKind, AskKind, Run, RunState, UpdateRunParams};
 use captain_mux::status::{ProgramStatus, StatusKind, StatusState};
 
-use super::Runs;
+use super::{ANSWER_IN_TERMINAL, Runs};
+
+/// How a blocked-without-hook ask begins: how it is found again to close.
+const BLOCKED_IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
 
 /// Hooks and the agent's own report race by up to a turn's last hook; past this a difference is
 /// real.
@@ -36,8 +43,12 @@ impl Runs {
             tracing::warn!(run_id, error = %e, "agent status not recorded");
             return;
         }
+        if status != AgentStatus::Blocked {
+            self.close_blocked_asks(&run.id);
+        }
         let Some(me) = self.me() else { return };
         let id = run.id;
+        let msg = report.msg.clone();
         tokio::spawn(async move {
             tokio::time::sleep(SETTLE).await;
             let Ok(now) = me.get(&id) else { return };
@@ -54,7 +65,51 @@ impl Runs {
                     "the agent's own status disagrees with the run state from hooks"
                 );
             }
+            if now.agent_status == Some(status) && now.agent_status_kind == kind {
+                me.ask_if_unasked(&now, status, kind, msg.as_deref());
+            }
         });
+    }
+
+    fn ask_if_unasked(
+        &self,
+        run: &Run,
+        status: AgentStatus,
+        kind: Option<AgentStatusKind>,
+        msg: Option<&str>,
+    ) {
+        // Starting: the trust dialog has its own handling. Taken over: the person is at it.
+        if status != AgentStatus::Blocked || run.state == RunState::Starting || run.taken_over {
+            return;
+        }
+        let open = self
+            .store
+            .query(|c| c.ask_open_of_run(&run.id))
+            .unwrap_or_default();
+        if !open.is_empty() {
+            return;
+        }
+        let (ask_kind, what) = match kind {
+            Some(AgentStatusKind::Permission) => (AskKind::Permission, "to allow something"),
+            Some(AgentStatusKind::Auth) => (AskKind::Stuck, "to sign in again"),
+            Some(AgentStatusKind::Question) | None => (AskKind::Stuck, "to answer it"),
+        };
+        let said = msg.map_or_else(String::new, |m| format!(" It says: \"{m}\""));
+        let body = format!("{BLOCKED_IN_TERMINAL}, {what}.{said} {ANSWER_IN_TERMINAL}");
+        tracing::info!(run_id = %run.id, "agent blocked with no ask: asking the person");
+        self.ask(&run.id, run.task_id.clone(), ask_kind, body, None);
+    }
+
+    fn close_blocked_asks(&self, run_id: &str) {
+        let open = self
+            .store
+            .query(|c| c.ask_open_of_run(run_id))
+            .unwrap_or_default();
+        for a in open {
+            if a.body.starts_with(BLOCKED_IN_TERMINAL) {
+                self.dismiss(&a.id, "The agent moved on.");
+            }
+        }
     }
 }
 
