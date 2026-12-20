@@ -41,6 +41,7 @@ impl PlanPage {
                     .read(cx)
                     .selected_source_range()
                     .filter(|r| !r.is_empty())
+                    .map(|r| self.labels.range_to_source(&r))
                     .or_else(|| self.pending.clone());
                 let quote = sel.and_then(|s| {
                     self.data

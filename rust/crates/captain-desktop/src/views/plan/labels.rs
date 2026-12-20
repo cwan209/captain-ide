@@ -1,0 +1,153 @@
+//! The headings `plan.get` writes are English: PLAN.md is also the agents' file and matches the TS
+//! daemon byte for byte. The rendered page is for the person, so it reads them in Chinese, as the
+//! TUI does (`captain-cli` `panel/task/markdown.rs` `shown`, #267); the source view keeps the file
+//! as it is. Comments anchor to byte offsets in the file, so offsets are mapped across the swap.
+
+use std::ops::Range;
+
+/// Whole lines `plan.get` writes, and what the page shows instead.
+const LABELS: [(&str, &str); 4] = [
+    ("## Plan", "## 计划"),
+    ("## Tasks", "## 任务"),
+    ("**Done when**", "**完成条件**"),
+    ("_No plan prose yet._", "_还没有计划说明。_"),
+];
+
+/// One swapped line: where it starts and how long it is, in the file and on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Swap {
+    src: usize,
+    src_len: usize,
+    shown: usize,
+    shown_len: usize,
+}
+
+/// PLAN.md as the page shows it, with the swaps to map offsets back and forth.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub text: String,
+    swaps: Vec<Swap>,
+}
+
+/// The page's text for `md`. Lines inside code fences stay as written.
+#[must_use]
+pub fn shown(md: &str) -> Shown {
+    let mut out = Shown::default();
+    let mut fenced = false;
+    let mut src = 0;
+    for raw in md.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        let swap = (!fenced)
+            .then(|| LABELS.iter().find(|(from, _)| *from == line))
+            .flatten();
+        match swap {
+            Some((from, to)) => {
+                out.swaps.push(Swap {
+                    src,
+                    src_len: from.len(),
+                    shown: out.text.len(),
+                    shown_len: to.len(),
+                });
+                out.text.push_str(to);
+                out.text.push_str(&raw[line.len()..]);
+            }
+            None => out.text.push_str(raw),
+        }
+        src += raw.len();
+    }
+    out
+}
+
+impl Shown {
+    /// A page offset as a file offset. Inside a swapped label it lands on the label's start or end.
+    #[must_use]
+    pub fn to_source(&self, at: usize) -> usize {
+        map(&self.swaps, at, |s| {
+            (s.shown, s.shown_len, s.src, s.src_len)
+        })
+    }
+
+    /// A file offset as a page offset.
+    #[must_use]
+    pub fn to_shown(&self, at: usize) -> usize {
+        map(&self.swaps, at, |s| {
+            (s.src, s.src_len, s.shown, s.shown_len)
+        })
+    }
+
+    #[must_use]
+    pub fn range_to_source(&self, r: &Range<usize>) -> Range<usize> {
+        self.to_source(r.start)..self.to_source(r.end)
+    }
+
+    #[must_use]
+    pub fn range_to_shown(&self, r: &Range<usize>) -> Range<usize> {
+        self.to_shown(r.start)..self.to_shown(r.end)
+    }
+}
+
+/// `side` gives (from start, from len, to start, to len) of a swap.
+fn map(swaps: &[Swap], at: usize, side: impl Fn(&Swap) -> (usize, usize, usize, usize)) -> usize {
+    // Offsets before the first swap are the same on both sides.
+    let (mut from_end, mut to_end) = (0, 0);
+    for s in swaps {
+        let (from, from_len, to, to_len) = side(s);
+        if at < from {
+            break;
+        }
+        if at < from + from_len {
+            return if at == from { to } else { to + to_len };
+        }
+        from_end = from + from_len;
+        to_end = to + to_len;
+    }
+    to_end + (at - from_end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MD: &str =
+        "# 登录\n\n## Plan\n\n先做后端\n\n## Tasks\n\n### 1 后端\n\n**Done when**\n\n能登录\n";
+
+    #[test]
+    fn headings_read_in_chinese_and_the_rest_is_kept() {
+        let s = shown(MD);
+        assert_eq!(
+            s.text,
+            "# 登录\n\n## 计划\n\n先做后端\n\n## 任务\n\n### 1 后端\n\n**完成条件**\n\n能登录\n"
+        );
+        assert_eq!(shown("_No plan prose yet._").text, "_还没有计划说明。_");
+    }
+
+    #[test]
+    fn offsets_round_trip_outside_the_labels() {
+        let s = shown(MD);
+        for word in ["登录", "先做后端", "1 后端", "能登录"] {
+            let src = MD.find(word).unwrap_or_else(|| unreachable!("{word}"));
+            let r = src..src + word.len();
+            let on_page = s.range_to_shown(&r);
+            assert_eq!(&s.text[on_page.clone()], word);
+            assert_eq!(s.range_to_source(&on_page), r);
+        }
+    }
+
+    #[test]
+    fn a_selection_inside_a_label_snaps_to_its_edges() {
+        let s = shown(MD);
+        let at = s.text.find("## 计划").unwrap_or_default();
+        let src = MD.find("## Plan").unwrap_or_default();
+        assert_eq!(s.to_source(at), src);
+        assert_eq!(s.to_source(at + 3), src + "## Plan".len());
+    }
+
+    #[test]
+    fn code_fences_and_partial_lines_stay_as_written() {
+        let md = "```\n## Plan\n```\n## Plan later\n";
+        assert_eq!(shown(md).text, md);
+    }
+}

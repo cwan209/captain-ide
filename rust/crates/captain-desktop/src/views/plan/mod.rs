@@ -8,6 +8,7 @@ pub mod anchor;
 pub mod data;
 pub mod edits;
 pub mod fetch;
+pub mod labels;
 pub mod model;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
