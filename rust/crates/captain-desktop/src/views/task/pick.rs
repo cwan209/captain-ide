@@ -1,0 +1,121 @@
+//! The menu's two "choose another task" entries. The TUI marks a node and then presses the key again
+//! on the target; the desktop opens a list of the tree's tasks instead, greying the ones the daemon
+//! would refuse and saying why.
+
+use serde_json::json;
+
+use super::menu::calls::{Call, Pick};
+use crate::store::model::{Data, Node};
+
+/// A task the picker lists; `refused` greys it and says why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub title: String,
+    pub depth: usize,
+    pub refused: Option<&'static str>,
+}
+
+/// Is `id` inside the subtree of `ancestor` (itself included)?
+#[must_use]
+pub fn is_under(d: &Data, id: &str, ancestor: &str) -> bool {
+    let mut at = Some(id.to_owned());
+    while let Some(cur) = at {
+        if cur == ancestor {
+            return true;
+        }
+        at = d.node(&cur).and_then(|n| n.parent_id.clone());
+    }
+    false
+}
+
+/// `n`'s own tree, depth first, the way the picker lists it (archived tasks left out).
+fn tree<'a>(d: &'a Data, root: &str) -> Vec<(usize, &'a Node)> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(usize, &Node)> = d.node(root).map(|r| (0, r)).into_iter().collect();
+    while let Some((depth, n)) = stack.pop() {
+        if n.archived_at.is_some() {
+            continue;
+        }
+        out.push((depth, n));
+        let kids: Vec<&Node> = d.children(&n.id).collect();
+        stack.extend(kids.into_iter().rev().map(|k| (depth + 1, k)));
+    }
+    out
+}
+
+fn waits_on(d: &Data, task: &str, first: &str) -> bool {
+    d.deps
+        .iter()
+        .any(|x| x.blocker_id == first && x.blocked_id == task)
+}
+
+/// What the picker for `n` lists.
+#[must_use]
+pub fn choices(d: &Data, n: &Node, pick: Pick) -> Vec<Choice> {
+    tree(d, d.root_of(&n.id))
+        .into_iter()
+        .map(|(depth, c)| {
+            let refused = match pick {
+                _ if c.id == n.id => Some("就是它自己"),
+                Pick::Move if is_under(d, &c.id, &n.id) => Some("不能移到它自己的子任务下面"),
+                Pick::Move if n.parent_id.as_deref() == Some(c.id.as_str()) => {
+                    Some("已经在它下面了")
+                }
+                // Other deadlocks (§5.2) need the scheduler's view: the daemon refuses those.
+                Pick::Dep if is_under(d, &n.id, &c.id) => Some("不能等自己的上级：会卡死"),
+                _ => None,
+            };
+            Choice {
+                id: c.id.clone(),
+                title: c.title.clone(),
+                depth,
+                refused,
+            }
+        })
+        .collect()
+}
+
+/// The call for picking `target`: move `n` under it, or make `n` wait on it (picking a task `n`
+/// already waits on removes that dependency, like the TUI's second `b`).
+#[must_use]
+pub fn chosen(d: &Data, n: &Node, pick: Pick, target: &Node) -> Call {
+    match pick {
+        Pick::Move => Call::new(
+            "task.move",
+            json!({"id": n.id, "expectVersion": n.version, "newParentId": target.id}),
+            format!("已把「{}」移到「{}」下面", n.title, target.title),
+        ),
+        Pick::Dep if waits_on(d, &n.id, &target.id) => Call::new(
+            "task.removeDep",
+            json!({"blockerId": target.id, "blockedId": n.id}),
+            format!("已去掉：「{}」不再等「{}」", n.title, target.title),
+        ),
+        Pick::Dep => Call::new(
+            "task.addDep",
+            json!({"blockerId": target.id, "blockedId": n.id}),
+            format!("「{}」现在等「{}」做完", n.title, target.title),
+        ),
+    }
+}
+
+/// task.addDep / task.move refusals in words, as the TUI says them.
+#[must_use]
+pub fn refusal(message: &str, pick: Pick) -> String {
+    let verb = match pick {
+        Pick::Move => "移不了",
+        Pick::Dep => "加不了依赖",
+    };
+    if message.contains("deadlock") {
+        format!("{verb}：会卡死，上级要等子任务都做完，子任务就不能再等上级")
+    } else if message.contains("cycle") {
+        format!("{verb}：依赖会绕成一圈，谁都开始不了")
+    } else if message.contains("under itself") || message.contains("own subtree") {
+        format!("{verb}：不能移到它自己或它的子任务下面")
+    } else {
+        format!("{verb}：{message}")
+    }
+}
+
+#[cfg(test)]
+mod tests;
