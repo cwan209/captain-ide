@@ -110,10 +110,18 @@ impl ArtifactsView {
             .py_1()
             .when(!matches!(open, Open::Text(_)), Styled::cursor_pointer)
             .hover(|d| d.bg(Tone::Selected.hsla(cx)))
-            .child(div().text_color(Tone::Text.hsla(cx)).child(label))
+            // A decision's title is the whole question: wrap it inside the window.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(Tone::Text.hsla(cx))
+                    .child(label),
+            )
             .when(!notes.is_empty(), |d| {
                 d.child(
                     div()
+                        .flex_none()
                         .text_xs()
                         .text_color(Tone::Muted.hsla(cx))
                         .child(notes),

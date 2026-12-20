@@ -303,10 +303,9 @@ pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Resul
             .flatten()
             .is_some()
     });
+    // People read this page: no run or ask ids, in the product's language.
     let body = format!(
-        "**Question** ({}, {}):\n\n{}\n\n**Answer** (user, {}):\n\n{answer}\n",
-        ask.author,
-        ask.id,
+        "**问题**\n\n{}\n\n**回答**（{}）\n\n{answer}\n",
         ask.body.trim(),
         tx.now()
     );
