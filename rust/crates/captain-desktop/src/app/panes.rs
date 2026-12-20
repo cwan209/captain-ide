@@ -175,7 +175,17 @@ impl Workspace {
         if text.trim().is_empty() {
             return;
         }
-        let (Some(conn), Some(id)) = (self.control.clone(), slot.run_id.clone()) else {
+        // After a daemon restart the pane may sit on the run that resumed this one.
+        let live = slot
+            .pane
+            .read(cx)
+            .shared
+            .borrow()
+            .source
+            .as_ref()
+            .and_then(|s| s.run_id().map(str::to_owned));
+        let (Some(conn), Some(id)) = (self.control.clone(), live.or_else(|| slot.run_id.clone()))
+        else {
             // A local pane: type it into the program.
             slot.pane
                 .read(cx)

@@ -207,6 +207,8 @@ impl TermPane {
                     let mut sh = pane.shared.borrow_mut();
                     // A new source arrives before its first snapshot, on the same thread.
                     if let Some(source) = sh.swaps.as_ref().and_then(|s| s.try_recv().ok()) {
+                        // A resumed run has a new id: the header and the input box follow it.
+                        pane.label = source.label();
                         sh.source = Some(source);
                     }
                     let mut parsed = sh.apply(first);
