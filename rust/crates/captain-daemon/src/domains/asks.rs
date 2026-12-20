@@ -136,7 +136,8 @@ impl Asks {
         let before = self.store.query(|c| c.ask_get(&p.id))?.ask;
         if before.state == AskState::Open
             && (super::repo_asks::parse(&before).is_some()
-                || super::new_repo::remote::parse(&before).is_some())
+                || super::new_repo::remote::parse(&before).is_some()
+                || super::runs::service::network_host(&before).is_some())
         {
             return Err(CaptainError::new(
                 ErrorCode::Validation,
@@ -194,6 +195,7 @@ impl Asks {
             // The daemon's own repo asks wait on no run: their domains apply the answer.
             && super::repo_asks::parse(&ask).is_none()
             && super::new_repo::remote::parse(&ask).is_none()
+            && super::runs::service::network_host(&ask).is_none()
         {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,
@@ -204,7 +206,12 @@ impl Asks {
             )
             .with_hint("answer the dialog in the run's terminal (take it over), or stop the run"));
         }
-        Ok(self.store.command(call, |c, ctx| c.ask_decide(ctx, p))?.ask)
+        let decided = self.store.command(call, |c, ctx| c.ask_decide(ctx, p))?.ask;
+        if !call.opts.dry_run && super::runs::service::network_host(&decided).is_some() {
+            let (rt, ask) = (Arc::clone(&self.rt), decided.clone());
+            tokio::spawn(async move { rt.run_control().network_decided(&ask).await });
+        }
+        Ok(decided)
     }
 
     fn captain_run(&self) -> Result<Option<String>, CaptainError> {

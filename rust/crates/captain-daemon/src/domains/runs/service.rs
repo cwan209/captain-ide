@@ -27,6 +27,8 @@ use super::{agent_setup, spool};
 
 mod approvals;
 mod lifecycle;
+mod network;
+pub use network::host_of as network_host;
 mod program_status;
 mod records;
 mod recovery;
@@ -211,6 +213,8 @@ struct State {
     starting: HashMap<String, oneshot::Sender<bool>>,
     /// Runs the daemon's own shutdown is ending: their rows stay live for the next daemon (#246).
     shutdown_stops: HashSet<String>,
+    /// Hosts the person allowed per run on a network card (#603): (run id, host).
+    net_allowed: HashSet<(String, String)>,
 }
 
 pub struct Runs {

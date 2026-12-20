@@ -3,9 +3,7 @@
 use std::path::Path;
 
 use captain_adapters::{AgentEvent, Approvals, BlockedKind, RawSignal, RunContext};
-use captain_core::{
-    AgentStatus, AskKind, Confidence, Run, RunRole, RunState, UpdateRunParams, UsageParams,
-};
+use captain_core::{AskKind, Confidence, Run, RunRole, RunState, UpdateRunParams, UsageParams};
 use serde_json::Value;
 
 use super::super::reduce::state_after;
@@ -163,29 +161,15 @@ impl Runs {
                 self.close_stale_permissions(&id, "answered in the terminal", Some(event));
             }
             match event {
-                // Claude 2.1.353's network prompt no longer blocks: it ends the turn and reports
-                // done over OSC 7501, and an ask filed now would never close (Mac mini 12/20).
-                AgentEvent::Blocked {
-                    kind: BlockedKind::Network,
-                    ..
-                } if run.agent_status.is_some_and(|s| s != AgentStatus::Blocked) => {}
+                // The prompt stays on screen while the agent goes on: a card that keys it (#603).
                 AgentEvent::Blocked {
                     kind: BlockedKind::Network,
                     detail,
                 } => {
-                    // No hook can answer Claude's network prompt, so the ask says where to (Mac
-                    // mini 12/17). It closes as stale once the agent moves on.
-                    let host = detail
-                        .clone()
-                        .unwrap_or_else(|| "a host outside the allowed list".to_owned());
-                    self.needs_user(
-                        &run,
-                        NeedsUser::Permission,
-                        format!(
-                            "A sandboxed command needs network access to {host}, and Captain cannot approve this from here. In the terminal, ctrl+x o allows it for this session (ctrl+x y: always); or tell the agent to do without it. {ANSWER_IN_TERMINAL}"
-                        ),
-                        None,
-                    );
+                    if let Some(me) = self.me() {
+                        let (r, hint) = (run.clone(), detail.clone());
+                        tokio::spawn(async move { me.on_network_refused(&r, hint).await });
+                    }
                 }
                 AgentEvent::Blocked { .. } => {
                     if let Some(me) = self.me() {

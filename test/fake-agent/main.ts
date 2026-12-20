@@ -21,6 +21,8 @@ import { type ClaudeArgs, parseClaudeArgs } from './claude-args.ts';
 import { commandsFor, loadSettings, runHook, type Settings } from './hooks.ts';
 import { durationMs, parseScript, type Script, type Step } from './script.ts';
 
+const CTRL_X = String.fromCharCode(0x18);
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PASTE_START = '\u001b[200~';
 const PASTE_END = '\u001b[201~';
@@ -357,7 +359,14 @@ class FakeAgent {
   listen(): void {
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', (chunk: string) => {
-      this.stdinBuf += chunk;
+      // ctrl+x <key> answers Claude's own inline prompts (the sandbox's network prompt); it has no
+      // newline, so it is logged and taken out here rather than typed into the next line.
+      const [head = '', ...keyed] = chunk.split(CTRL_X);
+      this.stdinBuf += head;
+      for (const part of keyed) {
+        this.log({ t: 'keys', text: `ctrl+x ${part.slice(0, 1)}` });
+        this.stdinBuf += part.slice(1);
+      }
       this.drainStdin();
     });
     // A pty whose master closed (the daemon died) fails the read with EIO, often before SIGHUP

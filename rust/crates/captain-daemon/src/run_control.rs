@@ -113,6 +113,12 @@ pub trait RunControl: Send + Sync {
     /// `RunsService.isAwaitingApproval`).
     fn is_awaiting_approval(&self, ask_id: &str) -> bool;
 
+    /// The person decided a card for a host the sandbox refused (#603): key the run's prompt.
+    /// Default: no runs to key.
+    fn network_decided<'a>(&'a self, _ask: &'a captain_core::Ask) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
     /// A daemon-written message carrying the person's words to Captain (TS
     /// `CaptainService.relay`): starts Captain if it is off.
     fn relay_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
