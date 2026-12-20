@@ -1,0 +1,82 @@
+use std::collections::HashSet;
+
+use crate::store::model::{Ask, Run};
+
+use super::*;
+
+fn node(id: &str, state: &str, kids: u32) -> Node {
+    Node {
+        id: id.into(),
+        display_state: state.into(),
+        child_count: kids,
+        current_run_id: Some(format!("r_{id}")),
+        ..Node::default()
+    }
+}
+
+fn run(id: &str, task: &str, role: &str, state: &str) -> (String, Run) {
+    let r = Run {
+        id: id.into(),
+        task_id: Some(task.into()),
+        role: role.into(),
+        state: state.into(),
+        ..Run::default()
+    };
+    (id.into(), r)
+}
+
+#[test]
+fn asks_win_then_options_then_verifiers_then_idle_leaves() {
+    let leaf = node("leaf", "running", 0);
+    let parent = node("parent", "running", 2);
+    let mut d = Data {
+        nodes: vec![leaf.clone(), parent.clone()],
+        ..Data::default()
+    };
+    assert_eq!(Status::of(&d, &leaf), Status::Running);
+    d.runs.extend([
+        run("r_leaf", "leaf", "worker", "idle"),
+        run("r_parent", "parent", "leader", "idle"),
+    ]);
+    assert_eq!(Status::of(&d, &leaf), Status::Idle);
+    // A parent's leader idles while its children work: still running.
+    assert_eq!(Status::of(&d, &parent), Status::Running);
+    d.runs.extend([run("r_v", "leaf", "verifier", "working")]);
+    assert_eq!(Status::of(&d, &leaf), Status::Verifying);
+    // A verifier that has ended no longer counts.
+    if let Some(v) = d.runs.get_mut("r_v") {
+        v.state = "exited".into();
+    }
+    assert_eq!(Status::of(&d, &leaf), Status::Idle);
+    let mut option = node("o", "todo", 0);
+    option.is_option = true;
+    assert_eq!(Status::of(&d, &option), Status::Option);
+    d.loose_asks.push(Ask {
+        task_id: Some("leaf".into()),
+        ..Ask::default()
+    });
+    assert_eq!(Status::of(&d, &leaf), Status::NeedsYou);
+    assert_eq!(Status::of(&d, &node("x", "draft", 0)), Status::Draft);
+    assert_eq!(Status::of(&d, &node("x", "ready", 0)), Status::Todo);
+}
+
+#[test]
+fn only_needs_you_is_red_and_only_done_is_green() {
+    use Status::*;
+    let all = [
+        NeedsYou, Running, Idle, Verifying, Failed, Blocked, Draft, Todo, Done, Cancelled, Option,
+        Archived,
+    ];
+    for s in all {
+        let want = match s {
+            NeedsYou => Tone::NeedsYou,
+            Done => Tone::Success,
+            _ => Tone::Neutral,
+        };
+        assert_eq!(s.tone(), want, "{s:?}");
+    }
+    // Every state has its own shape and label, so none relies on colour alone.
+    let shapes: HashSet<_> = all.iter().map(|s| s.shape()).collect();
+    let labels: HashSet<_> = all.iter().map(|s| s.label()).collect();
+    assert_eq!((shapes.len(), labels.len()), (all.len(), all.len()));
+}

@@ -1,177 +1,10 @@
-//! What the tree diagram draws, from `task.tree` (already checked against the snapshot by the
-//! store) plus who is waiting on the person and which agents are idle or verifying.
-//!
-//! The rules match the TUI's `icon_of` (an ask wins, then plan options, then an idle leaf), but
-//! with shapes instead of emoji: on the desktop only "needs you" may be red and only "done" green.
+//! What the tree diagram draws, from the store's cached [`Data`]: depth-first items under a root,
+//! with status, progress, folding and the dependencies between shown items.
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Deserialize;
-use serde_json::Value;
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Badges {
-    pub done: u32,
-    pub total: u32,
-    pub cost_usd: f64,
-    pub cost_is_estimate: bool,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Verdict {
-    pub stage: String,
-    pub result: String,
-    pub passed: Option<u32>,
-    pub total: Option<u32>,
-}
-
-/// A `task.tree` node: only the fields the diagram and the archive page read.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Node {
-    pub id: String,
-    pub title: String,
-    pub parent_id: Option<String>,
-    pub display_state: String,
-    pub child_count: u32,
-    pub badges: Badges,
-    pub archived_at: Option<String>,
-    pub is_option: bool,
-    pub model: Option<String>,
-    pub verdict: Option<Verdict>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Dep {
-    pub blocker_id: String,
-    pub blocked_id: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct TreeData {
-    pub nodes: Vec<Node>,
-    pub deps: Vec<Dep>,
-}
-
-impl TreeData {
-    /// Parses a `task.tree` result. Lenient on missing fields: a newer daemon may add some.
-    pub fn from_result(v: &Value) -> Result<Self, String> {
-        Self::deserialize(v).map_err(|e| format!("task.tree: {e}"))
-    }
-}
-
-/// Facts from outside `task.tree` that change a node's state: open asks and live runs.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Live {
-    /// Tasks with an ask waiting on the person.
-    pub asks: HashSet<String>,
-    /// Running leaves whose agent sits at its prompt.
-    pub idle: HashSet<String>,
-    /// Tasks a verifier (or plan check) is reading right now.
-    pub verifying: HashSet<String>,
-}
-
-/// Colour family. Luke's rule: red only for "needs you", green only for success.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Neutral,
-    NeedsYou,
-    Success,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    NeedsYou,
-    Running,
-    Idle,
-    Verifying,
-    Failed,
-    Blocked,
-    Draft,
-    Todo,
-    Done,
-    Cancelled,
-    Option,
-    Archived,
-}
-
-impl Status {
-    #[must_use]
-    pub fn of(n: &Node, live: &Live) -> Self {
-        if live.asks.contains(&n.id) {
-            return Self::NeedsYou;
-        }
-        if n.is_option && n.archived_at.is_none() {
-            return Self::Option;
-        }
-        if live.verifying.contains(&n.id) {
-            return Self::Verifying;
-        }
-        match n.display_state.as_str() {
-            // A parent's leader idles while its children work, so only a leaf counts as idle.
-            "running" if n.child_count == 0 && live.idle.contains(&n.id) => Self::Idle,
-            "running" => Self::Running,
-            "draft" => Self::Draft,
-            "failed" => Self::Failed,
-            "blocked" => Self::Blocked,
-            "verify" => Self::Verifying,
-            "done" => Self::Done,
-            "cancelled" => Self::Cancelled,
-            "archived" => Self::Archived,
-            _ => Self::Todo,
-        }
-    }
-
-    #[must_use]
-    pub fn tone(self) -> Tone {
-        match self {
-            Self::NeedsYou => Tone::NeedsYou,
-            Self::Done => Tone::Success,
-            _ => Tone::Neutral,
-        }
-    }
-
-    /// The shape that tells states apart without colour.
-    #[must_use]
-    pub fn shape(self) -> &'static str {
-        match self {
-            Self::NeedsYou => "!",
-            Self::Running => "●",
-            Self::Idle => "◐",
-            Self::Verifying => "◎",
-            Self::Failed => "✕",
-            Self::Blocked => "◷",
-            Self::Draft => "◌",
-            Self::Todo => "○",
-            Self::Done => "✓",
-            Self::Cancelled => "⊘",
-            Self::Option => "◇",
-            Self::Archived => "▣",
-        }
-    }
-
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::NeedsYou => "等你处理",
-            Self::Running => "进行中",
-            Self::Idle => "等输入",
-            Self::Verifying => "验收中",
-            Self::Failed => "失败",
-            Self::Blocked => "等待中",
-            Self::Draft => "草稿",
-            Self::Todo => "待办",
-            Self::Done => "完成",
-            Self::Cancelled => "已取消",
-            Self::Option => "备选方案",
-            Self::Archived => "已归档",
-        }
-    }
-}
+use crate::store::model::{Data, Node, usd};
+use crate::views::status::Status;
 
 /// One box of the diagram (or one row of the `V` list), in depth-first order.
 #[derive(Debug, Clone, PartialEq)]
@@ -194,10 +27,9 @@ pub struct Item {
 /// of `folded` ones.
 #[must_use]
 pub fn items<S: std::hash::BuildHasher>(
-    data: &TreeData,
+    data: &Data,
     root: Option<&str>,
     folded: &HashSet<String, S>,
-    live: &Live,
 ) -> Vec<Item> {
     let mut kids: HashMap<&str, Vec<&Node>> = HashMap::new();
     let ids: HashSet<&str> = data.nodes.iter().map(|n| n.id.as_str()).collect();
@@ -228,7 +60,7 @@ pub fn items<S: std::hash::BuildHasher>(
             title: n.title.clone(),
             parent,
             depth,
-            status: Status::of(n, live),
+            status: Status::of(data, n),
             progress: (n.badges.total > 0)
                 .then_some((n.badges.done.min(n.badges.total), n.badges.total)),
             folded: if fold { n.child_count } else { 0 },
@@ -246,7 +78,7 @@ pub fn items<S: std::hash::BuildHasher>(
 
 /// Dependencies between shown items, as (blocker, blocked) indices into `items`.
 #[must_use]
-pub fn deps(data: &TreeData, items: &[Item]) -> Vec<(usize, usize)> {
+pub fn deps(data: &Data, items: &[Item]) -> Vec<(usize, usize)> {
     let at: HashMap<&str, usize> = items
         .iter()
         .enumerate()
@@ -278,19 +110,6 @@ fn meta(n: &Node) -> String {
         parts.push(usd(n.badges.cost_usd, n.badges.cost_is_estimate));
     }
     parts.join(" · ")
-}
-
-/// Dollars as the TUI shows them: `~` marks an estimate; small amounts keep a third decimal.
-#[must_use]
-pub fn usd(amount: f64, estimate: bool) -> String {
-    let s = if amount >= 100.0 {
-        format!("{amount:.0}")
-    } else if amount >= 0.1 {
-        format!("{amount:.2}")
-    } else {
-        format!("{amount:.3}")
-    };
-    format!("{}${s}", if estimate { "~" } else { "" })
 }
 
 #[cfg(test)]

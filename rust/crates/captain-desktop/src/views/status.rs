@@ -1,0 +1,121 @@
+//! A task's state as every page shows it (sidebar, home, tree diagram, task page): one shape and
+//! one label per state, and a tone. On the desktop only "needs you" may be red and only "done"
+//! green (DESKTOP-PLAN §4), so every state has its own shape and never relies on colour.
+
+use crate::store::model::{Data, Node, Run};
+
+/// Colour family. Luke's rule: red only for "needs you", green only for success.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Neutral,
+    NeedsYou,
+    Success,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    NeedsYou,
+    Running,
+    Idle,
+    Verifying,
+    Failed,
+    Blocked,
+    Draft,
+    Todo,
+    Done,
+    Cancelled,
+    Option,
+    Archived,
+}
+
+impl Status {
+    /// The order is the TUI's `icon_of`: an open ask wins, then a plan option, then a live
+    /// verifier or plan check, then an idle leaf, then the daemon's display state.
+    #[must_use]
+    pub fn of(d: &Data, n: &Node) -> Self {
+        if d.asks()
+            .any(|a| a.task_id.as_deref() == Some(n.id.as_str()))
+        {
+            return Self::NeedsYou;
+        }
+        if n.is_option && n.archived_at.is_none() {
+            return Self::Option;
+        }
+        if d.runs
+            .values()
+            .any(|r| r.task_id.as_deref() == Some(n.id.as_str()) && r.role == "verifier" && live(r))
+        {
+            return Self::Verifying;
+        }
+        match n.display_state.as_str() {
+            // A parent's leader idles while its children work, so only a leaf counts as idle.
+            "running" if n.child_count == 0 && d.run_of(n).is_some_and(|r| r.state == "idle") => {
+                Self::Idle
+            }
+            "running" => Self::Running,
+            "draft" => Self::Draft,
+            "failed" => Self::Failed,
+            "blocked" => Self::Blocked,
+            "verify" => Self::Verifying,
+            "done" => Self::Done,
+            "cancelled" => Self::Cancelled,
+            "archived" => Self::Archived,
+            _ => Self::Todo,
+        }
+    }
+
+    #[must_use]
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::NeedsYou => Tone::NeedsYou,
+            Self::Done => Tone::Success,
+            _ => Tone::Neutral,
+        }
+    }
+
+    /// The shape that tells states apart without colour.
+    #[must_use]
+    pub fn shape(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "!",
+            Self::Running => "●",
+            Self::Idle => "◐",
+            Self::Verifying => "◎",
+            Self::Failed => "✕",
+            Self::Blocked => "◷",
+            Self::Draft => "◌",
+            Self::Todo => "○",
+            Self::Done => "✓",
+            Self::Cancelled => "⊘",
+            Self::Option => "◇",
+            Self::Archived => "▣",
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "等你处理",
+            Self::Running => "进行中",
+            Self::Idle => "等输入",
+            Self::Verifying => "验收中",
+            Self::Failed => "失败",
+            Self::Blocked => "等待中",
+            Self::Draft => "草稿",
+            Self::Todo => "待办",
+            Self::Done => "完成",
+            Self::Cancelled => "已取消",
+            Self::Option => "备选方案",
+            Self::Archived => "已归档",
+        }
+    }
+}
+
+/// The protocol's terminal run states (transitions.ts): an interrupted run has ended too.
+fn live(r: &Run) -> bool {
+    r.ended_at.is_none() && !matches!(r.state.as_str(), "exited" | "killed" | "interrupted")
+}
+
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod tests;
