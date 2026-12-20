@@ -190,14 +190,9 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
     // Rows: a dim group name before each group when the page has room for them; else the bare
     // items, in two columns if need be, rather than losing the last ones (删除 among them): the
     // page sits above the agent's terminal and can be short.
-    let rows_of = menu_rows(menu, within.height as usize);
-    let total = rows_of.len();
-    let cols = if total + 2 > within.height as usize {
-        2
-    } else {
-        1
-    };
-    let rows = total.div_ceil(cols);
+    let columns = menu_columns(menu, within.height as usize);
+    let cols = columns.len().max(1);
+    let rows = columns.iter().map(Vec::len).max().unwrap_or(0);
     let width = u16::try_from(cell * cols + 2)
         .unwrap_or(within.width)
         .min(within.width.saturating_sub(2));
@@ -214,50 +209,57 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
     menu.hits.clear();
     let cell_w = u16::try_from(cell).unwrap_or(0);
     let mut lines: Vec<Vec<Span<'_>>> = vec![Vec::new(); rows];
-    for (slot, entry) in rows_of.iter().enumerate() {
-        let (row, col) = (slot % rows, slot / rows);
-        let Some(line) = lines.get_mut(row) else {
-            continue;
-        };
-        let i = match *entry {
-            Entry::Item(item) => item,
-            Entry::Head(group) => {
-                let name = super::keys::GROUPS.get(group).copied().unwrap_or("");
-                line.push(Span::styled(format!("{name:<cell$}"), dim()));
+    for (col, entries) in columns.iter().enumerate() {
+        for (row, entry) in entries.iter().enumerate() {
+            let Some(line) = lines.get_mut(row) else {
                 continue;
-            }
-        };
-        let Some(item) = menu.items.get(i).copied() else {
-            continue;
-        };
-        menu.hits.push((
-            Rect::new(
-                area.x + 1 + cell_w * u16::try_from(col).unwrap_or(0),
-                area.y + 1 + u16::try_from(row).unwrap_or(0),
-                cell_w,
-                1,
-            ),
-            i,
-        ));
-        let style = if item.eval() && menu.parent {
-            let grey = Style::default().fg(Color::DarkGray);
-            if i == menu.sel {
-                grey.add_modifier(Modifier::REVERSED)
+            };
+            let i = match *entry {
+                Entry::Item(item) => item,
+                Entry::Head(group) => {
+                    let name = super::keys::GROUPS.get(group).copied().unwrap_or("");
+                    let head = format!(" {name}");
+                    let pad = " ".repeat(cell.saturating_sub(head.width()));
+                    line.push(Span::styled(format!("{head}{pad}"), dim()));
+                    continue;
+                }
+            };
+            let Some(item) = menu.items.get(i).copied() else {
+                continue;
+            };
+            menu.hits.push((
+                Rect::new(
+                    area.x + 1 + cell_w * u16::try_from(col).unwrap_or(0),
+                    area.y + 1 + u16::try_from(row).unwrap_or(0),
+                    cell_w,
+                    1,
+                ),
+                i,
+            ));
+            let style = if item.eval() && menu.parent {
+                let grey = Style::default().fg(Color::DarkGray);
+                if i == menu.sel {
+                    grey.add_modifier(Modifier::REVERSED)
+                } else {
+                    grey
+                }
+            } else if i == menu.sel {
+                Style::default().add_modifier(Modifier::REVERSED)
             } else {
-                grey
-            }
-        } else if i == menu.sel {
-            Style::default().add_modifier(Modifier::REVERSED)
-        } else {
-            Style::default()
-        };
-        // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
-        let mark = if i == menu.sel { '▸' } else { ' ' };
-        let label = format!("{mark}{} {} ", item.emoji(), item.label());
-        let pad = " ".repeat(label_w.saturating_sub(label.width()));
-        line.push(Span::styled(label, style));
-        line.push(Span::raw(pad));
-        line.push(Span::styled(format!("{:<4}", item.key()), dim()));
+                Style::default()
+            };
+            // The marker as well as reverse video: it reads on any terminal and in a screen dump.
+            let mark = if i == menu.sel { '▸' } else { ' ' };
+            let label = format!("{mark}{} {} ", item.emoji(), item.label());
+            let pad = " ".repeat(label_w.saturating_sub(label.width()));
+            line.push(Span::styled(label, style));
+            line.push(Span::raw(pad));
+            line.push(Span::styled(format!("{:<4}", item.key()), dim()));
+        }
+        // A short column is padded so the next one starts at its own cell.
+        for line in lines.iter_mut().skip(entries.len()) {
+            line.push(Span::raw(" ".repeat(cell)));
+        }
     }
     f.render_widget(Clear, area);
     f.render_widget(
@@ -273,21 +275,40 @@ enum Entry {
     Item(usize),
 }
 
-/// The menu's rows: a dim group name before each group when `height` has room for them.
-fn menu_rows(menu: &Menu, height: usize) -> Vec<Entry> {
-    let mut groups: Vec<usize> = menu.items.iter().map(|a| a.group()).collect();
-    groups.dedup();
-    let headed = menu.items.len() + groups.len() + 2 <= height;
-    let mut out = Vec::new();
-    let mut last = None;
+/// The menu's columns. Group names go above each group whenever they fit: in one column, else in
+/// two split between groups; a page too short even for that gets the bare items in two columns,
+/// rather than losing the last ones (删除 among them): it sits above the agent's terminal.
+fn menu_columns(menu: &Menu, height: usize) -> Vec<Vec<Entry>> {
+    let mut groups: Vec<Vec<Entry>> = Vec::new();
     for (i, a) in menu.items.iter().enumerate() {
-        if headed && last != Some(a.group()) {
-            out.push(Entry::Head(a.group()));
-            last = Some(a.group());
+        let new = i == 0 || menu.items.get(i - 1).is_none_or(|b| b.group() != a.group());
+        if new {
+            groups.push(vec![Entry::Head(a.group())]);
         }
-        out.push(Entry::Item(i));
+        if let Some(g) = groups.last_mut() {
+            g.push(Entry::Item(i));
+        }
     }
-    out
+    let room = height.saturating_sub(2);
+    let one: Vec<Entry> = groups.concat();
+    if one.len() <= room {
+        return vec![one];
+    }
+    let best = (1..groups.len())
+        .map(|k| (groups[..k].concat(), groups[k..].concat()))
+        .min_by_key(|(a, b)| a.len().max(b.len()));
+    if let Some((a, b)) = best
+        && a.len().max(b.len()) <= room
+    {
+        return vec![a, b];
+    }
+    let bare: Vec<Entry> = (0..menu.items.len()).map(Entry::Item).collect();
+    let rows = if bare.len() <= room {
+        bare.len()
+    } else {
+        bare.len().div_ceil(2)
+    };
+    bare.chunks(rows.max(1)).map(<[Entry]>::to_vec).collect()
 }
 
 /// `▸ - 🔄 Title ……… 1/3`, cut to `w` cells with the count kept.
