@@ -81,3 +81,19 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
     app.window(cx, |w, cx| w.click("captain-wide", cx));
     app.window(cx, |w, _| assert!(w.try_find("home-tasks").is_some()));
 }
+
+#[gpui_kit::test]
+fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
+    app.window(cx, |w, cx| support::click_label(w, "标为卡住", cx));
+    let calls = app.calls(cx);
+    let last = calls.last().expect("a call");
+    assert_eq!(last.method, "task.update");
+    assert_eq!(last.params["id"], "t_root");
+    app.window(cx, |w, _| assert!(w.try_find("home-notice").is_some()));
+    // A form opens on the task's page, which owns it.
+    app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
+    app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
+    assert_eq!(app.route(cx), Route::task("t_root"));
+}

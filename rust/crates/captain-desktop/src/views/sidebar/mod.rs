@@ -11,4 +11,4 @@ mod tests;
 pub mod view;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-mod menu;
+pub mod menu;

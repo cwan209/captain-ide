@@ -1,11 +1,13 @@
-//! The task right-click menu in the sidebar: P's shared menu (`views::task::menu`), run here.
+//! The task right-click menu in the sidebar and on Home's task rows: P's shared menu
+//! (`views::task::menu`), run here.
 //! Daemon calls go in order and stop at the first failure; a form, a picker or the trial chooser
 //! opens on the task's own page, which owns those (the browser too).
 
-use captain_client::CallOptions;
-use gpui_kit::{App, Entity, WeakEntity};
+use std::rc::Rc;
 
-use super::view::Sidebar;
+use captain_client::CallOptions;
+use gpui_kit::{App, Entity};
+
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -13,21 +15,18 @@ use crate::views::failed;
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{Action, Call, action};
 
-/// Runs `item` on task `id`; the outcome goes to the sidebar's notice line.
-pub fn pick(
-    sidebar: &WeakEntity<Sidebar>,
-    store: &Entity<Store>,
-    id: &str,
-    item: Item,
-    cx: &mut App,
-) {
+/// Where a pick's outcome goes: the text, and whether it failed.
+pub type Say = Rc<dyn Fn(String, bool, &mut App)>;
+
+/// Runs `item` on task `id`; the outcome goes to `say` (the page's notice line).
+pub fn pick(say: &Say, store: &Entity<Store>, id: &str, item: Item, cx: &mut App) {
     let act = {
         let d = store.read(cx).data();
         let Some(n) = d.node(id) else { return };
         action(d, n, item)
     };
     match act {
-        Action::Calls(calls) => run(sidebar.clone(), store.clone(), calls, cx),
+        Action::Calls(calls) => run(say.clone(), store.clone(), calls, cx),
         Action::Form(_) | Action::Pick(_) | Action::OpenBrowser => {
             nav::go(Route::task(id.to_owned()), cx);
         }
@@ -42,7 +41,7 @@ pub fn pick(
     }
 }
 
-fn run(sidebar: WeakEntity<Sidebar>, store: Entity<Store>, calls: Vec<Call>, cx: &mut App) {
+fn run(say: Say, store: Entity<Store>, calls: Vec<Call>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut last = String::new();
         for c in calls {
@@ -59,13 +58,13 @@ fn run(sidebar: WeakEntity<Sidebar>, store: Entity<Store>, calls: Vec<Call>, cx:
                 }
                 Err(e) => {
                     let text = failed("操作", &e);
-                    let _ = sidebar.update(cx, |s, cx| s.say(text, true, cx));
+                    cx.update(|cx| say(text, true, cx));
                     return;
                 }
             }
         }
         if !last.is_empty() {
-            let _ = sidebar.update(cx, |s, cx| s.say(last, false, cx));
+            cx.update(|cx| say(last, false, cx));
         }
     })
     .detach();
