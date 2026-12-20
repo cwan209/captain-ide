@@ -5,13 +5,14 @@
 // (where it is, its signature, its build hash).
 //
 // The journey follows the desktop lines as they land (g1-lines.md "S"): a step whose page is not on
-// main yet is skipped with that reason, not failed. Today: open → frame → connected →
-// daemon restart → reconnected → new task.
+// main yet is skipped with that reason, not failed. Steps: open → frame → connected → daemon
+// restart → reconnected → new task → its terminal → Needs-you card answered → task marked done.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { Driver } from './driver.ts';
+import { runDesktopWork } from './journey-desktop-work.ts';
 import type { Recorder } from './steps.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
@@ -185,6 +186,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
         'The app has left the New task form for the new task (its page, or a placeholder titled 任务), and the evidence shows `capi task tree` listing the title typed into the form.',
     };
     const dr = driver;
+    let taskTitle = '';
     if (!rec.passed('desktop-open') || dr === undefined) {
       rec.skip(newTask, 'needs desktop-open');
     } else {
@@ -196,6 +198,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       } else {
         await rec.step(newTask, ['desktop-open'], async (ctx) => {
           const title = `Desktop smoke ${String(Date.now() % 100_000)}`;
+          taskTitle = title;
           await dr.must('click id:new-task-title');
           await dr.must(`type ${title}`);
           await dr.must('click id:mode-run');
@@ -220,18 +223,8 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       }
     }
 
-    // Next, as the lines land (g1-lines.md): Needs-you card → allow (H), the agent's terminal on
-    // the task page (P/T), task done (P). Each needs its page's element ids .
-    for (const [id, title, line] of [
-      ['desktop-needs-you', 'Answer a permission card in Needs you', 'H'],
-      ['desktop-task-terminal', 'Watch the worker in the task page terminal', 'P/T'],
-      ['desktop-task-done', 'The task finishes and shows as done', 'P'],
-    ] as const) {
-      rec.pending(
-        { id, journey: JOURNEY, title, expect: '-' },
-        `line ${line}'s page is not wired into the desktop journey yet`,
-      );
-    }
+    if (dr !== undefined && rec.passed('desktop-open'))
+      await runDesktopWork(rec, dr, { capi: d.capi }, taskTitle);
   } finally {
     rec.attachShooter(undefined);
     if (driver !== undefined) {
