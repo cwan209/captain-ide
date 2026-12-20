@@ -64,5 +64,10 @@ fn a_flooding_pane_keeps_up() {
 }
 
 // 12.7 MB/s debug, 59 MB/s release on a 4-core cloud box (12/20): about a quarter of that.
+#[cfg(not(target_os = "macos"))]
 const FLOOR_DEBUG: f64 = 3.0;
+// GitHub's macOS runners ran the debug build at 1.0-1.1 MB/s on PRs #493 and #510 (and above 3 on
+// others): the shared VMs swing 3x, so the gate there only catches a large regression.
+#[cfg(target_os = "macos")]
+const FLOOR_DEBUG: f64 = 0.5;
 const FLOOR_RELEASE: f64 = 15.0;
