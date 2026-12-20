@@ -75,6 +75,18 @@ impl Runs {
         for a in stale {
             self.dismiss(&a.id, "the run ended");
         }
+        // Still in Claude's own input queue when it ended: the person's words would be lost (#651).
+        let unread = lock(&self.st).unread.remove(run_id).unwrap_or_default();
+        if !unread.is_empty()
+            && !replaced
+            && let (Some(me), Ok(run)) = (self.me(), self.get(run_id))
+        {
+            tokio::spawn(async move {
+                for text in unread {
+                    me.undelivered_at_end(&run, &text, Origin::User).await;
+                }
+            });
+        }
         // A leader started again keeps its asks: restart_after_trust moves them to the new run.
         if retry.is_none() {
             self.reroute_from_leader(run_id);
@@ -176,6 +188,15 @@ impl Runs {
         for action in &actions {
             if self.sup.deliver(&run.id, action, &at_prompt).await == DeliverResult::Delivered {
                 tracing::info!(run_id = run.id, msg_id, "delivered");
+                if origin == Origin::User
+                    && matches!(run.state, RunState::Working | RunState::WaitingPermission)
+                {
+                    lock(&self.st)
+                        .unread
+                        .entry(run.id.clone())
+                        .or_default()
+                        .push(text.to_owned());
+                }
                 return SendOutcome::Delivered;
             }
         }
@@ -203,7 +224,12 @@ impl Runs {
     /// the worker was told to exit). A card asking to retry a run that is gone made no sense; the
     /// person's words go to Captain, who can reopen the work. Automatic messages had only that run
     /// to talk to.
-    async fn undelivered_at_end(&self, run: &Run, text: &str, origin: Origin) -> SendOutcome {
+    pub(super) async fn undelivered_at_end(
+        &self,
+        run: &Run,
+        text: &str,
+        origin: Origin,
+    ) -> SendOutcome {
         tracing::info!(
             run_id = run.id,
             ?origin,
@@ -218,13 +244,24 @@ impl Runs {
             .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
             .map_or_else(String::new, |t| format!(" of \"{}\"", t.task.task.title));
         let note = format!(
-            "The person wrote this to the {}{title}, but the run ended (its work was done) before it reached it:\n\n{text}",
+            "The person wrote this to the {}{title}, but the run ended before it reached it:\n\n{text}",
             run.role.as_str()
         );
         if let Err(e) = self.rt.run_control().relay_to_captain(&note).await {
             tracing::warn!(run_id = run.id, error = %e, "could not pass an undelivered message to Captain");
         }
         SendOutcome::AskedUser
+    }
+
+    /// A prompt the agent submitted: the person's queued messages in it reached it.
+    pub(super) fn took_input(&self, run_id: &str, prompt: &str) {
+        let mut st = lock(&self.st);
+        if let Some(v) = st.unread.get_mut(run_id) {
+            v.retain(|m| !prompt.contains(m.trim()));
+            if v.is_empty() {
+                st.unread.remove(run_id);
+            }
+        }
     }
 
     pub(super) fn spawn_flush(&self, run_id: &str) {
