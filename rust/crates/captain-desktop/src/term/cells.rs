@@ -174,11 +174,13 @@ pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Mar
         let line = Line(i32::try_from(y).unwrap_or(i32::MAX) - off);
         let row = &grid[line];
         let mut runs: Vec<Run> = Vec::new();
+        let mut taken = false;
         for x in 0..cols {
             let cell = &row[Column(x)];
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            if std::mem::take(&mut taken)
+                || cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
             {
                 continue;
             }
@@ -189,17 +191,31 @@ pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Mar
             if selection.is_some_and(|r| r.contains(at)) {
                 style.bg = p.selection;
             }
-            let ch = if cell.c == '\0' { ' ' } else { cell.c };
-            let mut text = ch.to_string();
-            if let Some(zw) = cell.zerowidth() {
-                text.extend(zw.iter());
-            }
+            let (ch, text) = cell_text(cell);
             if let Some(last) = runs.last_mut()
                 && joins_cluster(&last.text, ch)
             {
                 last.text.push_str(&text);
                 last.cells += if wide { 2 } else { 1 };
                 last.glyph = true;
+                continue;
+            }
+            // Emoji presentation (VS16, ❤️ ⚠️): alacritty gives it one cell, but the program
+            // counted two and left a blank after it. Draw it across both, at full size.
+            let next = (x + 1 < cols).then(|| &row[Column(x + 1)]);
+            if !wide
+                && text.contains('\u{fe0f}')
+                && next.is_some_and(|n| is_blank(n, style, colors, p))
+            {
+                runs.push(Run {
+                    col: sat(x),
+                    cells: 2,
+                    text,
+                    style,
+                    boxes: false,
+                    glyph: true,
+                });
+                taken = true;
                 continue;
             }
             let boxes = is_box(ch);
@@ -232,15 +248,7 @@ pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Mar
         }
         lines.push(runs);
     }
-    let cursor_view = cursor_on.then(|| {
-        let cell = &grid[cursor];
-        CursorView {
-            col: sat(cursor.column.0),
-            row: u16::try_from(cursor.line.0.max(0)).unwrap_or(u16::MAX),
-            shape: term.cursor_style().shape,
-            wide: cell.flags.contains(Flags::WIDE_CHAR),
-        }
-    });
+    let cursor_view = cursor_on.then(|| cursor_view(screen));
     Frame {
         cols: sat(cols),
         rows: sat(rows),
@@ -253,6 +261,40 @@ pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Mar
         ),
         scrolled: (offset, grid.history_size()),
     }
+}
+
+/// The cell's character (NUL drawn as a space) and its text with zero-width marks.
+fn cell_text(cell: &Cell) -> (char, String) {
+    let ch = if cell.c == '\0' { ' ' } else { cell.c };
+    let mut text = ch.to_string();
+    if let Some(zw) = cell.zerowidth() {
+        text.extend(zw.iter());
+    }
+    (ch, text)
+}
+
+fn cursor_view(screen: &Screen) -> CursorView {
+    let term = screen.term();
+    let cursor = term.grid().cursor.point;
+    CursorView {
+        col: sat(cursor.column.0),
+        row: u16::try_from(cursor.line.0.max(0)).unwrap_or(u16::MAX),
+        shape: term.cursor_style().shape,
+        wide: term.grid()[cursor].flags.contains(Flags::WIDE_CHAR),
+    }
+}
+
+/// A plain space with the same background as `style`: room a wide glyph may spill into.
+fn is_blank(
+    cell: &Cell,
+    style: Style,
+    colors: &alacritty_terminal::term::color::Colors,
+    p: &Palette,
+) -> bool {
+    matches!(cell.c, ' ' | '\0')
+        && cell.zerowidth().is_none()
+        && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::INVERSE)
+        && style_of(cell, colors, p).bg == style.bg
 }
 
 fn is_regional(c: char) -> bool {

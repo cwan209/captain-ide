@@ -3,14 +3,7 @@
 //! green (DESKTOP-PLAN §4), so every state has its own shape and never relies on colour.
 
 use crate::store::model::{Data, Node, Run};
-
-/// Colour family. Luke's rule: red only for "needs you", green only for success.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Neutral,
-    NeedsYou,
-    Success,
-}
+use crate::ui::tone::Tone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -79,7 +72,9 @@ impl Status {
         match self {
             Self::NeedsYou => Tone::NeedsYou,
             Self::Done => Tone::Success,
-            _ => Tone::Neutral,
+            // Worth a look, but the person is only waited on through an ask.
+            Self::Failed => Tone::Caution,
+            _ => Tone::Text,
         }
     }
 

@@ -327,3 +327,115 @@ pub fn plan_facts(n: &PlanNode) -> String {
     }
     parts.join(" · ")
 }
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+
+    #[must_use]
+    pub fn node(id: &str, parent: Option<&str>, title: &str) -> PlanNode {
+        PlanNode {
+            id: id.into(),
+            parent_id: parent.map(Into::into),
+            title: title.into(),
+            brief: "b".into(),
+            acceptance: "a".into(),
+            phase: "draft".into(),
+            intent: "todo".into(),
+            ..PlanNode::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::node;
+    use super::*;
+
+    #[test]
+    fn summary_counts_missing_leaves_and_options() {
+        let mut d = PlanData {
+            root_id: "t_r".into(),
+            nodes: vec![
+                node("t_r", None, "root"),
+                node("t_a", Some("t_r"), "A"),
+                node("t_b", Some("t_r"), "B"),
+            ],
+            ..PlanData::default()
+        };
+        d.nodes[0].brief = String::new();
+        d.nodes[2].acceptance = String::new();
+        let s = d.summary();
+        assert_eq!(s.drafts, 3);
+        // The root has children: its own brief is not required.
+        assert_eq!(s.missing, vec!["B".to_owned()]);
+        d.nodes[1].is_option = true;
+        d.nodes.push(node("t_c", Some("t_a"), "C"));
+        d.nodes[3].brief = String::new();
+        let s = d.summary();
+        assert_eq!(s.options, 1);
+        assert_eq!(s.missing, vec!["B".to_owned()]);
+    }
+
+    #[test]
+    fn the_tree_lists_children_in_batch_order() {
+        let mut d = PlanData {
+            root_id: "t_r".into(),
+            nodes: vec![
+                node("t_r", None, "root"),
+                node("t_z", Some("t_r"), "整合与最终验证"),
+                node("t_a", Some("t_r"), "A"),
+                node("t_a1", Some("t_a"), "A1"),
+                node("t_b", Some("t_r"), "B"),
+            ],
+            ..PlanData::default()
+        };
+        for (i, w) in [(1, 2), (2, 0), (4, 1)] {
+            d.nodes[i].wave = Some(w);
+        }
+        let order: Vec<&str> = d.ordered().iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(order, ["root", "A", "A1", "B", "整合与最终验证"]);
+    }
+
+    #[test]
+    fn facts_and_authors() {
+        let mut n = node("t_a", Some("t_r"), "A");
+        n.model = Some("sonnet".into());
+        n.size = Some("M".into());
+        n.wave = Some(0);
+        assert_eq!(plan_facts(&n), "sonnet · 大小 M · 批次 1");
+        let mut d = PlanData::default();
+        d.runs.insert(
+            "r_1".into(),
+            RunInfo {
+                id: "r_1".into(),
+                role: "worker".into(),
+                purpose: Some("plan_check".into()),
+            },
+        );
+        assert_eq!(d.author("user"), "你");
+        assert_eq!(d.author("run:r_1"), "计划检查");
+        assert_eq!(d.author("run:r_2"), "agent");
+        assert_eq!(d.author("captain"), "captain");
+    }
+
+    #[test]
+    fn parses_plan_get_and_threads() {
+        let doc: PlanDoc = serde_json::from_value(serde_json::json!({
+            "plan": {"rootTaskId": "t_1", "prose": "p", "version": 2, "approvedAt": null, "approvedBy": null},
+            "markdown": "# x\n",
+            "sections": [{"taskId": "t_1", "field": "plan_prose", "line": 2, "col": 0}]
+        }))
+        .unwrap();
+        assert_eq!(doc.prose(), "p");
+        assert_eq!(doc.sections[0].field, Field::PlanProse);
+        let t: Thread = serde_json::from_value(serde_json::json!({
+            "id": "ct_1", "rootId": "t_1", "taskId": "t_1", "field": "brief", "quote": "q",
+            "prefix": "", "suffix": "", "anchor": {"start": 0, "end": 1}, "label": null,
+            "state": "open", "comments": [{"id": "c_1", "threadId": "ct_1", "author": "user", "body": "x", "createdAt": "2026-01-01T00:00:00Z"}],
+            "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(t.anchor, Some(Anchor { start: 0, end: 1 }));
+    }
+}
