@@ -16,6 +16,7 @@ use crate::app::routes::Route;
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
+use crate::views::captain::view::CaptainPanel;
 
 /// The page for `Route::Home`.
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
@@ -26,17 +27,24 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
 pub struct Home {
     store: Entity<Store>,
     cards: Entity<Cards>,
+    captain: Entity<CaptainPanel>,
     selected: Option<String>,
     _subs: Vec<Subscription>,
 }
 
 impl Home {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
-        let subs = vec![cx.observe(&store, |_, _, cx| cx.notify())];
+        let captain = cx.new(|cx| CaptainPanel::new(window, cx));
+        let subs = vec![
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            // "放大" gives Captain the whole page.
+            cx.observe(&captain, |_, _, cx| cx.notify()),
+        ];
         Self {
             store,
             cards: cx.new(|cx| Cards::new(None, cx)),
+            captain,
             selected: None,
             _subs: subs,
         }
@@ -132,6 +140,14 @@ impl Render for Home {
         };
         let empty = rows.is_empty();
         let rows: Vec<AnyElement> = rows.into_iter().map(|r| self.row(r, cx)).collect();
+        let wide = self.captain.read(cx).wide;
+        let captain = div()
+            .h_full()
+            .border_l_1()
+            .border_color(Tone::Border.hsla(cx))
+            .when(wide, Styled::flex_1)
+            .when(!wide, |d| d.w(px(440.)))
+            .child(self.captain.clone());
         let main = v_flex()
             .id("home")
             .flex_1()
@@ -163,6 +179,9 @@ impl Render for Home {
                         )
                     }),
             );
-        h_flex().size_full().child(main)
+        h_flex()
+            .size_full()
+            .when(!wide, |h| h.child(main))
+            .child(captain)
     }
 }
