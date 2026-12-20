@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod confirm;
 mod confirm_page;
+pub mod mcp_route;
 pub mod server;
 
 use std::sync::Arc;
