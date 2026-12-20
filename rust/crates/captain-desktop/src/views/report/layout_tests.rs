@@ -53,7 +53,7 @@ fn lanes_follow_the_tree_and_share_one_axis() {
     let t = layout(&r, now);
     // Parent's leader first although the worker is listed first; ids are never captions.
     let captions: Vec<_> = t.lanes.iter().map(|l| l.caption.as_str()).collect();
-    assert_eq!(captions, ["leader · opus", "worker · sonnet"]);
+    assert_eq!(captions, ["负责人 · opus", "执行 · sonnet"]);
     assert_eq!(t.span_ms, 600_000);
     let (l, w) = (&t.lanes[0], &t.lanes[1]);
     assert!(l.live && !w.live);
@@ -155,5 +155,5 @@ fn a_run_without_a_model_is_named_by_its_llm_calls() {
     let r = Report::parse(&v).unwrap_or_default();
     let t = layout(&r, epoch_ms("2026-12-19T08:00:00.000Z").unwrap_or(0));
     let captions: Vec<_> = t.lanes.iter().map(|l| l.caption.as_str()).collect();
-    assert_eq!(captions, ["leader · opus", "worker · sonnet"]);
+    assert_eq!(captions, ["负责人 · opus", "执行 · sonnet"]);
 }

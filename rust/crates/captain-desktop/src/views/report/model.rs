@@ -248,3 +248,15 @@ pub fn state_name(s: &str) -> &str {
         other => other,
     }
 }
+
+/// The run's role as the app says it; an unknown role shows as the daemon names it.
+#[must_use]
+pub fn role_name(s: &str) -> &str {
+    match s {
+        "captain" => "Captain",
+        "leader" => "负责人",
+        "worker" => "执行",
+        "verifier" => "验收",
+        other => other,
+    }
+}

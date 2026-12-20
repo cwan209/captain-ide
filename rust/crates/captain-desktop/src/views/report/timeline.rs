@@ -23,7 +23,7 @@ pub struct Lane {
     /// The task's depth in the report's subtree, to indent the lane's caption.
     pub depth: usize,
     pub task_title: String,
-    /// `worker · sonnet` and the like: what the run was, never its id.
+    /// `执行 · sonnet` and the like: what the run was, never its id.
     pub caption: String,
     pub from: f64,
     pub to: f64,
@@ -154,7 +154,7 @@ fn caption(x: &Run) -> String {
     } else {
         x.model.as_str()
     };
-    [x.role.as_str(), model]
+    [super::model::role_name(&x.role), model]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
