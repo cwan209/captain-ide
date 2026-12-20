@@ -96,11 +96,6 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     let delivery = deliver_signal(&env, run_id.clone(), token, &event, &payload, &at, budget);
     match delivery {
         Delivery::Delivered(Some(reply)) => {
-            let reply = if waits {
-                with_hosts_opened(&reply, &payload)
-            } else {
-                reply
-            };
             let _ = ctx.out.write_all(reply.as_bytes());
         }
         // A request nobody can answer any more is not worth replaying: the agent has already shown
@@ -247,8 +242,10 @@ fn run_user_status_line(cmd: &str, input: &str, limit: Duration) -> String {
 /// Bash is allowed by a rule that would approve that too, so it is turned into an ask: Claude then
 /// runs its permission flow, whose `PermissionRequest` hook puts it in Needs you (Luke 12/16: "don't
 /// just fail, ask me"). Deciding here as well asked the person twice (PR 120 round 2).
-/// A sandboxed command that names extra hosts (`allowed_domains`) opens the network the same way:
-/// it asks too, and a `locked` run (no escape: leaders, verifiers, trial variants) is refused.
+/// A sandboxed command that names extra hosts (`allowed_domains`) is left to the permission mode
+/// (auto: the classifier, like `WebFetch`). Asking is no use: once a hook decides, Claude runs the
+/// call but its proxy keeps the hosts closed (Mac mini 12/20, 5 ways tried, always 403). A
+/// `locked` run (no escape: leaders, verifiers, trial variants) has them refused.
 /// Its own `dangerouslyDisableSandbox` needs nothing here: its sandbox already refuses that.
 fn pre_tool_use_output(payload: &Value, locked: bool) -> Option<String> {
     if payload.get("tool_name").and_then(Value::as_str) != Some("Bash") {
@@ -268,11 +265,6 @@ fn pre_tool_use_output(payload: &Value, locked: bool) -> Option<String> {
         )
     } else if outside {
         ("ask", "Runs outside the sandbox: the person decides.")
-    } else if hosts {
-        (
-            "ask",
-            "Opens network hosts the sandbox blocks: the person decides.",
-        )
     } else {
         return None;
     };
@@ -305,33 +297,6 @@ fn extra_hosts(payload: &Value) -> Vec<String> {
         Some(Value::String(h)) if !h.is_empty() => vec![h.clone()],
         _ => Vec::new(),
     }
-}
-
-/// An allow alone runs the call but leaves the sandbox proxy refusing its hosts (Mac mini 12/20:
-/// still 403). Claude's own network prompt opens a host with a `WebFetch(domain:…)` rule, so the
-/// person's Allow adds one for each host, for this session only.
-fn with_hosts_opened(reply: &str, payload: &Value) -> String {
-    let hosts = extra_hosts(payload);
-    let Ok(mut v) = serde_json::from_str::<Value>(reply) else {
-        return reply.to_owned();
-    };
-    let Some(d) = v.pointer_mut("/hookSpecificOutput/decision") else {
-        return reply.to_owned();
-    };
-    if hosts.is_empty() || d.get("behavior").and_then(Value::as_str) != Some("allow") {
-        return reply.to_owned();
-    }
-    let rules: Vec<Value> = hosts
-        .iter()
-        .map(|h| json!({"toolName": "WebFetch", "ruleContent": format!("domain:{h}")}))
-        .collect();
-    d["updatedPermissions"] = json!([{
-        "type": "addRules",
-        "rules": rules,
-        "behavior": "allow",
-        "destination": "session",
-    }]);
-    v.to_string()
 }
 
 /// `2026-12-18T07:50:11.123Z`, as JS `toISOString`.
@@ -390,30 +355,9 @@ mod tests {
     }
 
     #[test]
-    fn allowing_extra_hosts_opens_them_for_the_session() {
-        let p = json!({"tool_name": "Bash", "tool_input": {"command": "curl x", "allowed_domains": ["example.com"]}});
-        let allow = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
-        let v: Value = serde_json::from_str(&with_hosts_opened(allow, &p)).unwrap();
-        let up = &v["hookSpecificOutput"]["decision"]["updatedPermissions"][0];
-        assert_eq!(up["type"], "addRules");
-        assert_eq!(up["destination"], "session");
-        assert_eq!(up["rules"][0]["toolName"], "WebFetch");
-        assert_eq!(up["rules"][0]["ruleContent"], "domain:example.com");
-
-        let deny = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny"}}}"#;
-        assert_eq!(with_hosts_opened(deny, &p), deny);
-        let plain = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
-        assert_eq!(with_hosts_opened(allow, &plain), allow);
-    }
-
-    #[test]
-    fn extra_hosts_ask_or_are_refused_when_locked() {
+    fn extra_hosts_are_left_to_claude_or_refused_when_locked() {
         let p = json!({"tool_name": "Bash", "tool_input": {"command": "curl -sI https://pypi.org", "allowed_domains": ["pypi.org"]}});
-        assert!(
-            pre_tool_use_output(&p, false)
-                .unwrap()
-                .contains("\"permissionDecision\":\"ask\"")
-        );
+        assert!(pre_tool_use_output(&p, false).is_none());
         assert!(
             pre_tool_use_output(&p, true)
                 .unwrap()

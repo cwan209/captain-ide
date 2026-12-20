@@ -135,10 +135,7 @@ pub fn approval_body(tool: &str, input: Option<&Value>, summary: &str) -> String
     let content = if hosts.is_empty() {
         content
     } else {
-        format!(
-            "{content}\nNetwork: {} (allow opens it for the rest of this run)",
-            hosts.join(", ")
-        )
+        format!("{content}\nNetwork: {}", hosts.join(", "))
     };
     if !content.is_empty() && !summary.ends_with(&format!(": {content}")) {
         format!("{first}\n\n{content}")
@@ -173,7 +170,7 @@ mod tests {
             json!({ "command": "curl -sI https://pypi.org", "allowed_domains": ["pypi.org"] });
         let body = approval_body("Bash", Some(&input), "Bash");
         assert!(body.starts_with(NEW_HOSTS_MARK), "{body}");
-        assert!(body.contains("\nNetwork: pypi.org (allow"), "{body}");
+        assert!(body.ends_with("\nNetwork: pypi.org"), "{body}");
         assert!(extra_hosts("Bash", Some(&json!({ "allowed_domains": [] }))).is_empty());
     }
 
