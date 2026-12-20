@@ -18,6 +18,9 @@ use crate::ui::tone::Tone;
 
 /// Width of the captions left of the lanes.
 const CAPTION_W: f32 = 220.0;
+
+/// Widest a bar's tooltip gets; longer lines wrap.
+const TIP_W: f32 = 360.0;
 const LANE_H: f32 = 18.0;
 
 /// One colour per kind, none red or green; idle is the quiet grey.
@@ -135,7 +138,7 @@ fn lane(r: &Report, i: usize, l: &Lane, same_task: bool, cx: &App) -> impl IntoE
             .map(detail)
             .unwrap_or_default();
         let label: SharedString = lines.join(" · ").into();
-        let tip = lines.join("\n");
+        let tip = lines;
         #[allow(clippy::cast_possible_truncation)]
         let (bf, bt) = (b.from as f32, b.to as f32);
         div()
@@ -154,7 +157,17 @@ fn lane(r: &Report, i: usize, l: &Lane, same_task: bool, cx: &App) -> impl IntoE
             .when(b.failed, |d| {
                 d.border_1().border_color(Tone::Caution.hsla(cx))
             })
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            // One line per div and a max width: a wide tooltip that fits neither side of the bar
+            // is pinned to x = 0 by GPUI, far from the bar hovered.
+            .tooltip(move |window, cx| {
+                let tip = tip.clone();
+                Tooltip::element(move |_, _| {
+                    v_flex()
+                        .max_w(px(TIP_W))
+                        .children(tip.iter().map(|l| div().child(l.clone())))
+                })
+                .build(window, cx)
+            })
     });
     h_flex()
         .id(SharedString::from(format!("lane-{i}")))
