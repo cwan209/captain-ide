@@ -12,3 +12,6 @@ pub use form::{Field, Form, Mode, NewTask, RepoChoice, Repos};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod page;
