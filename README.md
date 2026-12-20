@@ -1,13 +1,22 @@
 # captain-ide
 
-Captain is a task-first agent IDE for one person, in the terminal. You tell Captain what you want.
-It splits the work into a task tree, and you review the plan. Agents then do each task in its own
-git worktree. A daemon owns every agent, so closing the window never stops the work.
+Captain is a task-first agent IDE for one person. You tell Captain what you want. It splits the
+work into a task tree, and you review the plan. Agents then do each task in its own git worktree.
+A background daemon owns every agent, so closing the app never stops the work.
 
-![Home: your tasks on the left, Captain on the right](docs/images/01-home.png)
+![Home: tasks on the left, what needs you in the middle, Captain on the right](docs/images/desktop-01-home.png)
 
-**Status:** early, personal tool. One Rust binary (`capi`) for macOS and Linux. Agents are
+**Status:** early, personal tool, in daily use by its author. Agents are
 [Claude Code](https://docs.claude.com/en/docs/claude-code). The UI text is Chinese for now.
+
+You use Captain in two ways:
+
+- **Captain.app**, a native macOS desktop app (Rust, [GPUI](https://crates.io/crates/gpui)) with real
+  terminals inside it. This is the main UI.
+- **`capi`**, the command line, for macOS and Linux. Every action in the app is also a `capi`
+  command, so scripts and agents can drive Captain too.
+
+Both talk to the same daemon (`capi daemon run`). Everything is one Rust workspace under `rust/`.
 
 ## Install
 
@@ -16,79 +25,85 @@ You need Claude Code installed and signed in.
 ```sh
 curl -fsSLO https://github.com/cwan209/captain-ide/releases/latest/download/install.sh
 less install.sh && sh install.sh --workspace ~/repos
-capi tui
 ```
 
-The installer checks the release signature, then puts everything under `~/.captain` and
-`~/.local/bin/capi` (no sudo, no Node). Upgrade later with `capi self-update`.
+The installer checks the release signature, then puts everything under `~/.captain`,
+`~/.local/bin/capi` and, on macOS, `~/Applications/Captain.app` (no sudo, no Node). Open
+Captain.app; it starts the daemon if it isn't running. Upgrade later with `capi self-update`.
+
+> **The desktop app is not in a published release yet.** The latest release (v0.2.0) installs the
+> CLI and daemon only. Until the next release, build both from source on a Mac:
+>
+> ```sh
+> cd rust && cargo build --release -p captain-cli -p captain-desktop
+> target/release/captain-desktop   # starts target/release/capi as the daemon if none is running
+> ```
+>
+> Don't point a source build at an older installed daemon: the app needs the same protocol version.
 
 ## How a task goes
 
-**1. Ask Captain.** It sizes the work, and for anything non-trivial it drafts a tree for you to review.
+**1. Ask Captain.** Type in the Captain panel, or press `⌘N` for a new task. Choose 直接跑 (just
+run it) or 先做计划 (plan first). For anything non-trivial, Captain drafts a task tree.
 
-**2. Review the plan.** You get the generated `PLAN.md` and the tree side by side. Comment on any
-line (`c`), edit the tree, then approve it (`y y`). A checker agent also reviews the plan first,
+**2. Review the plan.** You get the generated `PLAN.md` next to the tree. Select any text to comment
+on it, change a subtask's model or size, then approve. A checker agent reviews the plan first,
 and its findings show up inline.
 
-![Plan review with a comment and the checker's findings](docs/images/02-plan-review.png)
+![Plan review: a comment on the plan text, and the task tree](docs/images/desktop-02-plan.png)
 
-**3. Agents work.** Each task gets a real Claude Code terminal in its own worktree. Press Enter
-to take it over.
+**3. Agents work.** Each task gets a real Claude Code terminal in its own worktree. Click into the
+terminal to take it over, or type in the box under it (made for Chinese input).
 
-![A worker's live terminal under the task tree](docs/images/04-agent-terminal.png)
+![A worker's live terminal under the task tree](docs/images/desktop-03-terminal.png)
 
-**4. Answer what needs you.** Permission requests, questions and plans all land in **Needs you**.
-Answer them in place.
+**4. Answer what needs you.** Permission requests, questions and plans waiting for approval all
+land in **等你处理** (Needs you), in red. Answer them in place.
 
-![A permission request, answered with y y](docs/images/03-needs-you.png)
+![A permission request in Needs you](docs/images/desktop-04-needs-you.png)
 
 **5. Check the result.** A verifier checks each task against its acceptance criteria. Done
 subtasks merge into their parent. When a tree with a GitHub remote passes, you get a draft PR.
 
-| Code: the tree's diff                                 | Report: time, tokens, cost                         |
-| ----------------------------------------------------- | -------------------------------------------------- |
-| ![Diff of the finished tree](docs/images/05-diff.png) | ![Time and cost report](docs/images/06-report.png) |
+| Code: the task's diff                                             | Tree: the whole task tree as boxes                    |
+| ----------------------------------------------------------------- | ----------------------------------------------------- |
+| ![Split diff of a finished task](docs/images/desktop-05-diff.png) | ![Task tree diagram](docs/images/desktop-06-tree.png) |
 
-## More
+A task page has five tabs: 工作 (work: tree and terminals), 计划 (plan), 代码 (code), 报告
+(report: time, tokens and cost per step) and 试验 (trials: rerun a task with other models and pick
+the best result).
 
-| Trials: rerun a task with other models and compare      | Wiki: specs and decisions that feed later briefs      |
-| ------------------------------------------------------- | ----------------------------------------------------- |
-| ![Trial comparing two models](docs/images/07-trial.png) | ![A wiki page Captain wrote](docs/images/08-wiki.png) |
+Also built: a wiki of specs and decisions that feeds later briefs, Artifacts, tasks without a
+repository, several repos in one workspace, an archive, crash and restart recovery, Captain
+checkpoints, daily DB backups, GitHub PR watching, a shared browser for agents, and desktop
+notices. **Connectors** reach Jira, Confluence, Slack and other MCP servers: the daemon signs in and
+proxies them for the agents, so the agents never see a token. Captain is also an
+[MCP server](docs/MCP.md) for outside AI clients.
 
-**Browser version** (`capi open`): the same tasks, Captain chat, Needs you, plan approval, wiki
-and connector settings.
+## Keys (desktop)
 
-| Home                                         | Task page                                         |
-| -------------------------------------------- | ------------------------------------------------- |
-| ![Browser home](docs/images/09-web-home.png) | ![Browser task page](docs/images/10-web-task.png) |
+Right-click almost anything (tasks, tree boxes, cards) for its menu.
 
-Also built: tasks without a repository (`--no-repo`), several repos in one workspace, crash and
-restart recovery, Captain checkpoints, daily DB backups, GitHub PR watching, a shared browser
-for agents (`capi browser`), and desktop notices.
-There are also **connectors**: Jira, Confluence, Slack and other MCP servers. The daemon signs in
-to them and proxies them for the agents, so the agents never see a token.
+| keys        | what                              |
+| ----------- | --------------------------------- |
+| `⌘0`        | home                              |
+| `⌘[` / `⌘]` | back / forward                    |
+| `⌘N`        | new top-level task                |
+| `⌘K`        | find a task by name               |
+| `⌘,`        | settings (theme: dark by default) |
+| `]`         | next card that needs you          |
 
-## Keys
+## Command line
 
-`Ctrl+b` is the prefix, as in tmux. Mouse works too.
+`capi help` lists every command, and `--json` makes the output easy for scripts and agents. A few:
 
-| keys              | what                                 |
-| ----------------- | ------------------------------------ |
-| `^b ←` / `^b →`   | task list ⇄ Captain                  |
-| `^b 0`–`^b 9`     | home, then one tab per open task     |
-| `1`–`5` on a task | tree · plan · code · report · trials |
-| `^b a` or `]`     | next thing that needs you            |
-| `^b c`            | new top-level task                   |
-| `^b w`            | wiki                                 |
-| `^b k`            | connectors                           |
-| `^b B`            | this page in the browser             |
-| `^b z`            | zoom the pane                        |
-| `^b d`            | leave (the agents keep running)      |
+```sh
+capi task list
+capi ask list                       # what needs you
+capi task report <id>               # time, tokens and cost
+```
 
-Every action is also a command: `capi help` lists them all, and `--json` makes the output
-easy for scripts and agents.
-
-## Connectors
+### Connectors
 
 ```sh
 capi connector add atlassian https://mcp.atlassian.com/v2/mcp
@@ -96,9 +111,9 @@ capi connector login atlassian
 capi connector set atlassian --auto-approve searchJiraIssuesUsingJql --auto-approve getJiraIssue
 ```
 
-Only the tools you list run without asking. You can also add connectors from the browser
-version's Connectors page. Signed in on another device? Paste the `127.0.0.1/oauth/callback?…`
-address into that page, or run `capi connector complete '<address>'`.
+Only the tools you list run without asking. You can also add connectors on the app's 连接器 page.
+Signed in on another device? Paste the `127.0.0.1/oauth/callback?…` address into that page, or run
+`capi connector complete '<address>'`.
 
 Slack has no dynamic client registration, so it needs a Slack app of your own:
 
@@ -107,14 +122,24 @@ Slack has no dynamic client registration, so it needs a Slack app of your own:
 3. Save the client secret to `~/.captain/secrets/connectors/slack.client-secret` (mode 600).
 4. Add the connector with `capi connector add slack https://mcp.slack.com/mcp --client-id <id> --scopes <scope> …`.
 
-## Upkeep
+### Upkeep
 
-- `capi doctor` checks the install.
-- `capi self-update` moves you to the newest signed release.
-- `capi uninstall --yes` removes Captain; add `--purge` to delete its data too.
+- `capi doctor` checks the install, Captain.app included.
+- `capi self-update` moves you to the newest signed release (the app updates with it).
+- `capi uninstall --yes` removes Captain and its app; add `--purge` to delete its data too.
 - Logs are in `~/.captain/logs/`. DB backups are in `~/.captain/backups/`.
 
-Design: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md). Development: [`CONTRIBUTING.md`](CONTRIBUTING.md).
+## Older UIs
+
+`capi tui` (a terminal UI) and `capi open` (a browser UI) still ship, but they are no longer
+maintained: they get no new features and no fixes. Use Captain.app or `capi`.
+
+## Development
+
+Design: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
+[`docs/proposals/V2-RUST.md`](docs/proposals/V2-RUST.md). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
+How to work in the repo: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md). The
+TypeScript packages under `packages/` are the frozen v1 and hold the protocol snapshot.
 
 ## License
 
