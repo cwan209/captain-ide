@@ -157,6 +157,7 @@ fn without_a_session_log_the_run_is_one_unsplit_working_stretch() {
         run: &r,
         segs: &[],
         task: None,
+        trial: false,
     }];
     assert!(
         hints(&views, None)
@@ -262,6 +263,7 @@ fn hints_point_at_repeats_and_model_turns_that_only_run_the_next_command() {
         run: &r,
         segs: &segs,
         task: None,
+        trial: false,
     }];
     let hs = hints(&views, None);
     let rules: Vec<_> = hs.iter().map(|h| h.rule).collect();
@@ -323,6 +325,7 @@ fn a_task_with_a_second_worker_run_is_flagged_as_rework() {
             run: r,
             segs,
             task: Some(&t),
+            trial: false,
         })
         .collect();
     let hs = hints(&views, None);
@@ -344,4 +347,36 @@ fn a_leader_between_turns_waits_for_its_subtasks() {
     let (out, _) = build_run(&input, 0, 400);
     let idle: Vec<_> = out.segments.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(idle, ["waiting for subtasks"]);
+}
+
+#[test]
+fn a_trial_s_variants_are_not_rework() {
+    let built: Vec<_> = [
+        run("r_1", "t_a", 0, 1, Some(60), 0.01),
+        run("r_2", "t_a", 0, 1, Some(50), 0.08),
+    ]
+    .into_iter()
+    .map(|r| {
+        build_run(
+            &RunInput {
+                run: r,
+                steps: Some(vec![]),
+                asks: vec![],
+            },
+            0,
+            400,
+        )
+    })
+    .collect();
+    let t = task("t_a", None);
+    let views: Vec<_> = built
+        .iter()
+        .map(|(r, segs)| RunView {
+            run: r,
+            segs,
+            task: Some(&t),
+            trial: true,
+        })
+        .collect();
+    assert!(hints(&views, None).iter().all(|h| h.rule != "rework"));
 }
