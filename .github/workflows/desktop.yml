@@ -1,18 +1,11 @@
 name: desktop
 
 # The native desktop app (rust/crates/captain-desktop, DESKTOP-PLAN.md). GPUI ships for macOS only,
-# so its UI tests, screenshot comparison and driver end-to-end run on macOS here. The `rust` job in
-# ci.yml still builds and tests the crate on both platforms without the driver.
+# so its UI tests, screenshot comparison and driver end-to-end run on macOS here, on PRs only: pushes to
+# main do not test a merge again (ci.yml). The `rust` job in ci.yml builds and tests the crate on
+# Linux on PRs and on both platforms in main's heavy runs.
 on:
   pull_request:
-    paths:
-      - 'rust/crates/captain-desktop/**'
-      - 'rust/Cargo.lock'
-      - 'rust/rust-toolchain.toml'
-      - 'rust/deny.toml'
-      - '.github/workflows/desktop.yml'
-  push:
-    branches: [main]
     paths:
       - 'rust/crates/captain-desktop/**'
       - 'rust/Cargo.lock'
@@ -71,9 +64,10 @@ jobs:
           status=$?
           set -e
           cat replies.jsonl
-          for want in '已评论 #1'; do
+          for want in '模型 → sonnet' '只重试幂等调用：能不能和第 1 步合并？' '已把「重试日志接进 capi doctor」'; do
             grep -qF "$want" replies.jsonl || { echo "::error::missing reply: $want"; status=1; }
           done
+          ! grep -qF '"ok":false' replies.jsonl || { echo "::error::a driver step failed"; status=1; }
           exit $status
       - name: Publish screenshots and recording for review
         # Artifacts are not reachable from the cloud sessions that build this app, so the images

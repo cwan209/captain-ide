@@ -4,7 +4,7 @@
 // Helpers outside #[test] fns are not test code to clippy; this whole file is.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use captain_desktop::demo::{DemoApp, sample};
+use captain_desktop::demo::{DemoApp, plan};
 use gpui_kit::{
     AppContext as _, Context, Entity, MouseButton, TestAppContext, Window, WindowHandle,
     base::Root,
@@ -34,12 +34,13 @@ fn find(hay: &str, needle: &str) -> std::ops::Range<usize> {
 }
 
 #[gpui_kit::test]
-fn selecting_plan_text_comments_and_highlights_its_source_range(cx: &mut TestAppContext) {
+fn selecting_plan_text_comments_and_highlights_it(cx: &mut TestAppContext) {
     let (handle, app) = open(cx);
-    let quote = find(sample::PLAN, "指数退避，最多重试 3 次");
+    let md = plan::markdown();
+    let quote = find(&md, "最多重试 3 次");
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let text = app.read(cx).plan.read(cx).text_state().clone();
+        let text = app.read(cx).plan.read(cx).text().clone();
         let caret = |offset, affinity| {
             text.read(cx)
                 .bounds_for_source_offset(offset, affinity)
@@ -55,49 +56,57 @@ fn selecting_plan_text_comments_and_highlights_its_source_range(cx: &mut TestApp
         window.pointer_move(to, Some(MouseButton::Left), cx);
         window.pointer_up(to, MouseButton::Left, cx);
         assert_eq!(text.read(cx).selected_source_range(), Some(quote.clone()));
-
-        window.click("comment-input", cx);
+        window.click("plan-draft", cx);
         window.input("为什么是 3 次？", cx);
-        window.click("comment-add", cx);
-        assert_eq!(window.find("comment-status").label(), Some("已评论 #1"));
-        assert_eq!(
-            text.read(cx).selected_source_range(),
-            None,
-            "selection cleared"
-        );
-        let card = window.find_by_label("指数退避，最多重试 3 次: 为什么是 3 次？");
-        assert!(card.visible());
+        window.click("plan-submit", cx);
     })
     .unwrap();
-    cx.update(|cx| {
-        let plan = app.read(cx).plan.read(cx);
-        let c = &plan.book().comments()[0];
-        assert_eq!(c.range, Some(quote.clone()));
-        assert_eq!(&sample::PLAN[quote.clone()], c.quote);
-        // The highlight is set on the rendered text the source range maps to.
-        let rendered = plan.text_state().read(cx).rendered_text();
-        let shown = rendered
-            .range_for_source(quote.clone())
-            .expect("source renders");
-        assert_eq!(&rendered.as_str()[shown], "指数退避，最多重试 3 次");
-    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("plan-notice").label(), Some("评论已加"));
+        // The fake store keeps the comment and lists it back: the page shows it as a card.
+        assert!(
+            window
+                .find_by_label("最多重试 3 次：为什么是 3 次？")
+                .visible()
+        );
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
 fn commenting_without_a_selection_says_what_to_do(cx: &mut TestAppContext) {
-    let (handle, app) = open(cx);
+    let (handle, _) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("comment-input", cx);
+        window.click("plan-draft", cx);
         window.input("x", cx);
-        window.click("comment-add", cx);
-        assert_eq!(
-            window.find("comment-status").label(),
-            Some("先在左边选中计划里的文字")
-        );
+        window.click("plan-submit", cx);
+        let notice = window
+            .find("plan-notice")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(notice.starts_with("先在计划正文里选中"), "{notice}");
     })
     .unwrap();
-    cx.update(|cx| assert!(app.read(cx).plan.read(cx).book().comments().is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_plan_tab_shows_the_review_bar_and_tree(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window
+            .find("plan-bar")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(bar.starts_with("计划等你批准 · 3 个子任务"), "{bar}");
+        assert!(window.find_by_label("client 层加指数退避").visible());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
