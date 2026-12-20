@@ -85,7 +85,10 @@ fn deps_wave_run_cost_and_text() {
     assert!(x.holds.is_empty());
     assert_eq!(detail(&d, get(&d, "t_3")).holds, ["任务t_2"]);
     assert_eq!(x.wave.as_deref(), Some("批次 2 · 关键"));
-    assert_eq!(x.run.as_deref(), Some("执行者 · opus · 你在它的终端里"));
+    assert_eq!(
+        x.run.as_deref(),
+        Some("执行者 · opus · 你已接管：按键直接发给它")
+    );
     assert_eq!(
         x.cost.as_deref(),
         Some("花费 $0.25（本节点 $0.050，其余是子任务）")

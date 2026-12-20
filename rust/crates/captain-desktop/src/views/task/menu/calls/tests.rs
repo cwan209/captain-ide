@@ -31,7 +31,15 @@ fn delete_previews_with_a_dry_run_unless_runs_must_stop_first() {
     let mut d = tree();
     let c = confirm(&d, get(&d, "t_2"), Item::Delete);
     let c = c.unwrap_or_else(|| unreachable!());
-    assert!(c.text.contains("2 个任务"), "{}", c.text);
+    // It names the task and how many subtasks go with it.
+    let t2 = get(&d, "t_2").title.clone();
+    assert!(
+        c.text.contains(&format!("「{t2}」和它的 1 个子任务")),
+        "{}",
+        c.text
+    );
+    let leaf = confirm(&d, get(&d, "t_3"), Item::Archive).unwrap_or_else(|| unreachable!());
+    assert!(!leaf.text.contains("子任务"), "{}", leaf.text);
     let p = c.preview.unwrap_or_else(|| unreachable!());
     assert!(p.dry_run);
     assert_eq!(p.params, json!({"id": "t_2"}));
