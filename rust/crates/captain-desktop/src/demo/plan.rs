@@ -104,6 +104,22 @@ fn answer(method: &str, params: &Value, threads: &RefCell<Vec<Value>>) -> Value 
             all.push(t);
             json!({})
         }
+        "plan.approve" => {
+            let mut root = node(ROOT, None, "给 capi 加重试");
+            for k in [
+                "displayState",
+                "ready",
+                "wave",
+                "onCriticalPath",
+                "currentRunId",
+                "childCount",
+                "verdict",
+                "badges",
+            ] {
+                root.as_object_mut().map(|o| o.remove(k));
+            }
+            json!({"task": root, "approved": [ROOT]})
+        }
         _ => json!({}),
     }
 }
@@ -235,6 +251,7 @@ mod tests {
             "comment.list",
             "ask.list",
             "run.list",
+            "plan.approve",
         ] {
             let v = answer(m, &json!({}), &threads);
             api.check_result(m, &v)

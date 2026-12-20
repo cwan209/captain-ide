@@ -64,7 +64,7 @@ jobs:
           status=$?
           set -e
           cat replies.jsonl
-          for want in '模型 → sonnet' '只重试幂等调用：能不能和第 1 步合并？' '已把「重试日志接进 capi doctor」'; do
+          for want in '模型 → sonnet' '只重试幂等调用：能不能和第 1 步合并？' '已把「重试日志接进 capi doctor」' '已批准，开始按计划跑'; do
             grep -qF "$want" replies.jsonl || { echo "::error::missing reply: $want"; status=1; }
           done
           ! grep -qF '"ok":false' replies.jsonl || { echo "::error::a driver step failed"; status=1; }
