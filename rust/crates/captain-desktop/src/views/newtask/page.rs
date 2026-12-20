@@ -461,7 +461,9 @@ impl Render for NewTaskPage {
                     ),
             )
             // Results sit under the button that caused them, not past the end of a long form.
-            .child(self.footer(cx))
+            .when(!self.notes.is_empty() || self.failure.is_some(), |c| {
+                c.child(self.footer(cx))
+            })
             .child(label("标题", cx))
             .child(Input::new(&self.title).id("new-task-title"))
             .children(self.error(Field::Title, cx))
