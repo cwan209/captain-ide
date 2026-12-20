@@ -280,8 +280,21 @@ pub struct Harness {
 impl Harness {
     /// `repo`: the workspace is a git repository.
     pub async fn new(repo: bool) -> Self {
+        Self::build(repo, false).await
+    }
+
+    /// The workspace set inside Captain's home, a mistake the daemon must not build on.
+    pub async fn workspace_in_home() -> Self {
+        Self::build(false, true).await
+    }
+
+    async fn build(repo: bool, in_home: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let ws = dir.path().join("ws");
+        let ws = if in_home {
+            dir.path().join("home").join("ws")
+        } else {
+            dir.path().join("ws")
+        };
         if repo {
             init_repo(&ws);
         } else {
