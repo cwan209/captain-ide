@@ -1,7 +1,7 @@
 // Desktop line Q: Claude Code reports working / blocked / done over OSC 7501. The Rust daemon puts
 // it on the run as agentStatus (protocol 1.27) so clients see it at once. The TS daemon is frozen
 // and never reads it.
-import type { Run, Task } from '@captain/protocol';
+import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -34,6 +34,19 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await w.capJson`run send ${run.id} --text ${'the first'}`;
       await until('idle again', async () => (await runOf(w, run.id)).agentStatus === 'idle');
       expect((await runOf(w, run.id)).agentStatusKind).toBeUndefined();
+    });
+
+    test('blocked with no hook saying so: the person is asked, until the agent moves on', async () => {
+      const w = await world({ agents: { worker: 'program-status-auth' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Sign in'}`;
+      await w.capJson`run start ${task.id}`;
+      const open = async () =>
+        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id} --state open`).items;
+      await until('the ask', async () => (await open()).length > 0);
+      const [ask] = await open();
+      expect(ask?.body).toContain('to sign in again');
+      expect(ask?.body).toContain('terminal');
+      await until('the ask to close', async () => (await open()).length === 0);
     });
   },
 );
