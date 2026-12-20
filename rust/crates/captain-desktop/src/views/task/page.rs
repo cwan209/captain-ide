@@ -65,6 +65,9 @@ struct Tabs {
     code: Option<Entity<CodeView>>,
 }
 
+/// The run state before the daemon has started the agent's process.
+const QUEUED: &str = "queued";
+
 struct Pane {
     run: String,
     /// Replaying an ended run: read-only, nothing to send to.
@@ -199,6 +202,9 @@ impl TaskPage {
                 )
             });
         match (run, &self.pane) {
+            // A queued run has no process yet: an attach now answers not_found and the pane never
+            // tries again (first open right after submitting, #583). It gets its pane once started.
+            (Some((_, _, _, (state, _))), _) if state == QUEUED => self.pane = None,
             (Some((r, _, ended, _)), Some(p)) if p.run == r && p.ended == ended => {}
             (Some((r, dir, ended, state)), _) => {
                 let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
@@ -508,8 +514,19 @@ impl TaskPage {
         let node = data.node(&sel);
         let detail = node.map(|n| detail_view(&detail(&data, n), cx));
         let title = node.map_or_else(String::new, |n| terminal_title(&data, n));
+        let queued = node
+            .and_then(|n| data.run_of(n))
+            .is_some_and(|r| r.state == QUEUED);
         let term = match &self.pane {
             Some(p) => div().size_full().child(p.splits.clone()).into_any_element(),
+            None if queued => div()
+                .id("term-queued")
+                .test_support()
+                .size_full()
+                .p_4()
+                .text_color(Tone::Muted.hsla(cx))
+                .child("排队中：agent 一启动，终端就接上")
+                .into_any_element(),
             None => div()
                 .id("term-empty")
                 .test_support()
