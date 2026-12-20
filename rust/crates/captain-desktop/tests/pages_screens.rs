@@ -31,7 +31,8 @@ mod pages {
     };
 
     use captain_desktop::app::{frame::Frame, nav, routes::Route};
-    use captain_desktop::store::{Store, model::Data};
+    use captain_desktop::store::Store;
+    use captain_desktop::store::model::{Ask, Captain, CaptainRun, Data, Node, Run as DaemonRun};
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Bounds, Context, HeadlessAppContext, WindowBounds,
         WindowOptions,
@@ -63,6 +64,7 @@ mod pages {
 
         new_task(&mut cx, &mut run);
         connectors(&mut cx, &mut run);
+        home(&mut cx, &mut run);
 
         let failures = compare_all(&run.shots, &run.out);
         assert!(
@@ -100,6 +102,82 @@ mod pages {
         run.line(cx, "click id:login-slack");
         run.find(cx, "id:pending-url");
         run.shot(cx, "n-04-connector-sign-in");
+    }
+
+    /// Line H: Home with a permission and a plan card, Y pressed once then twice, the sidebar's
+    /// task menu, and the Captain panel widened.
+    fn home(cx: &mut HeadlessAppContext, run: &mut Run) {
+        cx.update(|cx| nav::store(cx).update(cx, |s, cx| s.set_data(home_data(), cx)));
+        run.go(cx, Route::Home);
+        run.shot(cx, "h-01-home");
+        run.line(cx, "key y");
+        run.label(cx, "id:asks-notice", "再按一次 Y 确认");
+        run.shot(cx, "h-02-allow-armed");
+        run.line(cx, "key y");
+        run.label(cx, "id:asks-notice", "允许：已发出");
+        run.line(cx, "click id:task-t_root right");
+        run.shot(cx, "h-03-sidebar-menu");
+        run.line(cx, "key escape");
+        run.line(cx, "click id:captain-wide");
+        run.shot(cx, "h-04-captain-wide");
+    }
+
+    fn home_data() -> Data {
+        let node = |id: &str, parent: Option<&str>, title: &str, state: &str| Node {
+            id: id.into(),
+            title: title.into(),
+            parent_id: parent.map(Into::into),
+            display_state: state.into(),
+            ..Node::default()
+        };
+        let ask = |id: &str, task: &str, kind: &str, body: &str| Ask {
+            id: id.into(),
+            task_id: Some(task.into()),
+            kind: kind.into(),
+            body: body.into(),
+            state: "open".into(),
+            ..Ask::default()
+        };
+        let mut data = Data {
+            nodes: vec![
+                node("t_root", None, "重写登录流程", "running"),
+                node("t_a", Some("t_root"), "加重试", "running"),
+                node("t_b", Some("t_root"), "写测试", "done"),
+                node("t_docs", None, "整理文档", "draft"),
+            ],
+            loose_asks: vec![
+                ask("a_1", "t_a", "permission", "允许运行 cargo test？"),
+                ask(
+                    "a_2",
+                    "t_docs",
+                    "plan_review",
+                    "Plan draft \"整理文档\" waits for your review.",
+                ),
+            ],
+            captain: Some(Captain {
+                mode: "terminal".into(),
+                run: Some(CaptainRun {
+                    state: "idle".into(),
+                    model: "opus".into(),
+                    ctx_pct: Some(12.0),
+                    cost_usd: Some(0.42),
+                    ..CaptainRun::default()
+                }),
+                ..Captain::default()
+            }),
+            connected: true,
+            loaded: true,
+            ..Data::default()
+        };
+        data.runs.insert(
+            "r_cap".into(),
+            DaemonRun {
+                id: "r_cap".into(),
+                role: "captain".into(),
+                ..DaemonRun::default()
+            },
+        );
+        data
     }
 
     fn answer(method: &str) -> Value {
@@ -155,6 +233,12 @@ mod pages {
         fn find(&mut self, cx: &mut HeadlessAppContext, selector: &str) {
             self.line(cx, "frame 1");
             self.line(cx, &format!("find {selector}"));
+        }
+
+        fn label(&mut self, cx: &mut HeadlessAppContext, selector: &str, want: &str) {
+            self.line(cx, "frame 1");
+            let reply = self.line(cx, &format!("find {selector}"));
+            assert_eq!(reply["elements"][0]["label"], want, "{selector}: {reply}");
         }
 
         fn go(&mut self, cx: &mut HeadlessAppContext, to: Route) {

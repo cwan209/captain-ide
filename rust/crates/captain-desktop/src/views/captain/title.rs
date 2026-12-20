@@ -1,7 +1,7 @@
 //! The Captain panel's title. A terminal Captain has no room of its own for its model or spend,
 //! so they read here, as in the TUI's sidebar line (T3).
 
-use crate::store::model::{Captain, usd};
+use crate::store::model::{Captain, Data, usd};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -66,6 +66,41 @@ pub fn title(c: Option<&Captain>) -> Title {
     }
 }
 
+/// What the panel says where Captain's terminal would be, telling apart a daemon that isn't
+/// reachable, a Captain that hasn't started yet (it starts on the first message), one whose last
+/// session ended, and one with no terminal (headless).
+#[must_use]
+pub fn empty_text(d: &Data) -> String {
+    if !d.connected {
+        return "没连上 Captain 后台（captaind）。它起来后这里会自动连上；一直连不上就在终端跑 \
+                `capi daemon status` 看看。"
+            .to_owned();
+    }
+    let Some(c) = &d.captain else {
+        return "正在读 Captain 的状态…".to_owned();
+    };
+    match (c.mode.as_str(), c.run.as_ref()) {
+        ("" | "off", None) => "Captain 还没开始。在下面说一句话，它就会启动。".to_owned(),
+        ("" | "off", Some(r)) => format!(
+            "Captain 上一次的会话已经结束（{}）。在下面说一句话会重新启动它；\
+             一直起不来就看 ~/.captain/logs。",
+            ended(&r.state)
+        ),
+        ("headless", _) => "Captain 在后台模式运行，没有终端。在下面的输入框跟它说话。".to_owned(),
+        _ => "Captain 在运行，正在接上它的终端…".to_owned(),
+    }
+}
+
+fn ended(state: &str) -> &str {
+    match state {
+        "failed" => "出错退出",
+        "killed" => "被停掉了",
+        "exited" | "done" => "正常退出",
+        "" => "原因不明",
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +136,34 @@ mod tests {
         assert_eq!((t.state, t.detail.as_str()), (State::Busy, "opus"));
         c.mode = "off".into();
         assert_eq!(title(Some(&c)).state, State::Off);
+    }
+
+    #[test]
+    fn the_empty_panel_says_why_captain_is_not_there() {
+        let mut d = Data::default();
+        assert!(empty_text(&d).starts_with("没连上 Captain 后台"));
+        d.connected = true;
+        d.captain = Some(Captain {
+            mode: "off".into(),
+            ..Captain::default()
+        });
+        assert_eq!(
+            empty_text(&d),
+            "Captain 还没开始。在下面说一句话，它就会启动。"
+        );
+        d.captain = Some(Captain {
+            mode: "off".into(),
+            run: Some(CaptainRun {
+                state: "failed".into(),
+                ..CaptainRun::default()
+            }),
+            ..Captain::default()
+        });
+        assert!(empty_text(&d).contains("已经结束（出错退出）"));
+        d.captain = Some(Captain {
+            mode: "headless".into(),
+            ..Captain::default()
+        });
+        assert!(empty_text(&d).contains("没有终端"));
     }
 }

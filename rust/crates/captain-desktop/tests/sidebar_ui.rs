@@ -48,6 +48,7 @@ fn entries_go_to_their_pages(cx: &mut TestAppContext) {
         ("sidebar-artifacts", Route::Artifacts),
         ("sidebar-connectors", Route::Connectors),
         ("sidebar-archive", Route::Archive),
+        ("sidebar-settings", Route::Settings),
         ("sidebar-needs-you", Route::Home),
     ] {
         app.window(cx, |w, cx| w.click(id, cx));

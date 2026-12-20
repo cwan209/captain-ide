@@ -166,6 +166,14 @@ impl Sidebar {
                 0,
                 cx,
             ))
+            .child(Self::entry(
+                "sidebar-settings",
+                "设置",
+                *route == Route::Settings,
+                Route::Settings,
+                0,
+                cx,
+            ))
     }
 
     fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {

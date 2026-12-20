@@ -122,7 +122,12 @@ fn keys_answer_the_current_card_and_allow_needs_two_presses(cx: &mut TestAppCont
     let app = open(cx, data);
     // A click on a card makes it current and gives the cards the keys.
     app.window(cx, |w, cx| w.click("ask-a_1", cx));
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1-current").is_some()));
     app.window(cx, |w, cx| w.press("]", cx));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("ask-a_1-current").is_none());
+        assert!(w.try_find("ask-a_9-current").is_some());
+    });
     app.window(cx, |w, cx| w.press("y", cx));
     assert!(app.calls(cx).is_empty());
     app.window(cx, |w, _| {

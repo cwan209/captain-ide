@@ -20,6 +20,9 @@ use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::failed;
 
+/// How long "…：已发出" stays (the card it answered is gone by then).
+const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
+
 /// The input open under one card.
 struct Typing {
     ask_id: String,
@@ -159,6 +162,16 @@ impl Cards {
                 }
                 cx.notify();
             });
+            // A sent note goes after a while; a failure stays until the next call.
+            if reply.is_ok() {
+                cx.background_executor().timer(NOTICE_FOR).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.notice.as_ref().is_some_and(|(_, err)| !err) {
+                        this.notice = None;
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }
@@ -207,7 +220,14 @@ impl Cards {
         cx.notify();
     }
 
-    fn card_element(&self, c: Card, current: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
+    fn card_element(
+        &self,
+        c: Card,
+        current: bool,
+        keys: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = c.ask_id.clone();
         let pick = id.clone();
         let mut path = c.path.clone();
@@ -283,9 +303,21 @@ impl Cards {
                     )
                     .child(
                         div()
+                            .flex_1()
                             .text_color(Tone::Muted.hsla(cx))
                             .child(path.join(" › ")),
-                    ),
+                    )
+                    .when(current && keys, |h| {
+                        h.child(
+                            div()
+                                .id(SharedString::from(format!("ask-{id}-current")))
+                                .test_support()
+                                .aria_label("按键作用在这张卡")
+                                .text_xs()
+                                .text_color(Tone::Muted.hsla(cx))
+                                .child("⌨ 按键作用在这张卡 · ] 换下一张"),
+                        )
+                    }),
             )
             .children(c.body.into_iter().map(|l| div().text_sm().child(l)))
             .child(buttons)
@@ -295,8 +327,9 @@ impl Cards {
 }
 
 impl Render for Cards {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cards = self.cards(cx);
+        let keys = self.focus.is_focused(window);
         let notice = self.notice.clone().map(|(text, err)| {
             div()
                 .id("asks-notice")
@@ -315,15 +348,16 @@ impl Render for Cards {
         let elements: Vec<AnyElement> = cards
             .into_iter()
             .enumerate()
-            .map(|(i, c)| self.card_element(c, i == at, cx))
+            .map(|(i, c)| self.card_element(c, i == at, keys, cx))
             .collect();
         v_flex()
             .id("asks")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .gap_2()
-            .children(notice)
+            // Under the cards: a note appearing or going must not move the card under the pointer.
             .children(elements)
+            .children(notice)
             .when(empty, |l| {
                 l.child(
                     div()

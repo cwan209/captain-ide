@@ -227,8 +227,8 @@ fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
     if kind == Kind::TerminalPermission {
         // Why and where go first: a clipped card cut exactly that off (Mac mini 12/17).
         return match a.body.rfind("\n\n") {
-            Some(cut) => vec![a.body[cut + 2..].to_owned(), a.body[..cut].to_owned()],
-            None => vec![a.body.clone()],
+            Some(cut) => vec![terminal_why(&a.body[cut + 2..]), a.body[..cut].to_owned()],
+            None => vec![terminal_why(&a.body)],
         };
     }
     let text = wording::person_text(a).unwrap_or_else(|| a.body.clone());
@@ -239,6 +239,19 @@ fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
         Some(v) => vec![format!("verdict {v}"), text],
         None => vec![text],
     }
+}
+
+/// The daemon's English line on why a permission went to the terminal, in Chinese. A line it
+/// doesn't know stays as it came, with the hand-off said in Chinese.
+fn terminal_why(line: &str) -> String {
+    let why = line.trim_end_matches(ANSWER_IN_TERMINAL).trim();
+    let why = match why {
+        "Captain stopped waiting for a decision." => "等了太久没人处理，Captain 不再替你等了。",
+        "Claude Code asks in its own dialog." => "Claude Code 在它自己的对话框里问。",
+        "" => "",
+        other => other,
+    };
+    format!("{why}点「去终端回答」到它的终端里答。")
 }
 
 fn button(key: char, label: &'static str, act: Act) -> Button {
