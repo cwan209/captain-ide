@@ -72,6 +72,8 @@ pub struct Form {
     /// Cursor, a byte offset into `text`.
     pub cur: usize,
     pub error: Option<String>,
+    /// What already happened that Esc does not undo: a repository made with `+name` (#415).
+    pub note: Option<String>,
 }
 
 /// What the form wants after a key.
@@ -96,6 +98,7 @@ impl Default for Form {
             text: String::new(),
             cur: 0,
             error: None,
+            note: None,
         }
     }
 }
@@ -232,6 +235,9 @@ impl Form {
             input,
             Line::raw(""),
         ];
+        if let Some(n) = &self.note {
+            lines.push(Line::styled(n.clone(), Style::default().fg(Color::Green)));
+        }
         if let Some(e) = &self.error {
             lines.push(Line::styled(e.clone(), Style::default().fg(Color::Red)));
         }
@@ -377,8 +383,13 @@ pub fn run(env: &Env) -> Result<i32, CaptainError> {
                     &json!({"name": name}),
                     &CallOptions::default(),
                 ) {
-                    Ok(_) => form.ask_mode(title, Some(name)),
-                    Err(e) => form.error = Some(error_lines("新建仓库", &e).join(" ")),
+                    Ok(_) => {
+                        form.error = None;
+                        form.note =
+                            Some(format!("已新建仓库 {name}（取消这个任务，仓库也会留着）"));
+                        form.ask_mode(title, Some(name));
+                    }
+                    Err(e) => form.error = Some(new_repo_error(&name, &e)),
                 }
                 continue;
             }
@@ -407,6 +418,15 @@ pub fn run(env: &Env) -> Result<i32, CaptainError> {
             }
             Err((None, e)) => form.error = Some(error_lines("新建", &e).join(" ")),
         }
+    }
+}
+
+/// A name that is taken says what to type instead, in the form's language (#414).
+fn new_repo_error(name: &str, e: &CaptainError) -> String {
+    if e.code() == captain_protocol::ErrorCode::Conflict {
+        format!("已经有 {name} 了：是仓库的话直接填 {name}（不带 +），否则换个名字")
+    } else {
+        error_lines("新建仓库", e).join(" ")
     }
 }
 

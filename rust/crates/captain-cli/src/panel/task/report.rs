@@ -54,6 +54,48 @@ fn style(t: Tone) -> Style {
     }
 }
 
+/// Plan checks of the node's subtree, apart from the work: they read the split before anything
+/// runs, so they are not in the report's times and shares (Luke 12/20: "还没开始就有报告").
+fn plan_phase(cx: &Cx<'_>) -> Vec<Line<'static>> {
+    let mut ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut stack = vec![cx.sel];
+    while let Some(id) = stack.pop() {
+        if ids.insert(id) {
+            stack.extend(cx.data.children(id).map(|c| c.id.as_str()));
+        }
+    }
+    let mut checks: Vec<_> = cx
+        .data
+        .runs
+        .values()
+        .filter(|r| r.purpose.as_deref() == Some("plan_check"))
+        .filter(|r| r.task_id.as_deref().is_some_and(|t| ids.contains(t)))
+        .collect();
+    if checks.is_empty() {
+        return Vec::new();
+    }
+    checks.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut out = vec![
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("计划阶段", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("  不算进上面的时间和占比；意见在 2 plan 页的评论里", dim()),
+        ]),
+    ];
+    for r in checks {
+        let state = if r.ended_at.is_some() {
+            "已结束"
+        } else {
+            r.state.as_str()
+        };
+        out.push(Line::from(vec![
+            Span::raw("  🔍 计划检查  "),
+            Span::styled(format!("{} · {} · {state}", r.id, r.model), dim()),
+        ]));
+    }
+    out
+}
+
 impl ReportTab {
     fn fetch(&mut self, task: &str) -> Effect {
         self.asked.insert(task.to_owned(), Instant::now());
@@ -103,7 +145,7 @@ impl View for ReportTab {
             }
             Some(Ok(r)) => r,
         };
-        let lines: Vec<Line<'static>> = render(report, inner.width as usize, true)
+        let mut lines: Vec<Line<'static>> = render(report, inner.width as usize, true)
             .into_iter()
             .map(|l| {
                 Line::from(
@@ -113,6 +155,7 @@ impl View for ReportTab {
                 )
             })
             .collect();
+        lines.extend(plan_phase(cx));
         self.lines = lines.len();
         let max = self.lines.saturating_sub(self.height);
         let top = self.scroll.get(cx.sel).copied().unwrap_or(0).min(max);

@@ -73,10 +73,17 @@ fn the_current_main_task_shows_its_subtasks() {
     assert!(!screen(&mut s, &d, 32, 8).contains("写文章"));
     s.key(&d, &Key::Right);
     assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
-    // A tree unfolded by hand stays open when the person moves on.
+    // Moving on folds it back up, even after it was unfolded by hand: only one tree is open.
     s.key(&d, &Key::Down);
     s.key(&d, &Key::Down);
     assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_3"));
+    assert!(!screen(&mut s, &d, 32, 8).contains("写文章"));
+    // A hand fold is forgotten too: back on it, it is open again.
+    s.key(&d, &Key::Up);
+    s.key(&d, &Key::Left);
+    s.key(&d, &Key::Down);
+    s.key(&d, &Key::Up);
+    assert_eq!(s.selected(&d).map(|n| n.id.as_str()), Some("t_1"));
     assert!(screen(&mut s, &d, 32, 8).contains("写文章"));
 }
 

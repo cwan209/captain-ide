@@ -100,6 +100,10 @@ export const PENDING: readonly MethodName[] = [
   'artifact.list',
   'artifact.set',
   'repo.create',
+  // External tokens (1.25) are Rust only.
+  'token.create',
+  'token.list',
+  'token.revoke',
 ];
 
 export interface HandlerDeps {
