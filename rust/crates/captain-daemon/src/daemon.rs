@@ -77,6 +77,7 @@ impl Daemon {
             limits: crate::domains::system::AgentLimits::default(),
         }));
         d.add(web);
+        d.add(Arc::new(crate::tokens::Tokens));
         d
     }
 

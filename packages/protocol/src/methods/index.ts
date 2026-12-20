@@ -14,6 +14,7 @@ import { runMethods } from './run.ts';
 import { sourceMethods } from './source.ts';
 import { systemMethods } from './system.ts';
 import { taskMethods } from './task.ts';
+import { tokenMethods } from './token.ts';
 import { trialMethods } from './trial.ts';
 import { verdictMethods } from './verdict.ts';
 import { watchMethods } from './watch.ts';
@@ -61,6 +62,7 @@ export {
   type DiffView,
 } from './code.ts';
 export { RepoNameSchema, RepoRemoteStateSchema } from './repo.ts';
+export { ExternalTokenSchema, type ExternalToken } from './token.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
 /**
@@ -88,6 +90,7 @@ export const METHODS = {
   ...wikiMethods,
   ...artifactMethods,
   ...repoMethods,
+  ...tokenMethods,
 };
 
 export type Methods = typeof METHODS;
