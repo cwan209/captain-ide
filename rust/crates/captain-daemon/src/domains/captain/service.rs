@@ -1328,6 +1328,11 @@ impl Captain {
         if run.role == RunRole::Captain || ended_for_restart(&run) || run.trial_id.is_some() {
             return None;
         }
+        // The person stopped it themselves: telling Captain only fills its terminal with
+        // Claude's long relay notice (desktop acceptance 12/20).
+        if self.runs.take_stopped_by_person(&run.id) {
+            return None;
+        }
         let task = run
             .task_id
             .as_deref()

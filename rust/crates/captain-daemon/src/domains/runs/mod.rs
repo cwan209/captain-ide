@@ -425,7 +425,10 @@ impl Domain for RunsDomain {
             }
             Ok::<_, CaptainError>(json!({ "outcome": outcome }))
         });
-        async_handler!(reg, self, "run.stop", |me, p: StopParams, _call| {
+        async_handler!(reg, self, "run.stop", |me, p: StopParams, call| {
+            if call.caller.actor == "user" {
+                me.runs.note_stopped_by_person(&p.id);
+            }
             let opts = StopOptions {
                 force: p.force.unwrap_or(false),
                 finished: false,

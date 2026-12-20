@@ -191,6 +191,8 @@ struct State {
     plans: HashMap<String, LaunchPlan>,
     /// Runs the daemon stops because their work is finished: they end `exited`, not `killed`.
     finishing: HashSet<String>,
+    /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20).
+    stopped_by_person: HashSet<String>,
     queued: HashMap<String, Vec<Queued>>,
     probing: HashSet<String>,
     /// Permission asks whose hook is still open, waiting for the person's decision.
