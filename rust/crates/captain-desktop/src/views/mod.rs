@@ -16,6 +16,7 @@ pub mod sidebar;
 pub mod status;
 pub mod task;
 pub mod tree;
+pub mod trial;
 pub mod wiki;
 
 pub use call::{Call, failed};
