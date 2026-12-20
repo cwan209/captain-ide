@@ -11,6 +11,7 @@ fn ask(body: &str) -> ReviewAsk {
         kind: "plan_review".into(),
         author: "captain".into(),
         body: body.into(),
+        ..ReviewAsk::default()
     }
 }
 

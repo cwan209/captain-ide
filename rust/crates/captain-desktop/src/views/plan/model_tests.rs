@@ -78,6 +78,7 @@ fn the_bar_says_what_approve_would_refuse_and_who_wrote_the_note() {
         kind: "plan_review".into(),
         author: "captain".into(),
         body: "请审核\nSend it back to Captain\n---\n先做后端".into(),
+        ..ReviewAsk::default()
     }];
     d.nodes[3].acceptance = String::new();
     d.threads = vec![thread(
@@ -98,6 +99,36 @@ fn the_bar_says_what_approve_would_refuse_and_who_wrote_the_note() {
     );
     assert!(b.can_send_back);
     assert_eq!(b.approve.call.params["expectVersion"], 4);
+}
+
+#[test]
+fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
+    let mut d = data();
+    d.reviews = vec![ReviewAsk {
+        id: "a_1".into(),
+        task_id: Some("t_r".into()),
+        kind: "plan_review".into(),
+        author: "captain".into(),
+        body: "请审核\n---\n两个子任务".into(),
+        created_at: "2026-12-20T11:00:18.656Z".into(),
+    }];
+    let line = |d: &PlanData| {
+        bar(d)
+            .unwrap_or_else(|| unreachable!())
+            .lines
+            .into_iter()
+            .find(|l| l.starts_with("提交审核后"))
+    };
+    for n in &mut d.nodes {
+        n.updated_at = "2026-12-20T11:00:17.000Z".into();
+    }
+    assert_eq!(line(&d), None);
+    d.nodes[1].updated_at = "2026-12-20T11:00:52.100Z".into();
+    d.nodes[2].updated_at = "2026-12-20T11:00:53.000Z".into();
+    assert_eq!(
+        line(&d).as_deref(),
+        Some("提交审核后又改过 2 个任务：上面的说明是提交时写的")
+    );
 }
 
 #[test]
