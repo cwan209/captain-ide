@@ -133,8 +133,10 @@ impl Workspace {
                 }
             };
             let pane = cx.new(|cx| TermPane::new(label, connect, cx));
-            let input = cx
-                .new(|cx| InputState::new(window, cx).placeholder("发消息给这个 run（回车发送）"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("在这里输入，发给这个 Claude（中文也行）：回车发送")
+            });
             let index = slots.len();
             subs.push(cx.subscribe_in(
                 &input,
