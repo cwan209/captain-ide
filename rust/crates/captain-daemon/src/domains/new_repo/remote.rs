@@ -206,7 +206,7 @@ impl NewRepos {
             match (r.state, r.url, r.error) {
                 (RemoteState::Created, Some(url), _) => {
                     format!(
-                        "The user allowed it: {} is on GitHub at {url}, as origin.",
+                        "The user allowed it: {} is on GitHub at {url}, as origin, with its main branch (README.md and its commits) pushed.",
                         g.name
                     )
                 }

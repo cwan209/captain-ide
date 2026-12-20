@@ -12,7 +12,9 @@ use tokio::sync::oneshot;
 
 use super::super::policy::{with_role_rules, with_trial_rules};
 use crate::domains::git::NOT_CHINESE_REPO;
-use crate::domains::git::land::{NO_ORIGIN_REPO, has_no_origin};
+use crate::domains::git::land::{
+    NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
+};
 use crate::run_control::StartRunRequest;
 use crate::supervisor::{self, StartResult};
 
@@ -291,17 +293,25 @@ impl Runs {
                 |a| format!("{a}\n\n{NOT_CHINESE_REPO}"),
             ));
         }
+        // How to push depends on whether there is anywhere to push to.
         if matches!(req.role, RunRole::Worker | RunRole::Leader)
             && !plain_place
             && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
             && let Ok(repo) = w.repo_for(Some(t)).await
-            && has_no_origin(w, std::path::Path::new(&repo)).await
         {
+            let text = match (
+                has_no_origin(w, std::path::Path::new(&repo)).await,
+                req.role,
+            ) {
+                (true, _) => NO_ORIGIN_REPO,
+                (false, RunRole::Leader) => ORIGIN_PUSH_LEADER,
+                (false, _) => ORIGIN_PUSH_WORKER,
+            };
             let p = &mut spec.policy.append_prompt;
-            *p = Some(p.take().map_or_else(
-                || NO_ORIGIN_REPO.to_owned(),
-                |a| format!("{a}\n\n{NO_ORIGIN_REPO}"),
-            ));
+            *p = Some(
+                p.take()
+                    .map_or_else(|| text.to_owned(), |a| format!("{a}\n\n{text}")),
+            );
         }
         let plan = match adapter.plan(&spec) {
             Ok(p) => p,
