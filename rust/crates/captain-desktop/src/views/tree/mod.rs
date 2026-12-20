@@ -4,4 +4,6 @@
 pub mod layout;
 pub mod model;
 pub mod nav;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod view;
 pub mod viewport;

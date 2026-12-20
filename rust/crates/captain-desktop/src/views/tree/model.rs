@@ -114,4 +114,4 @@ fn meta(n: &Node) -> String {
 
 #[cfg(test)]
 #[path = "model_tests.rs"]
-mod tests;
+pub(crate) mod tests;
