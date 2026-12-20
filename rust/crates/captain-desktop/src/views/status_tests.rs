@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::store::model::{Ask, Run};
 
 use super::*;
+use crate::ui::tone::Tone;
 
 fn node(id: &str, state: &str, kids: u32) -> Node {
     Node {
@@ -75,7 +76,8 @@ fn only_needs_you_is_red_and_only_done_is_green() {
         let want = match s {
             NeedsYou => Tone::NeedsYou,
             Done => Tone::Success,
-            _ => Tone::Neutral,
+            Failed => Tone::Caution,
+            _ => Tone::Text,
         };
         assert_eq!(s.tone(), want, "{s:?}");
     }
