@@ -1,0 +1,16 @@
+# Claude 2.1.353 (Mac mini r3, 12/20): the refused call's error names the host and says the user is
+# asked once the turn ends; the agent goes on (asks, waits) and Claude draws its prompt only at the
+# turn's end (#636).
+- emit:
+    hook: PostToolUseFailure
+    payload:
+      tool_name: Bash
+      tool_input: { command: 'curl -s https://example.com' }
+      error: "Exit code 56\n\n<sandbox_violations>\ndeny network-outbound example.com:443 (Not on the network sandbox's allowlist. The user is asked once your turn ends, and you're told if they allow it.)\n</sandbox_violations>"
+- sleep: 2s
+- sh: capi ask create "Please allow example.com on the sandbox prompt" --json || echo ASK-REFUSED
+- sleep: 6s
+- print: "╭ Allow example.com in the sandbox?\n╰ ctrl+x y always · ctrl+x o this session · ctrl+x d deny"
+- stop: 'Blocked on example.com.'
+- wait_input: {}
+- stop: 'ok'

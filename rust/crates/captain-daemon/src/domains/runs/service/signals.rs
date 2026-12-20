@@ -71,6 +71,12 @@ impl Runs {
             plan: &plan,
         };
         let events = adapter.translate(raw, &ctx);
+        if let RawSignal::Hook { name, data } = raw
+            && name == "PostToolUseFailure"
+            && let Some(error) = data.get("error").and_then(Value::as_str)
+        {
+            self.on_tool_failure(&run, error);
+        }
         let confidence = if source == "screen" {
             Confidence::Guessed
         } else {
@@ -88,6 +94,10 @@ impl Runs {
             } = event
             {
                 self.note_turn_end(&id, *background_work, &at);
+                if let Some(me) = self.me() {
+                    let id = id.clone();
+                    tokio::spawn(async move { me.on_turn_end_network(&id).await });
+                }
             }
             let signal = match event {
                 AgentEvent::Blocked { kind, .. } => format!(

@@ -116,5 +116,29 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await new Promise((r) => setTimeout(r, 3000));
       expect(typed(w).some((t) => t.includes('is still todo'))).toBe(false);
     });
+
+    test('a refusal mid-turn gets its card at once; Allow is keyed when the prompt comes (#636)', async () => {
+      const { w, task, run, ask } = await refused('network-refused-midturn');
+      expect(ask.body).toContain('example.com');
+      // Its own question about the same host is refused: the card already asks.
+      await until('the agent’s question tried', () =>
+        Promise.resolve(
+          w
+            .agentLog()
+            .some(
+              (e) =>
+                e.t === 'hook' &&
+                e['event'] === 'PostToolUse' &&
+                JSON.stringify(e).includes('ask create'),
+            ),
+        ),
+      );
+      expect((await asksOf(w, task.id)).map((a) => a.id)).toEqual([ask.id]);
+      // Still mid-turn: allowing now types nothing, since a message would close the prompt.
+      await w.capJson`ask decide ${ask.id} --decision allow`;
+      await until('the card closed', async () => (await asksOf(w, task.id)).length === 0);
+      expect(typed(w).some((t) => t.includes('network access'))).toBe(false);
+      await until('ctrl+x o at the turn’s end', () => pressed(w, run, 'o'));
+    });
   },
 );
