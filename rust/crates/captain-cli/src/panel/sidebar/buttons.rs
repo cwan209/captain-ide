@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
@@ -94,6 +94,20 @@ impl Sidebar {
             return Effect::None;
         }
         self.click(d, row, now)
+    }
+
+    pub fn mouse(&mut self, d: &Data, m: MouseEvent) -> Effect {
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.click_at(d, m.column, m.row, Instant::now())
+            }
+            MouseEventKind::Down(MouseButton::Right) => self.right_click_at(d, m.row),
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                self.wheel(d, m.kind == MouseEventKind::ScrollDown);
+                Effect::None
+            }
+            _ => Effect::None,
+        }
     }
 
     /// A right click on a task row: select it and open its action menu, as `m` would (Luke 12/20:
