@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use captain_adapters::{LaunchKind, MessageSource, Origin, RunContext, ScreenProbe};
-use captain_core::{Ask, AskKind, Confidence, Run, RunState};
+use captain_core::{Ask, AskKind, Confidence, Run, RunRole, RunState};
 use captain_protocol::CaptainError;
 
 use crate::run_control::{SendOutcome, StopOptions};
@@ -174,6 +174,9 @@ impl Runs {
                 return SendOutcome::Delivered;
             }
         }
+        if self.ending(&run.id) {
+            return self.undelivered_at_end(run, text, origin).await;
+        }
         let short: String = text.chars().take(200).collect();
         self.needs_user(
             run,
@@ -181,6 +184,41 @@ impl Runs {
             format!("{NOT_DELIVERED} (the agent was not at an empty prompt): {short}"),
             None,
         );
+        SendOutcome::AskedUser
+    }
+
+    /// The run ended, or is being ended because its work is done, while the message waited for its
+    /// prompt.
+    fn ending(&self, run_id: &str) -> bool {
+        lock(&self.st).finishing.contains(run_id)
+            || self.get(run_id).map_or(true, |r| !r.state.is_live())
+    }
+
+    /// A message the run ended before taking (desktop dogfood #632: sent as the verifier passed and
+    /// the worker was told to exit). A card asking to retry a run that is gone made no sense; the
+    /// person's words go to Captain, who can reopen the work. Automatic messages had only that run
+    /// to talk to.
+    async fn undelivered_at_end(&self, run: &Run, text: &str, origin: Origin) -> SendOutcome {
+        tracing::info!(
+            run_id = run.id,
+            ?origin,
+            "the run ended before a message reached it"
+        );
+        if origin != Origin::User || run.role == RunRole::Captain {
+            return SendOutcome::AskedUser;
+        }
+        let title = run
+            .task_id
+            .as_deref()
+            .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
+            .map_or_else(String::new, |t| format!(" of \"{}\"", t.task.task.title));
+        let note = format!(
+            "The person wrote this to the {}{title}, but the run ended (its work was done) before it reached it:\n\n{text}",
+            run.role.as_str()
+        );
+        if let Err(e) = self.rt.run_control().relay_to_captain(&note).await {
+            tracing::warn!(run_id = run.id, error = %e, "could not pass an undelivered message to Captain");
+        }
         SendOutcome::AskedUser
     }
 

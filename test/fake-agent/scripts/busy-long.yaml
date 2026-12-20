@@ -1,0 +1,4 @@
+# A worker deep in a long turn: no input prompt on screen for 30 s.
+- print: 'Working on it…'
+- sleep: 30s
+- stop: 'Done.'
