@@ -1,0 +1,21 @@
+{"ok":true,"windows":[{"id":4294967297,"title":"Captain — G0-b 组件演示","width":1024.0,"height":640.0,"visible":false,"denied":false,"target":true}]}
+{"ok":true,"path":"demo.mp4","fps":30}
+{"ok":true}
+{"ok":true,"path":"real-01-plan.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"from":{"x":146.0,"y":224.0},"to":{"x":316.0,"y":224.0}}
+{"ok":true}
+{"ok":true,"x":874.5,"y":533.0,"clicks":1}
+{"ok":true,"characters":18}
+{"ok":true}
+{"ok":true,"x":874.5,"y":577.0,"clicks":1}
+{"ok":true,"count":1,"elements":[{"role":null,"label":"已评论 #1","value":null,"bounds":{"x":741.0,"y":605.0,"width":267.0,"height":19.0},"visible":true,"focused":null,"disabled":null,"path":["view-4294967306","gpui_component::window_border::WindowBorder","window-backdrop","root","view-4294967297","view-4294967298","comments","comment-status"]}]}
+{"ok":true,"count":1,"elements":[{"role":null,"label":"指数退避，最多重试 3 次: 为什么是 3 次？写操作也要退避吗？","value":null,"bounds":{"x":741.0,"y":100.0,"width":267.0,"height":64.0},"visible":true,"focused":null,"disabled":null,"path":["view-4294967306","gpui_component::window_border::WindowBorder","window-backdrop","root","view-4294967297","view-4294967298","comments","comment-1"]}]}
+{"ok":true}
+{"ok":true,"path":"real-02-commented.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"x":222.0,"y":24.0,"clicks":1}
+{"ok":true}
+{"ok":true,"path":"real-03-diff.png","width":1024,"height":640,"scale":1.0}
+{"ok":true,"x":48.0,"y":24.0,"clicks":1}
+{"ok":true}
+{"ok":true,"path":"demo.mp4","frames":277,"duplicated":147,"duration_ms":9233}
+{"ok":true}
