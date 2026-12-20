@@ -131,6 +131,8 @@ fn selecting_words_and_commenting_sends_the_quote(cx: &mut TestAppContext) {
     let (handle, page, store) = open(cx);
     let at = MD.find("重试三次").unwrap();
     let quote = at..at + "重试三次".len();
+    // The page reads "## Plan" as "## 计划": the pointer goes where the words are on the page.
+    let on_page = super::labels::shown(MD).range_to_shown(&quote);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let text = page.read(cx).doc.clone();
@@ -139,8 +141,8 @@ fn selecting_words_and_commenting_sends_the_quote(cx: &mut TestAppContext) {
                 .bounds_for_source_offset(offset, affinity)
                 .expect("the plan was painted")
         };
-        let from = caret(quote.start, CaretAffinity::Downstream);
-        let to = caret(quote.end, CaretAffinity::Upstream);
+        let from = caret(on_page.start, CaretAffinity::Downstream);
+        let to = caret(on_page.end, CaretAffinity::Upstream);
         let (from, to) = (
             point(from.origin.x + px(1.), from.center().y),
             point(to.origin.x - px(1.), to.center().y),
@@ -324,4 +326,23 @@ fn a_long_review_note_wraps_and_keeps_the_buttons_on_screen(cx: &mut TestAppCont
         }
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_headings_plan_get_writes_read_in_chinese(cx: &mut TestAppContext) {
+    let (_, page, _) = open(cx);
+    cx.run_until_parked();
+    let shown = cx.update(|cx| {
+        page.read(cx)
+            .text()
+            .read(cx)
+            .rendered_text()
+            .as_str()
+            .to_owned()
+    });
+    assert!(shown.contains("计划") && shown.contains("任务"), "{shown}");
+    assert!(
+        !shown.contains("Plan") && !shown.contains("Tasks"),
+        "{shown}"
+    );
 }

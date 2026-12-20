@@ -21,6 +21,7 @@ use super::anchor::highlights;
 use super::comments::Draft;
 use super::data::PlanData;
 use super::fetch::{apply, reads};
+use super::labels::{Shown, shown};
 use crate::app::nav;
 use crate::store::Store;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -33,6 +34,8 @@ pub struct PlanPage {
     seen: Option<(String, u64)>,
     pub(super) doc: Entity<TextViewState>,
     shown: String,
+    /// `shown` as the rendered page reads it; selections and highlights map through it.
+    pub(super) labels: Shown,
     highlights_stale: bool,
     /// The last selection, kept while the person clicks into the comment box.
     pub(super) pending: Option<Range<usize>>,
@@ -66,6 +69,7 @@ impl PlanPage {
             seen: None,
             doc: cx.new(|cx| TextViewState::markdown("", cx).hit_testable(true)),
             shown: String::new(),
+            labels: Shown::default(),
             highlights_stale: false,
             pending: None,
             draft: cx.new(|cx| InputState::new(window, cx).placeholder("选中计划里的文字，写评论")),
@@ -132,7 +136,8 @@ impl PlanPage {
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
         if md != self.shown {
             self.shown = md.to_owned();
-            let text = self.shown.clone();
+            self.labels = shown(md);
+            let text = self.labels.text.clone();
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;
         }
@@ -157,11 +162,12 @@ impl PlanPage {
             })
             .unwrap_or_default();
         let tint = Tone::Caution.hsla(cx).opacity(0.25);
+        let labels = &self.labels;
         let done = self.doc.update(cx, |s, cx| {
             let rendered = s.rendered_text();
             let marks: Vec<RangeHighlight> = ranges
                 .into_iter()
-                .filter_map(|r| rendered.range_for_source(r))
+                .filter_map(|r| rendered.range_for_source(labels.range_to_shown(&r)))
                 .map(|r| RangeHighlight::new(r, tint))
                 .collect();
             s.set_range_highlights(marks, cx)
@@ -235,7 +241,9 @@ impl PlanPage {
                         .and_then(|s| s.source_range.clone())
                         .filter(|r| !r.is_empty());
                     if range.is_some() {
-                        let _ = this.update(cx, |p, _| p.pending = range);
+                        let _ = this.update(cx, |p, _| {
+                            p.pending = range.map(|r| p.labels.range_to_source(&r));
+                        });
                     }
                 })
                 .into_any_element()
