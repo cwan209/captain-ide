@@ -785,6 +785,7 @@ pub fn checker_brief(
         "- unverifiable: acceptance that is empty, or that nobody could check (\"works well\", \"clean code\"): say what to run or look at instead.",
         "- parallel: subtasks chained by dependencies that could run at the same time.",
         "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",
+        "- unclear, too: several numbered acceptance criteria on one line (\"1. … 2. … 3. …\"); ask for each on its own line.",
         "- order: the prose or a brief says one part comes before another (\"first the API, then the page\", \"after the schema is in\"), but no \"depends on\" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.",
         if plain {
             "This work has no repository; you start in its shared folder, which may be empty. Judge the plan from what it says."
@@ -1148,5 +1149,7 @@ mod tests {
         assert!(brief.contains("Brief:\n(empty)"));
         assert!(brief.contains("This work has no repository"));
         assert!(!brief.contains("## The plan's prose"));
+        assert!(brief.contains("- unclear, too: several numbered acceptance criteria on one line"));
+        assert!(brief.contains("ask for each on its own line"));
     }
 }

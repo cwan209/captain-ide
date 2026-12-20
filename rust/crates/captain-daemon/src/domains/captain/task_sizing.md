@@ -86,6 +86,8 @@ The check changes nothing: do not apply its findings to the tree unless the pers
 - When unsure, choose complex.
 - Acceptance criteria must be checkable by someone reading the code or running a command
   ("`notes list` prints the saved note"), never just "done" or "works".
+  Several criteria are a numbered list, one per line ("1. …", a line break, "2. …"), never
+  several on one line.
 - Acceptance criteria describe the result of the work, not how you plan it: rules from this
   skill (draft or not, who starts what) never go into a task's criteria.
 - Code, commits, branches and PRs are always a worker's task, never your own work.
