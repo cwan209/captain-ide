@@ -130,3 +130,36 @@ fn archiving_the_tree_here_goes_to_the_archive(cx: &mut TestAppContext) {
     app.set_data(cx, data);
     assert_eq!(app.route(cx), Route::Archive);
 }
+
+#[gpui_kit::test]
+fn a_queued_run_gets_its_terminal_once_it_has_started(cx: &mut TestAppContext) {
+    let with_run = |state: &str| {
+        let mut data = support::sample();
+        if let Some(n) = data.nodes.iter_mut().find(|n| n.id == "t_b") {
+            n.current_run_id = Some("r_q".into());
+        }
+        data.runs.insert(
+            "r_q".into(),
+            Run {
+                id: "r_q".into(),
+                task_id: Some("t_b".into()),
+                state: state.into(),
+                ..Run::default()
+            },
+        );
+        data
+    };
+    // Opened right after submitting: the run exists but its process does not yet (#583). An
+    // attach now would fail for good, so no pane yet.
+    let app = support::open(cx, with_run("queued"));
+    app.go(cx, Route::task("t_b"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-queued").is_some());
+        assert!(w.try_find("term-pane").is_none());
+    });
+    app.set_data(cx, with_run("starting"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-pane").is_some(), "attached once started");
+        assert!(w.try_find("term-queued").is_none());
+    });
+}
