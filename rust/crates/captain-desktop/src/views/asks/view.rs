@@ -355,8 +355,9 @@ impl Render for Cards {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .gap_2()
-            .children(notice)
+            // Under the cards: a note appearing or going must not move the card under the pointer.
             .children(elements)
+            .children(notice)
             .when(empty, |l| {
                 l.child(
                     div()
