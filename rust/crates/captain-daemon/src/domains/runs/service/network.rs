@@ -17,7 +17,7 @@
 use std::sync::LazyLock;
 
 use captain_adapters::{Origin, SendAction};
-use captain_core::{Ask, AskKind, Run};
+use captain_core::{Ask, AskKind, Run, RunState};
 use regex::Regex;
 
 use super::{Runs, lock};
@@ -31,6 +31,9 @@ const PROMPT_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 /// When the screen names no host.
 const UNKNOWN: &str = "?";
 
+/// `<sandbox_violations> deny network-outbound example.com:443 (…)` in a refused Bash call's error.
+static VIOLATION: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"deny network-outbound (\S+)").ok());
 static PROMPT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"Allow (\S+) in the sandbox\?").ok());
 
@@ -115,17 +118,17 @@ impl Runs {
             .get(&(run.id.clone(), host.clone()))
             .copied();
         match decided {
-            // Already allowed for this run: answer the new prompt the same way, no second card.
-            Some(true) if on_screen => {
-                if !self.press(&run.id, 'o').await {
-                    tracing::warn!(run_id = %run.id, host, "could not allow a host already allowed");
+            // Already answered for this run: answer the new prompt the same way, no second card.
+            Some(allow) if on_screen => {
+                if !self.press(&run.id, if allow { 'o' } else { 'd' }).await {
+                    tracing::warn!(run_id = %run.id, host, "could not answer a host already decided");
                 }
                 return;
             }
-            // A late hook for a prompt the person already answered: a bare key would be typed
-            // into Claude's input instead.
-            Some(_) if !on_screen => return,
-            _ => {}
+            // Mid-turn, or a late hook for a prompt already answered: the prompt comes (or came)
+            // at the turn's end, and a bare key now would be typed into Claude's input instead.
+            Some(_) => return,
+            None => {}
         }
         let open = self
             .store
@@ -152,31 +155,60 @@ impl Runs {
         );
     }
 
-    /// Right after a turn ends: whether Claude drew a network prompt under it (or one's card is
-    /// open). Claude's own Notification comes ~6 s after an idle turn end, and never if a new turn
-    /// starts first (the handover reminder did, #636), so the card goes out now.
-    pub async fn sandbox_prompt_after_turn(&self, run_id: &str) -> bool {
+    /// A refused Bash call mid-turn (#636 round 3): Claude draws its prompt only once the turn
+    /// ends, and an agent that goes on asking and waiting kept the card away for minutes. Its
+    /// `<sandbox_violations>` names the host, so the card goes out now; the answer is keyed in
+    /// when the prompt appears.
+    pub(super) fn on_tool_failure(&self, run: &Run, error: &str) {
+        let Some(host) = VIOLATION
+            .as_ref()
+            .and_then(|re| re.captures(error))
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_owned())
+        else {
+            return;
+        };
+        if let Some(me) = self.me() {
+            let run = run.clone();
+            tokio::spawn(async move { me.on_network_refused(&run, Some(host)).await });
+        }
+    }
+
+    /// A turn ended: if Claude draws a network prompt under it, file or answer its card now.
+    /// Claude's own Notification comes ~6 s after an idle turn end, and never if a new turn
+    /// starts first (the handover reminder did, #636).
+    pub(super) async fn on_turn_end_network(&self, run_id: &str) {
         for _ in 0..PROMPT_POLLS {
-            let Ok(run) = self.get(run_id) else {
-                return false;
-            };
+            let Ok(run) = self.get(run_id) else { return };
             if run.state.is_terminal() {
-                return false;
+                return;
             }
             if self.prompt_on_screen(run_id).is_some() {
                 self.on_network_refused(&run, None).await;
-                return true;
+                return;
             }
-            let open = self
-                .store
-                .query(|c| c.ask_open_of_run(run_id))
-                .unwrap_or_default();
-            if open.iter().any(|a| host_of(a).is_some()) {
+            tokio::time::sleep(PROMPT_POLL).await;
+        }
+    }
+
+    /// Right after a turn ends: whether a network prompt sits under it, or a card for one is open
+    /// (the handover net leaves that run alone).
+    pub async fn sandbox_prompt_after_turn(&self, run_id: &str) -> bool {
+        for _ in 0..PROMPT_POLLS {
+            if self.prompt_on_screen(run_id).is_some() || self.network_card_open(run_id) {
                 return true;
             }
             tokio::time::sleep(PROMPT_POLL).await;
         }
         false
+    }
+
+    fn network_card_open(&self, run_id: &str) -> bool {
+        self.store
+            .query(|c| c.ask_open_of_run(run_id))
+            .unwrap_or_default()
+            .iter()
+            .any(|a| host_of(a).is_some())
     }
 
     /// The person decided a network card.
@@ -199,8 +231,10 @@ impl Runs {
                 .insert((run_id.to_owned(), host.clone()), allow);
         }
         let text = if allow {
-            if pressed {
-                // Claude retries the command by itself once the prompt is answered.
+            // Claude retries the command by itself once the prompt is answered. Mid-turn there
+            // is no prompt yet: it is keyed at the turn's end, and a message now would be
+            // submitted then and close the prompt unanswered.
+            if pressed || matches!(run.state, RunState::Working | RunState::WaitingPermission) {
                 return;
             }
             format!(
@@ -228,5 +262,11 @@ mod tests {
         assert_eq!(prompted("nothing here"), None);
         assert_eq!(bare("example.com:443"), "example.com");
         assert_eq!(bare("example.com"), "example.com");
+        let error = "Exit code 56\n\n<sandbox_violations>\ndeny network-outbound example.com:443 (Not on the network sandbox's allowlist.)\n</sandbox_violations>";
+        let host = VIOLATION
+            .as_ref()
+            .and_then(|re| re.captures(error))
+            .map(|c| c[1].to_owned());
+        assert_eq!(host.as_deref(), Some("example.com:443"));
     }
 }

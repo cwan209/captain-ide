@@ -111,6 +111,22 @@ impl Asks {
             Some(r) => r,
             None => self.default_route(&call.caller, task_id.as_deref())?,
         };
+        // The person already has the sandbox's own card for this host (#636): a second card
+        // asking to allow it in a prompt they cannot see only doubles it.
+        if let Some(run) = call.caller.run.as_ref()
+            && let Some(host) = self
+                .store
+                .query(|c| c.ask_open_of_run(&run.id))?
+                .iter()
+                .filter_map(super::runs::service::network_host)
+                .find(|h| p.body.contains(h.as_str()))
+        {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!("The person already has a card asking whether you may reach {host}."),
+            )
+            .with_hint("Do not ask about it or wait for it: end your turn. Claude asks on its sandbox prompt then, and the card answers it."));
+        }
         // Which trial a variant's question comes from (§21.2): the task alone does not say.
         let body = match call.caller.run.as_ref().and_then(|r| r.trial_id.as_deref()) {
             Some(trial) => format!("[trial {}] {}", short_id(trial), p.body),
