@@ -3,3 +3,6 @@
 
 pub mod card;
 pub mod wording;
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod view;
