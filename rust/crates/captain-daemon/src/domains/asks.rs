@@ -152,14 +152,10 @@ impl Asks {
             .command(call, |c, ctx| c.ask_answer_recording(ctx, p))?
             .ask;
         // A plan review's answer is a send back: plan reviews tell Captain, with what to do next.
-        if !call.opts.dry_run && ask.kind != AskKind::PlanReview {
-            // Captain's run changes with every resume and checkpoint; its answer goes to whichever
-            // Captain is running now, not the run that asked.
-            let target = if ask.author == "captain" {
-                self.captain_run()?
-            } else {
-                ask.run_id.clone()
-            };
+        // Captain hears answers to its own asks from the Captain service, which starts it when it
+        // is off (`captain/service/answers.rs`).
+        if !call.opts.dry_run && ask.kind != AskKind::PlanReview && ask.author != "captain" {
+            let target = ask.run_id.clone();
             // The person's answer reaches the agent as the person's own words (#132); a leader's
             // or Captain's stays relayed, so it can't grant what only the person can.
             if call.caller.actor == "user" && ask.kind == AskKind::Stuck {
