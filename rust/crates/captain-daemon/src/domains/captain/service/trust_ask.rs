@@ -5,7 +5,7 @@
 //! another directory: everything else stays the person's own call (spike §8).
 
 use captain_core::domains::asks::{AskListParams, DismissParams};
-use captain_core::{AskKind, AskState, CreateAskParams, Run, RunState};
+use captain_core::{Ask, AskKind, AskState, CreateAskParams, Run, RunState};
 
 use super::Captain;
 use crate::domains::runs::service::BLOCKED_AT_TRUST;
@@ -110,11 +110,7 @@ impl Captain {
     /// The person answered an ask. On the workspace trust card with a yes, trust is written and a
     /// Captain held at the trust check starts again with what it was given, instead of waiting for
     /// the next message (desktop acceptance 12/20: Captain stayed stuck after "trust").
-    pub(super) async fn on_ask_answered(&self, ask_id: &str) {
-        let Ok(got) = self.store.query(|c| c.ask_get(ask_id)) else {
-            return;
-        };
-        let ask = got.ask;
+    pub(super) async fn on_trust_answered(&self, ask: &Ask) {
         if ask.body != body(&self.opts.workspace) || !ask.answer.as_deref().is_some_and(says_trust)
         {
             return;
