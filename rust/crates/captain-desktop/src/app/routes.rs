@@ -142,8 +142,14 @@ impl Route {
             }
             Self::Wiki { slug } => {
                 out.push(("Wiki".to_owned(), Self::Wiki { slug: None }));
+                // A link by id (task page, artifacts) has no title here: no ids on screen.
                 if let Some(s) = slug {
-                    out.push((s.clone(), self.clone()));
+                    let label = if s.starts_with("w_") {
+                        "页面"
+                    } else {
+                        s.as_str()
+                    };
+                    out.push((label.to_owned(), self.clone()));
                 }
             }
         }

@@ -37,7 +37,7 @@ fn list_puts_current_pages_first_newest_change_first() {
 #[test]
 fn search_keeps_rank_and_snippets() {
     let items = search_items(json!({"items": [
-        {"page": page(W2, "新决定", "current", "2026-12-19T09:00:00Z"), "snippet": "用 SQLite 存"},
+        {"page": page(W2, "新决定", "current", "2026-12-19T09:00:00Z"), "snippet": "用 [SQLite] 存"},
     ]}))
     .unwrap_or_default();
     assert_eq!(items[0].snippet.as_deref(), Some("用 SQLite 存"));

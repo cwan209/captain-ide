@@ -43,6 +43,8 @@ impl Kind {
 #[serde(rename_all = "camelCase", default)]
 pub struct Summary {
     pub id: String,
+    /// Readable (any script, dashes); the route uses it so the breadcrumb shows no id.
+    pub slug: String,
     pub title: String,
     pub kind: Kind,
     pub state: String,
@@ -152,14 +154,15 @@ pub fn list_items(v: Value) -> Result<Vec<Item>, CaptainError> {
         .collect())
 }
 
-/// Search hits keep the daemon's rank.
+/// Search hits keep the daemon's rank. The daemon wraps each hit in `[` `]` (FTS5 `snippet`);
+/// the list shows the words without them.
 pub fn search_items(v: Value) -> Result<Vec<Item>, CaptainError> {
     Ok(parse::<Found>("wiki.search", v)?
         .items
         .into_iter()
         .map(|h| Item {
             page: h.page,
-            snippet: Some(h.snippet),
+            snippet: Some(h.snippet.replace(['[', ']'], "")),
         })
         .collect())
 }
