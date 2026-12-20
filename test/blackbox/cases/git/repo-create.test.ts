@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Ask, Task } from '@captain/protocol';
+import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { IMPL, asCaptain, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
@@ -92,5 +92,26 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('repo.create', { timeou
         return undefined;
       }
     }, 'main to be pushed');
+  });
+
+  test('a worker in a repository with no origin is told not to push', async () => {
+    // Luke 12/20: workers pushed anyway, failed, and Captain relayed "push 失败" as a worry.
+    const w = await world({ agents: { worker: 'idle' } });
+    await w.capJson`repo create solo`;
+    const promptOf = async (repo: string | null): Promise<string> => {
+      const { task } =
+        repo === null
+          ? await w.capJson<{ task: Task }>`task new ${'in ws'}`
+          : await w.capJson<{ task: Task }>`task new ${`in ${repo}`} --repo ${repo}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      const args = await until(() => {
+        const start = w.agentLog().find((e) => e.t === 'start' && e['runId'] === run.id);
+        return start === undefined ? undefined : ((start['args'] ?? []) as string[]);
+      }, 'the worker to start');
+      return args[args.indexOf('--append-system-prompt') + 1] ?? '';
+    };
+    expect(await promptOf('solo')).toContain('has no remote');
+    // The world's own repository pushes to its origin as before.
+    expect(await promptOf(null)).not.toContain('has no remote');
   });
 });
