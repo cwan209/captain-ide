@@ -102,6 +102,11 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
             p.allow_rules = Some(allow);
             p.deny_rules = Some(deny);
             p.sandbox_escape = Some(role == RunRole::Worker);
+            // A verifier never asks, whoever starts it: only the daemon's own passed dontAsk, so
+            // one started with `capi run start --role verifier` fell to the workers' auto mode.
+            if role == RunRole::Verifier {
+                p.permission_mode = Some(PermissionMode::DontAsk);
+            }
             // Tests that start a local server run inside the sandbox (M4 acceptance, 12/17).
             p.local_binding = Some(true);
         }
@@ -182,9 +187,12 @@ mod tests {
         assert!(deny.contains(&"Bash(*--no-verify*)".to_owned()));
         assert_eq!(p.sandbox_escape, Some(true));
         assert_eq!(
-            with_role_rules(RunRole::Verifier, None).sandbox_escape,
-            Some(false)
+            p.permission_mode, None,
+            "workers take agents.permissionMode"
         );
+        let v = with_role_rules(RunRole::Verifier, None);
+        assert_eq!(v.sandbox_escape, Some(false));
+        assert_eq!(v.permission_mode, Some(PermissionMode::DontAsk));
         assert_eq!(
             with_role_rules(RunRole::Captain, None),
             RunPolicy::default()

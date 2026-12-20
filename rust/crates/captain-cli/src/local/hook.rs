@@ -96,6 +96,11 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     let delivery = deliver_signal(&env, run_id.clone(), token, &event, &payload, &at, budget);
     match delivery {
         Delivery::Delivered(Some(reply)) => {
+            let reply = if waits {
+                with_hosts_opened(&reply, &payload)
+            } else {
+                reply
+            };
             let _ = ctx.out.write_all(reply.as_bytes());
         }
         // A request nobody can answer any more is not worth replaying: the agent has already shown
@@ -250,12 +255,7 @@ fn pre_tool_use_output(payload: &Value, locked: bool) -> Option<String> {
         return None;
     }
     let input = payload.get("tool_input");
-    // Same reading as the adapter's `extra_hosts`; the CLI may not depend on the adapters crate.
-    let hosts = match input.and_then(|i| i.get("allowed_domains")) {
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::String(h)) => !h.is_empty(),
-        _ => false,
-    };
+    let hosts = !extra_hosts(payload).is_empty();
     let outside =
         input.and_then(|i| i.get("dangerouslyDisableSandbox")) == Some(&Value::Bool(true));
     let (decision, reason) = if locked {
@@ -284,6 +284,54 @@ fn pre_tool_use_output(payload: &Value, locked: bool) -> Option<String> {
         }})
         .to_string(),
     )
+}
+
+/// The hosts a Bash call asks its sandbox to open (`allowed_domains`). Same reading as the
+/// adapter's `extra_hosts`; the CLI may not depend on the adapters crate.
+fn extra_hosts(payload: &Value) -> Vec<String> {
+    if payload.get("tool_name").and_then(Value::as_str) != Some("Bash") {
+        return Vec::new();
+    }
+    match payload
+        .get("tool_input")
+        .and_then(|i| i.get("allowed_domains"))
+    {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|h| !h.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        Some(Value::String(h)) if !h.is_empty() => vec![h.clone()],
+        _ => Vec::new(),
+    }
+}
+
+/// An allow alone runs the call but leaves the sandbox proxy refusing its hosts (Mac mini 12/20:
+/// still 403). Claude's own network prompt opens a host with a `WebFetch(domain:…)` rule, so the
+/// person's Allow adds one for each host, for this session only.
+fn with_hosts_opened(reply: &str, payload: &Value) -> String {
+    let hosts = extra_hosts(payload);
+    let Ok(mut v) = serde_json::from_str::<Value>(reply) else {
+        return reply.to_owned();
+    };
+    let Some(d) = v.pointer_mut("/hookSpecificOutput/decision") else {
+        return reply.to_owned();
+    };
+    if hosts.is_empty() || d.get("behavior").and_then(Value::as_str) != Some("allow") {
+        return reply.to_owned();
+    }
+    let rules: Vec<Value> = hosts
+        .iter()
+        .map(|h| json!({"toolName": "WebFetch", "ruleContent": format!("domain:{h}")}))
+        .collect();
+    d["updatedPermissions"] = json!([{
+        "type": "addRules",
+        "rules": rules,
+        "behavior": "allow",
+        "destination": "session",
+    }]);
+    v.to_string()
 }
 
 /// `2026-12-18T07:50:11.123Z`, as JS `toISOString`.
@@ -339,6 +387,23 @@ mod tests {
         let plain = json!({"tool_name": "Bash", "tool_input": {}});
         assert!(pre_tool_use_output(&plain, false).is_none());
         assert!(pre_tool_use_output(&plain, true).is_none());
+    }
+
+    #[test]
+    fn allowing_extra_hosts_opens_them_for_the_session() {
+        let p = json!({"tool_name": "Bash", "tool_input": {"command": "curl x", "allowed_domains": ["example.com"]}});
+        let allow = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
+        let v: Value = serde_json::from_str(&with_hosts_opened(allow, &p)).unwrap();
+        let up = &v["hookSpecificOutput"]["decision"]["updatedPermissions"][0];
+        assert_eq!(up["type"], "addRules");
+        assert_eq!(up["destination"], "session");
+        assert_eq!(up["rules"][0]["toolName"], "WebFetch");
+        assert_eq!(up["rules"][0]["ruleContent"], "domain:example.com");
+
+        let deny = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny"}}}"#;
+        assert_eq!(with_hosts_opened(deny, &p), deny);
+        let plain = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
+        assert_eq!(with_hosts_opened(allow, &plain), allow);
     }
 
     #[test]
