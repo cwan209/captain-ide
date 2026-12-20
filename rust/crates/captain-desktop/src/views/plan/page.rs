@@ -220,7 +220,7 @@ impl PlanPage {
         let pick_this = this.clone();
         let body = if self.source {
             div()
-                .font_family("monospace")
+                .font_family(crate::ui::mono(cx))
                 .text_sm()
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element()

@@ -90,7 +90,7 @@ pub(super) fn render(d: &DiffView, cx: &mut Context<TrialPage>) -> AnyElement {
                 };
                 file = file.child(
                     div()
-                        .font_family("monospace")
+                        .font_family(crate::ui::mono(cx))
                         .text_xs()
                         .whitespace_nowrap()
                         .when_some(bg, |d, t| d.bg(t.hsla(cx)))
