@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use captain_adapters::{Cursor, ScreenProbe};
+pub use captain_mux::status::ProgramStatus;
 
 #[derive(Debug, Clone)]
 pub struct PtySpec {
@@ -52,6 +53,10 @@ pub trait Screen: Send {
     fn snapshot_ansi(&self, scrollback: bool) -> String;
     /// Not inside an escape sequence: a keyframe taken now replays cleanly.
     fn at_ground(&self) -> bool;
+    /// OSC 7501 status reports parsed by the writes since the last call.
+    fn take_status(&mut self) -> Vec<ProgramStatus> {
+        Vec::new()
+    }
 }
 
 pub trait Backend: Send + Sync {
@@ -87,9 +92,10 @@ impl Backend for MuxBackend {
     }
 
     fn screen(&self, cols: u16, rows: u16, scrollback: usize) -> Box<dyn Screen> {
-        Box::new(MuxScreen(captain_mux::screen::Screen::new(
-            cols, rows, scrollback,
-        )))
+        Box::new(MuxScreen(
+            captain_mux::screen::Screen::new(cols, rows, scrollback),
+            Vec::new(),
+        ))
     }
 }
 
@@ -154,11 +160,17 @@ impl PtyProcess for MuxPty {
     }
 }
 
-struct MuxScreen(captain_mux::screen::Screen);
+struct MuxScreen(captain_mux::screen::Screen, Vec<ProgramStatus>);
 
 impl Screen for MuxScreen {
     fn write(&mut self, bytes: &[u8]) -> Vec<u8> {
-        self.0.write(bytes).reply
+        let out = self.0.write(bytes);
+        self.1.extend(out.status);
+        out.reply
+    }
+
+    fn take_status(&mut self) -> Vec<ProgramStatus> {
+        std::mem::take(&mut self.1)
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {

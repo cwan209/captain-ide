@@ -4,10 +4,11 @@
 use captain_protocol::IdKind;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::domains::tasks::{load_task, subtree_ids};
 use crate::error::{OrInternal, conflict, internal};
-use crate::sql::{execute, query, resolve_id};
+use crate::sql::{execute, object, query, resolve_id};
 use crate::tx::Ctx;
 use crate::{CommandOutput, Core, Result};
 
@@ -70,6 +71,13 @@ pub struct CommitsParams {
     pub task_id: String,
     pub run_id: Option<String>,
     pub shas: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitsChangedParams {
+    pub task_id: String,
+    pub added: i64,
 }
 
 /// A task whose branch was replaced (a trial re-pick, §21.2): its old commits are no longer on it.
@@ -226,6 +234,26 @@ impl Core {
             Ok(Added {
                 added: i64::try_from(added).unwrap_or(i64::MAX),
             })
+        })
+    }
+
+    /// Says a task's commits changed (`added`, negative when dropped), for clients showing them
+    /// (the desktop's code tab); since 1.27. Its own command, after a scan or a drop, so those
+    /// stay as the TS core wrote them.
+    pub fn task_commits_changed(
+        &mut self,
+        ctx: &Ctx,
+        p: &CommitsChangedParams,
+    ) -> Result<CommandOutput<Added>> {
+        self.command("task.commits_changed", ctx, p, |tx| {
+            let task = load_task(tx.conn, &p.task_id)?;
+            tx.emit(
+                "task.commits_changed",
+                "task",
+                &task.id,
+                object(json!({ "added": p.added })),
+            )?;
+            Ok(Added { added: p.added })
         })
     }
 

@@ -102,6 +102,32 @@ fn palette_cube_and_greys() {
 }
 
 #[test]
+fn an_emoji_with_vs16_takes_the_blank_cell_after_it() {
+    // The grid gives ❤️ one cell; programs that count it as two leave a blank after it.
+    let f = frame(
+        &screen(10, 1, "a\u{2764}\u{fe0f} b"),
+        &Palette::default(),
+        false,
+    );
+    assert_eq!(
+        texts(&f, 0)[..3],
+        [
+            (0, 1, "a".to_owned()),
+            (1, 2, "\u{2764}\u{fe0f}".to_owned()),
+            (3, 7, "b      ".to_owned())
+        ]
+    );
+    assert!(f.lines[0][1].glyph);
+    // No blank after it: it stays in its one cell.
+    let f = frame(
+        &screen(10, 1, "\u{2764}\u{fe0f}b"),
+        &Palette::default(),
+        false,
+    );
+    assert_eq!(texts(&f, 0)[0], (0, 1, "\u{2764}\u{fe0f}".to_owned()));
+}
+
+#[test]
 fn marks_tint_matches_and_underline_the_link() {
     use alacritty_terminal::index::{Column, Line, Point};
     let p = Palette::default();

@@ -11,8 +11,11 @@ pub mod palette;
 pub mod perf;
 pub mod search;
 pub mod source;
+pub mod split;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod paint;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod pane;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod splits;

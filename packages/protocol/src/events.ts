@@ -19,6 +19,11 @@ export const EVENT_TYPES = [
   /** A verification of the task's work finished (entity task, payload { verdict }). */
   'task.verdict_recorded',
   /**
+   * Commits found on (or dropped from) a task's branch, since 1.27 (entity task, payload { added },
+   * negative when dropped). Clients showing the task's commits refetch on it.
+   */
+  'task.commits_changed',
+  /**
    * One plan option was picked (entity: the planned task; payload { picked, kept, dropped }). The
    * moves and archives it caused have their own events; this one says why they happened.
    */

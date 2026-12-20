@@ -25,26 +25,106 @@ const fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
 fn arms(c: char) -> Option<[u8; 4]> {
     Some(match c {
         '─' => [1, 1, 0, 0],
-        '━' | '═' => [2, 2, 0, 0],
+        '━' => [2, 2, 0, 0],
         '│' => [0, 0, 1, 1],
-        '┃' | '║' => [0, 0, 2, 2],
-        '┌' | '╭' => [0, 1, 0, 1],
-        '┐' | '╮' => [1, 0, 0, 1],
-        '└' | '╰' => [0, 1, 1, 0],
-        '┘' | '╯' => [1, 0, 1, 0],
+        '┃' => [0, 0, 2, 2],
+        '┌' => [0, 1, 0, 1],
+        '┐' => [1, 0, 0, 1],
+        '└' => [0, 1, 1, 0],
+        '┘' => [1, 0, 1, 0],
         '├' => [0, 1, 1, 1],
         '┤' => [1, 0, 1, 1],
         '┬' => [1, 1, 0, 1],
         '┴' => [1, 1, 1, 0],
         '┼' => [1, 1, 1, 1],
-        '┏' | '╔' => [0, 2, 0, 2],
-        '┓' | '╗' => [2, 0, 0, 2],
-        '┗' | '╚' => [0, 2, 2, 0],
-        '┛' | '╝' => [2, 0, 2, 0],
+        '┏' => [0, 2, 0, 2],
+        '┓' => [2, 0, 0, 2],
+        '┗' => [0, 2, 2, 0],
+        '┛' => [2, 0, 2, 0],
         '╴' => [1, 0, 0, 0],
         '╶' => [0, 1, 0, 0],
         '╵' => [0, 0, 1, 0],
         '╷' => [0, 0, 0, 1],
+        _ => return None,
+    })
+}
+
+/// Double-line characters: which arms (left, right, up, down) they have.
+fn double_arms(c: char) -> Option<[bool; 4]> {
+    Some(match c {
+        '═' => [true, true, false, false],
+        '║' => [false, false, true, true],
+        '╔' => [false, true, false, true],
+        '╗' => [true, false, false, true],
+        '╚' => [false, true, true, false],
+        '╝' => [true, false, true, false],
+        '╠' => [false, true, true, true],
+        '╣' => [true, false, true, true],
+        '╦' => [true, true, false, true],
+        '╩' => [true, true, true, false],
+        '╬' => [true, true, true, true],
+        _ => return None,
+    })
+}
+
+/// Two 1 px lines per arm, `gap` px either side of the centre. Where arms meet, the outer lines
+/// turn the corner and the inner ones stop at the crossing line, as in a printed ╔═╗.
+fn double(a: [bool; 4], cell_w: f32, cell_h: f32) -> Vec<Rect> {
+    let [left, right, up, down] = a;
+    let gx = (cell_w / 5.0).max(1.5) / cell_w;
+    let gy = (cell_w / 5.0).max(1.5) / cell_h;
+    let (tw, th) = (1.0 / cell_w, 1.0 / cell_h);
+    let (cx, cy) = (0.5, 0.5);
+    // Where a line along one axis stops: short of the crossing (at the near line) when an arm
+    // goes that way on its own side, past it (the far line) when one goes the other way only.
+    let stop = |near: bool, far: bool, c: f32, g: f32| {
+        if near {
+            c - g
+        } else if far {
+            c + g
+        } else {
+            c
+        }
+    };
+    let mut out = Vec::new();
+    let mut h = |y: f32, x0: f32, x1: f32| {
+        if x1 > x0 {
+            out.push(r(x0, y - th / 2.0, x1 - x0 + tw / 2.0, th));
+        }
+    };
+    // Upper and lower horizontal lines.
+    if left {
+        h(cy - gy, 0.0, stop(up, down, cx, gx));
+        h(cy + gy, 0.0, stop(down, up, cx, gx));
+    }
+    if right {
+        h(cy - gy, 2.0 * cx - stop(up, down, cx, gx), 1.0);
+        h(cy + gy, 2.0 * cx - stop(down, up, cx, gx), 1.0);
+    }
+    let mut v = |x: f32, y0: f32, y1: f32| {
+        if y1 > y0 {
+            out.push(r(x - tw / 2.0, y0, tw, y1 - y0 + th / 2.0));
+        }
+    };
+    if up {
+        v(cx - gx, 0.0, stop(left, right, cy, gy));
+        v(cx + gx, 0.0, stop(right, left, cy, gy));
+    }
+    if down {
+        v(cx - gx, 2.0 * cy - stop(left, right, cy, gy), 1.0);
+        v(cx + gx, 2.0 * cy - stop(right, left, cy, gy), 1.0);
+    }
+    out
+}
+
+/// The rounded corners: drawn as a curve by the painter. (left, right, up, down) arms.
+#[must_use]
+pub fn rounded(c: char) -> Option<[bool; 4]> {
+    Some(match c {
+        '╭' => [false, true, false, true],
+        '╮' => [true, false, false, true],
+        '╰' => [false, true, true, false],
+        '╯' => [true, false, true, false],
         _ => return None,
     })
 }
@@ -55,6 +135,9 @@ fn arms(c: char) -> Option<[u8; 4]> {
 pub fn rects(c: char, cell_w: f32, cell_h: f32) -> Option<Vec<Rect>> {
     if let Some(block) = block(c) {
         return Some(block);
+    }
+    if let Some(a) = double_arms(c) {
+        return Some(double(a, cell_w, cell_h));
     }
     let a = arms(c)?;
     let stroke = |weight: u8| if weight == 2 { 2.0 } else { 1.0 };
@@ -131,8 +214,36 @@ mod tests {
     }
 
     #[test]
-    fn rounded_corner_draws_two_arms() {
-        assert_eq!(rects('╭', 8.0, 16.0).map(|v| v.len()), Some(2));
+    fn rounded_corners_are_curves_not_rects() {
+        assert_eq!(rects('╭', 8.0, 16.0), None);
+        assert_eq!(rounded('╭'), Some([false, true, false, true]));
+        assert_eq!(rounded('┌'), None);
+    }
+
+    /// Whether some rect covers the point (in cell units).
+    fn covers(v: &[Rect], x: f32, y: f32) -> bool {
+        v.iter()
+            .any(|r| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
+    }
+
+    #[test]
+    fn double_lines_are_two_lines_and_corners_nest() {
+        let (w, h) = (10.0, 20.0);
+        let g = 2.0 / w; // gap: cell_w / 5 px
+        let gy = 2.0 / h;
+        let eq = rects('═', w, h).unwrap_or_default();
+        assert_eq!(eq.len(), 4, "two lines, each in two arms");
+        assert!(covers(&eq, 0.01, 0.5 - gy) && covers(&eq, 0.99, 0.5 + gy));
+        assert!(!covers(&eq, 0.5, 0.5), "a gap between the lines");
+        // ╔: the outer line turns the corner at (cx - g, cy - g), the inner one at (cx + g, cy + g).
+        let tl = rects('╔', w, h).unwrap_or_default();
+        assert!(covers(&tl, 0.5 - g, 0.99) && covers(&tl, 0.99, 0.5 - gy));
+        assert!(covers(&tl, 0.5 + g, 0.99) && covers(&tl, 0.99, 0.5 + gy));
+        assert!(!covers(&tl, 0.2, 0.5 - gy), "nothing left of the corner");
+        // ╬: four corners, the centre open.
+        let x = rects('╬', w, h).unwrap_or_default();
+        assert!(!covers(&x, 0.5, 0.5));
+        assert!(covers(&x, 0.01, 0.5 - gy) && covers(&x, 0.5 - g, 0.01));
     }
 
     #[test]
