@@ -90,7 +90,7 @@ pub enum Effect {
 pub struct Sidebar {
     sel: Option<String>,
     expanded: HashSet<String>,
-    /// Trees folded by hand: the current main task stays folded once the person folds it.
+    /// Trees folded by hand while current: the current main task stays folded once folded.
     folded: HashSet<String>,
     menu: Option<Menu>,
     pub notice: Option<Notice>,
@@ -326,7 +326,8 @@ impl Sidebar {
             return;
         }
         let next = cur.saturating_add_signed(delta).min(rs.len() - 1);
-        self.sel = Some(rs[next].1.id.clone());
+        let id = rs[next].1.id.clone();
+        self.select(d, id);
     }
 
     /// The ask row selected, while it is still open.
@@ -558,7 +559,7 @@ impl Sidebar {
         if folded {
             self.fold(d, &id);
         } else {
-            self.sel = Some(id);
+            self.select(d, id);
         }
         self.last_click = Some((y, now, folded));
         Effect::None
@@ -571,6 +572,16 @@ impl Sidebar {
             self.folded.remove(id);
             self.expanded.insert(id.to_owned());
         }
+    }
+
+    /// Selects a row; moving to another main task folds everything else back up, so only the
+    /// current tree is ever open (Luke 12/20: "fold back up").
+    fn select(&mut self, d: &Data, id: String) {
+        if self.current_root(d).as_deref() != Some(d.root_of(&id)) {
+            self.expanded.clear();
+            self.folded.clear();
+        }
+        self.sel = Some(id);
     }
 
     fn close(&mut self, id: &str) {
@@ -586,8 +597,8 @@ impl Sidebar {
         }
     }
 
-    /// Unfolded trees: those opened by hand, plus the current main task's unless folded by hand
-    /// (Luke 12/20: the task you are on shows its subtasks without →).
+    /// Unfolded trees: the current main task's unless folded by hand (Luke 12/20: the task you are
+    /// on shows its subtasks without →), plus subtrees inside it opened by hand.
     fn open(&self, d: &Data) -> HashSet<String> {
         let mut open = self.expanded.clone();
         if let Some(r) = self.current_root(d).filter(|r| !self.folded.contains(r)) {
@@ -601,7 +612,7 @@ impl Sidebar {
     }
 
     pub fn toggle_tree(&mut self, d: &Data, id: &str) {
-        self.sel = Some(id.to_owned());
+        self.select(d, id.to_owned());
         if self.open(d).contains(id) {
             self.close(id);
         } else {
