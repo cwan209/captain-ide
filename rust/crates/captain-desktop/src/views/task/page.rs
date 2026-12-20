@@ -561,10 +561,11 @@ impl TaskPage {
             )
             .child({
                 let id = sel.clone();
+                // A plain button, not a ghost: `v` works only in the tree list, since in the
+                // terminal every key goes to the agent (#604).
                 Button::new("task-tree")
-                    .label("树图")
-                    .tooltip("v：这棵任务树的方框图")
-                    .ghost()
+                    .label("看树图")
+                    .tooltip("这棵任务树的方框图（在左边的树列表里按 v 也行）")
                     .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
             })
     }

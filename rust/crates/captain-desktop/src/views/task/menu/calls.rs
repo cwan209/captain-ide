@@ -89,7 +89,13 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
             preview: None,
         })
     };
-    let count = subtree(d, &n.id).len();
+    // Name what goes (#604): the task, and how many subtasks go with it.
+    let kids = subtree(d, &n.id).len().saturating_sub(1);
+    let what = if kids > 0 {
+        format!("「{t}」和它的 {kids} 个子任务")
+    } else {
+        format!("「{t}」")
+    };
     let lives = subtree_live_runs(d, n).len();
     let stops = if lives > 0 {
         format!("，先停掉 {lives} 个运行")
@@ -104,18 +110,13 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
             format!("把「{t}」标为完成？正在进行的运行会被停掉。"),
             "标为完成",
         ),
-        Item::Archive => ask(
-            format!("归档 {count} 个任务{stops}？以后能从归档页恢复。"),
-            "归档",
-        ),
+        Item::Archive => ask(format!("归档{what}{stops}？以后能从归档页恢复。"), "归档"),
         Item::ArchiveForce => ask(
-            format!(
-                "归档 {count} 个任务{stops}？工作区里没提交的改动会删掉，不能恢复（任务能恢复）。"
-            ),
+            format!("归档{what}{stops}？工作区里没提交的改动会删掉，不能恢复（任务能恢复）。"),
             "归档并丢弃改动",
         ),
         Item::Delete => Some(Confirm {
-            text: format!("彻底删除 {count} 个任务{stops}？不能恢复。"),
+            text: format!("彻底删除{what}{stops}？不能恢复。"),
             button: "彻底删除",
             // With live runs the daemon refuses the dry run; the runs are stopped first anyway.
             preview: (lives == 0).then(|| Call {

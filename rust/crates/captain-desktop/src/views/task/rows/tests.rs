@@ -61,6 +61,13 @@ fn terminal_title_has_model_state_context_and_cost() {
         "任务t_3 · sonnet · 进行中 · ctx 42% · $0.25"
     );
     if let Some(r) = d.runs.get_mut("r_1") {
+        r.taken_over = true;
+    }
+    assert_eq!(
+        terminal_title(&d, get(&d, "t_3")),
+        "任务t_3 · sonnet · 进行中 · 你已接管 · ctx 42% · $0.25"
+    );
+    if let Some(r) = d.runs.get_mut("r_1") {
         r.state = "exited".into();
         r.ctx_pct = None;
     }

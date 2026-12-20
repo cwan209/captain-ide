@@ -178,7 +178,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         let state = if is_live(r) { "" } else { " · 已结束" };
         // Taken over = keys go to its terminal, not to Captain (#250).
         let mine = if r.taken_over && is_live(r) {
-            " · 你在它的终端里"
+            " · 你已接管：按键直接发给它"
         } else {
             ""
         };

@@ -80,6 +80,10 @@ pub fn terminal_title(d: &Data, n: &Node) -> String {
             } else {
                 "已结束".to_owned()
             });
+            // Taken over: the header says so, not only the detail's small text (#604).
+            if r.taken_over && is_live(r) {
+                parts.push("你已接管".to_owned());
+            }
             if let Some(c) = r.ctx_pct {
                 parts.push(format!("ctx {c:.0}%"));
             }
