@@ -65,7 +65,7 @@ jobs:
           cargo build -p captain-desktop --bin captain-desktop-demo --features driver --locked
           mkdir -p "$OUT/real" && cd "$OUT/real"
           set +e
-          GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1100x720 \
+          GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1024x640 \
             "$GITHUB_WORKSPACE/rust/target/debug/captain-desktop-demo" \
             < "$GITHUB_WORKSPACE/rust/crates/captain-desktop/tests/e2e/demo.driver" > replies.jsonl
           status=$?
