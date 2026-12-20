@@ -219,6 +219,28 @@ impl PlanData {
         out
     }
 
+    /// The nearest model and effort set on `id`'s ancestors: what it runs on without its own
+    /// (the daemon reads the same at run start, #604).
+    #[must_use]
+    pub fn inherited(&self, id: &str) -> Inherited {
+        let mut out = Inherited::default();
+        let mut cur = self.node(id).and_then(|n| n.parent_id.as_deref());
+        // Bounded: a cycle in bad data must not hang a render.
+        for _ in 0..64 {
+            let Some(p) = cur.and_then(|p| self.node(p)) else {
+                break;
+            };
+            if out.model.is_none() {
+                out.model.clone_from(&p.model);
+            }
+            if out.effort.is_none() {
+                out.effort.clone_from(&p.effort);
+            }
+            cur = p.parent_id.as_deref();
+        }
+        out
+    }
+
     #[must_use]
     pub fn depth(&self, id: &str) -> usize {
         let mut d = 0;
@@ -313,18 +335,31 @@ impl PlanData {
     }
 }
 
+/// What a node gets from its ancestors when it sets nothing itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inherited {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 /// `sonnet · high · 大小 M · 批次 2 · 关键`: the plan-time facts of a node, never run state, so a
 /// running tree reads the same as when it was approved (#162).
 #[must_use]
-pub fn plan_facts(n: &PlanNode, default_model: Option<&str>) -> String {
+pub fn plan_facts(n: &PlanNode, from_tree: &Inherited, default_model: Option<&str>) -> String {
     let mut parts: Vec<String> = Vec::new();
-    // A node without its own model runs on the default: say which, so the tree never looks blank.
+    // A node without its own model runs on its tree's (#604), else the default: say which, so the
+    // tree never looks blank.
     parts.extend(
         n.model
             .clone()
+            .or_else(|| from_tree.model.as_ref().map(|m| format!("{m}（继承）")))
             .or_else(|| default_model.map(|m| format!("{m}（默认）"))),
     );
-    parts.extend(n.effort.clone());
+    parts.extend(
+        n.effort
+            .clone()
+            .or_else(|| from_tree.effort.as_ref().map(|e| format!("{e}（继承）"))),
+    );
     if let Some(s) = &n.size {
         parts.push(format!("大小 {s}"));
     }
@@ -413,13 +448,27 @@ mod tests {
         n.model = Some("sonnet".into());
         n.size = Some("M".into());
         n.wave = Some(0);
-        assert_eq!(plan_facts(&n, Some("haiku")), "sonnet · 大小 M · 批次 1");
+        let none = Inherited::default();
+        assert_eq!(
+            plan_facts(&n, &none, Some("haiku")),
+            "sonnet · 大小 M · 批次 1"
+        );
         n.model = None;
         assert_eq!(
-            plan_facts(&n, Some("haiku")),
+            plan_facts(&n, &none, Some("haiku")),
             "haiku（默认） · 大小 M · 批次 1"
         );
-        assert_eq!(plan_facts(&n, None), "大小 M · 批次 1");
+        assert_eq!(plan_facts(&n, &none, None), "大小 M · 批次 1");
+        // #604: the root's choice reaches a node that sets none.
+        let mut tree = PlanData::default();
+        let mut root = node("t_r", None, "root");
+        root.model = Some("haiku".into());
+        root.effort = Some("high".into());
+        tree.nodes = vec![root, n.clone()];
+        assert_eq!(
+            plan_facts(&n, &tree.inherited("t_a"), Some("sonnet")),
+            "haiku（继承） · high（继承） · 大小 M · 批次 1"
+        );
         let mut d = PlanData::default();
         d.runs.insert(
             "r_1".into(),
