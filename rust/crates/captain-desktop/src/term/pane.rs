@@ -34,6 +34,7 @@ use crate::ui::menu::MenuExt as _;
 mod find;
 mod links;
 mod menu;
+mod status;
 
 /// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
@@ -501,6 +502,7 @@ impl Render for TermPane {
         self.was_focused = focused;
         let this = cx.entity();
         let find = self.render_find(cx);
+        let status = self.render_status(cx);
         let pointer = self.shared.borrow().link.is_some();
         let (menu, pick) = (self.menu(), Self::menu_pick(cx));
         div()
@@ -528,6 +530,7 @@ impl Render for TermPane {
                 )
                 .size_full(),
             )
+            .children(status)
             .children(find)
             .captain_menu(menu, pick)
     }
