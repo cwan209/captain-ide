@@ -39,6 +39,7 @@ fn open_main_window() {
     use std::rc::Rc;
     use std::time::Duration;
 
+    use gpui_kit::component::TitleBar;
     use gpui_kit::{
         AppContext as _, Bounds, Task, TitlebarOptions, WindowBounds, WindowOptions, point, px,
         size,
@@ -64,9 +65,10 @@ fn open_main_window() {
             );
             let options = WindowOptions {
                 window_bounds: Some(bounds),
+                // One title bar: the frame draws it, macOS adds only the traffic lights.
                 titlebar: Some(TitlebarOptions {
                     title: Some("Captain".into()),
-                    ..Default::default()
+                    ..TitleBar::title_bar_options()
                 }),
                 ..Default::default()
             };
