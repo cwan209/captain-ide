@@ -18,7 +18,11 @@ fn meta_lists_verdict_phase_run_and_where_it_works() {
         total: Some(3),
     });
     with_run(&mut d, "t_3", "r_1", "sonnet");
-    assert_eq!(meta(&d, get(&d, "t_3")), "FAIL 1/3 检查 · worker · sonnet");
+    assert_eq!(meta(&d, get(&d, "t_3")), "FAIL 1/3 检查");
+    assert_eq!(
+        detail(&d, get(&d, "t_3")).run.as_deref(),
+        Some("执行者 · sonnet")
+    );
 }
 
 #[test]
@@ -37,8 +41,10 @@ fn a_running_check_hides_the_old_verdict() {
         r.role = "verifier".into();
         r.task_id = Some("t_3".into());
     }
-    let ev = detail(&d, get(&d, "t_3")).evidence;
-    assert_eq!(ev.map(|e| e.0), Some(Evidence::Checking));
+    let x = detail(&d, get(&d, "t_3"));
+    assert_eq!(x.evidence, Some((Evidence::Checking, "验收中…".into())));
+    // The status says 验收中; the meta line adds no second word for it.
+    assert!(!meta(&d, get(&d, "t_3")).contains('中'));
 }
 
 #[test]
@@ -79,10 +85,7 @@ fn deps_wave_run_cost_and_text() {
     assert!(x.holds.is_empty());
     assert_eq!(detail(&d, get(&d, "t_3")).holds, ["任务t_2"]);
     assert_eq!(x.wave.as_deref(), Some("批次 2 · 关键"));
-    assert_eq!(
-        x.run.as_deref(),
-        Some("worker · opus · working · 你在它的终端里")
-    );
+    assert_eq!(x.run.as_deref(), Some("执行者 · opus · 你在它的终端里"));
     assert_eq!(
         x.cost.as_deref(),
         Some("花费 $0.25（本节点 $0.050，其余是子任务）")
