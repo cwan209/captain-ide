@@ -69,6 +69,11 @@ impl WikiView {
                     this.load_list(cx);
                     if this.editing.is_none() {
                         this.load_page(cx);
+                    } else if this.theirs.is_some() {
+                        // Already crossed: "their version" must be the latest, not the one
+                        // from the first conflict. Without a conflict the base stays, so a
+                        // newer save still comes back as one.
+                        this.rebase(cx);
                     }
                 }
             }),
@@ -198,6 +203,8 @@ impl WikiView {
         self.editing = None;
         self.notice = None;
         self.theirs = None;
+        // The page may have moved on while editing (a conflict says it did).
+        self.load_page(cx);
         cx.notify();
     }
 

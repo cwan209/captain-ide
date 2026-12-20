@@ -37,6 +37,8 @@ export const DaemonStatusSchema = z.object({
   pid: z.int().positive(),
   startedAt: z.iso.datetime({ offset: false }),
   liveRuns: z.int().nonnegative(),
+  /** 1.28.0: the model a run gets when neither its task nor the request names one. */
+  defaultModel: z.string().optional(),
 });
 export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
 
