@@ -70,6 +70,9 @@ struct Tabs {
 /// for: typing Chinese and several lines, which the terminal prompt makes awkward (#602).
 const AGENT_HINT: &str = "在这里输入，发给 Claude（中文、多行都行）：回车发送，⇧回车换行";
 
+/// How long a success notice stays in the tab bar.
+const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// The run state before the daemon has started the agent's process.
 const QUEUED: &str = "queued";
 
@@ -99,6 +102,8 @@ pub struct TaskPage {
     pane: Option<Pane>,
     input: Entity<TermInput>,
     notice: Option<(SharedString, Tone)>,
+    /// The tree Captain was asked to plan from here, while that request stands.
+    plan_asked: Option<String>,
     /// `bumps["task"]` when the links were last fetched.
     links_at: Option<u64>,
     /// Other lines' tabs, made the first time they show.
@@ -155,6 +160,7 @@ impl TaskPage {
             pane: None,
             input,
             notice: None,
+            plan_asked: None,
             links_at: None,
             tabs: Tabs::default(),
             _subs: subs,
@@ -407,8 +413,31 @@ impl TaskPage {
         cx.spawn(async move |this, cx| {
             let notice = task.await;
             let _ = this.update(cx, |this, cx| {
+                let failed = notice.as_ref().is_some_and(|(_, t)| *t == Tone::NeedsYou);
+                if failed {
+                    this.plan_asked = None;
+                }
                 this.notice = notice.map(|(text, tone)| (text.into(), tone));
                 cx.notify();
+                this.fade_notice(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A success notice goes after a while: left up, it read as the task's state long after
+    /// the fact (#631). A failure stays until the next action.
+    fn fade_notice(&self, cx: &mut Context<Self>) {
+        let Some((text, Tone::Muted)) = self.notice.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(t, _)| *t == text) {
+                    this.notice = None;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -417,8 +446,13 @@ impl TaskPage {
     /// A draft's primary action (#589): Captain writes plans, so ask it for this tree's.
     fn ask_captain_to_plan(&mut self, cx: &mut Context<Self>) {
         let data = self.store.read(cx).data().clone();
+        if self.plan_asked.is_some() {
+            return;
+        }
         if let Some(root) = data.node(&self.root) {
             let call = empty::plan_request(&data, root);
+            // Asked once is enough (#638): the button stays off unless the request failed.
+            self.plan_asked = Some(root.id.clone());
             self.run_calls(vec![call], cx);
         }
     }
@@ -587,7 +621,12 @@ impl TaskPage {
             let on_plan = move |cx: &mut App| {
                 let _ = page.update(cx, TaskPage::ask_captain_to_plan);
             };
-            empty::view(empty::kind(&data, node, queued), on_plan, cx)
+            empty::view(
+                empty::kind(&data, node, queued),
+                self.plan_asked.is_some(),
+                on_plan,
+                cx,
+            )
         };
         h_flex()
             .size_full()

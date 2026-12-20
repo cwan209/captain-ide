@@ -103,7 +103,7 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
         let t = format!("{} 个拆法待选：在计划页选一个", x.options);
         rows.push(line("detail-options", t, Tone::Text, cx));
     }
-    rows.extend(section("detail-brief", "brief", &x.brief, cx));
+    rows.extend(section("detail-brief", "任务说明", &x.brief, cx));
     rows.extend(section("detail-acceptance", "完成条件", &x.acceptance, cx));
     v_flex()
         .id("task-detail")
