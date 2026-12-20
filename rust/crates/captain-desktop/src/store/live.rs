@@ -12,7 +12,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run};
+use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run, Spent};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
@@ -226,6 +226,10 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         deps: Vec<Dep>,
     }
     #[derive(serde::Deserialize)]
+    struct Cost {
+        captain: Option<Spent>,
+    }
+    #[derive(serde::Deserialize)]
     struct Runs {
         items: Vec<Run>,
     }
@@ -244,7 +248,9 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         data.runs = runs.items.into_iter().map(|r| (r.id.clone(), r)).collect();
     }
     if dirty.captain {
-        data.captain = Some(call::<Captain>(conn, "captain.status", &json!({}))?);
+        let mut c = call::<Captain>(conn, "captain.status", &json!({}))?;
+        c.spent = call::<Cost>(conn, "run.cost", &json!({}))?.captain;
+        data.captain = Some(c);
     }
     if dirty.asks {
         let asks: Asks = call(conn, "ask.trees", &json!({"routeTo": "user"}))?;

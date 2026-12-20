@@ -29,7 +29,7 @@ impl State {
     }
 }
 
-/// The spend is what Captain's current run cost, then the model trials of the last 24 hours (§21.6):
+/// The spend is what all of Captain's runs cost (its current run's when that is unknown), then the model trials of the last 24 hours (§21.6):
 /// the daemon has no "today" total for Captain, so the two are not summed into one.
 #[must_use]
 pub fn title(c: Option<&Captain>) -> Title {
@@ -53,9 +53,9 @@ pub fn title(c: Option<&Captain>) -> Title {
         if let Some(p) = r.ctx_pct {
             parts.push(format!("ctx {}%", p.round()));
         }
-        if let Some(cost) = r.cost_usd.filter(|c| *c > 0.0) {
-            parts.push(usd(cost, r.cost_is_estimate));
-        }
+    }
+    if let Some((cost, est)) = c.cost() {
+        parts.push(usd(cost, est));
     }
     if let Some(trials) = c.trial_spent_usd.filter(|s| *s > 0.0) {
         parts.push(format!("试验 24h {}", usd(trials, false)));
@@ -104,7 +104,7 @@ fn ended(state: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::model::CaptainRun;
+    use crate::store::model::{CaptainRun, Spent};
 
     #[test]
     fn title_reads_state_model_context_and_spend() {
@@ -126,6 +126,13 @@ mod tests {
             (t.state, t.detail.as_str()),
             (State::Idle, "opus · ctx 42% · $1.00 · 试验 24h $0.25")
         );
+        // A resumed session's run counts only its own spend: all of Captain's runs are shown.
+        let mut all = c.clone();
+        all.spent = Some(Spent {
+            usd: 0.4,
+            is_estimate: false,
+        });
+        assert!(title(Some(&all)).detail.contains("· $0.40 ·"));
         c.pending_turns = 1;
         c.trial_spent_usd = None;
         if let Some(r) = c.run.as_mut() {
