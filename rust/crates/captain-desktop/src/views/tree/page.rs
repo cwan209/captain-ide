@@ -1,6 +1,6 @@
 //! `Route::Tree { id }`: the diagram of the whole tree `id` is in, with `id` selected. Data comes
 //! from the store and follows its pushes; double-click opens the task page; right-click is line
-//! P's task menu, whose calls run here (forms and pickers open on the task page).
+//! P's task menu, whose calls, forms and pickers all run here.
 
 use std::rc::Rc;
 
@@ -19,8 +19,9 @@ use crate::store::Changed;
 use crate::ui::menu::Pick;
 use crate::ui::tone::Tone;
 use crate::views::settings::{Settings, browser, config_path};
+use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use crate::views::task::menu::Item;
-use crate::views::task::menu::calls::{self, Action, Call};
+use crate::views::task::menu::calls::{self, Action, Call, Form};
 use crate::views::task::run;
 
 pub struct TreePage {
@@ -52,10 +53,12 @@ impl TreePage {
         let store = nav::store(cx);
         let data = store.read(cx).data().clone();
         let root = id.map(|i| data.root_of(i).to_owned());
+        let shown = root.clone();
         let page = cx.entity().downgrade();
         let hook: MenuHook = Rc::new(move |d, n| {
             let (page, task) = (page.clone(), n.id.clone());
-            let pick: Pick = Rc::new(move |item, _, cx| run_item(&page, &task, item, cx));
+            let pick: Pick =
+                Rc::new(move |item, window, cx| run_item(&page, &task, item, window, cx));
             Some((calls::ui_menu(d, n), pick))
         });
         let view = cx.new(|cx| {
@@ -65,8 +68,17 @@ impl TreePage {
             }
             v
         });
-        let follow = cx.subscribe(&store, |this, store, _: &Changed, cx| {
+        let follow = cx.subscribe(&store, move |this, store, _: &Changed, cx| {
             let data = store.read(cx).data().clone();
+            // The tree went away under the page (archived or deleted here or elsewhere): an empty
+            // diagram says nothing, so go where it went.
+            if let Some(root) = &shown {
+                match data.node(root) {
+                    Some(n) if n.archived_at.is_some() => return nav::go(Route::Archive, cx),
+                    None => return nav::go(Route::Home, cx),
+                    Some(_) => {}
+                }
+            }
             this.view.update(cx, |v, cx| v.set_data(data, cx));
         });
         let open = cx.subscribe(&view, |_, _, e: &TreeEvent, cx| {
@@ -92,19 +104,30 @@ impl TreePage {
     }
 }
 
-/// What a picked menu entry does: daemon calls go through line P's shared runner;
-/// the browser opens in place; a form, a picker or the trial tab open on the task page.
-fn run_item(page: &WeakEntity<TreePage>, task: &str, item: &'static str, cx: &mut App) {
+/// What a picked menu entry does, as on the task page: daemon calls go through line P's shared
+/// runner, forms and pickers open here as dialogs, the browser opens in place, the trial tab is the
+/// task page's.
+fn run_item(
+    page: &WeakEntity<TreePage>,
+    task: &str,
+    item: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let store = nav::store(cx);
     let data = store.read(cx).data().clone();
-    let (Some(n), Some(item)) = (data.node(task), Item::from_id(item)) else {
+    let (Some(n), Some(item)) = (data.node(task).cloned(), Item::from_id(item)) else {
         return;
     };
-    match calls::action(&data, n, item) {
+    let sender = page.clone();
+    let send: Send = Rc::new(move |calls, _, cx| run_calls(&sender, calls, cx));
+    match calls::action(&data, &n, item) {
         Action::Calls(list) => run_calls(page, list, cx),
         Action::OpenBrowser => open_browser(page, task, cx),
-        // The task page owns forms and pickers.
-        Action::Form(_) | Action::Pick(_) => nav::go(Route::task(task), cx),
+        Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),
+        Action::Form(Form::Child) => open_child(&n, send, window, cx),
+        Action::Form(Form::Edit) => open_edit(&n, send, window, cx),
+        Action::Pick(pick) => open_pick(&data, &n, pick, send, window, cx),
         Action::OpenTrial => nav::go(
             Route::Task {
                 id: task.to_owned(),

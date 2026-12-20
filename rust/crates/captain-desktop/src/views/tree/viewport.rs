@@ -25,6 +25,9 @@ impl Rect {
 
 pub const MIN_SCALE: f32 = 0.25;
 pub const MAX_SCALE: f32 = 2.0;
+/// Fitting never shrinks past readable titles: below this a wide tree is all shapes (Mac mini, 31
+/// nodes fitted to 25%), so a bigger tree fits what it can and is panned.
+pub const FIT_MIN_SCALE: f32 = 0.5;
 
 /// How much of a box to draw: text stops being readable below about half size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,10 +125,11 @@ impl Viewport {
         self.origin.1 = self.origin.1.clamp(lo.1, hi.1.max(lo.1));
     }
 
-    /// Scales so all of `content` fits (never above 1), top-left aligned.
+    /// Scales so all of `content` fits (never above 1 nor below [`FIT_MIN_SCALE`]), top-left
+    /// aligned.
     pub fn fit(&mut self, content: (f32, f32)) {
         let s = (self.size.0 / content.0.max(1.0)).min(self.size.1 / content.1.max(1.0));
-        self.scale = s.clamp(MIN_SCALE, 1.0);
+        self.scale = s.clamp(FIT_MIN_SCALE, 1.0);
         self.origin = (0.0, 0.0);
     }
 
@@ -238,8 +242,12 @@ mod tests {
             size: (400.0, 300.0),
             ..Viewport::default()
         };
+        v.fit((500.0, 400.0));
+        assert!((v.scale - 0.75).abs() < f32::EPSILON);
+        // Too big to fit with readable titles: stays at titles and is panned.
         v.fit((1600.0, 600.0));
-        assert!((v.scale - 0.25).abs() < f32::EPSILON);
+        assert!((v.scale - FIT_MIN_SCALE).abs() < f32::EPSILON);
+        assert_eq!(v.detail(), Detail::Title);
         v.fit((100.0, 100.0));
         assert!((v.scale - 1.0).abs() < f32::EPSILON);
         assert_eq!(v.detail(), Detail::Full);
