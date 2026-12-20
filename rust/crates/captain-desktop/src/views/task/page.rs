@@ -85,6 +85,10 @@ struct Pane {
 pub struct TaskPage {
     store: Entity<Store>,
     root: String,
+    /// The task this page was opened for (its slot): coming back to it selects it again.
+    opened: String,
+    /// The person went to another page since; see [`Self::moved`].
+    away: bool,
     tab: TaskTab,
     /// The person archived this tree from here: once it leaves the store, go to the archive.
     archived: bool,
@@ -135,15 +139,14 @@ impl TaskPage {
             cx.subscribe_in(&tree, window, Self::tree_event),
             cx.subscribe(&links, Self::link_event),
             cx.subscribe(&nav::navigator(cx), |this, _, Moved(route), cx| {
-                if let Route::Task { tab, .. } = route {
-                    this.tab = *tab;
-                    cx.notify();
-                }
+                this.moved(route, cx);
             }),
         ];
         let mut page = Self {
             store,
             root,
+            opened: id.to_owned(),
+            away: false,
             archived: false,
             seen: false,
             tab,
@@ -158,6 +161,23 @@ impl TaskPage {
         };
         page.data_changed(cx);
         page
+    }
+
+    /// A tab change keeps the selection; coming back from another page (the sidebar, home, ⌘K)
+    /// shows the task the page is for, not the child looked at last time (#597). The frame keeps
+    /// this view per task, so without this the old selection would come back with it.
+    fn moved(&mut self, route: &Route, cx: &mut Context<Self>) {
+        match route {
+            Route::Task { id, tab } if *id == self.opened => {
+                self.tab = *tab;
+                if std::mem::take(&mut self.away) {
+                    let id = id.clone();
+                    self.tree.update(cx, |t, cx| t.select(&id, cx));
+                }
+                cx.notify();
+            }
+            _ => self.away = true,
+        }
     }
 
     fn selected(&self, cx: &App) -> String {
