@@ -294,4 +294,8 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
         panic!("{:?}", c.buttons[2].act)
     };
     assert_eq!((stop.call.method, c.buttons[2].twice), ("run.stop", true));
+    assert!(
+        stop.call.confirmed,
+        "the daemon refuses an unconfirmed run.stop"
+    );
 }

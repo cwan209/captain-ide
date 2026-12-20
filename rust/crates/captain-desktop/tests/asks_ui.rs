@@ -185,3 +185,41 @@ fn a_multiple_choice_question_shows_its_text_and_opens_the_terminal(cx: &mut Tes
     let route = cx.update(|cx| nav::navigator(cx).read(cx).current().clone());
     assert_eq!(route, Route::task("t_root"));
 }
+
+#[gpui_kit::test]
+fn stopping_a_worker_that_did_not_hand_over_is_confirmed_and_closes_the_card(
+    cx: &mut TestAppContext,
+) {
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_h".into(),
+        task_id: Some("t_a".into()),
+        run_id: Some("r_w".into()),
+        kind: "stuck".into(),
+        body: "Worker r_w on \"加重试\" (t_a) ended its turn twice without handing the task over or asking anything. Its last words:\n做完了\nDecide: stop it.".into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("ask-a_h").label(), Some("worker 没交接 · 加重试"));
+    });
+    // The keys: s arms, s again stops (a paid run must not stop on a stray key).
+    app.window(cx, |w, cx| w.click("ask-a_h", cx));
+    app.window(cx, |w, cx| w.press("s", cx));
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, cx| w.press("s", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        (
+            calls[0].method.as_str(),
+            &calls[0].params,
+            calls[0].confirmed
+        ),
+        ("run.stop", &json!({"id": "r_w"}), true)
+    );
+    assert_eq!(
+        (calls[1].method.as_str(), &calls[1].params),
+        ("ask.dismiss", &json!({"id": "a_h"}))
+    );
+}
