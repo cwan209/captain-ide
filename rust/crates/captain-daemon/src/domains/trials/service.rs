@@ -12,7 +12,7 @@ use captain_core::{Size, TrialOutcome, TrialState, VerdictResult};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use super::carry_on::{carry_on, refuse_moved_on};
+use super::carry_on::{carry_on, did_not_carry_on, refuse_moved_on};
 use super::cleanup::{self, Unpicked};
 use super::pick::{self, TrialPlace, VariantPlace};
 use super::stats::{self, Sample, Stats};
@@ -210,9 +210,16 @@ impl TrialPicks {
                 },
             )
         })?;
-        // The pick stands even if the task can't move on; the daemon log says why.
+        // The pick stands even if the task can't move on; the person is told, not only the log.
         if let Err(e) = carry_on(&self.store, &self.worktrees, &full, p.variant).await {
             tracing::warn!(trial = full.trial.id, error = %e, "the task did not carry on from its pick");
+            did_not_carry_on(
+                &self.store,
+                &full.trial.task_id,
+                &full.trial.id,
+                p.variant,
+                &e,
+            );
         }
         Ok(PickOut {
             trial: out.trial.trial,
