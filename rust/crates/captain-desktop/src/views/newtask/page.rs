@@ -2,7 +2,7 @@
 //! decides is in `form.rs` / `flow.rs`; this file only lays it out and runs the calls.
 
 use captain_client::CallOptions;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -209,7 +209,7 @@ impl NewTaskPage {
     ) -> Button {
         Button::new(id.into())
             .label(label)
-            .toggled(on)
+            .when(on, ButtonVariants::primary)
             .aria_selected(on)
             .on_click(cx.listener(move |this, _, _, cx| {
                 pick(this);
