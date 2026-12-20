@@ -29,6 +29,10 @@ fn answer(method: &str, state: &str) -> Value {
             json!({"estimate": {"totalUsd": 0.4, "samples": 5}, "trial": {"id": "tr_2"}})
         }
         "trial.pick" => json!({"branch": "captain/t_1"}),
+        "trial.diff" => {
+            json!({"files": [{"path": "a.py", "status": "modified", "additions": 1, "deletions": 1}],
+            "patch": "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"})
+        }
         _ => json!({}),
     }
 }
@@ -158,4 +162,24 @@ fn a_task_event_reads_the_list_again(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(lists(cx), 2);
+}
+
+#[gpui_kit::test]
+fn a_variant_diff_opens_in_the_diff_view(cx: &mut TestAppContext) {
+    let (handle, page, log) = open(cx, "done");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("diff-1", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(methods(cx, &log).contains(&"trial.diff".to_owned()));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("trial-diff-view").visible());
+        window.click("diff-close", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| page.read(cx).state().diff.is_none()));
 }

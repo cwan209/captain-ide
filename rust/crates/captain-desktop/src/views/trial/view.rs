@@ -407,7 +407,6 @@ impl Render for TrialPage {
         });
         let launch = s.launch.clone();
         let busy = s.busy;
-        let diff = s.diff.clone();
         v_flex()
             .id("trial")
             .size_full()
@@ -430,6 +429,6 @@ impl Render for TrialPage {
             .children(notice)
             .child(body)
             .children(self.pick_box(cx))
-            .children(diff.map(|d| super::diffview::render(&d, cx)))
+            .children(super::diffview::render(self, cx))
     }
 }

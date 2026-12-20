@@ -29,6 +29,7 @@ pub struct TrialPage {
     pub(super) reason: Entity<InputState>,
     pub(super) variants: Entity<InputState>,
     pub(super) budget: Entity<InputState>,
+    pub(super) diff_ui: super::diffview::DiffUi,
 }
 
 impl std::fmt::Debug for TrialPage {
@@ -64,6 +65,7 @@ impl TrialPage {
             reason: input("为什么选它（进任务日志）", window, cx),
             variants: input("opus:high, sonnet:medium（最多 4 个）", window, cx),
             budget: input("预算美元，比如 2", window, cx),
+            diff_ui: super::diffview::DiffUi::default(),
         }
     }
 
@@ -107,6 +109,7 @@ impl TrialPage {
                 let result = task.await;
                 let _ = this.update(cx, |page, cx| {
                     let next = page.state.reply(&req, result);
+                    page.sync_diff(cx);
                     page.send(next, cx);
                     cx.notify();
                 });
@@ -124,6 +127,7 @@ impl TrialPage {
     ) {
         self.state.notice = None;
         let reqs = f(&mut self.state);
+        self.sync_diff(cx);
         self.send(reqs, cx);
     }
 
