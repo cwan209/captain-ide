@@ -220,8 +220,7 @@ impl PlanPage {
         let pick_this = this.clone();
         let body = if self.source {
             div()
-                // macOS has no font called "monospace"; Menlo is what the terminal pane uses too.
-                .font_family("Menlo")
+                .font_family("monospace")
                 .text_sm()
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element()
