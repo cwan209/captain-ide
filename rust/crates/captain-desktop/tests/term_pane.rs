@@ -172,3 +172,70 @@ fn right_click_copies_the_selection_pastes_and_finds(cx: &mut TestAppContext) {
     cx.update_window(win.into(), |_, w, _| assert!(w.find("term-find").visible()))
         .unwrap();
 }
+
+/// The sizes a pane's connect was called with.
+type Asked = std::rc::Rc<std::cell::RefCell<Vec<(u16, u16)>>>;
+
+/// A pane whose connect records the size it was asked to attach at.
+fn open_sized(
+    cx: &mut TestAppContext,
+    height: f32,
+) -> (WindowHandle<Root>, Entity<TermPane>, Asked) {
+    cx.update(gpui_kit::init);
+    let asked: Asked = std::rc::Rc::default();
+    let seen = std::rc::Rc::clone(&asked);
+    let mut pane = None;
+    let window = cx.open_window(
+        size(px(800.), px(height)),
+        |window, cx: &mut Context<Root>| {
+            let connect: Connect = Box::new(move |c, r| {
+                seen.borrow_mut().push((c, r));
+                Ok(Source::fed())
+            });
+            let view = cx.new(|cx| TermPane::new("quiet".into(), connect, cx));
+            pane = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let pane = pane.expect("the window ran its builder");
+    cx.update_window(window.into(), |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    (window, pane, asked)
+}
+
+#[gpui_kit::test]
+fn a_sliver_of_a_pane_does_not_attach_or_shrink_the_run(cx: &mut TestAppContext) {
+    let (_win, pane, asked) = open_sized(cx, 20.);
+    assert!(asked.borrow().is_empty(), "one row is a layout in progress");
+    cx.update(|cx| assert!(pane.read(cx).shared.borrow().source.is_none()));
+}
+
+#[gpui_kit::test]
+fn attaching_to_a_quiet_run_shows_its_screen_on_the_first_frame(cx: &mut TestAppContext) {
+    let (win, pane, asked) = open_sized(cx, 400.);
+    let (cols, rows) = *asked.borrow().first().expect("attached at the real size");
+    assert!(rows >= 10, "attached at {cols}x{rows}");
+    // A run that went quiet: the attach snapshot is all it will send.
+    pane.update(cx, |p, cx| {
+        p.feed(
+            TermEvent::Snapshot {
+                data: b"\x1b[2J\x1b[Hdone, waiting for you\r\n> ".to_vec(),
+                cols,
+                rows,
+            },
+            cx,
+        );
+    });
+    cx.update_window(win.into(), |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    cx.update(|cx| {
+        let sh = pane.read(cx).shared.borrow();
+        assert_eq!(sh.screen.size(), (cols, rows));
+        assert!(
+            sh.screen
+                .text(rows.into())
+                .contains("done, waiting for you")
+        );
+    });
+}
