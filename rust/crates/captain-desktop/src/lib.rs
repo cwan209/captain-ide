@@ -6,3 +6,5 @@ pub mod term;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod app;
+
+pub mod views;
