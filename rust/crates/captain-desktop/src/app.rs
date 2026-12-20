@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use crate::term::pane::TermPane;
+use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 
 const MAX_PANES: usize = 6;
@@ -115,16 +115,23 @@ impl Workspace {
         let mut slots = Vec::new();
         let mut subs = Vec::new();
         for spec in specs.into_iter().take(MAX_PANES) {
-            let (source, run_id) = match spec {
-                Spec::Run(id) => (
-                    opts.as_ref()
-                        .map_err(|e| e.body.message.clone())
-                        .and_then(|o| Source::attach(o, &id, 80, 24)),
-                    Some(id),
-                ),
-                Spec::Local(argv) => (Source::local(&argv, 80, 24), None),
+            let (label, connect, run_id): (String, Connect, Option<String>) = match spec {
+                Spec::Run(id) => {
+                    let opts = opts.clone().map_err(|e| e.body.message);
+                    let run = id.clone();
+                    let connect: Connect = Box::new(move |cols, rows| {
+                        opts.and_then(|o| Source::attach(&o, &run, cols, rows))
+                    });
+                    (id.clone(), connect, Some(id))
+                }
+                Spec::Local(argv) => {
+                    let label = format!("local: {}", argv.join(" "));
+                    let connect: Connect =
+                        Box::new(move |cols, rows| Source::local(&argv, cols, rows));
+                    (label, connect, None)
+                }
             };
-            let pane = cx.new(|cx| TermPane::new(source, cx));
+            let pane = cx.new(|cx| TermPane::new(label, connect, cx));
             let input = cx
                 .new(|cx| InputState::new(window, cx).placeholder("发消息给这个 run（回车发送）"));
             let index = slots.len();
@@ -278,15 +285,25 @@ impl Render for Workspace {
                         ),
                     )
                 };
+                // Narrow panes (three columns) clip the header instead of spilling into the next.
                 let header = h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .gap_2()
                     .px_1()
                     .text_xs()
                     .text_color(rgb(0x009a_9aa2))
-                    .child(pane.label.clone())
+                    .child(div().flex_shrink_0().child(pane.label.clone()))
                     .children(status.map(|s| div().text_color(rgb(0x00e0_6c6c)).child(s)))
                     .child(div().flex_1())
-                    .child(hud);
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(hud),
+                    );
                 let mut footer = h_flex()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&slot.input)));
