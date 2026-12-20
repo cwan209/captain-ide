@@ -161,6 +161,8 @@ pub struct PlanData {
     /// Every open ask as last read, kept so a refetched tree re-filters them.
     pub all_reviews: Vec<ReviewAsk>,
     pub runs: HashMap<String, RunInfo>,
+    /// The daemon's model for tasks that set none (`system.status`, 1.28.0); older daemons omit it.
+    pub default_model: Option<String>,
     pub loaded: bool,
     pub error: Option<String>,
 }
@@ -314,9 +316,14 @@ impl PlanData {
 /// `sonnet · high · 大小 M · 批次 2 · 关键`: the plan-time facts of a node, never run state, so a
 /// running tree reads the same as when it was approved (#162).
 #[must_use]
-pub fn plan_facts(n: &PlanNode) -> String {
+pub fn plan_facts(n: &PlanNode, default_model: Option<&str>) -> String {
     let mut parts: Vec<String> = Vec::new();
-    parts.extend(n.model.clone());
+    // A node without its own model runs on the default: say which, so the tree never looks blank.
+    parts.extend(
+        n.model
+            .clone()
+            .or_else(|| default_model.map(|m| format!("{m}（默认）"))),
+    );
     parts.extend(n.effort.clone());
     if let Some(s) = &n.size {
         parts.push(format!("大小 {s}"));
@@ -406,7 +413,13 @@ mod tests {
         n.model = Some("sonnet".into());
         n.size = Some("M".into());
         n.wave = Some(0);
-        assert_eq!(plan_facts(&n), "sonnet · 大小 M · 批次 1");
+        assert_eq!(plan_facts(&n, Some("haiku")), "sonnet · 大小 M · 批次 1");
+        n.model = None;
+        assert_eq!(
+            plan_facts(&n, Some("haiku")),
+            "haiku（默认） · 大小 M · 批次 1"
+        );
+        assert_eq!(plan_facts(&n, None), "大小 M · 批次 1");
         let mut d = PlanData::default();
         d.runs.insert(
             "r_1".into(),

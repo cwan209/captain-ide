@@ -84,6 +84,10 @@ fn answer(method: &str, params: &Value, threads: &RefCell<Vec<Value>>) -> Value 
         "comment.list" => json!({"threads": *threads.borrow()}),
         "ask.list" => json!({"items": [review()], "nextCursor": null}),
         "run.list" => json!({"items": [], "nextCursor": null}),
+        "system.status" => json!({
+            "protocol": "1.28.0", "buildHash": "demo", "daemonEpoch": 1, "phase": "ready",
+            "pid": 1, "startedAt": AT, "liveRuns": 0, "defaultModel": "haiku",
+        }),
         "comment.add" => {
             let mut all = threads.borrow_mut();
             let n = all.len() + 1;

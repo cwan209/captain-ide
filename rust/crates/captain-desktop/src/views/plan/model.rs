@@ -165,7 +165,7 @@ pub fn rows(d: &PlanData) -> Vec<Row> {
                 id: n.id.clone(),
                 title: n.title.clone(),
                 depth,
-                facts: plan_facts(n),
+                facts: plan_facts(n, d.default_model.as_deref()),
                 open_comments: d.open_on(&n.id),
                 draft: n.phase == "draft",
                 option: n.is_option,

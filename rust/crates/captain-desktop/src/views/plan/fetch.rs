@@ -16,6 +16,7 @@ pub enum Part {
     Threads,
     Asks,
     Runs,
+    Status,
 }
 
 /// Part, method and params of every read the plan page needs for `root`.
@@ -36,6 +37,7 @@ pub fn reads(root: &str) -> Vec<(Part, &'static str, Value)> {
             json!({"state": "open", "limit": 500}),
         ),
         (Part::Runs, "run.list", json!({"limit": 500})),
+        (Part::Status, "system.status", json!({})),
     ]
 }
 
@@ -71,7 +73,13 @@ fn fill(d: &mut PlanData, part: Part, v: Value) -> Result<(), CaptainError> {
     struct Runs {
         items: Vec<RunInfo>,
     }
+    #[derive(serde::Deserialize)]
+    struct Status {
+        #[serde(rename = "defaultModel")]
+        default_model: Option<String>,
+    }
     match part {
+        Part::Status => d.default_model = parse::<Status>("system.status", v)?.default_model,
         Part::Tree => d.nodes = parse::<Tree>("task.tree", v)?.nodes,
         Part::Doc => d.doc = Some(parse::<PlanDoc>("plan.get", v)?),
         Part::Threads => d.threads = parse::<Threads>("comment.list", v)?.threads,
@@ -103,7 +111,7 @@ mod tests {
     #[test]
     fn a_refused_read_keeps_what_was_there() {
         let mut d = PlanData::default();
-        assert_eq!(reads("t_1").len(), 5);
+        assert_eq!(reads("t_1").len(), 6);
         apply(
             &mut d,
             Part::Doc,
