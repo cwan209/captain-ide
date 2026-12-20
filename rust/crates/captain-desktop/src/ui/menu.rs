@@ -1,0 +1,218 @@
+//! Right-click menus, the same everywhere (DESKTOP-PLAN §4): each item has a one-key shortcut shown
+//! beside it, separators group items, and a dangerous item asks again before it runs. A page builds
+//! a [`Menu`] (plain data, unit-testable) and attaches it with [`MenuExt::captain_menu`]; the
+//! same keys work on the focused element while the menu is closed, as the TUI's `m` menu keys do.
+
+/// One entry of a menu. `id` is what the page's handler matches on and what driver scripts click
+/// (`menu-<id>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: &'static str,
+    pub label: String,
+    /// Lower-case letter or digit; shown upper-case.
+    pub key: Option<char>,
+    pub disabled: bool,
+    /// Asks "确定要…？" before the handler runs (delete, cancel, reset).
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Item(Item),
+    Separator,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Menu {
+    pub entries: Vec<Entry>,
+}
+
+impl Menu {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn item(mut self, id: &'static str, label: impl Into<String>, key: Option<char>) -> Self {
+        self.entries.push(Entry::Item(Item {
+            id,
+            label: label.into(),
+            key: key.map(|k| k.to_ascii_lowercase()),
+            disabled: false,
+            confirm: None,
+        }));
+        self
+    }
+
+    /// The last item asks `question` before it runs.
+    #[must_use]
+    pub fn confirm(mut self, question: impl Into<String>) -> Self {
+        if let Some(Entry::Item(i)) = self.entries.last_mut() {
+            i.confirm = Some(question.into());
+        }
+        self
+    }
+
+    /// The last item shows greyed out and does nothing.
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        if let Some(Entry::Item(i)) = self.entries.last_mut() {
+            i.disabled = disabled;
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn separator(mut self) -> Self {
+        if !matches!(self.entries.last(), None | Some(Entry::Separator)) {
+            self.entries.push(Entry::Separator);
+        }
+        self
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.entries.iter().filter_map(|e| match e {
+            Entry::Item(i) => Some(i),
+            Entry::Separator => None,
+        })
+    }
+
+    /// The enabled item a key press picks.
+    #[must_use]
+    pub fn by_key(&self, key: &str) -> Option<&Item> {
+        let mut chars = key.chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else {
+            return None;
+        };
+        let c = c.to_ascii_lowercase();
+        self.items().find(|i| i.key == Some(c) && !i.disabled)
+    }
+
+    /// Two items on one key would make the second unreachable: a page's test should call this.
+    #[must_use]
+    pub fn clashing_keys(&self) -> Vec<char> {
+        let mut seen = std::collections::HashSet::new();
+        self.items()
+            .filter_map(|i| i.key)
+            .filter(|k| !seen.insert(*k))
+            .collect()
+    }
+}
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub use attach::{MenuExt, Pick};
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod attach {
+    use std::rc::Rc;
+
+    use gpui_kit::base::actions::Cancel;
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::h_flex;
+    use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenuItem};
+    use gpui_kit::prelude::*;
+    use gpui_kit::{App, KeyDownEvent, SharedString, Window, div};
+
+    use super::{Entry, Item, Menu};
+    use crate::ui::tone::Tone;
+
+    /// What runs when an item is picked (after its confirmation, if it has one).
+    pub type Pick = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
+
+    fn run(item: &Item, pick: &Pick, window: &mut Window, cx: &mut App) {
+        let Some(question) = item.confirm.clone() else {
+            pick(item.id, window, cx);
+            return;
+        };
+        let (id, pick) = (item.id, Rc::clone(pick));
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let pick = Rc::clone(&pick);
+            alert
+                .confirm()
+                .title(SharedString::from(question.clone()))
+                .on_ok(move |_, window, cx| {
+                    pick(id, window, cx);
+                    true
+                })
+        });
+    }
+
+    fn row(item: &Item, cx: &App) -> impl IntoElement + use<> {
+        let key = item.key.map(|k| k.to_ascii_uppercase().to_string());
+        h_flex()
+            .w_full()
+            .gap_4()
+            .child(div().flex_1().child(item.label.clone()))
+            .children(key.map(|k| div().text_xs().text_color(Tone::Muted.hsla(cx)).child(k)))
+    }
+
+    pub trait MenuExt: InteractiveElement + ParentElement + Styled + Sized {
+        /// Right-click opens `menu`; its one-key shortcuts work while it is open and while this
+        /// element (or something in it) has focus.
+        fn captain_menu(self, menu: Rc<Menu>, pick: Pick) -> ContextMenu<Self> {
+            let (keys, keys_pick) = (Rc::clone(&menu), Rc::clone(&pick));
+            self.on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let m = &ev.keystroke.modifiers;
+                if m.control || m.alt || m.platform || m.function {
+                    return;
+                }
+                if let Some(item) = keys.by_key(&ev.keystroke.key) {
+                    cx.stop_propagation();
+                    // Closes the menu if it is open (the key came through its focus).
+                    window.dispatch_action(Box::new(Cancel), cx);
+                    run(item, &keys_pick, window, cx);
+                }
+            })
+            .context_menu(move |mut popup, _, _| {
+                for entry in &menu.entries {
+                    popup = match entry {
+                        Entry::Separator => popup.separator(),
+                        Entry::Item(item) => {
+                            let (shown, clicked, pick) =
+                                (item.clone(), item.clone(), Rc::clone(&pick));
+                            let label = SharedString::from(item.label.clone());
+                            popup.item(
+                                PopupMenuItem::element(move |_, cx| row(&shown, cx))
+                                    .accessibility_label(label)
+                                    .disabled(item.disabled)
+                                    .on_click(move |_, window, cx| {
+                                        run(&clicked, &pick, window, cx);
+                                    }),
+                            )
+                        }
+                    };
+                }
+                popup
+            })
+        }
+    }
+
+    impl<E: InteractiveElement + ParentElement + Styled + Sized> MenuExt for E {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_pick_enabled_items_and_clashes_are_found() {
+        let m = Menu::new()
+            .item("stop", "停止", Some('S'))
+            .separator()
+            .separator()
+            .item("delete", "删除", Some('d'))
+            .confirm("确定删除这个任务？")
+            .item("verify", "验证", Some('v'))
+            .disabled(true);
+        assert_eq!(m.entries.len(), 4, "double separator collapses");
+        assert_eq!(m.by_key("s").map(|i| i.id), Some("stop"));
+        assert_eq!(m.by_key("D").map(|i| i.confirm.is_some()), Some(true));
+        assert_eq!(m.by_key("v"), None, "disabled");
+        assert_eq!(m.by_key("enter"), None);
+        assert!(m.clashing_keys().is_empty());
+        let bad = m.item("start", "开始", Some('s'));
+        assert_eq!(bad.clashing_keys(), ['s']);
+        assert_eq!(Menu::new().separator().entries.len(), 0);
+    }
+}
