@@ -1,7 +1,8 @@
-//! The headings `plan.get` writes are English: PLAN.md is also the agents' file and matches the TS
-//! daemon byte for byte. The rendered page is for the person, so it reads them in Chinese, as the
-//! TUI does (`captain-cli` `panel/task/markdown.rs` `shown`, #267); the source view keeps the file
-//! as it is. Comments anchor to byte offsets in the file, so offsets are mapped across the swap.
+//! The headings and task facts `plan.get` writes are English: PLAN.md is also the agents' file and
+//! matches the TS daemon byte for byte. The rendered page is for the person, so it reads them in
+//! Chinese, as the TUI does (`captain-cli` `panel/task/markdown.rs` `shown`, #267); the source view
+//! keeps the file as it is. Comments anchor to byte offsets in the file, so offsets are mapped
+//! across the swap.
 
 use std::ops::Range;
 
@@ -40,18 +41,15 @@ pub fn shown(md: &str) -> Shown {
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
         }
-        let swap = (!fenced)
-            .then(|| LABELS.iter().find(|(from, _)| *from == line))
-            .flatten();
-        match swap {
-            Some((from, to)) => {
+        match (!fenced).then(|| swap(line)).flatten() {
+            Some(to) => {
                 out.swaps.push(Swap {
                     src,
-                    src_len: from.len(),
+                    src_len: line.len(),
                     shown: out.text.len(),
                     shown_len: to.len(),
                 });
-                out.text.push_str(to);
+                out.text.push_str(&to);
                 out.text.push_str(&raw[line.len()..]);
             }
             None => out.text.push_str(raw),
@@ -59,6 +57,43 @@ pub fn shown(md: &str) -> Shown {
         src += raw.len();
     }
     out
+}
+
+/// The Chinese for a whole line `plan.get` writes, if it is one.
+fn swap(line: &str) -> Option<String> {
+    LABELS
+        .iter()
+        .find(|(from, _)| *from == line)
+        .map(|(_, to)| (*to).to_owned())
+        .or_else(|| facts(line))
+}
+
+/// The italic plan-time facts under each task, `_size M · batch 1 · critical path · draft_` (core
+/// `plans.rs`), worded as the plan tree words them. Only a line whose every part is one of those
+/// facts is swapped, so prose in italics is left alone.
+fn facts(line: &str) -> Option<String> {
+    let inner = line.strip_prefix('_')?.strip_suffix('_')?;
+    let parts = inner
+        .split(" · ")
+        .map(|p| {
+            let word = |prefix: &str, zh: &str| {
+                p.strip_prefix(prefix)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("{zh}{v}"))
+            };
+            match p {
+                "critical path" => Some("关键路径".to_owned()),
+                "option" => Some("备选方案".to_owned()),
+                "draft" => Some("草稿".to_owned()),
+                _ => word("size ", "大小 ")
+                    .or_else(|| word("model ", "模型 "))
+                    .or_else(|| word("effort ", "强度 "))
+                    .or_else(|| word("batch ", "批次 "))
+                    .or_else(|| word("after: ", "排在这些之后：")),
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!("_{}_", parts.join(" · ")))
 }
 
 impl Shown {
@@ -143,6 +178,19 @@ mod tests {
         let src = MD.find("## Plan").unwrap_or_default();
         assert_eq!(s.to_source(at), src);
         assert_eq!(s.to_source(at + 3), src + "## Plan".len());
+    }
+
+    #[test]
+    fn task_facts_read_in_chinese_and_other_italics_stay() {
+        let md = "### 1 后端\n\n_size M · model sonnet · batch 1 · critical path · draft_\n\n_after: 前端, 文档_\n\n_要小心_\n";
+        let s = shown(md);
+        assert_eq!(
+            s.text,
+            "### 1 后端\n\n_大小 M · 模型 sonnet · 批次 1 · 关键路径 · 草稿_\n\n_排在这些之后：前端, 文档_\n\n_要小心_\n"
+        );
+        let at = md.find("要小心").unwrap_or_default();
+        let r = at..at + "要小心".len();
+        assert_eq!(&s.text[s.range_to_shown(&r)], "要小心");
     }
 
     #[test]
