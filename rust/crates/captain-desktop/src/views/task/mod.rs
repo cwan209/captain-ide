@@ -7,3 +7,8 @@ pub mod rows;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod detail_view;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod tree_list;
