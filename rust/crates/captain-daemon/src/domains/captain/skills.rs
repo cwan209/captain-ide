@@ -19,6 +19,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "a1cbaf24400df99fefca1af336c72eff059154ceeb41327ad1daf8648adbd282",
     "b5c1adf838fa63312bc054e0303cbdf4f10e83c1d071d7a9d711ec526284f8f9",
     "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26",
+    "db2c95e0fa673c81f4aa9aed1d147b5e0fef74157d21e2c211d3983fe95de0e3",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -165,16 +166,30 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        // The default as shipped until 12/19.
-        let start = TASK_SIZING_SKILL
-            .find("## The person's word comes first")
-            .unwrap();
-        let end = start + TASK_SIZING_SKILL[start..].find("## Simple").unwrap();
-        let old = format!(
-            "{}{}",
-            &TASK_SIZING_SKILL[..start],
-            &TASK_SIZING_SKILL[end..]
+        // The default as shipped until 12/20, before it named the plan prose step.
+        let prose_step = TASK_SIZING_SKILL.find("write the plan's prose").unwrap();
+        let prose_end = prose_step + TASK_SIZING_SKILL[prose_step..].find("Then run\n").unwrap();
+        let no_prose = format!(
+            "{}run\n{}",
+            &TASK_SIZING_SKILL[..prose_step],
+            &TASK_SIZING_SKILL[prose_end + "Then run\n".len()..]
+        )
+        .replace(
+            " Never skip these two steps, however long the\nconversation has been: without them the person gets a bare tree with no plan and no check, and\nsubmit refuses a tree with subtasks and no prose.",
+            "",
+        )
+        .replace(
+            "Then write the prose and submit the plan (`capi plan prose …`, then `capi plan submit <root>`)",
+            "Then submit the plan (`capi plan submit <root>`)",
         );
+        assert_eq!(
+            sha256_hex(no_prose.as_bytes()),
+            "db2c95e0fa673c81f4aa9aed1d147b5e0fef74157d21e2c211d3983fe95de0e3"
+        );
+        // The default as shipped until 12/19.
+        let start = no_prose.find("## The person's word comes first").unwrap();
+        let end = start + no_prose[start..].find("## Simple").unwrap();
+        let old = format!("{}{}", &no_prose[..start], &no_prose[end..]);
         assert_eq!(
             sha256_hex(old.as_bytes()),
             "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26"

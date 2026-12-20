@@ -26,7 +26,7 @@ impl TreeView {
                 at,
                 Line::styled(
                     format!("发布 {text}"),
-                    Style::default().fg(if *bad { Color::Red } else { Color::Green }),
+                    Style::default().fg(if *bad { Color::Yellow } else { Color::Green }),
                 ),
             );
         }
@@ -36,6 +36,10 @@ impl TreeView {
 impl View for TreeView {
     fn title(&self) -> &'static str {
         "任务"
+    }
+
+    fn idle(&self) -> bool {
+        self.menu.is_none() && self.mark.is_none() && !self.asks.typing()
     }
 
     fn disarm(&mut self) {

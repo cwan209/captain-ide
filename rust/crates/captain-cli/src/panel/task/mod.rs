@@ -242,6 +242,12 @@ pub trait View: std::fmt::Debug {
     /// prompt or overlay): drop any half-done press-twice action (#247). A lone second press
     /// later must only ask again.
     fn disarm(&mut self) {}
+    /// Nothing open that Esc would close (a menu, a mark, a chooser, inline typing): Esc on the
+    /// page then goes Home (Luke 12/20: ^b to get home was too hard). The plan tab keeps its own
+    /// Esc (back to the tree tab), so a second Esc there goes Home.
+    fn idle(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

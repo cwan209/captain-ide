@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_adapters::{AutoApprove, RunPolicy};
+use captain_adapters::{AutoApprove, PermissionMode, RunPolicy};
 use captain_core::RunRole;
 use regex::Regex;
 use serde::Deserialize;
@@ -32,6 +32,29 @@ struct McpSection {
 #[serde(rename_all = "camelCase")]
 struct AgentsSection {
     load_user_settings: Option<bool>,
+    permission_mode: Option<AgentMode>,
+}
+
+/// `agents.permissionMode`: how a run whose role sets no mode of its own (a worker, a trial
+/// variant) handles a call no rule covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentMode {
+    /// Claude's classifier decides and a block goes back to the agent, so far fewer calls wait
+    /// in Needs you (Luke 12/20: "所有任务都弄成 Auto Mode").
+    #[default]
+    Auto,
+    /// Every such call asks the person in Needs you (the behaviour before 12/20).
+    AcceptEdits,
+}
+
+impl AgentMode {
+    const fn permission_mode(self) -> PermissionMode {
+        match self {
+            Self::Auto => PermissionMode::Auto,
+            Self::AcceptEdits => PermissionMode::AcceptEdits,
+        }
+    }
 }
 
 /// The parts of `config.json` that shape a run.
@@ -39,6 +62,7 @@ struct AgentsSection {
 pub struct AgentConfig {
     mcp: Option<McpSection>,
     load_user_settings: bool,
+    mode: AgentMode,
     pub errors: Vec<String>,
 }
 
@@ -64,7 +88,10 @@ impl AgentConfig {
         };
         if let Some(v) = obj.get("agents") {
             match serde_json::from_value::<AgentsSection>(v.clone()) {
-                Ok(a) => out.load_user_settings = a.load_user_settings == Some(true),
+                Ok(a) => {
+                    out.load_user_settings = a.load_user_settings == Some(true);
+                    out.mode = a.permission_mode.unwrap_or_default();
+                }
                 Err(e) => out
                     .errors
                     .push(format!("config.json: ignoring \"agents\": {e}")),
@@ -199,6 +226,11 @@ pub fn apply(
         policy.mcp_auto_approve = Some(a);
     }
     policy.load_user_settings = Some(cfg.load_user_settings);
+    // Captain, leaders and verifiers run in dontAsk: they never ask, and auto would only add a
+    // classifier that can approve what their lock refuses (an unapproved connector tool).
+    if policy.permission_mode.is_none() {
+        policy.permission_mode = Some(cfg.mode.permission_mode());
+    }
     policy
 }
 
@@ -257,6 +289,7 @@ mod tests {
         assert_eq!(a["gh"], AutoApprove::All(true));
         assert_eq!(a["jira"], AutoApprove::Tools(vec!["search".into()]));
         assert_eq!(p.load_user_settings, Some(true));
+        assert_eq!(p.permission_mode, Some(PermissionMode::Auto));
 
         // Another role gets none of them.
         let p = apply(
@@ -290,5 +323,42 @@ mod tests {
         );
         assert!(p.mcp_servers.is_none());
         assert_eq!(p.load_user_settings, Some(false));
+    }
+
+    #[test]
+    fn permission_mode_defaults_to_auto_and_never_overrides_a_role() {
+        let home = tempfile::tempdir().unwrap();
+        let run = |cfg: &AgentConfig, mode| {
+            let p = RunPolicy {
+                permission_mode: mode,
+                ..RunPolicy::default()
+            };
+            apply(p, cfg, home.path(), RunRole::Worker, "T", None).permission_mode
+        };
+        let cfg = AgentConfig::load(home.path());
+        assert_eq!(run(&cfg, None), Some(PermissionMode::Auto));
+        assert_eq!(
+            run(&cfg, Some(PermissionMode::DontAsk)),
+            Some(PermissionMode::DontAsk)
+        );
+
+        std::fs::write(
+            home.path().join("config.json"),
+            r#"{"agents":{"permissionMode":"acceptEdits"}}"#,
+        )
+        .unwrap();
+        let cfg = AgentConfig::load(home.path());
+        assert!(cfg.errors.is_empty(), "{:?}", cfg.errors);
+        assert_eq!(run(&cfg, None), Some(PermissionMode::AcceptEdits));
+
+        // A typo drops the section (reported) and keeps the default.
+        std::fs::write(
+            home.path().join("config.json"),
+            r#"{"agents":{"permissionMode":"yolo"}}"#,
+        )
+        .unwrap();
+        let cfg = AgentConfig::load(home.path());
+        assert_eq!(cfg.errors.len(), 1);
+        assert_eq!(run(&cfg, None), Some(PermissionMode::Auto));
     }
 }

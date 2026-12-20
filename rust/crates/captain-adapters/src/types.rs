@@ -57,6 +57,8 @@ pub enum PermissionMode {
     AcceptEdits,
     DontAsk,
     Plan,
+    /// A classifier approves or blocks what no rule covers; a block goes back to the agent.
+    Auto,
 }
 
 impl PermissionMode {
@@ -67,6 +69,7 @@ impl PermissionMode {
             Self::AcceptEdits => "acceptEdits",
             Self::DontAsk => "dontAsk",
             Self::Plan => "plan",
+            Self::Auto => "auto",
         }
     }
 }

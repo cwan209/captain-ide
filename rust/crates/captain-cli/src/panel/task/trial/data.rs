@@ -180,7 +180,7 @@ pub(super) fn verdict_label(v: Option<&Verify>) -> (String, Style) {
         return ("—".into(), dim());
     };
     if v.commands.as_deref() == Some("fail") {
-        return ("命令挂".into(), Style::default().fg(Color::Red));
+        return ("命令挂".into(), Style::default().fg(Color::Yellow));
     }
     let count = match (v.passed, v.total) {
         (Some(p), Some(t)) => format!(" {p}/{t}"),
@@ -189,7 +189,7 @@ pub(super) fn verdict_label(v: Option<&Verify>) -> (String, Style) {
     match v.verdict.as_deref() {
         Some("pass") => (format!("通过{count}"), Style::default().fg(Color::Green)),
         Some("partial") => (format!("部分{count}"), Style::default().fg(Color::Yellow)),
-        Some("fail") => (format!("不过{count}"), Style::default().fg(Color::Red)),
+        Some("fail") => (format!("不过{count}"), Style::default().fg(Color::Yellow)),
         _ => ("—".into(), dim()),
     }
 }

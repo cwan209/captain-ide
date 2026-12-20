@@ -176,8 +176,8 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         args.extend(deny);
     }
     let mut push = |a: &[&str]| args.extend(a.iter().map(|s| (*s).to_owned()));
-    // Always explicit: Claude's own default moved to auto mode in 2.1.348, where a classifier
-    // decides instead of the person and nothing reaches Needs you.
+    // Always explicit: Claude's own default moved to auto mode in 2.1.348. The daemon picks auto
+    // for workers on purpose (Luke 12/20); a caller that names no mode gets the old asking mode.
     push(&[
         "--permission-mode",
         p.permission_mode

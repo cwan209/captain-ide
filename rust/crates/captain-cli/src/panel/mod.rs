@@ -188,27 +188,15 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 key_of(k.code, k.modifiers).map_or(Effect::None, |key| ui.key(&data, &key))
             }
-            Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    ui.click_at(&data, m.column, m.row, Instant::now())
-                }
-                MouseEventKind::ScrollDown => {
-                    ui.wheel(&data, true);
-                    Effect::None
-                }
-                MouseEventKind::ScrollUp => {
-                    ui.wheel(&data, false);
-                    Effect::None
-                }
-                _ => Effect::None,
-            },
+            Event::Mouse(m) => mouse(&mut ui, &data, m),
             _ => Effect::None,
         };
         dirty = true;
         match effect {
             Effect::None => {}
             Effect::Quit => return Ok(0),
-            Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id),
+            Effect::OpenTask(id) => open_task(mux.as_deref(), &data, &mut ui, &id, false),
+            Effect::OpenAsk(id) => open_task(mux.as_deref(), &data, &mut ui, &id, true),
             Effect::NewTask => new_task(mux.as_deref(), &mut ui),
             Effect::Answer(id) => {
                 answering = data.asks().find(|a| a.id == id).map(loose::Answer::new);
@@ -228,6 +216,24 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
                 }
             },
         }
+    }
+}
+
+fn mouse(ui: &mut Sidebar, data: &model::Data, m: crossterm::event::MouseEvent) -> Effect {
+    match m.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            ui.click_at(data, m.column, m.row, Instant::now())
+        }
+        MouseEventKind::Down(MouseButton::Right) => ui.right_click_at(data, m.row),
+        MouseEventKind::ScrollDown => {
+            ui.wheel(data, true);
+            Effect::None
+        }
+        MouseEventKind::ScrollUp => {
+            ui.wheel(data, false);
+            Effect::None
+        }
+        _ => Effect::None,
     }
 }
 
@@ -297,11 +303,19 @@ fn new_task(mux: Option<&std::path::Path>, ui: &mut Sidebar) {
 }
 
 /// ⏎ on a task: its main task's window, with a subtask selected there.
-fn open_task(mux: Option<&std::path::Path>, data: &model::Data, ui: &mut Sidebar, id: &str) {
+fn open_task(
+    mux: Option<&std::path::Path>,
+    data: &model::Data,
+    ui: &mut Sidebar,
+    id: &str,
+    on_card: bool,
+) {
     if let Some(socket) = mux {
-        // A window per main task: a subtask opens its tree's window with it selected.
+        // A window per main task: a subtask opens its tree's window with it selected. An ask
+        // always names its node, even the root: that restarts the page on its first tab, where
+        // the card is, instead of the tab the window was left on.
         let root = data.root_of(id).to_owned();
-        let select = (root != id).then_some(id);
+        let select = (root != id || on_card).then_some(id);
         let title = data.node(&root).map_or(root.as_str(), |n| n.title.as_str());
         if let Err(e) = crate::local::tui::open_task_window(socket, &root, title, select) {
             ui.notice = Some(Notice {
@@ -311,7 +325,7 @@ fn open_task(mux: Option<&std::path::Path>, data: &model::Data, ui: &mut Sidebar
         }
     } else {
         // Without the mux there is no window to open: the tree unfolds here instead.
-        ui.toggle_tree(id);
+        ui.toggle_tree(data, id);
         ui.notice = Some(Notice {
             lines: vec!["单独运行时 ⏎ 只展开树；在 capi tui 里会打开任务窗口。".into()],
             error: false,

@@ -166,6 +166,7 @@ pub struct Server {
     focus_told: (Option<PaneId>, bool),
     bindings: BTreeMap<char, Binding>,
     focus_names: Vec<(String, String)>,
+    home: Option<String>,
 }
 
 /// Server settings beyond the socket.
@@ -179,6 +180,9 @@ pub struct Options {
     /// (tag prefix, text): the status bar names the focused pane by its tag, in a highlight, so
     /// which pane takes the keys is plain to see; one shared border can't tell sides apart.
     pub focus_names: Vec<(String, String)>,
+    /// Alt+H, no prefix, focuses the pane with this tag (Luke 12/20: ^b to get home was too
+    /// hard). Unset, or the tag is gone, the key reaches the pane as typed.
+    pub home: Option<String>,
 }
 
 /// What a bound prefix key opens. The program gets `CAPTAIN_MUX_FROM`: the tag (or else the
@@ -284,6 +288,7 @@ pub fn run_with(socket: &Path, opts: &Options) -> Result<()> {
         focus_told: (None, false),
         bindings: opts.bindings.clone(),
         focus_names: opts.focus_names.clone(),
+        home: opts.home.clone(),
     };
     if let Some(saved) = opts.state.as_deref().and_then(persist::load) {
         server.restore(saved);
@@ -1209,6 +1214,16 @@ impl Server {
                 press,
             } => self.mouse(button, x, y, press),
             Token::Osc(_) => {}
+            Token::Home(bytes) => {
+                let home = self.home.clone().map(Target::Tag);
+                match home.and_then(|t| self.resolve(&t)) {
+                    Some(p) if !paste => {
+                        self.set_prefix(cid, false);
+                        self.set_focus(p);
+                    }
+                    _ => self.token(cid, Token::Raw(bytes)),
+                }
+            }
         }
     }
 
@@ -1580,9 +1595,9 @@ impl Server {
             y,
             " capi-mux ",
             Style {
-                fg: Col::Idx(0),
-                bg: Col::Idx(2),
-                attrs: 1,
+                fg: Col::Idx(250),
+                bg: Col::Idx(239),
+                attrs: 0,
             },
         );
         let copying = self
@@ -1660,9 +1675,10 @@ impl Server {
                 .find(|(pre, _)| tag.starts_with(pre.as_str()))
         });
         if let Some((_, name)) = named {
+            // Cyan = where the keys go, as the focused border; green is kept for success.
             let style = Style {
                 fg: Col::Idx(0),
-                bg: Col::Idx(2),
+                bg: Col::Idx(6),
                 attrs: 1,
             };
             frame.text(x + 2, y, &format!(" {name} "), style)

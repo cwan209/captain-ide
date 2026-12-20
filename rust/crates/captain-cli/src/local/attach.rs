@@ -101,7 +101,12 @@ impl Tty {
         terminal::enable_raw_mode()
             .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("raw mode: {e}")))?;
         let mut out = std::io::stdout();
-        let _ = out.write_all(b"\x1b[?1049h\x1b[H\x1b[2J");
+        // The main screen, not the alternate one: an agent on the main screen (Claude Code's
+        // classic renderer) keeps its transcript in this terminal's scrollback, and a terminal
+        // (capi-mux included) turns the wheel into arrow keys on an alternate screen whose
+        // program did not ask for the mouse, so the wheel walked Claude's input history instead
+        // of scrolling. An agent that wants the alternate screen switches to it itself.
+        let _ = out.write_all(b"\x1b[H\x1b[2J");
         let _ = out.flush();
         let (tx, rx) = mpsc::channel();
         let key_tx = tx.clone();

@@ -24,6 +24,21 @@ const PREFIX = '\x02';
 const ESC = '\x1b';
 const SIZE = { cols: 200, rows: 50 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const atHome = (s: string) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务');
+
+/** Sends `key` until Home shows: under CI load the first press can reach a pane still starting. */
+async function goHome(p: PtyCapi, key: string): Promise<void> {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    p.write(key);
+    try {
+      await p.waitFor(atHome, 3_000);
+      return;
+    } catch (e) {
+      if (Date.now() > end) throw e;
+    }
+  }
+}
 
 /** A left click (SGR 1006) on the first cell of `text`, which must be on screen. */
 async function press(p: PtyCapi, text: string): Promise<void> {
@@ -75,6 +90,36 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       await press(tui, '🏠主页');
       await tui.waitFor((s) => s.includes('[🆕 新任务 n]') && !s.includes('🌳1 任务'));
+      tui.write(`${PREFIX}d`);
+      expect(await tui.exited).toBe(0);
+    });
+
+    test('right click on a home row opens its actions; Esc and ⌥H (each spelling) go home', async () => {
+      const w = await world();
+      await w.capJson<{ task: Task }>`task new ${'第一件'}`;
+      await w.capJson<{ task: Task }>`task new ${'右键这件'}`;
+      servers.push(`${w.home}/mux/sock`);
+      const tui = ptyCapi(w, ['tui'], SIZE);
+      await tui.waitFor('右键这件');
+      const { x, y } = tui.at('右键这件');
+      const at = `${String(x + 1)};${String(y + 1)}`;
+      tui.write(`\x1b[<2;${at}M\x1b[<2;${at}m`);
+      await tui.waitFor('标记完成');
+      // The menu is the right-clicked row's: ⏎ on its first item opens that task.
+      tui.write(ESC);
+      await tui.waitFor((s) => !s.includes('标记完成'));
+      tui.write('\r');
+      await tui.waitFor((s) => s.includes('🌳1 任务') && s.includes('右键这件'));
+      await tui.waitFor((s) => s.includes('Esc 主页') && /^ 树/m.test(s));
+      await goHome(tui, ESC);
+
+      // From the agent pane, ⌥H: ESC h (Option as Meta) or ˙ (Option not Meta, macOS default).
+      for (const alt of ['\x1bh', '˙']) {
+        tui.write('\r');
+        await press(tui, '[🤖 agent ⏎]');
+        await tui.waitFor('⌥H 主页');
+        await goHome(tui, alt);
+      }
       tui.write(`${PREFIX}d`);
       expect(await tui.exited).toBe(0);
     });

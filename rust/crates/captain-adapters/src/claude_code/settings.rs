@@ -62,18 +62,22 @@ pub fn build_settings(
         );
         hooks.insert(event.into(), json!([entry]));
     }
-    // Bash runs without asking inside the sandbox, and that rule would approve a retry outside it
-    // too. Luke 12/16: such a retry asks him, through this hook.
-    if let Some(s) = sandbox
-        && s.allow_escape != Some(false)
-    {
+    // Bash runs without asking inside the sandbox, and that rule (or auto mode's classifier) would
+    // approve a retry outside it, or one that opens extra hosts, too. Luke 12/16: such a retry asks
+    // him, through this hook. A run that may not leave its sandbox gets extra hosts refused.
+    if let Some(s) = sandbox {
+        let locked = if s.allow_escape == Some(false) {
+            " --sandbox-locked"
+        } else {
+            ""
+        };
         hooks.insert(
             "PreToolUse".into(),
             json!([{
                 "matcher": "Bash",
                 "hooks": [{
                     "type": "command",
-                    "command": format!("{cap} hook PreToolUse"),
+                    "command": format!("{cap} hook PreToolUse{locked}"),
                     "timeout": PERMISSION_HOOK_TIMEOUT_S,
                 }],
             }]),
@@ -88,6 +92,9 @@ pub fn build_settings(
     );
     // Default is `hold` (ask a person): without this, Captain's messages wait forever.
     out.insert("crossSessionInbound".into(), json!("accept"));
+    // After a few auto-mode blocks Claude offers /auto-mode-setup in a dialog at the end of a
+    // turn: in an agent's pane nobody answers it, and its draft would write ~/.claude.
+    out.insert("skillOverrides".into(), json!({ "auto-mode-setup": "off" }));
     // The person's claude.ai connectors are not for agents (158 tool definitions, ~160k tokens on
     // the Mac mini, 12/16). Captain keeps them: it talks to the person.
     if !claude_ai_connectors {

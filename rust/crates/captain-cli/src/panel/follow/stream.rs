@@ -189,7 +189,7 @@ fn tool_result(c: &Value) -> String {
         String::new()
     };
     if c.get("is_error").and_then(Value::as_bool) == Some(true) {
-        format!("\x1b[31m  ✗ {}{more}\x1b[0m", cut(first))
+        format!("\x1b[33m  ✗ {}{more}\x1b[0m", cut(first))
     } else {
         dim(&format!("  ↳ {}{more}", cut(first)))
     }

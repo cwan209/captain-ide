@@ -76,6 +76,9 @@ pub enum Effect {
     },
     /// Show the task's window (the mux does it; without one, the tree expands here).
     OpenTask(String),
+    /// Show the ask's task on its window's 任务 tab with the task selected, where its card is,
+    /// whatever tab that window was left on (Luke 12/20: an ask opened on 试验).
+    OpenAsk(String),
     /// Open the new-main-task form in a window of its own (what `^b c` does).
     NewTask,
     /// Answer this ask here: it belongs to no task, so no window has it.
@@ -87,6 +90,8 @@ pub enum Effect {
 pub struct Sidebar {
     sel: Option<String>,
     expanded: HashSet<String>,
+    /// Trees folded by hand: the current main task stays folded once the person folds it.
+    folded: HashSet<String>,
     menu: Option<Menu>,
     pub notice: Option<Notice>,
     /// Row y → task id, from the last draw (mouse hits).
@@ -280,7 +285,7 @@ impl Sidebar {
     }
 
     fn selected<'a>(&self, d: &'a Data) -> Option<&'a Node> {
-        let rs = rows(d, &self.expanded);
+        let rs = rows(d, &self.open(d));
         self.sel
             .as_ref()
             .and_then(|s| rs.iter().find(|(_, n)| &n.id == s))
@@ -304,7 +309,7 @@ impl Sidebar {
             return;
         }
         self.ask_sel = None;
-        let rs = rows(d, &self.expanded);
+        let rs = rows(d, &self.open(d));
         let cur = self
             .sel
             .as_ref()
@@ -333,7 +338,7 @@ impl Sidebar {
     /// Opens the ask's tree in its window, on the ask's card.
     fn open_ask(a: &super::model::Ask) -> Effect {
         if let Some(t) = &a.task_id {
-            return Effect::OpenTask(t.clone());
+            return Effect::OpenAsk(t.clone());
         }
         Effect::Answer(a.id.clone())
     }
@@ -397,18 +402,21 @@ impl Sidebar {
             Key::Up | Key::Char('k') => self.move_sel(d, -1),
             Key::Down | Key::Char('j') => self.move_sel(d, 1),
             Key::Right | Key::Char('l') => {
-                if let Some(n) = self.selected(d) {
-                    self.expanded.insert(n.id.clone());
+                if let Some(id) = self.selected(d).map(|n| n.id.clone()) {
+                    self.folded.remove(&id);
+                    self.expanded.insert(id);
                 }
             }
             Key::Left | Key::Char('h') => {
                 if let Some(n) = self.selected(d) {
-                    if self.expanded.remove(&n.id) {
+                    let (id, parent) = (n.id.clone(), n.parent_id.clone());
+                    if self.open(d).contains(&id) {
+                        self.close(&id);
                         return Effect::None;
                     }
                     // On a child: go up to its parent and fold it.
-                    if let Some(p) = n.parent_id.clone() {
-                        self.expanded.remove(&p);
+                    if let Some(p) = parent {
+                        self.close(&p);
                         self.sel = Some(p);
                     }
                 }
@@ -431,7 +439,7 @@ impl Sidebar {
             // The first thing waiting on the person, in its tree's window (Needs you, T3).
             Key::Char(']') => {
                 if let Some(t) = d.asks().find_map(|a| a.task_id.clone()) {
-                    return Effect::OpenTask(t);
+                    return Effect::OpenAsk(t);
                 }
                 self.notice = Some(Notice {
                     lines: vec!["没有等你的事".into()],
@@ -557,20 +565,49 @@ impl Sidebar {
     }
 
     fn fold(&mut self, d: &Data, id: &str) {
-        if !self.expanded.remove(id) && d.children(id).next().is_some() {
+        if self.open(d).contains(id) {
+            self.close(id);
+        } else if d.children(id).next().is_some() {
+            self.folded.remove(id);
             self.expanded.insert(id.to_owned());
         }
+    }
+
+    fn close(&mut self, id: &str) {
+        self.expanded.remove(id);
+        self.folded.insert(id.to_owned());
+    }
+
+    /// The main task the person is on: the selected row's tree, or the first task before any pick.
+    fn current_root(&self, d: &Data) -> Option<String> {
+        match self.sel.as_deref().filter(|s| d.node(s).is_some()) {
+            Some(s) => Some(d.root_of(s).to_owned()),
+            None => d.top_level().next().map(|n| n.id.clone()),
+        }
+    }
+
+    /// Unfolded trees: those opened by hand, plus the current main task's unless folded by hand
+    /// (Luke 12/20: the task you are on shows its subtasks without →).
+    fn open(&self, d: &Data) -> HashSet<String> {
+        let mut open = self.expanded.clone();
+        if let Some(r) = self.current_root(d).filter(|r| !self.folded.contains(r)) {
+            open.insert(r);
+        }
+        open
     }
 
     pub fn wheel(&mut self, d: &Data, down: bool) {
         self.move_sel(d, if down { 1 } else { -1 });
     }
 
-    pub fn toggle_tree(&mut self, id: &str) {
-        if !self.expanded.remove(id) {
+    pub fn toggle_tree(&mut self, d: &Data, id: &str) {
+        self.sel = Some(id.to_owned());
+        if self.open(d).contains(id) {
+            self.close(id);
+        } else {
+            self.folded.remove(id);
             self.expanded.insert(id.to_owned());
         }
-        self.sel = Some(id.to_owned());
     }
 
     pub fn draw(&mut self, f: &mut Frame<'_>, d: &Data) {
@@ -667,7 +704,8 @@ impl Sidebar {
         let inner = block.inner(area);
         f.render_widget(block, area);
         self.hits.clear();
-        let rs = rows(d, &self.expanded);
+        let open = self.open(d);
+        let rs = rows(d, &open);
         if !d.loaded {
             f.render_widget(Paragraph::new("加载中…").style(dim()), inner);
             return;
@@ -692,7 +730,7 @@ impl Sidebar {
             let y = inner.y + u16::try_from(i - top).unwrap_or(0);
             self.hits.push((y, n.id.clone()));
             let is_sel = sel.as_deref() == Some(n.id.as_str()) && self.ask_sel.is_none();
-            let open = self.expanded.contains(&n.id);
+            let open = open.contains(&n.id);
             // Selecting a finished task counts as seeing it.
             if is_sel {
                 self.watch.unseen.remove(&n.id);
@@ -895,8 +933,6 @@ fn draw_menu(f: &mut Frame<'_>, menu: &Menu, within: Rect) {
         .map(|(i, a)| {
             let style = if i == menu.sel {
                 Style::default().add_modifier(Modifier::REVERSED)
-            } else if *a == Action::Delete {
-                Style::default().fg(Color::Red)
             } else {
                 Style::default()
             };

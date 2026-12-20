@@ -30,7 +30,7 @@ const threads = async (w: World, rootId: string) =>
 async function captainTree(w: World) {
   await asCaptain(
     w,
-    'J="node $FAKE_AGENT_DIR/jget.ts"; R=$(capi task new "Fix login retries" --json | $J data.task.id) && A=$(capi task new "Add backoff" --parent "$R" --brief "Retry 3 times with jitter." --acceptance "unit tests" --size S --model sonnet --json | $J data.task.id) && B=$(capi task new "Load test" --parent "$R" --brief "Run k6." --acceptance "report" --json | $J data.task.id) && capi task block "$A" "$B" --json && capi plan submit "$R" --json',
+    'J="node $FAKE_AGENT_DIR/jget.ts"; R=$(capi task new "Fix login retries" --json | $J data.task.id) && A=$(capi task new "Add backoff" --parent "$R" --brief "Retry 3 times with jitter." --acceptance "unit tests" --size S --model sonnet --json | $J data.task.id) && B=$(capi task new "Load test" --parent "$R" --brief "Run k6." --acceptance "report" --json | $J data.task.id) && capi task block "$A" "$B" --json && capi plan prose "$R" --prose "Backoff first, then measure." --expect-version 0 --json && capi plan submit "$R" --json',
   );
   const nodes = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
   const pick = (title: string) => {
