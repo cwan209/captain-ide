@@ -214,8 +214,9 @@ struct State {
     /// Runs the daemon's own shutdown is ending: their rows stay live for the next daemon (#246).
     shutdown_stops: HashSet<String>,
     /// The person's messages typed into a busy agent, which Claude 2.1.353 holds in its own input
-    /// queue until the turn ends (#651), until a prompt submit shows it took them.
-    unread: HashMap<String, Vec<String>>,
+    /// queue (#651), until the agent has taken them; `true` once Claude queued it (its
+    /// `UserPromptSubmit` fires then, mid-turn, not when the message is used).
+    unread: HashMap<String, Vec<(String, bool)>>,
     /// The person's answer per run and host on a network card (#603): `true` = allowed.
     net_decided: HashMap<(String, String), bool>,
 }

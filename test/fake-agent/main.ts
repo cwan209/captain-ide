@@ -31,6 +31,8 @@ interface Input {
   text: string;
   /** `paste`: a bracketed paste into the terminal, which Claude takes as the person typing. */
   via: 'prompt' | 'stdin' | 'paste' | 'socket';
+  /** UserPromptSubmit already fired: typed mid-turn, it went into the queue (Claude 2.1.353). */
+  submitted?: boolean;
 }
 
 /** A headless interrupt (control_request) unwinds the current turn. */
@@ -322,6 +324,12 @@ class FakeAgent {
 
   private push(input: Input): void {
     this.log({ t: 'input', text: input.text, via: input.via });
+    // Claude 2.1.353 takes what is typed mid-turn into its own queue and fires UserPromptSubmit at
+    // once (~1 ms), not when the queued message is used (Mac mini r4, #651).
+    if (this.inTurn && !this.headless && input.via !== 'socket' && this.script.auto_hooks) {
+      input.submitted = true;
+      void this.hook('UserPromptSubmit', { prompt: input.text, permission_mode: 'default' });
+    }
     this.inputs.push(input);
     const w = this.waiter;
     this.waiter = null;
@@ -473,7 +481,7 @@ class FakeAgent {
         if (next.text.trim() === '/exit') {
           throw new ExitRequest(0);
         }
-        if (this.script.auto_hooks)
+        if (this.script.auto_hooks && next.submitted !== true)
           await this.hook('UserPromptSubmit', { prompt: next.text, permission_mode: 'default' });
         this.inTurn = true;
         mkdirSync(dirname(this.transcriptPath()), { recursive: true });

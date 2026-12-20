@@ -82,7 +82,7 @@ impl Runs {
             && let (Some(me), Ok(run)) = (self.me(), self.get(run_id))
         {
             tokio::spawn(async move {
-                for text in unread {
+                for (text, _) in unread {
                     me.undelivered_at_end(&run, &text, Origin::User).await;
                 }
             });
@@ -195,7 +195,7 @@ impl Runs {
                         .unread
                         .entry(run.id.clone())
                         .or_default()
-                        .push(text.to_owned());
+                        .push((text.to_owned(), false));
                 }
                 return SendOutcome::Delivered;
             }
@@ -253,11 +253,31 @@ impl Runs {
         SendOutcome::AskedUser
     }
 
-    /// A prompt the agent submitted: the person's queued messages in it reached it.
-    pub(super) fn took_input(&self, run_id: &str, prompt: &str) {
+    /// A prompt the agent submitted. Between turns it starts a turn: the person's messages in it
+    /// reached the agent. Mid-turn Claude only queued it, and fired the hook at once (Mac mini r4,
+    /// #651): it is taken once that turn ends, when Claude uses its queue.
+    pub(super) fn took_input(&self, run_id: &str, prompt: &str, mid_turn: bool) {
         let mut st = lock(&self.st);
         if let Some(v) = st.unread.get_mut(run_id) {
-            v.retain(|m| !prompt.contains(m.trim()));
+            for (m, queued) in v.iter_mut() {
+                if prompt.contains(m.trim()) {
+                    *queued = true;
+                }
+            }
+            if !mid_turn {
+                v.retain(|(_, queued)| !queued);
+            }
+            if v.is_empty() {
+                st.unread.remove(run_id);
+            }
+        }
+    }
+
+    /// A turn ended: what Claude had queued is used now.
+    pub(super) fn queue_used(&self, run_id: &str) {
+        let mut st = lock(&self.st);
+        if let Some(v) = st.unread.get_mut(run_id) {
+            v.retain(|(_, queued)| !queued);
             if v.is_empty() {
                 st.unread.remove(run_id);
             }
