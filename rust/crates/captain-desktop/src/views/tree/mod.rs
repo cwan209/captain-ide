@@ -2,3 +2,5 @@
 //! and home embed. Data, layout maths and navigation are platform-free; the GPUI view joins later.
 
 pub mod model;
+pub mod nav;
+pub mod viewport;

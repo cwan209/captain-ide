@@ -36,7 +36,6 @@ driver = ["gpui-kit/driver"]
 
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dev-dependencies]
 gpui-kit = { version = "=1.0.0", features = ["test-support"] }
-serde_json.workspace = true
 
 [lints]
 workspace = true

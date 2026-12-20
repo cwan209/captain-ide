@@ -1,2 +1,7 @@
-//! Line P 任务页. Declared ahead in `views/mod.rs` so lines never edit that file; the line
-//! fills this in.
+//! The task page (line P): tree list, terminal, links, and the task menu every page shares.
+//! These modules are platform-free; the GPUI views come on top once the app frame lands.
+
+pub mod menu;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
