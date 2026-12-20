@@ -62,8 +62,15 @@ fn end_event(state: &str, exit_code: Option<i64>) -> TermEvent {
 /// Plain attributes, a fresh line, the end mark dimmed (the pane paints its own palette).
 #[must_use]
 pub fn end_line(state: &str) -> Vec<u8> {
-    format!("\x1b[0m\r\n\x1b[2m── 运行已结束（{state}）· 只读回放：右键任务 → 重跑 ──\x1b[0m\r\n")
-        .into_bytes()
+    let how = match state {
+        "killed" => "运行已被停止",
+        "interrupted" => "运行被中断",
+        _ => "运行已结束",
+    };
+    format!(
+        "\x1b[0m\r\n\x1b[2m── {how} · 只读回放 · 右键任务 → 启动运行，或 换模型重跑… ──\x1b[0m\r\n"
+    )
+    .into_bytes()
 }
 
 fn looks_like_stream(log: &[u8]) -> bool {
@@ -196,7 +203,7 @@ mod tests {
         ));
         let all = bytes(&evs);
         assert!(all.starts_with("screenmore"));
-        assert!(all.contains("运行已结束（exited）"));
+        assert!(all.contains("运行已结束 · 只读回放"));
         assert!(matches!(
             evs.last(),
             Some(TermEvent::Ended {
@@ -209,7 +216,7 @@ mod tests {
     #[test]
     fn nothing_recorded_still_says_it_ended() {
         let all = bytes(&events(None, Vec::new(), "killed", None));
-        assert!(all.contains("运行已结束（killed）"));
+        assert!(all.contains("运行已被停止") && all.contains("启动运行"));
     }
 
     #[test]

@@ -380,7 +380,7 @@ impl TaskPage {
             .map(|p| p.run.clone())
         else {
             self.notice = Some((
-                "没有正在运行的 agent，消息没发出去：右键任务 → 重跑".into(),
+                "没有正在运行的 agent，消息没发出去：右键任务 → 启动运行".into(),
                 Tone::Muted,
             ));
             cx.notify();
@@ -527,6 +527,7 @@ impl TaskPage {
         let queued = node
             .and_then(|n| data.run_of(n))
             .is_some_and(|r| r.state == QUEUED);
+        let live = self.pane.as_ref().is_some_and(|p| !p.ended);
         let term = if let Some(p) = &self.pane {
             div().size_full().child(p.splits.clone()).into_any_element()
         } else {
@@ -570,7 +571,8 @@ impl TaskPage {
                             .child(title),
                     )
                     .child(div().flex_1().child(term))
-                    .child(div().p_1().child(self.input.clone())),
+                    // Only a live run takes messages: no box under a replay or an empty column.
+                    .when(live, |c| c.child(div().p_1().child(self.input.clone()))),
             )
             .child(
                 div()

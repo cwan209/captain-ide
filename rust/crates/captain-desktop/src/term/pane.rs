@@ -670,8 +670,20 @@ pub fn ended_text(state: &str, exit_code: Option<i64>) -> String {
         "interrupted" => "已结束 · 被中断".to_owned(),
         other => format!("已结束（{other}）"),
     };
+    // A stopped run's code is whatever the agent returned on the way out (often 0): not news.
     match exit_code {
-        Some(c) => format!("{how} · 退出码 {c}"),
-        None => how,
+        Some(c) if state != "killed" => format!("{how} · 退出码 {c}"),
+        _ => how,
+    }
+}
+
+#[cfg(test)]
+mod ended_tests {
+    use super::ended_text;
+
+    #[test]
+    fn a_stopped_run_shows_no_exit_code() {
+        assert_eq!(ended_text("killed", Some(0)), "已结束 · 被停止");
+        assert_eq!(ended_text("exited", Some(1)), "已结束 · 退出码 1");
     }
 }
