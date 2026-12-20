@@ -18,7 +18,7 @@ use crate::store::{FakeCall, Store};
 
 const MD: &str = "# 登录改版\n\n## Plan\n\n先做后端，重试三次再报错\n\n## Tasks\n\n### 1 后端\n";
 
-fn plan() -> PlanData {
+pub(super) fn plan() -> PlanData {
     let mut root = node("t_0001", None, "登录改版");
     root.version = 7;
     PlanData {
@@ -63,7 +63,9 @@ fn plan() -> PlanData {
     }
 }
 
-fn open(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
+pub(super) fn open(
+    cx: &mut TestAppContext,
+) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
     cx.update(gpui_kit::init);
     let shell = cx.update(|cx| nav::install(|_| Store::fake(Data::default()), cx));
     let mut page = None;
@@ -83,7 +85,7 @@ fn open(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>, Entit
     (handle, page, shell.store)
 }
 
-fn calls(cx: &mut TestAppContext, store: &Entity<Store>, method: &str) -> Vec<FakeCall> {
+pub(super) fn calls(cx: &mut TestAppContext, store: &Entity<Store>, method: &str) -> Vec<FakeCall> {
     cx.update(|cx| store.read(cx).fake_calls())
         .into_iter()
         .filter(|c| c.method == method)
