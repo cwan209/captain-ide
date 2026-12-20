@@ -1,12 +1,11 @@
 //! Small building blocks so pages look alike: buttons by importance, cards, list rows, the empty
-//! state and a status mark. Colours come from [`Tone`] only.
+//! state. (A task's status shape is line D's `views::status`.) Colours come from [`Tone`] only.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, SharedString, Stateful, div};
 
-use super::status::Shape;
 use super::tone::Tone;
 
 /// The one main action of an area (批准并开始, 发送).
@@ -64,12 +63,4 @@ pub fn empty(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: 
                 .text_color(Tone::Muted.hsla(cx))
                 .child(hint.into()),
         )
-}
-
-/// A task's status mark: its shape in its tone.
-pub fn status_mark(shape: Shape, cx: &App) -> Div {
-    div()
-        .flex_shrink_0()
-        .text_color(shape.tone().hsla(cx))
-        .child(shape.glyph())
 }
