@@ -188,21 +188,7 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 key_of(k.code, k.modifiers).map_or(Effect::None, |key| ui.key(&data, &key))
             }
-            Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    ui.click_at(&data, m.column, m.row, Instant::now())
-                }
-                MouseEventKind::Down(MouseButton::Right) => ui.right_click_at(&data, m.row),
-                MouseEventKind::ScrollDown => {
-                    ui.wheel(&data, true);
-                    Effect::None
-                }
-                MouseEventKind::ScrollUp => {
-                    ui.wheel(&data, false);
-                    Effect::None
-                }
-                _ => Effect::None,
-            },
+            Event::Mouse(m) => mouse(&mut ui, &data, m),
             _ => Effect::None,
         };
         dirty = true;
@@ -230,6 +216,24 @@ fn run_sidebar(env: Env) -> Result<i32, CaptainError> {
                 }
             },
         }
+    }
+}
+
+fn mouse(ui: &mut Sidebar, data: &model::Data, m: crossterm::event::MouseEvent) -> Effect {
+    match m.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            ui.click_at(data, m.column, m.row, Instant::now())
+        }
+        MouseEventKind::Down(MouseButton::Right) => ui.right_click_at(data, m.row),
+        MouseEventKind::ScrollDown => {
+            ui.wheel(data, true);
+            Effect::None
+        }
+        MouseEventKind::ScrollUp => {
+            ui.wheel(data, false);
+            Effect::None
+        }
+        _ => Effect::None,
     }
 }
 
