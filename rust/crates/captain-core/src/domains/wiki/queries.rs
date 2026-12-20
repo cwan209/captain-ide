@@ -192,15 +192,16 @@ impl Core {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        if terms.iter().all(|t| t.chars().count() >= 3) {
-            let hits: Vec<(String, String)> = query(
+        let max = usize::try_from(limit).unwrap_or(20);
+        let mut hits = if terms.iter().all(|t| t.chars().count() >= 3) {
+            let found: Vec<(String, String)> = query(
                 &self.conn,
                 "SELECT page_id, snippet(wiki_fts, -1, '[', ']', '…', 12) FROM wiki_fts
                  WHERE wiki_fts MATCH ?1 ORDER BY rank LIMIT ?2",
                 &[&fts_query(&terms), &limit],
                 |r| Ok((r.get(0).or_internal()?, r.get(1).or_internal()?)),
             )?;
-            return hits
+            found
                 .into_iter()
                 .filter_map(|(id, snippet)| match find_page(&self.conn, &id) {
                     Ok(Some(p)) => Some(Ok(SearchHit {
@@ -210,21 +211,102 @@ impl Core {
                     Ok(None) => None,
                     Err(e) => Some(Err(e)),
                 })
-                .collect();
-        }
-        let pages = select_pages(&self.conn, "ORDER BY updated_at DESC, id DESC", &[])?;
-        let found = |p: &WikiPage, t: &str| {
-            let t = t.to_lowercase();
-            p.title.to_lowercase().contains(&t) || p.body.to_lowercase().contains(&t)
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            let pages = select_pages(&self.conn, "ORDER BY updated_at DESC, id DESC", &[])?;
+            pages
+                .into_iter()
+                .filter(|p| terms.iter().all(|t| contains(p, t)))
+                .take(max)
+                .map(|p| SearchHit {
+                    snippet: excerpt(&p, terms[0]),
+                    page: summary(p),
+                })
+                .collect()
         };
-        Ok(pages
+        if hits.len() < max
+            && terms
+                .iter()
+                .any(|t| cjk_runs(t).iter().any(|r| r.len() > 1))
+        {
+            let more = self.cjk_fallback(&terms, &hits)?;
+            hits.extend(more.into_iter().take(max - hits.len()));
+        }
+        Ok(hits)
+    }
+
+    /// Chinese has no spaces between words, so a query misses a page that puts a particle between
+    /// its words. Without a segmenter, a page qualifies when it has every CJK character of the
+    /// query, ranked by how many of the query's adjacent pairs it keeps.
+    fn cjk_fallback(&self, terms: &[&str], seen: &[SearchHit]) -> Result<Vec<SearchHit>> {
+        let pages = select_pages(&self.conn, "ORDER BY updated_at DESC, id DESC", &[])?;
+        let bigrams: Vec<String> = terms
+            .iter()
+            .flat_map(|t| cjk_runs(t))
+            .flat_map(|r| {
+                r.windows(2)
+                    .map(|w| w.iter().collect::<String>())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut found: Vec<(usize, WikiPage)> = pages
             .into_iter()
-            .filter(|p| terms.iter().all(|t| found(p, t)))
-            .take(usize::try_from(limit).unwrap_or(20))
-            .map(|p| SearchHit {
-                snippet: excerpt(&p, terms[0]),
-                page: summary(p),
+            .filter(|p| !seen.iter().any(|h| h.page.id == p.id))
+            .filter(|p| terms.iter().all(|t| loosely_contains(p, t)))
+            .map(|p| (bigrams.iter().filter(|b| contains(&p, b)).count(), p))
+            .collect();
+        // Stable: equal scores keep the newest-first order.
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        Ok(found
+            .into_iter()
+            .map(|(_, p)| {
+                let first = terms
+                    .iter()
+                    .flat_map(|t| cjk_runs(t))
+                    .flatten()
+                    .map(String::from)
+                    .find(|c| p.body.contains(c.as_str()));
+                SearchHit {
+                    snippet: excerpt(&p, first.as_deref().unwrap_or(terms[0])),
+                    page: summary(p),
+                }
             })
             .collect())
     }
+}
+
+fn contains(p: &WikiPage, t: &str) -> bool {
+    let t = t.to_lowercase();
+    p.title.to_lowercase().contains(&t) || p.body.to_lowercase().contains(&t)
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c,
+        '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'
+        | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{2FFFF}')
+}
+
+/// The runs of consecutive CJK characters in a term.
+fn cjk_runs(t: &str) -> Vec<Vec<char>> {
+    let mut runs: Vec<Vec<char>> = Vec::new();
+    let mut prev = false;
+    for c in t.chars() {
+        let cjk = is_cjk(c);
+        if cjk {
+            match runs.last_mut() {
+                Some(run) if prev => run.push(c),
+                _ => runs.push(vec![c]),
+            }
+        }
+        prev = cjk;
+    }
+    runs
+}
+
+/// A term's non-CJK parts as substrings, its CJK characters each anywhere.
+fn loosely_contains(p: &WikiPage, t: &str) -> bool {
+    t.split(is_cjk).all(|s| s.is_empty() || contains(p, s))
+        && t.chars()
+            .filter(|c| is_cjk(*c))
+            .all(|c| contains(p, &c.to_string()))
 }
