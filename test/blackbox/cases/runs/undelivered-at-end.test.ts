@@ -41,5 +41,21 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
       expect(asks.filter((a) => a.body.includes('could not be delivered'))).toEqual([]);
     });
+
+    test('a message still in Claude’s own queue when the run stops goes to Captain (#651)', async () => {
+      const w = await world({ agents: { captain: 'captain', worker: 'busy-queues-input' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Tidy notes'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await until('the worker busy', async () => {
+        const { run: r } = await w.capJson<{ run: Run }>`run get ${run.id}`;
+        return r.state === 'working';
+      });
+      await w.capJson`run send ${run.id} --text ${'再加一行 source: curl'}`;
+      await w.cap`run stop ${run.id} --yes --force`;
+
+      await until('Captain told', async () =>
+        (await history(w)).some((b) => b.includes('再加一行 source: curl')),
+      );
+    });
   },
 );

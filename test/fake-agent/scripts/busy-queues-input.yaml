@@ -1,0 +1,6 @@
+# Claude 2.1.353 mid-turn: its input box stays live and takes a message into its own queue
+# ("Queued · ctrl+enter to send now"), submitted only when the turn ends (#651).
+- print: 'Working on it…'
+- sh: "printf '> '"
+- sleep: 30s
+- stop: 'Done.'

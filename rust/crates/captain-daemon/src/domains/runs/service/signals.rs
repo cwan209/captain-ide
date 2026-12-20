@@ -89,6 +89,9 @@ impl Runs {
                 ts: at.clone(),
                 event: event.clone(),
             });
+            if let AgentEvent::UserInput { text, .. } = event {
+                self.took_input(&id, text);
+            }
             if let AgentEvent::TurnEnded {
                 background_work, ..
             } = event
