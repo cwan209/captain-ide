@@ -403,10 +403,7 @@ impl Shared {
                 return bytes.len();
             }
             TermEvent::Ended { state, exit_code } => {
-                self.status = Some(match exit_code {
-                    Some(c) => format!("{state} ({c})"),
-                    None => state,
-                });
+                self.status = Some(ended_text(&state, exit_code));
             }
             TermEvent::Error(e) => self.status = Some(e),
         }
@@ -653,5 +650,20 @@ impl EntityInputHandler for TermPane {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         None
+    }
+}
+
+/// The status line for a run whose process is gone: how it ended, then its exit code if it has one.
+#[must_use]
+pub fn ended_text(state: &str, exit_code: Option<i64>) -> String {
+    let how = match state {
+        "exited" => "已结束".to_owned(),
+        "killed" => "已结束 · 被停止".to_owned(),
+        "interrupted" => "已结束 · 被中断".to_owned(),
+        other => format!("已结束（{other}）"),
+    };
+    match exit_code {
+        Some(c) => format!("{how} · 退出码 {c}"),
+        None => how,
     }
 }

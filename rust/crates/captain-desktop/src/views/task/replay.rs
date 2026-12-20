@@ -22,11 +22,17 @@ pub fn ended(r: &Run) -> bool {
     r.ended_at.is_some() || matches!(r.state.as_str(), "exited" | "killed" | "interrupted")
 }
 
-/// What the pane is fed: the last keyframe as a snapshot, the log after it, then the end line.
+/// What the pane is fed: the last keyframe as a snapshot, the log after it, the end line, then the
+/// end itself, which the pane's status line shows with the exit code.
 /// With no keyframe the log's tail is replayed as it is; a headless run's stream-json log is not a
 /// screen, so it gets a pointer to the report instead.
 #[must_use]
-pub fn events(keyframe: Option<Screen>, log: Vec<u8>, state: &str) -> Vec<TermEvent> {
+pub fn events(
+    keyframe: Option<Screen>,
+    log: Vec<u8>,
+    state: &str,
+    exit_code: Option<i64>,
+) -> Vec<TermEvent> {
     let mut out = Vec::new();
     let headless = keyframe.is_none() && looks_like_stream(&log);
     if let Some((data, cols, rows)) = keyframe {
@@ -42,7 +48,15 @@ pub fn events(keyframe: Option<Screen>, log: Vec<u8>, state: &str) -> Vec<TermEv
         out.push(TermEvent::Output(log));
     }
     out.push(TermEvent::Output(end_line(state)));
+    out.push(end_event(state, exit_code));
     out
+}
+
+fn end_event(state: &str, exit_code: Option<i64>) -> TermEvent {
+    TermEvent::Ended {
+        state: state.to_owned(),
+        exit_code,
+    }
 }
 
 /// Plain attributes, a fresh line, the end mark dimmed (the pane paints its own palette).
@@ -66,7 +80,12 @@ fn looks_like_stream(log: &[u8]) -> bool {
 }
 
 /// Reads the run's last keyframe and the log after it (blocking: call it off the UI thread).
-pub fn load(opts: &ClientOptions, run: &str, state: &str) -> Result<Vec<TermEvent>, String> {
+pub fn load(
+    opts: &ClientOptions,
+    run: &str,
+    state: &str,
+    exit_code: Option<i64>,
+) -> Result<Vec<TermEvent>, String> {
     let conn = Connection::connect(opts).map_err(|e| e.body.message)?;
     let call = |method: &str, params: Value| {
         conn.call(method, &params, &CallOptions::default())
@@ -95,7 +114,7 @@ pub fn load(opts: &ClientOptions, run: &str, state: &str) -> Result<Vec<TermEven
     } else {
         Vec::new()
     };
-    Ok(events(keyframe.map(|(_, k)| k), log, state))
+    Ok(events(keyframe.map(|(_, k)| k), log, state, exit_code))
 }
 
 /// `run.keyframe`'s answer as (its log offset, (screen bytes, cols, rows)).
@@ -116,6 +135,7 @@ pub fn connect(
     opts: Result<ClientOptions, String>,
     run: String,
     state: String,
+    exit_code: Option<i64>,
 ) -> crate::term::pane::Connect {
     Box::new(move |_, _| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -123,12 +143,13 @@ pub fn connect(
             .name("run-replay".into())
             .spawn(move || {
                 let evs = opts
-                    .and_then(|o| load(&o, &run, &state))
+                    .and_then(|o| load(&o, &run, &state, exit_code))
                     .unwrap_or_else(|e| {
                         let msg = format!("读不到这次运行的输出：{e}");
                         vec![
                             TermEvent::Output(msg.into_bytes()),
                             TermEvent::Output(end_line(&state)),
+                            end_event(&state, exit_code),
                         ]
                     });
                 for ev in evs {
@@ -163,6 +184,7 @@ mod tests {
             Some((b"screen".to_vec(), 80, 24)),
             b"more".to_vec(),
             "exited",
+            Some(0),
         );
         assert!(matches!(
             evs[0],
@@ -175,18 +197,25 @@ mod tests {
         let all = bytes(&evs);
         assert!(all.starts_with("screenmore"));
         assert!(all.contains("运行已结束（exited）"));
+        assert!(matches!(
+            evs.last(),
+            Some(TermEvent::Ended {
+                exit_code: Some(0),
+                ..
+            })
+        ));
     }
 
     #[test]
     fn nothing_recorded_still_says_it_ended() {
-        let all = bytes(&events(None, Vec::new(), "killed"));
+        let all = bytes(&events(None, Vec::new(), "killed", None));
         assert!(all.contains("运行已结束（killed）"));
     }
 
     #[test]
     fn headless_log_points_to_the_report() {
         let log = b"{\"type\":\"system\"}\n{\"type\":\"result\"}\n".to_vec();
-        let all = bytes(&events(None, log, "exited"));
+        let all = bytes(&events(None, log, "exited", Some(0)));
         assert!(all.contains("报告") && !all.contains("\"type\""));
     }
 

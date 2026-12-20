@@ -102,6 +102,8 @@ pub struct Run {
     /// `plan_check` for a verifier that reads a split rather than finished work.
     pub purpose: Option<String>,
     pub ended_at: Option<String>,
+    /// The process's exit code once it ended; none while it runs or when it was killed by a signal.
+    pub exit_code: Option<i64>,
     pub taken_over: bool,
     /// Where it works: a worktree, or a no-repo tree's plain directory.
     pub cwd: String,
