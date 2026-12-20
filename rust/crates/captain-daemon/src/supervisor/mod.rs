@@ -932,6 +932,12 @@ impl TerminalClient for Client {
         }
         apply_size(&self.m, None);
     }
+
+    fn resync(&self, emit: &mut dyn FnMut(&str, u16, u16)) {
+        let v = lock(&self.m.view);
+        let (cols, rows) = v.screen.size();
+        emit(&v.screen.snapshot_ansi(true), cols, rows);
+    }
 }
 
 impl Drop for Client {
