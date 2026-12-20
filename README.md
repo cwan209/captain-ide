@@ -60,7 +60,7 @@ terminal to take it over, or type in the box under it (made for Chinese input).
 **4. Answer what needs you.** Permission requests, questions and plans waiting for approval all
 land in **等你处理** (Needs you), in red. Answer them in place.
 
-![A permission request in Needs you](docs/images/desktop-04-needs-you.png)
+![A worker's question in Needs you, answered in place](docs/images/desktop-04-needs-you.png)
 
 **5. Check the result.** A verifier checks each task against its acceptance criteria. Done
 subtasks merge into their parent. When a tree with a GitHub remote passes, you get a draft PR.
@@ -72,6 +72,8 @@ subtasks merge into their parent. When a tree with a GitHub remote passes, you g
 A task page has five tabs: 工作 (work: tree and terminals), 计划 (plan), 代码 (code), 报告
 (report: time, tokens and cost per step) and 试验 (trials: rerun a task with other models and pick
 the best result).
+
+![Report: where the time and money went](docs/images/desktop-07-report.png)
 
 Also built: a wiki of specs and decisions that feeds later briefs, Artifacts, tasks without a
 repository, several repos in one workspace, an archive, crash and restart recovery, Captain
