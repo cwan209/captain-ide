@@ -5,7 +5,7 @@
 // mini, the fake agent has no sandbox.)
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -78,6 +78,13 @@ describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_00
       await w.cap`task update ${b.id} --title ${'B2'} --expect-version ${b.version} --json`;
     expect(up.code).toBe(0);
     expect((await w.capJson<{ task: Task }>`task get ${b.id}`).task.title).toBe('B2');
+
+    if (IMPL === 'rust') {
+      // Captain's first command in the desktop dogfood (#593): the task list is the tree.
+      const list = await w.cap`task list --json`;
+      expect(list.code).toBe(0);
+      expect(list.stderr).toContain('capi task tree');
+    }
 
     const unknown = await w.cap`task frobnicate ${a.id}`;
     expect(unknown.code).toBe(2);
