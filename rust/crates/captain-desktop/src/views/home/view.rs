@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div,
-    px, relative,
+    AnyElement, AnyView, App, Entity, Focusable as _, SharedString, Subscription,
+    TestSupportExt as _, Window, div, px, relative,
 };
 
 use super::table::{self, TaskRow};
@@ -35,6 +35,9 @@ pub struct Home {
 impl Home {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
+        // Home opens ready for the cards' one-key answers.
+        let cards = cx.new(|cx| Cards::new(None, cx));
+        window.focus(&cards.read(cx).focus_handle(cx), cx);
         let captain = cx.new(|cx| CaptainPanel::new(window, cx));
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
@@ -43,7 +46,7 @@ impl Home {
         ];
         Self {
             store,
-            cards: cx.new(|cx| Cards::new(None, cx)),
+            cards,
             captain,
             selected: None,
             _subs: subs,
