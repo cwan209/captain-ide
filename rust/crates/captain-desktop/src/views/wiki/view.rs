@@ -18,7 +18,7 @@ use super::model::{
     Item, Shown, Target, author_label, link_groups, list_call, list_items, search_items, shown,
     superseded_banner,
 };
-use crate::app::nav;
+use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::ui::tone::Tone;
 use captain_client::CallOptions;
@@ -45,6 +45,8 @@ pub struct WikiView {
     editing: Option<(Draft, Entity<TextareaState>)>,
     /// The last save's outcome, in words.
     notice: Option<SharedString>,
+    /// After a crossed save: the newer version someone else saved, shown under the editor.
+    theirs: Option<Entity<TextViewState>>,
     _subs: Vec<Subscription>,
 }
 
@@ -52,11 +54,25 @@ impl WikiView {
     fn new(slug: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索 wiki（中文也行），回车"));
-        let subs = vec![cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.load_list(cx);
-            }
-        })];
+        let subs = vec![
+            cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.load_list(cx);
+                }
+            }),
+            // Wiki events reach no subscription topic, so a page read again each time it is
+            // shown: the slot keeps this view, and someone may have edited the page meanwhile.
+            cx.subscribe(&nav::navigator(cx), |this, _, Moved(route), cx| {
+                if let Route::Wiki { slug } = route
+                    && *slug == this.slug
+                {
+                    this.load_list(cx);
+                    if this.editing.is_none() {
+                        this.load_page(cx);
+                    }
+                }
+            }),
+        ];
         let mut this = Self {
             slug,
             search,
@@ -66,6 +82,7 @@ impl WikiView {
             error: None,
             editing: None,
             notice: None,
+            theirs: None,
             _subs: subs,
         };
         this.load_list(cx);
@@ -134,7 +151,35 @@ impl WikiView {
         );
     }
 
+    /// Reads the page again and then opens the editor on that version, so an edit made elsewhere
+    /// since the page was shown does not come back as a conflict on the first save.
     fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.shown else {
+            return;
+        };
+        let id = s.page.summary.id.clone();
+        let task = nav::store(cx).read(cx).call(
+            "wiki.show",
+            &json!({"id": id}),
+            &CallOptions::default(),
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = task.await;
+            this.update_in(cx, |this, window, cx| {
+                if let Ok(s) = reply.and_then(shown) {
+                    let body = s.page.body.clone();
+                    this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
+                    this.shown = Some(s);
+                }
+                this.open_editor(window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.shown else {
             return;
         };
@@ -145,12 +190,14 @@ impl WikiView {
         text.update(cx, |s, cx| s.focus(window, cx));
         self.editing = Some((draft, text));
         self.notice = None;
+        self.theirs = None;
         cx.notify();
     }
 
     fn cancel_edit(&mut self, cx: &mut Context<Self>) {
         self.editing = None;
         self.notice = None;
+        self.theirs = None;
         cx.notify();
     }
 
@@ -172,12 +219,13 @@ impl WikiView {
             match draft.on_save(reply) {
                 Saved::Ok => {
                     this.editing = None;
+                    this.theirs = None;
                     this.notice = Some("已保存".into());
                     this.load_page(cx);
                 }
                 Saved::Conflict => {
                     this.notice = Some(
-                        "别人刚改过这页。你的文字还在；已拿到最新版本，再点保存会用你的文字覆盖它。"
+                        "别人刚改过这页，他们的版本在下面。你的文字还在；再点保存会用你的文字替换他们的版本。"
                             .into(),
                     );
                     this.rebase(cx);
@@ -193,9 +241,11 @@ impl WikiView {
             return;
         };
         let id = draft.id.clone();
-        Self::call("wiki.show", &json!({"id": id}), cx, |this, reply, _| {
+        Self::call("wiki.show", &json!({"id": id}), cx, |this, reply, cx| {
             if let (Ok(s), Some((draft, _))) = (reply.and_then(shown), &mut this.editing) {
                 draft.rebase(&s.page);
+                let body = s.page.body.clone();
+                this.theirs = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
             }
         });
     }
@@ -239,9 +289,15 @@ impl WikiView {
 
     fn list(&self, cx: &Context<Self>) -> impl IntoElement {
         let open = self.shown.as_ref().map(|s| s.page.summary.id.clone());
+        let searching = !self.search.read(cx).value().trim().is_empty();
         let rows = self.items.iter().enumerate().map(|(i, item)| {
             let p = &item.page;
             let id = p.id.clone();
+            let to = if p.slug.is_empty() {
+                id.clone()
+            } else {
+                p.slug.clone()
+            };
             let label: SharedString = p.title.clone().into();
             let meta = format!("{} · {}", p.kind.label(), author_label(&p.author));
             let tone = if p.superseded() {
@@ -256,14 +312,18 @@ impl WikiView {
                 .px_3()
                 .py_2()
                 .cursor_pointer()
+                // Hover shares the selected fill, so the open page also gets a bar.
+                .border_l_2()
+                .border_color(gpui_kit::transparent_black())
                 .when(open.as_deref() == Some(id.as_str()), |d| {
                     d.bg(Tone::Selected.hsla(cx))
+                        .border_color(Tone::Focus.hsla(cx))
                 })
                 .hover(|d| d.bg(Tone::Selected.hsla(cx)))
                 .on_click(move |_, _, cx| {
                     nav::go(
                         Route::Wiki {
-                            slug: Some(id.clone()),
+                            slug: Some(to.clone()),
                         },
                         cx,
                     );
@@ -297,7 +357,11 @@ impl WikiView {
                             div()
                                 .p_3()
                                 .text_color(Tone::Muted.hsla(cx))
-                                .child("还没有页面"),
+                                .child(if searching {
+                                    "没找到"
+                                } else {
+                                    "还没有页面"
+                                }),
                         )
                     }),
             )
@@ -376,8 +440,27 @@ impl WikiView {
                         .id("wiki-editor")
                         .test_support()
                         .aria_label("编辑正文")
-                        .h(px(360.))
-                        .child(Textarea::new(&t)),
+                        .font_family(crate::ui::mono(cx))
+                        .child(Textarea::new(&t).h(px(360.))),
+                )
+            })
+            .when_some(self.theirs.clone(), |d, theirs| {
+                d.child(
+                    v_flex()
+                        .id("wiki-theirs")
+                        .test_support()
+                        .aria_label("他们的版本")
+                        .gap_1()
+                        .p_3()
+                        .border_1()
+                        .border_color(Tone::Border.hsla(cx))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Tone::Muted.hsla(cx))
+                                .child("他们刚保存的版本"),
+                        )
+                        .child(TextView::new(&theirs)),
                 )
             })
             .when(self.editing.is_none(), |d| {

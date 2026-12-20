@@ -31,7 +31,8 @@ fn answer(method: &str, params: &Value) -> Result<Value, captain_protocol::Capta
         }
         "wiki.show" => {
             let id = params["id"].as_str().unwrap_or_default();
-            let p = if id == W1 {
+            // wiki.show takes an id or a slug (here the title).
+            let p = if id == W1 || id == "旧决定" {
                 page(W1, "旧决定", "superseded")
             } else {
                 page(W2, "新决定", "current")
@@ -63,10 +64,11 @@ fn list_shows_current_pages_first_and_a_click_opens_the_page(cx: &mut TestAppCon
         assert_eq!(w.find(("wiki-row", 1usize)).label(), Some("旧决定"));
     });
     app.window(cx, |w, cx| w.click(("wiki-row", 1usize), cx));
+    // By slug, so the breadcrumb reads as words, not an id.
     assert_eq!(
         app.route(cx),
         Route::Wiki {
-            slug: Some(W1.into())
+            slug: Some("旧决定".into())
         }
     );
     app.window(cx, |w, _| assert!(w.try_find("wiki-superseded").is_some()));
@@ -163,5 +165,56 @@ fn a_crossed_save_keeps_the_text_and_says_so(cx: &mut TestAppContext) {
                 .starts_with("别人刚改过这页")
         );
         assert!(w.try_find("wiki-save").is_some(), "still editing");
+        assert!(
+            w.try_find("wiki-theirs").is_some(),
+            "their version is shown"
+        );
     });
+}
+
+/// The page edited elsewhere (wiki events reach no subscription): `version` 1 until `bump`.
+fn versioned(
+    v: std::rc::Rc<std::cell::Cell<u64>>,
+) -> impl FnMut(&str, &Value) -> Result<Value, captain_protocol::CaptainError> {
+    move |method, params| {
+        let mut out = answer(method, params)?;
+        if method == "wiki.show" {
+            out["page"]["version"] = json!(v.get());
+        }
+        Ok(out)
+    }
+}
+
+#[gpui_kit::test]
+fn a_page_shown_again_or_opened_for_editing_is_read_again(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W2));
+    let v = std::rc::Rc::new(std::cell::Cell::new(1));
+    let answers = versioned(v.clone());
+    cx.update(|cx| app.store.update(cx, |s, _| s.answer_with(answers)));
+    let shows = |app: &support::TestApp, cx: &mut TestAppContext| {
+        app.calls(cx)
+            .iter()
+            .filter(|c| c.method == "wiki.show")
+            .count()
+    };
+    let before = shows(&app, cx);
+    app.go(cx, Route::Home);
+    app.go(
+        cx,
+        Route::Wiki {
+            slug: Some(W2.into()),
+        },
+    );
+    assert_eq!(shows(&app, cx), before + 1, "shown again → read again");
+    // Someone saves version 2 while the page is open: editing starts from it, not from 1.
+    v.set(2);
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    app.window(cx, |w, cx| w.click("wiki-save", cx));
+    let calls = app.calls(cx);
+    let edit = calls
+        .iter()
+        .find(|c| c.method == "wiki.edit")
+        .expect("saved");
+    assert_eq!(edit.params["expectVersion"], json!(2));
 }
