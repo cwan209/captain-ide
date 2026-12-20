@@ -267,7 +267,9 @@ impl TermPane {
         if let Some(bytes) = keys::encode(&press, sh.modes()) {
             sh.send_typed(&bytes);
             drop(sh);
-            cx.stop_propagation();
+            if !shows_ime_the_key(&press) {
+                cx.stop_propagation();
+            }
             cx.notify();
         }
     }
@@ -405,6 +407,16 @@ impl Shared {
 
 /// GPUI's keystroke as our platform-free key press. Option is Alt (Meta), as Claude Code expects
 /// for its Alt shortcuts; typing accented letters with Option goes through the input box.
+/// Shift + Enter is left unhandled after we send it, so GPUI also hands the event to the input
+/// method: an IME that toggles Chinese/English on a lone Shift tap (Sogou) otherwise sees only
+/// Shift go down and up and flips to English after every Shift+Enter newline. With nothing
+/// composing the IME answers with a command selector GPUI drops, so the key is not sent twice.
+/// Shift+Tab stays ours: going on, it would reach the window's focus-previous binding.
+fn shows_ime_the_key(press: &KeyPress) -> bool {
+    let m = press.mods;
+    m.shift && !m.ctrl && !m.alt && !m.cmd && press.key == Key::Enter
+}
+
 fn to_press(ev: &KeyDownEvent) -> Option<KeyPress> {
     let k = &ev.keystroke;
     let m = k.modifiers;
@@ -569,7 +581,9 @@ impl EntityInputHandler for TermPane {
     ) {
         let mut sh = self.shared.borrow_mut();
         sh.marked = None;
-        if !text.is_empty() {
+        // A lone control character is the echo of a key `key_down` already sent and showed the
+        // input method (`shows_ime_the_key`); sending it again would press Enter twice.
+        if !text.is_empty() && !text.chars().all(char::is_control) {
             // Committed input-method text (pinyin → 中文) and plain typing that went through the
             // input method: the program sees it as typed characters.
             sh.send_typed(&keys::paste(text, false));
