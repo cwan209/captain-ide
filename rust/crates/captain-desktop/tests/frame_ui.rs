@@ -114,3 +114,35 @@ fn menu_items_run_by_click_and_by_key(cx: &mut TestAppContext) {
     act(&|w, cx| w.press("enter", cx));
     cx.update(|cx| assert_eq!(row.read(cx).picked, ["stop", "delete"]));
 }
+
+#[gpui_kit::test]
+fn search_box_opens_a_task_and_new_task_has_a_key(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[1], cx);
+    });
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("palette-hit-0").label(),
+            Some("重写登录流程"),
+            "main tasks first"
+        );
+    });
+    app.window(cx, |w, cx| w.input("加重", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("palette-hit-0").label(), Some("加重试"));
+    });
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(app.route(cx), Route::task("t_a"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("palette-hit-0").is_none(), "closed");
+    });
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[0], cx);
+    });
+    assert_eq!(app.route(cx), Route::NewTask);
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[3], cx);
+    });
+    assert_eq!(app.route(cx), Route::Settings);
+}
