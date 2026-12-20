@@ -22,9 +22,9 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     }
 }
 
-/// The left column, once the home line registers it.
+/// The left column (line H).
 pub fn sidebar(_window: &mut Window, cx: &mut App) -> AnyView {
-    cx.new(|_| Placeholder("侧栏".into())).into()
+    cx.new(crate::views::sidebar::view::Sidebar::new).into()
 }
 
 fn title(route: &Route) -> &'static str {

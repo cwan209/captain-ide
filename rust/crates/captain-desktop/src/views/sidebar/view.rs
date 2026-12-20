@@ -1,0 +1,281 @@
+//! The sidebar's GPUI view: Home, Needs you with its red count, the main tasks (the current one
+//! unfolded, #418), "+ 新任务", and Wiki / 连接器 / 归档 at the bottom. A click on a task opens its
+//! page; the triangle folds its tree. The selection follows the page shown, so going to a task
+//! from anywhere unfolds its tree here.
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+};
+
+use super::rows::Rows;
+use super::unseen::Unseen;
+use crate::app::nav::{self, Nav};
+use crate::app::routes::Route;
+use crate::store::Store;
+use crate::ui::tone::Tone;
+use crate::views::status::Status;
+
+#[allow(missing_debug_implementations)] // holds entities
+pub struct Sidebar {
+    store: Entity<Store>,
+    nav: Entity<Nav>,
+    rows: Rows,
+    unseen: Unseen,
+    _subs: Vec<Subscription>,
+}
+
+impl Sidebar {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let (store, nav) = (nav::store(cx), nav::navigator(cx));
+        let subs = vec![
+            cx.observe(&store, |this, store, cx| {
+                this.unseen.update(store.read(cx).data());
+                cx.notify();
+            }),
+            cx.observe(&nav, |this, nav, cx| {
+                if let Route::Task { id, .. } | Route::Tree { id } = nav.read(cx).current().clone()
+                {
+                    this.follow(&id, cx);
+                }
+                cx.notify();
+            }),
+        ];
+        let mut unseen = Unseen::default();
+        unseen.update(store.read(cx).data());
+        Self {
+            store,
+            nav,
+            rows: Rows::default(),
+            unseen,
+            _subs: subs,
+        }
+    }
+
+    /// The page moved to task `id`: select it, unfold its main task, and it is no longer news.
+    fn follow(&mut self, id: &str, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let d = store.data();
+        if d.node(id).is_some() {
+            self.rows.select(d, id);
+            let root = d.root_of(id).to_owned();
+            self.unseen.seen(&root);
+        }
+    }
+
+    /// A row that goes to `to`; `count` is the red number of things waiting.
+    fn entry(
+        id: &'static str,
+        label: &'static str,
+        selected: bool,
+        to: Route,
+        count: usize,
+        cx: &App,
+    ) -> AnyElement {
+        let aria = if count > 0 {
+            format!("{label} {count}")
+        } else {
+            label.to_owned()
+        };
+        h_flex()
+            .id(id)
+            .test_support()
+            .aria_label(SharedString::from(aria))
+            .px_3()
+            .py_1()
+            .gap_2()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|s| s.bg(Tone::Selected.hsla(cx)))
+            .when(selected, |r| r.bg(Tone::Selected.hsla(cx)))
+            .on_click(move |_, _, cx| nav::go(to.clone(), cx))
+            .child(div().flex_1().child(label))
+            .when(count > 0, |r| {
+                // The one red thing here: it waits on the person.
+                r.child(
+                    div()
+                        .text_color(Tone::NeedsYou.hsla(cx))
+                        .child(count.to_string()),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let store = self.store.read(cx);
+        let d = store.data();
+        let mut out = Vec::new();
+        for row in self.rows.rows(d) {
+            let n = row.node;
+            let status = Status::of(d, n);
+            let id = n.id.clone();
+            let fold_id = id.clone();
+            let open_id = id.clone();
+            let mut line = h_flex()
+                .id(SharedString::from(format!("task-{id}")))
+                .test_support()
+                .aria_label(SharedString::from(format!(
+                    "{} · {}",
+                    n.title,
+                    status.label()
+                )))
+                .pl(px(12.
+                    + 14.
+                        * f32::from(
+                            u16::try_from(row.depth).unwrap_or(u16::MAX),
+                        )))
+                .pr_2()
+                .py_1()
+                .gap_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(Tone::Selected.hsla(cx)))
+                .on_click(
+                    cx.listener(move |_, _, _, cx| nav::go(Route::task(open_id.clone()), cx)),
+                );
+            if current == Some(id.as_str()) {
+                line = line.bg(Tone::Selected.hsla(cx));
+            }
+            let triangle = div()
+                .id(SharedString::from(format!("fold-{id}")))
+                .test_support()
+                .aria_label(if row.open { "收起" } else { "展开" })
+                .w(px(12.))
+                .text_color(Tone::Muted.hsla(cx))
+                .when(row.has_children, |t| {
+                    t.child(if row.open { "▾" } else { "▸" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let store = this.store.read(cx);
+                            this.rows.toggle(store.data(), &fold_id);
+                            cx.notify();
+                        }))
+                });
+            line = line
+                .child(triangle)
+                .child(
+                    div()
+                        .w(px(14.))
+                        .text_color(status.tone().hsla(cx))
+                        .child(status.shape()),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(n.title.clone()));
+            if self.unseen.is_new(&id) {
+                line = line.child(
+                    div()
+                        .text_xs()
+                        .px_1()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(Tone::Border.hsla(cx))
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child("新"),
+                );
+            }
+            out.push(line.into_any_element());
+        }
+        out
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let route = self.nav.read(cx).current().clone();
+        let waiting = self.store.read(cx).data().asks().count();
+        let current = match &route {
+            Route::Task { id, .. } | Route::Tree { id } => Some(id.clone()),
+            _ => None,
+        };
+        let home = route == Route::Home;
+        let tasks = self.task_rows(current.as_deref(), cx);
+        let empty = tasks.is_empty();
+        v_flex()
+            .id("sidebar-list")
+            .size_full()
+            .p_2()
+            .gap_1()
+            .bg(Tone::Surface.hsla(cx))
+            .child(Self::entry(
+                "sidebar-home",
+                "主页",
+                home,
+                Route::Home,
+                0,
+                cx,
+            ))
+            .child(Self::entry(
+                "sidebar-needs-you",
+                "等你处理",
+                false,
+                Route::Home,
+                waiting,
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .mt_3()
+                    .px_3()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(div().flex_1().child("任务"))
+                    .child(
+                        div()
+                            .id("sidebar-new")
+                            .test_support()
+                            .aria_label("新任务")
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(Tone::Text.hsla(cx)))
+                            .on_click(|_, _, cx| nav::go(Route::NewTask, cx))
+                            .child("+ 新任务"),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("sidebar-tasks")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(tasks)
+                    .when(empty, |l| {
+                        l.child(
+                            div()
+                                .px_3()
+                                .text_sm()
+                                .text_color(Tone::Muted.hsla(cx))
+                                .child("还没有任务"),
+                        )
+                    }),
+            )
+            .child(
+                v_flex()
+                    .border_t_1()
+                    .border_color(Tone::Border.hsla(cx))
+                    .pt_1()
+                    .child(Self::entry(
+                        "sidebar-wiki",
+                        "Wiki",
+                        matches!(route, Route::Wiki { .. }),
+                        Route::Wiki { slug: None },
+                        0,
+                        cx,
+                    ))
+                    .child(Self::entry(
+                        "sidebar-connectors",
+                        "连接器",
+                        route == Route::Connectors,
+                        Route::Connectors,
+                        0,
+                        cx,
+                    ))
+                    .child(Self::entry(
+                        "sidebar-archive",
+                        "归档",
+                        route == Route::Archive,
+                        Route::Archive,
+                        0,
+                        cx,
+                    )),
+            )
+    }
+}
