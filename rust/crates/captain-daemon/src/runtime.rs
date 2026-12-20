@@ -18,6 +18,7 @@ use crate::events::{EventLog, MemoryEventLog};
 use crate::permissions::{ScopeLookup, TaskRef};
 use crate::run_control::{NoRuns, RunControl};
 use crate::terminal::{NoTerminals, TerminalHost};
+use crate::tokens::ExternalTokens;
 use crate::web::WebPorts;
 
 /// The startup phase (TECH_DESIGN §7.2), as `system.status` reports it.
@@ -41,6 +42,8 @@ pub struct Runtime {
     pub clock: Clock,
     pub bus: Bus,
     pub user_key: UserKey,
+    /// External tokens (§22.3), checked at hello and by the MCP endpoint.
+    pub tokens: ExternalTokens,
     /// Cancelled when the daemon starts to shut down; long-running domain tasks select on it.
     pub shutdown: CancellationToken,
     pub started_at: String,
@@ -110,10 +113,12 @@ impl Runtime {
     pub fn with_key(config: DaemonConfig, clock: Clock, user_key: UserKey) -> Arc<Self> {
         let (phase, _) = watch::channel(Phase::Starting);
         let started_at = clock.now_iso();
+        let tokens = ExternalTokens::new(config.home.join("tokens.json"), clock.clone());
         Arc::new(Self {
             config,
             clock,
             bus: Bus::new(),
+            tokens,
             user_key,
             shutdown: CancellationToken::new(),
             started_at,

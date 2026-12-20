@@ -23,6 +23,7 @@ pub mod supervisor;
 pub mod terminal;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod tokens;
 pub mod web;
 
 pub use caller::{Caller, CallerRun};
