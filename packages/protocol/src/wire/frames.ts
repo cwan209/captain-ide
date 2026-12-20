@@ -69,6 +69,16 @@ export const AttachSchema = z.object({
   runId: RunIdSchema,
   cols: z.int().min(1).max(1000),
   rows: z.int().min(1).max(1000),
+  /**
+   * Since 1.26.0. Bytes of output the daemon may send before the client grants more (`credit`
+   * frames). A client that runs out gets no backlog: when it grants again it gets a fresh
+   * `snapshot`. Without it the connection is unmetered (and a slow client is `lagged` off).
+   */
+  credit: z
+    .int()
+    .min(1)
+    .max(64 * 1024 * 1024)
+    .optional(),
 });
 
 export const ClientFrameSchema = z.discriminatedUnion('t', [

@@ -15,6 +15,9 @@ pub trait TerminalClient: Send {
     fn input(&self, bytes: &[u8]);
     /// The pty takes the smallest size among attached clients (tmux's default).
     fn resize(&self, cols: u16, rows: u16);
+    /// Calls `emit` with the screen as ANSI and its size, under the lock output is fanned out
+    /// under: a credit client's fresh snapshot (`server/credit.rs`).
+    fn resync(&self, emit: &mut dyn FnMut(&str, u16, u16));
 }
 
 pub struct Attached {

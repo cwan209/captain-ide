@@ -7,6 +7,7 @@
 1.15.0（12/17）：加 `plan.check`、`plan.finding`、`plan.checked`（人拆的计划由只读 reviewer 检查，#109，TECH_DESIGN §12）。
 1.16.0（12/17）：`plan.finding` 的 kind 加 `order`（计划正文或 brief 写了先后顺序，但没有依赖保证，#109 跟进）。
 1.17.0（12/17）：`task.delete` 结果加可选 `repo`、`dir`（dry-run 显示树在哪个仓库或目录，#183）。
+1.26.0（12/20）：`attach` 加可选 `credit`，终端帧加 `credit`(8)：客户端按解析进度还额度，额度用完 daemon 不再排队输出，还额度后只发一个最新的 `snapshot`（桌面版慢面板只看最新画面）。
 
 ## 冻结的范围
 
