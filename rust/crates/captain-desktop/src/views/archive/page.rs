@@ -78,6 +78,8 @@ impl ArchivePage {
     }
 
     fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        // The last result belongs to the last action; leaving it up read as this one's (Mac mini).
+        self.state.notice = None;
         let title = |p: &Self, id: &str| p.state.title(id);
         let (method, params, opts, ok) = match &act {
             Act::Restore(id) => (
