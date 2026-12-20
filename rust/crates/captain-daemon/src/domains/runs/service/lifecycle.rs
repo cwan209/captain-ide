@@ -56,17 +56,22 @@ impl Runs {
         }
         self.close_stale_permissions(run_id, "the run ended", None);
         // "This run is stuck" means nothing once it has ended; left open it would sit in Needs
-        // you for good (#149). Nor does a message it could not be given (12/17).
-        let stale: Vec<Ask> =
-            self.store
-                .query(|c| {
-                    let mut v = c.ask_open_stuck_of_run(run_id)?;
-                    v.extend(c.ask_open_of_run(run_id)?.into_iter().filter(|a| {
-                        a.kind == AskKind::Question && a.body.starts_with(NOT_DELIVERED)
-                    }));
-                    Ok(v)
-                })
-                .unwrap_or_default();
+        // you for good (#149). Nor does a message it could not be given (12/17), nor a question
+        // the run itself asked: an answer is only ever sent to that run (desktop dogfood #638). A
+        // run started again in its place (trust, failed resume) may still want its answers.
+        let own = format!("run:{run_id}");
+        let replaced = retry.is_some() || resuming.is_some();
+        let stale: Vec<Ask> = self
+            .store
+            .query(|c| {
+                let mut v = c.ask_open_stuck_of_run(run_id)?;
+                v.extend(c.ask_open_of_run(run_id)?.into_iter().filter(|a| {
+                    a.kind == AskKind::Question
+                        && (a.body.starts_with(NOT_DELIVERED) || (a.author == own && !replaced))
+                }));
+                Ok(v)
+            })
+            .unwrap_or_default();
         for a in stale {
             self.dismiss(&a.id, "the run ended");
         }
