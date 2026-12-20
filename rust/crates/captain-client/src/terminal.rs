@@ -9,7 +9,7 @@ use std::thread;
 
 use captain_protocol::frame::{FrameDecoder, encode_frame};
 use captain_protocol::terminal::{
-    TerminalFrameDecoder, TerminalFrameType, encode_resize, encode_terminal_frame,
+    TerminalFrameDecoder, TerminalFrameType, encode_credit, encode_resize, encode_terminal_frame,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
@@ -36,6 +36,8 @@ pub enum TermEvent {
 struct State {
     writer: Option<UnixStream>,
     size: (u16, u16),
+    /// Credit flow control's window (protocol 1.26.0): `None` is unmetered.
+    credit: Option<u32>,
     closed: bool,
 }
 
@@ -67,10 +69,24 @@ impl TerminalConnection {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Receiver<TermEvent>), CaptainError> {
+        Self::attach_metered(opts, run_id, cols, rows, None)
+    }
+
+    /// Like `attach`, with credit flow control: the daemon sends at most `credit` bytes ahead of
+    /// what the caller has [`grant`](Self::grant)ed back, and a caller that fell behind gets a
+    /// fresh `Snapshot` instead of the backlog. For a client that parses slower than it reads.
+    pub fn attach_metered(
+        opts: &ClientOptions,
+        run_id: &str,
+        cols: u16,
+        rows: u16,
+        credit: Option<u32>,
+    ) -> Result<(Self, Receiver<TermEvent>), CaptainError> {
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State {
             writer: None,
             size: (cols, rows),
+            credit,
             closed: false,
         }));
         let reader = connect_once(opts, run_id, &state)?;
@@ -86,6 +102,17 @@ impl TerminalConnection {
 
     pub fn input(&self, bytes: &[u8]) {
         self.write(&encode_terminal_frame(TerminalFrameType::Input, bytes));
+    }
+
+    /// Bytes of `Output`, or of a `Snapshot`'s `data`, the caller has finished with. A no-op on
+    /// an unmetered connection. After a re-attach (`lagged`) the daemon starts from a full window
+    /// again, so a grant for the old connection's bytes overshoots once, by at most a window.
+    pub fn grant(&self, bytes: usize) {
+        if lock(&self.state).credit.is_none() || bytes == 0 {
+            return;
+        }
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        self.write(&Ok(encode_credit(bytes)));
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -125,11 +152,16 @@ fn connect_once(
     state: &Arc<Mutex<State>>,
 ) -> Result<(UnixStream, Vec<u8>), CaptainError> {
     let mut stream = open_socket(opts)?;
-    let size = lock(state).size;
+    let (size, credit) = {
+        let st = lock(state);
+        (st.size, st.credit)
+    };
+    let mut attach = json!({"t": "attach", "runId": run_id, "cols": size.0, "rows": size.1});
+    if let Some(c) = credit {
+        attach["credit"] = json!(c);
+    }
     let mut out = encode_frame(&opts.hello("terminal"))?;
-    out.extend(encode_frame(
-        &json!({"t": "attach", "runId": run_id, "cols": size.0, "rows": size.1}),
-    )?);
+    out.extend(encode_frame(&attach)?);
     stream
         .write_all(&out)
         .map_err(|_| CaptainError::new(ErrorCode::DaemonUnavailable, "lost the connection"))?;
@@ -244,7 +276,8 @@ fn read_attached(
                     }
                     TerminalFrameType::Detach
                     | TerminalFrameType::Input
-                    | TerminalFrameType::Resize => {}
+                    | TerminalFrameType::Resize
+                    | TerminalFrameType::Credit => {}
                 }
             }
         }

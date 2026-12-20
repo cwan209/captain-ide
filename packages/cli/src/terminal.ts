@@ -142,6 +142,7 @@ export function openTerminal(opts: TerminalClientOptions): TerminalClient {
             case 'detach':
             case 'input':
             case 'resize':
+            case 'credit':
               break;
           }
         }
