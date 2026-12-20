@@ -364,3 +364,33 @@ fn briefs_carry_linked_pages_and_fence_what_agents_wrote() {
     let plain = c.task_brief(&other).unwrap();
     assert!(!plain.brief.contains("## Wiki"));
 }
+
+#[test]
+fn chinese_search_finds_words_written_apart_and_ranks_the_exact_phrase_first() {
+    let mut c = Core::open_in_memory().unwrap();
+    let mut add = |title: &str, body: &str| {
+        c.wiki_create(&user(), &page("research", title, body))
+            .unwrap()
+            .result
+            .page
+            .id
+    };
+    let exact = add("Greeting", "先写一段中文问候，再写英文。");
+    let apart = add("Apart", "这里有一句中文的问候语。");
+    let scattered = add("Scattered", "问一下：中文版本什么时候候选？");
+    let only = add("Only", "这页只写了中文。");
+    let hits = c.wiki_search("中文问候", None).unwrap();
+    let ids: Vec<&str> = hits.iter().map(|h| h.page.id.as_str()).collect();
+    // Exact phrase first, then by adjacent pairs kept: 中文+问候 (2) before 中文 (1).
+    assert_eq!(ids, [exact.as_str(), apart.as_str(), scattered.as_str()]);
+    assert!(!ids.contains(&only.as_str()));
+    assert!(
+        hits[1].snippet.contains("中文的问候"),
+        "{}",
+        hits[1].snippet
+    );
+    assert!(hits[1].page.body.is_empty());
+    assert_eq!(c.wiki_search("中文问候", Some(2)).unwrap().len(), 2);
+    // Without a CJK run, nothing loosens.
+    assert!(c.wiki_search("Greeting Only", None).unwrap().is_empty());
+}
