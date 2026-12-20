@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::clock::Clock;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
+pub use backend::ProgramStatus;
 pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
 use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
 
@@ -50,6 +51,8 @@ pub trait SupervisorHooks: Send + Sync {
     fn exited(&self, run_id: &str, info: ExitInfo);
     /// The person submitted a line in a taken-over terminal (#343, #344).
     fn typed(&self, _run_id: &str, _line: String) {}
+    /// The agent reported its own status over OSC 7501.
+    fn program_status(&self, _run_id: &str, _status: ProgramStatus) {}
 }
 
 /// Claude's workspace trust (runs/trust.ts): whether a run in `dir` would stop at the trust
@@ -508,13 +511,13 @@ impl Supervisor {
                     Some(bytes) => {
                         let _ = log.write_all(&bytes).await;
                         kf.offset += bytes.len() as u64;
-                        let replies = {
+                        let (replies, status) = {
                             let mut v = lock(&m.view);
                             let replies = v.screen.write(&bytes);
                             for (sink, _) in v.sinks.values() {
                                 sink.output(&bytes);
                             }
-                            replies
+                            (replies, v.screen.take_status())
                         };
                         if !replies.is_empty()
                             && let Io::Pty(p) = &m.io
@@ -522,6 +525,9 @@ impl Supervisor {
                             let _ = p.write(&replies);
                         }
                         self.opts.hooks.screen_changed(&m.run_id);
+                        for s in status {
+                            self.opts.hooks.program_status(&m.run_id, s);
+                        }
                     }
                     None => out_open = false,
                 },
