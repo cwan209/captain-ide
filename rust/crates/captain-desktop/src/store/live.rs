@@ -119,6 +119,8 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
     let mut data = Data::default();
     let mut failures = 0;
     let mut tried_start = false;
+    // Kept on screen while still offline: the next retry's ENOENT would otherwise hide it.
+    let mut start_failed: Option<String> = None;
     loop {
         match session(env, tx, shared, &mut data) {
             Ok(()) => return, // the app went away
@@ -127,13 +129,20 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
                 // A session that got connected starts the backoff over.
                 if data.connected {
                     failures = 0;
+                    start_failed = None;
                 }
-                let mut message = e.body.message.clone();
+                let mut message = start_failed.as_ref().map_or_else(
+                    || e.body.message.clone(),
+                    |why| format!("{why}（{}）", e.body.message),
+                );
                 if !tried_start && super::start::should_start(env, &e) {
                     tried_start = true;
                     message = match super::start::start_daemon(env) {
                         Ok(()) => "正在启动 captaind…".to_owned(),
-                        Err(why) => why,
+                        Err(why) => {
+                            start_failed = Some(why.clone());
+                            why
+                        }
                     };
                 }
                 let changed = data.connected || data.error.as_deref() != Some(&message);
