@@ -6,11 +6,15 @@ pub mod diff;
 pub mod labels;
 pub mod launch;
 pub mod model;
+mod reply;
 pub mod req;
+pub mod state;
 
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
 mod req_tests;
+#[cfg(test)]
+mod state_tests;
 #[cfg(test)]
 mod tests;
