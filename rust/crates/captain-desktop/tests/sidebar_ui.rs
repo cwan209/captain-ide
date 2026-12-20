@@ -1,0 +1,61 @@
+//! Headless tests of the sidebar (line H) in the real frame on a fake store.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use captain_desktop::app::routes::Route;
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+
+#[gpui_kit::test]
+fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes
+        .push(support::node("t_other", None, "整理文档", "todo"));
+    data.nodes
+        .push(support::node("t_o1", Some("t_other"), "改 README", "todo"));
+    let app = support::open(cx, data);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("sidebar-needs-you").label(), Some("等你处理 1"));
+        // The first main task is current before any pick: its subtasks show, the other's don't.
+        assert_eq!(w.find("task-t_a").label(), Some("加重试 · 等你处理"));
+        assert!(w.try_find("task-t_b").is_some());
+        assert!(w.try_find("task-t_o1").is_none());
+    });
+    // Opening the other main task folds the first back up and unfolds the other.
+    app.window(cx, |w, cx| w.click("task-t_other", cx));
+    assert_eq!(app.route(cx), Route::task("t_other"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-t_a").is_none());
+        assert!(w.try_find("task-t_o1").is_some());
+    });
+    // The triangle folds without leaving the page.
+    app.window(cx, |w, cx| w.click("fold-t_other", cx));
+    assert_eq!(app.route(cx), Route::task("t_other"));
+    app.window(cx, |w, _| assert!(w.try_find("task-t_o1").is_none()));
+    // A page reached from elsewhere unfolds its tree here too.
+    app.go(cx, Route::task("t_b"));
+    app.window(cx, |w, _| assert!(w.try_find("task-t_a").is_some()));
+}
+
+#[gpui_kit::test]
+fn entries_go_to_their_pages(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    for (id, to) in [
+        ("sidebar-new", Route::NewTask),
+        ("sidebar-wiki", Route::Wiki { slug: None }),
+        ("sidebar-connectors", Route::Connectors),
+        ("sidebar-archive", Route::Archive),
+        ("sidebar-needs-you", Route::Home),
+    ] {
+        app.window(cx, |w, cx| w.click(id, cx));
+        assert_eq!(app.route(cx), to, "{id}");
+    }
+    let mut d = support::sample();
+    d.loose_asks.clear();
+    app.set_data(cx, d);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("sidebar-needs-you").label(), Some("等你处理"));
+    });
+}
