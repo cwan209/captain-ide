@@ -6,12 +6,13 @@
 
 use std::path::Path;
 
-use captain_core::domains::tasks::{TaskPatch, UpdateParams};
+use captain_core::domains::tasks::{ApproveParams, TaskPatch, UpdateParams};
 use captain_core::domains::trials::TrialFull;
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::domains::worktrees::DropCommitsParams;
 use captain_core::{
-    AskKind, CreateAskParams, TaskIntent, TrialCommands, TrialState, VerdictResult, VerdictStage,
+    AskKind, CreateAskParams, TaskIntent, TaskPhase, TrialCommands, TrialState, VerdictResult,
+    VerdictStage,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 
@@ -181,7 +182,13 @@ pub async fn carry_on(
         store.command_as("system", |c, ctx| c.verdict_record(ctx, &v))?;
         TaskIntent::Todo
     };
-    if matches!(task.intent, TaskIntent::Cancelled) || task.intent == intent {
+    if matches!(task.intent, TaskIntent::Cancelled) {
+        return Ok(task.intent);
+    }
+    if task.intent == intent {
+        if intent == TaskIntent::Done {
+            out_of_draft(store, task_id)?;
+        }
         return Ok(task.intent);
     }
     if intent == TaskIntent::Todo && task.intent != TaskIntent::Done {
@@ -196,7 +203,31 @@ pub async fn carry_on(
         },
     };
     store.command_as("system", |c, ctx| c.task_update(ctx, &p))?;
+    if intent == TaskIntent::Done {
+        out_of_draft(store, task_id)?;
+    }
     Ok(intent)
+}
+
+/// A picked pass is the person's decision on the work, so a draft task it finishes is no plan
+/// any more: approved, or it shows as a draft though done (desktop acceptance 12/20, line E).
+/// A task inside a draft tree stays the tree's: that plan is approved as a whole.
+fn out_of_draft(store: &Store, task_id: &str) -> Result<(), CaptainError> {
+    let task = store.query(|c| c.task_get(task_id))?.task.task;
+    if task.phase != TaskPhase::Draft {
+        return Ok(());
+    }
+    if let Some(parent) = task.parent_id.as_deref()
+        && store.query(|c| c.task_get(parent))?.task.task.phase == TaskPhase::Draft
+    {
+        return Ok(());
+    }
+    let p = ApproveParams {
+        id: task.id.clone(),
+        expect_version: task.version,
+    };
+    store.command_as("system", |c, ctx| c.plan_approve(ctx, &p))?;
+    Ok(())
 }
 
 /// The pick stood but the task did not move on from it (12/20: only a log line said so, and the
