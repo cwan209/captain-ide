@@ -48,6 +48,10 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
         v.state = "exited".into();
     }
     assert_eq!(Status::of(&d, &leaf), Status::Idle);
+    let (id, mut check) = run("r_p", "leaf", "verifier", "working");
+    check.purpose = Some("plan_check".into());
+    d.runs.insert(id, check);
+    assert_eq!(Status::of(&d, &leaf), Status::PlanCheck);
     let mut option = node("o", "todo", 0);
     option.is_option = true;
     assert_eq!(Status::of(&d, &option), Status::Option);
@@ -64,8 +68,8 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
 fn only_needs_you_is_red_and_only_done_is_green() {
     use Status::*;
     let all = [
-        NeedsYou, Running, Idle, Verifying, Failed, Blocked, Draft, Todo, Done, Cancelled, Option,
-        Archived,
+        NeedsYou, Running, Idle, Verifying, PlanCheck, Failed, Blocked, Draft, Todo, Done,
+        Cancelled, Option, Archived,
     ];
     for s in all {
         let want = match s {

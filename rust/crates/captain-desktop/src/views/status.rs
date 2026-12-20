@@ -18,6 +18,7 @@ pub enum Status {
     Running,
     Idle,
     Verifying,
+    PlanCheck,
     Failed,
     Blocked,
     Draft,
@@ -30,7 +31,7 @@ pub enum Status {
 
 impl Status {
     /// The order is the TUI's `icon_of`: an open ask wins, then a plan option, then a live
-    /// verifier or plan check, then an idle leaf, then the daemon's display state.
+    /// plan check or verifier, then an idle leaf, then the daemon's display state.
     #[must_use]
     pub fn of(d: &Data, n: &Node) -> Self {
         if d.asks()
@@ -41,10 +42,19 @@ impl Status {
         if n.is_option && n.archived_at.is_none() {
             return Self::Option;
         }
-        if d.runs
-            .values()
-            .any(|r| r.task_id.as_deref() == Some(n.id.as_str()) && r.role == "verifier" && live(r))
-        {
+        let checking = |plan: bool| {
+            d.runs.values().any(|r| {
+                r.task_id.as_deref() == Some(n.id.as_str())
+                    && r.role == "verifier"
+                    && (r.purpose.as_deref() == Some("plan_check")) == plan
+                    && live(r)
+            })
+        };
+        // A plan check reads a split, not finished work: the TUI's detail keeps them apart.
+        if checking(true) {
+            return Self::PlanCheck;
+        }
+        if checking(false) {
             return Self::Verifying;
         }
         match n.display_state.as_str() {
@@ -81,6 +91,7 @@ impl Status {
             Self::Running => "●",
             Self::Idle => "◐",
             Self::Verifying => "◎",
+            Self::PlanCheck => "◈",
             Self::Failed => "✕",
             Self::Blocked => "◷",
             Self::Draft => "◌",
@@ -99,6 +110,7 @@ impl Status {
             Self::Running => "进行中",
             Self::Idle => "等输入",
             Self::Verifying => "验收中",
+            Self::PlanCheck => "计划检查中",
             Self::Failed => "失败",
             Self::Blocked => "等待中",
             Self::Draft => "草稿",
