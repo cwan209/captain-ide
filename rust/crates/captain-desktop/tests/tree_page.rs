@@ -39,7 +39,7 @@ fn the_task_menu_runs_its_calls_and_says_what_happened(cx: &mut TestAppContext) 
     );
     app.window(cx, |_, _| {});
     app.window(cx, |w, cx| w.right_click("node-t_b", cx));
-    app.window(cx, |w, cx| support::click_label(w, "启动 run", cx));
+    app.window(cx, |w, cx| support::click_label(w, "启动运行", cx));
     let calls = app.calls(cx);
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0].method, "run.start");

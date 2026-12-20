@@ -72,7 +72,7 @@ impl Sequence {
 /// The failure in the person's words: what was being done, then the daemon's reason.
 fn failure(call: &Call, msg: &str) -> String {
     let what = match call.method {
-        "run.stop" => "停不下 run",
+        "run.stop" => "停不下运行",
         "run.start" => "启动不了",
         "task.update" => "改不了",
         "task.delete" => "删不了",

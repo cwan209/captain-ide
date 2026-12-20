@@ -58,8 +58,8 @@ impl Item {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Start => "启动 run",
-            Self::Stop => "停止 run",
+            Self::Start => "启动运行",
+            Self::Stop => "停止运行",
             Self::Rerun => "换模型重跑…",
             Self::Verify => "验收（跑 verifier）",
             Self::Child => "加子任务…",
