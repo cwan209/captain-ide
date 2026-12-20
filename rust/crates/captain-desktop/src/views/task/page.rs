@@ -78,6 +78,10 @@ pub struct TaskPage {
     store: Entity<Store>,
     root: String,
     tab: TaskTab,
+    /// The person archived this tree from here: once it leaves the store, go to the archive.
+    archived: bool,
+    /// The store has had the tree: a task just made may not be in it yet.
+    seen: bool,
     tree: Entity<TreeList>,
     links: Entity<LinksPanel>,
     pane: Option<Pane>,
@@ -132,6 +136,8 @@ impl TaskPage {
         let mut page = Self {
             store,
             root,
+            archived: false,
+            seen: false,
             tab,
             tree,
             links,
@@ -152,6 +158,18 @@ impl TaskPage {
 
     fn data_changed(&mut self, cx: &mut Context<Self>) {
         let data = Rc::new(self.store.read(cx).data().clone());
+        // `task.tree` leaves archived and deleted trees out: a page left on one would be empty.
+        let here = data.node(&self.root).is_some();
+        if self.seen && !here {
+            let to = if self.archived {
+                Route::Archive
+            } else {
+                Route::Home
+            };
+            cx.defer(move |cx| nav::go(to, cx));
+            return;
+        }
+        self.seen |= here;
         self.tree
             .update(cx, |t, cx| t.set_data(Rc::clone(&data), cx));
         self.follow_run(cx);
@@ -304,6 +322,9 @@ impl TaskPage {
         let send: Send = Rc::new(move |calls, _, cx| {
             let _ = page.update(cx, |p, cx| p.run_calls(calls, cx));
         });
+        if n.id == self.root && matches!(item, Item::Archive | Item::ArchiveForce) {
+            self.archived = true;
+        }
         match action(&data, &n, item) {
             Action::Calls(calls) => self.run_calls(calls, cx),
             Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),

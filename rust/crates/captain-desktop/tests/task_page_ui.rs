@@ -106,3 +106,27 @@ fn ended_run_replays_and_refuses_input(cx: &mut TestAppContext) {
     });
     assert!(!app.calls(cx).iter().any(|c| c.method == "run.send"));
 }
+
+#[gpui_kit::test]
+fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_a");
+    // Archived or deleted elsewhere: `task.tree` no longer has the main task.
+    let mut data = support::sample();
+    data.nodes.clear();
+    app.set_data(cx, data);
+    assert_eq!(app.route(cx), Route::Home);
+}
+
+#[gpui_kit::test]
+fn archiving_the_tree_here_goes_to_the_archive(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_root");
+    app.window(cx, |w, cx| w.right_click("task-row-t_root", cx));
+    app.window(cx, |w, cx| support::click_label(w, "归档…", cx));
+    // It asks first; enter confirms.
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert!(app.calls(cx).iter().any(|c| c.method == "task.archive"));
+    let mut data = support::sample();
+    data.nodes.clear();
+    app.set_data(cx, data);
+    assert_eq!(app.route(cx), Route::Archive);
+}
