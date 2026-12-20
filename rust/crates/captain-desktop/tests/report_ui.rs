@@ -1,0 +1,61 @@
+//! Headless UI test of the 报告 tab: `task.report` read through a fake store and drawn as lanes.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use captain_desktop::store::{Store, model::Data};
+use captain_desktop::views::report::page::ReportTab;
+use gpui_kit::{
+    AppContext as _, Context, TestAppContext, base::Root, px, size, test::TestWindowExt as _,
+};
+use serde_json::json;
+
+fn report() -> serde_json::Value {
+    json!({"rootId": "t_a", "generatedAt": "2026-12-19T07:50:00.000Z",
+      "tasks": [{"id": "t_a", "depth": 0, "title": "暗色模式",
+                 "subtree": {"llmMs": 60_000, "toolMs": 60_000, "costUsd": 0.2, "runs": 1}}],
+      "runs": [{"runId": "r_1", "taskId": "t_a", "role": "worker", "model": "sonnet",
+        "state": "exited", "createdAt": "2026-12-19T07:40:00.000Z", "endedAt": "2026-12-19T07:42:00.000Z",
+        "segments": [
+          {"kind": "llm", "start": "2026-12-19T07:40:00.000Z", "end": "2026-12-19T07:41:00.000Z", "ms": 60_000, "label": "→ Read"},
+          {"kind": "tool", "start": "2026-12-19T07:41:00.000Z", "end": "2026-12-19T07:42:00.000Z", "ms": 60_000, "label": "pnpm test", "tool": "Bash", "ok": false}]}],
+      "hints": []})
+}
+
+#[gpui_kit::test]
+fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let store = cx.new(|_| {
+        let mut s = Store::fake(Data::default());
+        s.answer_with(|method, params| {
+            assert_eq!((method, params), ("task.report", &json!({"id": "t_a"})));
+            Ok(report())
+        });
+        s
+    });
+    let mut tab = None;
+    let st = store.clone();
+    let window = cx.open_window(
+        size(px(1100.), px(600.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| ReportTab::new(st, cx));
+            tab = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let tab = tab.expect("built");
+    cx.update(|cx| tab.update(cx, |t, cx| t.open("t_a", cx)));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("lane-0").label(),
+            Some("暗色模式 worker · sonnet 已结束")
+        );
+        assert_eq!(
+            window.find("bar-0-1").label(),
+            Some("🔧 脚本·工具 · 1m00s · Bash pnpm test · ✗ 这一步失败了")
+        );
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(store.read(cx).fake_calls().len(), 1));
+}
