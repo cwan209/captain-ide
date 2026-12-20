@@ -8,11 +8,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
-    Window, div, px,
+    AnyElement, App, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 
 use super::card::{self, Act, Card, Send, TextKind};
+use super::keys::{self, Press};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -35,6 +36,11 @@ pub struct Cards {
     typing: Option<Typing>,
     /// How the last call went: the text, and whether it failed.
     notice: Option<(String, bool)>,
+    focus: FocusHandle,
+    /// The card the keys act on; the first one when `None` or gone.
+    current: Option<String>,
+    /// A `twice` key pressed once, on this card.
+    armed: Option<(String, char)>,
     _subs: Vec<Subscription>,
 }
 
@@ -47,6 +53,9 @@ impl Cards {
             only_root,
             typing: None,
             notice: None,
+            focus: cx.focus_handle(),
+            current: None,
+            armed: None,
             _subs: subs,
         }
     }
@@ -89,6 +98,40 @@ impl Cards {
             ),
             Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
         }
+    }
+
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.function || self.typing.is_some() {
+            return;
+        }
+        let cards = self.cards(cx);
+        match keys::press(
+            &cards,
+            self.current.as_deref(),
+            self.armed.as_ref(),
+            &ev.keystroke.key,
+        ) {
+            Press::Ignore => return,
+            Press::Next(id) => {
+                self.current = Some(id);
+                self.armed = None;
+            }
+            Press::Arm { ask_id, key } => {
+                self.notice = Some((format!("再按一次 {} 确认", key.to_ascii_uppercase()), false));
+                self.armed = Some((ask_id, key));
+            }
+            Press::Run { card, button } => {
+                self.armed = None;
+                if let Some(c) = cards.get(card)
+                    && let Some(b) = c.buttons.get(button)
+                {
+                    self.act(c, &b.act.clone(), window, cx);
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn send(&mut self, send: Send, then: Option<Route>, cx: &mut Context<Self>) {
@@ -164,8 +207,9 @@ impl Cards {
         cx.notify();
     }
 
-    fn card_element(&self, c: Card, cx: &mut Context<Self>) -> AnyElement {
+    fn card_element(&self, c: Card, current: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = c.ask_id.clone();
+        let pick = id.clone();
         let mut path = c.path.clone();
         path.push(c.title.clone());
         let mut buttons = h_flex().gap_2().pt_1();
@@ -215,7 +259,20 @@ impl Cards {
             .border_l(px(3.))
             // The card's edge is red: it waits on the person.
             .border_color(Tone::NeedsYou.hsla(cx))
-            .bg(Tone::Surface.hsla(cx))
+            .bg(if current {
+                Tone::Selected
+            } else {
+                Tone::Surface
+            }
+            .hsla(cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.current = Some(pick.clone());
+                // A button under the card may have just opened (and focused) an input.
+                if this.typing.is_none() {
+                    window.focus(&this.focus, cx);
+                }
+                cx.notify();
+            }))
             .child(
                 h_flex()
                     .gap_2()
@@ -250,12 +307,20 @@ impl Render for Cards {
                 .child(text)
         });
         let empty = cards.is_empty();
+        let at = self
+            .current
+            .as_deref()
+            .and_then(|c| cards.iter().position(|x| x.ask_id == c))
+            .unwrap_or(0);
         let elements: Vec<AnyElement> = cards
             .into_iter()
-            .map(|c| self.card_element(c, cx))
+            .enumerate()
+            .map(|(i, c)| self.card_element(c, i == at, cx))
             .collect();
         v_flex()
             .id("asks")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
             .gap_2()
             .children(notice)
             .children(elements)
@@ -270,5 +335,11 @@ impl Render for Cards {
                         .child("没有等你处理的事"),
                 )
             })
+    }
+}
+
+impl Focusable for Cards {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }

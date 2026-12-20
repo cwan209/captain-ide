@@ -108,6 +108,7 @@ impl PlanPage {
             .id("plan-column")
             .w(px(340.))
             .h_full()
+            .overflow_y_scroll()
             .p_4()
             .gap_3()
             .border_l_1()
