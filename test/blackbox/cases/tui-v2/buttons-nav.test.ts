@@ -36,6 +36,10 @@ async function goHome(p: PtyCapi, key: string): Promise<void> {
       return;
     } catch (e) {
       if (Date.now() > end) throw e;
+      // A retry means the key was lost: say so in the CI log, with the screen it hit.
+      process.stderr.write(
+        `goHome: ${JSON.stringify(key)} did not reach Home; retrying. Screen:\n${p.screen()}\n`,
+      );
     }
   }
 }

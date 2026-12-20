@@ -127,8 +127,8 @@ impl Item {
             Self::Brief => "改 brief…",
             Self::Acceptance => "改验收标准…",
             Self::Model => "改模型…",
-            Self::Move => "移到别的任务下（M）",
-            Self::Dep => "设依赖：它先做（b）",
+            Self::Move => "移到别的任务下",
+            Self::Dep => "设依赖：它先做",
             Self::Archive => "归档…",
             Self::Delete => "删除…",
             Self::ArchiveForce => "归档，丢弃没提交的改动…",
@@ -247,6 +247,7 @@ mod diagram;
 mod draw;
 mod edit;
 mod helpers;
+mod keys;
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
 mod tests;
@@ -284,6 +285,7 @@ impl TreeView {
             .map_or(Effect::None, |(_, n)| Effect::Select(n.id.clone()))
     }
 
+    /// In groups (see `Item::group`): everyday first, what throws work away last.
     fn items(d: &Data, n: &Node) -> Vec<Item> {
         let closed = matches!(n.intent.as_str(), "done" | "cancelled");
         let mut out = Vec::new();
@@ -292,30 +294,26 @@ impl TreeView {
         } else if !closed {
             out.push(Item::Start);
         }
-        out.push(Item::Rerun);
-        if closed {
-            out.push(Item::Reopen);
-        } else {
-            out.push(Item::Done);
-            out.push(Item::Cancel);
-            if n.intent != "blocked" {
-                out.push(Item::Blocked);
-            }
-        }
+        out.extend([Item::Verify, Item::Child, Item::Eval]);
         out.extend([
-            Item::Verify,
-            Item::Eval,
-            Item::Child,
             Item::Rename,
             Item::Brief,
             Item::Acceptance,
             Item::Model,
             Item::Move,
             Item::Dep,
-            Item::Archive,
-            Item::ArchiveForce,
-            Item::Delete,
         ]);
+        if closed {
+            out.push(Item::Reopen);
+        } else {
+            out.push(Item::Done);
+            if n.intent != "blocked" {
+                out.push(Item::Blocked);
+            }
+            out.push(Item::Cancel);
+        }
+        out.push(Item::Rerun);
+        out.extend([Item::Archive, Item::ArchiveForce, Item::Delete]);
         if n.phase == "draft" {
             out.retain(|i| !i.draft_hidden());
         }

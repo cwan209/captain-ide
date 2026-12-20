@@ -1675,9 +1675,10 @@ impl Server {
                 .find(|(pre, _)| tag.starts_with(pre.as_str()))
         });
         if let Some((_, name)) = named {
-            // Cyan = where the keys go, as the focused border; green is kept for success.
+            // Cyan = where the keys go, as the focused border; green is kept for success. Black
+            // from the 256 cube: bold turns palette black into grey on many terminals.
             let style = Style {
-                fg: Col::Idx(0),
+                fg: Col::Idx(16),
                 bg: Col::Idx(6),
                 attrs: 1,
             };
