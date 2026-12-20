@@ -319,7 +319,13 @@ impl Cards {
                         )
                     }),
             )
-            .children(c.body.into_iter().map(|l| div().text_sm().child(l)))
+            .child(
+                v_flex()
+                    .id(SharedString::from(format!("ask-{id}-body")))
+                    .test_support()
+                    .aria_label(SharedString::from(c.body.join("\n")))
+                    .children(c.body.into_iter().map(|l| div().text_sm().child(l))),
+            )
             .child(buttons)
             .children(typing)
             .into_any_element()
