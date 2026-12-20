@@ -66,3 +66,13 @@ module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 # 1.100 pedantic: `assert!(x.is_empty())` is the house style in tests.
 assert_is_empty = "allow"
+
+# Debug builds keep line numbers for our own crates (panics and backtraces still say file:line) and no
+# debug info for dependencies: full debug info made each desktop checkout's target/ 6–9 GB on the
+# Mac mini (12/20) and is slower to compile and link. A debugger session can override this with
+# CARGO_PROFILE_DEV_DEBUG=true.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
