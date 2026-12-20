@@ -52,12 +52,13 @@ Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS packages above are fr
 
 Rules that are checked (`pnpm verify:rust`, CI job `rust`: Linux on PRs, macOS too when needed):
 
-CI on a PR runs only `checks`, `e2e`, `blackbox` (TS) and `rust` (Linux; macOS too when the PR touches a
-`target_os = "macos"` file, a Cargo manifest or the lockfile; desktop.yml covers captain-desktop on
-macOS). Pushes to main test nothing again: the Rust black-box suites, `e2e-rust` and `rust` on both
-platforms run on main at most once an hour when it moved, and before every release; a red run opens an
-issue labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or `capi` runs
-the black-box files it affects locally (`CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_REAL=1 pnpm
+Only the CLI and the desktop app are maintained (Luke 12/20): the web UI, the TS daemon and the TUI get no end-to-end
+CI. On a PR, CI runs `checks` (TS) and `rust` (Linux; macOS too when the PR touches a `target_os =
+"macos"` file, a Cargo manifest or the lockfile; desktop.yml covers captain-desktop on macOS). Pushes to
+main test nothing again: the Rust black-box suite (without the TUI cases) and `rust` on both platforms
+run on main at most once an hour when it moved, and before every release; a red run opens an issue
+labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or `capi` runs the
+black-box files it affects locally (`CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_REAL=1 pnpm
 test:blackbox <files>`) before merging, and whoever broke main fixes it first.
 
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` (workspace lints: no `unwrap`/`expect`/`panic`

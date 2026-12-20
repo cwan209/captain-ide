@@ -23,13 +23,14 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.workflow == 'CI' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour):
-# - PR: the required checks `checks`, `e2e`, `blackbox` (TS jobs skip when the change cannot affect
-#   them) and `rust` on Linux; `rust` on macOS too when the PR touches code built only on macOS
-#   (a `target_os = "macos"` file outside captain-desktop, a Cargo manifest or the lockfile).
-#   captain-desktop's macOS build and tests are desktop.yml's.
+# What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour; only the CLI and the desktop app
+# are maintained, so the web UI e2e suites, the TS daemon's black-box run and the TUI cases stopped):
+# - PR: the required checks `checks` (TS lint/types/unit/protocol snapshots; skipped when the change
+#   cannot affect them) and `rust` (the gate over `rust` on Linux, plus macOS when the PR touches
+#   code built only on macOS: a `target_os = "macos"` file outside captain-desktop, a Cargo manifest
+#   or the lockfile). captain-desktop's macOS build and tests are desktop.yml's.
 # - main (push or the cron), at most once an hour and only when main moved: the heavy set,
-#   blackbox-rust, blackbox-rust-cli, e2e-rust and `rust` on Linux and macOS. A red run opens (or
+#   blackbox-rust (without the TUI cases) and `rust` on Linux and macOS. A red run opens (or
 #   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
 #   the next green one closes it. Otherwise a run on main is the `changes` job alone.
 # - workflow_dispatch / workflow_call (before a release): everything.
@@ -199,127 +200,22 @@ jobs:
         if (!ok) process.exit(1);
 
   e2e:
-    # Playwright: the ui against the mock Transport in Chromium, with the production CSP (§17.6).
-    needs: changes
-    if: needs.changes.outputs.ts == 'true'
+    # Stopped (Luke 12/20: only the CLI and the desktop app are maintained; this was the web UI on a
+    # mock Transport). Kept as a skipped job only because `e2e` is still a required check on main;
+    # delete it once branch protection drops it.
+    if: false
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm e2e
-      - if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results
-          path: test-results/
-          retention-days: 7
-
-  blackbox-shard:
-    # Black-box layer (§17.2): real capi CLI processes, fake agent, isolated worlds. Linux for now; moves
-    # to macOS (or gains a macOS twin) once pty, launchd and keychain cases exist (§17.6). Split by file
-    # over three runners: one run took ~6.5 min, and its two slowest files take ~2 min each on their own,
-    # so more shards would not get much below three.
-    needs: changes
-    if: needs.changes.outputs.ts == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    name: blackbox (${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
-    env:
-      # Real captaind + fake agent (#18, #21); without it the run cases skip.
-      CAPTAIN_BLACKBOX_REAL: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3
+      - run: 'true'
 
   blackbox:
-    # The required check: every black-box shard passed, or the change cannot affect the TS run.
-    needs: [changes, blackbox-shard]
-    if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
+    # Stopped (Luke 12/20): the TS daemon's black-box run; the TS daemon is frozen and replaced by the
+    # Rust one (blackbox-rust below). Kept as a skipped job only because `blackbox` is still a required
+    # check on main; delete it once branch protection drops it.
+    if: false
     runs-on: ubuntu-latest
     steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: node -e "$GATE"
-    env:
-      GATE: |
-        const needs = JSON.parse(process.env.NEEDS);
-        let ok = needs.changes.result === 'success';
-        for (const [job, { result }] of Object.entries(needs)) {
-          console.log(`${job}: ${result}`);
-          if (result !== 'success' && result !== 'skipped') ok = false;
-        }
-        if (!ok) process.exit(1);
-
-  blackbox-rust-cli-shard:
-    # Milestone A (docs/proposals/V2-RUST.md §12.4): the Rust `capi` on the unchanged TS daemon. Agents
-    # and hooks call the Rust `capi` too. The old `capi tui` cases are left out: that TUI is being
-    # replaced, and its cases get rewritten for the new one. Sharded like blackbox. Hourly on main
-    # and before a release (see the top of this file).
-    needs: changes
-    if: needs.changes.outputs.heavy == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    name: blackbox-rust-cli (${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
-    env:
-      CAPTAIN_BLACKBOX_REAL: '1'
-      CAPTAIN_BLACKBOX_CLI: rust
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: rustup show active-toolchain || rustup toolchain install
-        working-directory: rust
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          # The three shards build the same thing; one cache entry for all of them.
-          shared-key: blackbox-rust-cli
-          save-if: ${{ matrix.shard == 1 }}
-      - run: cargo build --locked -p captain-cli
-        working-directory: rust
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3 -t '^(?!.*(capi tui|TUI)).*$'
-
-  blackbox-rust-cli:
-    # One status for the shards above, under the job name earlier runs reported: every shard passed, or
-    # the change cannot affect them.
-    needs: [changes, blackbox-rust-cli-shard]
-    if: always() && needs.changes.outputs.heavy == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: node -e "$GATE"
-    env:
-      GATE: |
-        const needs = JSON.parse(process.env.NEEDS);
-        let ok = needs.changes.result === 'success';
-        for (const [job, { result }] of Object.entries(needs)) {
-          console.log(`${job}: ${result}`);
-          if (result !== 'success' && result !== 'skipped') ok = false;
-        }
-        if (!ok) process.exit(1);
+      - run: 'true'
 
   blackbox-rust-shard:
     # Milestone B (docs/proposals/V2-RUST.md §12.4): the whole black-box suite against the Rust daemon
@@ -350,9 +246,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          # Same build as blackbox-rust-cli, so share its cache entry.
+          # The three shards build the same thing; one cache entry for all of them.
           shared-key: blackbox-rust-cli
-          save-if: false
+          save-if: ${{ matrix.shard == 1 }}
       - run: cargo build --locked -p captain-cli
         working-directory: rust
       # install.test.ts builds the real release tarball (scripts/release/build-rust.ts) into its own
@@ -364,7 +260,11 @@ jobs:
           path: rust/target/release-tarball
           key: release-tarball-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3
+      # The TUI cases are left out (Luke 12/20: only the CLI and the desktop app are maintained); they
+      # still run by hand with `pnpm test:blackbox test/blackbox/cases/tui-v2`.
+      - run: >-
+          pnpm test:blackbox --shard=${{ matrix.shard }}/3
+          --exclude 'test/blackbox/cases/tui-v2/**' --exclude 'test/blackbox/cases/trial/tui.test.ts'
       # Only the shard that ran install.test.ts has the build; a hit is never saved again.
       - if: always() && steps.release-tarball.outputs.cache-hit != 'true' && hashFiles('rust/target/release-tarball/x86_64-unknown-linux-gnu/release/capi') != ''
         uses: actions/cache/save@v4
@@ -373,8 +273,7 @@ jobs:
           key: ${{ steps.release-tarball.outputs.cache-primary-key }}
 
   blackbox-rust:
-    # One status for the shards above, to add to main's required checks: every shard passed, or the
-    # change cannot affect them.
+    # One status for the shards above: every shard passed.
     needs: [changes, blackbox-rust-shard]
     if: always() && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
@@ -391,45 +290,6 @@ jobs:
           if (result !== 'success' && result !== 'skipped') ok = false;
         }
         if (!ok) process.exit(1);
-
-  e2e-rust:
-    # The web UI against the real Rust daemon (e2e/real): methods, events, terminals, the confirm page
-    # and auth as v2 really answers them. The mock-Transport e2e above cannot see any of that, and the
-    # UI is kept in v2 (V2-RUST.md §3), so both a UI and a daemon change can break it. Hourly on main and
-    # before a release.
-    needs: changes
-    if: needs.changes.outputs.heavy == 'true'
-    runs-on: ubuntu-latest
-    env:
-      CAPTAIN_BLACKBOX_REAL: '1'
-      CAPTAIN_BLACKBOX_IMPL: rust
-      CAPTAIN_BLACKBOX_CLI: rust
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: rustup show active-toolchain || rustup toolchain install
-        working-directory: rust
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          # Same build as blackbox-rust-cli, so share its cache entry.
-          shared-key: blackbox-rust-cli
-          save-if: false
-      - run: cargo build --locked -p captain-cli
-        working-directory: rust
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm --filter @captain/ui build:web
-      - run: pnpm e2e:real
-      - if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results-rust
-          path: test-results/
 
   rust:
     # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/. Linux on every PR, macOS
@@ -476,10 +336,30 @@ jobs:
       - run: cargo clippy ${{ steps.scope.outputs.pkgs }} --all-targets --locked -- -D warnings
       - run: cargo test ${{ steps.scope.outputs.pkgs }} --locked
 
+  rust-gate:
+    # The required check `rust`: the `rust` jobs above passed on every platform they ran on.
+    name: rust
+    needs: [changes, rust]
+    if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.heavy == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node -e "$GATE"
+    env:
+      GATE: |
+        const needs = JSON.parse(process.env.NEEDS);
+        let ok = needs.changes.result === 'success';
+        for (const [job, { result }] of Object.entries(needs)) {
+          console.log(`${job}: ${result}`);
+          if (result !== 'success' && result !== 'skipped') ok = false;
+        }
+        if (!ok) process.exit(1);
+
   hourly-report:
     # Makes a red hourly run visible: the issue labelled ci-hourly names the commits since the last green
     # hourly run, so the change that broke main can be found. A green run closes it.
-    needs: [changes, blackbox-rust-cli, blackbox-rust, e2e-rust, rust]
+    needs: [changes, blackbox-rust, rust]
     if: always() && github.event_name != 'pull_request' && github.workflow == 'CI' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     permissions:
