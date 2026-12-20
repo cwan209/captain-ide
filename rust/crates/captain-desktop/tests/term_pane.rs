@@ -296,3 +296,27 @@ fn attaching_to_a_quiet_run_shows_its_screen_on_the_first_frame(cx: &mut TestApp
         );
     });
 }
+
+#[gpui_kit::test]
+fn the_diag_label_says_what_reached_the_pane(cx: &mut TestAppContext) {
+    let (win, pane) = open(cx, "hi\n");
+    pane.update(cx, |p, cx| {
+        p.feed(
+            TermEvent::Snapshot {
+                data: b"screen".to_vec(),
+                cols: 80,
+                rows: 24,
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.update_window(win.into(), |_, w, cx| {
+        w.render_frame(cx);
+        let label = w.find("term-diag").label().unwrap_or("").to_owned();
+        assert!(label.contains("snapshots 1 (last 6 B)"), "{label}");
+        assert!(label.contains("source yes"), "{label}");
+        assert!(label.contains("status -"), "{label}");
+    })
+    .unwrap();
+}

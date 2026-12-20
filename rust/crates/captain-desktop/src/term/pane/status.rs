@@ -33,4 +33,32 @@ impl TermPane {
                 .into_any_element(),
         )
     }
+
+    /// An invisible element whose label says what reached the pane: the attach size, snapshots,
+    /// output bytes, whether a source is live and the status. A black pane in a smoke screenshot
+    /// then says which side went quiet.
+    pub(super) fn render_diag(&self) -> AnyElement {
+        let sh = self.shared.borrow();
+        let p = &sh.perf;
+        let attached = p
+            .attached
+            .map_or_else(|| "none".to_owned(), |(c, r)| format!("{c}x{r}"));
+        let text = format!(
+            "attach {attached} · snapshots {} (last {} B) · output {} B · source {} · screen {}x{} · status {}",
+            p.snapshots.0,
+            p.snapshots.1,
+            p.bytes,
+            if sh.source.is_some() { "yes" } else { "no" },
+            sh.screen.size().0,
+            sh.screen.size().1,
+            sh.status.as_deref().unwrap_or("-"),
+        );
+        div()
+            .id("term-diag")
+            .test_support()
+            .aria_label(text)
+            .absolute()
+            .size(px(0.))
+            .into_any_element()
+    }
 }
