@@ -230,3 +230,30 @@ fn cmd_enter_approves(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(calls(cx, &store, "plan.approve").len(), 1);
 }
+
+#[gpui_kit::test]
+fn a_long_plan_wraps_and_keeps_the_column_in_the_window(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    let long = "先做后端，重试三次再报错。".repeat(40);
+    if let Some(p) = d.doc.as_mut().and_then(|x| x.plan.as_mut()) {
+        p.prose.clone_from(&long);
+    }
+    if let Some(doc) = d.doc.as_mut() {
+        doc.markdown = MD.replace("先做后端，重试三次再报错", &long);
+    }
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let column = window.find("plan-submit").bounds();
+        let send_back = window.find("plan-send-back").bounds();
+        let width = window.viewport_size().width;
+        assert!(column.right() <= width, "column {column:?} past {width:?}");
+        assert!(
+            send_back.right() <= width,
+            "send back {send_back:?} past {width:?}"
+        );
+    })
+    .unwrap();
+}
