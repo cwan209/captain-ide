@@ -1,8 +1,8 @@
 // Headless tests of the diagram through GPUI's test platform: real pointer and key events.
 use gpui_kit::{
-    Entity, TestAppContext, WindowHandle,
+    Entity, ScrollDelta, TestAppContext, WindowHandle,
     base::Root,
-    px, size,
+    point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
 };
 
@@ -51,4 +51,49 @@ fn boxes_are_drawn_with_their_status_and_click_selects(cx: &mut TestAppContext) 
     cx.update(|cx| assert_eq!(view.read(cx).selected(), Some("t_2")));
     assert!(events.borrow().contains(&TreeEvent::Selected("t_3".into())));
     assert!(events.borrow().contains(&TreeEvent::Open("t_2".into())));
+}
+
+#[gpui_kit::test]
+fn keys_move_zoom_and_switch_to_the_list(cx: &mut TestAppContext) {
+    let (h, view) = open(cx);
+    cx.update_window(h.into(), |_, w, cx| {
+        w.click("node-t_1", cx);
+        w.press("down", cx);
+        w.press("right", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(view.read(cx).selected(), Some("t_3")));
+    let before = cx.update(|cx| view.read(cx).viewport().scale);
+    cx.update_window(h.into(), |_, w, cx| {
+        w.press("-", cx);
+        w.press("v", cx);
+        w.render_frame(cx);
+        assert!(w.find("row-t_3").visible());
+        assert!(w.try_find("node-t_3").is_none());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(view.read(cx).viewport().scale < before);
+        assert!(view.read(cx).is_list());
+    });
+}
+
+#[gpui_kit::test]
+fn the_wheel_pans_without_zooming(cx: &mut TestAppContext) {
+    let (h, view) = open(cx);
+    let before = cx.update(|cx| view.read(cx).viewport());
+    cx.update_window(h.into(), |_, w, cx| {
+        w.scroll(
+            "tree-canvas",
+            ScrollDelta::Pixels(point(px(40.), px(30.))),
+            cx,
+        );
+    })
+    .unwrap();
+    let panned = cx.update(|cx| view.read(cx).viewport());
+    assert!(
+        panned.origin.0 < before.origin.0,
+        "{before:?} -> {panned:?}"
+    );
+    assert!((panned.scale - before.scale).abs() < f32::EPSILON);
 }
