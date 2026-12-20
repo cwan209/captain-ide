@@ -2,7 +2,6 @@
 //! and the entries at the bottom. Platform-free state here; the GPUI view draws it.
 
 pub mod rows;
-pub mod shape;
 pub mod unseen;
 
 #[cfg(test)]

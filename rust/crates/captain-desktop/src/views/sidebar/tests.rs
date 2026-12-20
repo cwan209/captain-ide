@@ -1,7 +1,6 @@
 use super::rows::Rows;
-use super::shape::{Shape, Tone};
 use super::unseen::Unseen;
-use crate::store::model::{Ask, Data, Node, Run};
+use crate::store::model::{Data, Node};
 
 fn node(id: &str, parent: Option<&str>, state: &str) -> Node {
     Node {
@@ -58,32 +57,6 @@ fn only_the_current_main_task_is_unfolded_and_moving_away_folds_it_back() {
     assert_eq!(r.current_root(&d).as_deref(), Some("a"));
     let rows = r.rows(&d);
     assert!(rows[0].has_children && rows[0].open && !rows[2].open);
-}
-
-#[test]
-fn shapes_put_needs_you_first_and_only_it_red_and_only_done_green() {
-    let mut d = data();
-    d.nodes[2].current_run_id = Some("r".into());
-    d.nodes[2].display_state = "running".into();
-    d.runs.insert(
-        "r".into(),
-        Run {
-            id: "r".into(),
-            state: "idle".into(),
-            ..Run::default()
-        },
-    );
-    assert_eq!(Shape::of(&d, &d.nodes[2]), Shape::Idle);
-    assert_eq!(Shape::of(&d, &d.nodes[0]), Shape::Running);
-    d.loose_asks.push(Ask {
-        task_id: Some("a11".into()),
-        ..Ask::default()
-    });
-    assert_eq!(Shape::of(&d, &d.nodes[2]), Shape::NeedsYou);
-    assert_eq!(Shape::NeedsYou.tone(), Tone::NeedsYou);
-    assert_eq!(Shape::Done.tone(), Tone::Success);
-    assert_eq!(Shape::Failed.tone(), Tone::Neutral);
-    assert_eq!(Shape::of(&d, &d.nodes[3]), Shape::Todo);
 }
 
 #[test]
