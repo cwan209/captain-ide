@@ -271,3 +271,27 @@ fn a_run_that_carried_on_after_a_restart_is_a_quiet_note_without_ids() {
     assert_eq!(cs[1].kind.label(), "重启后接着跑了");
     assert_eq!(next(&d, Some("a_2")).as_deref(), Some("a_1"));
 }
+
+#[test]
+fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_three_ways_out() {
+    let body = "Worker r_0c4e22a8 on \"子任务\" (t_d7ff7fe2) ended its turn twice without handing the task over or asking anything. Its last words:\n标题已经抓到了：Example Domain\nDecide: set the task to verify if the work is there (`capi task set t_2 --intent verify`), tell the worker what is missing (`capi run send r_0c4e22a8 --text \"…\"`), or stop it.";
+    let d = data(vec![ask("a_1", Some("t_2"), "stuck", body)]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(c.kind, Kind::Handover);
+    let text = c.body.concat();
+    assert!(text.contains("标题已经抓到了：Example Domain"), "{text}");
+    for bad in ["r_0c4e", "t_d7ff", "capi", "Worker", "Decide"] {
+        assert!(!text.contains(bad), "{bad} in {text}");
+    }
+    assert_eq!(keys(&c), "vasx");
+    let Act::Call(verify) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0].act)
+    };
+    assert_eq!(verify.call.method, "task.update");
+    assert_eq!(verify.call.params["patch"]["intent"], "verify");
+    assert_eq!(verify.after.as_ref().map(|a| a.method), Some("ask.dismiss"));
+    let Act::Call(stop) = &c.buttons[2].act else {
+        panic!("{:?}", c.buttons[2].act)
+    };
+    assert_eq!((stop.call.method, c.buttons[2].twice), ("run.stop", true));
+}

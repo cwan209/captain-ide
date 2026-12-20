@@ -27,10 +27,34 @@ pub fn voided(d: &Data, id: &str) -> bool {
         .any(|a| a.task_id.as_deref() == Some(id) && is_void(a))
 }
 
+/// The worker-handover ask (`scheduler/worker_handover.rs`, #623).
+const HANDOVER: &str = " ended its turn twice without handing the task over or asking anything.";
+const LAST_WORDS: &str = "Its last words:\n";
+const DECIDE: &str = "\nDecide: ";
+
+/// True for the ask a worker leaves when it stopped twice without handing over or asking.
+#[must_use]
+pub fn is_handover(a: &Ask) -> bool {
+    a.body.contains(HANDOVER)
+}
+
 /// The body in the person's words, or `None` to show it as written.
 #[must_use]
 pub fn person_text(a: &Ask) -> Option<String> {
     let b = a.body.as_str();
+    if b.contains(HANDOVER) {
+        // Its last words, between the daemon's frame and its `capi` advice (ids and commands are
+        // for agents).
+        let last = b
+            .split_once(LAST_WORDS)
+            .map_or("", |(_, rest)| {
+                rest.rsplit_once(DECIDE).map_or(rest, |(l, _)| l)
+            })
+            .trim();
+        return Some(format!(
+            "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n             活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。"
+        ));
+    }
     if b.contains(VOID) {
         return Some(
             "验收作废：验收进行中这个任务的工作区变了（提交或文件跟开始时不一样，verifier 或 worker 改的），\

@@ -36,6 +36,8 @@ pub enum Kind {
     Note,
     /// A question, a stuck agent, an event: answered in words.
     Question,
+    /// A worker stopped twice without handing its task over or asking (#623, #634).
+    Handover,
 }
 
 impl Kind {
@@ -58,6 +60,7 @@ impl Kind {
             "interrupted" if a.is_note() => Self::Note,
             "interrupted" => Self::Interrupted,
             _ if wording::is_void(a) => Self::Void,
+            _ if wording::is_handover(a) => Self::Handover,
             _ => Self::Question,
         }
     }
@@ -74,6 +77,7 @@ impl Kind {
             Self::Interrupted => "重启时中断",
             Self::Note => "重启后接着跑了",
             Self::Question => "问你",
+            Self::Handover => "worker 没交接",
         }
     }
 }
@@ -83,12 +87,15 @@ impl Kind {
 pub struct Send {
     pub label: String,
     pub call: Call,
+    /// Made once `call` went through: closes the ask the call answered without a word.
+    pub after: Option<Call>,
 }
 
 fn send(label: impl Into<String>, method: &'static str, params: Value) -> Send {
     Send {
         label: label.into(),
         call: Call::new(method, params),
+        after: None,
     }
 }
 
@@ -368,8 +375,46 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             button('a', "给它留话", Act::Text(TextKind::Answer)),
         ],
         Kind::Note => vec![dismiss("知道了")],
+        Kind::Handover => handover_buttons(a, node, dismiss("不处理")),
         Kind::Question => vec![answer, dismiss("不处理")],
     }
+}
+
+/// A worker that stopped without handing over: hand the task to the verifier, answer the worker,
+/// or stop it. Handing over or stopping says all the ask asked, so the ask closes then.
+fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button> {
+    let verify = node.map(|n| {
+        button(
+            'v',
+            "交给验收",
+            Act::Call(Send {
+                after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
+                ..send(
+                    format!("「{}」交给验收", n.title),
+                    "task.update",
+                    json!({"id": n.id, "expectVersion": n.version,
+                               "patch": {"intent": "verify"}}),
+                )
+            }),
+        )
+    });
+    let stop = a.run_id.as_ref().map(|r| Button {
+        twice: true,
+        ..button(
+            's',
+            "停止",
+            Act::Call(Send {
+                after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
+                ..send("停止 worker", "run.stop", json!({"id": r}))
+            }),
+        )
+    });
+    verify
+        .into_iter()
+        .chain([button('a', "回复它", Act::Text(TextKind::Answer))])
+        .chain(stop)
+        .chain([dismiss])
+        .collect()
 }
 
 #[cfg(test)]
