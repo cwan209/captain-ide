@@ -235,9 +235,9 @@ impl Core {
         Ok(hits)
     }
 
-    /// Chinese has no spaces between words, so a phrase the page writes differently (中文问候 vs
-    /// 中文的问候) misses the exact search. Without a segmenter, a page qualifies when it has every
-    /// CJK character of the query, ranked by how many of the query's adjacent pairs it keeps.
+    /// Chinese has no spaces between words, so a query misses a page that puts a particle between
+    /// its words. Without a segmenter, a page qualifies when it has every CJK character of the
+    /// query, ranked by how many of the query's adjacent pairs it keeps.
     fn cjk_fallback(&self, terms: &[&str], seen: &[SearchHit]) -> Result<Vec<SearchHit>> {
         let pages = select_pages(&self.conn, "ORDER BY updated_at DESC, id DESC", &[])?;
         let bigrams: Vec<String> = terms

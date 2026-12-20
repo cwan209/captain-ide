@@ -381,7 +381,7 @@ fn chinese_search_finds_words_written_apart_and_ranks_the_exact_phrase_first() {
     let only = add("Only", "这页只写了中文。");
     let hits = c.wiki_search("中文问候", None).unwrap();
     let ids: Vec<&str> = hits.iter().map(|h| h.page.id.as_str()).collect();
-    // Exact phrase first, then by adjacent pairs kept: 中文+问候 (2) before 中文 (1).
+    // Exact phrase first, then by adjacent pairs kept: two pairs before one.
     assert_eq!(ids, [exact.as_str(), apart.as_str(), scattered.as_str()]);
     assert!(!ids.contains(&only.as_str()));
     assert!(
