@@ -43,7 +43,10 @@ impl PlanPage {
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(head),
                         )
-                        .children(lines.map(|l| div().text_sm().child(l.clone()))),
+                        .children(lines.map(|l| div().text_sm().child(l.clone())))
+                        .children(
+                            matches!(self.drafting, Draft::SendBack(_)).then(|| self.composer(cx)),
+                        ),
                 )
                 .child(
                     Button::new("plan-approve")

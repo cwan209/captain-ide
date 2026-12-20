@@ -61,6 +61,18 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     if !note.is_empty() {
         lines.push(format!("{}：{note}", note_author(&ask.author)));
     }
+    // Captain often answers the comments by editing the tree without submitting again: the note
+    // above then describes a plan that has since moved (dogfood #604).
+    let changed = d
+        .nodes
+        .iter()
+        .filter(|n| !ask.created_at.is_empty() && n.updated_at > ask.created_at)
+        .count();
+    if changed > 0 {
+        lines.push(format!(
+            "提交审核后又改过 {changed} 个任务：上面的说明是提交时写的"
+        ));
+    }
     Some(Bar {
         ask_id: ask.id.clone(),
         lines,

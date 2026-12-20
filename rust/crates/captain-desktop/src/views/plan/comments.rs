@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -94,42 +94,39 @@ impl PlanPage {
         cx.notify();
     }
 
-    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The comment box with its hint, send button and the last notice. It sits in the comment
+    /// column, except while sending the plan back: then it opens in the bar under the button, where
+    /// the person is looking (dogfood #604: the column's box was below the fold and 要求修改 seemed
+    /// to do nothing).
+    pub(super) fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
-        let all = cards(&self.data);
-        let open = all.iter().filter(|c| !c.resolved).count();
         let hint = match &self.drafting {
             Draft::Comment => "评论选中的文字",
             Draft::Reply(_) => "回复这条评论",
-            Draft::SendBack(_) => "要求修改：写给 Captain 的一句话",
+            Draft::SendBack(_) => "要求修改：写给 Captain 的一句话，发送后它会改计划再交上来",
             Draft::Node(_) => "评论整个节点",
             Draft::Split(_) => "新子任务的标题",
         };
         v_flex()
-            .id("plan-column")
-            .w(px(340.))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .p_4()
-            .gap_3()
-            .border_l_1()
-            .border_color(Tone::Border.hsla(cx))
-            .bg(Tone::Surface.hsla(cx))
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(format!("评论 · {open} 条没解决")),
-            )
-            .children(all.iter().map(|c| self.card(c, cx)))
+            .gap_2()
             .child(div().text_xs().text_color(muted).child(hint))
             .child(Input::new(&self.draft).id("plan-draft"))
             .child(
-                Button::new("plan-submit")
-                    .label("发送")
-                    .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("plan-submit")
+                            .label("发送")
+                            .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
+                    )
+                    .children(matches!(self.drafting, Draft::SendBack(_)).then(|| {
+                        Button::new("plan-cancel")
+                            .label("取消")
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.drafting = Draft::Comment;
+                                cx.notify();
+                            }))
+                    })),
             )
             .children(self.notice.as_ref().map(|(text, error)| {
                 div()
@@ -144,6 +141,32 @@ impl PlanPage {
                     })
                     .child(text.clone())
             }))
+    }
+
+    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let all = cards(&self.data);
+        let open = all.iter().filter(|c| !c.resolved).count();
+        let in_bar =
+            matches!(self.drafting, Draft::SendBack(_)) && super::model::bar(&self.data).is_some();
+        v_flex()
+            .id("plan-column")
+            .w(px(340.))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .p_4()
+            .gap_3()
+            .border_l_1()
+            .border_color(Tone::Border.hsla(cx))
+            .bg(Tone::Surface.hsla(cx))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(format!("评论 · {open} 条没解决")),
+            )
+            .children(all.iter().map(|c| self.card(c, cx)))
+            .children((!in_bar).then(|| self.composer(cx)))
             .child(self.outline(cx))
     }
 

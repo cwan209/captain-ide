@@ -25,6 +25,8 @@ pub struct PlanNode {
     pub on_critical_path: bool,
     pub child_count: u32,
     pub version: u64,
+    /// RFC 3339 UTC, as the daemon writes every timestamp: compares as text.
+    pub updated_at: String,
 }
 
 impl PlanNode {
@@ -138,6 +140,8 @@ pub struct ReviewAsk {
     pub kind: String,
     pub author: String,
     pub body: String,
+    /// RFC 3339 UTC, comparable with `PlanNode::updated_at` as text.
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]

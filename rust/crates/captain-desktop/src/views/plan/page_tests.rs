@@ -57,6 +57,7 @@ pub(super) fn plan() -> PlanData {
             kind: "plan_review".into(),
             author: "captain".into(),
             body: "请审核\nSend it back to Captain".into(),
+            ..ReviewAsk::default()
         }],
         loaded: true,
         ..PlanData::default()
@@ -345,4 +346,27 @@ fn the_headings_plan_get_writes_read_in_chinese(cx: &mut TestAppContext) {
         !shown.contains("Plan") && !shown.contains("Tasks"),
         "{shown}"
     );
+}
+
+#[gpui_kit::test]
+fn send_back_opens_its_box_in_the_bar(cx: &mut TestAppContext) {
+    let (handle, _, store) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-send-back", cx);
+        window.render_frame(cx);
+        let bar = window.find("plan-bar").bounds();
+        let draft = window.find("plan-draft").bounds();
+        assert!(
+            bar.contains(&draft.center()),
+            "the box is in the bar: {bar:?} {draft:?}"
+        );
+        window.click("plan-cancel", cx);
+        window.render_frame(cx);
+        let bar = window.find("plan-bar").bounds();
+        let draft = window.find("plan-draft").bounds();
+        assert!(!bar.contains(&draft.center()), "cancel puts it back");
+    })
+    .unwrap();
+    assert!(calls(cx, &store, "ask.answer").is_empty());
 }
