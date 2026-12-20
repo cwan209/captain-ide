@@ -1,3 +1,5 @@
-//! The app's pages and panels. Platform-free view models live beside the GPUI views that draw them.
+//! The app's pages. Each line owns its directory (/mnt/project-files/desktop/g1-lines.md); a page's
+//! data layer is platform-free so Linux CI tests it, its GPUI view builds where `app` does.
 
+pub mod code;
 pub mod sidebar;
