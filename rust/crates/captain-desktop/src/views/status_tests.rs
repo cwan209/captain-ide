@@ -40,6 +40,8 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
         run("r_parent", "parent", "leader", "idle"),
     ]);
     assert_eq!(Status::of(&d, &leaf), Status::Idle);
+    // A finished turn waits on the tree, not on the person: only an ask says "needs you".
+    assert_eq!(Status::Idle.label(), "空闲");
     // A parent's leader idles while its children work: still running.
     assert_eq!(Status::of(&d, &parent), Status::Running);
     d.runs.extend([run("r_v", "leaf", "verifier", "working")]);

@@ -103,7 +103,9 @@ impl Status {
         match self {
             Self::NeedsYou => "等你处理",
             Self::Running => "进行中",
-            Self::Idle => "等输入",
+            // A worker idles once its turn ends, which mostly waits on the tree, not on the
+            // person (only an ask does): "等输入" read as "type something".
+            Self::Idle => "空闲",
             Self::Verifying => "验收中",
             Self::PlanCheck => "计划检查中",
             Self::Failed => "失败",
