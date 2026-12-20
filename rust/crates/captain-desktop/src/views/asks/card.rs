@@ -404,8 +404,11 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
             's',
             "停止",
             Act::Call(Send {
+                // Two presses (or a click) are the person's confirmation, as with the task
+                // menu's stop: the daemon refuses an unconfirmed run.stop (#648).
+                label: "停止 worker".into(),
+                call: Call::new("run.stop", json!({"id": r})).confirmed(),
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
-                ..send("停止 worker", "run.stop", json!({"id": r}))
             }),
         )
     });
