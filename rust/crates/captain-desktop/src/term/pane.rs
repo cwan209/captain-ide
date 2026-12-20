@@ -52,6 +52,10 @@ pub struct PanePerf {
     pub key_at: Option<Instant>,
     pub answered: bool,
     pub bytes: u64,
+    /// The size the source was attached at, and the snapshots it sent (count, last one's bytes):
+    /// the smoke reads them off `term-diag` when a pane stays black (#583).
+    pub attached: Option<(u16, u16)>,
+    pub snapshots: (u32, usize),
 }
 
 /// What the canvas reads and writes each frame.
@@ -97,6 +101,7 @@ impl Shared {
         };
         match connect(cols, rows) {
             Ok((source, rx)) => {
+                self.perf.attached = Some((cols, rows));
                 let plan = source.plan();
                 self.source = Some(source);
                 let tx = self.events.clone();
@@ -387,6 +392,7 @@ impl Shared {
                 // A fresh screen at the daemon's size; the next layout resizes it to ours.
                 self.screen = Screen::new(cols, rows, SCROLLBACK);
                 self.status = None;
+                self.perf.snapshots = (self.perf.snapshots.0 + 1, data.len());
                 let _ = self.screen.write(&data);
                 return data.len();
             }
@@ -500,6 +506,7 @@ impl Render for TermPane {
         let this = cx.entity();
         let find = self.render_find(cx);
         let status = self.render_status(cx);
+        let diag = self.render_diag();
         let pointer = self.shared.borrow().link.is_some();
         let (menu, pick) = (self.menu(), Self::menu_pick(cx));
         div()
@@ -528,6 +535,7 @@ impl Render for TermPane {
                 .size_full(),
             )
             .children(status)
+            .child(diag)
             .children(find)
             .captain_menu(menu, pick)
     }
