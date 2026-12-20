@@ -4,6 +4,7 @@
 pub mod call;
 pub mod code;
 pub mod newtask;
+pub mod plan;
 pub mod report;
 
 pub use call::Call;
