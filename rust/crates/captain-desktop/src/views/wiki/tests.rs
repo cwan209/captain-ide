@@ -82,3 +82,13 @@ fn a_page_shows_its_links_both_ways_and_why_it_was_superseded() {
         Some(("这页已被取代：改用 SQLite".into(), Some(W2.into())))
     );
 }
+
+#[test]
+fn old_decision_bodies_lose_their_ids() {
+    let old = "**Question** (run:r_01, a_02):\n\nWhich DB?\n\n**Answer** (user, 2026-12-20T00:00:00Z):\n\nSQLite";
+    assert_eq!(
+        super::model::readable_body(old),
+        "**问题**\n\nWhich DB?\n\n**回答**\n\nSQLite"
+    );
+    assert_eq!(super::model::readable_body("plain\ntext"), "plain\ntext");
+}

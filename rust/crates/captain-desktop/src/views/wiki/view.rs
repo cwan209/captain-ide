@@ -147,7 +147,7 @@ impl WikiView {
             cx,
             |this, reply, cx| match reply.and_then(shown) {
                 Ok(s) => {
-                    let body = s.page.body.clone();
+                    let body = super::model::readable_body(&s.page.body);
                     this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
                     this.shown = Some(s);
                 }
@@ -173,7 +173,7 @@ impl WikiView {
             let reply = task.await;
             this.update_in(cx, |this, window, cx| {
                 if let Ok(s) = reply.and_then(shown) {
-                    let body = s.page.body.clone();
+                    let body = super::model::readable_body(&s.page.body);
                     this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
                     this.shown = Some(s);
                 }
@@ -251,7 +251,7 @@ impl WikiView {
         Self::call("wiki.show", &json!({"id": id}), cx, |this, reply, cx| {
             if let (Ok(s), Some((draft, _))) = (reply.and_then(shown), &mut this.editing) {
                 draft.rebase(&s.page);
-                let body = s.page.body.clone();
+                let body = super::model::readable_body(&s.page.body);
                 this.theirs = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
             }
         });
@@ -391,38 +391,12 @@ impl WikiView {
                 .child(hint);
         };
         let p = &s.page.summary;
-        let banner = superseded_banner(p).map(|(why, by)| {
-            h_flex()
-                .id("wiki-superseded")
-                .test_support()
-                .aria_label(SharedString::from(why.clone()))
-                .gap_2()
-                .p_2()
-                .bg(Tone::Surface.hsla(cx))
-                .text_color(Tone::Muted.hsla(cx))
-                .child(why)
-                .children(by.map(|id| {
-                    div()
-                        .id("wiki-superseded-by")
-                        .test_support()
-                        .aria_label("看新的那页")
-                        .cursor_pointer()
-                        .text_color(Tone::Text.hsla(cx))
-                        .child("看新的那页 →")
-                        .on_click(move |_, _, cx| {
-                            nav::go(
-                                Route::Wiki {
-                                    slug: Some(id.clone()),
-                                },
-                                cx,
-                            );
-                        })
-                }))
-        });
+        let banner = banner_view(p, cx);
         let links = links_view(&s.links, cx);
         v_flex()
             .id("wiki-page")
             .flex_1()
+            .min_w_0() // a long title wraps instead of widening the page
             .h_full()
             .overflow_y_scroll()
             .p_6()
@@ -497,6 +471,38 @@ impl Render for WikiView {
                     .child(self.page_view(cx)),
             )
     }
+}
+
+/// The superseded notice, with a way to the page that replaced it.
+fn banner_view(p: &super::model::Summary, cx: &App) -> Option<impl IntoElement + use<>> {
+    superseded_banner(p).map(|(why, by)| {
+        h_flex()
+            .id("wiki-superseded")
+            .test_support()
+            .aria_label(SharedString::from(why.clone()))
+            .gap_2()
+            .p_2()
+            .bg(Tone::Surface.hsla(cx))
+            .text_color(Tone::Muted.hsla(cx))
+            .child(why)
+            .children(by.map(|id| {
+                div()
+                    .id("wiki-superseded-by")
+                    .test_support()
+                    .aria_label("看新的那页")
+                    .cursor_pointer()
+                    .text_color(Tone::Text.hsla(cx))
+                    .child("看新的那页 →")
+                    .on_click(move |_, _, cx| {
+                        nav::go(
+                            Route::Wiki {
+                                slug: Some(id.clone()),
+                            },
+                            cx,
+                        );
+                    })
+            }))
+    })
 }
 
 /// The page's links, grouped; a click navigates (a deleted task has nowhere to go).
