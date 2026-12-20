@@ -31,6 +31,9 @@ pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
 pub struct ConnectorsPage {
     pub page: Page,
     tools: Entity<InputState>,
+    /// The connector whose allow-list the tools box holds, so a list read that picks the first
+    /// connector fills it too, not only a click.
+    tools_for: Option<String>,
     paste: Entity<InputState>,
     add_name: Entity<InputState>,
     add_url: Entity<InputState>,
@@ -72,6 +75,7 @@ impl ConnectorsPage {
             ),
             add_name: input("名字，如 jira", window, cx),
             add_url: input("https://…（MCP 服务器地址）", window, cx),
+            tools_for: None,
             loaded: Instant::now(),
             _ticker: ticker,
         };
@@ -122,6 +126,15 @@ impl ConnectorsPage {
 
     fn select(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.page.selected = Some(name.to_owned());
+        self.fill_tools(window, cx);
+        cx.notify();
+    }
+
+    fn fill_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tools_for == self.page.selected {
+            return;
+        }
+        self.tools_for.clone_from(&self.page.selected);
         let tools = self
             .page
             .current()
@@ -129,7 +142,6 @@ impl ConnectorsPage {
             .unwrap_or_default();
         self.tools
             .update(cx, |s, cx| s.set_value(tools, window, cx));
-        cx.notify();
     }
 
     fn menu() -> Menu {
@@ -318,7 +330,8 @@ impl ConnectorsPage {
 }
 
 impl Render for ConnectorsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fill_tools(window, cx);
         let items = self.page.items.clone();
         let mut list = v_flex().id("connector-list").w_full();
         if items.is_empty() {
