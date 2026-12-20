@@ -4,10 +4,14 @@
 
 pub mod routes;
 
+pub mod dock;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod frame;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod nav;
+pub mod notes;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod notify;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod pages;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -33,6 +37,7 @@ fn open_main_window() {
             gpui_kit::init(cx);
             let env = captain_client::Env::from_process();
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
+            notify::start(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
                 titlebar: Some(TitlebarOptions {
