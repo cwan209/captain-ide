@@ -37,7 +37,7 @@ use crate::runtime::Runtime;
 use crate::server::{ChunkReader, ConnectionOptions, FrameWriter, serve_transport};
 use crate::web::auth::{WebAuth, random_token};
 use crate::web::confirm::WebConfirm;
-use crate::web::confirm_page;
+use crate::web::{confirm_page, mcp_route};
 
 /// Frames are small; a terminal snapshot is the largest thing a client legitimately sends.
 const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
@@ -268,6 +268,10 @@ pub async fn start_web(deps: WebDeps, port: u16) -> std::io::Result<WebPorts> {
         .fallback(static_file)
         .with_state(state.clone())
         .merge(deps.extra)
+        .merge(mcp_route::router(
+            Arc::clone(&deps.rt),
+            deps.dispatcher.clone(),
+        ))
         .layer(middleware::from_fn_with_state(state, guard));
     spawn_server(listener, app, shutdown);
     Ok(WebPorts { port, confirm_port })
@@ -289,7 +293,10 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
     if host_allowed(req.headers(), st.port).is_none() {
         return text(StatusCode::MISDIRECTED_REQUEST, "wrong host\n");
     }
-    if req.uri().path().starts_with("/mcp/") && req.headers().contains_key(header::ORIGIN) {
+    let path = req.uri().path();
+    if (path.starts_with("/mcp/") || path == mcp_route::MCP_PATH)
+        && req.headers().contains_key(header::ORIGIN)
+    {
         // A page could otherwise drive an agent's connector.
         return text(StatusCode::FORBIDDEN, "forbidden\n");
     }
