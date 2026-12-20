@@ -25,6 +25,8 @@ pub enum Source {
         /// Takes the run over before keys go to it (`holder.rs`); `None` for a run the daemon
         /// passes keys to directly (Captain's own terminal).
         hold: Option<Sender<Cmd>>,
+        /// To attach again after the daemon restarts (`reconnect.rs`).
+        opts: ClientOptions,
     },
     Local {
         pty: Arc<Mutex<Pty>>,
@@ -57,7 +59,7 @@ impl Source {
         Self::attach_run(opts, run_id, cols, rows, false)
     }
 
-    fn attach_run(
+    pub(crate) fn attach_run(
         opts: &ClientOptions,
         run_id: &str,
         cols: u16,
@@ -75,6 +77,7 @@ impl Source {
                 id: run_id.to_owned(),
                 conn,
                 hold,
+                opts: opts.clone(),
             },
             rx,
         ))
@@ -110,6 +113,19 @@ impl Source {
     pub fn fed() -> (Self, Receiver<TermEvent>) {
         let (_tx, rx) = mpsc::channel();
         (Self::Fed, rx)
+    }
+
+    /// How to find and attach this run again if the daemon drops it; `None` for other sources.
+    #[must_use]
+    pub fn plan(&self) -> Option<super::reconnect::Plan> {
+        match self {
+            Self::Run { id, hold, opts, .. } => Some(super::reconnect::Plan {
+                opts: opts.clone(),
+                run_id: id.clone(),
+                take_over: hold.is_some(),
+            }),
+            Self::Local { .. } | Self::Fed => None,
+        }
     }
 
     /// What the pane header shows.

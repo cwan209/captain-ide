@@ -26,6 +26,7 @@ use super::keys::{self, Key, KeyPress, Modes, Mods};
 use super::mouse::{self, Button, Wheel};
 use super::palette::Palette;
 use super::perf::Samples;
+use super::reconnect;
 use super::search::Search;
 use super::source::Source;
 use crate::ui::menu::MenuExt as _;
@@ -74,6 +75,8 @@ pub struct Shared {
     pub link: Option<Match>,
     /// The program's last OSC 52 text, until the pane hands it to the clipboard.
     clipboard: Option<String>,
+    /// The run attached again after the daemon dropped it (`reconnect.rs`).
+    swaps: Option<std::sync::mpsc::Receiver<Source>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -93,17 +96,14 @@ impl Shared {
         };
         match connect(cols, rows) {
             Ok((source, rx)) => {
+                let plan = source.plan();
                 self.source = Some(source);
                 let tx = self.events.clone();
+                let (swap, swaps) = std::sync::mpsc::channel();
+                self.swaps = Some(swaps);
                 let _ = std::thread::Builder::new()
                     .name("pane-events".into())
-                    .spawn(move || {
-                        while let Ok(ev) = rx.recv() {
-                            if tx.send_blocking(ev).is_err() {
-                                return;
-                            }
-                        }
-                    });
+                    .spawn(move || reconnect::forward(rx, &tx, &swap, plan, (cols, rows)));
             }
             Err(e) => self.status = Some(e),
         }
@@ -182,6 +182,7 @@ impl TermPane {
             search: Search::default(),
             link: None,
             clipboard: None,
+            swaps: None,
         }));
         let pump = Self::pump(rx, cx);
         Self {
@@ -204,6 +205,10 @@ impl TermPane {
                 let more = this.update(cx, |pane, cx| {
                     let started = Instant::now();
                     let mut sh = pane.shared.borrow_mut();
+                    // A new source arrives before its first snapshot, on the same thread.
+                    if let Some(source) = sh.swaps.as_ref().and_then(|s| s.try_recv().ok()) {
+                        sh.source = Some(source);
+                    }
                     let mut parsed = sh.apply(first);
                     while started.elapsed() < PARSE_BUDGET {
                         match arx.try_recv() {
@@ -376,6 +381,7 @@ impl Shared {
             TermEvent::Snapshot { data, cols, rows } => {
                 // A fresh screen at the daemon's size; the next layout resizes it to ours.
                 self.screen = Screen::new(cols, rows, SCROLLBACK);
+                self.status = None;
                 let _ = self.screen.write(&data);
                 return data.len();
             }

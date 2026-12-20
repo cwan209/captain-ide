@@ -35,6 +35,7 @@ pub mod link;
 pub mod mouse;
 pub mod palette;
 pub mod perf;
+pub mod reconnect;
 pub mod search;
 pub mod source;
 pub mod split;
