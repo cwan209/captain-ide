@@ -1,6 +1,9 @@
 //! Starting captaind when the app opens and nothing answers: the same way a person would, with
 //! `capi daemon start` (the launchd agent that install.sh set up), so the daemon outlives the app and
-//! keeps one owner (launchd). Once per app run; `CAPTAIN_DESKTOP_NO_START=1` turns it off.
+//! keeps one owner (launchd). With no agent for this home (a fresh home, or after
+//! `capi daemon uninstall`) launchd has nothing to start, so the app runs `capi daemon run` itself,
+//! detached, logging to `<home>/logs/captaind.desktop.log`: it changes nothing in launchd and keeps
+//! running after the app quits. Once per app run; `CAPTAIN_DESKTOP_NO_START=1` turns it off.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,8 +34,8 @@ pub fn should_start(env: &Env, e: &CaptainError) -> bool {
         && env.get("CAPTAIN_DESKTOP_NO_START") != Some("1")
 }
 
-/// Runs `capi daemon start` and waits for it (launchctl returns quickly). Returns what to show
-/// when it did not work.
+/// Runs `capi daemon start` and waits for it (launchctl returns quickly); with no agent to start,
+/// runs the daemon in the background instead. Returns what to show when neither worked.
 pub fn start_daemon(env: &Env) -> Result<(), String> {
     let exe = std::env::current_exe().ok();
     let capi = capi_path(env, exe.as_deref());
@@ -42,12 +45,54 @@ pub fn start_daemon(env: &Env) -> Result<(), String> {
         .output()
         .map_err(|e| format!("无法运行 {}：{e}", capi.display()))?;
     if out.status.success() {
-        Ok(())
-    } else {
-        let said = String::from_utf8_lossy(&out.stdout);
-        let said = said.lines().next().unwrap_or("").trim();
-        Err(format!("capi daemon start 失败：{said}"))
+        return Ok(());
     }
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if no_agent(&said) {
+        return run_detached(env, &capi);
+    }
+    let first = said
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    Err(format!("capi daemon start 失败：{first}"))
+}
+
+/// launchd's answer when this home has no agent to start.
+#[must_use]
+pub fn no_agent(said: &str) -> bool {
+    said.contains("Could not find service")
+        || said.contains("No such process")
+        || said.contains("only works on macOS")
+}
+
+fn run_detached(env: &Env, capi: &Path) -> Result<(), String> {
+    let logs = env.captain_home().join("logs");
+    let log = std::fs::create_dir_all(&logs)
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs.join("captaind.desktop.log"))
+        })
+        .map_err(|e| format!("无法写 {}：{e}", logs.display()))?;
+    let err = log
+        .try_clone()
+        .map_err(|e| format!("无法写 {}：{e}", logs.display()))?;
+    // Not waited on: the daemon outlives this call (and the app); the store sees it on the socket.
+    Command::new(capi)
+        .args(["daemon", "run"])
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(err)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("capi daemon run 启动失败：{e}"))
 }
 
 #[cfg(test)]
@@ -75,5 +120,9 @@ mod tests {
             "captaind closed the connection",
         );
         assert!(!should_start(&none, &rejected));
+        assert!(no_agent(
+            "Could not find service \"dev.captain.daemon.x\" in domain for user gui: 501"
+        ));
+        assert!(!no_agent("Bootstrap failed: 5: Input/output error"));
     }
 }

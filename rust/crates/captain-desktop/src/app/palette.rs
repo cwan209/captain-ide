@@ -65,7 +65,11 @@ impl Palette {
 pub fn open(window: &mut Window, cx: &mut App) {
     let palette = cx.new(|cx| Palette::new(window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.w(gpui_kit::px(560.)).child(palette.clone())
+        // Esc closes it; a close button sat on the search box's corner.
+        dialog
+            .w(gpui_kit::px(560.))
+            .close_button(false)
+            .child(palette.clone())
     });
 }
 
