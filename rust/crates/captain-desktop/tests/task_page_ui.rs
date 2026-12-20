@@ -73,7 +73,7 @@ fn tree_button_opens_the_diagram(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn ended_run_replays_and_refuses_input(cx: &mut TestAppContext) {
+fn ended_run_replays_without_an_input_box(cx: &mut TestAppContext) {
     let mut data = support::sample();
     if let Some(n) = data.nodes.iter_mut().find(|n| n.id == "t_b") {
         n.current_run_id = Some("r_1".into());
@@ -91,22 +91,14 @@ fn ended_run_replays_and_refuses_input(cx: &mut TestAppContext) {
     let app = support::open(cx, data);
     app.go(cx, Route::task("t_b"));
     // The ended run gets a (replay) terminal, not the black block or the "no run yet" hint.
+    // Nothing to send to: no input box under the replay.
     app.window(cx, |w, _| {
         assert!(w.try_find("term-pane").is_some());
         assert!(w.try_find("term-empty").is_none());
+        assert!(w.try_find("term-input").is_none());
         // No daemon here: the replay says it could not read the run, and that the run ended.
         assert_eq!(w.find("term-status").label(), Some("已结束"));
     });
-    app.window(cx, |w, cx| {
-        w.click("term-input", cx);
-        w.input("还在吗", cx);
-        w.press("enter", cx);
-    });
-    app.window(cx, |w, _| {
-        let notice = w.find("task-notice");
-        assert!(notice.label().unwrap_or("").contains("重跑"));
-    });
-    assert!(!app.calls(cx).iter().any(|c| c.method == "run.send"));
 }
 
 #[gpui_kit::test]
