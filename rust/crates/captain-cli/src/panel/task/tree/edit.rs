@@ -261,7 +261,7 @@ impl TreeView {
     /// mark). None when the key is not one of them. The plan tab calls this for its own tree.
     pub fn edit_key(&mut self, k: &KeyEvent, cx: &Cx<'_>) -> Option<Effect> {
         // A second d (or t) confirms only when nothing else was pressed in between.
-        if !matches!(k.code, KeyCode::Char('d' | 't')) {
+        if !matches!(k.code, KeyCode::Char('d' | 't' | 'g')) {
             self.armed = None;
         }
         let n = cx.sel_node()?.clone();
@@ -281,6 +281,8 @@ impl TreeView {
             KeyCode::Char('d') => self.remove(cx, &n),
             KeyCode::Char('M') => self.mark_or_move(cx, &n),
             KeyCode::Char('b') => self.mark_or_block(cx, &n),
+            KeyCode::Char('g') => self.start_key(&n),
+            KeyCode::Char('?') => super::keys::help(),
             KeyCode::Char('t') if n.phase == "draft" => {
                 Effect::error(vec!["草稿还没批准：按 2 到 plan 页，y 按两次批准".into()])
             }

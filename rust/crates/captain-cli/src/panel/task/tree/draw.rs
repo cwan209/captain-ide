@@ -180,17 +180,24 @@ pub(super) fn meta_of(d: &Data, n: &Node) -> String {
 }
 
 pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u16) {
-    let cell = menu
+    let label_w = menu
         .items
         .iter()
-        .map(|a| a.label().width() + 7)
+        .map(|a| a.label().width() + 6)
         .max()
         .unwrap_or(8);
-    // The page sits above the agent's terminal and can be short: a menu taller than it goes
-    // into two columns rather than losing its last items (删除 among them).
-    let n = menu.items.len();
-    let cols = if n + 2 > within.height as usize { 2 } else { 1 };
-    let rows = n.div_ceil(cols);
+    let cell = label_w + 4;
+    // Rows: a dim group name before each group when the page has room for them; else the bare
+    // items, in two columns if need be, rather than losing the last ones (删除 among them): the
+    // page sits above the agent's terminal and can be short.
+    let rows_of = menu_rows(menu, within.height as usize);
+    let total = rows_of.len();
+    let cols = if total + 2 > within.height as usize {
+        2
+    } else {
+        1
+    };
+    let rows = total.div_ceil(cols);
     let width = u16::try_from(cell * cols + 2)
         .unwrap_or(within.width)
         .min(within.width.saturating_sub(2));
@@ -198,32 +205,46 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         .unwrap_or(within.height)
         .min(within.height);
     let top = at.min(within.bottom().saturating_sub(height)).max(within.y);
-    let r = Rect::new(
+    let area = Rect::new(
         within.x + 2.min(within.width.saturating_sub(1)),
         top,
         width,
         height,
     );
     menu.hits.clear();
+    let cell_w = u16::try_from(cell).unwrap_or(0);
     let mut lines: Vec<Vec<Span<'_>>> = vec![Vec::new(); rows];
-    for (i, a) in menu.items.iter().enumerate() {
-        let (row, col) = (i % rows, i / rows);
-        let cell_w = u16::try_from(cell).unwrap_or(0);
+    for (slot, entry) in rows_of.iter().enumerate() {
+        let (row, col) = (slot % rows, slot / rows);
+        let Some(line) = lines.get_mut(row) else {
+            continue;
+        };
+        let i = match *entry {
+            Entry::Item(item) => item,
+            Entry::Head(group) => {
+                let name = super::keys::GROUPS.get(group).copied().unwrap_or("");
+                line.push(Span::styled(format!("{name:<cell$}"), dim()));
+                continue;
+            }
+        };
+        let Some(item) = menu.items.get(i).copied() else {
+            continue;
+        };
         menu.hits.push((
             Rect::new(
-                r.x + 1 + cell_w * u16::try_from(col).unwrap_or(0),
-                r.y + 1 + u16::try_from(row).unwrap_or(0),
+                area.x + 1 + cell_w * u16::try_from(col).unwrap_or(0),
+                area.y + 1 + u16::try_from(row).unwrap_or(0),
                 cell_w,
                 1,
             ),
             i,
         ));
-        let style = if a.eval() && menu.parent {
-            let s = Style::default().fg(Color::DarkGray);
+        let style = if item.eval() && menu.parent {
+            let grey = Style::default().fg(Color::DarkGray);
             if i == menu.sel {
-                s.add_modifier(Modifier::REVERSED)
+                grey.add_modifier(Modifier::REVERSED)
             } else {
-                s
+                grey
             }
         } else if i == menu.sel {
             Style::default().add_modifier(Modifier::REVERSED)
@@ -232,19 +253,41 @@ pub(super) fn draw_menu(f: &mut Frame<'_>, menu: &mut Menu, within: Rect, at: u1
         };
         // The marker as well as the reverse video: it reads on any terminal, and in a screen dump.
         let mark = if i == menu.sel { '▸' } else { ' ' };
-        let label = format!("{mark}{} {} ", a.emoji(), a.label());
-        let pad = " ".repeat(cell.saturating_sub(label.width()));
-        if let Some(line) = lines.get_mut(row) {
-            line.push(Span::styled(label, style));
-            line.push(Span::raw(pad));
-        }
+        let label = format!("{mark}{} {} ", item.emoji(), item.label());
+        let pad = " ".repeat(label_w.saturating_sub(label.width()));
+        line.push(Span::styled(label, style));
+        line.push(Span::raw(pad));
+        line.push(Span::styled(format!("{:<4}", item.key()), dim()));
     }
-    f.render_widget(Clear, r);
+    f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
             .block(Block::default().borders(Borders::ALL).title(" 操作 ")),
-        r,
+        area,
     );
+}
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Head(usize),
+    Item(usize),
+}
+
+/// The menu's rows: a dim group name before each group when `height` has room for them.
+fn menu_rows(menu: &Menu, height: usize) -> Vec<Entry> {
+    let mut groups: Vec<usize> = menu.items.iter().map(|a| a.group()).collect();
+    groups.dedup();
+    let headed = menu.items.len() + groups.len() + 2 <= height;
+    let mut out = Vec::new();
+    let mut last = None;
+    for (i, a) in menu.items.iter().enumerate() {
+        if headed && last != Some(a.group()) {
+            out.push(Entry::Head(a.group()));
+            last = Some(a.group());
+        }
+        out.push(Entry::Item(i));
+    }
+    out
 }
 
 /// `▸ - 🔄 Title ……… 1/3`, cut to `w` cells with the count kept.

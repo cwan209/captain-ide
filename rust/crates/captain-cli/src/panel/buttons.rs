@@ -19,6 +19,8 @@ pub struct Button {
     pub key: KeyEvent,
     /// Drawn in the warning colour: it answers something that waits (a Needs-you card).
     pub urgent: bool,
+    /// The one step that moves things on now: shown in reverse video, ahead of the rest.
+    pub primary: bool,
 }
 
 impl Button {
@@ -35,6 +37,7 @@ impl Button {
             hint,
             key: KeyEvent::new(key, KeyModifiers::NONE),
             urgent: false,
+            primary: false,
         }
     }
 
@@ -42,6 +45,12 @@ impl Button {
     #[must_use]
     pub fn ch(emoji: &'static str, label: impl Into<String>, hint: &'static str, c: char) -> Self {
         Self::new(emoji, label, hint, KeyCode::Char(c))
+    }
+
+    #[must_use]
+    pub const fn primary(mut self) -> Self {
+        self.primary = true;
+        self
     }
 
     #[must_use]
@@ -90,12 +99,14 @@ impl Bar {
             let from = r.x + u16::try_from(col).unwrap_or(u16::MAX);
             let to = r.x + u16::try_from(col + w).unwrap_or(u16::MAX);
             self.hits.push((from, to, i));
+            // Red only for what waits on the person (Luke 12/20); the main step in reverse video;
+            // the rest plain, so the bar does not shout.
             let style = if b.urgent {
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD)
+                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+            } else if b.primary {
+                Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
             } else {
-                Style::default().fg(Color::Cyan)
+                Style::default()
             };
             spans.push(Span::styled(t, style));
             spans.push(Span::raw(" "));
