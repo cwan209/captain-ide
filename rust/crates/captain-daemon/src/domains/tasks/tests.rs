@@ -514,3 +514,40 @@ mod repo_outside_the_workspace {
         assert_eq!(e.code, ErrorCode::Validation);
     }
 }
+
+#[tokio::test]
+async fn a_deadlock_refusal_names_tasks_by_title() {
+    // Desktop acceptance 12/20: the person read raw task ids in the plan view's refusal.
+    let h = Harness::new(false).await;
+    let new = |title: &'static str, parent: Option<String>| {
+        let h = &h;
+        async move {
+            let mut p = json!({"title": title, "phase": "draft"});
+            match parent {
+                Some(id) => p["parentId"] = json!(id),
+                None => p["noRepo"] = json!(true),
+            }
+            h.ok("task.create", p).await["task"]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let p = new("Backend", None).await;
+    let c = new("Schema", Some(p.clone())).await;
+    let x = new("Frontend", None).await;
+    h.ok("task.addDep", json!({"blockerId": p, "blockedId": x}))
+        .await;
+    let e = h
+        .user("task.addDep", json!({"blockerId": x, "blockedId": c}))
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("deadlock"), "{}", e.message);
+    assert!(e.message.contains("\"Schema\""), "{}", e.message);
+    let data = e.data.unwrap();
+    let ids = data["deadlocked"].as_array().unwrap();
+    assert!(ids.contains(&json!(c)));
+    for id in ids {
+        assert!(!e.message.contains(id.as_str().unwrap()), "{}", e.message);
+    }
+}

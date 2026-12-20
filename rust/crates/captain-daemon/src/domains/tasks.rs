@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use captain_core::domains::comments::{ReplyParams, ThreadIdParams};
 use captain_core::domains::plans::SetProseParams;
 use captain_core::domains::tasks::{
-    AddDepParams, ApproveParams, DeleteParams, HistoryParams, IdParams, LogParams, MoveParams,
-    TaskTreeParams, UpdateParams,
+    AddDepParams, ApproveParams, DeleteParams, HistoryParams, IdParams, LogParams, TaskTreeParams,
+    UpdateParams,
 };
 use captain_core::{
     AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams, Task,
@@ -667,13 +667,7 @@ impl Domain for Tasks {
         async_method!(reg, self, "task.update", |me, p: UpdateParams, call| me
             .update(p, &call)
             .await);
-        sync_cmd!(reg, self, "task.move", MoveParams, task_move);
-        let me = Arc::clone(&self);
-        reg.sync("task.addDep", move |p: AddDepParams, call: &Call| {
-            // `added` is core's own; the protocol result is the dep alone (TS strips it).
-            let out = me.store.command(call, |c, ctx| c.task_add_dep(ctx, &p))?;
-            Ok(serde_json::json!({ "dep": out.dep }))
-        })?;
+        Self::register_moves(&self, reg)?;
         sync_cmd!(reg, self, "task.removeDep", AddDepParams, task_remove_dep);
         sync_cmd!(reg, self, "task.log", LogParams, task_log);
         let me = Arc::clone(&self);
@@ -755,6 +749,7 @@ impl Domain for Tasks {
     }
 }
 
+mod moves;
 mod repo_outside;
 
 #[cfg(test)]
