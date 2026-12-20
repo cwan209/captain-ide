@@ -219,5 +219,5 @@ pub fn open_in_editor(path: &Path) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .is_ok_and(|s| s.success())
+        .is_ok_and(|s| s.code() == Some(0))
 }
