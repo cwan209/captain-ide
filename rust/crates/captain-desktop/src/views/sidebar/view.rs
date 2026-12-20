@@ -8,14 +8,18 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
+use std::rc::Rc;
 
 use super::rows::Rows;
 use super::unseen::Unseen;
 use crate::app::nav::{self, Nav};
 use crate::app::routes::Route;
 use crate::store::Store;
+use crate::ui::menu::MenuExt as _;
 use crate::ui::tone::Tone;
 use crate::views::status::Status;
+use crate::views::task::menu::Item;
+use crate::views::task::menu::calls::ui_menu;
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Sidebar {
@@ -23,6 +27,8 @@ pub struct Sidebar {
     nav: Entity<Nav>,
     rows: Rows,
     unseen: Unseen,
+    /// How the last menu pick went: the text, and whether it failed.
+    notice: Option<(String, bool)>,
     _subs: Vec<Subscription>,
 }
 
@@ -49,8 +55,28 @@ impl Sidebar {
             nav,
             rows: Rows::default(),
             unseen,
+            notice: None,
             _subs: subs,
         }
+    }
+
+    fn notice(&self, cx: &App) -> Option<impl IntoElement> {
+        self.notice.clone().map(|(text, err)| {
+            div()
+                .id("sidebar-notice")
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .px_3()
+                .text_xs()
+                .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                .child(text)
+        })
+    }
+
+    /// Shows how a menu pick went.
+    pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
+        self.notice = Some((text, failed));
+        cx.notify();
     }
 
     /// The page moved to task `id`: select it, unfold its main task, and it is no longer news.
@@ -173,7 +199,19 @@ impl Sidebar {
                         .child("新"),
                 );
             }
-            out.push(line.into_any_element());
+            let menu = Rc::new(ui_menu(d, n));
+            let (this, store, menu_id) = (cx.entity().downgrade(), self.store.clone(), id.clone());
+            out.push(
+                line.captain_menu(
+                    menu,
+                    Rc::new(move |picked, _, cx| {
+                        if let Some(item) = Item::from_id(picked) {
+                            super::menu::pick(&this, &store, &menu_id, item, cx);
+                        }
+                    }),
+                )
+                .into_any_element(),
+            );
         }
         out
     }
@@ -247,6 +285,7 @@ impl Render for Sidebar {
                         )
                     }),
             )
+            .children(self.notice(cx))
             .child(
                 v_flex()
                     .border_t_1()
