@@ -297,9 +297,8 @@ impl NewTaskPage {
                     ),
             );
         }
-        if repos.workspace_is_repo || matches!(cur, RepoChoice::None) {
-            // Nothing to explain.
-        } else {
+        // Explains the no-repo option before a pick; after one it would read as about that pick.
+        if !repos.workspace_is_repo && matches!(cur, RepoChoice::Unset) {
             col = col.child(
                 div()
                     .text_xs()
@@ -461,6 +460,8 @@ impl Render for NewTaskPage {
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
             )
+            // Results sit under the button that caused them, not past the end of a long form.
+            .child(self.footer(cx))
             .child(label("标题", cx))
             .child(Input::new(&self.title).id("new-task-title"))
             .children(self.error(Field::Title, cx))
@@ -473,6 +474,5 @@ impl Render for NewTaskPage {
             .child(models)
             .child(label("effort", cx))
             .child(efforts)
-            .child(self.footer(cx))
     }
 }
