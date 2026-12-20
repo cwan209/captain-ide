@@ -12,7 +12,6 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px,
 };
 
-use super::detail_view::status_tone;
 use super::menu::Item;
 use super::menu::calls::ui_menu;
 use super::rows::{Row, rows, step};
@@ -131,7 +130,7 @@ impl TreeList {
         let selected = r.id == self.sel;
         let id = r.id.clone();
         let mark = r.status.shape();
-        let tone = status_tone(r.status.tone());
+        let tone = r.status.tone();
         let fold = if !r.parent {
             " "
         } else if r.folded {

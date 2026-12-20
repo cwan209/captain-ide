@@ -7,17 +7,6 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
 
 use super::detail::{Detail, Evidence};
 use crate::ui::tone::Tone;
-use crate::views::status::Tone as StatusTone;
-
-/// `views::status` names its own three tones; the colour comes from `ui::tone`.
-#[must_use]
-pub const fn status_tone(t: StatusTone) -> Tone {
-    match t {
-        StatusTone::NeedsYou => Tone::NeedsYou,
-        StatusTone::Success => Tone::Success,
-        StatusTone::Neutral => Tone::Muted,
-    }
-}
 
 fn line(id: &'static str, text: String, tone: Tone, cx: &App) -> AnyElement {
     div()
@@ -62,7 +51,7 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
             .gap_1()
             .child(
                 div()
-                    .text_color(status_tone(x.status.tone()).hsla(cx))
+                    .text_color(x.status.tone().hsla(cx))
                     .child(x.status.shape()),
             )
             .child(
@@ -99,7 +88,7 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
         // A failed check is shown, not asked: its Needs-you card is the red one.
         let tone = match kind {
             Evidence::Pass => Tone::Success,
-            Evidence::Bad => Tone::Text,
+            Evidence::Bad => Tone::Caution,
             Evidence::Checking => Tone::Muted,
         };
         rows.push(line("detail-evidence", format!("证据 {text}"), tone, cx));
