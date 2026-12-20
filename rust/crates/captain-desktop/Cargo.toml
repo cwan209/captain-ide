@@ -49,5 +49,10 @@ name = "screens"
 harness = false
 required-features = ["driver"]
 
+[[test]]
+name = "home_screens"
+harness = false
+required-features = ["driver"]
+
 [lints]
 workspace = true
