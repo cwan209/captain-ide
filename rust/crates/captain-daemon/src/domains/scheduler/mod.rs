@@ -528,6 +528,121 @@ mod tests {
         assert!(open_asks(&h, &a).is_empty());
     }
 
+    /// The run ended as a stop does (`FakeRuns` only records the stop).
+    fn stopped(h: &Harness, run: &str) {
+        let p: captain_core::domains::runs::TransitionParams =
+            serde_json::from_value(json!({"id": run, "to": "killed", "confidence": "certain"}))
+                .unwrap();
+        h.store
+            .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+            .unwrap();
+    }
+
+    /// #663: stopping runs alone did not hold a tree; blocking its root pauses it, todo resumes.
+    #[tokio::test]
+    async fn blocking_a_tree_pauses_it_and_todo_resumes_it() {
+        let h = Harness::new(true).await;
+        let (root, a, _) = plan(&h).await;
+        // A second ready leaf waits for the one worker slot: a pause must hold it too.
+        let c = h
+            .ok(
+                "task.create",
+                json!({"title": "c", "brief": "b", "acceptance": "a", "parentId": root, "phase": "approved"}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let s = scheduler(&h, 1);
+        s.pass().await;
+        let st = starts(&h);
+        assert_eq!(st.len(), 2, "{st:?}");
+        let set = |intent: &'static str| {
+            let (h, root) = (&h, root.clone());
+            async move {
+                let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+                h.ok(
+                    "task.update",
+                    json!({"id": root, "expectVersion": v, "patch": {"intent": intent}}),
+                )
+                .await;
+            }
+        };
+        set("blocked").await;
+        let live: Vec<String> = h
+            .store
+            .query(captain_core::Core::runs_active)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.run.id)
+            .collect();
+        for _ in 0..50 {
+            settle().await;
+            let stops = h
+                .runs
+                .calls()
+                .iter()
+                .filter(|c| matches!(c, RunCall::Stop(_)))
+                .count();
+            if stops >= live.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for id in &live {
+            assert!(h.runs.calls().contains(&RunCall::Stop(id.clone())), "{id}");
+            stopped(&h, id);
+        }
+        s.pass().await;
+        assert_eq!(starts(&h).len(), 2, "paused: nothing starts");
+        set("todo").await;
+        s.pass().await;
+        let st = starts(&h);
+        assert_eq!(st.len(), 4, "{st:?}");
+        assert_eq!(st[2].role, RunRole::Leader);
+        assert!(
+            [a.as_str(), c.as_str()].contains(&st[3].task_id.as_deref().unwrap_or_default()),
+            "{st:?}"
+        );
+        s.pass().await;
+        assert_eq!(starts(&h).len(), 4, "resumed once");
+    }
+
+    /// #663: cancelling a tree's root stops every worker and leader in it, not only its own.
+    #[tokio::test]
+    async fn cancelling_the_root_stops_every_run_in_its_tree() {
+        let h = Harness::new(true).await;
+        let (root, _, _) = plan(&h).await;
+        scheduler(&h, 2).pass().await;
+        let live: Vec<String> = h
+            .store
+            .query(captain_core::Core::runs_active)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.run.id)
+            .collect();
+        assert!(live.len() >= 2, "{live:?}");
+        let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+        h.ok(
+            "task.update",
+            json!({"id": root, "expectVersion": v, "patch": {"intent": "cancelled"}}),
+        )
+        .await;
+        for _ in 0..50 {
+            settle().await;
+            if live
+                .iter()
+                .all(|id| h.runs.calls().contains(&RunCall::Stop(id.clone())))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for id in &live {
+            assert!(h.runs.calls().contains(&RunCall::Stop(id.clone())), "{id}");
+        }
+    }
+
     #[tokio::test]
     async fn a_quiet_worker_is_reminded_once_then_reported() {
         let h = Harness::new(true).await;

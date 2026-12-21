@@ -274,6 +274,10 @@ impl Leaders {
                 }
                 continue;
             }
+            // Paused by the person (#663): no leader starts until it is back to todo.
+            if root.task.intent == TaskIntent::Blocked {
+                continue;
+            }
             let open: Vec<&TaskNode> = below.iter().filter(|n| !finished(n.task.intent)).collect();
             // A finished tree whose check fails again (a person's `t` after tightening
             // acceptance) is back in todo with every subtask done: no leaf to start, and its
@@ -336,7 +340,8 @@ impl Leaders {
                 continue;
             };
             if !is_alive {
-                // A person reopened the finished tree, or work in it (#254): it needs its leader
+                // A person reopened the finished tree, or work in it (#254), or resumed a paused one
+                // (#663): it needs its leader
                 // again to merge and verify. Once per reopen: the new leader is newer than it.
                 if root.task.intent == TaskIntent::Todo
                     && root.task.phase == TaskPhase::Approved
@@ -348,7 +353,7 @@ impl Leaders {
                 {
                     self.start(
                         root,
-                        Some("## Reopened\n\nThis task was finished, then reopened: work in it is to be done again. Its open subtasks are started for you; merge and verify as before.".to_owned()),
+                        Some("## Reopened\n\nThis task was finished or paused, and the person set it back to todo: work in it is to be done again. Its open subtasks are started for you; merge and verify as before.".to_owned()),
                     )
                     .await;
                 }

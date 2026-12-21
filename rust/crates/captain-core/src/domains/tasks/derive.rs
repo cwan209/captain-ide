@@ -101,7 +101,11 @@ impl<'a> Deriver<'a> {
             .and_then(|p| self.by_id.get(p).copied());
         let held = waits
             || parent
-                .is_some_and(|p| p.intent == TaskIntent::Cancelled || self.is_held_back(p, seen));
+                // A blocked parent is a paused subtree (#663): its leaves wait with it.
+                .is_some_and(|p| {
+                    matches!(p.intent, TaskIntent::Cancelled | TaskIntent::Blocked)
+                        || self.is_held_back(p, seen)
+                });
         self.held_back.insert(t.id.as_str(), held);
         held
     }
@@ -183,7 +187,7 @@ impl<'a> Deriver<'a> {
 /// bottom-up, so the whole tree costs O(tasks + deps).
 ///
 /// - ready: approved, not archived, intent todo, a leaf (no unarchived children), every blocker of
-///   it and of its ancestors done, no ancestor cancelled, and no active run.
+///   it and of its ancestors done, no ancestor cancelled or blocked, and no active run.
 /// - badges count descendants (not the task itself), skipping archived ones unless the task is
 ///   archived too; asksForUser also counts the task's own asks.
 #[must_use]
