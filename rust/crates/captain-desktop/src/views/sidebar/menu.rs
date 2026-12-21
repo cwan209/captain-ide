@@ -51,7 +51,11 @@ pub fn pick(
                 Open::Call(c) => run(
                     say.clone(),
                     store.clone(),
-                    vec![Call::new(c.method, c.params, "")],
+                    vec![Call::new(
+                        c.method,
+                        c.params,
+                        t!("浏览器已打开", "Browser opened"),
+                    )],
                     cx,
                 ),
                 Open::Headless(why) => say(why, false, cx),

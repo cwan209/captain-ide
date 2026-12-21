@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 mod answers;
+mod structure;
 mod trust_ask;
 
 use super::chat::{Chat, ChatRow, Pending, wire_text};
@@ -92,8 +93,11 @@ pub fn drafts_dir(home: &Path) -> PathBuf {
 }
 
 /// Plan prose holds code fences and `$`, which dontAsk refuses in any Bash command line (Mac mini
-/// 12/17), so Captain may use the Write tool in its drafts directory only.
+/// 12/17), so Captain may use the Write tool in its drafts directory only. The allow rules are
+/// enough under dontAsk; under auto, edits in the workspace need no approval, so a hook refuses
+/// every write outside the drafts.
 fn with_drafts(mut p: RunPolicy, dir: &Path) -> RunPolicy {
+    p.writes_only_in = Some(dir.display().to_string());
     if let Some(t) = p.allowed_tools.as_mut() {
         t.push("Write".to_owned());
     }
@@ -1346,9 +1350,11 @@ impl Captain {
                     Some(i @ ("verify" | "blocked" | "done")) => {
                         self.task_news(&e.entity_id, i, actor)
                     }
-                    _ => None,
+                    _ => self.structure_news(kind, &e.entity_id, j, actor),
                 }
             }
+            "task.created" | "task.deleted" | "task.archived" | "task.unarchived"
+            | "task.moved" => self.structure_news(kind, &e.entity_id, j, actor),
             "ask.created" => self.ask_news(&e.entity_id),
             "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
@@ -1554,6 +1560,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains(&"Write(//h/captain/drafts/**)".to_owned())
         );
+        assert_eq!(p.writes_only_in.as_deref(), Some("/h/captain/drafts"));
     }
 
     #[test]

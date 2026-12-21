@@ -18,18 +18,27 @@ pub enum Evidence {
     Bad,
 }
 
+/// Another task named on the panel; a click opens its page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRef {
+    pub id: String,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Detail {
+    pub id: String,
     pub title: String,
     pub status: Status,
-    /// `PASS 2/2 · 草稿 · sonnet · high · 大小 M · 1/3 · $0.25 · 仓库 x`.
+    /// `草稿 · sonnet · high · 大小 M · 1/3 · 仓库 x · 批次 2 · 关键`: the verdict and the cost
+    /// have lines of their own, so they are not repeated here (Luke 12/21).
     pub meta: String,
-    /// `批次 2 · 关键`, for a subtask the scheduler placed.
-    pub wave: Option<String>,
-    /// Titles of the tasks it waits on, and of those waiting on it.
-    pub waits: Vec<String>,
-    pub holds: Vec<String>,
+    /// The tasks it waits on, and those waiting on it.
+    pub waits: Vec<TaskRef>,
+    pub holds: Vec<TaskRef>,
     pub evidence: Option<(Evidence, String)>,
+    /// Who gave the verdict: `验收者 opus` or `检查命令`. Clicking the line lists the verdicts.
+    pub judged_by: Option<String>,
     /// `执行者 · sonnet`, plus whether the person has its keyboard. Its state is the status's
     /// (#599: one state word per thing).
     pub run: Option<String>,
@@ -102,7 +111,40 @@ fn verdict(d: &Data, n: &Node) -> Option<String> {
     Some(format!("{}{score}{stage}", got.result.to_uppercase()))
 }
 
-/// The meta line, as the TUI's `meta_of`.
+/// `批次 2 · 关键`, for a subtask the scheduler placed.
+fn wave(n: &Node) -> Option<String> {
+    n.wave.filter(|_| n.parent_id.is_some()).map(|w| {
+        let crit = if n.on_critical_path {
+            t!(" · 关键", " · critical")
+        } else {
+            ""
+        };
+        tf!("批次 {}{crit}", "batch {}{crit}", w + 1)
+    })
+}
+
+/// Who gave the newest verdict: the check commands, or the verifier agent (its model from its
+/// newest run on this task).
+fn judged_by(d: &Data, n: &Node) -> Option<String> {
+    let v = n.verdict.as_ref()?;
+    if v.stage == "commands" {
+        return Some(t!("检查命令", "check commands").into());
+    }
+    let model = d
+        .runs
+        .values()
+        .filter(|r| {
+            r.task_id.as_deref() == Some(&n.id) && r.role == "verifier" && !is_plan_check(r)
+        })
+        .max_by(|a, b| a.ended_at.cmp(&b.ended_at))
+        .map(|r| r.model.clone());
+    Some(match model {
+        Some(m) => tf!("验收者 {m}", "verifier {m}"),
+        None => t!("验收者", "verifier").into(),
+    })
+}
+
+/// The meta line, as the TUI's `meta_of`, less what other lines say.
 #[must_use]
 pub fn meta(d: &Data, n: &Node) -> String {
     if n.is_option {
@@ -113,13 +155,6 @@ pub fn meta(d: &Data, n: &Node) -> String {
         );
     }
     let mut parts: Vec<String> = Vec::new();
-    // A running check is the status's word (验收中) and the evidence line's, not the meta's.
-    if !checking(d, n, false)
-        && !checking(d, n, true)
-        && let Some(v) = verdict(d, n)
-    {
-        parts.push(v);
-    }
     if n.phase == "draft" {
         parts.push(t!("草稿", "draft").into());
     }
@@ -134,9 +169,6 @@ pub fn meta(d: &Data, n: &Node) -> String {
     if n.badges.total > 0 {
         parts.push(format!("{}/{}", n.badges.done, n.badges.total));
     }
-    if n.badges.cost_usd > 0.0 {
-        parts.push(usd(n.badges.cost_usd, n.badges.cost_is_estimate));
-    }
     // Where a tree works, on its top-level task only: subtasks share it.
     if n.parent_id.is_none() {
         if n.no_repo {
@@ -145,6 +177,7 @@ pub fn meta(d: &Data, n: &Node) -> String {
             parts.push(tf!("仓库 {}", "repo {}", r.rsplit('/').next().unwrap_or(r)));
         }
     }
+    parts.extend(wave(n));
     parts.join(" · ")
 }
 
@@ -174,7 +207,10 @@ pub fn cost(n: &Node) -> Option<String> {
 
 #[must_use]
 pub fn detail(d: &Data, n: &Node) -> Detail {
-    let title_of = |id: &str| d.node(id).map_or("?".to_owned(), |x| x.title.clone());
+    let refer = |id: &str| TaskRef {
+        id: id.to_owned(),
+        title: d.node(id).map_or("?".to_owned(), |x| x.title.clone()),
+    };
     // While a check runs the old verdict is hidden, so it is never read as the new one.
     let evidence = if checking(d, n, false) {
         Some((Evidence::Checking, t!("验收中…", "Verifying…").to_owned()))
@@ -215,31 +251,29 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         };
         format!("{who} · {}{state}{mine}", r.model)
     });
+    let judged = evidence
+        .as_ref()
+        .filter(|e| e.0 != Evidence::Checking)
+        .and_then(|_| judged_by(d, n));
     Detail {
+        id: n.id.clone(),
         title: n.title.clone(),
         status: Status::of(d, n),
         meta: meta(d, n),
-        wave: n.wave.filter(|_| n.parent_id.is_some()).map(|w| {
-            let crit = if n.on_critical_path {
-                t!(" · 关键", " · critical")
-            } else {
-                ""
-            };
-            tf!("批次 {}{crit}", "batch {}{crit}", w + 1)
-        }),
         waits: d
             .deps
             .iter()
             .filter(|x| x.blocked_id == n.id)
-            .map(|x| title_of(&x.blocker_id))
+            .map(|x| refer(&x.blocker_id))
             .collect(),
         holds: d
             .deps
             .iter()
             .filter(|x| x.blocker_id == n.id)
-            .map(|x| title_of(&x.blocked_id))
+            .map(|x| refer(&x.blocked_id))
             .collect(),
         evidence,
+        judged_by: judged,
         run,
         cost: cost(n),
         options: if n.phase == "draft" {

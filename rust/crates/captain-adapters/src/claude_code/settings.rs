@@ -44,6 +44,7 @@ pub fn build_settings(
     sandbox: Option<&SandboxSpec>,
     claude_ai_connectors: bool,
     mcp_gate: Option<&[String]>,
+    writes_only_in: Option<&str>,
 ) -> Value {
     let cap = shell_quote(cap_path);
     let mut hooks = Map::new();
@@ -97,6 +98,18 @@ pub fn build_settings(
             }],
         }));
     }
+    // Auto mode approves every file edit in the working directory without its classifier. A role
+    // that may write only in one place (Captain: its drafts) keeps that limit through this hook.
+    if let Some(dir) = writes_only_in {
+        pre.push(json!({
+            "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+            "hooks": [{
+                "type": "command",
+                "command": format!("{cap} hook PreToolUse --writes-only {}", shell_quote(dir)),
+                "timeout": HOOK_TIMEOUT_S,
+            }],
+        }));
+    }
     if !pre.is_empty() {
         hooks.insert("PreToolUse".into(), Value::Array(pre));
     }
@@ -131,7 +144,7 @@ mod tests {
     #[test]
     fn mcp_gate_hook_names_the_runs_own_servers() {
         let own = ["jira".to_owned(), "slack".to_owned()];
-        let s = build_settings("/bin/capi", None, false, Some(&own));
+        let s = build_settings("/bin/capi", None, false, Some(&own), None);
         let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 1);
         assert_eq!(pre[0]["matcher"], "^mcp__");
@@ -140,7 +153,19 @@ mod tests {
             "'/bin/capi' hook PreToolUse --user-mcp 'jira,slack'"
         );
 
-        let s = build_settings("/bin/capi", None, false, None);
+        let s = build_settings("/bin/capi", None, false, None, None);
         assert!(s["hooks"].get("PreToolUse").is_none());
+    }
+
+    #[test]
+    fn writes_only_hook_covers_every_file_writing_tool() {
+        let s = build_settings("/bin/capi", None, false, None, Some("/h/drafts"));
+        let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1);
+        assert_eq!(pre[0]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
+        assert_eq!(
+            pre[0]["hooks"][0]["command"],
+            "'/bin/capi' hook PreToolUse --writes-only '/h/drafts'"
+        );
     }
 }

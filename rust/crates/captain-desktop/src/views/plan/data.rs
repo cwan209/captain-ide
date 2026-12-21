@@ -153,12 +153,22 @@ pub struct RunInfo {
     pub purpose: Option<String>,
 }
 
+/// `blocked` starts only after `blocker` is done (`task.tree` deps).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dep {
+    pub blocker_id: String,
+    pub blocked_id: String,
+}
+
 /// One tree's plan, as the plan tab and the review card draw it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlanData {
     pub root_id: String,
     /// Depth-first from the root, as `task.tree` returns them.
     pub nodes: Vec<PlanNode>,
+    /// Dependencies between the tree's nodes.
+    pub deps: Vec<Dep>,
     pub doc: Option<PlanDoc>,
     pub threads: Vec<Thread>,
     /// Open `plan_review` asks on the tree.

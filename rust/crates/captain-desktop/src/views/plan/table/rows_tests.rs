@@ -1,0 +1,82 @@
+use super::super::super::actions::tests::tree;
+use super::super::super::data::Dep;
+use super::*;
+
+#[test]
+fn rows_are_numbered_like_plan_md_with_waits_and_lines() {
+    let mut d = tree();
+    d.nodes[2].acceptance = "- 返回 200\n\n- 有测试".into();
+    d.nodes[3].model = Some("sonnet".into());
+    d.nodes[0].effort = Some("high".into());
+    d.default_model = Some("haiku".into());
+    d.deps = vec![Dep {
+        blocker_id: "t_0002".into(),
+        blocked_id: "t_0004".into(),
+    }];
+    let r = rows(&d);
+    let shown: Vec<(&str, &str, usize)> = r
+        .iter()
+        .map(|r| (r.number.as_str(), r.title.as_str(), r.depth))
+        .collect();
+    assert_eq!(
+        shown,
+        [("1", "后端", 0), ("1.1", "接口", 1), ("2", "前端", 0)]
+    );
+    assert!(!r[0].leaf && r[1].leaf);
+    assert_eq!(r[1].lines.len(), 2);
+    assert_eq!(r[1].lines[1].text, "有测试");
+    assert_eq!(
+        r[2].model,
+        Cell {
+            text: "sonnet".into(),
+            own: true
+        }
+    );
+    assert_eq!(r[1].model.text, "haiku（默认）");
+    assert_eq!(r[1].effort.text, "high（继承）");
+    assert_eq!(r[2].after.len(), 1);
+    assert_eq!(
+        (r[2].after[0].number.as_str(), r[2].after[0].title.as_str()),
+        ("1", "后端")
+    );
+}
+
+#[test]
+fn archived_rows_drop_out() {
+    let mut d = tree();
+    d.nodes[1].archived_at = Some("2026-12-21T00:00:00Z".into());
+    let r = rows(&d);
+    // Its child is still live but has no live parent row to sit under.
+    assert_eq!(
+        r.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(),
+        ["1"]
+    );
+    assert_eq!(r[0].title, "前端");
+}
+
+#[test]
+fn lines_keep_their_markers_and_renumber() {
+    let l = lines("1. 先跑测试\n2) 再看截图\n  - [ ] 缩进\n无标记");
+    let p: Vec<(&str, &str)> = l
+        .iter()
+        .map(|l| (l.prefix.as_str(), l.text.as_str()))
+        .collect();
+    assert_eq!(
+        p,
+        [
+            ("1. ", "先跑测试"),
+            ("2) ", "再看截图"),
+            ("  - [ ] ", "缩进"),
+            ("", "无标记")
+        ]
+    );
+    assert_eq!(join(&l[1..2]), "1) 再看截图");
+    assert_eq!(join(&l), "1. 先跑测试\n2) 再看截图\n  - [ ] 缩进\n无标记");
+    let ten = lines(
+        &(1..=10)
+            .map(|i| format!("{i}. x"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    assert_eq!(join(&ten[9..]), "1. x");
+}

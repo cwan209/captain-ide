@@ -610,14 +610,20 @@ impl TaskPage {
                     .h_full()
                     .border_l_1()
                     .border_color(Tone::Border.hsla(cx))
+                    // The detail takes what it needs and scrolls past that; the links keep a
+                    // floor below it (Luke 12/21: a long brief cut the panel off).
                     .child(
                         div()
+                            .id("task-detail-scroll")
+                            .flex_shrink(1.)
+                            .min_h(px(120.))
+                            .overflow_y_scroll()
                             .border_b_1()
                             .border_color(Tone::Border.hsla(cx))
-                            .max_h(px(360.))
-                            .children(detail),
+                            .children(detail)
+                            .test_support(),
                     )
-                    .child(div().flex_1().min_h_0().child(self.links.clone())),
+                    .child(div().flex_1().min_h(px(120.)).child(self.links.clone())),
             )
     }
 }
