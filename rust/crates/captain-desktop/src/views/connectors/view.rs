@@ -275,8 +275,10 @@ impl ConnectorsPage {
             .when(!open, Styled::truncate)
             .child(c.tools_text());
         let name = c.name.clone();
+        // Opened, the list is many lines and the toggle belongs by its first one, not mid-block.
         h_flex()
             .w_full()
+            .when(open, |d| d.items_start())
             .gap_2()
             .child(text)
             .when(c.tools_long(), |d| {
