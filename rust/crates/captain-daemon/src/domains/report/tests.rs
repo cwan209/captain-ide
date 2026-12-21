@@ -3,7 +3,7 @@ use captain_core::{Ask, Run, Task};
 use serde_json::json;
 
 use super::build::{RunInput, Seg, TaskInput, build_run, build_tasks, merge_down, split_time};
-use super::hints::{RunView, hints};
+use super::hints::{Lang, RunView, hints};
 use super::model::{SegmentKind, Source};
 use crate::clock::ms_from_iso;
 
@@ -159,9 +159,10 @@ fn without_a_session_log_the_run_is_one_unsplit_working_stretch() {
         segs: &[],
         task: None,
         trial: false,
+        lang: Lang::Zh,
     }];
     assert!(
-        hints(&views, None)
+        hints(&views, None, Lang::Zh)
             .iter()
             .any(|h| h.rule == "no_session_log")
     );
@@ -265,13 +266,26 @@ fn hints_point_at_repeats_and_model_turns_that_only_run_the_next_command() {
         segs: &segs,
         task: None,
         trial: false,
+        lang: Lang::Zh,
     }];
-    let hs = hints(&views, None);
+    let hs = hints(&views, None, Lang::Zh);
     let rules: Vec<_> = hs.iter().map(|h| h.rule).collect();
     assert!(rules.contains(&"repeated_command"), "{rules:?}");
     assert!(rules.contains(&"llm_runs_script"), "{rules:?}");
     let rep = hs.iter().find(|h| h.rule == "repeated_command");
     assert_eq!(rep.and_then(|h| h.saving_ms), Some(120_000));
+    // English for an English desktop app (Luke 12/21: hints stayed Chinese in English mode).
+    let en = [RunView {
+        lang: Lang::En,
+        ..views[0]
+    }];
+    let hs = hints(&en, None, Lang::En);
+    let cjk = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
+    assert!(hs.iter().all(|h| !h.message.chars().any(cjk)), "{hs:?}");
+    assert!(
+        hs.iter()
+            .any(|h| h.message.starts_with("The same command ran"))
+    );
 }
 
 #[tokio::test]
@@ -289,7 +303,7 @@ async fn the_method_reports_a_tree_depth_first_with_every_descendant() {
         .await;
     h.ok("task.create", json!({"title": "b", "parentId": root}))
         .await;
-    let r = h.ok("task.report", json!({"id": root})).await;
+    let r = h.ok("task.report", json!({"id": root, "lang": "en"})).await;
     let titles: Vec<_> = r["tasks"]
         .as_array()
         .map(|t| t.iter().map(|t| t["title"].clone()).collect())
@@ -327,9 +341,10 @@ fn a_task_with_a_second_worker_run_is_flagged_as_rework() {
             segs,
             task: Some(&t),
             trial: false,
+            lang: Lang::Zh,
         })
         .collect();
-    let hs = hints(&views, None);
+    let hs = hints(&views, None, Lang::Zh);
     let h = hs.iter().find(|h| h.rule == "rework");
     assert_eq!(h.and_then(|h| h.run_id.as_deref()), Some("r_2"));
     assert_eq!(h.and_then(|h| h.saving_ms), Some(30_000));
@@ -377,7 +392,22 @@ fn a_trial_s_variants_are_not_rework() {
             segs,
             task: Some(&t),
             trial: true,
+            lang: Lang::Zh,
         })
         .collect();
-    assert!(hints(&views, None).iter().all(|h| h.rule != "rework"));
+    assert!(
+        hints(&views, None, Lang::Zh)
+            .iter()
+            .all(|h| h.rule != "rework")
+    );
+}
+
+#[test]
+fn fixed_segment_labels_read_in_english() {
+    use super::english::label;
+    assert_eq!(label("启动 agent"), "Starting the agent");
+    assert_eq!(label("等人：要合并吗？"), "Waiting on a person: 要合并吗？");
+    assert_eq!(label("3 次模型回复（合并）"), "3 × model turns (merged)");
+    assert_eq!(label("4 次Bash（合并）"), "4 × Bash (merged)");
+    assert_eq!(label("cargo test"), "cargo test");
 }
