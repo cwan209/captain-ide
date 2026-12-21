@@ -65,7 +65,7 @@ fn pr_status_reads_in_words_and_only_stuck_is_red() {
         "review": null, "mergeable": "UNKNOWN", "headSha": "abc"}));
     assert_eq!(pr_line(&merged), Some(("已合并".into(), Tone::Success)));
     let (untracked, tone) = pr_line(&json!({"found": false, "status": null})).expect("line");
-    assert!(untracked.contains("没有在跟踪"), "{untracked}");
+    assert!(untracked.contains("刷新状态"), "{untracked}");
     assert_eq!(tone, Tone::Muted);
     assert_eq!(pr_line(&json!("garbage")), None);
     assert_eq!(

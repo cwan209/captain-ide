@@ -190,16 +190,16 @@ pub fn pr_fetch(url: &str) -> Call {
 }
 
 /// The status line under a PR and its tone: merged is green; failing CI, requested changes or a
-/// merge conflict wait on someone, so red; everything else grey. A PR no source watches says so:
-/// 刷新状态 only rereads the last poll, and silence there read as broken (Mac mini 12/21).
+/// merge conflict wait on someone, so red; everything else grey. A PR no source watches says how
+/// to get its status: silence there read as broken (Mac mini 12/21).
 #[must_use]
 pub fn pr_line(result: &Value) -> Option<(String, Tone)> {
     let look: PrLook = serde_json::from_value(result.clone()).ok()?;
     if !look.found {
         return Some((
             t!(
-                "没有在跟踪这个 PR 的状态（没有 GitHub PR 来源）",
-                "Not tracking this PR's status (no GitHub PR source)"
+                "还没读到这个 PR 的状态：点「刷新状态」去 GitHub 读",
+                "No status for this PR yet: Refresh status reads it from GitHub"
             )
             .into(),
             Tone::Muted,

@@ -271,3 +271,40 @@ fn a_pr_named_only_in_history_shows_with_its_buttons(cx: &mut TestAppContext) {
         "calls: {calls:?}"
     );
 }
+
+#[gpui_kit::test]
+fn refreshing_an_untracked_pr_starts_following_it(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "artifact.list" => serde_json::json!({"items": [{
+                        "id": "af_1", "taskId": "t_root", "kind": "pr", "state": "final",
+                        "ref": "https://github.com/o/r/pull/7", "title": "o/r#7"}]}),
+                    "source.pr" => serde_json::json!({"found": false, "status": null}),
+                    _ => serde_json::json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_root"));
+    app.window(cx, |w, _| {
+        assert!(
+            w.find("pr-status-af_1")
+                .label()
+                .unwrap_or("")
+                .contains("刷新状态")
+        );
+    });
+    // Loading the page only reads; the click follows the PR and polls it.
+    assert!(!app.calls(cx).iter().any(|c| c.method == "source.add"));
+    app.window(cx, |w, cx| w.click("pr-refresh-af_1", cx));
+    let calls: Vec<_> = app.calls(cx).into_iter().map(|c| c.method).collect();
+    let at = |m: &str| calls.iter().position(|c| c == m);
+    assert!(at("source.add") < at("source.poll"), "calls: {calls:?}");
+    assert!(
+        at("source.add").is_some() && at("source.poll").is_some(),
+        "calls: {calls:?}"
+    );
+}

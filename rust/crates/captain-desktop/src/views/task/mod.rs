@@ -7,6 +7,7 @@ pub mod forms;
 pub mod links;
 pub mod menu;
 pub mod pick;
+pub mod pr_track;
 pub mod replay;
 pub mod rows;
 pub mod sequence;

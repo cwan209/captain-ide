@@ -26,6 +26,7 @@ use super::empty;
 use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
 use super::links_view::{LinkEvent, LinksPanel};
 use super::menu::calls::Call;
+use super::pr_track;
 use super::replay;
 use super::rows::terminal_title;
 use super::run::run;
@@ -344,21 +345,45 @@ impl TaskPage {
                     .collect();
                 this.links.update(cx, |l, cx| l.set_groups(g, cx));
                 for url in prs {
-                    this.refresh_pr(url, cx);
+                    this.refresh_pr(url, false, cx);
                 }
             });
         })
         .detach();
     }
 
-    fn refresh_pr(&mut self, url: String, cx: &mut Context<Self>) {
-        let call = pr_fetch(&url);
-        let task = self
+    /// `follow`: the person asked (刷新状态), so a PR no source polls gets followed and polled
+    /// first ([`pr_track`]); the page's own reads never add a source.
+    fn refresh_pr(&mut self, url: String, follow: bool, cx: &mut Context<Self>) {
+        let c = pr_fetch(&url);
+        let first = self
             .store
             .read(cx)
-            .call(call.method, &call.params, &CallOptions::default(), cx);
+            .call(c.method, &c.params, &CallOptions::default(), cx);
         cx.spawn(async move |this, cx| {
-            let line = task.await.ok().and_then(|v| pr_line(&v));
+            let call = |c: Call, cx: &mut gpui_kit::AsyncApp| {
+                this.update(cx, |this, cx| {
+                    let store = this.store.read(cx);
+                    store.call(c.method, &c.params, &CallOptions::default(), cx)
+                })
+            };
+            let mut look = first.await.ok();
+            if follow && !look.as_ref().is_some_and(pr_track::tracked) {
+                if let Ok(list) = call(Call::new("source.list", json!({}), ""), cx)
+                    && let Ok(list) = list.await
+                    && let Some(add) = pr_track::follow_call(&list, &url)
+                    && let Ok(added) = call(add, cx)
+                {
+                    let _ = added.await;
+                }
+                if let Ok(polled) = call(pr_track::poll_call(), cx) {
+                    let _ = polled.await;
+                }
+                if let Ok(again) = call(pr_fetch(&url), cx) {
+                    look = again.await.ok();
+                }
+            }
+            let line = look.and_then(|v| pr_line(&v));
             let _ = this.update(cx, |this, cx| {
                 this.links.update(cx, |l, cx| l.set_pr(&url, line, cx));
             });
@@ -368,7 +393,7 @@ impl TaskPage {
 
     fn link_event(&mut self, _: Entity<LinksPanel>, ev: &LinkEvent, cx: &mut Context<Self>) {
         match ev {
-            LinkEvent::RefreshPr(url) => self.refresh_pr(url.clone(), cx),
+            LinkEvent::RefreshPr(url) => self.refresh_pr(url.clone(), true, cx),
             LinkEvent::Wiki(slug) => nav::go(
                 Route::Wiki {
                     slug: Some(slug.clone()),
