@@ -1,7 +1,8 @@
 //! The conversation as chat bubbles (Luke 12/21: "说话要有泡泡、泡泡框组"): the person's on the
 //! right, Captain's on the left, a run of messages from one side under one name. While Captain
 //! works, an empty Captain bubble with a spinner stands where its answer will come ("loading 时候
-//! 有一个空的 message，然后上面再转"), not a mark on the person's own message.
+//! 有一个空的 message，然后上面再转"), not a mark on the person's own message. Every message says
+//! when under its bubble, small and muted; hovering it gives the full date and time.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,13 +12,14 @@ use gpui_kit::component::message::MessageAlignment;
 use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextViewState;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, SharedString, TestSupportExt as _, base::text::TextView, div, relative,
 };
 
-use super::chat::{self, Line, STAMP_GAP_SECS, Who};
+use super::chat::{self, Line, Who};
 use super::rich;
 use super::run_block::{self, OnRun};
 use crate::ui::tone::Tone;
@@ -31,32 +33,24 @@ pub fn conversation(
     cx: &App,
 ) -> Vec<AnyElement> {
     let now = now_secs();
-    // Sender, time of its first message, bubbles. A pause of more than STAMP_GAP_SECS starts a
-    // new group, so each stretch of talk has its own time.
-    let mut groups: Vec<(Who, Option<i64>, Vec<AnyElement>)> = Vec::new();
-    let mut last_at: Option<i64> = None;
+    let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
-        let bubble = message(i, line, md, on_run, cx);
-        // The person's message on its way has no time yet: it is now.
-        let at = line.at.unwrap_or(now);
-        let paused = last_at.is_some_and(|l| at - l > STAMP_GAP_SECS);
-        last_at = Some(at);
+        let bubble = message(i, line, md, now, on_run, cx);
         match groups.last_mut() {
-            Some((who, _, items)) if *who == line.who && !paused => items.push(bubble),
-            _ => groups.push((line.who, Some(at), vec![bubble])),
+            Some((who, items)) if *who == line.who => items.push(bubble),
+            _ => groups.push((line.who, vec![bubble])),
         }
     }
     if thinking {
         let placeholder = placeholder(cx);
         match groups.last_mut() {
-            Some((Who::Captain, _, items)) => items.push(placeholder),
-            _ => groups.push((Who::Captain, None, vec![placeholder])),
+            Some((Who::Captain, items)) => items.push(placeholder),
+            _ => groups.push((Who::Captain, vec![placeholder])),
         }
     }
     groups
         .into_iter()
-        .enumerate()
-        .map(|(n, (who, at, items))| group(n, who, at.map(|a| chat::stamp(a, now)), items, cx))
+        .map(|(who, items)| group(who, items, cx))
         .collect()
 }
 
@@ -68,36 +62,43 @@ fn align(who: Who) -> MessageAlignment {
 }
 
 /// One sender's run: their name once, then the bubbles close together.
-fn group(
-    n: usize,
-    who: Who,
-    stamp: Option<String>,
-    items: Vec<AnyElement>,
-    cx: &App,
-) -> AnyElement {
+fn group(who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
     let you = who == Who::You;
-    let muted = Tone::Muted.hsla(cx);
     v_flex()
         .w_full()
         .gap_1()
         .when(you, Styled::items_end)
         .child(
-            h_flex()
+            div()
                 .px_1()
-                .gap_2()
                 .text_xs()
-                .text_color(muted)
-                .child(who.label())
-                .children(stamp.map(|s| {
-                    div()
-                        .id(SharedString::from(format!("captain-time-{n}")))
-                        .test_support()
-                        .aria_label(SharedString::from(s.clone()))
-                        .opacity(0.8)
-                        .child(s)
-                })),
+                .text_color(Tone::Muted.hsla(cx))
+                .child(who.label()),
         )
         .child(BubbleGroup::new().w_full().gap_1().children(items))
+        .into_any_element()
+}
+
+/// When a message was sent, under its bubble: the wait between a question and its answer is
+/// what the person looks for (Luke 12/21 "Add a timestamp to the messages").
+fn time(i: usize, who: Who, at: i64, now: i64, cx: &App) -> AnyElement {
+    let short = chat::stamp(at, now);
+    let full = SharedString::from(chat::full_stamp(at));
+    h_flex()
+        .w_full()
+        .px_1()
+        .when(who == Who::You, Styled::justify_end)
+        .child(
+            div()
+                .id(SharedString::from(format!("captain-time-{i}")))
+                .test_support()
+                .aria_label(SharedString::from(short.clone()))
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .opacity(0.8)
+                .child(short)
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx)),
+        )
         .into_any_element()
 }
 
@@ -123,10 +124,13 @@ fn message(
     i: usize,
     line: &Line,
     md: &Entity<TextViewState>,
+    now: i64,
     on_run: &OnRun,
     cx: &App,
 ) -> AnyElement {
     let (variant, content) = surface(line.who, cx);
+    // The person's message on its way has no time yet: it is now.
+    let at = line.at.unwrap_or(now);
     div()
         .id(SharedString::from(format!("captain-msg-{i}")))
         .test_support()
@@ -157,6 +161,7 @@ fn message(
                         .image_source(rich::image_source),
                 ),
         )
+        .child(time(i, line.who, at, now, cx))
         .into_any_element()
 }
 

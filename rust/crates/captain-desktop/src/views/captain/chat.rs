@@ -41,10 +41,6 @@ impl Line {
     }
 }
 
-/// A message older than this after the one before it gets its own time (Luke 12/21: "Add a
-/// timestamp to the messages"); a quick run shares its group's.
-pub const STAMP_GAP_SECS: i64 = 5 * 60;
-
 /// `09:02` today, `12月20日 09:02` / `Dec 20 09:02` on another day, with the year when it is not
 /// this one. Local time.
 #[must_use]
@@ -60,6 +56,19 @@ pub fn stamp(at: i64, now: i64) -> String {
         &at.to_zoned_datetime(tz.clone()),
         &now.to_zoned_datetime(tz),
     )
+}
+
+/// The whole local date and time, for hovering a message's time: `2026-12-21 09:02:10`.
+#[must_use]
+pub fn full_stamp(at: i64) -> String {
+    jiff::Timestamp::from_second(at).map_or_else(
+        |_| String::new(),
+        |t| full_in(&t.to_zoned_datetime(jiff::tz::TimeZone::system())),
+    )
+}
+
+fn full_in(at: &jiff::ZonedDateTime) -> String {
+    at.strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 fn stamp_in(at: &jiff::ZonedDateTime, now: &jiff::ZonedDateTime) -> String {
@@ -204,6 +213,7 @@ mod tests {
             stamp_in(&at("2025-12-31T08:00:00Z"), &now),
             "Dec 31 2025 08:00"
         );
+        assert_eq!(full_in(&at("2026-12-21T09:02:10Z")), "2026-12-21 09:02:10");
         crate::ui::language::set_for_this_thread(None);
     }
 
