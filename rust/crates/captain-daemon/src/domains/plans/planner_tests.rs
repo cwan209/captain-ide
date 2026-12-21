@@ -135,3 +135,36 @@ async fn the_draft_trees_leader_writes_and_submits_its_plan() {
     let task = h.ok("task.get", json!({"id": root})).await;
     assert_eq!(task["task"]["leaderRunId"], json!(run));
 }
+
+#[tokio::test]
+async fn a_plan_its_leader_kept_whole_is_sent_back_to_it() {
+    let h = Harness::new(true).await;
+    let root = h
+        .ok(
+            "task.create",
+            json!({"title": "Typo", "brief": "b", "acceptance": "a", "phase": "draft"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let l = h.agent(RunRole::Leader, Some(&root));
+    let run = l.run.as_ref().unwrap().id.clone();
+    let p = SetLeaderParams {
+        id: root.clone(),
+        run_id: run.clone(),
+    };
+    h.store
+        .command_as("system", |c, ctx| c.task_set_leader(ctx, &p))
+        .unwrap();
+    // No subtasks: the only draft is the root the person created.
+    let review = as_leader(&h, &l, "plan.submit", json!({"id": root})).await["ask"].clone();
+    h.ok(
+        "ask.answer",
+        json!({"id": review["id"], "text": "say which file"}),
+    )
+    .await;
+    settle().await;
+    let heard = sent_to(&h, &run).join("\n");
+    assert!(heard.contains("say which file"), "{heard}");
+}

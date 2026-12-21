@@ -570,6 +570,12 @@ fn draft_roots(c: &Core) -> Result<HashMap<String, DraftTree>, CaptainError> {
 /// Every live draft node in the tree was created by the person (TUI or `capi` as the user), so
 /// Captain has no part in it: nothing to send back to it (Mac mini 12/17).
 fn drafted_by_person(c: &Core, root_id: &str) -> Result<bool, CaptainError> {
+    // A leader writing the plan of a tree the person created and kept whole leaves only the
+    // person's own draft root: its plan is still the leader's, and its send-back must reach it
+    // (Mac mini 12/21: the note went nowhere and the review had no 要求修改).
+    if planner(c, root_id)?.is_some() {
+        return Ok(false);
+    }
     let tree = c.task_tree(&TaskTreeParams {
         root_id: Some(root_id.to_owned()),
         ..TaskTreeParams::default()
