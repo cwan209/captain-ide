@@ -284,6 +284,9 @@ pub struct Data {
     /// (plan docs, comments, a node's detail) refetch when the count of their kind moves.
     pub bumps: HashMap<String, u64>,
     pub captain: Option<Captain>,
+    /// The connected daemon's build (`system.status`): differs from this app's after an upgrade
+    /// that replaced Captain.app while it ran (see `store::notice::outdated`).
+    pub daemon_build: Option<String>,
 }
 
 impl Data {

@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::tf;
+use crate::{t, tf};
 use captain_client::Env;
 use captain_protocol::{CaptainError, ErrorCode};
 
@@ -112,6 +112,35 @@ fn run_detached(env: &Env, capi: &Path) -> Result<(), String> {
         })
 }
 
+/// The `.app` this process runs from, when it runs from one.
+#[must_use]
+pub fn own_bundle(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf)
+}
+
+/// Opens the (replaced) bundle again once this process has quit: `open -n` now would bring this
+/// old instance forward. The caller quits right after.
+pub fn reopen_after_quit() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let app = own_bundle(&exe).ok_or_else(|| {
+        t!("不是从 Captain.app 运行的", "Not running from Captain.app").to_owned()
+    })?;
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec open "$2""#)
+        .arg("reopen")
+        .arg(std::process::id().to_string())
+        .arg(&app)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +170,19 @@ mod tests {
             "Could not find service \"dev.captain.daemon.x\" in domain for user gui: 501"
         ));
         assert!(!no_agent("Bootstrap failed: 5: Input/output error"));
+    }
+
+    #[test]
+    fn finds_its_own_bundle() {
+        let exe = Path::new("/Users/x/Applications/Captain.app/Contents/MacOS/captain-desktop");
+        assert_eq!(
+            own_bundle(exe),
+            Some(PathBuf::from("/Users/x/Applications/Captain.app"))
+        );
+        assert_eq!(
+            own_bundle(Path::new("/repo/target/debug/captain-desktop")),
+            None
+        );
     }
 
     #[test]

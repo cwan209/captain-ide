@@ -150,6 +150,16 @@ impl Frame {
                     }),
             );
         }
+        if let Some(note) = crate::store::notice::outdated(
+            captain_client::env::COMPILED_BUILD_HASH,
+            data.daemon_build.as_deref(),
+        ) {
+            bar = bar.child(parts::quiet("outdated", note).on_click(|_, _, cx| {
+                if crate::store::start::reopen_after_quit().is_ok() {
+                    cx.quit();
+                }
+            }));
+        }
         if waiting > 0 {
             // Red only here: it is the one thing on the bar that waits on the person.
             let label = tf!("等你处理 {waiting}", "Needs you {waiting}");
