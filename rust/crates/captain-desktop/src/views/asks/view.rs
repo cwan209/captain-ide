@@ -397,5 +397,5 @@ fn key_hint(id: &str, cx: &mut Context<Cards>) -> impl IntoElement {
         .flex_none()
         .text_xs()
         .text_color(Tone::Muted.hsla(cx))
-        .child("⌨ 按键作用在这张卡 · ] 换下一张")
+        .child("按键作用在这张卡 · ] 换下一张")
 }
