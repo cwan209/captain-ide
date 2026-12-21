@@ -1,4 +1,4 @@
-//! The selected node's detail under the tree list: what the TUI's `detail_lines` says, as data the
+//! The task's detail beside its terminal: what the TUI's `detail_lines` says, as data the
 //! GPUI view lays out (title, meta, schedule, dependencies, evidence, run, cost, brief, acceptance).
 
 use super::menu::is_live;
