@@ -592,6 +592,7 @@ impl Tasks {
             shown.push(format!("- … and {} more", all.len() - 20));
         }
         let p = CreateAskParams {
+            options: Vec::new(),
             body: format!(
                 "{ORPHAN_ASK} ({}):\n{}\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{{\"paths\":[…]}}' --yes` for the ones to go.",
                 all.len(),

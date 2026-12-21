@@ -4231,6 +4231,12 @@
                 ],
                 "type": "string"
               },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "routeTo": {
                 "anyOf": [
                   {
@@ -8364,6 +8370,16 @@
             "minLength": 1,
             "type": "string"
           },
+          "options": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "type": "array"
+          },
           "routeTo": {
             "anyOf": [
               {
@@ -8510,6 +8526,12 @@
                   "event"
                 ],
                 "type": "string"
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "routeTo": {
                 "anyOf": [
@@ -8762,6 +8784,12 @@
                   ],
                   "type": "string"
                 },
+                "options": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "routeTo": {
                   "anyOf": [
                     {
@@ -9002,6 +9030,12 @@
                   ],
                   "type": "string"
                 },
+                "options": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "routeTo": {
                   "anyOf": [
                     {
@@ -9191,6 +9225,12 @@
                           "event"
                         ],
                         "type": "string"
+                      },
+                      "options": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
                       },
                       "routeTo": {
                         "anyOf": [
@@ -9440,6 +9480,12 @@
                 ],
                 "type": "string"
               },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "routeTo": {
                 "anyOf": [
                   {
@@ -9670,6 +9716,12 @@
                   "event"
                 ],
                 "type": "string"
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "routeTo": {
                 "anyOf": [
@@ -9908,6 +9960,12 @@
                 ],
                 "type": "string"
               },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "routeTo": {
                 "anyOf": [
                   {
@@ -10131,6 +10189,12 @@
                   "event"
                 ],
                 "type": "string"
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "routeTo": {
                 "anyOf": [
@@ -15212,6 +15276,12 @@
                       "event"
                     ],
                     "type": "string"
+                  },
+                  "options": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "routeTo": {
                     "anyOf": [

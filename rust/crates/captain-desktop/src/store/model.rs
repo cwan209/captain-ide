@@ -82,6 +82,8 @@ pub struct Ask {
     pub author: String,
     pub route_to: String,
     pub created_at: Option<String>,
+    /// Answers the asker suggests (1.29.0): one button each.
+    pub options: Vec<String>,
 }
 
 impl Ask {

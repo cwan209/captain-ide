@@ -86,3 +86,51 @@ fn roles_toggle_and_remove_asks_first(cx: &mut TestAppContext) {
     assert!(rm.confirmed);
     assert_eq!(rm.params, json!({"name": "jira"}));
 }
+
+/// Luke 12/21: a Slack allow-list of dozens of tools pushed the role chips past the page's right
+/// edge, under the Captain panel. Now the row wraps and the list folds to one line.
+#[gpui_kit::test]
+fn long_allow_list_folds_and_chips_stay_on_the_page(cx: &mut TestAppContext) {
+    let tools: Vec<String> = (0..24)
+        .map(|i| format!("slack_list_channel_members_{i}"))
+        .collect();
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "connector.list" {
+                    let mut c = conn("slack", "connected");
+                    c["autoApprove"] = json!(tools.clone());
+                    c["roles"] = json!(["captain"]);
+                    json!({"items": [c]})
+                } else {
+                    answers(m)
+                })
+            });
+        });
+    });
+    app.go(cx, Route::Connectors);
+    for width in [1280., 900., 700.] {
+        cx.simulate_window_resize(
+            app.handle.into(),
+            gpui_kit::size(gpui_kit::px(width), gpui_kit::px(820.)),
+        );
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            let page = w.find("connectors").bounds();
+            for id in ["role-slack-verifier", "login-slack", "tools-more-slack"] {
+                let b = w.find(id).bounds();
+                assert!(
+                    b.right() <= page.right() && b.left() >= page.left(),
+                    "{id} {b:?} outside page {page:?} at width {width}"
+                );
+            }
+        });
+    }
+    let folded = app.window(cx, |w, _| w.find("tools-slack").bounds().size.height);
+    app.window(cx, |w, cx| w.click("tools-more-slack", cx));
+    app.window(cx, |w, _| {
+        let open = w.find("tools-slack").bounds().size.height;
+        assert!(open > folded * 2., "all tools shown: {open} vs {folded}");
+    });
+}

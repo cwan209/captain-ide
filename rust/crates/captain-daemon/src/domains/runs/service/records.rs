@@ -115,6 +115,7 @@ impl Runs {
         request_id: Option<String>,
     ) {
         let p = CreateAskParams {
+            options: Vec::new(),
             body,
             task_id,
             run_id: Some(run_id.to_owned()),

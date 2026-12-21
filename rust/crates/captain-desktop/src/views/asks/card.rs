@@ -125,7 +125,7 @@ pub enum Act {
 pub struct Button {
     /// Its single-key shortcut while the card has focus.
     pub key: char,
-    pub label: &'static str,
+    pub label: String,
     pub act: Act,
     /// The key must be pressed twice: it allows an agent or starts a paid run, and a key meant for
     /// another pane must not do that (Luke 12/19). A click is deliberate and goes at once.
@@ -306,10 +306,10 @@ fn terminal_why(line: &str) -> String {
     )
 }
 
-fn button(key: char, label: &'static str, act: Act) -> Button {
+fn button(key: char, label: impl Into<String>, act: Act) -> Button {
     Button {
         key,
-        label,
+        label: label.into(),
         act,
         twice: false,
     }
@@ -400,8 +400,25 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         ],
         Kind::Note => vec![dismiss(t!("知道了", "Got it"))],
         Kind::Handover => handover_buttons(a, node, dismiss(t!("不处理", "Dismiss"))),
-        Kind::Question => vec![answer, dismiss(t!("不处理", "Dismiss"))],
+        Kind::Question => option_buttons(a)
+            .chain([answer, dismiss(t!("不处理", "Dismiss"))])
+            .collect(),
     }
+}
+
+/// The answers the asker offered, keys 1–4: a click answers with that text, as if typed.
+fn option_buttons(a: &Ask) -> impl Iterator<Item = Button> + '_ {
+    ('1'..='4').zip(&a.options).map(|(key, o)| {
+        button(
+            key,
+            o.clone(),
+            Act::Call(send(
+                tf!("回答「{}」", "Answer “{}”", o),
+                "ask.answer",
+                json!({"id": a.id, "text": o}),
+            )),
+        )
+    })
 }
 
 /// A worker that stopped without handing over: hand the task to the verifier, answer the worker,

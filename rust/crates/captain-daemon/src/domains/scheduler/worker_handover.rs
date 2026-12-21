@@ -173,6 +173,7 @@ impl WorkerHandover {
             return Ok(());
         }
         let p = CreateAskParams {
+            options: Vec::new(),
             body,
             task_id: Some(task.id.clone()),
             run_id: Some(run.id.clone()),

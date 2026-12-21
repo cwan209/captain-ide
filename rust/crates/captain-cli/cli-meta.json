@@ -32,7 +32,8 @@
     "ask.create": {
       "summary": "Ask a question. A worker's question goes to its leader unless routed elsewhere.",
       "examples": [
-        "capi ask create \"Postgres or SQLite for the cache?\" --route-to user"
+        "capi ask create \"Postgres or SQLite for the cache?\" --route-to user",
+        "capi ask create \"Which database for the cache?\" --options Postgres --options SQLite"
       ],
       "hidden": false
     },
