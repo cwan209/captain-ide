@@ -1,0 +1,281 @@
+//! How a chat message's Markdown is read (Luke 12/21: "更加有表现力的 layout，能让人读起来更
+//! 舒服"): Markdown as usual (lists, quotes, tables, code, images), a few inline HTML tags for
+//! what Markdown cannot say (underline, highlight colours) and `> [!note]` / `[!tip]` /
+//! `[!warning]` boxes. Any other tag shows as written: chat is words, and `<n>` is text (#658).
+//!
+//! gpui-kit's Markdown has no text-colour mark, only `<mark>`'s highlight, which also picks a
+//! readable text colour; so a "colour" is a highlight from a fixed set. Red and green stay out:
+//! they mean "needs you" and "success" everywhere in the app.
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub use gui::{extensions, image_source};
+
+/// Inline tags that mean the same in the panel as they read in the terminal.
+const TAGS: &[&str] = &[
+    "b", "del", "em", "i", "ins", "kbd", "mark", "q", "s", "strong", "sub", "sup", "u",
+];
+
+/// `<mark color="…">` names, as highlighter tones readable on light and dark backgrounds.
+const MARKS: &[(&str, &str)] = &[
+    ("blue", "#bfdbfe"),
+    ("grey", "#e5e7eb"),
+    ("gray", "#e5e7eb"),
+    ("purple", "#ddd6fe"),
+    ("yellow", "#fde68a"),
+];
+
+/// The message with every `<` that does not open an allowed tag or an autolink escaped, and
+/// `<mark>` colours mapped to [`MARKS`]. Code (fenced or in backticks) is left alone: tags are
+/// not read there.
+#[must_use]
+pub fn sanitize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fence: Option<String> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let marker: String = trimmed
+            .chars()
+            .take_while(|c| *c == '`' || *c == '~')
+            .collect();
+        let opens = marker.len() >= 3
+            && marker
+                .chars()
+                .all(|c| c == marker.chars().next().unwrap_or('`'));
+        match &fence {
+            Some(f)
+                if opens
+                    && marker.starts_with(f.as_str())
+                    && trimmed[marker.len()..].trim().is_empty() =>
+            {
+                fence = None;
+                out.push_str(line);
+                continue;
+            }
+            Some(_) => {
+                out.push_str(line);
+                continue;
+            }
+            None if opens && line.len() - trimmed.len() <= 3 => {
+                fence = Some(marker);
+                out.push_str(line);
+                continue;
+            }
+            None => {}
+        }
+        sanitize_line(line, &mut out);
+    }
+    out
+}
+
+fn sanitize_line(line: &str, out: &mut String) {
+    let mut rest = line;
+    while let Some(ix) = rest.find(['`', '<']) {
+        out.push_str(&rest[..ix]);
+        rest = &rest[ix..];
+        if rest.starts_with('`') {
+            let ticks = rest.len() - rest.trim_start_matches('`').len();
+            let after = &rest[ticks..];
+            let close = "`".repeat(ticks);
+            // An unclosed run is plain backticks.
+            let end = after
+                .find(close.as_str())
+                .map_or(ticks, |e| ticks + e + ticks);
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        let end = rest.find('>').map(|e| e + 1);
+        if let Some((tag, e)) = end.and_then(|e| allowed(&rest[..e]).map(|t| (t, e))) {
+            out.push_str(&tag);
+            rest = &rest[e..];
+        } else {
+            out.push_str("\\<");
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+}
+
+/// The tag as it goes to the parser, if it may: `<u>`, `</u>`, `<mark color="blue">`, an
+/// autolink such as `<https://…>`.
+fn allowed(tag: &str) -> Option<String> {
+    let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
+    if is_autolink(inner) {
+        return Some(tag.to_owned());
+    }
+    let (closing, body) = match inner.strip_prefix('/') {
+        Some(b) => (true, b),
+        None => (false, inner),
+    };
+    let name_len = body.chars().take_while(char::is_ascii_alphanumeric).count();
+    let name = body[..name_len].to_ascii_lowercase();
+    let attrs = body[name_len..].trim();
+    if !TAGS.contains(&name.as_str()) {
+        return None;
+    }
+    if closing || attrs.is_empty() {
+        return Some(format!("<{}{name}>", if closing { "/" } else { "" }));
+    }
+    // Only `<mark color="name">`; any other attribute is not ours to pass on.
+    let color = attrs
+        .strip_prefix("color=")?
+        .trim_matches(|c| c == '"' || c == '\'')
+        .to_ascii_lowercase();
+    if name != "mark" {
+        return None;
+    }
+    let hex = MARKS.iter().find(|(n, _)| *n == color).map(|(_, h)| *h)?;
+    Some(format!("<mark color=\"{hex}\">"))
+}
+
+fn is_autolink(inner: &str) -> bool {
+    if inner.is_empty() || inner.contains(char::is_whitespace) {
+        return false;
+    }
+    if let Some((scheme, _)) = inner.split_once(':') {
+        let ok = (2..=32).contains(&scheme.len())
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
+        if ok {
+            return true;
+        }
+    }
+    inner
+        .split_once('@')
+        .is_some_and(|(a, d)| !a.is_empty() && d.contains('.'))
+}
+
+/// The parts that need a window: GPUI builds on macOS (or Linux with the cfg) only.
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod gui {
+    use std::path::PathBuf;
+
+    use gpui_kit::base::MarkdownExtensions;
+    use gpui_kit::component::v_flex;
+    use gpui_kit::prelude::*;
+    use gpui_kit::{App, Div, FontWeight, ImageSource, Resource, SharedUri, div};
+
+    use crate::t;
+    use crate::ui::tone::Tone;
+
+    /// The Markdown setup every chat message renders with.
+    #[must_use]
+    pub fn extensions() -> MarkdownExtensions {
+        MarkdownExtensions::default()
+            .block_surface("note", |_, cx| callout(Callout::Note, cx))
+            .block_surface("tip", |_, cx| callout(Callout::Tip, cx))
+            .block_surface("warning", |_, cx| callout(Callout::Warning, cx))
+    }
+
+    #[derive(Clone, Copy)]
+    enum Callout {
+        Note,
+        Tip,
+        Warning,
+    }
+
+    fn callout(kind: Callout, cx: &App) -> Div {
+        let (title, tone) = match kind {
+            Callout::Note => (t!("ℹ️ 说明", "ℹ️ Note"), Tone::Series(0)),
+            Callout::Tip => (t!("💡 提示", "💡 Tip"), Tone::Series(2)),
+            Callout::Warning => (t!("⚠️ 注意", "⚠️ Warning"), Tone::Caution),
+        };
+        let c = tone.hsla(cx);
+        v_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_l_4()
+            .border_color(c)
+            .bg(c.opacity(0.1))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c)
+                    .child(title),
+            )
+    }
+
+    /// Where an image in a message is read from: a local path (Captain's screenshots) as a file,
+    /// anything else as the URI it is.
+    #[must_use]
+    pub fn image_source(uri: &SharedUri) -> ImageSource {
+        let s = uri.as_ref();
+        let path = s
+            .strip_prefix("file://")
+            .map(PathBuf::from)
+            .or_else(|| s.starts_with('/').then(|| PathBuf::from(s)))
+            .or_else(|| {
+                s.strip_prefix("~/")
+                    .and_then(|rest| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)))
+            });
+        match path {
+            Some(p) => ImageSource::Resource(Resource::Path(p.into())),
+            None => ImageSource::Resource(Resource::Uri(uri.clone())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_tags_pass_and_everything_else_shows_as_written() {
+        assert_eq!(sanitize("a <u>b</u> <B>c</B>"), "a <u>b</u> <b>c</b>");
+        assert_eq!(sanitize("<n> 个任务"), "\\<n> 个任务");
+        assert_eq!(sanitize("x < y > z"), "x \\< y > z");
+        assert_eq!(
+            sanitize("<img src=x onerror=y> <script>"),
+            "\\<img src=x onerror=y> \\<script>"
+        );
+        assert_eq!(
+            sanitize("<u onclick=\"x\">a</u>"),
+            "\\<u onclick=\"x\">a</u>"
+        );
+        assert_eq!(sanitize("see <https://a.b/c>"), "see <https://a.b/c>");
+    }
+
+    #[test]
+    fn mark_colours_map_to_the_set_and_red_or_green_do_not_pass() {
+        assert_eq!(
+            sanitize("<mark color=\"blue\">x</mark>"),
+            "<mark color=\"#bfdbfe\">x</mark>"
+        );
+        assert_eq!(sanitize("<mark>x</mark>"), "<mark>x</mark>");
+        assert_eq!(
+            sanitize("<mark color=\"red\">x</mark>"),
+            "\\<mark color=\"red\">x</mark>"
+        );
+        assert_eq!(
+            sanitize("<mark color='#00ff00'>x</mark>"),
+            "\\<mark color='#00ff00'>x</mark>"
+        );
+    }
+
+    #[test]
+    fn code_is_left_as_written() {
+        assert_eq!(sanitize("run `a <b> c` now"), "run `a <b> c` now");
+        assert_eq!(sanitize("``x`<y>`` <q>"), "``x`<y>`` <q>");
+        let fenced = "```html\n<div>\n```\n<div>";
+        assert_eq!(sanitize(fenced), "```html\n<div>\n```\n\\<div>");
+        assert_eq!(sanitize("a ` <x>"), "a ` \\<x>");
+    }
+
+    #[cfg(any(target_os = "macos", captain_desktop_linux))]
+    #[test]
+    fn local_images_load_from_disk_and_urls_stay_urls() {
+        use gpui_kit::{ImageSource, Resource, SharedUri};
+        let path = |s: &str| match image_source(&SharedUri::from(s.to_owned())) {
+            ImageSource::Resource(Resource::Path(p)) => Some(p.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        assert_eq!(path("/tmp/a.png").as_deref(), Some("/tmp/a.png"));
+        assert_eq!(path("file:///tmp/a.png").as_deref(), Some("/tmp/a.png"));
+        assert_eq!(path("https://example.com/a.png"), None);
+    }
+}
