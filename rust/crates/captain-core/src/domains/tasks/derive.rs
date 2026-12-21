@@ -44,7 +44,7 @@ fn run_is_active(r: Option<&RunBrief>) -> bool {
 }
 
 /// Display state (§5.2): derived, never stored. Precedence: archived, draft, the task's own final
-/// intent, then its current run, then the remaining intents, then readiness.
+/// intent, then its current run (unless it idles on a blocked task), then the remaining intents, then readiness.
 #[must_use]
 pub fn display_state_of(task: &Task, run: Option<&RunBrief>, ready: bool) -> DisplayState {
     if task.archived_at.is_some() {
@@ -61,7 +61,10 @@ pub fn display_state_of(task: &Task, run: Option<&RunBrief>, ready: bool) -> Dis
     if run_is_failed(run) {
         return DisplayState::Failed;
     }
-    if run_is_active(run) {
+    // A worker that gave up sits idle at its prompt; "running" would hide that the task is stuck.
+    let gave_up =
+        task.intent == TaskIntent::Blocked && run.is_some_and(|r| r.state == RunState::Idle);
+    if run_is_active(run) && !gave_up {
         return DisplayState::Running;
     }
     match task.intent {

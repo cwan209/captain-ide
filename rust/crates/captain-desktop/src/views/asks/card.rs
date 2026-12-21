@@ -217,7 +217,8 @@ pub fn leader_for(d: &Data, n: &Node) -> Option<String> {
 pub fn verdict_text(n: &Node) -> Option<String> {
     let v = n.verdict.as_ref()?;
     let score = match (v.passed, v.total) {
-        (Some(p), Some(t)) => format!(" {p}/{t}"),
+        // Failed on the goal, not on a criterion: "FAIL 3/3" would contradict itself.
+        (Some(p), Some(t)) if v.result == "pass" || p < t => format!(" {p}/{t}"),
         _ => String::new(),
     };
     let stage = if v.stage == "commands" && v.result != "pass" {

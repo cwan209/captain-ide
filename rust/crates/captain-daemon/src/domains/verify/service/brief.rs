@@ -5,7 +5,7 @@ use captain_core::Task;
 use captain_protocol::CaptainError;
 
 /// The one judgement beyond the criteria: a task that did none of what it was for never passes.
-const GOAL_RULE: &str = "One check comes before the criteria: did the work do what the task is for, as its title and the goal of its brief say? When the steps that would have done it did not run (the sandbox blocked them, a permission was refused, a tool or service was missing, the worker skipped them), the goal is not reached and the result is never pass, even if a criterion or the brief accepts \"skipped\" or a report of what was blocked: record partial when a real part of the goal was reached, fail when none was, and start the summary with \"Goal not reached:\", naming each step that did not run and why. Only the person's own words, quoted in this brief, can drop a step. A task whose goal is to find something out reaches it by reporting what it found, and a step that had nothing to do (a cache already empty) did run. This is about steps that did not run, not about how well the goal was reached: that is what the criteria are for.";
+const GOAL_RULE: &str = "One check comes before the criteria: did the work do what the task is for, as its title and the goal of its brief say? When the steps that would have done it did not run (the sandbox blocked them, a permission was refused, a tool or service was missing, the worker skipped them), the goal is not reached and the result is never pass, even if a criterion or the brief accepts \"skipped\" or a report of what was blocked: record partial when a real part of the goal was reached, fail when none was, and start the summary with \"Goal not reached:\", naming each step that did not run and why. A criterion that holds only because it accepts such a skip counts as not met in the score. Only the person's own words, quoted in this brief, can drop a step. A task whose goal is to find something out reaches it by reporting what it found, and a step that had nothing to do (a cache already empty) did run. This is about steps that did not run, not about how well the goal was reached: that is what the criteria are for.";
 
 impl Verify {
     pub(super) fn brief(
@@ -19,6 +19,7 @@ impl Verify {
                 evidence,
                 person,
                 refused,
+                allowed,
             },
             task_brief,
         ) = self
@@ -50,6 +51,11 @@ impl Verify {
                 String::new()
             } else {
                 format!("- The person refused these commands, so they never ran:\n{}", refused.join("\n"))
+            },
+            if allowed.is_empty() {
+                String::new()
+            } else {
+                format!("- The person allowed these commands to run outside the sandbox, so running them there is approved, not a way around it:\n{}", allowed.join("\n"))
             },
         ]
         .into_iter()

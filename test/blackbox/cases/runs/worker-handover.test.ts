@@ -153,6 +153,13 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
       expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: run.id });
       expect((await stuck())[0]?.body).toContain('nothing was freed');
       expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('blocked');
+      // The worker still sits at its prompt; the task must not read as running.
+      await until(
+        'the task to show blocked',
+        async () =>
+          (await w.capJson<{ task: { displayState: string } }>`task get ${task.id}`).task
+            .displayState === 'blocked',
+      );
       expect(inputsOf(w, run.id).some((t) => t.includes('is still todo'))).toBe(false);
     },
   );

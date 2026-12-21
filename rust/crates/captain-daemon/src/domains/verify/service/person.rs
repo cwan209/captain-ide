@@ -4,6 +4,7 @@
 //! y/N first), the parent's criterion still read "after delete 1 the item is gone", and the
 //! verifier, who never saw the answer, returned partial.
 
+use captain_adapters::claude_code::approval::OUTSIDE_SANDBOX_MARK;
 use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
@@ -17,6 +18,8 @@ pub(super) struct Notes {
     pub person: Vec<String>,
     /// Commands the person refused to allow: they never ran.
     pub refused: Vec<String>,
+    /// Commands the person allowed to run outside the sandbox.
+    pub allowed: Vec<String>,
 }
 
 pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
@@ -28,6 +31,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
     let mut evidence = Vec::new();
     let mut person = Vec::new();
     let mut refused = Vec::new();
+    let mut allowed = Vec::new();
     for node in &tree.nodes {
         let t = &node.task;
         let own = t.id == task_id;
@@ -48,11 +52,17 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
         let asks = answered(c, &t.id)?;
         person.extend(answers(&asks).into_iter().map(|a| format!("- {on}{a}")));
         refused.extend(refusals(&asks).into_iter().map(|r| format!("  - {on}{r}")));
+        allowed.extend(
+            allowed_outside(&asks)
+                .into_iter()
+                .map(|r| format!("  - {on}{r}")),
+        );
     }
     Ok(Notes {
         evidence,
         person,
         refused,
+        allowed,
     })
 }
 
@@ -118,6 +128,16 @@ fn refusals(asks: &[Ask]) -> Vec<String> {
                 format!("{what} (they said: {why})")
             })
         })
+        .collect()
+}
+
+/// Cards for a command outside the sandbox that the person allowed. The verifier saw such a command
+/// in the worker's evidence and called it a way around the sandbox (Mac mini 12/22).
+fn allowed_outside(asks: &[Ask]) -> Vec<String> {
+    asks.iter()
+        .filter(|a| a.kind == AskKind::Permission && a.body.contains(OUTSIDE_SANDBOX_MARK))
+        .filter(|a| a.answer.as_deref().is_some_and(|s| s.starts_with("allow")))
+        .map(|a| clip(&one_line(&a.body), 300))
         .collect()
 }
 
@@ -244,6 +264,7 @@ mod tests {
         for (decision, body) in [
             ("deny", "Bash: go clean -modcache"),
             ("allow", "Bash: uv cache clean"),
+            ("allow", "Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old"),
         ] {
             let p = captain_core::CreateAskParams {
                 body: body.into(),
@@ -273,5 +294,9 @@ mod tests {
             "{b}"
         );
         assert!(!b.contains("uv cache clean"), "{b}");
+        assert!(
+            b.contains("not a way around it:\n  - Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old"),
+            "{b}"
+        );
     }
 }
