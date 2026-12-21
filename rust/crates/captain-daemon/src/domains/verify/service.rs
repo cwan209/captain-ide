@@ -131,6 +131,8 @@ struct Panel {
     /// When the check began: a person's words to the worker shortly before it (#392) mean the
     /// worker may still be acting on them.
     started: Instant,
+    /// The event log's head when the check began: a worker turn after it means it worked meanwhile.
+    seq: i64,
     /// Still starting the rest of the panel. Starts wait on each other (the start gate), so a fast
     /// verifier can answer before its peer exists; judging then would count one verdict as the
     /// panel's.
@@ -412,6 +414,7 @@ impl Verify {
                     before,
                     retried,
                     started: Instant::now(),
+                    seq: me.log_head(),
                     starting: true,
                 })),
             );
@@ -804,7 +807,7 @@ impl Verify {
     async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
         if self.worktrees.state_of(&place).await != flight.before {
-            if self.worker_still_working(task_id, flight.started).await? {
+            if self.worker_still_working(task_id, &flight).await? {
                 return Ok(());
             }
             // Undo it and check once more; a second offence, or a change that can't be undone
@@ -902,6 +905,7 @@ impl Verify {
                     before: saved.before.unwrap_or_default(),
                     retried: true,
                     started: Instant::now(),
+                    seq: i64::MAX,
                     starting: false,
                 };
                 let out = self.judged(task_id, &panel).await;
