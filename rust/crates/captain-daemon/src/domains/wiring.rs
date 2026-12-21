@@ -96,6 +96,7 @@ impl TaskDomains {
             Arc::clone(rt),
             Arc::clone(store),
             leaders,
+            Some(Arc::clone(&worktrees)),
             SchedulerConfig::from(&rt.config),
         );
         let finished = FinishedTasks::new(Arc::clone(rt), Arc::clone(store));

@@ -10,10 +10,11 @@
 pub mod finished;
 pub mod leader_questions;
 pub mod leaders;
+mod split;
 pub mod stuck;
 pub mod worker_handover;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -68,6 +69,8 @@ impl SchedulerConfig {
 struct State {
     /// Tasks that failed to start, at the version they failed at: retried once they change.
     failed: HashMap<String, i64>,
+    /// Worker runs of split tasks already decided on (split.rs).
+    split_seen: HashSet<String>,
     subs: Vec<Subscription>,
     worker: Option<tokio::task::JoinHandle<()>>,
 }
@@ -77,6 +80,8 @@ pub struct Scheduler {
     rt: Arc<Runtime>,
     store: Arc<Store>,
     leaders: Arc<Leaders>,
+    /// Measures a split task's work (split.rs); none in tests that don't need it.
+    worktrees: Option<Arc<crate::domains::git::worktrees::Worktrees>>,
     config: SchedulerConfig,
     /// Bumped by every poke: only the newest timer runs a pass.
     pokes: AtomicU64,
@@ -109,12 +114,14 @@ impl Scheduler {
         rt: Arc<Runtime>,
         store: Arc<Store>,
         leaders: Arc<Leaders>,
+        worktrees: Option<Arc<crate::domains::git::worktrees::Worktrees>>,
         config: SchedulerConfig,
     ) -> Arc<Self> {
         Arc::new(Self {
             rt,
             store,
             leaders,
+            worktrees,
             config,
             pokes: AtomicU64::new(0),
             passing: tokio::sync::Mutex::new(()),
@@ -144,6 +151,7 @@ impl Scheduler {
         if let Err(err) = self.leaders.pass().await {
             tracing::error!(error = %err, "leader pass failed");
         }
+        self.settle_splits().await;
         let picked = match self.pick() {
             Ok(p) => p,
             Err(err) => {
@@ -373,6 +381,7 @@ mod tests {
             Arc::clone(&h.rt),
             Arc::clone(&h.store),
             Arc::new(Leaders::new(Arc::clone(&h.rt), Arc::clone(&h.store), None)),
+            None,
             SchedulerConfig {
                 enabled: true,
                 max_workers,
