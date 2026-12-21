@@ -355,6 +355,19 @@ impl Tasks {
 
     pub async fn approve(&self, p: ApproveParams, call: &Call) -> Result<Value, CaptainError> {
         self.refuse_own(call, &p.id, false)?;
+        if let Some(run) = self
+            .store
+            .query(|c| super::plans::running_check(c, &p.id))?
+        {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                "plan.approve: a plan check of this tree is still running; its findings would land on a plan already running",
+            )
+            .with_hint(format!(
+                "approve once it reports (usually a few minutes), or stop it first: capi run stop {}",
+                short_id(&run)
+            )));
+        }
         // Approval makes the tree runnable: settle its repository now, not at its first start.
         self.worktrees.require_repo(RepoOf::Task(&p.id)).await?;
         let out = self.store.command(call, |c, ctx| c.plan_approve(ctx, &p))?;

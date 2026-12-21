@@ -128,6 +128,35 @@ describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () =
   });
 });
 
+// Rust only (the TS daemon is frozen). Benchmark 12/21: a plan approved while its check ran got
+// the findings after it had started running.
+describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+  'approving waits for a running plan check',
+  { timeout: 120_000 },
+  () => {
+    test('approve is refused until the check reports', async () => {
+      const w = await world({ agents: { verifier: 'plan-check-slow' } });
+      const { root } = await split(w);
+      const started = await w.capJson<{ taskId: string; runId: string }>`plan check ${root.id}`;
+      const version = async () =>
+        (await w.capJson<{ task: Task }>`task get ${root.id}`).task.version;
+      const early =
+        await w.cap`plan approve ${root.id} --expect-version ${String(await version())} --json`;
+      expect(early.envelope).toMatchObject({ ok: false, error: { code: 'validation' } });
+      expect(JSON.stringify(early.envelope)).toContain(`capi run stop`);
+      await w.capJson`run send ${started.runId} --text ${'finish the check'}`;
+      await until('the check to report', async () =>
+        (await notes(w, root.id)).some((n) => n.text.startsWith('plan check done')),
+      );
+      await until('the check run to end', async () => {
+        const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`;
+        return runs.items.every((r) => r.id !== started.runId || Boolean(r.endedAt));
+      });
+      await w.capJson`plan approve ${root.id} --expect-version ${String(await version())}`;
+    });
+  },
+);
+
 describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_000 }, () => {
   test('a plan Captain submits is checked once; the order in its prose missing from deps is found, Captain hears it', async () => {
     const w = await world({

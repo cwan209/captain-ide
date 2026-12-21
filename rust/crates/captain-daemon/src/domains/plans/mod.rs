@@ -14,7 +14,7 @@ mod planner_tests;
 
 use std::collections::{HashMap, HashSet};
 
-use captain_core::{Core, RunRole, TaskIntent, TaskNode, TaskPhase};
+use captain_core::{Core, RunPurpose, RunRole, TaskIntent, TaskNode, TaskPhase};
 use captain_protocol::CaptainError;
 
 pub use check::PlanCheck;
@@ -43,6 +43,29 @@ pub(crate) fn top_of(nodes: &HashMap<String, TaskNode>, n: &TaskNode) -> Option<
         cur = nodes.get(parent);
     }
     None
+}
+
+/// A plan check still running on the tree holding `task_id`: its run id. Approving before it
+/// reports left its findings to land on a plan already running (benchmark 12/21).
+pub(crate) fn running_check(c: &Core, task_id: &str) -> Result<Option<String>, CaptainError> {
+    let nodes = c.task_nodes()?;
+    let Some(top) = nodes.get(task_id).and_then(|n| top_of(&nodes, n)) else {
+        return Ok(None);
+    };
+    Ok(c.runs_active()?
+        .into_iter()
+        .find(|r| {
+            r.run.purpose == Some(RunPurpose::PlanCheck)
+                && r.run.state.is_live()
+                && r.run
+                    .task_id
+                    .as_deref()
+                    .and_then(|t| nodes.get(t))
+                    .and_then(|n| top_of(&nodes, n))
+                    .as_deref()
+                    == Some(top.as_str())
+        })
+        .map(|r| r.run.id))
 }
 
 /// The live leader run writing the plan of the draft tree that holds `task_id` (Luke 12/21: a
