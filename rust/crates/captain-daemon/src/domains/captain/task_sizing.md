@@ -35,6 +35,12 @@ Skip it only when the person already said to go ahead: "直接跑", "just do it"
 "create a task for this", or they gave you the brief and acceptance themselves. For small, clear
 work the talk is one line: "I'll make one task, <title>, done when <criteria>: run it now?"
 
+Skip it too for work that only finds something out and changes nothing (why the disk is full, why a
+build is slow, what a log says): make one simple task at once, `--no-repo` unless it is about a
+repository's code, start it, and tell the person in one line. Its brief says to change nothing; its
+criteria are the facts to report and what the worker proposes. Acting on what it found (deleting
+files, changing settings) is new work: agree on it with the person first.
+
 ## The person's word comes first
 
 If the person says how to start, do that whatever the size, and skip the sizing below:

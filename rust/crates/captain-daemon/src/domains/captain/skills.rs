@@ -13,8 +13,9 @@ pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
 /// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
 const EARLIER_DEFAULTS: &[&str] = &[
     "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
-    "3b0275e4818b2fa88f23a854ddc928aa6ea1c2f8f2d36a3bbfae20bfcf7a4bed",
     "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
+    "32391f485abee0b518a044d9af5f367e8e0388bf967ed8a8cfd6aa1ceafe3e03",
+    "3b0275e4818b2fa88f23a854ddc928aa6ea1c2f8f2d36a3bbfae20bfcf7a4bed",
     "55b357a14390ece821654e6a19ecd13b833e12b813ebe7708bc2e9b671c82c43",
     "7a96cb0be2f80da13a1d876e1bd9b712313a4141ec7ae6a8784ecd9cb98b9fbd",
     "82a4c98f213ed7388b2c546b6a6f3c1957c1eb1ed232f042bac09dfd97233e43",
@@ -168,21 +169,36 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
-    /// Today's default with the sizing rules swapped back for the ones that called any spec with
+    /// Today's default without the paragraph that sends look-only work straight to a task (Luke
+    /// 12/22: Captain dug through a full disk itself).
+    fn old_without_look_tasks() -> String {
+        let start = TASK_SIZING_SKILL
+            .find("Skip it too for work that only finds something out")
+            .unwrap();
+        let end = TASK_SIZING_SKILL
+            .find("## The person's word comes first")
+            .unwrap();
+        format!(
+            "{}{}",
+            &TASK_SIZING_SKILL[..start],
+            &TASK_SIZING_SKILL[end..]
+        )
+    }
+
+    /// That default with the sizing rules swapped back for the ones that called any spec with
     /// several parts complex (`testdata/task_sizing_sizes_1221.md`; the 12/21 benchmark split a
     /// two-minute task into five workers).
     fn old_with_part_sizing() -> String {
-        let start = TASK_SIZING_SKILL
-            .find("## Simple: one task, run it now")
-            .unwrap();
-        let end = TASK_SIZING_SKILL
+        let now = old_without_look_tasks();
+        let start = now.find("## Simple: one task, run it now").unwrap();
+        let end = now
             .find("Do: create the top-level task without `--phase`")
             .unwrap();
         format!(
             "{}{}{}",
-            &TASK_SIZING_SKILL[..start],
+            &now[..start],
             include_str!("testdata/task_sizing_sizes_1221.md"),
-            &TASK_SIZING_SKILL[end..]
+            &now[end..]
         )
         .replace(
             "- When unsure whether one session is enough, propose simple and say why it might not be; the\n  person can still say 先做计划.\n",
@@ -217,6 +233,11 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        // The default as shipped until 12/22, when finding something out was talked through first.
+        assert_eq!(
+            sha256_hex(old_without_look_tasks().as_bytes()),
+            "32391f485abee0b518a044d9af5f367e8e0388bf967ed8a8cfd6aa1ceafe3e03"
+        );
         // The default as shipped until 12/21 11:00 UTC, when any spec with several parts was complex.
         assert_eq!(
             sha256_hex(old_with_part_sizing().as_bytes()),
