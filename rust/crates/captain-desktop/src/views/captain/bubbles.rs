@@ -29,6 +29,8 @@ pub struct Thinking {
     pub text: String,
     /// The last thing it did in this turn.
     pub step: Option<String>,
+    /// Where to see more, once it takes long.
+    pub hint: Option<&'static str>,
 }
 
 /// The bubbles, grouped by sender, oldest first; with `thinking`, Captain's empty bubble last.
@@ -167,7 +169,12 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                         .text_color(muted)
                         .truncate()
                         .child(label)
-                })),
+                }))
+                .children(
+                    thinking
+                        .hint
+                        .map(|h| div().text_xs().text_color(muted).truncate().child(h)),
+                ),
         )
         .into_any_element()
 }

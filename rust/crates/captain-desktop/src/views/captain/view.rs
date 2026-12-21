@@ -222,6 +222,7 @@ impl CaptainPanel {
         let thinking = self.busy_since.map(|at| Thinking {
             text: chat::thinking_text(at.elapsed()),
             step: self.step.clone(),
+            hint: chat::thinking_hint(at.elapsed()),
         });
         let shown: Vec<&(Line, Entity<TextViewState>)> =
             self.chat.iter().chain(self.pending.iter()).collect();

@@ -93,11 +93,13 @@ pub fn last_step(history: &Value) -> Option<String> {
         )
     })?;
     let body = last.body.lines().next()?.trim();
-    (last.kind == "tool_call" && !body.is_empty()).then(|| body.to_owned())
+    // What it just said stands in the bubble above already.
+    let shows = last.kind == "tool_call" && !body.is_empty() && !body.contains("capi captain say");
+    shows.then(|| short_step(body))
 }
 
 /// What stands in Captain's empty bubble. A bare "Thinking…" for minutes read as stuck (Luke
-/// 12/22: "跑了几分钟像卡住了一样"), so it says how long, and after a while where to look.
+/// 12/22: "跑了几分钟像卡住了一样"), so it says how long.
 #[must_use]
 pub fn thinking_text(elapsed: Duration) -> String {
     let s = elapsed.as_secs();
@@ -109,15 +111,31 @@ pub fn thinking_text(elapsed: Duration) -> String {
     } else {
         tf!("{} 分 {} 秒", "{}m {}s", s / 60, s % 60)
     };
-    if s < 120 {
-        tf!("在想… {}", "Thinking… {}", time)
-    } else {
-        tf!(
-            "在想… {}，点「终端」看它在做什么",
-            "Thinking… {}. See what it is doing under “Terminal”",
-            time
-        )
-    }
+    tf!("在想… {}", "Thinking… {}", time)
+}
+
+/// After two minutes, where to see more: a line of its own, for the narrow panel cut a wrapped one
+/// in half (Mac mini 12/22).
+#[must_use]
+pub fn thinking_hint(elapsed: Duration) -> Option<&'static str> {
+    (elapsed.as_secs() >= 120).then(|| t!("细节在「终端」里", "Details under “Terminal”"))
+}
+
+/// A step with its long paths cut to the last two parts: cut at the end instead, 45 different
+/// files all read `Read: /Users/…/workspace/n…` (Mac mini 12/22).
+fn short_step(step: &str) -> String {
+    step.split(' ')
+        .map(|w| {
+            let parts: Vec<&str> = w.split('/').collect();
+            match parts.as_slice() {
+                [first, .., dir, file] if parts.len() > 3 && matches!(*first, "" | "~") => {
+                    format!("…/{dir}/{file}")
+                }
+                _ => w.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn is_bare_ok(body: &str) -> bool {
@@ -251,15 +269,23 @@ mod tests {
         assert_eq!(step(&[ask, a, ("assistant_text", "done")]), None);
         assert_eq!(step(&[a, ask]), None);
         assert_eq!(last_step(&json!({"oops": 1})), None);
+        let long = ("tool_call", "Read: /Users/a/b/repo/src/main.rs");
+        assert_eq!(step(&[ask, long]), Some("Read: …/src/main.rs".to_owned()));
+        let web = ("tool_call", "Bash: ls https://x.y/a/b/c src/a/b/c");
+        assert_eq!(step(&[ask, web]), Some(web.1.to_owned()));
+        let say = ("tool_call", "Bash: capi captain say 'done'");
+        assert_eq!(step(&[ask, say]), None);
     }
 
     #[test]
-    fn a_long_turn_says_how_long_and_where_to_look() {
+    fn a_long_turn_says_how_long_and_then_where_to_look() {
         let text = |s| thinking_text(Duration::from_secs(s));
         assert_eq!(text(2), "在想…");
         assert_eq!(text(42), "在想… 42 秒");
         assert_eq!(text(75), "在想… 1 分 15 秒");
-        assert!(text(130).contains("「终端」"));
+        assert_eq!(text(130), "在想… 2 分 10 秒");
+        assert_eq!(thinking_hint(Duration::from_secs(119)), None);
+        assert!(thinking_hint(Duration::from_secs(130)).is_some());
     }
 
     fn data(status: Option<&str>) -> Data {
