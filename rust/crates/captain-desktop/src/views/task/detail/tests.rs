@@ -29,9 +29,8 @@ fn meta_lists_verdict_phase_run_and_where_it_works() {
     let x = detail(&d, get(&d, "t_3"));
     assert_eq!(x.evidence, Some((Evidence::Bad, "FAIL 1/3 检查".into())));
     assert_eq!(x.judged_by.as_deref(), Some("检查命令"));
-    let run = &x.tiles[0];
-    assert_eq!(run.id, "detail-tile-run");
-    assert_eq!(run.label, "sonnet");
+    // The run is the terminal's head, not a tile.
+    assert!(x.tiles.is_empty());
 }
 
 #[test]
@@ -109,7 +108,7 @@ fn deps_wave_run_cost_and_text() {
         titles(&detail(&d, get(&d, "t_3")).holds),
         [("t_2".to_owned(), "任务t_2".to_owned())]
     );
-    // The batch joins the meta line; the cost and the run are tiles, said once.
+    // The batch joins the meta line; the cost is a tile, said once.
     assert_eq!(x.meta, "批次 2 · 关键");
     let tile = |id: &str| {
         x.tiles
@@ -121,10 +120,7 @@ fn deps_wave_run_cost_and_text() {
         tile("detail-tile-cost"),
         Some(("$0.25".into(), "本节点 $0.050".into()))
     );
-    assert_eq!(
-        tile("detail-tile-run"),
-        Some(("你已接管".into(), "opus".into()))
-    );
+    assert_eq!(tile("detail-tile-run"), None);
     assert_eq!(x.brief, "做这个");
     // The root has no batch even when the scheduler gave it one.
     d.nodes[0].wave = Some(0);
@@ -133,9 +129,13 @@ fn deps_wave_run_cost_and_text() {
 
 #[test]
 fn long_texts_fold() {
-    assert!(!is_long("做这个", 4));
-    assert!(is_long("a\nb\nc\nd\ne", 4));
-    assert!(is_long(&"字".repeat(80), 4));
-    assert_eq!(folded("a\nb\nc\nd\ne", 4), "a\nb\nc\nd…");
-    assert_eq!(folded(&"字".repeat(80), 4).chars().count(), 73);
+    assert_eq!(line_chars(280.0), 18);
+    assert_eq!(line_chars(640.0), 44);
+    assert_eq!(line_chars(100.0), 12);
+    assert!(!is_long("做这个", 4, 18));
+    assert!(is_long("a\nb\nc\nd\ne", 4, 18));
+    assert!(is_long(&"字".repeat(80), 4, 18));
+    assert!(!is_long(&"字".repeat(80), 4, 44));
+    assert_eq!(folded("a\nb\nc\nd\ne", 4, 18), "a\nb\nc\nd…");
+    assert_eq!(folded(&"字".repeat(80), 4, 18).chars().count(), 73);
 }

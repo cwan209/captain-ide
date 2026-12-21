@@ -144,7 +144,11 @@ impl TaskPage {
         let say: Say = Rc::new(move |text, failed, cx| {
             let _ = say_to.update(cx, |p, cx| p.say(text, failed, cx));
         });
-        detail.update(cx, |d, _| d.set_say(say));
+        let side = side_width::load(&side_width::path(&Env::from_process().captain_home()));
+        detail.update(cx, |d, cx| {
+            d.set_say(say);
+            d.set_width(side, cx);
+        });
         let input = cx.new(|cx| {
             let on_send: OnSend = Box::new(move |text, _, cx| {
                 let _ = page.update(cx, |p, cx| p.send_input(&text, cx));
@@ -171,7 +175,7 @@ impl TaskPage {
             tab,
             focus: cx.focus_handle(),
             detail,
-            side: side_width::load(&side_width::path(&Env::from_process().captain_home())),
+            side,
             links,
             pane: None,
             input,
@@ -726,10 +730,14 @@ impl TaskPage {
                     .fixed()
                     .child(right),
             )
-            .on_resize(|state, _, cx| {
-                if let Some(w) = state.read(cx).sizes().get(1) {
-                    let file = side_width::path(&Env::from_process().captain_home());
-                    side_width::save(&file, f32::from(*w));
+            .on_resize({
+                let detail = self.detail.clone();
+                move |state, _, cx| {
+                    if let Some(w) = state.read(cx).sizes().get(1).copied() {
+                        let file = side_width::path(&Env::from_process().captain_home());
+                        side_width::save(&file, f32::from(w));
+                        detail.update(cx, |d, cx| d.set_width(f32::from(w), cx));
+                    }
                 }
             })
     }
