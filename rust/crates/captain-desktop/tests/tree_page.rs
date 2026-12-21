@@ -77,3 +77,19 @@ fn a_tree_that_goes_away_leaves_the_page(cx: &mut TestAppContext) {
     app.window(cx, |_, _| {});
     assert_eq!(app.route(cx), Route::Home);
 }
+
+/// #663: keys did nothing until the canvas was clicked.
+#[gpui_kit::test]
+fn the_diagram_takes_keys_as_soon_as_it_opens(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::Tree { id: "t_a".into() });
+    app.window(cx, |_, _| {});
+    app.window(cx, |w, cx| w.press("v", cx));
+    app.window(cx, |w, _| assert!(w.try_find("row-t_a").is_some()));
+    // Away and back: it takes them again.
+    app.go(cx, Route::Home);
+    app.go(cx, Route::Tree { id: "t_a".into() });
+    app.window(cx, |_, _| {});
+    app.window(cx, |w, cx| w.press("v", cx));
+    app.window(cx, |w, _| assert!(w.try_find("row-t_a").is_none()));
+}
