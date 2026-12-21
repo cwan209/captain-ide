@@ -93,6 +93,16 @@ const TaskScope = {
   taskId: IdRefSchema.optional(),
 };
 
+/** 1.30.0: where a task's code is on disk, for an editor to open (`code.dir`). */
+export const CodeDirKindSchema = z.enum([
+  /** The task's live worktree: its own uncommitted work included. */
+  'worktree',
+  /** A tree without a repository (§15.2): its one plain directory. */
+  'plain',
+  /** The repository checkout: the task has no live worktree (not run yet, or cleaned up). */
+  'repo',
+]);
+
 export const codeMethods = defineMethods('code', {
   diff: method({
     summary:
@@ -180,6 +190,26 @@ export const codeMethods = defineMethods('code', {
       positional: ['query'],
       aliases: { task: 'taskId' },
       examples: ['capi code search "TODO" --task t_9c1d', 'capi code search "fn\\s+main" --regex'],
+    },
+  }),
+
+  dir: method({
+    summary:
+      "The directory a task's code is in, for an editor: its live worktree, a no-repo tree's directory, else the repository checkout.",
+    params: z.object({ ...TaskScope }),
+    result: z.object({
+      /** Absolute, on the daemon's machine. */
+      path: z.string(),
+      kind: CodeDirKindSchema,
+      taskId: TaskIdSchema.nullable(),
+      /** For `repo` with a task: why it is not the task's own worktree, in a line. */
+      note: z.string().nullable(),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      positional: ['taskId'],
+      examples: ['capi code dir t_9c1d', 'capi code dir'],
     },
   }),
 });
