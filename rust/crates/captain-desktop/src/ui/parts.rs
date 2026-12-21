@@ -29,8 +29,9 @@ pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &
     let face = ButtonCustomVariant::new(cx)
         .color(text.opacity(0.75))
         .foreground(text)
-        .hover(text.opacity(0.22))
-        .active(text.opacity(0.3));
+        // Hover has to read on video and at a glance, not only to the pixel (Mac mini 12/21).
+        .hover(text.opacity(0.32))
+        .active(text.opacity(0.42));
     Button::new(id).custom(face).outline().label(label)
 }
 
