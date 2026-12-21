@@ -35,7 +35,7 @@ impl TaskTab {
             Self::Plan => t!("计划", "Plan"),
             Self::Code => t!("代码", "Code"),
             Self::Report => t!("报告", "Report"),
-            Self::Trial => t!("试验", "Trial"),
+            Self::Trial => t!("评测", "Eval"),
         }
     }
 }

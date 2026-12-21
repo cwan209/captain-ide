@@ -50,9 +50,32 @@ static EMPTY_PROMPT: LazyLock<Option<Regex>> =
 
 #[must_use]
 pub fn has_dialog(screen: &ScreenProbe) -> bool {
-    let text = screen.lines.join("\n");
+    dialog_in(&screen.lines)
+}
+
+fn dialog_in(lines: &[String]) -> bool {
+    let text = lines.join("\n");
     // A pattern that failed to compile counts as a dialog: lean towards "no".
     DIALOG.len() < 6 || DIALOG.iter().any(|re| re.is_match(&text))
+}
+
+/// Claude draws a dialog in place of its input box, so with the cursor in that box (a rule line
+/// right above and right below it) the lines above the box are the transcript: an agent's own
+/// "Do you want to…?" there is no dialog (Mac mini 12/21: the person's next message took the
+/// peer inbox). Without that box the whole screen counts.
+fn live_lines(screen: &ScreenProbe) -> &[String] {
+    let row = screen.cursor.row;
+    let rule = |r: usize| screen.lines.get(r).is_some_and(|l| is_rule(l));
+    if row > 0 && rule(row - 1) && rule(row + 1) {
+        &screen.lines[row - 1..]
+    } else {
+        &screen.lines
+    }
+}
+
+fn is_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.chars().count() >= 10 && t.chars().all(|c| c == '─')
 }
 
 #[must_use]
@@ -63,10 +86,10 @@ pub fn is_trust_dialog(screen: &ScreenProbe) -> bool {
 }
 
 /// At an empty input prompt: the cursor's line holds only the prompt marker before the cursor
-/// (placeholder hints after it are fine) and no dialog is on screen.
+/// (placeholder hints after it are fine) and no dialog is open (see [`live_lines`]).
 #[must_use]
 pub fn is_at_input_prompt(screen: &ScreenProbe) -> bool {
-    if has_dialog(screen) {
+    if dialog_in(live_lines(screen)) {
         return false;
     }
     let Some(line) = screen.lines.get(screen.cursor.row) else {
@@ -120,6 +143,23 @@ mod tests {
             )),
             None
         );
+        // An agent's own question above the input box is transcript, not a dialog.
+        let rule = "─".repeat(40);
+        let asked = [
+            "⏺ Do you want to continue with the plan?",
+            "  1. Yes, go ahead",
+            "",
+            rule.as_str(),
+            "❯ ",
+            rule.as_str(),
+            "  ⏵⏵ auto mode on",
+        ];
+        assert!(is_at_input_prompt(&probe(&asked, 4, 2)));
+        // Below the box's top rule it still counts, and without the box the whole screen does.
+        let mut below = asked;
+        below[6] = "esc to cancel";
+        assert!(!is_at_input_prompt(&probe(&below, 4, 2)));
+        assert!(!is_at_input_prompt(&probe(&asked[..5], 4, 2)));
         assert!(is_trust_dialog(&probe(
             &["Do you trust the files in this folder?"],
             0,

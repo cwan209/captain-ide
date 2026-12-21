@@ -87,7 +87,11 @@ fn fill(d: &mut PlanData, part: Part, v: Value) -> Result<(), CaptainError> {
             d.nodes = t.nodes;
             d.deps = t.deps;
         }
-        Part::Doc => d.doc = Some(parse::<PlanDoc>("plan.get", v)?),
+        Part::Doc => {
+            let mut doc = parse::<PlanDoc>("plan.get", v)?;
+            super::table::rows::prose_only(&mut doc, &d.root_id);
+            d.doc = Some(doc);
+        }
         Part::Threads => d.threads = parse::<Threads>("comment.list", v)?.threads,
         Part::Asks => d.all_reviews = parse::<Asks>("ask.list", v)?.items,
         Part::Runs => {

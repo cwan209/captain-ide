@@ -5,6 +5,7 @@
 //! here (waits / waited on) open their page on a click; a long brief or done-when folds to a few
 //! lines with 展开. The page scrolls this panel; it only lays it out.
 
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -19,7 +20,11 @@ use super::verdicts::{self, VerdictRow};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::menu::{MenuExt, Pick};
 use crate::ui::tone::Tone;
+use crate::views::sidebar::menu::{self, Say};
+use crate::views::task::menu::Item;
+use crate::views::task::menu::calls::ui_menu;
 use crate::{t, tf};
 use captain_client::CallOptions;
 
@@ -42,6 +47,8 @@ pub struct DetailPanel {
     done_open: bool,
     /// Shown under the verdict line; `None` = folded.
     verdicts: Option<Verdicts>,
+    /// Where the title's right-click menu reports; no menu until the page sets it.
+    say: Option<Say>,
 }
 
 impl std::fmt::Debug for DetailPanel {
@@ -61,7 +68,36 @@ impl DetailPanel {
             brief_open: false,
             done_open: false,
             verdicts: None,
+            say: None,
         }
+    }
+
+    /// The title gets the task menu, as in the sidebar; picks report through `say`.
+    pub fn set_say(&mut self, say: Say) {
+        self.say = Some(say);
+    }
+
+    /// The task menu on the title (the sidebar's), when the page gave a `say`.
+    fn with_menu<E: MenuExt + IntoElement + 'static>(
+        &self,
+        title: E,
+        id: &str,
+        cx: &App,
+    ) -> AnyElement {
+        let menu = {
+            let d = self.store.read(cx).data();
+            d.node(id).map(|n| ui_menu(d, n))
+        };
+        let (Some(menu), Some(say)) = (menu, self.say.clone()) else {
+            return title.into_any_element();
+        };
+        let (store, id) = (self.store.clone(), id.to_owned());
+        let pick: Pick = Rc::new(move |picked, window, cx| {
+            if let Some(item) = Item::from_id(picked) {
+                menu::pick(&say, &store, &id, item, window, cx);
+            }
+        });
+        title.captain_menu(Rc::new(menu), pick).into_any_element()
     }
 
     /// The task's detail, redrawn from the store. A new verdict refreshes an open list.
@@ -138,11 +174,12 @@ fn line(id: &'static str, text: String, tone: Tone, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Text that acts on a click: underlined on hover, as the links column's entries.
+/// Text that acts on a click: underlined on hover, as the links column's entries. A `link` is
+/// underlined all the time: a bare white name did not read as clickable (Mac mini check 12/21).
 fn clickable(
     id: impl Into<ElementId>,
     text: String,
-    tone: Tone,
+    (tone, link): (Tone, bool),
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -151,6 +188,7 @@ fn clickable(
         .text_xs()
         .text_color(tone.hsla(cx))
         .cursor_pointer()
+        .when(link, gpui_kit::Styled::underline)
         .hover(gpui_kit::Styled::underline)
         .on_click(on_click)
         .test_support()
@@ -159,7 +197,16 @@ fn clickable(
         .into_any_element()
 }
 
-/// `⇠ 等 [A]、[B]` with each task a link to its page.
+fn open_task(id: &str, cx: &mut App) {
+    let to = Route::Task {
+        id: id.to_owned(),
+        tab: TaskTab::Work,
+    };
+    nav::go(to, cx);
+}
+
+/// `⇠ 等 [A]、[B]` with each task a link to its page. With one task the whole row opens it: a
+/// click on 在等它 or the gap missed before.
 fn task_refs(
     id: &'static str,
     head: String,
@@ -167,8 +214,13 @@ fn task_refs(
     refs: &[TaskRef],
     cx: &App,
 ) -> AnyElement {
+    let only = (refs.len() == 1).then(|| refs[0].id.clone());
     let mut row = h_flex()
         .id(id)
+        .when_some(only, |row, to| {
+            row.cursor_pointer()
+                .on_click(move |_: &ClickEvent, _, cx| open_task(&to, cx))
+        })
         .test_support()
         .aria_label(SharedString::from(format!(
             "{head}{}{tail}",
@@ -192,16 +244,12 @@ fn task_refs(
         row = row.child(clickable(
             SharedString::from(format!("{id}-{}", r.id)),
             format!("{}{sep}", r.title),
-            Tone::Text,
+            (Tone::Text, true),
             cx,
             move |_: &ClickEvent, _, cx| {
-                nav::go(
-                    Route::Task {
-                        id: to.clone(),
-                        tab: TaskTab::Work,
-                    },
-                    cx,
-                );
+                // The row may open a task too: this click is the name's alone.
+                cx.stop_propagation();
+                open_task(&to, cx);
             },
         ));
     }
@@ -246,7 +294,7 @@ impl DetailPanel {
             clickable(
                 SharedString::from(format!("{id}-toggle")),
                 label.to_owned(),
-                Tone::Muted,
+                (Tone::Muted, false),
                 cx,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if brief {
@@ -298,7 +346,7 @@ impl DetailPanel {
         let head = clickable(
             "detail-evidence",
             tf!("验收 {text}{by} {mark}", "Verified {text}{by} {mark}"),
-            tone,
+            (tone, false),
             cx,
             cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_verdicts(cx)),
         );
@@ -376,18 +424,22 @@ impl Render for DetailPanel {
                         .child(x.status.shape()),
                 )
                 .child(
-                    div()
-                        .id("detail-title")
-                        .test_support()
-                        .aria_label(SharedString::from(format!(
-                            "{} {}",
-                            x.title,
-                            x.status.label()
-                        )))
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .whitespace_normal()
-                        .child(x.title.clone()),
+                    self.with_menu(
+                        div()
+                            .id("detail-title")
+                            .test_support()
+                            .aria_label(SharedString::from(format!(
+                                "{} {}",
+                                x.title,
+                                x.status.label()
+                            )))
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .whitespace_normal()
+                            .child(x.title.clone()),
+                        &x.id,
+                        cx,
+                    ),
                 )
                 .into_any_element(),
         ];
@@ -407,7 +459,12 @@ impl Render for DetailPanel {
             rows.push(task_refs(
                 "detail-holds",
                 "⇢ ".into(),
-                t!(" 在等它", " wait for it").into(),
+                if x.holds.len() == 1 {
+                    t!(" 在等它", " waits for it")
+                } else {
+                    t!(" 在等它", " wait for it")
+                }
+                .into(),
                 &x.holds,
                 cx,
             ));

@@ -67,7 +67,7 @@ impl Item {
             Self::Rerun => t!("换模型重跑…", "Rerun with another model…"),
             Self::Verify => t!("验收（跑 verifier）", "Verify (run verifier)"),
             Self::Child => t!("加子任务…", "Add subtask…"),
-            Self::Eval => t!("Eval（模型试验）…", "Eval (model trial)…"),
+            Self::Eval => t!("评测模型…", "Eval models…"),
             Self::Browser => t!("打开浏览器", "Open browser"),
             Self::Editor => t!("在编辑器中打开代码", "Open code in editor"),
             Self::Edit => t!(

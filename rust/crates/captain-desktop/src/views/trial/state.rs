@@ -50,8 +50,6 @@ pub struct TrialState {
     pub presets: Option<Presets>,
     pub stats: Option<Stats>,
     pub launch: Option<Launch>,
-    /// A variant marked for a two-way diff.
-    pub marked: Option<u32>,
     pub diff: Option<DiffView>,
     stop_armed: bool,
     pub notice: Option<Notice>,
@@ -67,14 +65,14 @@ pub struct TrialState {
 
 fn not_leaf() -> &'static str {
     t!(
-        "只能对叶子任务跑试验：有子任务的任务组合太多（§21.4）",
-        "Trials only run on leaf tasks: tasks with subtasks have too many combinations (§21.4)"
+        "只能对叶子任务跑评测：有子任务的任务组合太多（§21.4）",
+        "Evals only run on leaf tasks: tasks with subtasks have too many combinations (§21.4)"
     )
 }
 fn no_presets() -> &'static str {
     t!(
-        "没有配置试验预设（config.json 的 trials.presets）",
-        "No trial presets configured (trials.presets in config.json)"
+        "没有配置评测预设（config.json 的 trials.presets）",
+        "No eval presets configured (trials.presets in config.json)"
     )
 }
 
@@ -145,7 +143,7 @@ impl TrialState {
             return Vec::new();
         };
         self.chosen = Some(id.clone());
-        self.marked = None;
+        self.diff = None;
         vec![Req::Show { trial: id }]
     }
 
@@ -229,13 +227,32 @@ impl TrialState {
         self.open_diff(variant, None)
     }
 
-    /// Marks a variant; marking a second one diffs the two, the same one unmarks.
-    pub fn mark(&mut self, variant: u32) -> Vec<Req> {
-        match self.marked.take() {
-            Some(m) if m == variant => Vec::new(),
-            Some(m) => self.open_diff(m, Some(variant)),
-            None => {
-                self.marked = Some(variant);
+    /// The variants ticked for comparing: the open diff's one or two sides.
+    #[must_use]
+    pub fn compared(&self) -> Vec<u32> {
+        self.diff
+            .as_ref()
+            .map(|d| std::iter::once(d.a).chain(d.b).collect())
+            .unwrap_or_default()
+    }
+
+    /// Ticks or unticks a variant for comparing: one ticked diffs it against its base, two diff
+    /// each other; a third tick replaces the older of the two.
+    pub fn compare(&mut self, variant: u32) -> Vec<Req> {
+        let mut set = self.compared();
+        if let Some(at) = set.iter().position(|v| *v == variant) {
+            set.remove(at);
+        } else {
+            if set.len() == 2 {
+                set.remove(0);
+            }
+            set.push(variant);
+        }
+        match set.as_slice() {
+            [a] => self.open_diff(*a, None),
+            [a, b] => self.open_diff(*a, Some(*b)),
+            _ => {
+                self.diff = None;
                 Vec::new()
             }
         }
@@ -282,7 +299,7 @@ impl TrialState {
         let t = self
             .shown
             .as_ref()
-            .ok_or(t!("还没有试验", "No trials yet"))?;
+            .ok_or(t!("还没有评测", "No evals yet"))?;
         if t.state == "running" {
             return Err(t!(
                 "还有变体在跑：跑完（或停掉）再选",
@@ -412,7 +429,7 @@ impl TrialState {
     pub(super) fn after_write(&mut self) -> Vec<Req> {
         // A new trial is the newest: show it, not the one moved to before.
         self.chosen = None;
-        self.marked = None;
+        self.diff = None;
         let mut out = vec![Req::Presets];
         out.extend(self.read_list());
         out

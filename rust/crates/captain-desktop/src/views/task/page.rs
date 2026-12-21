@@ -43,6 +43,8 @@ use crate::ui::tone::Tone;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
+use crate::views::settings::browser;
+use crate::views::sidebar::menu::Say;
 use crate::views::trial::page::TrialPage;
 
 /// The page for a `Route::Task` (registered in `app/pages.rs`).
@@ -134,6 +136,11 @@ impl TaskPage {
         let links = cx.new(|_| LinksPanel::default());
         let detail = cx.new(|_| DetailPanel::new(store.clone()));
         let page = cx.weak_entity();
+        let say_to = page.clone();
+        let say: Say = Rc::new(move |text, failed, cx| {
+            let _ = say_to.update(cx, |p, cx| p.say(text, failed, cx));
+        });
+        detail.update(cx, |d, _| d.set_say(say));
         let input = cx.new(|cx| {
             let on_send: OnSend = Box::new(move |text, _, cx| {
                 let _ = page.update(cx, |p, cx| p.send_input(&text, cx));
@@ -436,12 +443,23 @@ impl TaskPage {
         .detach();
     }
 
+    /// How a pick on the detail title's menu went, on the notice line.
+    fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
+        let tone = if failed { Tone::NeedsYou } else { Tone::Muted };
+        self.notice = Some((text.into(), tone));
+        cx.notify();
+        self.fade_notice(cx);
+    }
+
     /// A success notice goes after a while: left up, it read as the task's state long after
     /// the fact (#631). A failure stays until the next action.
     fn fade_notice(&self, cx: &mut Context<Self>) {
         let Some((text, Tone::Muted)) = self.notice.clone() else {
             return;
         };
+        if browser::is_pending(&text) {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE_FOR).await;
             let _ = this.update(cx, |this, cx| {
@@ -624,34 +642,34 @@ impl TaskPage {
             .and_then(|n| data.run_of(n))
             .is_some_and(|r| r.state == QUEUED);
         let live = self.pane.as_ref().is_some_and(|p| !p.ended);
+        let asked = self
+            .plan_asked
+            .as_ref()
+            .filter(|(id, _)| *id == self.root)
+            .map(|(_, at)| *at);
+        let state = empty::kind(&data, node, queued, asked);
+        let root = self.root.clone();
+        let on_review = move |cx: &mut App| {
+            nav::go(
+                Route::Task {
+                    id: root.clone(),
+                    tab: TaskTab::Plan,
+                },
+                cx,
+            );
+        };
+        // The leader stays live (idle) after it submits, so its terminal fills the column: the
+        // written plan still needs its way to the Plan tab above it (Mac mini 12/21).
+        let mut review_bar = None;
         let term = if let Some(p) = &self.pane {
+            review_bar = empty::review_bar(&state, on_review, cx);
             div().size_full().child(p.splits.clone()).into_any_element()
         } else {
             let page = cx.entity().downgrade();
             let on_plan = move |cx: &mut App| {
                 let _ = page.update(cx, TaskPage::ask_for_plan);
             };
-            let root = self.root.clone();
-            let on_review = move |cx: &mut App| {
-                nav::go(
-                    Route::Task {
-                        id: root.clone(),
-                        tab: TaskTab::Plan,
-                    },
-                    cx,
-                );
-            };
-            let asked = self
-                .plan_asked
-                .as_ref()
-                .filter(|(id, _)| *id == self.root)
-                .map(|(_, at)| *at);
-            empty::view(
-                empty::kind(&data, node, queued, asked),
-                on_plan,
-                on_review,
-                cx,
-            )
+            empty::view(state, on_plan, on_review, cx)
         };
         h_flex()
             .size_full()
@@ -672,6 +690,7 @@ impl TaskPage {
                             .border_color(Tone::Border.hsla(cx))
                             .child(title),
                     )
+                    .children(review_bar)
                     .child(div().flex_1().child(term))
                     // Only a live run takes messages: no box under a replay or an empty column.
                     .when(live, |c| c.child(div().p_1().child(self.input.clone()))),

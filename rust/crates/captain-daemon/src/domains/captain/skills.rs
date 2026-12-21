@@ -1,7 +1,7 @@
 //! How Captain sizes new work, as a skill file the person edits (Luke 12/16: "write it as a skill,
 //! do it with a prompt"), not rules in code. The daemon writes this default once and never
-//! overwrites a file the person changed; Captain reads the file each time new work arrives, so an
-//! edit applies at once. A file still byte-for-byte an earlier default is nobody's edit, so it is
+//! overwrites a file the person changed. Captain's instructions carry the file's text, and a
+//! session is handed an edited version with the person's next message (`prompt_rev`). A file still byte-for-byte an earlier default is nobody's edit, so it is
 //! brought up to date: otherwise a rule added later (the person's run-or-plan word, 12/19) never
 //! reaches an install made before it.
 
@@ -104,13 +104,20 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// The line in Captain's system prompt that points at the skill.
-#[must_use]
-pub fn task_sizing_pointer(path: &Path) -> String {
-    format!(
-        "Before you create tasks for new work, read the skill file {} with the Read tool and follow it. The person edits that file; read it fresh each time.",
-        path.display()
-    )
+/// The skill as Captain's instructions carry it: its whole text, so no first message has to.
+/// Unreadable, it is still named, for Captain to read itself.
+pub async fn task_sizing_block(path: &Path) -> String {
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => format!(
+            "Your task-sizing skill, from {}, follows. Follow it before you create tasks for new work. The person edits that file; when they do, you are handed the new text with their next message.\n\n<<<skill\n{}\n>>>",
+            path.display(),
+            text.trim()
+        ),
+        Err(_) => format!(
+            "Before you create tasks for new work, read the skill file {} with the Read tool and follow it.",
+            path.display()
+        ),
+    }
 }
 
 #[cfg(test)]

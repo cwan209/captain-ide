@@ -50,7 +50,7 @@ fn refuses_over_budget_or_over_the_allowance() {
     let deep = Spec::Preset("deep".into());
     assert_eq!(
         refusal(&deep, Some(&p), &est(0.5)).as_deref(),
-        Some("24 小时内的试验额度只剩 $1.50，这次要 $5.00，不跑")
+        Some("24 小时内的评测额度只剩 $1.50，这次要 $5.00，不跑")
     );
     // No history and no presets read: nothing to refuse on.
     assert_eq!(refusal(&quick, None, &Estimate::default()), None);
@@ -76,7 +76,7 @@ fn daily_cap_refusal_has_its_own_words() {
     e.body.data = Some(json!({"reason": "daily_budget", "remainingUsd": 0.25}));
     assert_eq!(
         daemon_refusal(&e),
-        "24 小时内的试验额度用完了（还剩 $0.25），不跑"
+        "24 小时内的评测额度用完了（还剩 $0.25），不跑"
     );
     let other = CaptainError::new(ErrorCode::Conflict, "not a leaf");
     assert_eq!(daemon_refusal(&other), "daemon 不让跑：not a leaf");

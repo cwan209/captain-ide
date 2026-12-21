@@ -110,7 +110,12 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
     });
     let app = support::open(cx, data);
     app.window(cx, |w, _| {
-        assert_eq!(w.find("task-meta-t_root").label(), Some("1/2 · $1.50"));
+        // The cost waits for the pointer: it took the title's room (240 px sidebar).
+        assert_eq!(w.find("task-meta-t_root").label(), Some("1/2"));
         assert_eq!(w.find("task-meta-t_b").label(), Some("⇠1"));
+    });
+    app.window(cx, |w, cx| w.hover("task-t_root", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("task-meta-t_root").label(), Some("1/2 · $1.50"));
     });
 }

@@ -4,9 +4,8 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::detail::role_name;
 use crate::store::model::{Data, ago, unix_seconds};
-use crate::t;
+use crate::{t, tf};
 
 /// At most this many verdicts are listed: older ones were overruled by the newer.
 pub const SHOWN: usize = 5;
@@ -64,8 +63,9 @@ pub fn rows(v: &Value, d: &Data, now_s: i64) -> Vec<VerdictRow> {
                     .and_then(|id| d.runs.get(id))
                     .map(|r| r.model.clone());
                 match model {
-                    Some(m) => format!("{} {m}", role_name("verifier")),
-                    None => role_name("verifier").to_owned(),
+                    // Lower case in English, as the verdict line's "(by verifier opus)".
+                    Some(m) => tf!("验收者 {m}", "verifier {m}"),
+                    None => t!("验收者", "verifier").to_owned(),
                 }
             };
             let mut head = format!("{}{score} · {who}", i.result.to_uppercase());

@@ -1,0 +1,7 @@
+# Captain that comes up slowly: SessionStart 2 s after the start, its input prompt 4 s after that,
+# as real Claude's can on a loaded machine. Afterwards every message gets an echo.
+reply: 'Captain: {input}'
+session_start_delay_ms: 2000
+steps:
+  - sleep: 4s
+  - stop: 'Hello, I am Captain.'

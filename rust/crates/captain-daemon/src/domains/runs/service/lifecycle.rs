@@ -9,6 +9,9 @@ use captain_protocol::CaptainError;
 use crate::run_control::{SendOutcome, StopOptions};
 use crate::supervisor::{self, DeliverResult, ExitInfo};
 
+/// How long a message queued during a start waits for Claude's input prompt to appear.
+const PROMPT_AFTER_START: std::time::Duration = std::time::Duration::from_secs(30);
+
 use super::{
     NOT_DELIVERED, NeedsUser, Queued, RESTARTED_AT_TRUST, Runs, agent_state, conflict, lock,
     uuid_v4,
@@ -292,8 +295,8 @@ impl Runs {
     }
 
     async fn flush_queued(&self, run_id: &str) {
-        let q = {
-            let mut st = lock(&self.st);
+        let typed = {
+            let st = lock(&self.st);
             let Some(q) = st.queued.get(run_id) else {
                 return;
             };
@@ -307,6 +310,22 @@ impl Runs {
             if typed && now.state == RunState::Starting {
                 return;
             }
+            typed.then_some(now)
+        };
+        // SessionStart comes well before Claude draws its prompt. Given up on after a short
+        // wait, the person's words went to the inbox, which Claude frames as another session's
+        // (Mac mini 12/21): wait for the prompt as long as a start takes.
+        if let Some(now) = typed
+            && let Ok(adapter) = self.adapter(&now.adapter)
+        {
+            let at_prompt = |s: &ScreenProbe| adapter.is_at_input_prompt(s);
+            self.sup
+                .wait_for_prompt(run_id, &at_prompt, PROMPT_AFTER_START)
+                .await;
+        }
+        let q = {
+            let mut st = lock(&self.st);
+            let Ok(now) = self.get(run_id) else { return };
             let all = st.queued.remove(run_id).unwrap_or_default();
             let (go, wait) = split_held(all, now.taken_over);
             if !wait.is_empty() {

@@ -4,7 +4,7 @@ use crate::views::task::fixtures::{get, tree, with_run};
 #[test]
 fn meta_has_waits_progress_and_cost_only_when_set() {
     let mut d = tree();
-    assert!(meta(&d, get(&d, "t_2")).is_empty());
+    assert!(meta(&d, get(&d, "t_2"), true).is_empty());
     d.deps.push(crate::store::model::Dep {
         blocker_id: "t_3".into(),
         blocked_id: "t_2".into(),
@@ -12,7 +12,8 @@ fn meta_has_waits_progress_and_cost_only_when_set() {
     d.nodes[1].badges.done = 1;
     d.nodes[1].badges.total = 3;
     d.nodes[1].badges.cost_usd = 0.5;
-    assert_eq!(meta(&d, get(&d, "t_2")), ["⇠1", "1/3", "$0.50"]);
+    assert_eq!(meta(&d, get(&d, "t_2"), true), ["⇠1", "1/3", "$0.50"]);
+    assert_eq!(meta(&d, get(&d, "t_2"), false), ["⇠1", "1/3"]);
 }
 
 #[test]

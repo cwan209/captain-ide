@@ -1,0 +1,9 @@
+# A trial variant's worker that writes its work but never commits it, beside a Python cache: the
+# daemon commits the work (not the cache) so two variants' branches compare in full (12/21).
+- sh: |
+    set -e
+    printf 'left for the daemon\n' > note.txt
+    mkdir -p __pycache__
+    printf 'junk' > __pycache__/note.cpython-312.pyc
+- spend: 0.1
+- stop: 'Wrote note.txt.'

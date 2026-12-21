@@ -13,7 +13,6 @@ use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, d
 
 use super::actions::{comment, comment_node, reply, send_back, toggle_resolved};
 use super::anchor::quote_at;
-use super::edits::split;
 use super::model::{Card, cards};
 use super::page::PlanPage;
 use super::popover::Pop;
@@ -35,14 +34,12 @@ pub enum Draft {
     Comment,
     Reply(String),
     SendBack(String),
-    /// A comment on a whole plan tree node.
+    /// A comment on a whole task (the table's 💬).
     Node(String),
-    /// The title of a new draft child under this node.
-    Split(String),
 }
 
 impl PlanPage {
-    /// A box's text went in: a comment on the selection, a reply, a node comment, a split or a
+    /// A box's text went in: a comment on the selection, a reply, a node comment or a
     /// send-back note.
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let in_pop = matches!(self.drafting, Draft::Comment | Draft::Reply(_));
@@ -89,11 +86,6 @@ impl PlanPage {
             Draft::Node(task) => {
                 comment_node(&task, &text).ok_or(t!("评论是空的", "The comment is empty"))
             }
-            Draft::Split(task) => self
-                .data
-                .node(&task)
-                .and_then(|n| split(n, &text))
-                .ok_or(t!("子任务要有个标题", "The subtask needs a title")),
         };
         match action {
             Err(why) => self.notice = Some((why.to_owned(), true)),
@@ -155,11 +147,10 @@ impl PlanPage {
             // Words and replies are written in the popover; the column box never shows these.
             Draft::Comment | Draft::Reply(_) => "",
             Draft::SendBack(_) => t!(
-                "要求修改：写给 Captain 的一句话，发送后它会改计划再交上来",
-                "Request changes: a sentence for Captain; it revises the plan and sends it back"
+                "要求修改：说一句要改什么，写计划的 agent（通常是这棵树的 leader）会改好再交上来",
+                "Request changes: say what to change; the agent that wrote the plan (usually the tree's leader) revises it and sends it back"
             ),
             Draft::Node(_) => t!("评论整个节点", "Comment on the whole node"),
-            Draft::Split(_) => t!("新子任务的标题", "New subtask's title"),
         };
         v_flex()
             .gap_2()
@@ -210,13 +201,13 @@ impl PlanPage {
         let boxed = match self.drafting {
             Draft::Comment | Draft::Reply(_) => false,
             Draft::SendBack(_) => super::model::bar(&self.data).is_none(),
-            Draft::Node(_) | Draft::Split(_) => true,
+            Draft::Node(_) => true,
         };
         // The notice shows here only while no box carries it.
         let loose = !boxed && self.pop.is_none() && !matches!(self.drafting, Draft::SendBack(_));
         // #658: the box sat under every card, below the fold once a plan had a few comments, and
-        // the page did not scroll to it. It now stays at the top of the column; only the cards and
-        // the tree under it scroll.
+        // the page did not scroll to it. It now stays at the top of the column; only the cards
+        // under it scroll.
         v_flex()
             .id("plan-column")
             .test_support()
@@ -255,8 +246,7 @@ impl PlanPage {
                     .px_4()
                     .pb_4()
                     .gap_3()
-                    .children(all.iter().map(|c| self.card(c, cx)))
-                    .child(self.outline(cx)),
+                    .children(all.iter().map(|c| self.card(c, cx))),
             )
     }
 

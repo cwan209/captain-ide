@@ -114,6 +114,8 @@ export const ScriptSchema = z.strictObject({
    * wrote back a stale ~/.claude.json (#173). Needs FAKE_AGENT_TRUST=1.
    */
   trust_lost_first_start: z.boolean().default(false),
+  /** How long the session takes to come up before SessionStart, as a loaded machine's does. */
+  session_start_delay_ms: z.number().nonnegative().default(0),
   steps: z.array(StepSchema).default([]),
 });
 export type Script = z.infer<typeof ScriptSchema>;

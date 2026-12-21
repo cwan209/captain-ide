@@ -42,3 +42,22 @@ pub fn open(settings: &Settings, task_id: &str, url: &str) -> Open {
         json!({"taskId": task_id, "url": url}),
     ))
 }
+
+/// Shown while the daemon starts Chrome: a cold start takes seconds, and with nothing on screen
+/// the click looked lost. It stays until the outcome replaces it.
+#[must_use]
+pub fn opening() -> &'static str {
+    t!("正在打开浏览器…", "Opening the browser…")
+}
+
+/// The outcome once `browser.open` answered.
+#[must_use]
+pub fn opened() -> &'static str {
+    t!("浏览器已打开", "Browser opened")
+}
+
+/// Whether `notice` is the waiting line, which must not fade before the outcome arrives.
+#[must_use]
+pub fn is_pending(notice: &str) -> bool {
+    notice == opening()
+}
