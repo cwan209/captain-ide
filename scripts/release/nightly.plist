@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent for scripts/release/nightly.ts on the Mac that holds the release key. Replace HOME_DIR
+  and NODE_BIN, copy to ~/Library/LaunchAgents/dev.captain.nightly-release.plist, then
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.captain.nightly-release.plist
+  It runs the script from the release checkout's own main, so a merged change to it takes effect
+  on the next run after a fetch.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.captain.nightly-release</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>cd HOME_DIR/repos/captain-release-tool &amp;&amp; git fetch -q origin main &amp;&amp; git checkout -q --detach origin/main &amp;&amp; exec NODE_BIN scripts/release/nightly.ts</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key><integer>1800</integer>
+  <key>StandardOutPath</key><string>HOME_DIR/Library/Logs/captain-nightly-release.log</string>
+  <key>StandardErrorPath</key><string>HOME_DIR/Library/Logs/captain-nightly-release.log</string>
+</dict>
+</plist>

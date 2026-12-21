@@ -21,6 +21,7 @@ use super::model::{
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 use captain_client::CallOptions;
 
 /// Builds the view for a `Wiki` route.
@@ -52,8 +53,10 @@ pub struct WikiView {
 
 impl WikiView {
     fn new(slug: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜索 wiki（中文也行），回车"));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("搜索 wiki（中文也行），回车", "Search the wiki, Enter"))
+        });
         let subs = vec![
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
@@ -216,7 +219,7 @@ impl WikiView {
         draft.text = text.read(cx).value().to_string();
         let Some(call) = draft.save_call() else {
             self.editing = None;
-            self.notice = Some("没有改动".into());
+            self.notice = Some(t!("没有改动", "No changes").into());
             cx.notify();
             return;
         };
@@ -228,17 +231,19 @@ impl WikiView {
                 Saved::Ok => {
                     this.editing = None;
                     this.theirs = None;
-                    this.notice = Some("已保存".into());
+                    this.notice = Some(t!("已保存", "Saved").into());
                     this.load_page(cx);
                 }
                 Saved::Conflict => {
                     this.notice = Some(
-                        "别人刚改过这页，他们的版本在下面。你的文字还在；再点保存会用你的文字替换他们的版本。"
+                        t!("别人刚改过这页，他们的版本在下面。你的文字还在；再点保存会用你的文字替换他们的版本。", "Someone just changed this page; their version is below. Your text is still here; clicking Save again replaces their version with yours.")
                             .into(),
                     );
                     this.rebase(cx);
                 }
-                Saved::Refused(why) => this.notice = Some(format!("没保存：{why}").into()),
+                Saved::Refused(why) => {
+                    this.notice = Some(tf!("没保存：{why}", "Not saved: {why}").into());
+                }
             }
         });
     }
@@ -266,7 +271,7 @@ impl WikiView {
                 d.child(
                     Button::new("wiki-edit")
                         .ghost()
-                        .label("编辑")
+                        .label(t!("编辑", "Edit"))
                         .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx))),
                 )
             })
@@ -274,13 +279,13 @@ impl WikiView {
                 d.child(
                     Button::new("wiki-save")
                         .primary()
-                        .label("保存")
+                        .label(t!("保存", "Save"))
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 )
                 .child(
                     Button::new("wiki-cancel")
                         .ghost()
-                        .label("取消")
+                        .label(t!("取消", "Cancel"))
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_edit(cx))),
                 )
             })
@@ -366,9 +371,9 @@ impl WikiView {
                                 .p_3()
                                 .text_color(Tone::Muted.hsla(cx))
                                 .child(if searching {
-                                    "没找到"
+                                    t!("没找到", "Not found")
                                 } else {
-                                    "还没有页面"
+                                    t!("还没有页面", "No pages yet")
                                 }),
                         )
                     }),
@@ -380,9 +385,9 @@ impl WikiView {
         let cx: &App = cx;
         let Some(s) = &self.shown else {
             let hint = if self.slug.is_some() {
-                "读取中…"
+                t!("读取中…", "Loading…")
             } else {
-                "在左边选一页"
+                t!("在左边选一页", "Pick a page on the left")
             };
             return v_flex()
                 .id("wiki-page")
@@ -421,7 +426,7 @@ impl WikiView {
                     div()
                         .id("wiki-editor")
                         .test_support()
-                        .aria_label("编辑正文")
+                        .aria_label(t!("编辑正文", "Edit body"))
                         .font_family(crate::ui::mono(cx))
                         .child(Textarea::new(&t).h(px(360.))),
                 )
@@ -431,7 +436,7 @@ impl WikiView {
                     v_flex()
                         .id("wiki-theirs")
                         .test_support()
-                        .aria_label("他们的版本")
+                        .aria_label(t!("他们的版本", "Their version"))
                         .gap_1()
                         .p_3()
                         .border_1()
@@ -440,7 +445,7 @@ impl WikiView {
                             div()
                                 .text_xs()
                                 .text_color(Tone::Muted.hsla(cx))
-                                .child("他们刚保存的版本"),
+                                .child(t!("他们刚保存的版本", "The version they just saved")),
                         )
                         .child(TextView::new(&theirs)),
                 )
@@ -492,10 +497,10 @@ fn banner_view(p: &super::model::Summary, cx: &App) -> Option<impl IntoElement +
                 div()
                     .id("wiki-superseded-by")
                     .test_support()
-                    .aria_label("看新的那页")
+                    .aria_label(t!("看新的那页", "View the newer page"))
                     .cursor_pointer()
                     .text_color(Tone::Text.hsla(cx))
-                    .child("看新的那页 →")
+                    .child(t!("看新的那页 →", "View the newer page →"))
                     .on_click(move |_, _, cx| {
                         nav::go(
                             Route::Wiki {

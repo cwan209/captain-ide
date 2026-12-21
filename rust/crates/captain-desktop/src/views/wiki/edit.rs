@@ -5,6 +5,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::model::{Page, Shown};
+use crate::tf;
 use crate::views::Call;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +60,10 @@ impl Draft {
             serde_json::from_value::<Shown>(v).map_err(|e| {
                 CaptainError::new(
                     ErrorCode::Validation,
-                    format!("wiki.edit 的结果读不懂：{e}"),
+                    tf!(
+                        "wiki.edit 的结果读不懂：{e}",
+                        "Could not read the wiki.edit result: {e}"
+                    ),
                 )
             })
         });

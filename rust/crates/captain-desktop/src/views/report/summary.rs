@@ -3,6 +3,7 @@
 
 use super::fmt::{dur, money, pct, tokens};
 use super::model::{Kind, Report, Segment, Totals, local_label};
+use crate::{t, tf};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Share {
@@ -31,9 +32,9 @@ pub fn shares(t: &Totals) -> Vec<Share> {
 #[must_use]
 pub fn headline(t: &Totals) -> Vec<String> {
     let mut out = vec![
-        format!("墙钟 {}", dur(t.wall_ms)),
+        tf!("墙钟 {}", "wall clock {}", dur(t.wall_ms)),
         format!("agent {}", dur(t.agent_ms())),
-        format!("{} 个运行", t.runs),
+        tf!("{} 个运行", "{} runs", t.runs),
     ];
     let tk = tokens(&t.tokens);
     if !tk.is_empty() {
@@ -48,9 +49,9 @@ pub fn headline(t: &Totals) -> Vec<String> {
 pub fn detail(s: &Segment) -> Vec<String> {
     let kind = Kind::parse(&s.kind);
     let name = kind.map_or_else(|| s.kind.clone(), |k| format!("{} {}", k.icon(), k.name()));
-    let merged = s
-        .merged
-        .map_or_else(String::new, |n| format!(" · 并了 {n} 段"));
+    let merged = s.merged.map_or_else(String::new, |n| {
+        tf!(" · 并了 {n} 段", " · merged {n} spans")
+    });
     let mut out = vec![format!("{name} · {}{merged}", dur(s.ms))];
     let mut label = local_label(&s.label);
     if let Some(tool) = &s.tool
@@ -62,7 +63,7 @@ pub fn detail(s: &Segment) -> Vec<String> {
         out.push(label);
     }
     if s.ok == Some(false) {
-        out.push("✗ 这一步失败了".into());
+        out.push(t!("✗ 这一步失败了", "✗ This step failed").into());
     }
     let mut facts = Vec::new();
     if let Some(m) = &s.model {
@@ -104,7 +105,7 @@ pub fn hints(r: &Report) -> Vec<HintRow> {
                 .as_deref()
                 .filter(|id| Some(*id) != root)
                 .and_then(|id| r.task(id))
-                .map(|t| format!("［{}］", t.title))
+                .map(|t| tf!("［{}］", "[{}]", t.title))
                 .unwrap_or_default();
             let mut saving = Vec::new();
             if let Some(ms) = h.saving_ms.filter(|m| *m > 0) {
@@ -116,7 +117,8 @@ pub fn hints(r: &Report) -> Vec<HintRow> {
             HintRow {
                 warn: h.severity == "warn",
                 text: format!("{task}{}", h.message),
-                saving: (!saving.is_empty()).then(|| format!("约可省 {}", saving.join(" / "))),
+                saving: (!saving.is_empty())
+                    .then(|| tf!("约可省 {}", "could save about {}", saving.join(" / "))),
             }
         })
         .collect()

@@ -22,6 +22,7 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::Call;
+use crate::{t, tf};
 use captain_client::CallOptions;
 
 /// What the right side shows.
@@ -62,7 +63,7 @@ impl CodeView {
             let n = task_events(store.read(cx));
             if n != this.seen {
                 this.seen = n;
-                this.refresh(cx);
+                this.refresh(false, cx);
             }
         })];
         let mut this = Self {
@@ -73,7 +74,7 @@ impl CodeView {
             seen: task_events(store.read(cx)),
             _subs: subs,
         };
-        this.refresh(cx);
+        this.refresh(false, cx);
         this
     }
 
@@ -82,7 +83,7 @@ impl CodeView {
         if self.task_id != task_id {
             task_id.clone_into(&mut self.task_id);
             self.shown = Shown::Nothing;
-            self.refresh(cx);
+            self.refresh(false, cx);
         }
     }
 
@@ -107,9 +108,11 @@ impl CodeView {
         .detach();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// `force`: the person clicked; files can change outside Captain (a commit, a file added
+    /// by hand) without any task event, so the list is asked again then (#684).
+    fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
-        if !self.state.wants_diff(&self.task_id, now) {
+        if !force && !self.state.wants_diff(&self.task_id, now) {
             return;
         }
         self.state.asked(&self.task_id, now);
@@ -152,7 +155,13 @@ impl CodeView {
                         state: cx.new(|cx| DiffState::new(files, cx).with_mode(mode)),
                     },
                     Ok(Err(e)) => Shown::Error(
-                        format!("diff 读不懂：第 {} 行 {}", e.line(), e.message()).into(),
+                        tf!(
+                            "diff 读不懂：第 {} 行 {}",
+                            "Could not read the diff: line {} {}",
+                            e.line(),
+                            e.message()
+                        )
+                        .into(),
                     ),
                     Err(e) => Shown::Error(e.body.message.into()),
                 };
@@ -196,6 +205,15 @@ impl CodeView {
         self.state.rows(&self.task_id)
     }
 
+    /// The line above the file list: the load error, the no-repo note, or the diff's own note.
+    fn list_note(&self, plain: bool) -> Option<String> {
+        match self.state.error(&self.task_id) {
+            Some(e) => Some(e.to_owned()),
+            None if plain => Some(no_repo_note()),
+            None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
+        }
+    }
+
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let plain = self.state.is_plain(&self.task_id);
         let open = match &self.shown {
@@ -203,39 +221,7 @@ impl CodeView {
             _ => None,
         };
         let rows = self.rows().into_iter().enumerate().map(|(i, row)| {
-            let (label, meta, path, pending): (String, String, Option<String>, Option<String>) =
-                match row {
-                    Row::File {
-                        path,
-                        label,
-                        status,
-                        counts,
-                        overlap,
-                        ..
-                    } => {
-                        let mark = if plain {
-                            String::new()
-                        } else {
-                            format!("{} ", status.letter())
-                        };
-                        let meta = if overlap {
-                            format!("{counts} · 两个子任务都改了")
-                        } else {
-                            counts
-                        };
-                        (format!("{mark}{label}"), meta, Some(path), None)
-                    }
-                    Row::Pending {
-                        task_id,
-                        title,
-                        files,
-                    } => (
-                        format!("⏳ {title}"),
-                        format!("还没合并 · {files} 个文件"),
-                        None,
-                        Some(task_id),
-                    ),
-                };
+            let (label, meta, path, pending) = row_text(row, plain);
             let selected = path.is_some() && path == open;
             let label: SharedString = label.into();
             div()
@@ -258,6 +244,7 @@ impl CodeView {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(p) = path.clone() {
+                        this.refresh(true, cx);
                         this.open_file(p, cx);
                     } else if let Some(t) = pending.clone() {
                         nav::go(
@@ -270,7 +257,7 @@ impl CodeView {
                     }
                 }))
         });
-        let note = self.note(plain);
+        let note = self.list_note(plain);
         v_flex()
             .id("code-files")
             // Fixed: as a flex child it shrank to fit whatever diff was open.
@@ -288,15 +275,6 @@ impl CodeView {
                     .child(n)
             }))
             .children(rows)
-    }
-
-    /// The line above the file list: an error, a plain task's note, or the diff's own.
-    fn note(&self, plain: bool) -> Option<String> {
-        match self.state.error(&self.task_id) {
-            Some(e) => Some(e.to_owned()),
-            None if plain => Some("这个任务不用仓库，没有 diff：下面是它目录里的文件".to_owned()),
-            None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
-        }
     }
 
     fn ensure_editor(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
@@ -323,7 +301,7 @@ impl CodeView {
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
-                .child("在左边选一个文件")
+                .child(t!("在左边选一个文件", "Pick a file on the left"))
                 .into_any_element(),
             Shown::Error(e) => div()
                 .p_6()
@@ -345,7 +323,7 @@ impl CodeView {
             } => div()
                 .id("code-text")
                 .test_support()
-                .aria_label("文件内容")
+                .aria_label(t!("文件内容", "File content"))
                 .size_full()
                 .font_family(crate::ui::mono(cx))
                 .text_sm()
@@ -372,9 +350,9 @@ impl CodeView {
                 .into_any_element(),
         };
         let label = if self.mode == DiffMode::Split {
-            "统一视图"
+            t!("统一视图", "Unified")
         } else {
-            "并排视图"
+            t!("并排视图", "Side by side")
         };
         v_flex()
             .flex_1()
@@ -409,5 +387,56 @@ impl Render for CodeView {
             .items_start()
             .child(self.list(cx))
             .child(self.detail(cx))
+    }
+}
+
+fn no_repo_note() -> String {
+    t!(
+        "这个任务不用仓库，没有 diff：下面是它目录里的文件",
+        "This task has no repo and no diff: below are the files in its folder"
+    )
+    .to_owned()
+}
+
+/// A file row's label and grey line, the file it opens, or the subtask it goes to.
+fn row_text(row: Row, plain: bool) -> (String, String, Option<String>, Option<String>) {
+    match row {
+        Row::File {
+            path,
+            label,
+            status,
+            counts,
+            overlap,
+            ..
+        } => {
+            let mark = if plain {
+                String::new()
+            } else {
+                format!("{} ", status.letter())
+            };
+            let meta = if overlap {
+                tf!(
+                    "{counts} · 两个子任务都改了",
+                    "{counts} · both subtasks changed it"
+                )
+            } else {
+                counts
+            };
+            (format!("{mark}{label}"), meta, Some(path), None)
+        }
+        Row::Pending {
+            task_id,
+            title,
+            files,
+        } => (
+            format!("⏳ {title}"),
+            tf!(
+                "还没合并 · {}",
+                "Not merged yet · {}",
+                crate::ui::language::files(files as u64)
+            ),
+            None,
+            Some(task_id),
+        ),
     }
 }

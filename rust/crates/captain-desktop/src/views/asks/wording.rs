@@ -10,7 +10,7 @@ use crate::{t, tf};
 /// The tail a person's note follows in a plan review body (`NOTE_MARK` in `plans/reviews.rs`).
 const NOTE_MARK: &str = "\n---\n";
 /// The daemon's workspace trust card (`captain/service/trust_ask.rs`, #393).
-const TRUST_WS: &str = "Claude has not been trusted in the workspace ";
+pub const TRUST_WS: &str = "Claude has not been trusted in the workspace ";
 /// Both wordings of the void ask: "so its verdict is void." (until #378) and "so the verdict is
 /// void." (verify/service.rs since #378, which also blames the verifier or the worker).
 const VOID: &str = "verdict is void.";
@@ -59,9 +59,15 @@ pub fn person_text(a: &Ask) -> Option<String> {
     }
     if b.contains(VOID) {
         return Some(
-            "验收作废：验收进行中这个任务的工作区变了（提交或文件跟开始时不一样，verifier 或 worker 改的），\
-             所以这次结论不算数。看一眼工作区有没有不该有的改动，然后点「重新验收」（T）。"
-                .into(),
+            t!(
+                "验收作废：验收进行中这个任务的工作区变了（提交或文件跟开始时不一样，verifier 或 worker 改的），\
+                 所以这次结论不算数。看一眼工作区有没有不该有的改动，然后点「重新验收」（T）。",
+                "Acceptance void: this task's workspace changed while acceptance ran (commits or \
+                 files differ from the start, changed by the verifier or the worker), so this \
+                 verdict does not count. Check the workspace for changes that should not be there, \
+                 then click “Re-check” (T)."
+            )
+            .into(),
         );
     }
     if let Some(rest) = b.strip_prefix(TRUST_WS) {
@@ -69,9 +75,12 @@ pub fn person_text(a: &Ask) -> Option<String> {
             .split(", so Captain cannot start")
             .next()
             .unwrap_or(rest);
-        return Some(format!(
+        return Some(tf!(
             "Claude 还没信任工作区 {ws}，Captain 起不来。点「回答」（A）写「信任」，就替你信任这个文件夹；\
-             也可以自己在那里开一次 claude，选 Yes, I trust this folder。"
+             也可以自己在那里开一次 claude，选 Yes, I trust this folder。",
+            "Claude does not trust the workspace {ws} yet, so Captain cannot start. Click “Answer” \
+             (A) and write “trust” to trust this folder for you; or open claude there once \
+             yourself and choose Yes, I trust this folder."
         ));
     }
     // "when Captain stopped" until #4xx, "when the Captain daemon stopped" since.

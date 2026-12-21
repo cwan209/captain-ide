@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::views::Call;
 use crate::views::wiki::model::Summary;
+use crate::{t, tf};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -31,7 +32,10 @@ pub fn parse_list(v: Value) -> Result<Vec<Artifact>, CaptainError> {
         .map_err(|e| {
             CaptainError::new(
                 ErrorCode::Validation,
-                format!("artifact.list 的结果读不懂：{e}"),
+                tf!(
+                    "artifact.list 的结果读不懂：{e}",
+                    "Cannot read the artifact.list result: {e}"
+                ),
             )
         })
 }
@@ -72,12 +76,15 @@ pub struct Row {
     pub open: Open,
 }
 
-const GROUPS: [(&str, &[&str]); 4] = [
-    ("Pull request", &["pr"]),
-    ("计划和报告", &["plan", "report"]),
-    ("Wiki", &["wiki"]),
-    ("证据", &["evidence"]),
-];
+/// A function, not a const: the names follow the app's language.
+fn group_names() -> [(&'static str, &'static [&'static str]); 4] {
+    [
+        ("Pull request", &["pr"]),
+        (t!("计划和报告", "Plans and reports"), &["plan", "report"]),
+        ("Wiki", &["wiki"]),
+        (t!("证据", "Evidence"), &["evidence"]),
+    ]
+}
 
 fn open_of(a: &Artifact) -> Open {
     let r = &a.reference;
@@ -99,7 +106,7 @@ pub fn groups(
     used: &[Summary],
     title_of: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(&'static str, Vec<Row>)> {
-    GROUPS
+    group_names()
         .iter()
         .map(|(name, kinds)| {
             let mut rows: Vec<Row> = items
@@ -108,10 +115,12 @@ pub fn groups(
                 .map(|a| {
                     let mut notes = Vec::new();
                     if a.state == "draft" {
-                        notes.push("草稿".to_owned());
+                        notes.push(t!("草稿", "draft").to_owned());
                     }
                     if a.task_id != task_id {
-                        notes.push(title_of(&a.task_id).unwrap_or_else(|| "子任务".into()));
+                        notes.push(
+                            title_of(&a.task_id).unwrap_or_else(|| t!("子任务", "subtask").into()),
+                        );
                     }
                     Row {
                         label: a.title.clone().unwrap_or_else(|| a.reference.clone()),
@@ -130,7 +139,7 @@ pub fn groups(
                         })
                         .map(|p| Row {
                             label: p.title.clone(),
-                            notes: vec!["用到".into()],
+                            notes: vec![t!("用到", "uses").into()],
                             open: Open::Wiki(p.id.clone()),
                         }),
                 );

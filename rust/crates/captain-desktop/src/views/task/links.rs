@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::menu::calls::Call;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -76,12 +77,15 @@ pub struct Group {
     pub links: Vec<Link>,
 }
 
-const GROUPS: [(&str, &[&str]); 4] = [
-    ("PR", &["pr"]),
-    ("计划和报告", &["plan", "report"]),
-    ("Wiki", &["wiki"]),
-    ("证据", &["evidence"]),
-];
+/// A function, not a const: the names follow the app's language.
+fn group_names() -> [(&'static str, &'static [&'static str]); 4] {
+    [
+        ("PR", &["pr"]),
+        (t!("计划和报告", "Plans and reports"), &["plan", "report"]),
+        ("Wiki", &["wiki"]),
+        (t!("证据", "Evidence"), &["evidence"]),
+    ]
+}
 
 fn is_url(s: &str) -> bool {
     s.starts_with("https://") || s.starts_with("http://")
@@ -96,7 +100,7 @@ pub fn groups(
     used: &[WikiPage],
     title_of: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Group> {
-    GROUPS
+    group_names()
         .iter()
         .filter_map(|(title, kinds)| {
             let mut links: Vec<Link> = made
@@ -111,9 +115,9 @@ pub fn groups(
                         Open::None
                     };
                     let from = (a.task_id != task)
-                        .then(|| title_of(&a.task_id).map(|t| format!("来自「{t}」")))
+                        .then(|| title_of(&a.task_id).map(|t| tf!("来自「{t}」", "from “{t}”")))
                         .flatten();
-                    let draft = (a.state == "draft").then(|| "草稿".to_owned());
+                    let draft = (a.state == "draft").then(|| t!("草稿", "draft").to_owned());
                     Link {
                         id: a.id.clone(),
                         label: a.title.clone().unwrap_or_else(|| a.target.clone()),
@@ -135,9 +139,9 @@ pub fn groups(
                             label: p.title.clone(),
                             open: Open::Wiki(p.id.clone()),
                             note: Some(if p.state == "superseded" {
-                                "用到 · 已被取代".to_owned()
+                                t!("用到 · 已被取代", "uses · superseded").to_owned()
                             } else {
-                                "用到".to_owned()
+                                t!("用到", "uses").to_owned()
                             }),
                             pr: None,
                         }),
@@ -188,32 +192,44 @@ pub fn pr_line(result: &Value) -> Option<(String, Tone)> {
     let look: PrLook = serde_json::from_value(result.clone()).ok()?;
     let s = look.status.filter(|_| look.found)?;
     match s.state.as_str() {
-        "MERGED" => return Some(("已合并".into(), Tone::Success)),
-        "CLOSED" => return Some(("已关闭，没合并".into(), Tone::Muted)),
+        "MERGED" => return Some((t!("已合并", "merged").into(), Tone::Success)),
+        "CLOSED" => {
+            return Some((
+                t!("已关闭，没合并", "closed, not merged").into(),
+                Tone::Muted,
+            ));
+        }
         _ => {}
     }
-    let mut parts = vec![if s.draft { "草稿" } else { "等 review" }.to_owned()];
+    let mut parts = vec![
+        if s.draft {
+            t!("草稿", "draft")
+        } else {
+            t!("等 review", "awaiting review")
+        }
+        .to_owned(),
+    ];
     let mut stuck = false;
     match s.checks.as_deref() {
-        Some("SUCCESS") => parts.push("CI 过了".into()),
+        Some("SUCCESS") => parts.push(t!("CI 过了", "CI passed").into()),
         Some("FAILURE" | "ERROR") => {
-            parts.push("CI 没过".into());
+            parts.push(t!("CI 没过", "CI failed").into());
             stuck = true;
         }
-        Some("PENDING" | "EXPECTED") => parts.push("CI 在跑".into()),
+        Some("PENDING" | "EXPECTED") => parts.push(t!("CI 在跑", "CI running").into()),
         Some(other) => parts.push(format!("CI {other}")),
         None => {}
     }
     match s.review.as_deref() {
-        Some("APPROVED") => parts.push("已批准".into()),
+        Some("APPROVED") => parts.push(t!("已批准", "approved").into()),
         Some("CHANGES_REQUESTED") => {
-            parts.push("要求修改".into());
+            parts.push(t!("要求修改", "changes requested").into());
             stuck = true;
         }
         _ => {}
     }
     if s.mergeable == "CONFLICTING" {
-        parts.push("有合并冲突".into());
+        parts.push(t!("有合并冲突", "merge conflicts").into());
         stuck = true;
     }
     Some((

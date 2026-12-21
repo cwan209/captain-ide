@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 
 use crate::store::model::{Data, Node, Run};
+use crate::t;
 
 pub mod calls;
 
@@ -56,25 +57,31 @@ const ALL: [Item; 17] = [
 
 impl Item {
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Start => "启动运行",
-            Self::Stop => "停止运行",
-            Self::Rerun => "换模型重跑…",
-            Self::Verify => "验收（跑 verifier）",
-            Self::Child => "加子任务…",
-            Self::Eval => "Eval（模型试验）…",
-            Self::Browser => "打开浏览器",
-            Self::Edit => "编辑标题、brief、验收、模型…",
-            Self::Move => "移到别的任务下…",
-            Self::Dep => "设依赖：哪个先做…",
-            Self::Done => "标为完成",
-            Self::Blocked => "标为卡住",
-            Self::Cancel => "取消任务",
-            Self::Reopen => "重新打开",
-            Self::Archive => "归档…",
-            Self::ArchiveForce => "归档，丢弃没提交的改动…",
-            Self::Delete => "删除…",
+            Self::Start => t!("启动运行", "Start run"),
+            Self::Stop => t!("停止运行", "Stop run"),
+            Self::Rerun => t!("换模型重跑…", "Rerun with another model…"),
+            Self::Verify => t!("验收（跑 verifier）", "Verify (run verifier)"),
+            Self::Child => t!("加子任务…", "Add subtask…"),
+            Self::Eval => t!("Eval（模型试验）…", "Eval (model trial)…"),
+            Self::Browser => t!("打开浏览器", "Open browser"),
+            Self::Edit => t!(
+                "编辑标题、brief、验收、模型…",
+                "Edit title, brief, acceptance, model…"
+            ),
+            Self::Move => t!("移到别的任务下…", "Move under another task…"),
+            Self::Dep => t!("设依赖：哪个先做…", "Set dependency: which goes first…"),
+            Self::Done => t!("标为完成", "Mark done"),
+            Self::Blocked => t!("标为卡住", "Mark blocked"),
+            Self::Cancel => t!("取消任务", "Cancel task"),
+            Self::Reopen => t!("重新打开", "Reopen"),
+            Self::Archive => t!("归档…", "Archive…"),
+            Self::ArchiveForce => t!(
+                "归档，丢弃没提交的改动…",
+                "Archive, discarding uncommitted changes…"
+            ),
+            Self::Delete => t!("删除…", "Delete…"),
         }
     }
 
@@ -254,8 +261,10 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         .into_iter()
         .map(|item| Entry {
             item,
-            disabled: (item == Item::Eval && parent)
-                .then_some("Eval 只对叶子任务：有子任务的任务组合太多"),
+            disabled: (item == Item::Eval && parent).then_some(t!(
+                "Eval 只对叶子任务：有子任务的任务组合太多",
+                "Eval is for leaf tasks only: a task with subtasks has too many combinations"
+            )),
         })
         .collect()
 }

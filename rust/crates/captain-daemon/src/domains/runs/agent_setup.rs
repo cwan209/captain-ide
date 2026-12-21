@@ -32,6 +32,7 @@ struct McpSection {
 #[serde(rename_all = "camelCase")]
 struct AgentsSection {
     load_user_settings: Option<bool>,
+    user_mcp: Option<bool>,
     permission_mode: Option<AgentMode>,
 }
 
@@ -58,12 +59,27 @@ impl AgentMode {
 }
 
 /// The parts of `config.json` that shape a run.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct AgentConfig {
     mcp: Option<McpSection>,
     load_user_settings: bool,
+    user_mcp: bool,
     mode: AgentMode,
     pub errors: Vec<String>,
+}
+
+impl Default for AgentConfig {
+    /// Every agent works like the person's own Claude Code: their skills, plugins, settings, MCP
+    /// servers and claude.ai connectors (Luke 12/21: "全部打开吧，什么都没有不好用").
+    fn default() -> Self {
+        Self {
+            mcp: None,
+            load_user_settings: true,
+            user_mcp: true,
+            mode: AgentMode::default(),
+            errors: Vec::new(),
+        }
+    }
 }
 
 const ROLES: [&str; 4] = ["captain", "leader", "worker", "verifier"];
@@ -89,7 +105,8 @@ impl AgentConfig {
         if let Some(v) = obj.get("agents") {
             match serde_json::from_value::<AgentsSection>(v.clone()) {
                 Ok(a) => {
-                    out.load_user_settings = a.load_user_settings == Some(true);
+                    out.load_user_settings = a.load_user_settings != Some(false);
+                    out.user_mcp = a.user_mcp != Some(false);
                     out.mode = a.permission_mode.unwrap_or_default();
                 }
                 Err(e) => out
@@ -169,6 +186,15 @@ fn fill(v: &Value, secret: &dyn Fn(&str) -> Option<String>, re: &Regex) -> Optio
     })
 }
 
+/// Add `tool` to a fixed tool list (`--tools`); a run with none has every tool already.
+fn add_tool(policy: &mut RunPolicy, tool: &str) {
+    if let Some(t) = policy.allowed_tools.as_mut()
+        && !t.iter().any(|x| x == tool)
+    {
+        t.push(tool.to_owned());
+    }
+}
+
 /// Add this run's MCP servers and settings to its policy. A server whose secret is missing is
 /// left out (and logged), so the run still starts; the agent then has no such tool.
 #[must_use]
@@ -179,6 +205,7 @@ pub fn apply(
     role: RunRole,
     run_token: &str,
     proxy: Option<&Arc<dyn McpServerSource>>,
+    trial: bool,
 ) -> RunPolicy {
     let mut servers: Map<String, Value> = Map::new();
     let mut auto: BTreeMap<String, AutoApprove> = BTreeMap::new();
@@ -226,10 +253,31 @@ pub fn apply(
         policy.mcp_auto_approve = Some(a);
     }
     policy.load_user_settings = Some(cfg.load_user_settings);
+    // A trial variant reaches nothing outside its worktree (§21.2): the person's MCP tools can.
+    let user_mcp = cfg.user_mcp && !trial;
+    policy.no_user_mcp = Some(!user_mcp);
+    policy.claude_ai_connectors = Some(user_mcp);
+    if cfg.load_user_settings {
+        // Skills come with the person's settings; a role with a fixed tool list needs the tool
+        // that loads them. It asks for no permission, dontAsk included (Mac mini 12/21).
+        add_tool(&mut policy, "Skill");
+    }
+    if user_mcp {
+        // A fixed tool list without ToolSearch loads every MCP schema up front: 183 tools were
+        // ~175k tokens a turn instead of ~47k (Mac mini 12/21).
+        add_tool(&mut policy, "ToolSearch");
+    }
     // Captain, leaders and verifiers run in dontAsk: they never ask, and auto would only add a
     // classifier that can approve what their lock refuses (an unapproved connector tool).
     if policy.permission_mode.is_none() {
         policy.permission_mode = Some(cfg.mode.permission_mode());
+    }
+    // dontAsk refuses every MCP call no rule allows, so Captain, leaders and verifiers would see
+    // the person's tools and never run one. A hook lets their lookups through; a write (a mail,
+    // a Drive file) can't be taken back and nobody watches these roles, so it stays refused.
+    // Auto mode's classifier judges a worker's calls, writes included.
+    if user_mcp && policy.permission_mode == Some(PermissionMode::DontAsk) {
+        policy.gate_user_mcp = Some(true);
     }
     policy
 }
@@ -279,6 +327,7 @@ mod tests {
             RunRole::Worker,
             "T",
             Some(&proxy),
+            false,
         );
         let s = p.mcp_servers.unwrap();
         assert_eq!(s["gh"]["env"]["TOKEN"], "s3cret");
@@ -299,6 +348,7 @@ mod tests {
             RunRole::Leader,
             "T",
             None,
+            false,
         );
         assert!(p.mcp_servers.is_none());
     }
@@ -320,9 +370,10 @@ mod tests {
             RunRole::Worker,
             "T",
             None,
+            false,
         );
         assert!(p.mcp_servers.is_none());
-        assert_eq!(p.load_user_settings, Some(false));
+        assert_eq!(p.load_user_settings, Some(true));
     }
 
     #[test]
@@ -333,7 +384,7 @@ mod tests {
                 permission_mode: mode,
                 ..RunPolicy::default()
             };
-            apply(p, cfg, home.path(), RunRole::Worker, "T", None).permission_mode
+            apply(p, cfg, home.path(), RunRole::Worker, "T", None, false).permission_mode
         };
         let cfg = AgentConfig::load(home.path());
         assert_eq!(run(&cfg, None), Some(PermissionMode::Auto));
@@ -360,5 +411,81 @@ mod tests {
         let cfg = AgentConfig::load(home.path());
         assert_eq!(cfg.errors.len(), 1);
         assert_eq!(run(&cfg, None), Some(PermissionMode::Auto));
+    }
+
+    #[test]
+    fn user_skills_and_mcp_load_by_default_and_switch_off() {
+        let home = tempfile::tempdir().unwrap();
+        let captain = || RunPolicy {
+            allowed_tools: Some(vec!["Bash".into()]),
+            allow_rules: Some(vec!["Read".into()]),
+            permission_mode: Some(PermissionMode::DontAsk),
+            no_user_mcp: Some(true),
+            ..RunPolicy::default()
+        };
+        let cfg = AgentConfig::load(home.path());
+        let p = apply(
+            captain(),
+            &cfg,
+            home.path(),
+            RunRole::Captain,
+            "T",
+            None,
+            false,
+        );
+        assert_eq!(p.load_user_settings, Some(true));
+        assert_eq!(p.no_user_mcp, Some(false));
+        assert_eq!(p.claude_ai_connectors, Some(true));
+        assert_eq!(p.allowed_tools.unwrap(), ["Bash", "Skill", "ToolSearch"]);
+        assert_eq!(p.gate_user_mcp, Some(true));
+
+        // Auto mode's classifier judges a worker's MCP calls: no blanket allow.
+        let p = apply(
+            RunPolicy::default(),
+            &cfg,
+            home.path(),
+            RunRole::Worker,
+            "T",
+            None,
+            false,
+        );
+        assert_eq!(p.no_user_mcp, Some(false));
+        assert_eq!(p.gate_user_mcp, None);
+
+        // A trial variant keeps the skills but not the tools that reach outside.
+        let p = apply(
+            RunPolicy::default(),
+            &cfg,
+            home.path(),
+            RunRole::Worker,
+            "T",
+            None,
+            true,
+        );
+        assert_eq!(p.no_user_mcp, Some(true));
+        assert_eq!(p.claude_ai_connectors, Some(false));
+        assert_eq!(p.gate_user_mcp, None);
+
+        std::fs::write(
+            home.path().join("config.json"),
+            r#"{"agents":{"loadUserSettings":false,"userMcp":false}}"#,
+        )
+        .unwrap();
+        let cfg = AgentConfig::load(home.path());
+        assert!(cfg.errors.is_empty(), "{:?}", cfg.errors);
+        let p = apply(
+            captain(),
+            &cfg,
+            home.path(),
+            RunRole::Captain,
+            "T",
+            None,
+            false,
+        );
+        assert_eq!(p.load_user_settings, Some(false));
+        assert_eq!(p.no_user_mcp, Some(true));
+        assert_eq!(p.claude_ai_connectors, Some(false));
+        assert_eq!(p.allowed_tools.unwrap(), ["Bash"]);
+        assert_eq!(p.gate_user_mcp, None);
     }
 }

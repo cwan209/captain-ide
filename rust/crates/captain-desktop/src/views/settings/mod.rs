@@ -14,6 +14,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
+use crate::{t, tf};
 use serde_json::{Map, Value};
 
 /// One line of the page.
@@ -40,25 +41,83 @@ pub struct Settings {
 
 /// `(key, label, default)`, in page order. Defaults mirror the daemon's
 /// (`workspace_config.rs`, `browser/mod.rs`, `runs/agent_setup.rs`, `trials/budget.rs`).
-const KEYS: [(&str, &str, &str); 13] = [
-    ("agents.permissionMode", "agent 权限模式", "auto"),
-    ("agents.loadUserSettings", "读你的 Claude 全局设置", "否"),
-    ("git.integration", "子任务分支", "tree（从父任务分支切）"),
-    ("git.pullRequest", "PR", "draft"),
-    ("verify.commands", "验证命令", "无"),
-    ("setup.auto", "自动装 worktree 依赖", "是"),
-    ("browser.headed", "浏览器显示窗口", "否（后台跑）"),
-    ("browser.maxRunning", "同时开几个 Chrome", "3"),
-    ("browser.idleMinutes", "Chrome 空闲几分钟关", "10"),
-    ("trials.dailyBudgetUsd", "试验每日预算 $", "30"),
-    ("trials.agentMaxBudgetUsd", "单个试验 agent 上限 $", "5"),
-    (
-        "terminal.keyframeEveryMin",
-        "回放关键帧间隔（分钟）",
-        "daemon 默认",
-    ),
-    ("replyStyle", "回复风格检查", "默认规则"),
-];
+/// A function, not a const: the labels follow the app's language.
+fn keys() -> [(&'static str, &'static str, &'static str); 14] {
+    [
+        (
+            "agents.permissionMode",
+            t!("agent 权限模式", "Agent permission mode"),
+            "auto",
+        ),
+        (
+            "agents.loadUserSettings",
+            t!(
+                "读你的 Claude 设置和 skills",
+                "Your Claude settings and skills"
+            ),
+            t!("是", "Yes"),
+        ),
+        (
+            "agents.userMcp",
+            t!("用你的 MCP 和连接器", "Use your MCP servers and connectors"),
+            t!("是", "Yes"),
+        ),
+        (
+            "git.integration",
+            t!("子任务分支", "Subtask branches"),
+            t!(
+                "tree（从父任务分支切）",
+                "tree (branch off the parent task)"
+            ),
+        ),
+        ("git.pullRequest", "PR", "draft"),
+        (
+            "verify.commands",
+            t!("验证命令", "Verify commands"),
+            t!("无", "None"),
+        ),
+        (
+            "setup.auto",
+            t!("自动装 worktree 依赖", "Install worktree dependencies"),
+            t!("是", "Yes"),
+        ),
+        (
+            "browser.headed",
+            t!("浏览器显示窗口", "Show browser window"),
+            t!("否（后台跑）", "No (runs in background)"),
+        ),
+        (
+            "browser.maxRunning",
+            t!("同时开几个 Chrome", "Chrome windows at once"),
+            "3",
+        ),
+        (
+            "browser.idleMinutes",
+            t!("Chrome 空闲几分钟关", "Close idle Chrome after (min)"),
+            "10",
+        ),
+        (
+            "trials.dailyBudgetUsd",
+            t!("试验每日预算 $", "Trial daily budget $"),
+            "30",
+        ),
+        (
+            "trials.agentMaxBudgetUsd",
+            t!("单个试验 agent 上限 $", "Per trial agent cap $"),
+            "5",
+        ),
+        (
+            "terminal.keyframeEveryMin",
+            t!("回放关键帧间隔（分钟）", "Replay keyframe interval (min)"),
+            t!("daemon 默认", "daemon default"),
+        ),
+        (
+            "replyStyle",
+            t!("回复风格检查", "Reply style check"),
+            t!("默认规则", "default rules"),
+        ),
+    ]
+}
 
 /// Sections the page shows (or names, for `mcp`); any other top-level key goes to `other`.
 const KNOWN: [&str; 9] = [
@@ -96,13 +155,22 @@ impl Settings {
                 path,
                 true,
                 &Map::new(),
-                Some("config.json 不是一个 JSON 对象，全部用默认值".to_owned()),
+                Some(
+                    t!(
+                        "config.json 不是一个 JSON 对象，全部用默认值",
+                        "config.json is not a JSON object; using defaults for everything"
+                    )
+                    .to_owned(),
+                ),
             ),
             Err(e) => Self::from_object(
                 path,
                 true,
                 &Map::new(),
-                Some(format!("config.json 不是合法 JSON（{e}），全部用默认值")),
+                Some(tf!(
+                    "config.json 不是合法 JSON（{e}），全部用默认值",
+                    "config.json is not valid JSON ({e}); using defaults for everything"
+                )),
             ),
         }
     }
@@ -114,13 +182,15 @@ impl Settings {
         problem: Option<String>,
     ) -> Self {
         let root = Value::Object(obj.clone());
-        let mut rows: Vec<Row> = KEYS
+        let mut rows: Vec<Row> = keys()
             .iter()
             .map(|(key, label, default)| {
                 let ptr = format!("/{}", key.replace('.', "/"));
                 match root.pointer(&ptr) {
                     // A custom reply style is a list of rules: say that it is set, not all of it.
-                    Some(_) if *key == "replyStyle" => row(key, label, "自定义".to_owned(), false),
+                    Some(_) if *key == "replyStyle" => {
+                        row(key, label, t!("自定义", "custom").to_owned(), false)
+                    }
                     Some(v) => row(key, label, show(v), false),
                     None => row(key, label, (*default).to_owned(), true),
                 }
@@ -132,11 +202,16 @@ impl Settings {
             .map(|m| m.keys().map(String::as_str).collect())
             .unwrap_or_default();
         rows.push(if servers.is_empty() {
-            row("mcp.servers", "额外的 MCP 服务器", "无".to_owned(), true)
+            row(
+                "mcp.servers",
+                t!("额外的 MCP 服务器", "Extra MCP servers"),
+                t!("无", "None").to_owned(),
+                true,
+            )
         } else {
             row(
                 "mcp.servers",
-                "额外的 MCP 服务器",
+                t!("额外的 MCP 服务器", "Extra MCP servers"),
                 servers.join(", "),
                 false,
             )
@@ -164,7 +239,7 @@ impl Settings {
     #[must_use]
     pub fn browser_headed(&self) -> bool {
         self.get("browser.headed")
-            .is_some_and(|r| !r.default && r.value == "是")
+            .is_some_and(|r| !r.default && r.value == t!("是", "Yes"))
     }
 }
 
@@ -180,12 +255,12 @@ fn row(key: &'static str, label: &'static str, value: String, default: bool) -> 
 /// A value in one short line.
 fn show(v: &Value) -> String {
     match v {
-        Value::Bool(true) => "是".to_owned(),
-        Value::Bool(false) => "否".to_owned(),
+        Value::Bool(true) => t!("是", "Yes").to_owned(),
+        Value::Bool(false) => t!("否", "No").to_owned(),
         Value::String(s) => s.clone(),
-        Value::Array(a) if a.is_empty() => "无".to_owned(),
+        Value::Array(a) if a.is_empty() => t!("无", "None").to_owned(),
         Value::Array(a) => a.iter().map(show).collect::<Vec<_>>().join(" ; "),
-        Value::Object(m) => format!("{} 项", m.len()),
+        Value::Object(m) => tf!("{} 项", "{} items", m.len()),
         other => other.to_string(),
     }
 }

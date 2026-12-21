@@ -1,4 +1,4 @@
-//! `capi self-update` (§7.8 更新): get the release tarball, check its signature against the key
+//! `capi upgrade` (alias `capi self-update`, §7.8 更新): get the release tarball, check its signature against the key
 //! built into this binary, then hand the checked tarball to the install.sh it carries, so an update
 //! and a fresh install run the same steps (unpack, codesign, switch `current`, re-register launchd).
 //!
@@ -14,8 +14,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use captain_protocol::{CaptainError, ErrorCode};
-use semver::Version;
-use serde::Deserialize;
 
 use super::Env;
 use super::launchd::{label_for, plist_path};
@@ -24,7 +22,7 @@ use super::layout::{
     installed_build, platform, read_build_file, refuse_for_agents, release_pubkey, verify_tarball,
 };
 
-pub const SELF_UPDATE_USAGE: &str = "capi self-update [--from <tarball>] [--version <tag>] [--allow-downgrade] [--force] [--dry-run]";
+pub const SELF_UPDATE_USAGE: &str = "capi upgrade [--stable] [--from <tarball>] [--version <tag>] [--allow-downgrade] [--force] [--dry-run]";
 
 /// What install.sh reads besides `CAPTAIN_HOME`: where to put the shim, the workspace and daemon
 /// settings to keep, and the test-mode switches the black-box install case uses.
@@ -45,6 +43,8 @@ pub struct Opts {
     pub from: Option<PathBuf>,
     pub version: Option<String>,
     pub force: bool,
+    /// Only stable releases (the [`pick_release`] rule), not main's prereleases.
+    pub stable: bool,
     /// Install a build older than the installed one, or one whose version cannot be compared.
     pub allow_downgrade: bool,
 }
@@ -71,24 +71,12 @@ pub fn parse(args: &[String]) -> Result<Opts, CaptainError> {
                 );
             }
             "--force" => o.force = true,
+            "--stable" => o.stable = true,
             "--allow-downgrade" => o.allow_downgrade = true,
             other => return Err(usage(format!("unknown option {other}"))),
         }
     }
     Ok(o)
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub struct Release {
-    pub tag_name: String,
-    pub draft: bool,
-    pub prerelease: bool,
-}
-
-/// `v0.2.0-pre.3` → 0.2.0-pre.3. Semver order: 0.2.0-pre.3 < 0.2.0-pre.10 < 0.2.0 < 0.3.0-pre.1.
-#[must_use]
-pub fn parse_version(tag: &str) -> Option<Version> {
-    Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
 }
 
 /// A tag goes into a download URL: the characters install.sh allows, and no `.`/`..` path segment.
@@ -106,38 +94,6 @@ pub fn check_tag(tag: &str) -> Result<(), CaptainError> {
         )
         .with_hint("a tag is letters, digits, '.', '_' and '-', like v0.2.0"))
     }
-}
-
-/// The release to update to, never one older than (or equal to) the installed version.
-///
-/// - Installed is a prerelease: the newest release above it, stable or not, so a prerelease user
-///   is not moved back to the last stable.
-/// - Installed is stable, or its version is unknown (a build from before `VERSION`): the newest
-///   stable release above it; only when the repository has no stable release at all, the newest
-///   prerelease. install.sh, which has nothing installed to compare with, uses this last rule.
-///
-/// A release counts as a prerelease when GitHub marks it so or its tag says so. Drafts and tags
-/// that are not semver are skipped.
-#[must_use]
-pub fn pick_release<'a>(list: &'a [Release], installed: Option<&Version>) -> Option<&'a str> {
-    let published: Vec<(&Release, Version, bool)> = list
-        .iter()
-        .filter(|r| !r.draft)
-        .filter_map(|r| {
-            let v = parse_version(&r.tag_name)?;
-            let pre = r.prerelease || !v.pre.is_empty();
-            Some((r, v, pre))
-        })
-        .collect();
-    let on_prerelease = installed.is_some_and(|i| !i.pre.is_empty());
-    let any_stable = published.iter().any(|(_, _, pre)| !pre);
-    published
-        .iter()
-        .filter(|(_, v, pre)| {
-            installed.is_none_or(|i| v > i) && (on_prerelease || !any_stable || !pre)
-        })
-        .max_by(|a, b| a.1.cmp(&b.1))
-        .map(|(r, _, _)| r.tag_name.as_str())
 }
 
 /// Network access self-update needs; tests stand in for it.
@@ -160,29 +116,6 @@ impl Fetch for Https {
             .limit(512 * 1024 * 1024)
             .read_to_vec()
             .map_err(|e| format!("{url}: {e}"))
-    }
-}
-
-/// GitHub's `releases/latest` skips prereleases, and every release so far is one, so list.
-/// `None`: nothing newer than the installed version.
-pub fn latest_tag(
-    fetch: &dyn Fetch,
-    installed: Option<&Version>,
-) -> Result<Option<String>, CaptainError> {
-    let body = fetch
-        .get(&format!(
-            "https://api.github.com/repos/{REPO}/releases?per_page=20"
-        ))
-        .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("listing releases: {e}")))?;
-    let list: Vec<Release> = serde_json::from_slice(&body)
-        .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("listing releases: {e}")))?;
-    match pick_release(&list, installed) {
-        Some(tag) => Ok(Some(tag.to_owned())),
-        None if installed.is_some() => Ok(None),
-        None => Err(CaptainError::new(
-            ErrorCode::NotFound,
-            format!("{REPO} has no releases"),
-        )),
     }
 }
 
@@ -324,7 +257,7 @@ fn io_err(what: &Path, e: &std::io::Error) -> CaptainError {
 }
 
 pub fn run(opts: &Opts, d: &mut Deps<'_>) -> Result<Outcome, CaptainError> {
-    refuse_for_agents(d.env, "self-update")?;
+    refuse_for_agents(d.env, "upgrade")?;
     let layout = install_layout(d.env);
     let Some(installed) = installed_build(&layout) else {
         return Err(CaptainError::new(
@@ -393,7 +326,7 @@ fn update_in(
             }
             v.clone()
         } else {
-            let Some(tag) = latest_tag(d.fetch, installed_version.as_ref())? else {
+            let Some(tag) = latest_tag(d.fetch, installed_version.as_ref(), opts.stable)? else {
                 (d.say)(&format!(
                     "already on the newest release ({})",
                     installed.version.as_deref().unwrap_or_default()
@@ -401,6 +334,16 @@ fn update_in(
                 return Ok(Outcome::AlreadyCurrent(installed.hash.clone()));
             };
             check_tag(&tag)?;
+            if installed.version.is_none()
+                && source_build::relation(d.fetch, &tag, &installed.hash, opts.allow_downgrade)?
+                    == source_build::Relation::SameOrNewer
+            {
+                (d.say)(&format!(
+                    "build {} already holds release {tag}: nothing newer to install",
+                    installed.hash
+                ));
+                return Ok(Outcome::AlreadyCurrent(installed.hash.clone()));
+            }
             tag
         };
         let asset = asset_name();
@@ -589,5 +532,8 @@ fn update_in(
     })
 }
 
+mod releases;
+mod source_build;
+pub use releases::{Release, latest_tag, parse_version, pick_newest, pick_release};
 #[cfg(test)]
 mod tests;

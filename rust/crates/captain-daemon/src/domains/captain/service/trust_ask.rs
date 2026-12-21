@@ -123,7 +123,10 @@ impl Captain {
         let Some(held) = self.live().filter(held_at_trust) else {
             return;
         };
+        // The held run's prompt goes again as the launch brief: its turn stays open for it.
+        let waiting = self.lock().chat.waiting();
         self.stop_for_switch(Some(&held)).await;
+        self.lock().chat.rewait(waiting);
         let brief = self.lock().launch_brief.clone();
         if let Err(e) = self.launch(&brief, self.opts.terminal_default).await {
             tracing::warn!(error = %e, "captain: start after the trust card failed");

@@ -5,6 +5,7 @@
 use captain_protocol::CaptainError;
 
 use super::menu::calls::Call;
+use crate::{t, tf};
 
 /// What the page shows after an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,23 +73,26 @@ impl Sequence {
 /// The failure in the person's words: what was being done, then the daemon's reason.
 fn failure(call: &Call, msg: &str) -> String {
     let what = match call.method {
-        "run.stop" => "停不下运行",
-        "run.start" => "启动不了",
-        "task.update" => "改不了",
-        "task.delete" => "删不了",
-        "task.archive" => "归档不了",
-        "task.verify" => "验收开始不了",
-        "task.create" => "加不了子任务",
-        "task.move" => "移不了",
-        "task.addDep" | "task.removeDep" => "改不了依赖",
-        _ => "没做成",
+        "run.stop" => t!("停不下运行", "Couldn't stop the run"),
+        "run.start" => t!("启动不了", "Couldn't start"),
+        "task.update" => t!("改不了", "Couldn't change"),
+        "task.delete" => t!("删不了", "Couldn't delete"),
+        "task.archive" => t!("归档不了", "Couldn't archive"),
+        "task.verify" => t!("验收开始不了", "Couldn't start verification"),
+        "task.create" => t!("加不了子任务", "Couldn't add the subtask"),
+        "task.move" => t!("移不了", "Couldn't move"),
+        "task.addDep" | "task.removeDep" => t!("改不了依赖", "Couldn't change the dependency"),
+        _ => t!("没做成", "Didn't work"),
     };
     // A stale write: someone (an agent, another window) changed the task since it was read.
     // core `cas_load`: "task t_… is at version 5, not 4".
     if msg.contains(" is at version ") {
-        return format!("{what}：任务刚被别处改过，看一眼最新内容再试");
+        return tf!(
+            "{what}：任务刚被别处改过，看一眼最新内容再试",
+            "{what}: the task was just changed elsewhere; look at the latest version and try again"
+        );
     }
-    format!("{what}：{msg}")
+    tf!("{what}：{msg}", "{what}: {msg}")
 }
 
 #[cfg(test)]

@@ -31,6 +31,7 @@ export type Step =
   | { repeat: { times?: number | undefined; steps: Step[] } }
   | { permission: { tool: string; input?: Record<string, unknown> | undefined } }
   | { trust_dialog: Record<string, never> | null }
+  | { lsp_dialog: Record<string, never> | null }
   | { spawn_detached: string }
   | { git: { commit: string; add?: string | undefined; push?: boolean | undefined } }
   | { spend: number }
@@ -68,6 +69,7 @@ const StepSchema: z.ZodType<Step> = z.lazy(() =>
       permission: z.strictObject({ tool: z.string(), input: Payload.optional() }),
     }),
     z.strictObject({ trust_dialog: z.union([z.strictObject({}), z.null()]) }),
+    z.strictObject({ lsp_dialog: z.union([z.strictObject({}), z.null()]) }),
     z.strictObject({ spawn_detached: z.string() }),
     z.strictObject({
       git: z.strictObject({

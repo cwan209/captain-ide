@@ -28,7 +28,7 @@ const promptOf = (args: readonly string[]) =>
   args[args.indexOf('--append-system-prompt') + 1] ?? '';
 
 describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_000 }, () => {
-  test('a Chinese tree: leader and worker are told to write Chinese, and load no MCP but Captain’s', async () => {
+  test('a Chinese tree: leader and worker are told to write Chinese; MCP per implementation', async () => {
     const w = await world({
       agents: { leader: 'idle', worker: 'idle' },
       env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_SCHEDULER_SETTLE_MS: '200' },
@@ -47,7 +47,13 @@ describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_00
     );
     for (const run of await runs(w)) {
       const args = startArgs(w, run.id);
-      expect(args, run.role).toContain('--strict-mcp-config');
+      if (IMPL === 'rust') {
+        // Luke 12/21: agents get the person's own skills, settings and MCP, like Claude Code.
+        expect(args, run.role).not.toContain('--strict-mcp-config');
+        expect(args, run.role).not.toContain('--setting-sources');
+      } else {
+        expect(args, run.role).toContain('--strict-mcp-config');
+      }
       expect(promptOf(args), run.role).toContain('Your task is written in Chinese');
       if (run.role === 'leader') {
         expect(promptOf(args)).toContain('Pushing is never the person’s job');

@@ -7,6 +7,7 @@
 use serde_json::json;
 
 use super::Settings;
+use crate::t;
 use crate::views::Call;
 
 /// What the entry does.
@@ -22,9 +23,13 @@ pub enum Open {
 pub fn open(settings: &Settings, task_id: &str, url: &str) -> Open {
     if !settings.browser_headed() {
         return Open::Headless(
-            "浏览器现在在后台跑，看不到窗口：在 config.json 里把 browser.headed 设成 true \
-             （下次启动 Chrome 时生效）"
-                .to_owned(),
+            t!(
+                "浏览器现在在后台跑，看不到窗口：在 config.json 里把 browser.headed 设成 true \
+                 （下次启动 Chrome 时生效）",
+                "The browser runs in the background with no window: set browser.headed to true \
+                 in config.json (takes effect the next time Chrome starts)"
+            )
+            .to_owned(),
         );
     }
     let url = if url.trim().is_empty() {

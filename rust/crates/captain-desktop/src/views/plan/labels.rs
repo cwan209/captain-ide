@@ -1,6 +1,6 @@
 //! The headings and task facts `plan.get` writes are English: PLAN.md is also the agents' file and
 //! matches the TS daemon byte for byte. The rendered page is for the person, so it reads them in
-//! Chinese, as the TUI does (`captain-cli` `panel/task/markdown.rs` `shown`, #267); the source view
+//! Chinese, as the TUI does (in English it shows them as written) (`captain-cli` `panel/task/markdown.rs` `shown`, #267); the source view
 //! keeps the file as it is. Comments anchor to byte offsets in the file, so offsets are mapped
 //! across the swap.
 
@@ -8,10 +8,10 @@ use std::ops::Range;
 
 /// Whole lines `plan.get` writes, and what the page shows instead.
 const LABELS: [(&str, &str); 4] = [
-    ("## Plan", "## 计划"),
-    ("## Tasks", "## 任务"),
-    ("**Done when**", "**完成条件**"),
-    ("_No plan prose yet._", "_还没有计划说明。_"),
+    ("## Plan", "## 计划"),                         // lang: as-is
+    ("## Tasks", "## 任务"),                        // lang: as-is
+    ("**Done when**", "**完成条件**"),              // lang: as-is
+    ("_No plan prose yet._", "_还没有计划说明。_"), // lang: as-is
 ];
 
 /// One swapped line: where it starts and how long it is, in the file and on the page.
@@ -90,8 +90,12 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
     out
 }
 
-/// The Chinese for a whole line `plan.get` writes, if it is one.
+/// The Chinese for a whole line `plan.get` writes, if it is one. In English the file's own words
+/// are what the page shows, so nothing is swapped.
 fn swap(line: &str) -> Option<String> {
+    if crate::ui::language::english() {
+        return None;
+    }
     LABELS
         .iter()
         .find(|(from, _)| *from == line)
@@ -113,14 +117,14 @@ fn facts(line: &str) -> Option<String> {
                     .map(|v| format!("{zh}{v}"))
             };
             match p {
-                "critical path" => Some("关键路径".to_owned()),
-                "option" => Some("备选方案".to_owned()),
-                "draft" => Some("草稿".to_owned()),
-                _ => word("size ", "大小 ")
-                    .or_else(|| word("model ", "模型 "))
-                    .or_else(|| word("effort ", "强度 "))
-                    .or_else(|| word("batch ", "批次 "))
-                    .or_else(|| word("after: ", "排在这些之后：")),
+                "critical path" => Some("关键路径".to_owned()), // lang: as-is
+                "option" => Some("备选方案".to_owned()),        // lang: as-is
+                "draft" => Some("草稿".to_owned()),             // lang: as-is
+                _ => word("size ", "大小 ") // lang: as-is
+                    .or_else(|| word("model ", "模型 ")) // lang: as-is
+                    .or_else(|| word("effort ", "强度 ")) // lang: as-is
+                    .or_else(|| word("batch ", "批次 ")) // lang: as-is
+                    .or_else(|| word("after: ", "排在这些之后：")), // lang: as-is
             }
         })
         .collect::<Option<Vec<_>>>()?;

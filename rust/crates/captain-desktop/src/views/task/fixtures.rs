@@ -5,7 +5,7 @@ use crate::store::model::{Data, Dep, Node, Run};
 pub fn node(id: &str, parent: Option<&str>) -> Node {
     Node {
         id: id.into(),
-        title: format!("任务{id}"),
+        title: format!("任务{id}"), // lang: as-is
         parent_id: parent.map(Into::into),
         display_state: "todo".into(),
         intent: "todo".into(),

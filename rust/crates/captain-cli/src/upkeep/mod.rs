@@ -264,7 +264,7 @@ fn current_uid() -> String {
         .unwrap_or_else(|| "501".into())
 }
 
-/// `capi self-update`.
+/// `capi upgrade` (and its old name `capi self-update`).
 pub fn run_self_update(
     args: &[String],
     ctx: &mut Ctx<'_>,

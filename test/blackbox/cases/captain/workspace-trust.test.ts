@@ -4,7 +4,7 @@
 // (#393): answering `trust` writes the trust and Captain starts with the message it was given.
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Ask, Run } from '@captain/protocol';
+import type { Ask, CaptainMessage, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -72,6 +72,13 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         ),
       );
       expect(await openAsks(w)).toEqual([]);
+      // The restart wrote the same prompt again: it answers the waiting turn, not a second
+      // "you" row carrying the task-sizing skill (Mac mini 12/21).
+      await new Promise((r) => setTimeout(r, 1000));
+      const said = (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.filter(
+        (m) => m.kind === 'user_text' && m.origin === 'user',
+      );
+      expect(said.map((m) => m.body)).toEqual(['hello there']);
     });
   },
 );

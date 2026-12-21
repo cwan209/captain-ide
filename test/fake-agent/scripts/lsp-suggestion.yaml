@@ -1,0 +1,5 @@
+# Claude Code's LSP plugin suggestion opens mid-turn after an edit (#684); the daemon should close
+# it with Esc ("Not now") without interrupting the turn.
+- tool: { name: Edit, input: { file_path: src/main.rs } }
+- lsp_dialog: {}
+- stop: 'Edited src/main.rs'

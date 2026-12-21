@@ -98,6 +98,9 @@ impl Adapter for FakeAgent {
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         self.inner.is_at_input_prompt(screen)
     }
+    fn dismiss_popup(&self, screen: &ScreenProbe) -> Option<&'static str> {
+        self.inner.dismiss_popup(screen)
+    }
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         self.inner.approval_reply(decision)
     }

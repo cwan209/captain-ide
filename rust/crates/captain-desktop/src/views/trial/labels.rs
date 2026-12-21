@@ -126,10 +126,9 @@ pub fn diff_label(d: Option<&DiffStat>) -> String {
     d.map_or_else(
         || "—".into(),
         |d| {
-            tf!(
-                "{} 个文件 +{} −{}",
-                "{} files +{} −{}",
-                d.files,
+            format!(
+                "{} +{} −{}",
+                crate::ui::language::files(u64::from(d.files)),
                 d.insertions,
                 d.deletions
             )

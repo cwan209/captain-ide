@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use super::menu::calls::Call;
 use super::menu::live_run;
 use crate::store::model::{Data, Node};
+use crate::{t, tf};
 
 /// What `claude --model` takes short names for; a full model id typed by hand is kept as is.
 pub const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
@@ -28,11 +29,17 @@ pub fn rerun_default(d: &Data, n: &Node) -> String {
 #[must_use]
 pub fn rerun_title(d: &Data, n: &Node) -> &'static str {
     if matches!(n.intent.as_str(), "done" | "cancelled") {
-        "重新打开，用这个模型重跑"
+        t!(
+            "重新打开，用这个模型重跑",
+            "Reopen and rerun with this model"
+        )
     } else if live_run(d, n).is_some() {
-        "停掉现在的运行，用这个模型重跑"
+        t!(
+            "停掉现在的运行，用这个模型重跑",
+            "Stop the current run and rerun with this model"
+        )
     } else {
-        "用这个模型重跑"
+        t!("用这个模型重跑", "Rerun with this model")
     }
 }
 
@@ -48,7 +55,7 @@ pub fn rerun(d: &Data, n: &Node, model: &str) -> Vec<Call> {
     let start = Call::new(
         "run.start",
         json!({"taskId": n.id, "model": model}),
-        format!("用 {model} 重跑：好了"),
+        tf!("用 {model} 重跑：好了", "Rerunning with {model}"),
     );
     if matches!(n.intent.as_str(), "done" | "cancelled") {
         return vec![
@@ -60,7 +67,10 @@ pub fn rerun(d: &Data, n: &Node, model: &str) -> Vec<Call> {
             ),
             Call {
                 tolerate: Some("already has a worker running"),
-                ok: format!("已重新打开，用 {model} 重跑：好了"),
+                ok: tf!(
+                    "已重新打开，用 {model} 重跑：好了",
+                    "Reopened; rerunning with {model}"
+                ),
                 ..start
             },
         ];
@@ -82,7 +92,7 @@ pub fn child(parent: &Node, title: &str) -> Option<Call> {
         Call::new(
             "task.create",
             json!({"title": title, "parentId": parent.id}),
-            format!("已加子任务「{title}」"),
+            tf!("已加子任务「{title}」", "Added subtask “{title}”"),
         )
     })
 }
@@ -115,14 +125,20 @@ impl Edit {
 #[must_use]
 pub fn edit_problem(e: &Edit) -> Option<&'static str> {
     if e.title.trim().is_empty() {
-        return Some("标题不能空");
+        return Some(t!("标题不能空", "The title can't be empty"));
     }
     if e.title.trim().chars().count() > 200 {
-        return Some("标题最多 200 个字");
+        return Some(t!(
+            "标题最多 200 个字",
+            "The title is at most 200 characters"
+        ));
     }
     let effort = e.effort.trim();
     if !effort.is_empty() && !EFFORTS.contains(&effort) {
-        return Some("effort 只能是 low / medium / high / xhigh / max，或留空用默认");
+        return Some(t!(
+            "effort 只能是 low / medium / high / xhigh / max，或留空用默认",
+            "effort must be low / medium / high / xhigh / max, or empty for the default"
+        ));
     }
     None
 }
@@ -165,7 +181,7 @@ pub fn save(n: &Node, opened: u64, e: &Edit) -> Option<Call> {
         Call::new(
             "task.update",
             json!({"id": n.id, "expectVersion": opened, "patch": patch}),
-            format!("已保存「{}」", e.title.trim()),
+            tf!("已保存「{}」", "Saved “{}”", e.title.trim()),
         )
     })
 }

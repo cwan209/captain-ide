@@ -43,6 +43,7 @@ pub fn build_settings(
     cap_path: &str,
     sandbox: Option<&SandboxSpec>,
     claude_ai_connectors: bool,
+    mcp_gate: Option<&[String]>,
 ) -> Value {
     let cap = shell_quote(cap_path);
     let mut hooks = Map::new();
@@ -65,23 +66,39 @@ pub fn build_settings(
     // Bash runs without asking inside the sandbox, and that rule (or auto mode's classifier) would
     // approve a retry outside it, or one that opens extra hosts, too. Luke 12/16: such a retry asks
     // him, through this hook. A run that may not leave its sandbox gets extra hosts refused.
+    let mut pre = Vec::new();
     if let Some(s) = sandbox {
         let locked = if s.allow_escape == Some(false) {
             " --sandbox-locked"
         } else {
             ""
         };
-        hooks.insert(
-            "PreToolUse".into(),
-            json!([{
-                "matcher": "Bash",
-                "hooks": [{
-                    "type": "command",
-                    "command": format!("{cap} hook PreToolUse{locked}"),
-                    "timeout": PERMISSION_HOOK_TIMEOUT_S,
-                }],
-            }]),
-        );
+        pre.push(json!({
+            "matcher": "Bash",
+            "hooks": [{
+                "type": "command",
+                "command": format!("{cap} hook PreToolUse{locked}"),
+                "timeout": PERMISSION_HOOK_TIMEOUT_S,
+            }],
+        }));
+    }
+    // `capi hook PreToolUse --user-mcp <own servers>`: lookups through the person's MCP tools run,
+    // writes are refused; the run's own servers are left to Claude's rules and the daemon's proxy.
+    if let Some(own) = mcp_gate {
+        pre.push(json!({
+            "matcher": "^mcp__",
+            "hooks": [{
+                "type": "command",
+                "command": format!(
+                    "{cap} hook PreToolUse --user-mcp {}",
+                    shell_quote(&own.join(","))
+                ),
+                "timeout": HOOK_TIMEOUT_S,
+            }],
+        }));
+    }
+    if !pre.is_empty() {
+        hooks.insert("PreToolUse".into(), Value::Array(pre));
     }
     let mut out = Map::new();
     out.insert("hooks".into(), Value::Object(hooks));
@@ -95,8 +112,8 @@ pub fn build_settings(
     // After a few auto-mode blocks Claude offers /auto-mode-setup in a dialog at the end of a
     // turn: in an agent's pane nobody answers it, and its draft would write ~/.claude.
     out.insert("skillOverrides".into(), json!({ "auto-mode-setup": "off" }));
-    // The person's claude.ai connectors are not for agents (158 tool definitions, ~160k tokens on
-    // the Mac mini, 12/16). Captain keeps them: it talks to the person.
+    // Off unless the daemon says so: 158 connector tool definitions once cost ~160k tokens a start
+    // (Mac mini 12/16). The daemon turns them on for every role by default (Luke 12/21).
     if !claude_ai_connectors {
         out.insert("disableClaudeAiConnectors".into(), json!(true));
     }
@@ -104,4 +121,26 @@ pub fn build_settings(
         out.extend(build_sandbox(s));
     }
     Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn mcp_gate_hook_names_the_runs_own_servers() {
+        let own = ["jira".to_owned(), "slack".to_owned()];
+        let s = build_settings("/bin/capi", None, false, Some(&own));
+        let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1);
+        assert_eq!(pre[0]["matcher"], "^mcp__");
+        assert_eq!(
+            pre[0]["hooks"][0]["command"],
+            "'/bin/capi' hook PreToolUse --user-mcp 'jira,slack'"
+        );
+
+        let s = build_settings("/bin/capi", None, false, None);
+        assert!(s["hooks"].get("PreToolUse").is_none());
+    }
 }

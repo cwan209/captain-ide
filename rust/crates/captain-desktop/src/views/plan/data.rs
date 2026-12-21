@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::{t, tf};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -318,7 +319,7 @@ impl PlanData {
     #[must_use]
     pub fn author(&self, author: &str) -> String {
         if author == "user" {
-            return "你".into();
+            return t!("你", "You").into();
         }
         if author == "captain" {
             return "Captain".into();
@@ -328,7 +329,7 @@ impl PlanData {
                 || "agent".into(),
                 |r| {
                     if r.purpose.as_deref() == Some("plan_check") {
-                        "计划检查".into()
+                        t!("计划检查", "Plan check").into()
                     } else {
                         r.role.clone()
                     }
@@ -356,22 +357,33 @@ pub fn plan_facts(n: &PlanNode, from_tree: &Inherited, default_model: Option<&st
     parts.extend(
         n.model
             .clone()
-            .or_else(|| from_tree.model.as_ref().map(|m| format!("{m}（继承）")))
-            .or_else(|| default_model.map(|m| format!("{m}（默认）"))),
+            .or_else(|| {
+                from_tree
+                    .model
+                    .as_ref()
+                    .map(|m| tf!("{m}（继承）", "{m} (inherited)"))
+            })
+            .or_else(|| default_model.map(|m| tf!("{m}（默认）", "{m} (default)"))),
     );
-    parts.extend(
-        n.effort
-            .clone()
-            .or_else(|| from_tree.effort.as_ref().map(|e| format!("{e}（继承）"))),
-    );
+    parts.extend(n.effort.clone().or_else(|| {
+        from_tree
+            .effort
+            .as_ref()
+            .map(|e| tf!("{e}（继承）", "{e} (inherited)"))
+    }));
     if let Some(s) = &n.size {
-        parts.push(format!("大小 {s}"));
+        parts.push(tf!("大小 {s}", "size {s}"));
     }
     if let (Some(w), Some(_)) = (n.wave, &n.parent_id) {
-        parts.push(format!(
+        parts.push(tf!(
             "批次 {}{}",
+            "batch {}{}",
             w + 1,
-            if n.on_critical_path { " · 关键" } else { "" }
+            if n.on_critical_path {
+                t!(" · 关键", " · critical")
+            } else {
+                ""
+            }
         ));
     }
     parts.join(" · ")

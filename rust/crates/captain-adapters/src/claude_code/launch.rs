@@ -42,9 +42,8 @@ pub fn build_env(spec: &SpawnSpec, kind: LaunchKind) -> BTreeMap<String, String>
         .get("PATH")
         .map_or_else(|| cap_dir.to_owned(), |p| format!("{cap_dir}:{p}"));
     env.insert("PATH".into(), path);
-    // Belt and braces with disableClaudeAiConnectors: the person's claude.ai connectors never
-    // reach an agent (Captain keeps them).
-    if spec.role != AgentRole::Captain {
+    // Belt and braces with disableClaudeAiConnectors.
+    if !claude_ai_connectors(spec) {
         env.insert("ENABLE_CLAUDEAI_MCP_SERVERS".into(), "false".into());
     }
     if let Some(sock) = spec
@@ -62,6 +61,13 @@ pub fn build_env(spec: &SpawnSpec, kind: LaunchKind) -> BTreeMap<String, String>
         env.insert(k.clone(), v.clone());
     }
     env
+}
+
+/// The person's claude.ai connectors: Captain's by default, another role's only when asked.
+fn claude_ai_connectors(spec: &SpawnSpec) -> bool {
+    spec.policy
+        .claude_ai_connectors
+        .unwrap_or(spec.role == AgentRole::Captain)
 }
 
 /// JSON with two-space indent and a final newline, as `JSON.stringify(v, null, 2)` writes it.
@@ -250,10 +256,12 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         s
     });
 
+    let own: Vec<String> = mcp_servers.keys().cloned().collect();
     let settings = build_settings(
         &spec.cap_path,
         sandbox.as_ref(),
-        spec.role == AgentRole::Captain,
+        claude_ai_connectors(spec),
+        (p.gate_user_mcp == Some(true)).then_some(own.as_slice()),
     );
     let mut setup_files = vec![SetupFile {
         path: settings_path,

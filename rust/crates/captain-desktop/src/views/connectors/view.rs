@@ -22,6 +22,7 @@ use crate::app::routes::Route;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 use crate::views::{Call, failed};
+use crate::{t, tf};
 
 pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| ConnectorsPage::new(window, cx)).into()
@@ -64,17 +65,27 @@ impl ConnectorsPage {
         let page = Self {
             page: Page::default(),
             tools: input(
-                "允许的工具，逗号或空格分开；留空 = 不允许任何工具",
+                t!(
+                    "允许的工具，逗号或空格分开；留空 = 不允许任何工具",
+                    "Allowed tools, separated by commas or spaces; empty = no tools"
+                ),
                 window,
                 cx,
             ),
             paste: input(
-                "在别的设备登录的话，把登录后浏览器地址栏的地址粘贴到这里",
+                t!(
+                    "在别的设备登录的话，把登录后浏览器地址栏的地址粘贴到这里",
+                    "If you signed in on another device, paste the browser's address after sign-in here"
+                ),
                 window,
                 cx,
             ),
-            add_name: input("名字，如 jira", window, cx),
-            add_url: input("https://…（MCP 服务器地址）", window, cx),
+            add_name: input(t!("名字，如 jira", "Name, e.g. jira"), window, cx),
+            add_url: input(
+                t!("https://…（MCP 服务器地址）", "https://… (MCP server URL)"),
+                window,
+                cx,
+            ),
             tools_for: None,
             loaded: Instant::now(),
             _ticker: ticker,
@@ -94,7 +105,10 @@ impl ConnectorsPage {
                 p.loaded = Instant::now();
                 match r {
                     Ok(items) => p.page.set(items),
-                    Err(e) => p.page.notice = Some((failed("读连接器", &e), true)),
+                    Err(e) => {
+                        p.page.notice =
+                            Some((failed(t!("读连接器", "Loading connectors"), &e), true));
+                    }
                 }
                 cx.notify();
             });
@@ -146,11 +160,18 @@ impl ConnectorsPage {
 
     fn menu() -> Menu {
         Menu::new()
-            .item("login", "登录", Some('l'))
-            .item("tools", "改允许的工具", Some('t'))
+            .item("login", t!("登录", "Sign in"), Some('l'))
+            .item(
+                "tools",
+                t!("改允许的工具", "Change allowed tools"),
+                Some('t'),
+            )
             .separator()
-            .item("remove", "移除", Some('d'))
-            .confirm("确定移除这个连接器？它的登录也会删掉。")
+            .item("remove", t!("移除", "Remove"), Some('d'))
+            .confirm(t!(
+                "确定移除这个连接器？它的登录也会删掉。",
+                "Remove this connector? Its sign-in is deleted too."
+            ))
     }
 
     fn row(&self, c: &Conn, cx: &mut Context<Self>) -> AnyElement {
@@ -228,9 +249,9 @@ impl ConnectorsPage {
             .child(
                 Button::new(SharedString::from(format!("login-{name}")))
                     .label(if c.status() == Status::Connected {
-                        "重新登录"
+                        t!("重新登录", "Sign in again")
                     } else {
-                        "登录"
+                        t!("登录", "Sign in")
                     })
                     .on_click(cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx))),
             )
@@ -259,7 +280,7 @@ impl ConnectorsPage {
                         )
                         .child(
                             Button::new("tools-save")
-                                .label("保存工具")
+                                .label(t!("保存工具", "Save tools"))
                                 .on_click(cx.listener(move |p, _, _, cx| {
                                     let text = p.tools.read(cx).value().to_string();
                                     p.act(Act::SetTools(name.clone(), text), cx);
@@ -276,7 +297,12 @@ impl ConnectorsPage {
                         .aria_label(SharedString::from(pending.url.clone()))
                         .text_xs()
                         .text_color(Tone::Muted.hsla(cx))
-                        .child(format!("{} 的登录页：{}", pending.name, pending.url)),
+                        .child(tf!(
+                            "{} 的登录页：{}",
+                            "{} sign-in page: {}",
+                            pending.name,
+                            pending.url
+                        )),
                 )
                 .child(
                     h_flex()
@@ -288,7 +314,7 @@ impl ConnectorsPage {
                         )
                         .child(
                             Button::new("paste-done")
-                                .label("完成登录")
+                                .label(t!("完成登录", "Finish sign-in"))
                                 .on_click(cx.listener(|p, _, _, cx| {
                                     let url = p.paste.read(cx).value().to_string();
                                     if !url.trim().is_empty() {
@@ -316,7 +342,7 @@ impl ConnectorsPage {
             )
             .child(
                 Button::new("add")
-                    .label("添加")
+                    .label(t!("添加", "Add"))
                     .on_click(cx.listener(|p, _, _, cx| {
                         let name = p.add_name.read(cx).value().to_string();
                         let url = p.add_url.read(cx).value().to_string();
@@ -335,12 +361,10 @@ impl Render for ConnectorsPage {
         let items = self.page.items.clone();
         let mut list = v_flex().id("connector-list").w_full();
         if items.is_empty() {
-            list = list.child(
-                div()
-                    .p_3()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child("还没有连接器。在下面添加一个 MCP 服务器（如 Jira、Slack）。"),
-            );
+            list = list.child(div().p_3().text_color(Tone::Muted.hsla(cx)).child(t!(
+                "还没有连接器。在下面添加一个 MCP 服务器（如 Jira、Slack）。",
+                "No connectors yet. Add an MCP server (such as Jira or Slack) below."
+            )));
         }
         for c in &items {
             list = list.child(self.row(c, cx));
@@ -360,17 +384,17 @@ impl Render for ConnectorsPage {
             .overflow_y_scroll()
             .p_6()
             .gap_3()
-            .child(div().text_xl().text_color(Tone::Text.hsla(cx)).child("连接器"))
+            .child(div().text_xl().text_color(Tone::Text.hsla(cx)).child(t!("连接器", "Connectors")))
             .child(
                 div()
                     .text_sm()
                     .text_color(Tone::Muted.hsla(cx))
-                    .child("agent 通过 Captain 用这些 MCP 服务器；只允许列出的工具，其他一律拒绝。右键一行看全部操作。"),
+                    .child(t!("agent 通过 Captain 用这些 MCP 服务器；只允许列出的工具，其他一律拒绝。右键一行看全部操作。", "Agents use these MCP servers through Captain; only the listed tools are allowed, everything else is denied. Right-click a row for all actions.")),
             )
             .child(list)
             .children(notice)
             .child(self.detail(cx))
-            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child("添加连接器"))
+            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!("添加连接器", "Add connector")))
             .child(self.add_form(cx))
     }
 }

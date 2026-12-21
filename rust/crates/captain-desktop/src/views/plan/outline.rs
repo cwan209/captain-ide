@@ -18,6 +18,7 @@ use super::model::{Row, rows};
 use super::page::PlanPage;
 use crate::ui::menu::{Menu, MenuExt as _, Pick};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -55,7 +56,7 @@ impl PlanPage {
                 div()
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child("计划树"),
+                    .child(t!("计划树", "Plan tree")),
             )
             .children(rows(&self.data).into_iter().map(|r| {
                 v_flex()
@@ -124,27 +125,35 @@ impl PlanPage {
 
     fn node_menu(n: PlanNode, cx: &mut Context<Self>) -> (Menu, Pick) {
         let menu = Menu::new()
-            .item("node-comment", "评论这个节点", Some('c'))
-            .item("node-split", "加子任务", Some('a'))
+            .item(
+                "node-comment",
+                t!("评论这个节点", "Comment on this node"),
+                Some('c'),
+            )
+            .item("node-split", t!("加子任务", "Add subtask"), Some('a'))
             .separator()
-            .item("model-haiku", "模型 haiku", Some('1'))
-            .item("model-sonnet", "模型 sonnet", Some('2'))
-            .item("model-opus", "模型 opus", Some('3'))
-            .item("model-default", "模型 默认", Some('0'))
+            .item("model-haiku", t!("模型 haiku", "Model haiku"), Some('1'))
+            .item("model-sonnet", t!("模型 sonnet", "Model sonnet"), Some('2'))
+            .item("model-opus", t!("模型 opus", "Model opus"), Some('3'))
+            .item("model-default", t!("模型 默认", "Model default"), Some('0'))
             .item(
                 "effort",
                 format!(
                     "effort → {}",
-                    next_effort(n.effort.as_deref()).unwrap_or("默认")
+                    next_effort(n.effort.as_deref()).unwrap_or(t!("默认", "default"))
                 ),
                 Some('e'),
             )
             .separator()
-            .item("node-check", "检查这个拆分", Some('k'))
-            .item("node-pick", "选这个方案", Some('p'))
+            .item(
+                "node-check",
+                t!("检查这个拆分", "Check this split"),
+                Some('k'),
+            )
+            .item("node-pick", t!("选这个方案", "Pick this option"), Some('p'))
             .disabled(!n.is_option)
-            .item("node-delete", "删除", Some('d'))
-            .confirm(format!("确定要删除「{}」吗？", n.title));
+            .item("node-delete", t!("删除", "Delete"), Some('d'))
+            .confirm(tf!("确定要删除「{}」吗？", "Delete “{}”?", n.title));
         let this = cx.entity().downgrade();
         let pick: Pick = Rc::new(move |which, window: &mut Window, cx: &mut App| {
             let n = n.clone();

@@ -20,6 +20,7 @@ use crate::store::Changed;
 use crate::store::model::Node;
 use crate::ui::tone::Tone;
 use crate::views::call::failed;
+use crate::{t, tf};
 
 pub struct ArchivePage {
     state: Archive,
@@ -69,7 +70,9 @@ impl ArchivePage {
                 p.loaded = true;
                 match res {
                     Ok(v) => p.state.set(entries(&parse(&v))),
-                    Err(e) => p.state.notice = Some((failed("读归档", &e), true)),
+                    Err(e) => {
+                        p.state.notice = Some((failed(t!("读归档", "Loading archive"), &e), true));
+                    }
                 }
                 cx.notify();
             });
@@ -86,7 +89,7 @@ impl ArchivePage {
                 "task.unarchive",
                 json!({"id": id}),
                 CallOptions::default(),
-                format!("已恢复「{}」", title(self, id)),
+                tf!("已恢复「{}」", "Restored “{}”", title(self, id)),
             ),
             Act::Preview(id) => (
                 "task.delete",
@@ -104,7 +107,7 @@ impl ArchivePage {
                     confirmed: true,
                     ..CallOptions::default()
                 },
-                format!("已彻底删除「{}」", title(self, id)),
+                tf!("已彻底删除「{}」", "Deleted “{}” for good", title(self, id)),
             ),
         };
         let task = nav::store(cx).read(cx).call(method, &params, &opts, cx);
@@ -114,8 +117,10 @@ impl ArchivePage {
                 match (&act, res) {
                     (Act::Preview(id), Ok(v)) => p.state.armed_with(id, &v),
                     (_, Ok(_)) => p.state.notice = Some((ok, false)),
-                    (Act::Restore(_), Err(e)) => p.state.notice = Some((failed("恢复", &e), true)),
-                    (_, Err(e)) => p.state.notice = Some((failed("删除", &e), true)),
+                    (Act::Restore(_), Err(e)) => {
+                        p.state.notice = Some((failed(t!("恢复", "Restore"), &e), true));
+                    }
+                    (_, Err(e)) => p.state.notice = Some((failed(t!("删除", "Delete"), &e), true)),
                 }
                 if !matches!(act, Act::Preview(_)) {
                     Self::load(cx);
@@ -154,7 +159,7 @@ impl ArchivePage {
                     .child(
                         Button::new(SharedString::from(format!("restore-{id}")))
                             .ghost()
-                            .label("恢复")
+                            .label(t!("恢复", "Restore"))
                             .on_click(cx.listener(move |p, _, _, cx| {
                                 let act = p.state.restore(&rid);
                                 p.act(act, cx);
@@ -164,9 +169,9 @@ impl ArchivePage {
                         Button::new(SharedString::from(format!("delete-{id}")))
                             .ghost()
                             .label(if armed.is_some() {
-                                "确认彻底删除"
+                                t!("确认彻底删除", "Confirm delete for good")
                             } else {
-                                "删除"
+                                t!("删除", "Delete")
                             })
                             .on_click(cx.listener(move |p, _, _, cx| {
                                 let act = p.state.delete(&did);
@@ -190,7 +195,10 @@ impl ArchivePage {
                     .aria_label(SharedString::from(s.clone()))
                     .text_sm()
                     .text_color(Tone::NeedsYou.hsla(cx))
-                    .child(format!("{s}。再按一次“确认彻底删除”，不能恢复"))
+                    .child(tf!(
+                        "{s}。再按一次“确认彻底删除”，不能恢复",
+                        "{s}. Press “Confirm delete for good” again; this cannot be undone"
+                    ))
             }))
     }
 }
@@ -212,7 +220,7 @@ impl Render for ArchivePage {
         let empty = (self.loaded && list.is_empty()).then(|| {
             div()
                 .text_color(Tone::Muted.hsla(cx))
-                .child("没有归档的任务")
+                .child(t!("没有归档的任务", "No archived tasks"))
         });
         let notice = self.state.notice.clone().map(|(text, error)| {
             div()
@@ -229,11 +237,11 @@ impl Render for ArchivePage {
             .overflow_y_scroll()
             .p_4()
             .gap_3()
-            .child(
-                div()
-                    .text_lg()
-                    .child(format!("已归档（{}）", self.state.entries.len())),
-            )
+            .child(div().text_lg().child(tf!(
+                "已归档（{}）",
+                "Archived ({})",
+                self.state.entries.len()
+            )))
             .children(notice)
             .children(empty)
             .children(list)

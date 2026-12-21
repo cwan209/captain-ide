@@ -115,8 +115,13 @@ pub struct RunPolicy {
     /// MCP servers for this run, secrets filled in. Written to a file only this run reads.
     pub mcp_servers: Option<serde_json::Map<String, Value>>,
     pub mcp_auto_approve: Option<BTreeMap<String, AutoApprove>>,
-    /// Load `~/.claude/settings.json` (hooks, plugins). Off by default.
+    /// Load `~/.claude/settings.json` (hooks, plugins, skills). Off unless `Some(true)`.
     pub load_user_settings: Option<bool>,
+    /// The person's claude.ai connectors load. `None`: Captain only.
+    pub claude_ai_connectors: Option<bool>,
+    /// The person's MCP tools go through `capi hook PreToolUse --user-mcp`: lookups run, writes
+    /// are refused. For roles that never ask, where Claude would refuse every one of them.
+    pub gate_user_mcp: Option<bool>,
     pub max_budget_usd: Option<f64>,
     pub max_turns: Option<u32>,
 }
@@ -559,6 +564,11 @@ pub trait Adapter: Send + Sync {
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent>;
     /// pty delivery only happens at an empty input prompt (§6.2).
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool;
+    /// Keys that close a pop-up the agent opened on its own (no question for anyone, e.g. a
+    /// plugin suggestion), when `screen` shows one. Sent only while the pop-up is still drawn.
+    fn dismiss_popup(&self, _screen: &ScreenProbe) -> Option<&'static str> {
+        None
+    }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
     /// Drop per-run translation state once the run is over.

@@ -10,13 +10,16 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window,
-    base::MarkdownExtensions, base::text::TextView, div,
+    AnyElement, Entity, ScrollEvent, ScrollHandle, SharedString, Subscription, TestSupportExt as _,
+    Window, base::text::TextView, div, px,
 };
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 use super::chat::{self, Line, Who};
+use super::rich;
 use super::title::{State, empty_text, title};
+use super::trust;
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::model::Data;
@@ -40,9 +43,20 @@ pub struct CaptainPanel {
     /// The store's count of Captain events the conversation was last read at.
     chat_at: Option<u64>,
     scroll: ScrollHandle,
+    /// Keep the newest message in view; off once the person scrolls up to read, and a reply
+    /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
+    follow: bool,
+    /// The person's message from Enter until `captain.history` has it, so 🤔 sits on it at once.
+    pending: Option<(Line, Entity<TextViewState>)>,
     notice: Option<(String, bool)>,
+    /// When the person last sent a message that Captain has not yet reported working on.
+    sent_at: Option<Instant>,
     _subs: Vec<Subscription>,
 }
+
+/// How long a sent message shows 🤔 before Captain reports working: a Captain that never reports
+/// (no OSC 7501) must not think forever, and a new one takes a few seconds to start.
+const SENT_GRACE: Duration = Duration::from_secs(15);
 
 /// Captain's live run, if it has one.
 #[must_use]
@@ -63,7 +77,10 @@ impl CaptainPanel {
             ))
         });
         let subs = vec![
-            cx.observe(&store, |this, _, cx| {
+            cx.observe(&store, |this, store, cx| {
+                if chat::reports_working(store.read(cx).data()) {
+                    this.sent_at = None;
+                }
                 this.sync_pane(cx);
                 this.sync_chat(cx);
                 cx.notify();
@@ -83,7 +100,10 @@ impl CaptainPanel {
             chat: Vec::new(),
             chat_at: None,
             scroll: ScrollHandle::new(),
+            follow: true,
+            pending: None,
             notice: None,
+            sent_at: None,
             _subs: subs,
         };
         this.sync_pane(cx);
@@ -116,22 +136,48 @@ impl CaptainPanel {
             // A failed read keeps the last conversation: the terminal view has it all anyway.
             let Ok(page) = task.await else { return };
             let _ = this.update(cx, |this, cx| {
-                this.chat = chat::lines(&page)
-                    .into_iter()
-                    .map(|l| {
-                        let md = cx.new(|cx| TextViewState::markdown(&l.text, cx));
-                        (l, md)
-                    })
-                    .collect();
-                this.scroll.scroll_to_bottom();
+                let before = this.chat.len();
+                let mut old = std::mem::take(&mut this.chat).into_iter();
+                let mut pending = this.pending.take();
+                // Unchanged messages keep their laid-out Markdown: new states start empty, and a
+                // list of empty states scrolled "to the bottom" ended up at the top.
+                for l in chat::lines(&page) {
+                    let md = match old.next() {
+                        Some((o, md)) if o == l => md,
+                        _ if pending.as_ref().is_some_and(|(p, _)| *p == l) => {
+                            match pending.take() {
+                                Some((_, md)) => md,
+                                None => markdown(&l.text, cx),
+                            }
+                        }
+                        _ => markdown(&l.text, cx),
+                    };
+                    this.chat.push((l, md));
+                }
+                // Not in the history yet: still shown until it is.
+                this.pending = pending;
+                // Captain answered even if it never reported working.
+                if this.chat.len() > before
+                    && this.chat.last().is_some_and(|(l, _)| l.who == Who::Captain)
+                {
+                    this.sent_at = None;
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
+    fn thinking(&self, cx: &Context<Self>) -> bool {
+        let just_sent = self.sent_at.is_some_and(|at| at.elapsed() < SENT_GRACE);
+        chat::thinking(self.store.read(cx).data(), just_sent)
+    }
+
     fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
-        if self.chat.is_empty() {
+        let thinking = self.thinking(cx);
+        let shown: Vec<&(Line, Entity<TextViewState>)> =
+            self.chat.iter().chain(self.pending.iter()).collect();
+        if shown.is_empty() {
             let text = if self.pane.is_some() {
                 t!("还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Terminal”.").to_owned()
             } else {
@@ -148,8 +194,17 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let lines = self.chat.iter().enumerate().map(|(i, (l, md))| {
+        let last = shown.len() - 1;
+        let lines = shown.into_iter().enumerate().map(|(i, (l, md))| {
             let you = l.who == Who::You;
+            // On the newest message, as a reaction would be, not on a line of its own.
+            let mark = (thinking && i == last).then(|| {
+                div()
+                    .id("captain-thinking")
+                    .test_support()
+                    .aria_label(t!("Captain 在想", "Captain is thinking"))
+                    .child(chat::THINKING)
+            });
             v_flex()
                 .id(SharedString::from(format!("captain-msg-{i}")))
                 .test_support()
@@ -161,19 +216,23 @@ impl CaptainPanel {
                 )))
                 .gap_1()
                 .child(
-                    div()
+                    h_flex()
+                        .gap_1()
                         .text_xs()
                         .text_color(Tone::Muted.hsla(cx))
-                        .child(l.who.label()),
+                        .child(l.who.label())
+                        .children(mark),
                 )
                 .child(
                     div()
                         .text_sm()
                         .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
-                        // Chat is plain words, not HTML: `<n>` must show as written (#658).
+                        // Chat is words, not HTML: `<n>` shows as written (#658); `rich` lets a
+                        // few tags and callouts through.
                         .child(
                             TextView::new(md)
-                                .markdown_extensions(MarkdownExtensions::default().raw_html(false)),
+                                .markdown_extensions(rich::extensions())
+                                .image_source(rich::image_source),
                         ),
                 )
         });
@@ -186,7 +245,55 @@ impl CaptainPanel {
             .gap_3()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                let dy = ev.delta.pixel_delta(px(20.)).y;
+                if dy > px(0.) {
+                    this.follow = false;
+                } else if this.scroll.offset().y <= -this.scroll.max_offset().y + px(40.) {
+                    this.follow = true;
+                }
+                cx.notify();
+            }))
             .children(lines)
+            .into_any_element()
+    }
+
+    /// Captain held at Claude's trust check: the card, with its yes one click away.
+    fn trust_view(ask: &crate::store::model::Ask, cx: &Context<Self>) -> AnyElement {
+        let text = trust::trust_text(ask);
+        let ask = ask.clone();
+        v_flex()
+            .id("captain-trust")
+            .test_support()
+            .aria_label(SharedString::from(text.clone()))
+            .flex_none()
+            .p_3()
+            .gap_3()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .child(div().text_sm().child(text))
+            .child(
+                Button::new("captain-trust-yes")
+                    .primary()
+                    .label(t!("信任这个文件夹", "Trust this folder"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let (method, params) = trust::answer(&ask);
+                        let task =
+                            this.store
+                                .read(cx)
+                                .call(method, &params, &CallOptions::default(), cx);
+                        cx.spawn(async move |this, cx| {
+                            let reply = task.await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.notice = reply.err().map(|e| {
+                                    (failed(t!("信任工作区", "Trust the workspace"), &e), true)
+                                });
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    })),
+            )
             .into_any_element()
     }
 
@@ -217,11 +324,23 @@ impl CaptainPanel {
             return;
         }
         // A live Captain gets the words in its terminal; with none, captain.send starts one.
-        let (method, params) = match captain_run(self.store.read(cx).data()) {
-            Some(run) => ("run.send", json!({"id": run, "text": text})),
-            None => ("captain.send", json!({"text": text})),
-        };
+        let d = self.store.read(cx).data();
+        let (method, params) = trust::route(d, captain_run(d), &text);
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.sent_at = Some(Instant::now());
+        let line = Line {
+            who: Who::You,
+            text: text.clone(),
+        };
+        let md = markdown(&line.text, cx);
+        self.pending = Some((line, md));
+        self.follow = true;
+        // Clears the 🤔 of a Captain that never reports working.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SENT_GRACE).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         let task = self
             .store
             .read(cx)
@@ -229,6 +348,10 @@ impl CaptainPanel {
         cx.spawn(async move |this, cx| {
             let reply = task.await;
             let _ = this.update(cx, |this, cx| {
+                if reply.is_err() {
+                    this.sent_at = None;
+                    this.pending = None;
+                }
                 this.notice = reply
                     .err()
                     .map(|e| (failed(t!("发给 Captain", "Send to Captain"), &e), true));
@@ -237,6 +360,14 @@ impl CaptainPanel {
         })
         .detach();
     }
+}
+
+/// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
+/// newest message reaches the real end.
+fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
+    let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
+    cx.observe(&md, |_, _, cx| cx.notify()).detach();
+    md
 }
 
 /// The button switches to the other view, so it names that one.
@@ -256,17 +387,32 @@ fn wide_label(wide: bool) -> &'static str {
     }
 }
 
+/// `Captain ◐ 在忙`; held at Claude's trust check it says what it waits for instead.
+fn heading(state: State, held: bool) -> String {
+    let state = match state {
+        _ if held => t!("⚠ 等你信任工作区", "⚠ Needs workspace trust"),
+        State::Busy => t!("◐ 在忙", "◐ Busy"),
+        State::Idle => t!("○ 空闲", "○ Idle"),
+        State::Off => t!("· 未启动", "· Not started"),
+    };
+    format!("Captain {state}")
+}
+
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.follow && !self.terminal {
+            // Each frame, with this frame's layout: Markdown grows after it first lays out.
+            self.scroll.scroll_to_bottom();
+        }
         let t = title(self.store.read(cx).data().captain.as_ref());
-        let state = match t.state {
-            State::Busy => t!("◐ 在忙", "◐ Busy"),
-            State::Idle => t!("○ 空闲", "○ Idle"),
-            State::Off => t!("· 未启动", "· Not started"),
-        };
-        let heading = format!("Captain {state}");
+        let held = trust::trust_ask(self.store.read(cx).data()).cloned();
+        let heading = heading(t.state, held.is_some());
         let empty = empty_text(self.store.read(cx).data());
-        let body = if self.terminal {
+        // The card goes above the conversation, so what the person already sent stays in sight.
+        let card = held.map(|ask| Self::trust_view(&ask, cx));
+        let body = if card.is_some() {
+            self.chat_view(empty.clone(), cx)
+        } else if self.terminal {
             self.pane.as_ref().map_or_else(
                 || {
                     div()
@@ -314,7 +460,7 @@ impl Render for CaptainPanel {
                     .gap_2()
                     .border_b_1()
                     .border_color(Tone::Border.hsla(cx))
-                    .child(div().child(heading))
+                    .child(div().min_w_0().truncate().child(heading))
                     .child(
                         div()
                             .flex_1()
@@ -342,6 +488,7 @@ impl Render for CaptainPanel {
                             })),
                     ),
             )
+            .children(card)
             .child(body)
             .children(notice)
             .child(

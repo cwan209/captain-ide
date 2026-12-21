@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::{Item, live_run, subtree, subtree_live_runs};
 use crate::store::model::{Data, Node};
 use crate::ui::menu::Menu as UiMenu;
+use crate::{t, tf};
 
 /// One daemon call. `ok` is the notice on success.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,42 +93,70 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
     // Name what goes (#604): the task, and how many subtasks go with it.
     let kids = subtree(d, &n.id).len().saturating_sub(1);
     let what = if kids > 0 {
-        format!("「{t}」和它的 {kids} 个子任务")
+        tf!(
+            "「{t}」和它的 {kids} 个子任务",
+            "“{t}” and its {kids} subtasks"
+        )
     } else {
-        format!("「{t}」")
+        tf!("「{t}」", "“{t}”")
     };
     let lives = subtree_live_runs(d, n).len();
     let stops = if lives > 0 {
-        format!("，先停掉 {lives} 个运行")
+        tf!("，先停掉 {lives} 个运行", ", stopping {lives} runs first")
     } else {
         String::new()
     };
     match item {
-        Item::Stop => ask(format!("停掉「{t}」的运行？agent 会被打断。"), "停止"),
+        Item::Stop => ask(
+            tf!(
+                "停掉「{t}」的运行？agent 会被打断。",
+                "Stop the run of “{t}”? The agent will be interrupted."
+            ),
+            t!("停止", "Stop"),
+        ),
         Item::Cancel => ask(
-            format!(
+            tf!(
                 "取消{what}？{}{}",
+                "Cancel {what}? {}{}",
                 if lives > 0 {
-                    format!("正在进行的 {lives} 个运行会被停掉。")
+                    tf!(
+                        "正在进行的 {lives} 个运行会被停掉。",
+                        "{lives} running runs will be stopped. "
+                    )
                 } else {
                     String::new()
                 },
                 waiting(d, n)
             ),
-            "取消任务",
+            t!("取消任务", "Cancel task"),
         ),
         Item::Done if live => ask(
-            format!("把「{t}」标为完成？正在进行的运行会被停掉。"),
-            "标为完成",
+            tf!(
+                "把「{t}」标为完成？正在进行的运行会被停掉。",
+                "Mark “{t}” done? Its running run will be stopped."
+            ),
+            t!("标为完成", "Mark done"),
         ),
-        Item::Archive => ask(format!("归档{what}{stops}？以后能从归档页恢复。"), "归档"),
+        Item::Archive => ask(
+            tf!(
+                "归档{what}{stops}？以后能从归档页恢复。",
+                "Archive {what}{stops}? You can restore it from the Archive page."
+            ),
+            t!("归档", "Archive"),
+        ),
         Item::ArchiveForce => ask(
-            format!("归档{what}{stops}？工作区里没提交的改动会删掉，不能恢复（任务能恢复）。"),
-            "归档并丢弃改动",
+            tf!(
+                "归档{what}{stops}？工作区里没提交的改动会删掉，不能恢复（任务能恢复）。",
+                "Archive {what}{stops}? Uncommitted changes in the worktree are deleted for good (the task can be restored)."
+            ),
+            t!("归档并丢弃改动", "Archive and discard changes"),
         ),
         Item::Delete => Some(Confirm {
-            text: format!("彻底删除{what}{stops}？不能恢复。"),
-            button: "彻底删除",
+            text: tf!(
+                "彻底删除{what}{stops}？不能恢复。",
+                "Delete {what}{stops} for good? This cannot be undone."
+            ),
+            button: t!("彻底删除", "Delete for good"),
             // With live runs the daemon refuses the dry run; the runs are stopped first anyway.
             preview: (lives == 0).then(|| Call {
                 dry_run: true,
@@ -146,12 +175,16 @@ fn waiting(d: &Data, n: &Node) -> String {
         .filter(|x| x.blocker_id == n.id)
         .filter_map(|x| d.node(&x.blocked_id))
         .filter(|b| !matches!(b.intent.as_str(), "done" | "cancelled"))
-        .map(|b| format!("「{}」", b.title))
+        .map(|b| tf!("「{}」", "“{}”", b.title))
         .collect();
     if names.is_empty() {
         return String::new();
     }
-    format!("{} 在等它：取消后不再等它，直接开始。", names.join("、"))
+    tf!(
+        "{} 在等它：取消后不再等它，直接开始。",
+        "{} wait for it: once it is cancelled they stop waiting and start.",
+        names.join(t!("、", ", "))
+    )
 }
 
 /// What `item` does on `n`, once confirmed.
@@ -168,24 +201,30 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
     let intent = |to: &str, ok: &str| {
         // The daemon stops a done or cancelled task's runs; say so, it surprised on the Mac mini.
         let stops = if live_run(d, n).is_some() && matches!(to, "done" | "cancelled") {
-            "，正在进行的运行会被停掉"
+            t!(
+                "，正在进行的运行会被停掉",
+                "; its running run will be stopped"
+            )
         } else {
             ""
         };
-        update(json!({"intent": to}), format!("「{t}」{ok}{stops}"))
+        update(
+            json!({"intent": to}),
+            tf!("「{t}」{ok}{stops}", "“{t}”: {ok}{stops}"),
+        )
     };
     match item {
         Item::Start => Action::Calls(vec![Call::new(
             "run.start",
             json!({"taskId": n.id}),
-            format!("已启动「{t}」"),
+            tf!("已启动「{t}」", "Started “{t}”"),
         )]),
         Item::Stop => live_run(d, n).map_or(Action::Nothing, |r| {
             Action::Calls(vec![
                 Call::new(
                     "run.stop",
                     json!({"id": r.id}),
-                    format!("已停止「{t}」的运行"),
+                    tf!("已停止「{t}」的运行", "Stopped the run of “{t}”"),
                 )
                 .confirmed(),
             ])
@@ -193,7 +232,10 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Verify => Action::Calls(vec![Call::new(
             "task.verify",
             json!({"id": n.id}),
-            format!("开始验收「{t}」，结果进树和等你处理"),
+            tf!(
+                "开始验收「{t}」，结果进树和等你处理",
+                "Verifying “{t}”; the result goes to the tree and Needs you"
+            ),
         )]),
         Item::Rerun => Action::Form(Form::Rerun),
         Item::Child => Action::Form(Form::Child),
@@ -202,10 +244,10 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Browser => Action::OpenBrowser,
         Item::Move => Action::Pick(Pick::Move),
         Item::Dep => Action::Pick(Pick::Dep),
-        Item::Done => intent("done", "标为完成"),
-        Item::Blocked => intent("blocked", "标为卡住"),
-        Item::Cancel => intent("cancelled", "已取消"),
-        Item::Reopen => intent("todo", "重新打开"),
+        Item::Done => intent("done", t!("标为完成", "marked done")),
+        Item::Blocked => intent("blocked", t!("标为卡住", "marked blocked")),
+        Item::Cancel => intent("cancelled", t!("已取消", "cancelled")),
+        Item::Reopen => intent("todo", t!("重新打开", "reopened")),
         Item::Archive => archive(n, false),
         Item::ArchiveForce => archive(n, true),
         Item::Delete => {
@@ -218,7 +260,7 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
                 Call::new(
                     "task.delete",
                     json!({"id": n.id, "force": true}),
-                    format!("已彻底删除「{t}」"),
+                    tf!("已彻底删除「{t}」", "Deleted “{t}” for good"),
                 )
                 .confirmed(),
             );
@@ -258,7 +300,11 @@ fn archive(n: &Node, force: bool) -> Action {
     let call = Call::new(
         "task.archive",
         params,
-        format!("已归档「{}」（归档页能恢复）", n.title),
+        tf!(
+            "已归档「{}」（归档页能恢复）",
+            "Archived “{}” (restore it from the Archive page)",
+            n.title
+        ),
     );
     Action::Calls(vec![if force { call.confirmed() } else { call }])
 }
