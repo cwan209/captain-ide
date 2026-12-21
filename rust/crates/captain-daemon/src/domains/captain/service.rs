@@ -1426,7 +1426,7 @@ impl Captain {
             return None;
         }
         Some(format!(
-            "Trial {trial} on task {} is done: compare with `capi trial show {trial}`.",
+            "Eval {trial} on task {} is done: compare with `capi eval show {trial}`.",
             self.task_ref(&task.task.id, &task.task.title)
         ))
     }

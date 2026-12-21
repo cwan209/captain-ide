@@ -127,6 +127,7 @@ pub const TRIAL_DENY: &[&str] = &[
     "Bash(gh release *)",
     "Bash(gh repo *)",
     "Bash(capi trial *)",
+    "Bash(capi eval *)",
 ];
 
 /// The role's rules plus [`TRIAL_DENY`], and no way out of the sandbox.
