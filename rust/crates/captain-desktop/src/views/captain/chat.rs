@@ -27,6 +27,54 @@ impl Who {
 pub struct Line {
     pub who: Who,
     pub text: String,
+    /// When it was written, seconds since 1970; none while the person's own message is on its
+    /// way to the history.
+    pub at: Option<i64>,
+}
+
+impl Line {
+    /// The same words from the same side, whatever their time: the person's message shown on
+    /// Enter is the one the history brings back.
+    #[must_use]
+    pub fn same_words(&self, other: &Self) -> bool {
+        self.who == other.who && self.text == other.text
+    }
+}
+
+/// A message older than this after the one before it gets its own time (Luke 12/21: "Add a
+/// timestamp to the messages"); a quick run shares its group's.
+pub const STAMP_GAP_SECS: i64 = 5 * 60;
+
+/// `09:02` today, `12月20日 09:02` / `Dec 20 09:02` on another day, with the year when it is not
+/// this one. Local time.
+#[must_use]
+pub fn stamp(at: i64, now: i64) -> String {
+    let tz = jiff::tz::TimeZone::system();
+    let (Ok(at), Ok(now)) = (
+        jiff::Timestamp::from_second(at),
+        jiff::Timestamp::from_second(now),
+    ) else {
+        return String::new();
+    };
+    stamp_in(
+        &at.to_zoned_datetime(tz.clone()),
+        &now.to_zoned_datetime(tz),
+    )
+}
+
+fn stamp_in(at: &jiff::ZonedDateTime, now: &jiff::ZonedDateTime) -> String {
+    let time = at.strftime("%H:%M").to_string();
+    if at.date() == now.date() {
+        return time;
+    }
+    let english = crate::ui::language::english();
+    let day = match (at.year() == now.year(), english) {
+        (true, true) => at.strftime("%b %-d").to_string(),
+        (true, false) => format!("{}月{}日", at.month(), at.day()), // lang: as-is (the English twin is the strftime arm)
+        (false, true) => at.strftime("%b %-d %Y").to_string(),
+        (false, false) => format!("{}年{}月{}日", at.year(), at.month(), at.day()), // lang: as-is
+    };
+    format!("{day} {time}")
 }
 
 #[derive(Deserialize)]
@@ -39,6 +87,8 @@ struct Item {
     origin: String,
     kind: String,
     body: String,
+    #[serde(rename = "createdAt", default)]
+    created_at: String,
 }
 
 /// The conversation in `captain.history`'s answer, oldest first, as the daemon sends a page
@@ -63,7 +113,8 @@ pub fn lines(history: &Value) -> Vec<Line> {
                 _ => return None,
             };
             let text = answer_line(i.body.trim());
-            (!text.is_empty()).then_some(Line { who, text })
+            let at = crate::store::model::unix_seconds(&i.created_at);
+            (!text.is_empty()).then_some(Line { who, text, at })
         })
         .collect()
 }
@@ -127,6 +178,34 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_stamp_says_the_time_and_the_day_only_when_it_is_not_today() {
+        let at = |s: &str| {
+            s.parse::<jiff::Timestamp>().map_or_else(
+                |e| panic!("{e}"),
+                |t| t.to_zoned_datetime(jiff::tz::TimeZone::UTC),
+            )
+        };
+        let now = at("2026-12-21T23:40:00Z");
+        crate::ui::language::set_for_this_thread(Some(false));
+        assert_eq!(stamp_in(&at("2026-12-21T09:02:10Z"), &now), "09:02");
+        assert_eq!(
+            stamp_in(&at("2026-12-20T18:30:00Z"), &now),
+            "12月20日 18:30"
+        );
+        assert_eq!(
+            stamp_in(&at("2025-12-31T08:00:00Z"), &now),
+            "2025年12月31日 08:00"
+        );
+        crate::ui::language::set_for_this_thread(Some(true));
+        assert_eq!(stamp_in(&at("2026-12-20T18:30:00Z"), &now), "Dec 20 18:30");
+        assert_eq!(
+            stamp_in(&at("2025-12-31T08:00:00Z"), &now),
+            "Dec 31 2025 08:00"
+        );
+        crate::ui::language::set_for_this_thread(None);
+    }
 
     #[test]
     fn only_the_persons_words_and_captains_answers_show_oldest_first() {

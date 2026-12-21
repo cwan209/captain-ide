@@ -174,7 +174,7 @@ impl CaptainPanel {
                 for l in chat::lines(&page) {
                     let md = match old.next() {
                         Some((o, md)) if o == l => md,
-                        _ if pending.as_ref().is_some_and(|(p, _)| *p == l) => {
+                        _ if pending.as_ref().is_some_and(|(p, _)| p.same_words(&l)) => {
                             match pending.take() {
                                 Some((_, md)) => md,
                                 None => markdown(&l.text, cx),
@@ -348,6 +348,7 @@ impl CaptainPanel {
         let line = Line {
             who: Who::You,
             text: text.clone(),
+            at: None,
         };
         let md = markdown(&line.text, cx);
         self.pending = Some((line, md));

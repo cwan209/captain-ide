@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, App, Entity, SharedString, TestSupportExt as _, base::text::TextView, div, relative,
 };
 
-use super::chat::{Line, Who};
+use super::chat::{self, Line, STAMP_GAP_SECS, Who};
 use super::rich;
 use super::run_block::{self, OnRun};
 use crate::ui::tone::Tone;
@@ -30,24 +30,33 @@ pub fn conversation(
     on_run: &OnRun,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
+    let now = now_secs();
+    // Sender, time of its first message, bubbles. A pause of more than STAMP_GAP_SECS starts a
+    // new group, so each stretch of talk has its own time.
+    let mut groups: Vec<(Who, Option<i64>, Vec<AnyElement>)> = Vec::new();
+    let mut last_at: Option<i64> = None;
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
         let bubble = message(i, line, md, on_run, cx);
+        // The person's message on its way has no time yet: it is now.
+        let at = line.at.unwrap_or(now);
+        let paused = last_at.is_some_and(|l| at - l > STAMP_GAP_SECS);
+        last_at = Some(at);
         match groups.last_mut() {
-            Some((who, items)) if *who == line.who => items.push(bubble),
-            _ => groups.push((line.who, vec![bubble])),
+            Some((who, _, items)) if *who == line.who && !paused => items.push(bubble),
+            _ => groups.push((line.who, Some(at), vec![bubble])),
         }
     }
     if thinking {
         let placeholder = placeholder(cx);
         match groups.last_mut() {
-            Some((Who::Captain, items)) => items.push(placeholder),
-            _ => groups.push((Who::Captain, vec![placeholder])),
+            Some((Who::Captain, _, items)) => items.push(placeholder),
+            _ => groups.push((Who::Captain, None, vec![placeholder])),
         }
     }
     groups
         .into_iter()
-        .map(|(who, items)| group(who, items, cx))
+        .enumerate()
+        .map(|(n, (who, at, items))| group(n, who, at.map(|a| chat::stamp(a, now)), items, cx))
         .collect()
 }
 
@@ -59,21 +68,43 @@ fn align(who: Who) -> MessageAlignment {
 }
 
 /// One sender's run: their name once, then the bubbles close together.
-fn group(who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
+fn group(
+    n: usize,
+    who: Who,
+    stamp: Option<String>,
+    items: Vec<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let you = who == Who::You;
+    let muted = Tone::Muted.hsla(cx);
     v_flex()
         .w_full()
         .gap_1()
         .when(you, Styled::items_end)
         .child(
-            div()
+            h_flex()
                 .px_1()
+                .gap_2()
                 .text_xs()
-                .text_color(Tone::Muted.hsla(cx))
-                .child(who.label()),
+                .text_color(muted)
+                .child(who.label())
+                .children(stamp.map(|s| {
+                    div()
+                        .id(SharedString::from(format!("captain-time-{n}")))
+                        .test_support()
+                        .aria_label(SharedString::from(s.clone()))
+                        .opacity(0.8)
+                        .child(s)
+                })),
         )
         .child(BubbleGroup::new().w_full().gap_1().children(items))
         .into_any_element()
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// The person's side tinted blue, Captain's an outlined card: the theme's own bubble colours

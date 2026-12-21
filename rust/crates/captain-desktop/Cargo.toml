@@ -21,6 +21,8 @@ captain-mux.workspace = true
 captain-protocol.workspace = true
 async-channel = "2"
 base64.workspace = true
+# Already in the build through gpui-base; local time of chat messages.
+jiff = "1"
 serde.workspace = true
 serde_json.workspace = true
 sys-locale = "0.3"
