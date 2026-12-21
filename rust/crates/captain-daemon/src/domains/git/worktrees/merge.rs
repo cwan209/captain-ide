@@ -9,8 +9,57 @@ use captain_protocol::CaptainError;
 
 use super::{IntegrationMode, MergeProblem, Worktrees, lock_for};
 use crate::domain::BoxFuture;
+use crate::domains::git::land::has_no_origin;
+
+/// What a reopened tree's branch met when it was brought up to date (`catch_up`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum CatchUp {
+    /// The default branch, now in the task's branch.
+    Merged(String),
+    /// The default branch and the files in conflict: the merge was undone.
+    Conflicts(String, Vec<String>),
+}
 
 impl Worktrees {
+    /// A reopened tree's branch gets what landed on the default branch since. Only where the tree
+    /// lands by fast-forward (no PR host, `land.rs`): other work landed there while this task was
+    /// done, so its next landing would always be refused. `None`: nothing to do.
+    pub async fn catch_up(&self, task_id: &str) -> Result<Option<CatchUp>, CaptainError> {
+        let rec = self.store().query(|c| c.worktree_for_task(task_id))?;
+        let Some(rec) = rec.filter(|r| Path::new(&r.path).is_dir()) else {
+            return Ok(None);
+        };
+        if self.task(task_id)?.parent_id.is_some() {
+            return Ok(None);
+        }
+        let (repo, cwd) = (Path::new(&rec.repo), Path::new(&rec.path));
+        if !has_no_origin(self, repo).await && self.local_origin_dir(repo).await.is_none() {
+            return Ok(None);
+        }
+        let default = self.default_ref(repo).await;
+        let Some(base) = default.strip_prefix("refs/heads/") else {
+            return Ok(None);
+        };
+        let inside = ["merge-base", "--is-ancestor", &default, "HEAD"];
+        // 1 = not an ancestor; anything else is git failing, which a merge would not mend.
+        if self.raw(cwd, &inside).await.code != 1 {
+            return Ok(None);
+        }
+        let lock = lock_for(&self.merging, task_id);
+        let _held = lock.lock().await;
+        let ff = ["merge", "--ff-only", "--quiet", &default];
+        if self.raw(cwd, &ff).await.code == 0 {
+            return Ok(Some(CatchUp::Merged(base.to_owned())));
+        }
+        Ok(Some(match self.merge_one(cwd, base).await {
+            None => CatchUp::Merged(base.to_owned()),
+            Some((files, detail)) => {
+                tracing::info!(task_id, base, detail, "a reopened branch does not merge");
+                CatchUp::Conflicts(base.to_owned(), files)
+            }
+        }))
+    }
+
     /// Merge every finished (done) child of `parent_id` that is not on the parent's branch yet, in
     /// its worktree, one merge commit each (§19.3). A conflict is aborted and reported, never
     /// resolved here.

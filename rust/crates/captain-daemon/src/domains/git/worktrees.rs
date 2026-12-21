@@ -628,6 +628,7 @@ mod cleanup;
 mod exclude;
 mod language;
 mod merge;
+pub use merge::CatchUp;
 mod pin;
 mod prepare;
 mod repos;
