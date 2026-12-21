@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
+use captain_core::domains::wiki::ArtifactAddParams;
 use captain_core::{AddWatchParams, AskKind, CreateAskParams, Task, TaskIntent, Watch};
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
@@ -52,6 +53,25 @@ pub fn prs_in(text: &str) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// Records `url` as the task's `pr` artifact, so `artifact.list` (the desktop's task column, its
+/// 资料 page, MCP clients) has it and not only the note. Adding it twice keeps one row. A failure
+/// is logged, never fatal: the note already says it.
+pub fn record_pr(store: &Store, task_id: &str, url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    let p = ArtifactAddParams {
+        task_id: task_id.to_owned(),
+        kind: "pr".into(),
+        ref_: url.to_owned(),
+        title: prs_in(url).into_iter().next().map(|(key, _)| key),
+        state: None,
+    };
+    if let Err(e) = store.command_as("system", |c, ctx| c.artifact_add(ctx, &p)) {
+        tracing::warn!(task = task_id, url, error = %e, "could not record the PR as an artifact");
+    }
 }
 
 /// `captain/t_<32 hex>` → the task id.
@@ -193,6 +213,7 @@ impl PrLinks {
         };
         self.store
             .command_as("system", |c, ctx| c.task_log(ctx, &log))?;
+        record_pr(&self.store, &task.id, url);
         tracing::info!(task = %task.id, pr = key, why, "PR attached");
         Ok(true)
     }

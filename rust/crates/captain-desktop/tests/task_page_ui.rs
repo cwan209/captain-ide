@@ -235,3 +235,39 @@ fn the_plan_tab_takes_focus_so_cmd_enter_works(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("tab-plan", cx));
     assert_eq!(focused(&app, cx), Some(true));
 }
+
+#[gpui_kit::test]
+fn a_pr_named_only_in_history_shows_with_its_buttons(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "task.history" => serde_json::json!({"items": [
+                        {"seq": 1, "ts": "x", "actor": "system", "type": "task.logged",
+                         "text": "note: No PR host: merged captain/t_root into main by fast-forward, \
+                                  2c51dea → 77f8b9b. Previous main was 2c51dea1; to undo: …"},
+                        {"seq": 2, "ts": "x", "actor": "system", "type": "task.logged",
+                         "text": "note: PR attached (opened by Captain, draft): https://github.com/o/r/pull/7"}
+                    ], "nextCursor": null}),
+                    _ => serde_json::json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_root"));
+    app.window(cx, |w, _| {
+        // A PR from the history: a link with its buttons, and no 交付 row beside it.
+        assert_eq!(
+            w.find("link-noted-pr-0").label(),
+            Some("https://github.com/o/r/pull/7")
+        );
+        assert!(w.try_find("pr-open-noted-pr-0").is_some());
+        assert!(w.try_find("link-shipped").is_none());
+    });
+    let calls = app.calls(cx);
+    assert!(
+        calls.iter().any(|c| c.method == "task.history"),
+        "calls: {calls:?}"
+    );
+}

@@ -274,6 +274,20 @@ async fn a_task_branch_pr_attaches_wakes_its_worker_and_merging_verifies() {
             .iter()
             .any(|e| e.text.contains("PR attached (its branch captain/"))
     );
+    // Recorded as an artifact too, so the desktop's task column and `artifact.list` show it.
+    let prs = h
+        .store
+        .query(|c| {
+            c.artifact_list(&captain_core::domains::wiki::ArtifactListParams {
+                task_id: Some(t.id.clone()),
+                root_id: None,
+                kind: Some("pr".into()),
+            })
+        })
+        .unwrap();
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!(prs[0].ref_, URL);
+    assert_eq!(prs[0].title.as_deref(), Some("acme/app#12"));
     h.observe(
         &[("acme/app#12", json!({"state": "MERGED"}))],
         &[(
