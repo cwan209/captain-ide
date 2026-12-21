@@ -273,7 +273,7 @@ fn run_model(x: &Run) -> &str {
 }
 
 /// The table's rows: tasks depth first from the root, each open task's own runs before its
-/// subtasks. Tasks with subtasks show the subtree's figures, so a row always sums what is under it.
+/// subtasks. A task row shows its subtree's figures, so it always sums what is under it.
 #[must_use]
 pub fn rows(r: &Report, open: &Open) -> Vec<Row> {
     let Some(root) = r.root() else {
@@ -286,11 +286,7 @@ pub fn rows(r: &Report, open: &Open) -> Vec<Row> {
     while let Some((task, depth)) = stack.pop() {
         let sub = kids.get(task.id.as_str()).cloned().unwrap_or_default();
         let mine = own_runs(r, &task.id);
-        let totals = if sub.is_empty() {
-            &task.own
-        } else {
-            &task.subtree
-        };
+        let totals = &task.subtree;
         let key = format!("t:{}", task.id);
         let is_open = open.is_open(&key, depth == 0);
         let runs_in = subtree_runs(r, &task.id, &kids);

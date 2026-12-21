@@ -22,9 +22,9 @@ fn report() -> Report {
                          "idleMs": 300_000, "costUsd": 0.11, "costIsEstimate": true, "runs": 3,
                          "tokens": {"input": 3_300_000, "output": 35_600}}},
             {"id": "t_b", "parentId": "t_a", "depth": 1, "title": "子一",
-             "own": {"llmMs": 70_000, "toolMs": 40_000, "costUsd": 0.05, "toolCalls": 9}},
+             "subtree": {"llmMs": 70_000, "toolMs": 40_000, "costUsd": 0.05, "toolCalls": 9}},
             {"id": "t_c", "parentId": "t_a", "depth": 1, "title": "子二",
-             "own": {"llmMs": 50_000, "toolMs": 20_000, "costUsd": 0.03, "toolCalls": 4}}
+             "subtree": {"llmMs": 50_000, "toolMs": 20_000, "costUsd": 0.03, "toolCalls": 4}}
         ],
         "runs": [
             {"runId": "r_l", "taskId": "t_a", "role": "leader", "model": "haiku",
