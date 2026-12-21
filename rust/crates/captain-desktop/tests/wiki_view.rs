@@ -250,6 +250,7 @@ fn the_breadcrumb_names_the_page_by_its_title(cx: &mut TestAppContext) {
     // Opened by id (as the task page's links do): the crumb says the title, not the id.
     let app = open(cx, Some(W2));
     app.window(cx, |w, _| {
-        assert_eq!(w.find("crumb-2").label(), Some("新决定"));
+        assert_eq!(w.find("crumb-1").label(), Some("资料"));
+        assert_eq!(w.find("crumb-3").label(), Some("新决定"));
     });
 }

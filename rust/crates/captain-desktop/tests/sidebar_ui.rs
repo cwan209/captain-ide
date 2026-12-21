@@ -44,8 +44,7 @@ fn entries_go_to_their_pages(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     for (id, to) in [
         ("sidebar-new", Route::NewTask),
-        ("sidebar-wiki", Route::Wiki { slug: None }),
-        ("sidebar-artifacts", Route::Artifacts),
+        ("sidebar-library", Route::Wiki { slug: None }),
         ("sidebar-connectors", Route::Connectors),
         ("sidebar-archive", Route::Archive),
         ("sidebar-settings", Route::Settings),

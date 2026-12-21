@@ -112,6 +112,7 @@ impl NewRepos {
             });
         }
         let p = CreateAskParams {
+            options: Vec::new(),
             body: body(caller, name, public, &self.path_of(name)),
             task_id: None,
             run_id: None,

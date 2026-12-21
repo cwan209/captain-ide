@@ -256,7 +256,7 @@ impl Cards {
         let pick = id.clone();
         let mut path = c.path.clone();
         path.push(c.title.clone());
-        let mut buttons = h_flex().gap_2().pt_1();
+        let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
         for (i, b) in c.buttons.iter().enumerate() {
             let label = format!("{} {}", b.label, b.key.to_ascii_uppercase());
             let (card, act) = (c.clone(), b.act.clone());

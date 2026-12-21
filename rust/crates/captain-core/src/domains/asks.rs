@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use captain_protocol::IdKind;
 use rusqlite::{Connection, ToSql};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::domains::tasks::all_tasks;
 use crate::error::{ErrorExt, OrInternal, conflict, not_found, validation};
 use crate::model::{Ask, AskKind, AskState, AskTree, Task};
 use crate::sql::{
-    camel_row, diff, insert_row, object, parse, query, resolve_id, to_columns, to_obj, update_row,
+    Obj, camel_row, diff, insert_row, object, parse, query, resolve_id, to_columns, to_obj,
+    update_row,
 };
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
@@ -32,18 +33,29 @@ pub(crate) const COLUMNS: &[&str] = &[
     "request_id",
     "closed_by",
     "close_reason",
+    "options",
 ];
 
 const SELECT: &str = "SELECT id, task_id, run_id, kind, route_to, author, body, answer, decision_wiki_id, \
-    state, created_at, answered_at, request_id, closed_by, close_reason FROM asks";
+    state, created_at, answered_at, request_id, closed_by, close_reason, options FROM asks";
 
 /// Rows carry `request_id`, which is not on the wire: it is dropped when parsing.
 fn select_asks(conn: &Connection, where_: &str, args: &[&dyn ToSql]) -> Result<Vec<Ask>> {
     query(conn, &format!("{SELECT} {where_}"), args, |r| {
         let mut o = camel_row(r)?;
         o.remove("requestId");
-        parse(o)
+        parse_ask(o)
     })
+}
+
+/// `options` is stored as JSON text; NULL means none.
+fn parse_ask(mut o: Obj) -> Result<Ask> {
+    let options = match o.remove("options") {
+        Some(Value::String(text)) => serde_json::from_str(&text).or_internal()?,
+        _ => Value::Array(Vec::new()),
+    };
+    o.insert("options".into(), options);
+    parse(o)
 }
 
 pub(crate) fn load_ask(conn: &Connection, id: &str) -> Result<Ask> {
@@ -66,6 +78,9 @@ pub struct CreateAskParams {
     /// Routing (a worker's question goes to its leader first) is decided by the daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_to: Option<String>,
+    /// Answers to offer as buttons (1.29.0); the protocol caps them at four.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
     /// Permission asks: the agent's request id, so the decision reaches the hook that waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -281,8 +296,12 @@ impl Core {
                 answered_at: None,
                 closed_by: None,
                 close_reason: None,
+                options: p.options.iter().map(|o| o.trim().to_owned()).collect(),
             };
             let mut row = to_obj(&ask)?;
+            if let Some(o) = row.remove("options") {
+                row.insert("options".into(), json!(o.to_string()));
+            }
             if let Some(r) = &p.request_id {
                 row.insert("requestId".into(), json!(r));
             }
@@ -518,7 +537,7 @@ impl Core {
                     .remove("requestId")
                     .and_then(|v| v.as_str().map(str::to_owned));
                 Ok(PermissionAsk {
-                    ask: parse(o)?,
+                    ask: parse_ask(o)?,
                     request_id,
                 })
             },

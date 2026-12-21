@@ -3,6 +3,7 @@
 //! works, an empty Captain bubble with a spinner stands where its answer will come ("loading 时候
 //! 有一个空的 message，然后上面再转"), not a mark on the person's own message.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::bubble::{Bubble, BubbleContent, BubbleGroup, BubbleVariant};
@@ -18,6 +19,7 @@ use gpui_kit::{
 
 use super::chat::{Line, Who};
 use super::rich;
+use super::run_block::{self, OnRun};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -25,11 +27,12 @@ use crate::{t, tf};
 pub fn conversation(
     shown: &[&(Line, Entity<TextViewState>)],
     thinking: bool,
+    on_run: &OnRun,
     cx: &App,
 ) -> Vec<AnyElement> {
     let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
-        let bubble = message(i, line, md, cx);
+        let bubble = message(i, line, md, on_run, cx);
         match groups.last_mut() {
             Some((who, items)) if *who == line.who => items.push(bubble),
             _ => groups.push((line.who, vec![bubble])),
@@ -85,7 +88,13 @@ fn surface(who: Who, cx: &App) -> (BubbleVariant, BubbleContent) {
     }
 }
 
-fn message(i: usize, line: &Line, md: &Entity<TextViewState>, cx: &App) -> AnyElement {
+fn message(
+    i: usize,
+    line: &Line,
+    md: &Entity<TextViewState>,
+    on_run: &OnRun,
+    cx: &App,
+) -> AnyElement {
     let (variant, content) = surface(line.who, cx);
     div()
         .id(SharedString::from(format!("captain-msg-{i}")))
@@ -106,7 +115,10 @@ fn message(i: usize, line: &Line, md: &Entity<TextViewState>, cx: &App) -> AnyEl
                 .content(content)
                 .child(
                     TextView::new(md)
-                        .markdown_extensions(rich::extensions())
+                        .markdown_extensions(run_block::extend(
+                            rich::extensions(),
+                            Arc::clone(on_run),
+                        ))
                         .image_source(rich::image_source),
                 ),
         )

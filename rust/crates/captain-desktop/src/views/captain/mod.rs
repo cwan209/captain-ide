@@ -3,6 +3,8 @@
 
 pub mod chat;
 pub mod rich;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod run_block;
 pub mod title;
 pub mod trust;
 
