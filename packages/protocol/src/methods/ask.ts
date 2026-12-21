@@ -13,6 +13,8 @@ export const askMethods = defineMethods('ask', {
       body: z.string().min(1),
       taskId: IdRefSchema.optional(),
       routeTo: RouteToSchema.optional(),
+      /** 1.29.0: two to four short answers the person can pick with one click. */
+      options: z.array(z.string().trim().min(1).max(80)).min(2).max(4).optional(),
     }),
     result: z.object({ ask: AskSchema }),
     mutates: true,
@@ -27,7 +29,10 @@ export const askMethods = defineMethods('ask', {
     cli: {
       positional: ['body'],
       fileArgs: ['body'],
-      examples: ['capi ask create "Postgres or SQLite for the cache?" --route-to user'],
+      examples: [
+        'capi ask create "Postgres or SQLite for the cache?" --route-to user',
+        'capi ask create "Which database for the cache?" --options Postgres --options SQLite',
+      ],
     },
   }),
 

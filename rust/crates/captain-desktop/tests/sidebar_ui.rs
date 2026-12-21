@@ -20,6 +20,8 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
         assert_eq!(w.find("sidebar-needs-you").label(), Some("等你处理 1"));
         // The first main task is current before any pick: its subtasks show, the other's don't.
         assert_eq!(w.find("task-t_a").label(), Some("加重试 · 等你处理"));
+        // Nothing to add: no muted waits/progress/cost after the title.
+        assert!(w.try_find("task-meta-t_a").is_none());
         assert!(w.try_find("task-t_b").is_some());
         assert!(w.try_find("task-t_o1").is_none());
     });
@@ -44,8 +46,7 @@ fn entries_go_to_their_pages(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     for (id, to) in [
         ("sidebar-new", Route::NewTask),
-        ("sidebar-wiki", Route::Wiki { slug: None }),
-        ("sidebar-artifacts", Route::Artifacts),
+        ("sidebar-library", Route::Wiki { slug: None }),
         ("sidebar-connectors", Route::Connectors),
         ("sidebar-archive", Route::Archive),
         ("sidebar-settings", Route::Settings),
@@ -85,8 +86,31 @@ fn a_task_right_click_runs_the_shared_task_menu(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
     assert_eq!(app.route(cx), Route::Home);
     support::assert_browser_opened(&app, "sidebar-notice", "t_b", cx);
-    // A form opens on the task's page, which owns it.
+    // The form opens right here (#670), not only the task's page.
     app.window(cx, |w, cx| w.right_click("task-t_b", cx));
-    app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
-    assert_eq!(app.route(cx), Route::task("t_b"));
+    app.window(cx, |w, cx| {
+        support::click_label(w, "编辑标题、brief、验收、模型…", cx);
+    });
+    app.window(cx, |w, _| assert!(w.try_find("form-ok").is_some()));
+}
+
+#[gpui_kit::test]
+fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    for n in &mut data.nodes {
+        if n.id == "t_root" {
+            n.badges.done = 1;
+            n.badges.total = 2;
+            n.badges.cost_usd = 1.5;
+        }
+    }
+    data.deps.push(captain_desktop::store::model::Dep {
+        blocker_id: "t_a".into(),
+        blocked_id: "t_b".into(),
+    });
+    let app = support::open(cx, data);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("task-meta-t_root").label(), Some("1/2 · $1.50"));
+        assert_eq!(w.find("task-meta-t_b").label(), Some("⇠1"));
+    });
 }

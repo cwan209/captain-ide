@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::model::{Open, calls, groups, parse_list, refresh_on};
+use super::model::{Open, calls, groups, outputs_only, parse_list, refresh_on};
 use crate::views::Call;
 use crate::views::wiki::model::Summary;
 
@@ -74,4 +74,15 @@ fn reads_and_refresh_events() {
 #[test]
 fn a_reply_that_does_not_fit_is_refused() {
     assert!(parse_list(json!({"items": 1})).is_err());
+}
+
+#[test]
+fn the_outputs_shelf_drops_wiki_pages() {
+    let items = parse_list(json!({"items": [
+        art(1, T1, "pr", "https://github.com/o/r/pull/7", Some("加缓存"), "final"),
+        art(3, T1, "wiki", W1, Some("缓存决定"), "final"),
+    ]}))
+    .unwrap_or_default();
+    let kinds: Vec<_> = outputs_only(&items).into_iter().map(|a| a.kind).collect();
+    assert_eq!(kinds, ["pr"]);
 }

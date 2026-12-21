@@ -1,4 +1,5 @@
-//! Headless tests of Home (line H): the Needs-you cards come first, then one row per main task;
+//! Headless tests of Home (line H): Captain in the middle, the Needs-you cards and one row per main
+//! task on the right;
 //! a click selects a row, a double click opens its page. Real frame, fake store.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -75,6 +76,11 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
             w.find("captain-title").label(),
             Some("Captain ○ 空闲 opus · ctx 12%")
         );
+        // Captain is in the middle; the cards and tasks are in the column to its right.
+        let captain = w.find("captain-input").bounds();
+        let tasks = w.find("home-tasks").bounds();
+        assert!(captain.right() <= tasks.left(), "{captain:?} vs {tasks:?}");
+        assert!(captain.size.width > tasks.size.width);
     });
     app.window(cx, |w, cx| w.click("captain-wide", cx));
     app.window(cx, |w, _| assert!(w.try_find("home-tasks").is_none()));
@@ -97,10 +103,19 @@ fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) 
     app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
     assert_eq!(app.route(cx), Route::Home);
     support::assert_browser_opened(&app, "home-notice", "t_root", cx);
-    // A form opens on the task's page, which owns it.
+    // A form opens right here (#670: it only went to the task page, which looked like nothing).
     app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
-    assert_eq!(app.route(cx), Route::task("t_root"));
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, cx| {
+        w.click("form-title", cx);
+        w.input("写文档", cx);
+        w.click("form-ok", cx);
+    });
+    let calls = app.calls(cx);
+    let last = calls.last().expect("a call");
+    assert_eq!(last.method, "task.create");
+    assert_eq!(last.params["parentId"], "t_root");
 }
 
 #[gpui_kit::test]
