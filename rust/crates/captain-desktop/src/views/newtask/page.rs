@@ -323,14 +323,14 @@ impl NewTaskPage {
     fn texts(&self, run: bool, cx: &App) -> gpui_kit::Div {
         let (brief_hint, accept_hint) = if run {
             (
-                t!("brief（直接跑必须写）", "brief (required for Run now)"),
+                t!("brief（直接跑必须写）", "Brief (required for Run now)"),
                 t!(
                     "验收标准（直接跑必须写）",
                     "Acceptance (required for Run now)"
                 ),
             )
         } else {
-            ("brief", t!("验收标准", "Acceptance"))
+            (t!("brief", "Brief"), t!("验收标准", "Acceptance"))
         };
         v_flex()
             .gap_3()
@@ -501,7 +501,7 @@ impl Render for NewTaskPage {
             .child(self.texts(run, cx))
             .child(label(t!("模型", "Model"), cx))
             .child(models)
-            .child(label("effort", cx))
+            .child(label(t!("effort", "Effort"), cx))
             .child(efforts)
     }
 }

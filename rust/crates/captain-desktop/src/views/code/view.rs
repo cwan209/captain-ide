@@ -431,8 +431,9 @@ fn row_text(row: Row, plain: bool) -> (String, String, Option<String>, Option<St
         } => (
             format!("⏳ {title}"),
             tf!(
-                "还没合并 · {files} 个文件",
-                "Not merged yet · {files} files"
+                "还没合并 · {}",
+                "Not merged yet · {}",
+                crate::ui::language::files(files as u64)
             ),
             None,
             Some(task_id),

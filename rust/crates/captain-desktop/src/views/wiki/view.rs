@@ -54,10 +54,8 @@ pub struct WikiView {
 impl WikiView {
     fn new(slug: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!(
-                "搜索 wiki（中文也行），回车",
-                "Search the wiki (Chinese works too), Enter"
-            ))
+            InputState::new(window, cx)
+                .placeholder(t!("搜索 wiki（中文也行），回车", "Search the wiki, Enter"))
         });
         let subs = vec![
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {

@@ -385,10 +385,7 @@ fn wide_label(wide: bool) -> &'static str {
 /// `Captain ◐ 在忙`; held at Claude's trust check it says what it waits for instead.
 fn heading(state: State, held: bool) -> String {
     let state = match state {
-        _ if held => t!(
-            "⚠ 等你信任工作区",
-            "⚠ Waiting for you to trust the workspace"
-        ),
+        _ if held => t!("⚠ 等你信任工作区", "⚠ Needs workspace trust"),
         State::Busy => t!("◐ 在忙", "◐ Busy"),
         State::Idle => t!("○ 空闲", "○ Idle"),
         State::Off => t!("· 未启动", "· Not started"),
@@ -456,7 +453,7 @@ impl Render for CaptainPanel {
                     .gap_2()
                     .border_b_1()
                     .border_color(Tone::Border.hsla(cx))
-                    .child(div().child(heading))
+                    .child(div().min_w_0().truncate().child(heading))
                     .child(
                         div()
                             .flex_1()
