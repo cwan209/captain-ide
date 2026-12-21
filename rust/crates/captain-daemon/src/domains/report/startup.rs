@@ -42,27 +42,28 @@ pub fn startup_of(
         cost_usd: share(prompt.weight()),
         warm: first.cache_read > first.cache_write,
     };
-    let mut re = (0u64, 0u64);
+    let mut re = (0u64, 0u64, 0.0f64);
     for pair in calls.windows(2) {
         let (prev, cur) = (&pair[0], &pair[1]);
         let before = prev.total_in() + prev.output;
         // The cache held less than half of what the session had already sent: it expired, and
         // the call wrote the context again.
         if cur.cache_write >= REWARM_MIN_TOKENS && cur.cache_read * 2 < before {
+            let n = cur.cache_write.min(before);
             re.0 += 1;
-            re.1 += cur.cache_write.min(before);
+            re.1 += n;
+            re.2 += Tokens {
+                cache_write: n,
+                cache_write_1h: n.min(cur.cache_write_1h),
+                ..Tokens::default()
+            }
+            .weight();
         }
     }
     let rewarm = (re.0 > 0).then(|| Rewarm {
         calls: re.0,
         tokens: re.1,
-        cost_usd: share(
-            Tokens {
-                cache_write: re.1,
-                ..Tokens::default()
-            }
-            .weight(),
-        ),
+        cost_usd: share(re.2),
     });
     (Some(startup), rewarm)
 }
@@ -142,6 +143,7 @@ mod tests {
             output,
             cache_read,
             cache_write,
+            cache_write_1h: 0,
         });
         s
     }

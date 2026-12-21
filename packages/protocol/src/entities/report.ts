@@ -92,6 +92,37 @@ export const ReportRewarmSchema = z.object({
 });
 export type ReportRewarm = z.infer<typeof ReportRewarmSchema>;
 
+/**
+ * One part of a session's opening prompt (1.35.0). `tokens` is estimated from the part's text and
+ * scaled so the parts add up to the exact first request.
+ */
+export const ReportContextPartSchema = z.object({
+  kind: z.enum(['tool', 'system', 'role', 'attachment', 'brief', 'other']),
+  /** The tool's name for `tool`, else what the part is (e.g. `skill list`). */
+  name: z.string(),
+  tokens: z.int().nonnegative(),
+  /** Reading it in the first request, warm or cold. */
+  startUsd: z.number().nonnegative().nullable(),
+  /** Reading it again, from the cache, in every later request. */
+  carryUsd: z.number().nonnegative().nullable(),
+  /** A tool: called at least once. The skill list: some skill was used. Null for other parts. */
+  used: z.boolean().nullable(),
+});
+export type ReportContextPart = z.infer<typeof ReportContextPartSchema>;
+
+/** What a session carried from its first request on, and what of it went unused (1.35.0). */
+export const ReportContextSchema = z.object({
+  /** Exact: everything the first request read. */
+  tokens: z.int().nonnegative(),
+  /** In cache order: tools, system prompt, then messages. */
+  parts: z.array(ReportContextPartSchema),
+  /** Start and carry cost of the parts whose `used` is false. */
+  unusedUsd: z.number().nonnegative().nullable(),
+  skillsListed: z.array(z.string()),
+  skillsUsed: z.array(z.string()),
+});
+export type ReportContext = z.infer<typeof ReportContextSchema>;
+
 export const ReportRunSchema = z.object({
   runId: RunIdSchema,
   taskId: TaskIdSchema.nullable(),
@@ -110,6 +141,8 @@ export const ReportRunSchema = z.object({
   /** Null when the run made no model call that the report could read. */
   startup: ReportStartupSchema.nullable().optional(),
   rewarm: ReportRewarmSchema.nullable().optional(),
+  /** Null when the session log does not record its first request. */
+  context: ReportContextSchema.nullable().optional(),
 });
 export type ReportRun = z.infer<typeof ReportRunSchema>;
 
