@@ -396,3 +396,57 @@ fn task_text_keeps_its_stars_while_the_prose_is_markdown(cx: &mut TestAppContext
     assert!(shown.contains("**后端** 先做"), "{shown}");
     assert!(shown.contains("先做后端，重试三次"), "{shown}");
 }
+
+#[gpui_kit::test]
+fn enter_in_the_box_sends(cx: &mut TestAppContext) {
+    let (handle, _, store) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-send-back", cx);
+        window.input("先补回滚方案", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let answer = calls(cx, &store, "ask.answer");
+    assert_eq!(answer.len(), 1, "#658: Enter sends like 发送");
+    assert_eq!(answer[0].params["text"], "先补回滚方案");
+}
+
+/// #658: with a dozen comments the box sat under them, far below the window.
+#[gpui_kit::test]
+fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppContext) {
+    use super::data::{Comment, Thread};
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    d.threads = (0..15)
+        .map(|i| Thread {
+            id: format!("th_{i}"),
+            task_id: "t_0001".into(),
+            field: Field::PlanProse,
+            quote: "重试三次".into(),
+            anchor: None,
+            label: None,
+            state: "open".into(),
+            comments: vec![Comment {
+                id: format!("c_{i}"),
+                author: "user".into(),
+                body: "五次吧，另外失败时要写日志，方便以后查".into(),
+            }],
+        })
+        .collect();
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        page.update(cx, |p, cx| {
+            p.start(super::comments::Draft::Comment, window, cx);
+        });
+        window.render_frame(cx);
+        let draft = window.find("plan-draft").bounds();
+        let send = window.find("plan-submit").bounds();
+        let height = window.viewport_size().height;
+        assert!(draft.bottom() <= height, "box {draft:?} below {height:?}");
+        assert!(send.bottom() <= height, "发送 {send:?} below {height:?}");
+    })
+    .unwrap();
+}
