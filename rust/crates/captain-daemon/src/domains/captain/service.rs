@@ -1016,6 +1016,7 @@ impl Captain {
             interactive,
             headless: false,
             trial: None,
+            follow_up: false,
         };
         let run = self.runs.start_run(req, "system").await?;
         {

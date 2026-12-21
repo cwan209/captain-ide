@@ -26,6 +26,7 @@ use crate::supervisor::{self, ExitInfo, Supervisor, SupervisorHooks};
 use super::{agent_setup, spool};
 
 mod approvals;
+mod follow_up;
 mod lifecycle;
 mod network;
 mod popups;
@@ -215,6 +216,11 @@ struct State {
     last_output: HashMap<String, (i64, i64)>,
     /// Runs started by recovery, until their resume has held for the grace period (§7.5).
     resuming: HashMap<String, (i64, String)>,
+    /// Sessions that only answer about a finished task (`follow_up.rs`). Never resumed by recovery,
+    /// so they need no column.
+    follow_ups: HashSet<String>,
+    /// Runs resumed by a message to an ended run.
+    written_to: HashSet<String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).
     early_exits: HashMap<String, ExitInfo>,
     trust_retries: HashMap<String, Request>,
@@ -244,6 +250,8 @@ pub struct Runs {
     /// mini, two runs 0.4 s apart). The next spawn waits until the previous agent's session has
     /// started and the settle pause has passed, it has exited, or the gate's timeout has passed.
     gate: Arc<Semaphore>,
+    /// Held while a message resumes an ended run.
+    reviving: tokio::sync::Mutex<()>,
     /// The connectors' proxy servers, once the connectors domain plugs them in.
     mcp_proxy: std::sync::OnceLock<Arc<dyn super::agent_setup::McpServerSource>>,
     me: Weak<Runs>,
@@ -397,6 +405,7 @@ impl Runs {
                 opts,
                 st: Mutex::new(State::default()),
                 gate: Arc::new(Semaphore::new(1)),
+                reviving: tokio::sync::Mutex::new(()),
                 mcp_proxy: std::sync::OnceLock::new(),
                 me: me.clone(),
             }
