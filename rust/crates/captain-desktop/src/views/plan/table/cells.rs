@@ -98,12 +98,18 @@ impl TaskTable {
         };
         let (tid, title) = (r.id.clone(), r.title.clone());
         let text: AnyElement = if self.editing == Some(Target::Title(r.id.clone())) {
-            div().flex_1().child(self.editor()).into_any_element()
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(self.editor())
+                .into_any_element()
         } else {
             div()
                 .id(id("title", &r.id))
                 .test_support()
                 .flex_1()
+                // Long titles wrap inside the column instead of running over 大小 (Mac mini 12/21).
+                .min_w_0()
                 .cursor_text()
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .child(r.title.clone())
@@ -115,6 +121,8 @@ impl TaskTable {
         v_flex()
             .w(px(TITLE_W))
             .flex_none()
+            .min_w_0()
+            .overflow_hidden()
             .pl(indent(r.depth))
             .child(h_flex().gap_1().items_start().child(shape).child(text))
             .children(r.batch.clone().map(|b| {
