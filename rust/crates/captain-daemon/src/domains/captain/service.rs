@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 mod answers;
+mod digest_note;
 mod structure;
 mod trust_ask;
 
@@ -196,6 +197,8 @@ struct State {
     chat: Chat,
     /// `<session>|<hash>`: the task-sizing skill text that Captain session has been given.
     skill_seen: String,
+    /// `<session>|<hash>`: the task list digest that Captain session was given last.
+    digest_seen: String,
     /// Agent and system input that arrived while the person had Captain in a terminal.
     backlog: Vec<Pending>,
     /// Between stopping one Captain process and starting the next (dock ⇄ terminal).
@@ -276,6 +279,7 @@ impl Captain {
                 mode: Mode::Off,
                 chat: Chat::default(),
                 skill_seen: String::new(),
+                digest_seen: String::new(),
                 backlog: Vec::new(),
                 switching: false,
                 switched_out: HashSet::new(),
@@ -865,8 +869,14 @@ impl Captain {
         } else {
             None
         };
+        let digest = if p.origin == Origin::User {
+            self.digest_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
+        } else {
+            None
+        };
         let extra: Vec<&str> = [
             skill.as_ref().map(|(_, note)| note.as_str()),
+            digest.as_ref().map(|(_, note)| note.as_str()),
             if p.origin == Origin::User {
                 language_nudge(&p.text)
             } else {
@@ -892,6 +902,7 @@ impl Captain {
                 self.lock().skill_seen =
                     format!("{}|{hash}", live.session_ref.as_deref().unwrap_or(""));
             }
+            self.digest_given(digest.as_ref(), live.session_ref.as_deref());
             return Ok((turn_id, live.id, outcome));
         }
         // Not running: this message starts it (or resumes its session) as the first input.
@@ -899,6 +910,7 @@ impl Captain {
         if let Some((hash, _)) = &skill {
             self.lock().skill_seen = format!("{}|{hash}", run.session_ref.as_deref().unwrap_or(""));
         }
+        self.digest_given(digest.as_ref(), run.session_ref.as_deref());
         self.record_logged(&run.id, &row);
         let outcome = if run.state == RunState::Queued {
             SendOutcome::Queued
