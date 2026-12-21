@@ -1,11 +1,12 @@
 //! The task right-click menu in the sidebar and on Home's task rows: P's shared menu
 //! (`views::task::menu`), run here.
 //! Daemon calls go in order and stop at the first failure; a form, a picker or the trial chooser
-//! opens on the task's own page, which owns those (the browser too).
+//! opens on the task's own page, which owns those. The browser opens from here: going to the page
+//! instead only showed the task page, and the browser never came up.
 
 use std::rc::Rc;
 
-use captain_client::CallOptions;
+use captain_client::{CallOptions, Env};
 use gpui_kit::{App, Entity};
 
 use crate::app::nav;
@@ -13,6 +14,7 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::t;
 use crate::views::failed;
+use crate::views::settings::{Settings, browser, config_path};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{Action, Call, action};
 
@@ -28,9 +30,8 @@ pub fn pick(say: &Say, store: &Entity<Store>, id: &str, item: Item, cx: &mut App
     };
     match act {
         Action::Calls(calls) => run(say.clone(), store.clone(), calls, cx),
-        Action::Form(_) | Action::Pick(_) | Action::OpenBrowser => {
-            nav::go(Route::task(id.to_owned()), cx);
-        }
+        Action::Form(_) | Action::Pick(_) => nav::go(Route::task(id.to_owned()), cx),
+        Action::OpenBrowser => open_browser(say, store, id, cx),
         Action::OpenTrial => nav::go(
             Route::Task {
                 id: id.to_owned(),
@@ -39,6 +40,23 @@ pub fn pick(say: &Say, store: &Entity<Store>, id: &str, item: Item, cx: &mut App
             cx,
         ),
         Action::Nothing => {}
+    }
+}
+
+/// The tree's Chrome window, as the task page opens it; with Chrome headless, why not.
+fn open_browser(say: &Say, store: &Entity<Store>, id: &str, cx: &mut App) {
+    let home = Env::from_process().captain_home();
+    match browser::open(&Settings::load(&config_path(&home)), id, "") {
+        browser::Open::Call(c) => {
+            let ok = t!("浏览器已打开", "Browser opened").to_owned();
+            run(
+                say.clone(),
+                store.clone(),
+                vec![Call::new(c.method, c.params, ok)],
+                cx,
+            );
+        }
+        browser::Open::Headless(why) => say(why, false, cx),
     }
 }
 

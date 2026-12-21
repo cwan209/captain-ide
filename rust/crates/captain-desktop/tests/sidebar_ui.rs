@@ -80,6 +80,11 @@ fn a_task_right_click_runs_the_shared_task_menu(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_secs(7));
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("sidebar-notice").is_none()));
+    // The browser opens from here; it used to only go to the task page.
+    app.window(cx, |w, cx| w.right_click("task-t_b", cx));
+    app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
+    assert_eq!(app.route(cx), Route::Home);
+    support::assert_browser_opened(&app, "sidebar-notice", "t_b", cx);
     // A form opens on the task's page, which owns it.
     app.window(cx, |w, cx| w.right_click("task-t_b", cx));
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));

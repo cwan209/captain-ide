@@ -92,6 +92,11 @@ fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) 
     assert_eq!(last.method, "task.update");
     assert_eq!(last.params["id"], "t_root");
     app.window(cx, |w, _| assert!(w.try_find("home-notice").is_some()));
+    // The browser opens from Home; it used to only go to the task page.
+    app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
+    app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
+    assert_eq!(app.route(cx), Route::Home);
+    support::assert_browser_opened(&app, "home-notice", "t_root", cx);
     // A form opens on the task's page, which owns it.
     app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
