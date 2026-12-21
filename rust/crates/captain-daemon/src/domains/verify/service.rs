@@ -1220,7 +1220,7 @@ impl Verify {
             if base_sha.is_none() {
                 "Another agent did this task in this directory: a plain folder (no git) that the task tree shares, so earlier tasks’ files may be here too. Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned()
             } else {
-                "Another agent did this task in this directory (its git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned()
+                "Another agent did this task in this directory (its git worktree, on the task's own branch). Judge whether the work meets every acceptance criterion. Do not change any file. Captain merges this branch (into its parent task's branch, or the default branch for a top-level task) only after you pass it, so the work is not there yet: a criterion that the work is committed, or lands on the default branch, holds when it is committed on this branch.".to_owned()
             },
             format!("## The task as the worker got it\n\n{task_brief}"),
             // Dogfood #302: the person told the worker in its terminal to drop an example; the

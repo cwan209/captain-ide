@@ -171,6 +171,20 @@ mod tests {
         );
     }
 
+    /// Bench 12/21: a root verifier looked for the work on main before Captain had merged it there
+    /// and returned partial, leaving an ask nobody could answer.
+    #[tokio::test]
+    async fn the_brief_says_the_work_is_not_merged_yet() {
+        let h = Harness::new(true).await;
+        let t = task(&h, None).await;
+        let b = brief(&h, &t);
+        assert!(b.contains("on the task's own branch"), "{b}");
+        assert!(
+            b.contains("holds when it is committed on this branch"),
+            "{b}"
+        );
+    }
+
     /// Bench 12/21: a verifier with no network could not install ruff, counted line widths by
     /// hand and returned partial.
     #[tokio::test]
