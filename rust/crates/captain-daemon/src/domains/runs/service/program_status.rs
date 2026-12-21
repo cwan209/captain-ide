@@ -100,7 +100,7 @@ impl Runs {
         self.ask(&run.id, run.task_id.clone(), ask_kind, body, None);
     }
 
-    fn close_blocked_asks(&self, run_id: &str) {
+    pub(super) fn close_blocked_asks(&self, run_id: &str) {
         let open = self
             .store
             .query(|c| c.ask_open_of_run(run_id))
