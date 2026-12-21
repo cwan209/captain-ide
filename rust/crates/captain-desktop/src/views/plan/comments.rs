@@ -113,8 +113,17 @@ impl PlanPage {
             Draft::Reply(id) => self.open_thread(id, None, window, cx),
             d => {
                 self.close_pop(window, cx);
+                // One box serves both: its placeholder still said to select text and comment
+                // while the person was sending the plan back (Mac mini 12/21).
+                let placeholder = match &d {
+                    Draft::SendBack(_) => t!("要改什么？", "What should change?"),
+                    _ => t!("对整个节点的评论", "A comment on the whole node"),
+                };
                 self.drafting = d;
-                self.draft.update(cx, |s, cx| s.focus(window, cx));
+                self.draft.update(cx, |s, cx| {
+                    s.set_placeholder(placeholder, window, cx);
+                    s.focus(window, cx);
+                });
                 cx.notify();
             }
         }
