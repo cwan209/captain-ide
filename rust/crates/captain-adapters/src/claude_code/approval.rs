@@ -10,6 +10,9 @@ use crate::text::{js_len, js_prefix};
 /// Room for a screenful of diff; past it the card says how much was left out. Bash is exempt.
 pub const MAX_APPROVAL_CONTENT: usize = 4000;
 
+/// Room for what the agent says a command is for.
+const MAX_PURPOSE: usize = 200;
+
 /// In front of the summary line, so one-line lists still show it.
 pub const OUTSIDE_SANDBOX_MARK: &str = "⚠ OUTSIDE SANDBOX · ";
 
@@ -73,16 +76,7 @@ pub fn approval_content(tool: &str, input: Option<&Value>) -> String {
     let null = Value::Null;
     let inp = input.filter(|v| v.is_object()).unwrap_or(&null);
     match tool {
-        "Bash" => {
-            let command = s(inp, "command").unwrap_or("");
-            let why = s(inp, "description").map(|w| format!("({w})"));
-            [Some(command.to_owned()), why]
-                .into_iter()
-                .flatten()
-                .filter(|p| !p.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        "Bash" => s(inp, "command").unwrap_or("").to_owned(),
         "Write" => s(inp, "content").unwrap_or("").to_owned(),
         "Edit" => edit_diff(
             s(inp, "old_string").unwrap_or(""),
@@ -111,8 +105,20 @@ pub fn approval_content(tool: &str, input: Option<&Value>) -> String {
     }
 }
 
-/// The card body: the summary line (marked when the call leaves the sandbox), then the content,
-/// unless the summary already shows all of it.
+/// What the agent says a Bash command is for, on one line and short enough not to push the command
+/// itself out of view.
+fn purpose(input: Option<&Value>) -> Option<String> {
+    let text = input.and_then(|i| s(i, "description"))?;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if js_len(&line) > MAX_PURPOSE {
+        return Some(format!("{}…", js_prefix(&line, MAX_PURPOSE - 1)));
+    }
+    (!line.is_empty()).then_some(line)
+}
+
+/// The card body: one line that says what it is (marked when the call leaves the sandbox), then the
+/// content, unless that line already shows all of it. A Bash command that comes with a description
+/// leads with it and shows the command once, below (Luke 12/22: the card printed it twice).
 #[must_use]
 pub fn approval_body(tool: &str, input: Option<&Value>, summary: &str) -> String {
     // A trailing newline would only show as an empty last line.
@@ -125,6 +131,17 @@ pub fn approval_body(tool: &str, input: Option<&Value>, summary: &str) -> String
         cap(full)
     };
     let hosts = extra_hosts(tool, input);
+    let said = if tool == "Bash" && !content.is_empty() {
+        purpose(input)
+    } else {
+        None
+    };
+    // Shortened or cut at its first line, the summary would only repeat the start of the command.
+    let summary = match &said {
+        Some(p) => p,
+        None if tool == "Bash" && !summary.ends_with(&content) => "Bash",
+        None => summary,
+    };
     let first = if is_outside_sandbox(tool, input) {
         format!("{OUTSIDE_SANDBOX_MARK}{summary}")
     } else if !hosts.is_empty() {
@@ -162,6 +179,32 @@ mod tests {
             &body[body.len() - 40..]
         );
         assert!(!body.contains("more characters not shown"));
+    }
+
+    #[test]
+    fn a_bash_card_leads_with_the_purpose_and_shows_the_command_once() {
+        let mut input = json!({
+            "command": "gh pr comment 12 --body hi",
+            "description": "Comment on\nthe PR",
+            "dangerouslyDisableSandbox": true,
+        });
+        let summary = "Bash: gh pr comment 12 --body hi";
+        assert_eq!(
+            approval_body("Bash", Some(&input), summary),
+            "⚠ OUTSIDE SANDBOX · Comment on the PR\n\ngh pr comment 12 --body hi"
+        );
+        input["description"] = json!("x".repeat(500));
+        let body = approval_body("Bash", Some(&input), summary);
+        assert!(body.lines().next().is_some_and(|l| js_len(l) < 230));
+        assert!(body.ends_with("\n\ngh pr comment 12 --body hi"));
+
+        input = json!({ "command": "gh pr comment 12 --body hi" });
+        assert_eq!(approval_body("Bash", Some(&input), summary), summary);
+        input = json!({ "command": "cd x &&\nrm -rf y" });
+        assert_eq!(
+            approval_body("Bash", Some(&input), "Bash: cd x &&"),
+            "Bash\n\ncd x &&\nrm -rf y"
+        );
     }
 
     #[test]
