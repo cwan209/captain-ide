@@ -163,6 +163,7 @@ fn slow_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
 /// Model turns that only decide to run the next command: a fixed sequence a script could run
 /// without paying for a turn each time.
 fn llm_as_script_runner(v: &RunView<'_>, out: &mut Vec<Hint>) {
+    let read = super::model::read_ratio(&v.run.model);
     let mut chain = 0u64;
     let mut best = (0u64, 0u64, 0.0f64);
     let mut cur = (0u64, 0u64, 0.0f64);
@@ -178,7 +179,7 @@ fn llm_as_script_runner(v: &RunView<'_>, out: &mut Vec<Hint>) {
             chain += 1;
             cur.0 = chain;
             cur.1 += s.ms();
-            cur.2 += s.tokens.map_or(0.0, |t| t.weight());
+            cur.2 += s.tokens.map_or(0.0, |t| t.weight(read));
             i += 2;
             continue;
         }
