@@ -1079,6 +1079,19 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
   实现（#22）：上一个 epoch 没有记下正常退出就算一次崩溃，记在 `meta.crash_times`；安全模式下对账照做（杀残留进程），
   但不恢复，每个中断的 run 留一条 `interrupted` ask，`run.start` 被拒；`capi daemon restart` 正常重启后退出安全模式。
 
+#### 7.5.1 给已结束的 run 发消息（Luke 12/21，Rust daemon）
+
+任务完成后 worker 会被停掉，但会话还在盘上。用户或 Captain 对它 `run.send`，daemon 就 `--resume` 出新 run，把消息作为首条
+prompt。能做什么只由任务状态决定，不猜消息是提问还是派活：
+
+- 任务是 `done`/`cancelled`：只读会话（follow-up）。没有 Edit/Write，cwd 只读，`dontAsk`（不受 `agents.permissionMode` 影响），
+  不能出沙箱，daemon 拒绝它的所有写方法；任务状态不变。空闲 10 分钟后结束，下一条消息再恢复。
+- 任务是 `todo`（用户先重新打开）：正常权限，做完照常 `verify`。还开着的只读会话先结束。整棵树重开时由 leader 接消息，子任务都
+  已完成这件事不会马上触发重新验收。
+- `verify`、`blocked`、已归档：不恢复，返回 conflict。
+- 消息总是送到该任务同角色的当前 run（在跑的，否则最新结束的），所以写给旧 run 的消息不会丢，也不会另起第二个。
+- 恢复不了：开新会话，首条消息是任务 brief、去哪里看之前做了什么、以及用户的消息，并要求它说明自己是新会话。不留 ask。
+
 ### 7.6 daemon 升级（agent 在跑时）
 
 现实约束：**替换 daemon 进程 = 关掉所有 pty 主端**。Node 没有可靠的跨进程交接 pty fd 的方式，
@@ -1755,9 +1768,9 @@ adapter 负责翻译成该 agent 的原生机制。策略只读 `AgentEvent`，�
 `run.agent_event`）。只看 `turn_ended.lastMessage`，默认只查 Captain（人读的是它的回复），`roles` 可改。规则来自
 config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析时就报错，只丢 `replyStyle` 这一段并记一条 warn，其余段照常生效（config.json 每段单独解析，哪段坏只丢哪段）），每轮重读，改了不用重启：
 
-- `language`（默认 `zh`，`null` 关）：去掉代码块、行内代码、URL、路径/id/文件名后，一个汉字约等于一个英文单词，
+- `language`（默认不查，跟着人用的语言走；12/22 前默认 `zh`，英文对话里每次回复都会被提醒改中文）：去掉代码块、行内代码、URL、路径/id/文件名后，一个汉字约等于一个英文单词，
   汉字少于其他文字的单词数就算不合格（`en` 反过来）；合计不到 12 个的短回复不判。
-- `maxChars`（默认 2000，`null` 关）：代码块以外的字符数。
+- `maxChars`（默认 1200，`null` 关）：代码块以外的字符数。
 - `forbid`（默认空）：`[{pattern, message}]`，JavaScript 正则（`u` 标志），在代码块以外的正文上匹配。
 - `cooldownMin`（默认 10）：同一个 run 两次提醒至少隔这么久；冷却中的不合格只记日志。
 - `enabled`：默认开；测试模式（`CAPTAIN_TEST=1`）默认关，免得别的黑盒用例多出提醒。
@@ -1765,13 +1778,13 @@ config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析
 不合格时：日志 `reply style not followed`（规则、是否提醒）；有任务的 run 再记一条 task note。提醒不阻断、不建 Needs-you ask：
 Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消息，人看得到），其他角色走 `sendToRun`。
 提醒以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、不要重发或改写那条回复，
-回一句短话即可。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
+只回一个 "ok"（桌面聊天不显示）。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
 
 #194：检查对 Captain 生效时（`enabled` 且 `roles` 含 captain，`language` 不为 null），这个语言从 Captain 会话一开始就写进它的系统提示
 （`RunPolicy.replyLanguage`），不再等第一次提醒才改口；已在跑或被 `--resume` 的会话沿用旧提示，下一个新会话生效。
 
 ```json
-"replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 2000,
+"replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 1200,
                 "forbid": [{ "pattern": "[\\u{1F300}-\\u{1FAFF}]", "message": "不要用 emoji。" }],
                 "cooldownMin": 10 }
 ```
@@ -2123,7 +2136,7 @@ capi watch list --task t_9c1d --json
   "verify": { "commands": ["pnpm lint", "pnpm typecheck", "pnpm test:unit"] },
   "sources": { "defaultIntervalSec": 300, "minIntervalSec": 60, "jitterPct": 10 },
   "subscriptions": { "coalesceSec": 60, "wakeMinIntervalMin": 5, "stormThreshold": 10 },
-  "replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 2000, "cooldownMin": 10 }
+  "replyStyle": { "enabled": true, "roles": ["captain"], "language": "zh", "maxChars": 1200, "cooldownMin": 10 }
 }
 ```
 

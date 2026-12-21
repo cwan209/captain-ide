@@ -30,20 +30,23 @@ pub fn voided(d: &Data, id: &str) -> bool {
 
 /// The worker-handover ask (`scheduler/worker_handover.rs`, #623).
 const HANDOVER: &str = " ended its turn twice without handing the task over or asking anything.";
+/// The same ask when the worker set its task blocked itself.
+const BLOCKED: &str = " set the task blocked: it could not finish it.";
 const LAST_WORDS: &str = "Its last words:\n";
 const DECIDE: &str = "\nDecide: ";
 
-/// True for the ask a worker leaves when it stopped twice without handing over or asking.
+/// True for the ask a worker leaves when it stopped twice without handing over or asking, or set
+/// its task blocked.
 #[must_use]
 pub fn is_handover(a: &Ask) -> bool {
-    a.body.contains(HANDOVER)
+    a.body.contains(HANDOVER) || a.body.contains(BLOCKED)
 }
 
 /// The body in the person's words, or `None` to show it as written.
 #[must_use]
 pub fn person_text(a: &Ask) -> Option<String> {
     let b = a.body.as_str();
-    if b.contains(HANDOVER) {
+    if is_handover(a) {
         // Its last words, between the daemon's frame and its `capi` advice (ids and commands are
         // for agents).
         let last = b
@@ -52,6 +55,12 @@ pub fn person_text(a: &Ask) -> Option<String> {
                 rest.rsplit_once(DECIDE).map_or(rest, |(l, _)| l)
             })
             .trim();
+        if b.contains(BLOCKED) {
+            return Some(tf!(
+                "任务没完成，worker 卡住了。它说：\n{last}\n\n告诉它怎么继续就「回复它」（A）；这样就够了就「交给验收」（V）；不要它了就「停止」（S）。",
+                "Not done: the worker is blocked. It says:\n{last}\n\nTo tell it how to go on, “Reply” (A); if this is enough, “Hand to verify” (V); if you don't want it, “Stop” (S)."
+            ));
+        }
         return Some(tf!(
             "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n             活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。",
             "The worker stopped twice without handing the task to verify or asking anything. Its last words:\n{last}\n\nIf the work is done, “Hand to verify” (V); if something is missing, “Reply” (A); if you don't want it, “Stop” (S)."

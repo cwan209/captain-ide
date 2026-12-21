@@ -106,6 +106,8 @@ export const PENDING: readonly MethodName[] = [
   'token.revoke',
   // Open-in-editor (1.30) is Rust only.
   'code.dir',
+  // Taking back a message (1.37) is Rust only.
+  'captain.recall',
 ];
 
 export interface HandlerDeps {

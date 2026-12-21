@@ -135,6 +135,29 @@ impl FinishedTasks {
         Ok(())
     }
 
+    /// A finished task went back to work: the read-only session answering about it ends, so the
+    /// scheduler or the person's message starts one that can work.
+    async fn end_follow_ups(&self, task_id: &str) -> Result<(), CaptainError> {
+        let runs = self.store.query(|c| {
+            c.run_list(&RunListParams {
+                task_id: Some(task_id.to_owned()),
+                live: Some(true),
+                limit: Some(50),
+                ..RunListParams::default()
+            })
+        })?;
+        for run in runs.items {
+            if self.rt.run_control().is_follow_up(&run.id) {
+                let opts = crate::run_control::StopOptions {
+                    finished: true,
+                    ..Default::default()
+                };
+                self.rt.run_control().stop_run(&run.id, opts).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn stop_workers(&self, task_id: &str) -> Result<(), CaptainError> {
         let runs = self.store.query(|c| {
             c.run_list(&RunListParams {
@@ -147,6 +170,8 @@ impl FinishedTasks {
             .items
             .into_iter()
             .filter(|r| r.role == RunRole::Worker && r.state.is_live())
+            // The person may have written to the task the moment it finished.
+            .filter(|r| !self.rt.run_control().is_follow_up(&r.id))
         {
             // Their job is over: ending them is a normal exit, not a kill (#103 Mac mini).
             let opts = crate::run_control::StopOptions {
@@ -196,6 +221,24 @@ fn paused_tasks(batch: &Committed) -> Vec<String> {
     ids
 }
 
+/// Finished tasks a batch moved back to work.
+fn reopened_tasks(batch: &Committed) -> Vec<String> {
+    let was_finished = |e: &&crate::events::PublishedEvent| {
+        matches!(
+            e.json["payload"]["before"]["intent"].as_str(),
+            Some("done" | "cancelled")
+        )
+    };
+    let ids = moved_into(batch, &["todo"], false);
+    batch
+        .0
+        .iter()
+        .filter(was_finished)
+        .map(|e| e.entity_id.clone())
+        .filter(|id| ids.contains(id))
+        .collect()
+}
+
 fn moved_into(batch: &Committed, into: &[&str], by_person: bool) -> Vec<String> {
     batch
         .0
@@ -238,7 +281,8 @@ impl Domain for FinishedTasks {
         let sub = self.rt.bus.on(move |b: &Committed| {
             let ids = finished_tasks(b);
             let paused = paused_tasks(b);
-            if ids.is_empty() && paused.is_empty() {
+            let reopened = reopened_tasks(b);
+            if ids.is_empty() && paused.is_empty() && reopened.is_empty() {
                 return;
             }
             let me = Arc::clone(&me);
@@ -249,6 +293,11 @@ impl Domain for FinishedTasks {
                     }
                     if let Err(err) = me.stop_workers(&id).await {
                         tracing::warn!(task = id, error = %err, "could not stop the workers of a finished task");
+                    }
+                }
+                for id in reopened {
+                    if let Err(err) = me.end_follow_ups(&id).await {
+                        tracing::warn!(task = id, error = %err, "could not end a follow-up of a reopened task");
                     }
                 }
                 // After the finished loop: a cancelled task's own worker ends as finished, not killed.

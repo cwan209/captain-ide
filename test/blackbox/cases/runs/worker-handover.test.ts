@@ -133,6 +133,37 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
     },
   );
 
+  // Luke 12/21: a cleanup the sandbox stopped must reach the person as not done, with the reason.
+  test.skipIf(IMPL !== 'rust')(
+    'a worker that sets its task blocked puts its reason in Needs you at once',
+    async () => {
+      const w = await world({
+        agents: { worker: 'blocks-task' },
+        env: { CAPTAIN_WORKER_HANDOVER: '1', CAPTAIN_AUTO_VERIFY: '1' },
+      });
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Free space'} --brief ${'b'} --acceptance ${'a'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      const stuck = async () =>
+        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
+          (a) => a.kind === 'stuck' && a.state === 'open',
+        );
+      await until('the card', async () => (await stuck()).length === 1);
+      expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: run.id });
+      expect((await stuck())[0]?.body).toContain('nothing was freed');
+      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('blocked');
+      // The worker still sits at its prompt; the task must not read as running.
+      await until(
+        'the task to show blocked',
+        async () =>
+          (await w.capJson<{ task: { displayState: string } }>`task get ${task.id}`).task
+            .displayState === 'blocked',
+      );
+      expect(inputsOf(w, run.id).some((t) => t.includes('is still todo'))).toBe(false);
+    },
+  );
+
   test('a worker that hands over hears nothing', async () => {
     const w = await world({
       agents: { worker: 'complete-task', verifier: 'verify-pass' },

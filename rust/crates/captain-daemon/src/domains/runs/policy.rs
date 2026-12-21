@@ -164,6 +164,28 @@ pub fn with_trial_rules(policy: RunPolicy) -> RunPolicy {
     p
 }
 
+/// A session that answers about a finished task (`service/follow_up.rs`): the leader's lock for
+/// either role. Applied after `agent_setup`, so `agents.permissionMode: auto` does not reopen
+/// it: what no rule allows is refused, not judged. The person's MCP tools are lookups only.
+#[must_use]
+pub fn with_follow_up_rules(policy: RunPolicy) -> RunPolicy {
+    let mut p = policy;
+    if let Some(tools) = p.allowed_tools.as_mut() {
+        tools.retain(|t| !matches!(t.as_str(), "Edit" | "Write" | "NotebookEdit"));
+    }
+    let mut deny = p.deny_rules.take().unwrap_or_default();
+    deny.extend(git_writes());
+    deny.extend(owned(TRIAL_DENY));
+    p.deny_rules = Some(deny);
+    p.permission_mode = Some(PermissionMode::DontAsk);
+    p.sandbox_escape = Some(false);
+    p.read_only_cwd = Some(true);
+    if p.no_user_mcp == Some(false) {
+        p.gate_user_mcp = Some(true);
+    }
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +224,29 @@ mod tests {
             assert!(deny.contains(&r.to_owned()), "{r}");
         }
         assert_eq!(p.sandbox_escape, Some(false));
+    }
+
+    #[test]
+    fn a_follow_up_cannot_write_whatever_mode_agents_run_in() {
+        let mut p = with_role_rules(RunRole::Worker, None);
+        p.permission_mode = Some(PermissionMode::Auto);
+        p.no_user_mcp = Some(false);
+        let p = with_follow_up_rules(p);
+        let tools = p.allowed_tools.unwrap_or_default();
+        assert!(tools.contains(&"Read".to_owned()) && tools.contains(&"Bash".to_owned()));
+        assert!(
+            !tools
+                .iter()
+                .any(|t| t == "Edit" || t == "Write" || t == "NotebookEdit")
+        );
+        let deny = p.deny_rules.unwrap_or_default();
+        assert!(deny.contains(&"Bash(git commit*)".to_owned()));
+        assert_eq!(p.permission_mode, Some(PermissionMode::DontAsk));
+        assert_eq!(
+            (p.sandbox_escape, p.read_only_cwd),
+            (Some(false), Some(true))
+        );
+        assert_eq!(p.gate_user_mcp, Some(true));
     }
 
     #[test]

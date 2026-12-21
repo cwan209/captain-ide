@@ -20,7 +20,8 @@ fn report() -> serde_json::Value {
         "startup": {"tokens": {"input": 3, "output": 0, "cacheRead": 0, "cacheWrite": 26000}, "costUsd": 0.25, "warm": false},
         "context": {"tokens": 26000, "unusedUsd": 0.06, "skillsListed": ["pdf"], "skillsUsed": [],
           "parts": [part("tool", "NotebookEdit", json!(false)), part("system", "Claude Code system prompt", json!(null)),
-                    part("attachment", "skill list", json!(false))]},
+                    part("attachment", "skill list", json!(false)),
+                    part("tool", "mcp__gmail__search", json!(false)), part("tool", "mcp__gmail__send", json!(false))]},
         "segments": []}],
       "hints": [],
       "byRole": [{"role": "worker", "planCheck": false, "runs": 1, "costUsd": 1.0, "startupUsd": 0.25, "rewarmUsd": 0}]})
@@ -56,11 +57,11 @@ fn shows_where_the_money_went_and_each_sessions_opening_prompt(cx: &mut TestAppC
         // Three parts read 0.01 each again from the cache, split out of the work.
         assert_eq!(
             window.find("report-money-1").label(),
-            Some("重读启动内容 ~$0.03 · 3%")
+            Some("重读启动内容 ~$0.05 · 5%")
         );
         assert_eq!(
             window.find("report-money-2").label(),
-            Some("干活和输出 ~$0.72 · 72%")
+            Some("干活和输出 ~$0.70 · 70%")
         );
         let row = window
             .find("ctx:r_1")
@@ -84,6 +85,22 @@ fn shows_where_the_money_went_and_each_sessions_opening_prompt(cx: &mut TestAppC
             .unwrap_or_default()
             .to_owned();
         assert!(row.starts_with('▾'), "{row}");
+        // Unused MCP tools fold into one row per server.
+        let key = "unused:gmail（MCP）";
+        let mcp = window.find(key).label().unwrap_or_default().to_owned();
+        assert_eq!(mcp, "▸ gmail（MCP） · 2 个工具没调用过");
+        window.click(key, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let mcp = window
+            .find("unused:gmail（MCP）")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(mcp.starts_with('▾'), "{mcp}");
     })
     .unwrap();
 }

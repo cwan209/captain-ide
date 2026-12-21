@@ -11,6 +11,13 @@ use captain_core::{
 use captain_protocol::CaptainError;
 use std::collections::HashSet;
 
+/// Criteria met, as "2/3". A verdict that failed on the goal alone may count every criterion as
+/// met; "fail (3/3)" reads as a contradiction, so it has no score.
+fn score_of(v: &Verdict) -> Option<String> {
+    let (p, t) = (v.passed?, v.total?);
+    (v.result == VerdictResult::Pass || p < t).then(|| format!("{p}/{t}"))
+}
+
 impl Verify {
     /// A verifier changed the worktree it was judging: its verdict counts for nothing.
     pub(super) fn void(&self, task_id: &str) -> Result<(), CaptainError> {
@@ -144,10 +151,7 @@ impl Verify {
                     .as_ref()
                     .and_then(|r| self.store.query(|c| c.run_get(r)).ok())
                     .map_or_else(|| "?".to_owned(), |r| r.run.model);
-                let score = match (v.passed, v.total) {
-                    (Some(p), Some(t)) => format!(" {p}/{t}"),
-                    _ => String::new(),
-                };
+                let score = score_of(v).map_or_else(String::new, |s| format!(" {s}"));
                 format!("- {model}: {}{score}: {}", v.result.as_str(), v.summary)
             })
             .collect::<Vec<_>>()
@@ -160,10 +164,7 @@ impl Verify {
         verdict: &Verdict,
         worker: Option<&Run>,
     ) -> Result<(), CaptainError> {
-        let score = match (verdict.passed, verdict.total) {
-            (Some(p), Some(t)) => format!(" ({p}/{t})"),
-            _ => String::new(),
-        };
+        let score = score_of(verdict).map_or_else(String::new, |s| format!(" ({s})"));
         let head = format!(
             "Verification of \"{}\" {}{score}",
             task.title,
@@ -256,5 +257,27 @@ impl Verify {
             .items
             .into_iter()
             .find(|r| r.role == RunRole::Worker))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Mac mini 12/22: a verdict that failed on the goal read "fail (3/3)".
+    #[test]
+    fn a_full_score_is_left_out_of_a_failed_check() {
+        let score = |result: &str, passed: i64| {
+            let v: Verdict = serde_json::from_value(json!({
+                "id": "v", "taskId": "t", "runId": null, "verifierRunId": null, "stage": "verifier",
+                "result": result, "summary": "s", "passed": passed, "total": 3, "createdAt": "a"
+            }))
+            .unwrap();
+            score_of(&v)
+        };
+        assert_eq!(score("pass", 3).as_deref(), Some("3/3"));
+        assert_eq!(score("partial", 2).as_deref(), Some("2/3"));
+        assert_eq!(score("fail", 3), None);
     }
 }

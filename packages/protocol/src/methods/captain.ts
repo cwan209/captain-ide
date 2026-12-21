@@ -43,6 +43,29 @@ export const captainMethods = defineMethods('captain', {
     },
   }),
 
+  /** 1.37. */
+  recall: method({
+    summary:
+      "Take back the person's newest message Captain has not answered. Its text comes back to edit and resend.",
+    params: z.object({
+      /** The message meant: refused when a newer one took its place. */
+      text: z.string().min(1).max(100_000).optional(),
+    }),
+    result: z.object({
+      /** Its row in the history; null when it was still waiting and never got one. */
+      messageId: CaptainMessageSchema.shape.id.nullable(),
+      text: z.string(),
+      /**
+       * withdrawn: Captain does not see it. stopped: Captain had started on it, so its turn was
+       * stopped, but it has read the message and what it already did stays done.
+       */
+      outcome: z.enum(['withdrawn', 'stopped']),
+    }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: { examples: ['capi captain recall --json'] },
+  }),
+
   say: method({
     summary:
       'Captain only: show the person a message in the dock. The way Captain decides to interrupt them; everything else it does stays folded.',

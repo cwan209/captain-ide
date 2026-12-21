@@ -16,10 +16,12 @@ pub struct ReplyStyleConfig {
     pub enabled: Option<bool>,
     /// Whose replies are checked. Default Captain only: the person reads those.
     pub roles: Option<Vec<String>>,
-    /// Language replies must be in; null turns the check off. Default `zh`.
+    /// Language replies must be in. Left out or null: whatever the person writes in, unchecked. It
+    /// was `zh` by default, so an English chat got a reminder to write Chinese after every English
+    /// answer and Captain defended its English to the person (Luke 12/22).
     #[serde(default)]
     pub language: Nullable<Language>,
-    /// Characters outside code blocks; null turns the check off. Default 2000.
+    /// Characters outside code blocks; null turns the check off. Default 1200.
     #[serde(default)]
     pub max_chars: Nullable<u32>,
     pub forbid: Option<Vec<ForbidConfig>>,
@@ -64,7 +66,7 @@ pub struct ReplyStyleSettings {
 }
 
 pub const DEFAULT_ROLES: [&str; 1] = ["captain"];
-pub const DEFAULT_MAX_CHARS: u32 = 2000;
+pub const DEFAULT_MAX_CHARS: u32 = 1200;
 pub const DEFAULT_COOLDOWN_MIN: f64 = 10.0;
 const ROLES: [&str; 5] = ["captain", "leader", "worker", "verifier", "user"];
 
@@ -112,7 +114,7 @@ pub fn resolve(cfg: Option<&ReplyStyleConfig>, test: bool) -> Result<ReplyStyleS
         roles,
         cooldown_ms,
         rules: ReplyStyleRules {
-            language: c.language.or(Some(Language::Zh)),
+            language: c.language.or(None),
             max_chars: c.max_chars.or(Some(DEFAULT_MAX_CHARS)),
             forbid,
         },
@@ -282,7 +284,7 @@ pub fn reminder_text(violations: &[Violation]) -> String {
     let mut lines = vec![format!("{REMINDER_MARK} to the person:")];
     lines.extend(violations.iter().map(|v| format!("- {}", v.detail)));
     lines.push(
-        "Follow these from now on. Do not resend or rewrite that reply; acknowledge in one short line."
+        "Follow these from now on. Do not resend or rewrite that reply or comment on this: answer with only \"ok\"."
             .into(),
     );
     lines.join("\n")
@@ -293,7 +295,11 @@ mod tests {
     use super::*;
 
     fn rules() -> ReplyStyleRules {
-        resolve(None, false).unwrap().rules
+        let zh = ReplyStyleConfig {
+            language: Nullable::Value(Language::Zh),
+            ..ReplyStyleConfig::default()
+        };
+        resolve(Some(&zh), false).unwrap().rules
     }
 
     #[test]
@@ -375,9 +381,10 @@ mod tests {
     fn defaults_and_test_mode() {
         let s = resolve(None, true).unwrap();
         assert!(!s.enabled);
+        assert_eq!(s.rules.language, None);
         assert_eq!(s.roles, ["captain"]);
         assert_eq!(s.cooldown_ms, 600_000);
-        assert_eq!(s.rules.max_chars, Some(2000));
+        assert_eq!(s.rules.max_chars, Some(1200));
         assert!(resolve(None, false).unwrap().enabled);
     }
 
@@ -389,5 +396,7 @@ mod tests {
         }]);
         assert!(t.starts_with(REMINDER_MARK));
         assert!(t.contains("\n- x\n"));
+        // The desktop chat leaves a bare "ok" out; a longer answer shows up as Captain's words.
+        assert!(t.ends_with("only \"ok\"."));
     }
 }

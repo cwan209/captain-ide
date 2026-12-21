@@ -127,6 +127,15 @@ impl Leaders {
                     continue;
                 };
                 if task.task.id == root.task.id {
+                    // The person reopened the finished tree: that its subtasks are done is no
+                    // news, so it is not verified again before anything changed in it.
+                    let was = intent_of(e, "before");
+                    if intent == "todo"
+                        && actor != "system"
+                        && matches!(was.as_deref(), Some("done" | "cancelled"))
+                    {
+                        self.lock().told_done.insert(root.task.id.clone());
+                    }
                     continue;
                 }
                 if root
@@ -228,17 +237,22 @@ impl Leaders {
             let is_alive = leader.as_ref().is_some_and(alive);
 
             if finished(root.task.intent) {
-                // Every live leader of the tree, not only the recorded one.
+                // Every live leader of the tree, not only the recorded one. One that answers the
+                // person's question about the finished tree stays.
+                let answering = |r: &Run| self.rt.run_control().is_follow_up(&r.id);
                 let others: Vec<Run> = self
                     .runs_of(&root.task.id)?
                     .into_iter()
                     .filter(|r| {
                         r.role == RunRole::Leader
                             && alive(r)
+                            && !answering(r)
                             && leader.as_ref().is_none_or(|l| l.id != r.id)
                     })
                     .collect();
-                if let (Some(l), true) = (&leader, is_alive) {
+                if let (Some(l), true) = (&leader, is_alive)
+                    && !answering(l)
+                {
                     self.stop(&l.id, &root.task.id).await;
                 }
                 for r in others {

@@ -248,7 +248,7 @@ export const taskMethods = defineMethods('task', {
       id: IdRefSchema,
       /** Past this many segments a run's shortest neighbours of one kind are merged. */
       maxSegmentsPerRun: z.int().min(10).max(5000).optional(),
-      /** Language of the hints' prose (1.36.0); Chinese when absent. */
+      /** Language of the hints' prose (1.38.0); Chinese when absent. */
       lang: z.enum(['zh', 'en']).optional(),
     }),
     result: TaskReportSchema,

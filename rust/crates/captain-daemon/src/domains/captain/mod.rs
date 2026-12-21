@@ -29,6 +29,11 @@ struct TextParams {
 }
 
 #[derive(Debug, Deserialize)]
+struct RecallParams {
+    text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct CheckpointParams {
     note: String,
     rotate: Option<bool>,
@@ -104,6 +109,9 @@ impl Domain for CaptainDomain {
             let (turn_id, run_id, outcome) = c.send(&p.text).await?;
             Ok::<_, CaptainError>(json!({ "turnId": turn_id, "runId": run_id, "outcome": outcome }))
         });
+        handler!(reg, self, "captain.recall", |c, p: RecallParams, _call| c
+            .recall(p.text.as_deref())
+            .await);
         let c = Arc::clone(&self.captain);
         reg.sync("captain.say", move |p: TextParams, call: &Call| {
             let Some(run) = &call.caller.run else {

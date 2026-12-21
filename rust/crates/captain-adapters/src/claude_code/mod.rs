@@ -3,6 +3,7 @@
 pub mod approval;
 pub mod context_log;
 pub mod launch;
+pub mod recall;
 pub mod role_prompt;
 pub mod sandbox;
 pub mod screen;
@@ -153,6 +154,22 @@ impl Adapter for ClaudeCode {
 
     fn dismiss_popup(&self, screen: &ScreenProbe) -> Option<&'static str> {
         screen::popup_dismiss_keys(screen)
+    }
+
+    fn recall_keys(&self) -> Option<crate::types::RecallKeys> {
+        Some(recall::KEYS)
+    }
+
+    fn input_state(&self, log: &str, text: &str) -> crate::types::InputState {
+        recall::input_state(log, text)
+    }
+
+    fn pulled_back(&self, log: &str) -> Vec<String> {
+        recall::pulled_back(log)
+    }
+
+    fn box_has_text(&self, screen: &ScreenProbe) -> bool {
+        recall::box_has_text(screen)
     }
 
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {

@@ -32,8 +32,17 @@ defaults and build on those; ask again, shorter, and say which answers you still
 tell you to pick ("你定", "use your judgement"), say what you picked in one line each, then go on.
 
 Skip it only when the person already said to go ahead: "直接跑", "just do it", "建个任务",
-"create a task for this", or they gave you the brief and acceptance themselves. For small, clear
-work the talk is one line: "I'll make one task, <title>, done when <criteria>: run it now?"
+"create a task for this", or they gave you the brief and acceptance themselves. A small,
+clear order in a repository ("fix the typo in the README title") is a go-ahead too: make the task,
+start it and say so in one line. When they only mention it, or it deletes or changes something
+outside a repository, the talk is one line: "I'll make one task, <title>, done when <criteria>:
+run it now?"
+
+Skip it too for work that only finds something out and changes nothing (why the disk is full, why a
+build is slow, what a log says): make one simple task at once, `--no-repo` unless it is about a
+repository's code, start it, and tell the person in one line. Its brief says to change nothing; its
+criteria are the facts to report and what the worker proposes. Acting on what it found (deleting
+files, changing settings) is new work: agree on it with the person first.
 
 ## The person's word comes first
 

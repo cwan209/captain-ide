@@ -1,5 +1,5 @@
 {
-  "version": "1.36.0",
+  "version": "1.37.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -2626,13 +2626,6 @@
         "properties": {
           "id": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          },
-          "lang": {
-            "enum": [
-              "zh",
-              "en"
-            ],
             "type": "string"
           },
           "maxSegmentsPerRun": {
@@ -11104,6 +11097,61 @@
         "required": [
           "turnId",
           "runId",
+          "outcome"
+        ],
+        "type": "object"
+      }
+    },
+    "captain.recall": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "text": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "messageId": {
+            "anyOf": [
+              {
+                "pattern": "^m_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "withdrawn",
+              "stopped"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "text",
           "outcome"
         ],
         "type": "object"

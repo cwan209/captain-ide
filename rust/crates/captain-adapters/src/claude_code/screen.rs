@@ -73,7 +73,7 @@ fn live_lines(screen: &ScreenProbe) -> &[String] {
     }
 }
 
-fn is_rule(line: &str) -> bool {
+pub(super) fn is_rule(line: &str) -> bool {
     let t = line.trim();
     t.chars().count() >= 10 && t.chars().all(|c| c == '─')
 }

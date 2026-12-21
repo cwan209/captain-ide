@@ -3,6 +3,8 @@
 //! mini (12/17) a Haiku worker committed, said "done" and sat idle while the tree waited for good.
 //! So the worker is reminded once; if its next turn ends the same way, whoever leads the tree is
 //! told (its leader, else the person in Needs you). Once per run each, so a quiet worker can't loop.
+//! A worker that sets its own task blocked is stuck too: its last words go to the same reader at
+//! once, or the task sits there with nobody told why (Luke 12/21).
 //! On unless `CAPTAIN_WORKER_HANDOVER=0`; off in test mode unless `=1`.
 
 use std::collections::HashSet;
@@ -11,7 +13,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use captain_adapters::{AgentEvent, Origin};
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::HistoryParams;
-use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole, TaskIntent};
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, CreateAskParams, ReadEventsParams, Run, RunRole, Task,
+    TaskIntent,
+};
 use captain_protocol::CaptainError;
 
 use crate::bus::Subscription;
@@ -22,10 +27,15 @@ use crate::run_control::{AgentEventMsg, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+/// In the ask about a task its worker set blocked; the desktop app knows the ask by it.
+const BLOCKED: &str = " set the task blocked: it could not finish it.";
+
 #[derive(Debug, Default)]
 struct State {
     reminded: HashSet<String>,
     reported: HashSet<String>,
+    /// Blocked tasks a leader was told about, by run and task version.
+    blocked: HashSet<(String, i64)>,
     sub: Option<Subscription>,
 }
 
@@ -87,10 +97,16 @@ impl WorkerHandover {
         let Some(task_id) = run.task_id.as_deref() else {
             return Ok(());
         };
-        if run.role != RunRole::Worker || self.lock().reported.contains(&run.id) {
+        if run.role != RunRole::Worker {
             return Ok(());
         }
         let task = self.store.query(|c| c.task_get(task_id))?.task.task;
+        if task.intent == TaskIntent::Blocked && task.archived_at.is_none() {
+            return self.on_blocked(&run, &task, last).await;
+        }
+        if self.lock().reported.contains(&run.id) {
+            return Ok(());
+        }
         if task.intent != TaskIntent::Todo || task.archived_at.is_some() {
             return Ok(());
         }
@@ -104,21 +120,7 @@ impl WorkerHandover {
             return Ok(());
         }
         // Its question is out (to its leader or the person): waiting is right.
-        let author = format!("run:{}", run.id);
-        let waiting = self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    task_id: Some(task.id.clone()),
-                    state: Some(AskState::Open),
-                    limit: Some(200),
-                    ..AskListParams::default()
-                })
-            })?
-            .items
-            .iter()
-            .any(|a| a.author == author);
-        if waiting {
+        if self.asked(&run, &task)? {
             return Ok(());
         }
         let rc = self.rt.run_control();
@@ -145,6 +147,86 @@ impl WorkerHandover {
             task.id,
             short_id(&run.id)
         );
+        self.tell(&run, &task, body).await
+    }
+
+    /// Whether an ask of `run`'s own is still open on its task.
+    fn asked(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
+        let author = format!("run:{}", run.id);
+        Ok(self.open_asks(task)?.iter().any(|a| a.author == author))
+    }
+
+    fn open_asks(&self, task: &Task) -> Result<Vec<Ask>, CaptainError> {
+        Ok(self
+            .store
+            .query(|c| {
+                c.ask_list(&AskListParams {
+                    task_id: Some(task.id.clone()),
+                    state: Some(AskState::Open),
+                    limit: Some(200),
+                    ..AskListParams::default()
+                })
+            })?
+            .items)
+    }
+
+    /// The worker itself set its task blocked (the person's own blocked is a pause, #663, and a
+    /// leader's is its decision).
+    fn blocked_by(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
+        let events = self.store.query(|c| {
+            c.read_events(&ReadEventsParams {
+                limit: Some(10_000),
+                entity: Some("task".into()),
+                entity_id: Some(task.id.clone()),
+                ..ReadEventsParams::default()
+            })
+        })?;
+        let intent = |e: &captain_core::Event, side: &str| {
+            e.payload
+                .get(side)
+                .and_then(|v| v.get("intent"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        };
+        Ok(events
+            .iter()
+            .rev()
+            .find(|e| {
+                intent(e, "after").as_deref() == Some("blocked")
+                    && intent(e, "before").as_deref() != Some("blocked")
+            })
+            .is_some_and(|e| e.actor == format!("run:{}", run.id)))
+    }
+
+    async fn on_blocked(&self, run: &Run, task: &Task, last: &str) -> Result<(), CaptainError> {
+        if !self.blocked_by(run, task)? || self.asked(run, task)? {
+            return Ok(());
+        }
+        let open = self.open_asks(task)?;
+        if open.iter().any(|a| a.body.contains(BLOCKED)) {
+            return Ok(());
+        }
+        // A leader is told once each time the task is blocked: two agents could otherwise answer
+        // each other for good. The person hears every reply that leaves it blocked.
+        if self.leader_of(task)?.is_some()
+            && !self.lock().blocked.insert((run.id.clone(), task.version))
+        {
+            return Ok(());
+        }
+        let body = format!(
+            "Worker {} on \"{}\" ({}){BLOCKED} Its last words:\n{}\nDecide: tell the worker how to go on (`capi run send {} --text \"…\"`), set the task to verify if this is enough (`capi task set {} --intent verify`), or stop it.",
+            short_id(&run.id),
+            task.title,
+            short_id(&task.id),
+            clip(last.trim(), 800),
+            short_id(&run.id),
+            task.id,
+        );
+        self.tell(run, task, body).await
+    }
+
+    /// The live leader of the task's tree.
+    fn leader_of(&self, task: &Task) -> Result<Option<Run>, CaptainError> {
         let (root, leaders) = self.store.query(|c| {
             let mut root = task.clone();
             while let Some(p) = root.parent_id.clone() {
@@ -163,11 +245,17 @@ impl WorkerHandover {
             Ok((root, leaders))
         })?;
         // The recorded leader, else one started by hand that the scheduler hasn't adopted yet.
-        let leader = leaders
+        Ok(leaders
             .iter()
             .find(|r| root.leader_run_id.as_deref() == Some(r.id.as_str()))
-            .or_else(|| leaders.first());
-        if let Some(l) = leader {
+            .or_else(|| leaders.first())
+            .cloned())
+    }
+
+    /// Whoever leads the tree hears it: its leader, else the person in Needs you.
+    async fn tell(&self, run: &Run, task: &Task, body: String) -> Result<(), CaptainError> {
+        let rc = self.rt.run_control();
+        if let Some(l) = self.leader_of(task)? {
             rc.send_to_run(&l.id, &format!("[captain] {body}"), Origin::System)
                 .await?;
             return Ok(());
@@ -224,5 +312,115 @@ impl Domain for WorkerHandover {
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
         self.lock().sub = None;
         Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::{AskKind, AskListParams, AskState, RunRole};
+    use serde_json::json;
+
+    use crate::testkit::{Harness, RunCall};
+
+    async fn task(h: &Harness, title: &str, parent: Option<&str>) -> String {
+        let mut p = json!({"title": title, "brief": "b", "acceptance": "a"});
+        if let Some(parent) = parent {
+            p["parentId"] = json!(parent);
+        }
+        h.ok("task.create", p).await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn block(h: &Harness, id: &str, actor: &str) {
+        let v = h.store.query(|c| c.task_get(id)).unwrap().task.task.version;
+        let p = serde_json::from_value(
+            json!({"id": id, "expectVersion": v, "patch": {"intent": "blocked"}}),
+        )
+        .unwrap();
+        h.store
+            .command_as(actor, |c, ctx| c.task_update(ctx, &p))
+            .unwrap();
+    }
+
+    fn stuck(h: &Harness, id: &str) -> Vec<captain_core::Ask> {
+        let p = AskListParams {
+            task_id: Some(id.to_owned()),
+            state: Some(AskState::Open),
+            ..AskListParams::default()
+        };
+        let mut items = h.store.query(|c| c.ask_list(&p)).unwrap().items;
+        items.retain(|a| a.kind == AskKind::Stuck);
+        items
+    }
+
+    /// Luke 12/21: a cleanup the sandbox stopped must reach the person as not done, with why.
+    #[tokio::test]
+    async fn a_worker_that_blocks_its_task_puts_the_reason_in_needs_you_at_once() {
+        let h = Harness::new(true).await;
+        let t = task(&h, "free disk space", None).await;
+        let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+        let wh = &h.domains.worker_handover;
+        block(&h, &t, &format!("run:{w}"));
+        wh.on_turn_ended(&w, "You denied the cache clean, so nothing was freed.")
+            .await
+            .unwrap();
+        let asks = stuck(&h, &t);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].route_to, "user");
+        assert_eq!(asks[0].run_id.as_deref(), Some(w.as_str()));
+        assert!(asks[0].body.contains("set the task blocked"));
+        assert!(asks[0].body.contains("nothing was freed"));
+        wh.on_turn_ended(&w, "Still blocked.").await.unwrap();
+        assert_eq!(stuck(&h, &t).len(), 1, "one card while it is open");
+
+        h.ok("ask.answer", json!({"id": asks[0].id, "text": "try again"}))
+            .await;
+        wh.on_turn_ended(&w, "Tried again, still refused.")
+            .await
+            .unwrap();
+        let again = stuck(&h, &t);
+        assert_eq!(again.len(), 1);
+        assert!(again[0].body.contains("still refused"));
+    }
+
+    #[tokio::test]
+    async fn a_task_the_person_paused_raises_nothing() {
+        let h = Harness::new(true).await;
+        let t = task(&h, "paused", None).await;
+        let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+        block(&h, &t, "user");
+        h.domains
+            .worker_handover
+            .on_turn_ended(&w, "Stopping.")
+            .await
+            .unwrap();
+        assert!(stuck(&h, &t).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_blocked_subtask_tells_its_leader_once() {
+        let h = Harness::new(true).await;
+        let root = task(&h, "root", None).await;
+        let t = task(&h, "leaf", Some(&root)).await;
+        let l = h.agent(RunRole::Leader, Some(&root)).run.unwrap().id;
+        let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+        block(&h, &t, &format!("run:{w}"));
+        for _ in 0..2 {
+            h.domains
+                .worker_handover
+                .on_turn_ended(&w, "No Docker here.")
+                .await
+                .unwrap();
+        }
+        let told = h
+            .runs
+            .calls()
+            .into_iter()
+            .filter(|c| matches!(c, RunCall::Send(to, text) if *to == l && text.contains("No Docker here.")))
+            .count();
+        assert_eq!(told, 1);
+        assert!(stuck(&h, &t).is_empty());
     }
 }

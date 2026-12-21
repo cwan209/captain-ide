@@ -10,7 +10,7 @@ use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedP
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
 
-use super::super::policy::{with_role_rules, with_trial_rules};
+use super::super::policy::{with_follow_up_rules, with_role_rules, with_trial_rules};
 use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
     NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
@@ -211,6 +211,9 @@ impl Runs {
             },
             actor,
         )?;
+        if req.follow_up {
+            lock(&self.st).follow_ups.insert(id.clone());
+        }
         // Messages the run that hit the trust dialog never got wait in this run's queue from
         // birth, so its SessionStart delivers them (Mac mini, full suite, #173).
         if let Some(r) = &restart
@@ -287,6 +290,9 @@ impl Runs {
             captain_env,
             agent_path: self.opts.agent_path.clone(),
         };
+        if req.follow_up {
+            spec.policy = with_follow_up_rules(spec.policy);
+        }
         // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
         if req.role == RunRole::Worker
             && !plain_place
