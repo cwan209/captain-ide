@@ -15,7 +15,7 @@ pub enum State {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Title {
     pub state: State,
-    /// `opus · ctx 42% · $1.00 · 评测 24h $0.25`; empty while Captain is off.
+    /// `opus · ctx 42% · $1.00 · 评测 24h $0.25`; only the eval spend while Captain is off.
     pub detail: String,
 }
 
@@ -34,10 +34,16 @@ impl State {
 /// the daemon has no "today" total for Captain, so the two are not summed into one.
 #[must_use]
 pub fn title(c: Option<&Captain>) -> Title {
+    let evals = |c: &Captain| {
+        c.trial_spent_usd
+            .filter(|s| *s > 0.0)
+            .map(|s| tf!("评测 24h {}", "evals 24h {}", usd(s, false)))
+    };
     let Some(c) = c.filter(|c| !c.mode.is_empty() && c.mode != "off") else {
+        // Evals spend whether or not Captain runs (Mac mini 12/21: hidden while it was off).
         return Title {
             state: State::Off,
-            detail: String::new(),
+            detail: c.and_then(evals).unwrap_or_default(),
         };
     };
     let run_state = c.run.as_ref().map_or("", |r| r.state.as_str());
@@ -58,9 +64,7 @@ pub fn title(c: Option<&Captain>) -> Title {
     if let Some((cost, est)) = c.cost() {
         parts.push(usd(cost, est));
     }
-    if let Some(trials) = c.trial_spent_usd.filter(|s| *s > 0.0) {
-        parts.push(tf!("评测 24h {}", "evals 24h {}", usd(trials, false)));
-    }
+    parts.extend(evals(c));
     Title {
         state,
         detail: parts.join(" · "),
@@ -162,6 +166,8 @@ mod tests {
         assert_eq!((t.state, t.detail.as_str()), (State::Busy, "opus"));
         c.mode = "off".into();
         assert_eq!(title(Some(&c)).state, State::Off);
+        c.trial_spent_usd = Some(0.05);
+        assert_eq!(title(Some(&c)).detail, "评测 24h $0.050");
     }
 
     #[test]
