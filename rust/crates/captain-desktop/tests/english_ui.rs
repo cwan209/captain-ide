@@ -17,6 +17,7 @@ fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find("needs-you").label(), Some("Needs you 1"));
         assert_eq!(w.find("home-tasks").label(), Some("Tasks"));
+        assert_eq!(w.find("captain-input").label(), Some("Talk to Captain"));
     });
     app.go(
         cx,
@@ -38,6 +39,26 @@ fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
             w.find("connection").label(),
             Some("Offline: captaind is not running")
         );
+    });
+    set_for_this_thread(None);
+}
+
+#[gpui_kit::test]
+fn needs_you_cards_speak_english(cx: &mut TestAppContext) {
+    set_for_this_thread(Some(true));
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::NeedsYou);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("ask-a_1-current").label(),
+            Some("Keys act on this card")
+        );
+    });
+    let mut d = support::sample();
+    d.loose_asks.clear();
+    app.set_data(cx, d);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("asks-empty").label(), Some("Nothing needs you"));
     });
     set_for_this_thread(None);
 }

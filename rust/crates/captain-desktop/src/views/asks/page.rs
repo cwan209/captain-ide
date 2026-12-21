@@ -10,6 +10,7 @@ use gpui_kit::{
 use super::view::Cards;
 use crate::app::nav;
 use crate::store::Store;
+use crate::tf;
 use crate::ui::tone::Tone;
 
 /// The page for `Route::NeedsYou`.
@@ -48,14 +49,10 @@ impl Render for NeedsYou {
             .p_4()
             .gap_2()
             .overflow_y_scroll()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(format!(
-                        "等你处理 · {waiting} · ] 换下一张，按钮上的字母直接回答"
-                    )),
-            )
+            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(tf!(
+                "等你处理 · {waiting} · ] 换下一张，按钮上的字母直接回答",
+                "Needs you · {waiting} · ] next card; the letter on a button answers directly"
+            )))
             .child(self.cards.clone())
     }
 }

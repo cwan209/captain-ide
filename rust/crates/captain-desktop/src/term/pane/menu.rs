@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Window};
 
 use super::TermPane;
+use crate::t;
 use crate::ui::menu::{Menu, Pick};
 
 impl TermPane {
@@ -16,11 +17,11 @@ impl TermPane {
         let selected = self.shared.borrow().screen.selection_text().is_some();
         Rc::new(
             Menu::new()
-                .item("copy", "复制  ⌘C", None)
+                .item("copy", t!("复制  ⌘C", "Copy  ⌘C"), None)
                 .disabled(!selected)
-                .item("paste", "粘贴  ⌘V", None)
+                .item("paste", t!("粘贴  ⌘V", "Paste  ⌘V"), None)
                 .separator()
-                .item("find", "查找  ⌘F", None),
+                .item("find", t!("查找  ⌘F", "Find  ⌘F"), None),
         )
     }
 
