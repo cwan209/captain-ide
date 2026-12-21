@@ -62,9 +62,14 @@ fn a_mermaid_block_draws_and_comments_after_it_keep_their_quote(cx: &mut TestApp
         window.pointer_down(from, MouseButton::Left, cx);
         window.pointer_move(to, Some(MouseButton::Left), cx);
         window.pointer_up(to, MouseButton::Left, cx);
-        window.click("plan-draft", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    // The selection lands after a paint; the comment box opens on the next frame.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
         window.input("五次吧", cx);
-        window.click("plan-submit", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
