@@ -1,6 +1,7 @@
 //! A daemon call a page wants made. Pages decide calls here, platform-free; the store (line F)
 //! makes them, so page logic is tested without a daemon.
 
+use crate::tf;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,10 +34,17 @@ impl Call {
 #[must_use]
 pub fn failed(label: &str, e: &captain_protocol::CaptainError) -> String {
     if e.code() == captain_protocol::ErrorCode::DaemonUnavailable {
-        return format!("{label}失败：没连上 Captain 后台，连上后再试");
+        return tf!(
+            "{label}失败：没连上 Captain 后台，连上后再试",
+            "{label} failed: not connected to the Captain daemon; try again once connected"
+        );
     }
     match &e.body.hint {
-        Some(h) => format!("{label}失败：{}（{h}）", e.body.message),
-        None => format!("{label}失败：{}", e.body.message),
+        Some(h) => tf!(
+            "{label}失败：{}（{h}）",
+            "{label} failed: {} ({h})",
+            e.body.message
+        ),
+        None => tf!("{label}失败：{}", "{label} failed: {}", e.body.message),
     }
 }

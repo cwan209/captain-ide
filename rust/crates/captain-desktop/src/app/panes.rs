@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 const MAX_PANES: usize = 6;
 
@@ -134,8 +135,10 @@ impl Workspace {
             };
             let pane = cx.new(|cx| TermPane::new(label, connect, cx));
             let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("在这里输入，发给这个 Claude（中文也行）：回车发送")
+                InputState::new(window, cx).placeholder(t!(
+                    "在这里输入，发给这个 Claude（中文也行）：回车发送",
+                    "Type here to send to this Claude; Enter sends"
+                ))
             });
             let index = slots.len();
             subs.push(cx.subscribe_in(
@@ -198,7 +201,7 @@ impl Workspace {
             return;
         };
         slot.input.update(cx, |s, cx| s.set_value("", window, cx));
-        slot.note = Some("发送中…".into());
+        slot.note = Some(t!("发送中…", "Sending…").into());
         cx.notify();
         let task = cx.background_spawn(async move {
             conn.call(
@@ -212,12 +215,13 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| {
                 if let Some(slot) = ws.slots.get_mut(index) {
                     slot.note = Some(match res {
-                        Ok(v) => format!(
+                        Ok(v) => tf!(
                             "已发送：{}",
+                            "Sent: {}",
                             v.get("outcome").and_then(Value::as_str).unwrap_or("ok")
                         )
                         .into(),
-                        Err(e) => format!("发送失败：{}", e.body.message).into(),
+                        Err(e) => tf!("发送失败：{}", "Send failed: {}", e.body.message).into(),
                     });
                 }
                 cx.notify();

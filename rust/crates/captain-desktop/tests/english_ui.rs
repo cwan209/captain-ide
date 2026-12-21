@@ -1,0 +1,43 @@
+//! The same screens in English: each page area converted to `t!`/`tf!` adds a check here that its
+//! words switch. The language is set for this test's thread only, so parallel tests keep Chinese.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::ui::language::set_for_this_thread;
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+
+#[gpui_kit::test]
+fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
+    set_for_this_thread(Some(true));
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("needs-you").label(), Some("Needs you 1"));
+        assert_eq!(w.find("home-tasks").label(), Some("Tasks"));
+    });
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_a".into(),
+            tab: TaskTab::Plan,
+        },
+    );
+    // What people wrote (the task's title) stays as written.
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("crumb-1").label(), Some("重写登录流程"));
+    });
+    let mut d = support::sample();
+    d.connected = false;
+    d.error = Some("captaind is not running".into());
+    app.set_data(cx, d);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("connection").label(),
+            Some("Offline: captaind is not running")
+        );
+    });
+    set_for_this_thread(None);
+}

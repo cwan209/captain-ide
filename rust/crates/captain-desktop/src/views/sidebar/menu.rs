@@ -11,6 +11,7 @@ use gpui_kit::{App, Entity};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::t;
 use crate::views::failed;
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{Action, Call, action};
@@ -57,7 +58,7 @@ fn run(say: Say, store: Entity<Store>, calls: Vec<Call>, cx: &mut App) {
                     last.clone_from(&c.ok);
                 }
                 Err(e) => {
-                    let text = failed("操作", &e);
+                    let text = failed(t!("操作", "Action"), &e);
                     cx.update(|cx| say(text, true, cx));
                     return;
                 }

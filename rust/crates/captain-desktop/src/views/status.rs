@@ -3,6 +3,7 @@
 //! green (DESKTOP-PLAN §4), so every state has its own shape and never relies on colour.
 
 use crate::store::model::{Data, Node, Run};
+use crate::t;
 use crate::ui::tone::Tone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,21 +102,21 @@ impl Status {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::NeedsYou => "等你处理",
-            Self::Running => "进行中",
+            Self::NeedsYou => t!("等你处理", "Needs you"),
+            Self::Running => t!("进行中", "Running"),
             // A worker idles once its turn ends, which mostly waits on the tree, not on the
             // person (only an ask does): "等输入" read as "type something".
-            Self::Idle => "空闲",
-            Self::Verifying => "验收中",
-            Self::PlanCheck => "计划检查中",
-            Self::Failed => "失败",
-            Self::Blocked => "等待中",
-            Self::Draft => "草稿",
-            Self::Todo => "待办",
-            Self::Done => "完成",
-            Self::Cancelled => "已取消",
-            Self::Option => "备选方案",
-            Self::Archived => "已归档",
+            Self::Idle => t!("空闲", "Idle"),
+            Self::Verifying => t!("验收中", "Verifying"),
+            Self::PlanCheck => t!("计划检查中", "Checking plan"),
+            Self::Failed => t!("失败", "Failed"),
+            Self::Blocked => t!("等待中", "Waiting"),
+            Self::Draft => t!("草稿", "Draft"),
+            Self::Todo => t!("待办", "To do"),
+            Self::Done => t!("完成", "Done"),
+            Self::Cancelled => t!("已取消", "Cancelled"),
+            Self::Option => t!("备选方案", "Option"),
+            Self::Archived => t!("已归档", "Archived"),
         }
     }
 }

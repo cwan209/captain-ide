@@ -5,6 +5,7 @@
 //! view in `app/pages.rs`.
 
 use crate::store::model::Data;
+use crate::t;
 
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -27,13 +28,13 @@ impl TaskTab {
     ];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Work => "工作区",
-            Self::Plan => "计划",
-            Self::Code => "代码",
-            Self::Report => "报告",
-            Self::Trial => "试验",
+            Self::Work => t!("工作区", "Workspace"),
+            Self::Plan => t!("计划", "Plan"),
+            Self::Code => t!("代码", "Code"),
+            Self::Report => t!("报告", "Report"),
+            Self::Trial => t!("试验", "Trial"),
         }
     }
 }
@@ -109,18 +110,18 @@ impl Route {
     /// screen), then the page itself. Every entry but the last is a link.
     #[must_use]
     pub fn crumbs(&self, data: &Data) -> Vec<(String, Self)> {
-        let mut out = vec![("主页".to_owned(), Self::Home)];
+        let mut out = vec![(t!("主页", "Home").to_owned(), Self::Home)];
         let fixed = |label: &str, out: &mut Vec<(String, Self)>| {
             out.push((label.to_owned(), self.clone()));
         };
         match self {
             Self::Home => {}
-            Self::Archive => fixed("归档", &mut out),
+            Self::Archive => fixed(t!("归档", "Archive"), &mut out),
             Self::Artifacts => fixed("Artifacts", &mut out),
-            Self::Connectors => fixed("连接器", &mut out),
-            Self::NeedsYou => fixed("等你处理", &mut out),
-            Self::NewTask => fixed("新任务", &mut out),
-            Self::Settings => fixed("设置", &mut out),
+            Self::Connectors => fixed(t!("连接器", "Connectors"), &mut out),
+            Self::NeedsYou => fixed(t!("等你处理", "Needs you"), &mut out),
+            Self::NewTask => fixed(t!("新任务", "New task"), &mut out),
+            Self::Settings => fixed(t!("设置", "Settings"), &mut out),
             Self::Task { id, .. } | Self::Tree { id } => {
                 let mut chain = Vec::new();
                 let mut cur = data.node(id);
@@ -130,12 +131,12 @@ impl Route {
                     cur = n.parent_id.as_deref().and_then(|p| data.node(p));
                 }
                 if chain.is_empty() {
-                    chain.push(("任务".to_owned(), Self::task(id.clone())));
+                    chain.push((t!("任务", "Task").to_owned(), Self::task(id.clone())));
                 }
                 chain.reverse();
                 out.extend(chain);
                 match self {
-                    Self::Tree { .. } => fixed("任务树", &mut out),
+                    Self::Tree { .. } => fixed(t!("任务树", "Task tree"), &mut out),
                     // The page itself is the last crumb, at the tab it is on.
                     _ => {
                         if let Some(last) = out.last_mut() {
@@ -150,7 +151,7 @@ impl Route {
                 if let Some(s) = slug {
                     // A slug can be a whole question: keep the bar to one short line.
                     let label = if s.starts_with("w_") {
-                        "页面".to_owned()
+                        t!("页面", "Page").to_owned()
                     } else if s.chars().count() > 24 {
                         format!("{}…", s.chars().take(24).collect::<String>())
                     } else {

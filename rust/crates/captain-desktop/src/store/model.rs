@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::{t, tf};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -198,7 +199,7 @@ impl Captain {
     #[must_use]
     pub fn parts(&self, now_s: i64) -> Vec<String> {
         if self.mode == "off" || self.mode.is_empty() {
-            return vec!["captain ⚫ 未启动".into()];
+            return vec![t!("captain ⚫ 未启动", "captain ⚫ not started").into()];
         }
         let state = self.run.as_ref().map_or("", |r| r.state.as_str());
         let busy = state == "working" || state == "starting" || self.pending_turns > 0;
@@ -219,7 +220,7 @@ impl Captain {
         }
         parts.insert(0, format!("captain {}", if busy { "🔄" } else { "💤" }));
         if let Some(spent) = self.trial_spent_usd.filter(|s| *s > 0.0) {
-            parts.push(format!("实验 24h {}", usd(spent, false)));
+            parts.push(tf!("实验 24h {}", "trials 24h {}", usd(spent, false)));
         }
         parts
     }
@@ -243,10 +244,10 @@ pub fn usd(amount: f64, estimate: bool) -> String {
 pub fn ago(s: i64) -> String {
     let s = s.max(0);
     match s {
-        0..60 => "刚刚".into(),
-        60..3600 => format!("{} 分钟前", s / 60),
-        3600..86_400 => format!("{} 小时前", s / 3600),
-        _ => format!("{} 天前", s / 86_400),
+        0..60 => t!("刚刚", "just now").into(),
+        60..3600 => tf!("{} 分钟前", "{} min ago", s / 60),
+        3600..86_400 => tf!("{} 小时前", "{} h ago", s / 3600),
+        _ => tf!("{} 天前", "{} d ago", s / 86_400),
     }
 }
 
