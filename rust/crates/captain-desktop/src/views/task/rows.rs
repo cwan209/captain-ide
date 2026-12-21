@@ -25,7 +25,7 @@ pub fn meta(d: &Data, n: &Node, with_cost: bool) -> Vec<String> {
     out
 }
 
-/// The terminal's title bar: `任务名 · sonnet · 在跑 · ctx 42% · $0.25`. The run is the one the
+/// The terminal's title bar: `任务名 · sonnet · 在跑 · ctx 42%`. The run is the one the
 /// terminal shows (the live one, else the one that did the work).
 #[must_use]
 pub fn terminal_title(d: &Data, n: &Node) -> String {
@@ -48,9 +48,7 @@ pub fn terminal_title(d: &Data, n: &Node) -> String {
         }
         None => parts.push(t!("还没有运行", "not run yet").to_owned()),
     }
-    if n.badges.own_cost_usd > 0.0 {
-        parts.push(usd(n.badges.own_cost_usd, n.badges.cost_is_estimate));
-    }
+    // No cost here: the detail beside it says it (Luke 12/21, three costs on one page).
     parts.join(" · ")
 }
 
