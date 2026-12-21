@@ -3,6 +3,8 @@
 //! platform-free (Linux CI tests them); `page`/`view` are the GPUI side.
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod baseline;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod cards;
 pub mod diff;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

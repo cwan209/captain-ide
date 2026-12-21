@@ -236,8 +236,9 @@ impl TrialState {
             .unwrap_or_default()
     }
 
-    /// Ticks or unticks a variant for comparing: one ticked diffs it against its base, two diff
-    /// each other; a third tick replaces the older of the two.
+    /// Ticks or unticks a card for comparing: one variant ticked diffs it against its base, two
+    /// diff each other, a variant with #0 (the task's own work) diffs it against that work; a
+    /// third tick replaces the older of the two. #0 alone has nothing to diff yet.
     pub fn compare(&mut self, variant: u32) -> Vec<Req> {
         let mut set = self.compared();
         if let Some(at) = set.iter().position(|v| *v == variant) {
@@ -249,7 +250,15 @@ impl TrialState {
             set.push(variant);
         }
         match set.as_slice() {
+            [0] => {
+                self.diff = Some(DiffView {
+                    a: 0,
+                    ..DiffView::default()
+                });
+                Vec::new()
+            }
             [a] => self.open_diff(*a, None),
+            [0, b] | [b, 0] => self.open_diff(*b, Some(0)),
             [a, b] => self.open_diff(*a, Some(*b)),
             _ => {
                 self.diff = None;

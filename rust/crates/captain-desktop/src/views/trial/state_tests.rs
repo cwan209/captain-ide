@@ -265,3 +265,29 @@ fn spend_moving_reads_the_daily_total_again() {
     more["spentUsd"] = json!(0.5);
     assert_eq!(s.reply(&show_req, ok(more)), [Req::Presets]);
 }
+
+#[test]
+fn ticking_the_original_compares_a_variant_with_the_tasks_own_work() {
+    let mut s = opened();
+    // #0 alone: ticked, nothing to read yet.
+    assert!(s.compare(0).is_empty());
+    assert_eq!(s.compared(), [0]);
+    let reqs = s.compare(2);
+    assert_eq!(
+        reqs,
+        [Req::Diff {
+            trial: "tr_2".into(),
+            a: 2,
+            b: Some(0),
+            path: None,
+        }]
+    );
+    assert_eq!(s.compared(), [2, 0]);
+    assert_eq!(
+        s.diff.as_ref().map(|d| d.title.as_str()),
+        Some("#2 ↔ #0 原来的")
+    );
+    s.compare(2);
+    assert_eq!(s.compared(), [0]);
+    assert!(s.compare(0).is_empty() && s.diff.is_none());
+}

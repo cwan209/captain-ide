@@ -34,6 +34,16 @@ fn methods_params_and_options() {
         diff.params(),
         json!({"trialId": "tr_1", "a": 2, "path": "a.rs"})
     );
+    let original = Req::Diff {
+        trial: "tr_1".into(),
+        a: 2,
+        b: Some(0),
+        path: None,
+    };
+    assert_eq!(
+        original.params(),
+        json!({"trialId": "tr_1", "a": 2, "original": true})
+    );
     let pick = Req::Pick {
         trial: "tr_1".into(),
         variant: 1,

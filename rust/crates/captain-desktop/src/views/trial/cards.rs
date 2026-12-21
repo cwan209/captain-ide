@@ -1,7 +1,8 @@
 //! A trial's variants as cards (design A, Luke 12/21): a banner that says which one to pick and
 //! why, then one card per variant with its verdict up front and cost, time, turns and changes
 //! under it. Ticking 对比 on one card diffs it against its base; on two, the two against each
-//! other. Only a passed verdict is green; caution for the rest; never the needs-you red.
+//! other. #0, the task's own work, sits first when there is any (baseline.rs). Only a passed
+//! verdict is green; caution for the rest; never the needs-you red.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,9 +23,9 @@ use crate::ui::tone::Tone;
 use crate::{t, tf};
 
 /// Narrow enough for four cards beside a terminal-width pane; more wrap to the next row.
-const CARD_MIN_W: f32 = 220.0;
+pub(super) const CARD_MIN_W: f32 = 220.0;
 
-fn tone(l: Look) -> Tone {
+pub(super) fn tone(l: Look) -> Tone {
     match l {
         Look::Success => Tone::Success,
         Look::Caution => Tone::Caution,
@@ -33,14 +34,14 @@ fn tone(l: Look) -> Tone {
     }
 }
 
-fn muted(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+pub(super) fn muted(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     div()
         .text_sm()
         .text_color(Tone::Muted.hsla(cx))
         .child(text.into())
 }
 
-fn fact(label: &'static str, value: String, look: Look, cx: &App) -> impl IntoElement {
+pub(super) fn fact(label: &'static str, value: String, look: Look, cx: &App) -> impl IntoElement {
     h_flex()
         .gap_3()
         .text_sm()
@@ -76,6 +77,31 @@ fn verdict(v: &Variant) -> (String, Look) {
         }
         _ => (text, look),
     }
+}
+
+/// Cost, time, turns and changes, one per line.
+fn facts(v: &Variant, cost: String, cl: Look, cx: &App) -> impl IntoElement {
+    v_flex()
+        .gap_1()
+        .child(fact(t!("花费", "Cost"), cost, cl, cx))
+        .child(fact(
+            t!("用时", "Time"),
+            duration(v.duration_sec),
+            Look::Plain,
+            cx,
+        ))
+        .child(fact(
+            t!("轮数", "Turns"),
+            v.turns.map_or("—".into(), |x| x.to_string()),
+            Look::Plain,
+            cx,
+        ))
+        .child(fact(
+            t!("改动", "Diff"),
+            diff_label(v.diff.as_ref()),
+            Look::Plain,
+            cx,
+        ))
 }
 
 impl TrialPage {
@@ -159,6 +185,11 @@ impl TrialPage {
         let ticked = self.state.compared().contains(&n);
         let (verdict, vl) = verdict(v);
         let (cost, cl) = cost_label(v);
+        let reason = v
+            .verify
+            .as_ref()
+            .and_then(|x| x.summary.clone())
+            .filter(|x| !x.is_empty());
         let tag = if picked {
             t!("★ 已选", "★ Picked")
         } else if suggested {
@@ -205,29 +236,8 @@ impl TrialPage {
                     .text_color(tone(vl).hsla(cx))
                     .child(verdict),
             )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(fact(t!("花费", "Cost"), cost, cl, cx))
-                    .child(fact(
-                        t!("用时", "Time"),
-                        duration(v.duration_sec),
-                        Look::Plain,
-                        cx,
-                    ))
-                    .child(fact(
-                        t!("轮数", "Turns"),
-                        v.turns.map_or("—".into(), |x| x.to_string()),
-                        Look::Plain,
-                        cx,
-                    ))
-                    .child(fact(
-                        t!("改动", "Diff"),
-                        diff_label(v.diff.as_ref()),
-                        Look::Plain,
-                        cx,
-                    )),
-            )
+            .children(reason.map(|r| muted(r, cx).into_any_element()))
+            .child(facts(v, cost, cl, cx))
             .child(
                 h_flex()
                     .gap_2()
@@ -265,6 +275,14 @@ impl TrialPage {
             t.verifier
         );
         let compare_hint = match self.state.compared().as_slice() {
+            [] if t.baseline.is_some() => t!(
+                "勾一个「对比」看它的改动；勾 #0 和一个变体，看它和原来的差别。",
+                "Tick Compare on one card to see its changes; tick #0 and a variant to compare it with the original."
+            ),
+            [0] => t!(
+                "再勾一个变体，看它和原来的差别。",
+                "Tick a variant to compare it with the original."
+            ),
             [] => t!(
                 "勾一个「对比」看它的改动，勾两个看两份改动的差别。",
                 "Tick Compare on one card to see its changes, on two to see how they differ."
@@ -278,10 +296,17 @@ impl TrialPage {
                 "A third tick replaces the first one."
             ),
         };
-        let cards: Vec<_> = t
-            .variants
-            .iter()
-            .map(|v| self.card(t, v, cx).into_any_element())
+        let base = t
+            .baseline
+            .as_ref()
+            .map(|b| self.baseline_card(b, cx).into_any_element());
+        let cards: Vec<_> = base
+            .into_iter()
+            .chain(
+                t.variants
+                    .iter()
+                    .map(|v| self.card(t, v, cx).into_any_element()),
+            )
             .collect();
         v_flex()
             .gap_3()

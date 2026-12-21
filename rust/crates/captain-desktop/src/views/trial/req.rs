@@ -25,7 +25,8 @@ pub enum Req {
         task: String,
         spec: Spec,
     },
-    /// One variant against its base (`b` none) or two against each other; with `path`, that file's
+    /// One variant against its base (`b` none), against the task's own work (`b` 0) or two against
+    /// each other; with `path`, that file's
     /// patch (`trial.diff` gives whole patches only per path, like `code.diff`).
     Diff {
         trial: String,
@@ -68,8 +69,15 @@ impl Req {
             Self::Diff { trial, a, b, path } => {
                 let mut p = json!({"trialId": trial, "a": a});
                 if let Some(o) = p.as_object_mut() {
-                    if let Some(b) = b {
-                        o.insert("b".into(), json!(b));
+                    // #0 is the task's own work, asked for by flag rather than by number.
+                    match b {
+                        Some(0) => {
+                            o.insert("original".into(), json!(true));
+                        }
+                        Some(b) => {
+                            o.insert("b".into(), json!(b));
+                        }
+                        None => {}
                     }
                     if let Some(path) = path {
                         o.insert("path".into(), json!(path));

@@ -24,6 +24,8 @@ pub struct Verify {
     pub verdict: Option<String>,
     pub passed: Option<u32>,
     pub total: Option<u32>,
+    /// The verifier's one-line reason (1.32.0).
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -53,6 +55,26 @@ pub struct Variant {
     pub branch: Option<String>,
 }
 
+/// The task's last verdict on its own work.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BaseVerdict {
+    pub verdict: String,
+    pub passed: Option<u32>,
+    pub total: Option<u32>,
+}
+
+/// `trial.show`'s `baseline` (1.32.0): the task's own work, shown as #0 beside the variants;
+/// absent when the task has none past the trial's base.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Baseline {
+    pub branch: String,
+    pub sha: String,
+    pub diff: DiffStat,
+    pub verdict: Option<BaseVerdict>,
+}
+
 /// `trial.show`'s result.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -66,6 +88,7 @@ pub struct TrialView {
     pub variants: Vec<Variant>,
     pub picked_variant: Option<u32>,
     pub pick_reason: Option<String>,
+    pub baseline: Option<Baseline>,
 }
 
 /// A row of `trial.list`: enough to choose one and say when it ran.
