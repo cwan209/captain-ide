@@ -453,14 +453,14 @@ impl TaskPage {
         .detach();
     }
 
-    /// A draft's primary action (#589): Captain writes plans, so ask it for this tree's.
-    fn ask_captain_to_plan(&mut self, cx: &mut Context<Self>) {
+    /// A draft's primary action (#589): its tree's leader writes the plan (Luke 12/21).
+    fn ask_for_plan(&mut self, cx: &mut Context<Self>) {
         let data = self.store.read(cx).data().clone();
         if self.plan_asked.is_some() {
             return;
         }
         if let Some(root) = data.node(&self.root) {
-            let call = empty::plan_request(&data, root);
+            let call = empty::plan_request(root);
             // Asked once is enough (#638): the button stays off unless the request failed.
             self.plan_asked = Some((root.id.clone(), Instant::now()));
             self.run_calls(vec![call], cx);
@@ -637,7 +637,7 @@ impl TaskPage {
         } else {
             let page = cx.entity().downgrade();
             let on_plan = move |cx: &mut App| {
-                let _ = page.update(cx, TaskPage::ask_captain_to_plan);
+                let _ = page.update(cx, TaskPage::ask_for_plan);
             };
             let root = self.root.clone();
             let on_review = move |cx: &mut App| {
