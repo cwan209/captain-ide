@@ -26,6 +26,24 @@ static DIALOG: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 static TRUST: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)trust (the files in )?this folder").ok());
 
+/// Claude Code's "LSP plugin recommendation" dialog (title and its "Not now" choice): it opens
+/// after an edit when a language server is installed but its plugin isn't, and holds the prompt
+/// until answered or 30 s pass (#684).
+static LSP_SUGGESTION: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [r"(?i)lsp plugin recommendation", r"(?i)\bnot now\b"]
+        .iter()
+        .filter_map(|p| Regex::new(p).ok())
+        .collect()
+});
+
+/// Esc answers it "Not now": installs nothing and changes no setting of the person's.
+#[must_use]
+pub fn popup_dismiss_keys(screen: &ScreenProbe) -> Option<&'static str> {
+    let text = screen.lines.join("\n");
+    (LSP_SUGGESTION.len() == 2 && LSP_SUGGESTION.iter().all(|re| re.is_match(&text)))
+        .then_some("\u{1b}")
+}
+
 /// The prompt marker, optionally inside a box border, with nothing typed before the cursor.
 static EMPTY_PROMPT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^\s*[│|]?\s*[>❯]\s?$").ok());
@@ -81,6 +99,27 @@ mod tests {
             2,
             2
         )));
+        let lsp = probe(
+            &[
+                "LSP plugin recommendation",
+                "Install rust-analyzer-lsp@claude-plugins-official?",
+                "❯ 1. Yes, install",
+                "  2. Not now",
+            ],
+            3,
+            0,
+        );
+        assert_eq!(popup_dismiss_keys(&lsp), Some("\u{1b}"));
+        assert!(has_dialog(&lsp));
+        // Only that dialog: a permission question is the person's, never closed for them.
+        assert_eq!(
+            popup_dismiss_keys(&probe(
+                &["Do you want to proceed?", "❯ 1. Yes", "  2. No"],
+                1,
+                0
+            )),
+            None
+        );
         assert!(is_trust_dialog(&probe(
             &["Do you trust the files in this folder?"],
             0,

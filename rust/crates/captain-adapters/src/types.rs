@@ -559,6 +559,11 @@ pub trait Adapter: Send + Sync {
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent>;
     /// pty delivery only happens at an empty input prompt (§6.2).
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool;
+    /// Keys that close a pop-up the agent opened on its own (no question for anyone, e.g. a
+    /// plugin suggestion), when `screen` shows one. Sent only while the pop-up is still drawn.
+    fn dismiss_popup(&self, _screen: &ScreenProbe) -> Option<&'static str> {
+        None
+    }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
     /// Drop per-run translation state once the run is over.
