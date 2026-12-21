@@ -12,6 +12,7 @@ use captain_client::{CallOptions, ClientOptions, Connection, TermEvent};
 use serde_json::{Value, json};
 
 use super::source::Source;
+use crate::{t, tf};
 
 /// How long a pane keeps trying before it says the daemon is gone.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
@@ -108,7 +109,7 @@ pub fn forward(
         let Some(p) = plan.as_mut() else {
             return;
         };
-        let msg = format!("{LOST}，正在重连…");
+        let msg = tf!("{LOST}，正在重连…", "captaind disconnected, reconnecting…");
         if events.send_blocking(TermEvent::Error(msg)).is_err() {
             return;
         }
@@ -145,14 +146,22 @@ fn reattach(
                 }
             }
             Ok(None) => {
-                let _ =
-                    events.send_blocking(TermEvent::Error("run 已结束，没有接上的新 run".into()));
+                let _ = events.send_blocking(TermEvent::Error(
+                    t!(
+                        "run 已结束，没有接上的新 run",
+                        "The run ended; no new run to attach to"
+                    )
+                    .into(),
+                ));
                 return None;
             }
             Err(_) => {}
         }
     }
-    let _ = events.send_blocking(TermEvent::Error(format!("{LOST}，5 分钟内没连上")));
+    let _ = events.send_blocking(TermEvent::Error(tf!(
+        "{LOST}，5 分钟内没连上",
+        "captaind disconnected and didn't come back within 5 minutes"
+    )));
     None
 }
 

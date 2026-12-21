@@ -10,6 +10,7 @@ use super::labels::{best, model_effort};
 use super::launch::{Spec, daemon_refusal, refusal, split_variants};
 use super::model::{Estimate, Presets, Stats, TrialItem, TrialView, list_items, parse};
 use super::req::Req;
+use crate::{t, tf};
 
 /// A launch waiting on its estimate, then on the person's go.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,8 +65,18 @@ pub struct TrialState {
     pub busy: Option<&'static str>,
 }
 
-const NOT_LEAF: &str = "只能对叶子任务跑试验：有子任务的任务组合太多（§21.4）";
-const NO_PRESETS: &str = "没有配置试验预设（config.json 的 trials.presets）";
+fn not_leaf() -> &'static str {
+    t!(
+        "只能对叶子任务跑试验：有子任务的任务组合太多（§21.4）",
+        "Trials only run on leaf tasks: tasks with subtasks have too many combinations (§21.4)"
+    )
+}
+fn no_presets() -> &'static str {
+    t!(
+        "没有配置试验预设（config.json 的 trials.presets）",
+        "No trial presets configured (trials.presets in config.json)"
+    )
+}
 
 impl TrialState {
     /// The tab shows `task`; a different task starts fresh.
@@ -141,7 +152,7 @@ impl TrialState {
     /// Eval with a preset, or the default one.
     pub fn eval(&mut self, preset: Option<String>) -> Vec<Req> {
         if !self.leaf {
-            self.notice = Some(Notice::Error(NOT_LEAF.into()));
+            self.notice = Some(Notice::Error(not_leaf().into()));
             return Vec::new();
         }
         let name = preset.or_else(|| self.presets.as_ref().and_then(Presets::default_name));
@@ -152,7 +163,7 @@ impl TrialState {
                 vec![Req::Presets]
             }
             None => {
-                self.notice = Some(Notice::Error(NO_PRESETS.into()));
+                self.notice = Some(Notice::Error(no_presets().into()));
                 Vec::new()
             }
         }
@@ -169,10 +180,10 @@ impl TrialState {
         budget: f64,
     ) -> Result<Vec<Req>, String> {
         if !self.leaf {
-            return Err(NOT_LEAF.into());
+            return Err(not_leaf().into());
         }
         if budget.is_nan() || budget <= 0.0 {
-            return Err("预算要大于 0".into());
+            return Err(t!("预算要大于 0", "Budget must be above 0").into());
         }
         let variants = split_variants(typed)?;
         Ok(self.estimate(Spec::Custom {
@@ -258,7 +269,9 @@ impl TrialState {
     #[must_use]
     pub fn suggested_reason(&self, variant: u32) -> String {
         match &self.shown {
-            Some(t) if best(t) == Some(variant) => "验收全过里最便宜的".into(),
+            Some(t) if best(t) == Some(variant) => {
+                t!("验收全过里最便宜的", "Cheapest of those passing acceptance").into()
+            }
             _ => String::new(),
         }
     }
@@ -266,18 +279,26 @@ impl TrialState {
     /// # Errors
     /// Why it can't be picked now.
     pub fn pick(&self, variant: u32, reason: &str) -> Result<Req, String> {
-        let t = self.shown.as_ref().ok_or("还没有试验")?;
+        let t = self
+            .shown
+            .as_ref()
+            .ok_or(t!("还没有试验", "No trials yet"))?;
         if t.state == "running" {
-            return Err("还有变体在跑：跑完（或停掉）再选".into());
+            return Err(t!(
+                "还有变体在跑：跑完（或停掉）再选",
+                "Variants are still running: pick after they finish (or stop them)"
+            )
+            .into());
         }
         let v = t
             .variants
             .iter()
             .find(|v| v.variant == variant)
-            .ok_or("没有这个变体")?;
+            .ok_or(t!("没有这个变体", "No such variant"))?;
         if reason.trim().is_empty() {
-            return Err(format!(
+            return Err(tf!(
                 "选 #{}（{}）要写理由（进事件表和任务日志）",
+                "Picking #{} ({}) needs a reason (goes to the event log and task log)",
                 variant,
                 model_effort(v)
             ));
@@ -302,7 +323,7 @@ impl TrialState {
         }
         self.stop_armed = true;
         self.notice = Some(Notice::Error(
-            "停掉还在跑的变体（已花的钱不退）。再按一次确认".into(),
+            t!("停掉还在跑的变体（已花的钱不退）。再按一次确认", "Stop the variants still running (money spent is not refunded). Press again to confirm").into(),
         ));
         Vec::new()
     }
@@ -364,7 +385,7 @@ impl TrialState {
         {
             return self.eval(None);
         }
-        self.notice = Some(Notice::Error(NO_PRESETS.into()));
+        self.notice = Some(Notice::Error(no_presets().into()));
         Vec::new()
     }
 

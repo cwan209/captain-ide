@@ -48,5 +48,20 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await w.capJson`wait --any ${last?.id ?? ''}:idle --timeout 60s`;
       await until('the note closed', async () => (await openAsks(w)).length === 0);
     });
+
+    test('what the interrupted run was blocked on closes with it (#678)', async () => {
+      const w = await world({ agents: { worker: 'blocked-quiet' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Waits on me'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await until('the blocked card', async () =>
+        (await openAsks(w)).some((a) => a.runId === run.id && a.body.includes('terminal')),
+      );
+
+      await w.daemon.stop();
+      await w.daemon.start();
+      expect(
+        (await openAsks(w)).filter((a) => a.runId === run.id && a.kind !== 'interrupted'),
+      ).toEqual([]);
+    });
   },
 );

@@ -101,6 +101,7 @@ mod paint {
             Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
             Appearance::System => Theme::sync_system_appearance(window, cx),
         }
+        crate::ui::syntax::tune(cx);
     }
 }
 

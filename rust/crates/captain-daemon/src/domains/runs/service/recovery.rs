@@ -114,6 +114,16 @@ impl Runs {
                 "its run was interrupted by a Captain restart",
                 None,
             );
+            // So is what it was stuck on, or blocked on in its terminal (#678: they stayed open
+            // while the resumed run worked on). Still blocked, the resumed run is asked again.
+            self.close_blocked_asks(&run.id);
+            for a in self
+                .store
+                .query(|c| c.ask_open_stuck_of_run(&run.id))
+                .unwrap_or_default()
+            {
+                self.dismiss(&a.id, "its run was interrupted by a Captain restart");
+            }
             let task = run
                 .task_id
                 .as_ref()

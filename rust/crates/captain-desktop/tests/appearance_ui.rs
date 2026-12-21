@@ -27,6 +27,9 @@ fn dark_by_default_and_the_menu_switches_and_remembers(cx: &mut TestAppContext) 
     cx.update(|cx| {
         assert!(!cx.theme().is_dark());
         assert!(!cx.theme().highlight_theme.appearance.is_dark());
+        // Captain's tuned palette survives the switch (grey comments, not gpui-kit's blue).
+        let comment = cx.theme().highlight_theme.style.syntax.style("comment");
+        assert!(comment.and_then(|c| c.color).is_some_and(|c| c.s < 0.2));
         assert_eq!(appearance::current(cx), Appearance::Light);
     });
     assert_eq!(appearance::load(&file), Appearance::Light);

@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::model::{Presets, Stats, TrialView, parse};
 use super::req::Req;
 use super::state::{Notice, TrialState};
+use crate::{t, tf};
 
 pub(super) fn apply(
     s: &mut TrialState,
@@ -42,9 +43,17 @@ pub(super) fn apply(
             Ok(v) => {
                 let started = v.get("trial").is_some_and(|t| !t.is_null());
                 s.notice = Some(Notice::Info(if started {
-                    "试验开始了：每个变体一个 worktree，跑完在这里比较".into()
+                    t!(
+                        "试验开始了：每个变体一个 worktree，跑完在这里比较",
+                        "Trial started: one worktree per variant; compare them here when done"
+                    )
+                    .into()
                 } else {
-                    "超过 agent 的预算上限：已经发了一个请求等你批".into()
+                    t!(
+                        "超过 agent 的预算上限：已经发了一个请求等你批",
+                        "Over the agent's budget cap: a request awaits your approval"
+                    )
+                    .into()
                 }));
                 s.after_write()
             }
@@ -56,7 +65,7 @@ pub(super) fn apply(
         Req::Pick { .. } | Req::Stop { .. } => match result {
             Ok(v) => {
                 s.notice = Some(Notice::Info(if matches!(req, Req::Stop { .. }) {
-                    "试验停了".into()
+                    t!("试验停了", "Trial stopped").into()
                 } else {
                     if let Req::Pick {
                         trial,
@@ -67,7 +76,10 @@ pub(super) fn apply(
                         s.picked(trial, *variant, reason);
                     }
                     let branch = v.get("branch").and_then(Value::as_str).unwrap_or("");
-                    format!("选好了：任务现在用 {branch}，其他变体的 worktree 已清理")
+                    tf!(
+                        "选好了：任务现在用 {branch}，其他变体的 worktree 已清理",
+                        "Picked: the task now uses {branch}; the other variants' worktrees were cleaned up"
+                    )
                 }));
                 s.after_write()
             }
@@ -114,7 +126,11 @@ fn diff(
         }
         (None, Err(e)) => {
             state.diff = None;
-            state.notice = Some(Notice::Error(format!("看不了 diff：{}", e.body.message)));
+            state.notice = Some(Notice::Error(tf!(
+                "看不了 diff：{}",
+                "Cannot show the diff: {}",
+                e.body.message
+            )));
             Vec::new()
         }
     }

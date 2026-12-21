@@ -2,6 +2,7 @@
 //! so they read here, as in the TUI's sidebar line (T3).
 
 use crate::store::model::{Captain, Data, usd};
+use crate::{t, tf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -20,11 +21,11 @@ pub struct Title {
 
 impl State {
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "未启动",
-            Self::Busy => "在忙",
-            Self::Idle => "空闲",
+            Self::Off => t!("未启动", "Not started"),
+            Self::Busy => t!("在忙", "Busy"),
+            Self::Idle => t!("空闲", "Idle"),
         }
     }
 }
@@ -58,7 +59,7 @@ pub fn title(c: Option<&Captain>) -> Title {
         parts.push(usd(cost, est));
     }
     if let Some(trials) = c.trial_spent_usd.filter(|s| *s > 0.0) {
-        parts.push(format!("试验 24h {}", usd(trials, false)));
+        parts.push(tf!("试验 24h {}", "trials 24h {}", usd(trials, false)));
     }
     Title {
         state,
@@ -77,26 +78,38 @@ pub fn empty_text(d: &Data) -> String {
             .to_owned();
     }
     let Some(c) = &d.captain else {
-        return "正在读 Captain 的状态…".to_owned();
+        return t!("正在读 Captain 的状态…", "Reading Captain's status…").to_owned();
     };
     match (c.mode.as_str(), c.run.as_ref()) {
-        ("" | "off", None) => "Captain 还没开始。在下面说一句话，它就会启动。".to_owned(),
+        ("" | "off", None) => t!(
+            "Captain 还没开始。在下面说一句话，它就会启动。",
+            "Captain hasn't started. Say something below and it will start."
+        )
+        .to_owned(),
         ("" | "off", Some(r)) => format!(
             "Captain 上一次的会话已经结束（{}）。在下面说一句话会重新启动它；\
              一直起不来就看 ~/.captain/logs。",
             ended(&r.state)
         ),
-        ("headless", _) => "Captain 在后台模式运行，没有终端。在下面的输入框跟它说话。".to_owned(),
-        _ => "Captain 在运行，正在接上它的终端…".to_owned(),
+        ("headless", _) => t!(
+            "Captain 在后台模式运行，没有终端。在下面的输入框跟它说话。",
+            "Captain runs in background mode with no terminal. Talk to it in the box below."
+        )
+        .to_owned(),
+        _ => t!(
+            "Captain 在运行，正在接上它的终端…",
+            "Captain is running; attaching to its terminal…"
+        )
+        .to_owned(),
     }
 }
 
 fn ended(state: &str) -> &str {
     match state {
-        "failed" => "出错退出",
-        "killed" => "被停掉了",
-        "exited" | "done" => "正常退出",
-        "" => "原因不明",
+        "failed" => t!("出错退出", "exited with an error"),
+        "killed" => t!("被停掉了", "was stopped"),
+        "exited" | "done" => t!("正常退出", "exited normally"),
+        "" => t!("原因不明", "reason unknown"),
         other => other,
     }
 }

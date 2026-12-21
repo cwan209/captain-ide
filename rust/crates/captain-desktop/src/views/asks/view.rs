@@ -19,6 +19,7 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::failed;
+use crate::{t, tf};
 
 /// How long "…：已发出" stays (the card it answered is gone by then).
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
@@ -84,7 +85,7 @@ impl Cards {
             Act::TakeOver { run, task } => {
                 let send = Send {
                     after: None,
-                    label: "接管终端".into(),
+                    label: t!("接管终端", "Take over terminal").into(),
                     call: crate::views::Call::new(
                         "run.takeover",
                         serde_json::json!({"id": run, "on": true}),
@@ -122,7 +123,14 @@ impl Cards {
                 self.armed = None;
             }
             Press::Arm { ask_id, key } => {
-                self.notice = Some((format!("再按一次 {} 确认", key.to_ascii_uppercase()), false));
+                self.notice = Some((
+                    tf!(
+                        "再按一次 {} 确认",
+                        "Press {} again to confirm",
+                        key.to_ascii_uppercase()
+                    ),
+                    false,
+                ));
                 self.armed = Some((ask_id, key));
             }
             Press::Run { card, button } => {
@@ -153,7 +161,7 @@ impl Cards {
             let reply = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.notice = Some(match &reply {
-                    Ok(_) => (format!("{}：已发出", send.label), false),
+                    Ok(_) => (tf!("{}：已发出", "{}: sent", send.label), false),
                     Err(e) => (failed(&send.label, e), true),
                 });
                 if reply.is_ok()
@@ -194,8 +202,14 @@ impl Cards {
         cx: &mut Context<Self>,
     ) {
         let hint = match kind {
-            TextKind::Deny => "为什么拒绝（可以不写），回车发出，Esc 取消",
-            TextKind::Answer => "你的回答，回车发出，Esc 取消",
+            TextKind::Deny => t!(
+                "为什么拒绝（可以不写），回车发出，Esc 取消",
+                "Why deny (optional); Enter sends, Esc cancels"
+            ),
+            TextKind::Answer => t!(
+                "你的回答，回车发出，Esc 取消",
+                "Your answer; Enter sends, Esc cancels"
+            ),
         };
         let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let sub = cx.subscribe_in(&state, window, |this, state, ev: &InputEvent, _, cx| {
@@ -263,14 +277,17 @@ impl Cards {
                     div()
                         .id(SharedString::from(format!("ask-{id}-input")))
                         .test_support()
-                        .aria_label("写理由或回答，回车发送")
+                        .aria_label(t!(
+                            "写理由或回答，回车发送",
+                            "Write a reason or answer; Enter sends"
+                        ))
                         .flex_1()
                         .child(Input::new(&t.state)),
                 )
                 .child(
                     Button::new(SharedString::from(format!("ask-{id}-cancel")))
                         .ghost()
-                        .label("取消")
+                        .label(t!("取消", "Cancel"))
                         .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 )
         });
@@ -373,10 +390,10 @@ impl Render for Cards {
                     div()
                         .id("asks-empty")
                         .test_support()
-                        .aria_label("没有等你处理的事")
+                        .aria_label(t!("没有等你处理的事", "Nothing needs you"))
                         .text_sm()
                         .text_color(Tone::Muted.hsla(cx))
-                        .child("没有等你处理的事"),
+                        .child(t!("没有等你处理的事", "Nothing needs you")),
                 )
             })
     }
@@ -393,9 +410,12 @@ fn key_hint(id: &str, cx: &mut Context<Cards>) -> impl IntoElement {
     div()
         .id(SharedString::from(format!("ask-{id}-current")))
         .test_support()
-        .aria_label("按键作用在这张卡")
+        .aria_label(t!("按键作用在这张卡", "Keys act on this card"))
         .flex_none()
         .text_xs()
         .text_color(Tone::Muted.hsla(cx))
-        .child("按键作用在这张卡 · ] 换下一张")
+        .child(t!(
+            "按键作用在这张卡 · ] 换下一张",
+            "Keys act on this card · ] next card"
+        ))
 }

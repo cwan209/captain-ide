@@ -5,6 +5,7 @@
 //! person can do here. An ask this file does not know shows as written.
 
 use crate::store::model::{Ask, Data};
+use crate::{t, tf};
 
 /// The tail a person's note follows in a plan review body (`NOTE_MARK` in `plans/reviews.rs`).
 const NOTE_MARK: &str = "\n---\n";
@@ -51,8 +52,9 @@ pub fn person_text(a: &Ask) -> Option<String> {
                 rest.rsplit_once(DECIDE).map_or(rest, |(l, _)| l)
             })
             .trim();
-        return Some(format!(
-            "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n             活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。"
+        return Some(tf!(
+            "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n             活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。",
+            "The worker stopped twice without handing the task to verify or asking anything. Its last words:\n{last}\n\nIf the work is done, “Hand to verify” (V); if something is missing, “Reply” (A); if you don't want it, “Stop” (S)."
         ));
     }
     if b.contains(VOID) {
@@ -85,9 +87,12 @@ pub fn person_text(a: &Ask) -> Option<String> {
             .unwrap_or(rest);
         let note = b
             .split_once(NOTE_MARK)
-            .map(|(_, n)| format!("\n说明：{}", n.trim()))
+            .map(|(_, n)| tf!("\n说明：{}", "\nNote: {}", n.trim()))
             .unwrap_or_default();
-        return Some(format!("计划草稿「{title}」等你审。{note}"));
+        return Some(tf!(
+            "计划草稿「{title}」等你审。{note}",
+            "Plan draft “{title}” waits for your review.{note}"
+        ));
     }
     None
 }
@@ -95,13 +100,25 @@ pub fn person_text(a: &Ask) -> Option<String> {
 /// What became of a run that was going when Captain stopped (`runs/service.rs` recovery).
 fn interrupted(b: &str) -> &'static str {
     if b.contains("safe mode") {
-        "captaind 连续崩溃，进了安全模式，这个任务的 agent 没有被接着跑。查清崩溃原因后重启 captaind。"
+        t!(
+            "captaind 连续崩溃，进了安全模式，这个任务的 agent 没有被接着跑。查清崩溃原因后重启 captaind。",
+            "captaind crashed repeatedly and went into safe mode; this task's agent was not resumed. Find the cause of the crashes, then restart captaind."
+        )
     } else if b.contains("resuming it failed") || b.contains("cannot be resumed") {
-        "captaind 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。"
+        t!(
+            "captaind 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
+            "This task's agent was working when captaind restarted and could not be resumed. Start it again."
+        )
     } else if b.contains("background processes are gone") {
-        "captaind 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。"
+        t!(
+            "captaind 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
+            "This task's agent was running something in the background when captaind restarted. The session is back, but the background processes are gone; check whether they need to run again."
+        )
     } else {
-        "captaind 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。"
+        t!(
+            "captaind 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
+            "This task's agent was working when captaind restarted. The session is back and running, but that step may not have finished; check the result."
+        )
     }
 }
 

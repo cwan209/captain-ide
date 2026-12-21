@@ -2,6 +2,7 @@
 //! verdict is a success; failures read as caution, never as "needs you" (red is for that).
 
 use super::model::{DiffStat, TrialView, Variant, Verify};
+use crate::{t, tf};
 
 /// How a label should look; the view maps it to the app's tone tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,15 +32,15 @@ pub fn verifying(v: &Variant) -> bool {
 #[must_use]
 pub fn outcome_label(v: &Variant) -> (&'static str, Look) {
     if verifying(v) {
-        return ("跑完/验收中…", Look::Plain);
+        return (t!("跑完/验收中…", "Finished/in acceptance…"), Look::Plain);
     }
     match v.outcome.as_str() {
-        "running" => ("运行中", Look::Plain),
-        "finished" => ("完成", Look::Plain),
-        "failed" => ("失败", Look::Caution),
-        "over_budget" => ("超预算", Look::Caution),
-        "stopped" => ("已停", Look::Dim),
-        "asked" => ("等你", Look::Caution),
+        "running" => (t!("运行中", "Running"), Look::Plain),
+        "finished" => (t!("完成", "Done"), Look::Plain),
+        "failed" => (t!("失败", "Failed"), Look::Caution),
+        "over_budget" => (t!("超预算", "Over budget"), Look::Caution),
+        "stopped" => (t!("已停", "Stopped"), Look::Dim),
+        "asked" => (t!("等你", "Needs you"), Look::Caution),
         _ => ("—", Look::Dim),
     }
 }
@@ -47,10 +48,10 @@ pub fn outcome_label(v: &Variant) -> (&'static str, Look) {
 #[must_use]
 pub fn state_label(s: &str) -> &'static str {
     match s {
-        "running" => "运行中",
-        "done" => "跑完了，待选",
-        "stopped" => "已停",
-        "picked" => "已选",
+        "running" => t!("运行中", "Running"),
+        "done" => t!("跑完了，待选", "Finished, pick one"),
+        "stopped" => t!("已停", "Stopped"),
+        "picked" => t!("已选", "Picked"),
         _ => "—",
     }
 }
@@ -62,16 +63,16 @@ pub fn verdict_label(v: Option<&Verify>) -> (String, Look) {
         return ("—".into(), Look::Dim);
     };
     if v.commands.as_deref() == Some("fail") {
-        return ("命令挂".into(), Look::Caution);
+        return (t!("命令挂", "Command failed").into(), Look::Caution);
     }
     let count = match (v.passed, v.total) {
         (Some(p), Some(t)) => format!(" {p}/{t}"),
         _ => String::new(),
     };
     match v.verdict.as_deref() {
-        Some("pass") => (format!("通过{count}"), Look::Success),
-        Some("partial") => (format!("部分{count}"), Look::Caution),
-        Some("fail") => (format!("不过{count}"), Look::Caution),
+        Some("pass") => (tf!("通过{count}", "Pass{count}"), Look::Success),
+        Some("partial") => (tf!("部分{count}", "Partial{count}"), Look::Caution),
+        Some("fail") => (tf!("不过{count}", "Fail{count}"), Look::Caution),
         _ => ("—".into(), Look::Dim),
     }
 }
@@ -95,7 +96,10 @@ pub fn cost_label(v: &Variant) -> (String, Look) {
         return ("—".into(), Look::Dim);
     };
     match v.cap_usd.filter(|_| v.over_cap) {
-        Some(cap) => (format!("{} / 上限 {} ⚠", usd(c), usd(cap)), Look::Caution),
+        Some(cap) => (
+            tf!("{} / 上限 {} ⚠", "{} / cap {} ⚠", usd(c), usd(cap)),
+            Look::Caution,
+        ),
         None => (usd(c), Look::Plain),
     }
 }
@@ -121,7 +125,15 @@ pub fn duration(sec: Option<f64>) -> String {
 pub fn diff_label(d: Option<&DiffStat>) -> String {
     d.map_or_else(
         || "—".into(),
-        |d| format!("{} 个文件 +{} −{}", d.files, d.insertions, d.deletions),
+        |d| {
+            tf!(
+                "{} 个文件 +{} −{}",
+                "{} files +{} −{}",
+                d.files,
+                d.insertions,
+                d.deletions
+            )
+        },
     )
 }
 

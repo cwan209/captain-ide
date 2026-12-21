@@ -2,6 +2,7 @@
 //! answered, from `captain.history`. Captain's terminal also shows its skill text, the English
 //! frames around worker messages and every tool call; those stay in the terminal view.
 
+use crate::t;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -13,9 +14,9 @@ pub enum Who {
 
 impl Who {
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::You => "你",
+            Self::You => t!("你", "You"),
             Self::Captain => "Captain",
         }
     }
