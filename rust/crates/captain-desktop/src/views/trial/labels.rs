@@ -168,3 +168,36 @@ pub fn best(t: &TrialView) -> Option<u32> {
         })
         .map(|v| v.variant)
 }
+
+/// The longest verifier summary a card shows; the rest is cut with an ellipsis.
+const SUMMARY_CHARS: usize = 120;
+
+/// A verifier summary as one card line: terminal colour codes dropped, the first non-empty
+/// line, cut at [`SUMMARY_CHARS`]. Verifiers paste command output, colours included.
+#[must_use]
+pub fn summary_line(text: &str) -> Option<String> {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                // A CSI sequence ends at its first letter.
+                for d in chars.by_ref() {
+                    if d.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        plain.push(c);
+    }
+    let line = plain.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let more = plain.trim().len() > line.len();
+    let mut out: String = line.chars().take(SUMMARY_CHARS).collect();
+    if more || line.chars().count() > SUMMARY_CHARS {
+        out.push('…');
+    }
+    Some(out)
+}

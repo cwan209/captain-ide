@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use super::labels::{
-    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, usd,
+    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, summary_line, usd,
     variant_verdict_label, verifying,
 };
 use super::model::{TrialView, Variant};
@@ -24,6 +24,8 @@ use crate::{t, tf};
 
 /// Narrow enough for four cards beside a terminal-width pane; more wrap to the next row.
 pub(super) const CARD_MIN_W: f32 = 220.0;
+/// Wide enough for "Branch" and "Commit" in English without wrapping.
+const FACT_LABEL_W: f32 = 56.0;
 
 pub(super) fn tone(l: Look) -> Tone {
     match l {
@@ -47,7 +49,7 @@ pub(super) fn fact(label: &'static str, value: String, look: Look, cx: &App) -> 
         .text_sm()
         .child(
             div()
-                .w(px(40.0))
+                .w(px(FACT_LABEL_W))
                 .flex_none()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(label),
@@ -188,8 +190,8 @@ impl TrialPage {
         let reason = v
             .verify
             .as_ref()
-            .and_then(|x| x.summary.clone())
-            .filter(|x| !x.is_empty());
+            .and_then(|x| x.summary.as_deref())
+            .and_then(summary_line);
         let tag = if picked {
             t!("★ 已选", "★ Picked")
         } else if suggested {
@@ -238,6 +240,7 @@ impl TrialPage {
             )
             .children(reason.map(|r| muted(r, cx).into_any_element()))
             .child(facts(v, cost, cl, cx))
+            .child(div().flex_1())
             .child(
                 h_flex()
                     .gap_2()
@@ -288,8 +291,8 @@ impl TrialPage {
                 "Tick Compare on one card to see its changes, on two to see how they differ."
             ),
             [_] => t!(
-                "再勾一个，看两份改动的差别。",
-                "Tick another to see how the two differ."
+                "改动在卡片下面；再勾一个，看两份改动的差别。",
+                "The changes are below the cards; tick another to see how the two differ."
             ),
             _ => t!(
                 "再勾第三个会换掉先勾的那个。",
@@ -318,7 +321,7 @@ impl TrialPage {
                     .child(div().flex_1())
                     .child(muted(compare_hint, cx)),
             )
-            .child(h_flex().flex_wrap().gap_3().items_start().children(cards))
+            .child(h_flex().flex_wrap().gap_3().items_stretch().children(cards))
             .when(t.state == "running", |d| {
                 d.child(
                     h_flex().child(
