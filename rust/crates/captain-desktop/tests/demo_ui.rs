@@ -85,7 +85,14 @@ fn commenting_without_a_selection_says_what_to_do(cx: &mut TestAppContext) {
     let (handle, _) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.right_click("plan-doc", cx);
+        // On the prose at the top: the task table below has its own menu.
+        window.click_with_options(
+            "plan-doc",
+            gpui_kit::test::ClickOptions::new()
+                .with_offset(gpui_kit::point(gpui_kit::px(40.), gpui_kit::px(40.)))
+                .with_button(MouseButton::Right),
+            cx,
+        );
     })
     .unwrap();
     cx.update_window(handle.into(), |_, window, cx| {
@@ -106,7 +113,7 @@ fn commenting_without_a_selection_says_what_to_do(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_plan_tab_shows_the_review_bar_and_tree(cx: &mut TestAppContext) {
+fn the_plan_tab_shows_the_review_bar_and_task_table(cx: &mut TestAppContext) {
     let (handle, _) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -116,7 +123,7 @@ fn the_plan_tab_shows_the_review_bar_and_tree(cx: &mut TestAppContext) {
             .unwrap_or_default()
             .to_owned();
         assert!(bar.starts_with("计划等你批准 · 3 个子任务"), "{bar}");
-        assert!(window.find_by_label("client 层加指数退避").visible());
+        assert!(window.find_by_label("1 client 层加指数退避").visible());
     })
     .unwrap();
 }

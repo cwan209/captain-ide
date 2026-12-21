@@ -1,5 +1,5 @@
 //! Plan review (DESKTOP-PLAN §5 G2, line R): PLAN.md with inline comment threads, the approve bar,
-//! and the plan tree. The spec is the TUI plan tab (`captain-cli` `panel/task/{plan,plandata,
+//! and the task table. The spec is the TUI plan tab (`captain-cli` `panel/task/{plan,plandata,
 //! planfetch,review,comments}.rs`); its logic is ported here because the desktop may not depend on
 //! `captain-cli`.
 
@@ -17,8 +17,6 @@ mod bar;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod comments;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-mod outline;
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use page::PlanPage;
@@ -31,4 +29,4 @@ mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
-mod tree_tests;
+mod table_tests;

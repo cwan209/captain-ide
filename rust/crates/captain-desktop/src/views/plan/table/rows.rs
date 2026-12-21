@@ -1,7 +1,7 @@
 //! What each row of the task table shows: the tree below the root in its stored order, numbered as
 //! PLAN.md numbers it (`1`, `1.2`), with plan-time facts only (#162).
 
-use super::super::data::{Inherited, PlanData, PlanNode};
+use super::super::data::{Inherited, PlanData, PlanDoc, PlanNode};
 use crate::{t, tf};
 
 /// One done-when line: `prefix` is the list marker it was written with (`- `, `1. `), kept when
@@ -158,11 +158,39 @@ fn cells(n: &PlanNode, from: &Inherited, default_model: Option<&str>) -> (Cell, 
             own: false,
         },
         _ => Cell {
-            text: t!("默认", "default").into(),
+            text: t!("强度默认", "default effort").into(),
             own: false,
         },
     };
     (model, effort)
+}
+
+/// Cut PLAN.md before `## Tasks` (the last `## ` heading before the first subtask): the table shows the subtasks, so the page keeps the root's
+/// title, brief, done-when and the plan prose. Sections past the cut go with it.
+pub fn prose_only(doc: &mut PlanDoc, root: &str) {
+    let Some(first) = doc
+        .sections
+        .iter()
+        .filter(|s| s.task_id != root)
+        .map(|s| s.line)
+        .min()
+    else {
+        return;
+    };
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(doc.markdown.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let Some(cut) = (0..first.min(starts.len()))
+        .rev()
+        // Core writes `## Tasks`; any level-2 heading right before the first subtask is that one.
+        .find(|&l| doc.markdown[starts[l]..].starts_with("## "))
+    else {
+        return;
+    };
+    let keep = doc.markdown[..starts[cut]].trim_end().len();
+    doc.markdown.truncate(keep);
+    doc.markdown.push('\n');
+    doc.sections.retain(|s| s.line < cut);
 }
 
 /// The acceptance field one line per check, blank lines dropped.
