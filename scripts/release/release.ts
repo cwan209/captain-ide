@@ -163,6 +163,9 @@ if (values.publish) {
       'create',
       tag,
       ...assets,
+      // The tag names the commit that was built, not whatever main is by now.
+      '--target',
+      execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim(),
       '--title',
       `Captain ${tag}`,
       '--notes',
