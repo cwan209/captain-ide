@@ -17,6 +17,7 @@ use serde_json::json;
 
 use super::chat::{self, Line, Who};
 use super::title::{State, empty_text, title};
+use super::trust;
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::model::Data;
@@ -190,6 +191,43 @@ impl CaptainPanel {
             .into_any_element()
     }
 
+    /// Captain held at Claude's trust check: the card, with its yes one click away.
+    fn trust_view(ask: &crate::store::model::Ask, cx: &Context<Self>) -> AnyElement {
+        let text = trust::trust_text(ask);
+        let ask = ask.clone();
+        v_flex()
+            .id("captain-trust")
+            .test_support()
+            .aria_label(SharedString::from(text.clone()))
+            .flex_1()
+            .p_3()
+            .gap_3()
+            .child(div().text_sm().child(text))
+            .child(
+                Button::new("captain-trust-yes")
+                    .primary()
+                    .label(t!("信任这个文件夹", "Trust this folder"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let (method, params) = trust::answer(&ask);
+                        let task =
+                            this.store
+                                .read(cx)
+                                .call(method, &params, &CallOptions::default(), cx);
+                        cx.spawn(async move |this, cx| {
+                            let reply = task.await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.notice = reply.err().map(|e| {
+                                    (failed(t!("信任工作区", "Trust the workspace"), &e), true)
+                                });
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    })),
+            )
+            .into_any_element()
+    }
+
     fn sync_pane(&mut self, cx: &mut Context<Self>) {
         let run = captain_run(self.store.read(cx).data());
         if self.pane.as_ref().map(|(r, _)| r) == run.as_ref() {
@@ -217,10 +255,8 @@ impl CaptainPanel {
             return;
         }
         // A live Captain gets the words in its terminal; with none, captain.send starts one.
-        let (method, params) = match captain_run(self.store.read(cx).data()) {
-            Some(run) => ("run.send", json!({"id": run, "text": text})),
-            None => ("captain.send", json!({"text": text})),
-        };
+        let d = self.store.read(cx).data();
+        let (method, params) = trust::route(d, captain_run(d), &text);
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         let task = self
             .store
@@ -256,17 +292,29 @@ fn wide_label(wide: bool) -> &'static str {
     }
 }
 
+/// `Captain ◐ 在忙`; held at Claude's trust check it says what it waits for instead.
+fn heading(state: State, held: bool) -> String {
+    let state = match state {
+        _ if held => t!(
+            "⚠ 等你信任工作区",
+            "⚠ Waiting for you to trust the workspace"
+        ),
+        State::Busy => t!("◐ 在忙", "◐ Busy"),
+        State::Idle => t!("○ 空闲", "○ Idle"),
+        State::Off => t!("· 未启动", "· Not started"),
+    };
+    format!("Captain {state}")
+}
+
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = title(self.store.read(cx).data().captain.as_ref());
-        let state = match t.state {
-            State::Busy => t!("◐ 在忙", "◐ Busy"),
-            State::Idle => t!("○ 空闲", "○ Idle"),
-            State::Off => t!("· 未启动", "· Not started"),
-        };
-        let heading = format!("Captain {state}");
+        let held = trust::trust_ask(self.store.read(cx).data()).cloned();
+        let heading = heading(t.state, held.is_some());
         let empty = empty_text(self.store.read(cx).data());
-        let body = if self.terminal {
+        let body = if let Some(ask) = held {
+            Self::trust_view(&ask, cx)
+        } else if self.terminal {
             self.pane.as_ref().map_or_else(
                 || {
                     div()

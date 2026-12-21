@@ -10,7 +10,7 @@ use crate::{t, tf};
 /// The tail a person's note follows in a plan review body (`NOTE_MARK` in `plans/reviews.rs`).
 const NOTE_MARK: &str = "\n---\n";
 /// The daemon's workspace trust card (`captain/service/trust_ask.rs`, #393).
-const TRUST_WS: &str = "Claude has not been trusted in the workspace ";
+pub const TRUST_WS: &str = "Claude has not been trusted in the workspace ";
 /// Both wordings of the void ask: "so its verdict is void." (until #378) and "so the verdict is
 /// void." (verify/service.rs since #378, which also blames the verifier or the worker).
 const VOID: &str = "verdict is void.";

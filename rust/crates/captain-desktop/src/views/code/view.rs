@@ -212,45 +212,7 @@ impl CodeView {
             _ => None,
         };
         let rows = self.rows().into_iter().enumerate().map(|(i, row)| {
-            let (label, meta, path, pending): (String, String, Option<String>, Option<String>) =
-                match row {
-                    Row::File {
-                        path,
-                        label,
-                        status,
-                        counts,
-                        overlap,
-                        ..
-                    } => {
-                        let mark = if plain {
-                            String::new()
-                        } else {
-                            format!("{} ", status.letter())
-                        };
-                        let meta = if overlap {
-                            tf!(
-                                "{counts} · 两个子任务都改了",
-                                "{counts} · both subtasks changed it"
-                            )
-                        } else {
-                            counts
-                        };
-                        (format!("{mark}{label}"), meta, Some(path), None)
-                    }
-                    Row::Pending {
-                        task_id,
-                        title,
-                        files,
-                    } => (
-                        format!("⏳ {title}"),
-                        tf!(
-                            "还没合并 · {files} 个文件",
-                            "Not merged yet · {files} files"
-                        ),
-                        None,
-                        Some(task_id),
-                    ),
-                };
+            let (label, meta, path, pending) = row_parts(row, plain);
             let selected = path.is_some() && path == open;
             let label: SharedString = label.into();
             div()
@@ -429,4 +391,47 @@ fn no_repo_note() -> String {
         "This task has no repo and no diff: below are the files in its folder"
     )
     .to_owned()
+}
+
+/// A file row's label and counts, with the path it opens; a subtask not merged yet gives the task
+/// it goes to instead.
+fn row_parts(row: Row, plain: bool) -> (String, String, Option<String>, Option<String>) {
+    match row {
+        Row::File {
+            path,
+            label,
+            status,
+            counts,
+            overlap,
+            ..
+        } => {
+            let mark = if plain {
+                String::new()
+            } else {
+                format!("{} ", status.letter())
+            };
+            let meta = if overlap {
+                tf!(
+                    "{counts} · 两个子任务都改了",
+                    "{counts} · both subtasks changed it"
+                )
+            } else {
+                counts
+            };
+            (format!("{mark}{label}"), meta, Some(path), None)
+        }
+        Row::Pending {
+            task_id,
+            title,
+            files,
+        } => (
+            format!("⏳ {title}"),
+            tf!(
+                "还没合并 · {files} 个文件",
+                "Not merged yet · {files} files"
+            ),
+            None,
+            Some(task_id),
+        ),
+    }
 }
