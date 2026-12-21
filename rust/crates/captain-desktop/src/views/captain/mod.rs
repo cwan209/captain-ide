@@ -3,6 +3,7 @@
 
 pub mod chat;
 pub mod title;
+pub mod trust;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;

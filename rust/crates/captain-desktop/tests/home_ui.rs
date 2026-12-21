@@ -162,6 +162,57 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_some()));
 }
 
+#[gpui_kit::test]
+fn captain_held_at_the_trust_check_shows_the_card_in_its_panel(cx: &mut TestAppContext) {
+    use captain_desktop::store::model::{Ask, Captain, CaptainRun, Run};
+    let mut data = support::sample();
+    data.captain = Some(Captain {
+        mode: "terminal".into(),
+        run: Some(CaptainRun {
+            state: "queued".into(),
+            ..CaptainRun::default()
+        }),
+        pending_turns: 1,
+        ..Captain::default()
+    });
+    data.runs.insert(
+        "r_cap".into(),
+        Run {
+            id: "r_cap".into(),
+            role: "captain".into(),
+            ..Run::default()
+        },
+    );
+    data.loose_asks.push(Ask {
+        id: "a_trust".into(),
+        kind: "stuck".into(),
+        body: "Claude has not been trusted in the workspace /w/repos, so Captain cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".".into(),
+        state: "open".into(),
+        route_to: "user".into(),
+        ..Ask::default()
+    });
+    let app = support::open(cx, data);
+    app.window(cx, |w, _| {
+        let title = w
+            .find("captain-title")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(title.starts_with("Captain ⚠ 等你信任工作区"), "{title}");
+        let card = w
+            .find("captain-trust")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(card.contains("/w/repos"), "{card}");
+    });
+    app.window(cx, |w, cx| w.click("captain-trust-yes", cx));
+    let calls = app.calls(cx);
+    let answer = calls.iter().find(|c| c.method == "ask.answer").unwrap();
+    assert_eq!(answer.params["id"], "a_trust");
+    assert_eq!(answer.params["text"], "trust");
+}
+
 /// Captain's run as it reports its own status (OSC 7501).
 fn captain_status(
     cx: &mut TestAppContext,
