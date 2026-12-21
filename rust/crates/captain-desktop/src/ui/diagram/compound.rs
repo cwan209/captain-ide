@@ -93,7 +93,8 @@ fn level(
         let (Some(a), Some(b)) = (a, b) else {
             continue;
         };
-        if a == b && e.from != e.to {
+        // Within one child group (a self-loop on a member too), the group's own level draws it.
+        if a == b && (e.from != e.to || !matches!(items[a], Item::Node(_))) {
             continue;
         }
         lg.edges.push(Edge {

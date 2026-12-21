@@ -161,3 +161,34 @@ fn frames_never_cover_boxes_outside_them() {
     assert!(end.1 >= store.y - 0.01 && end.1 <= store.bottom() + 0.01);
     inside(&p);
 }
+
+#[test]
+fn a_labelled_self_loop_keeps_clear_of_its_neighbours() {
+    for dir in ["TD", "LR", "RL", "BT"] {
+        let (_, p) = place(&format!(
+            "flowchart {dir}\nsrc --> http & member\nhttp -->|转发到归属节点| http\nsubgraph node [每个节点]\nhttp\nmember\nend\n"
+        ));
+        let label = p.labels[2].expect("the loop's label is placed");
+        for (i, n) in p.nodes.iter().enumerate() {
+            assert!(
+                !overlaps(n, &label),
+                "{dir}: label {label:?} covers box {i} {n:?}"
+            );
+        }
+        let frame = p.groups[0];
+        assert!(
+            label.x >= frame.x
+                && label.right() <= frame.right()
+                && label.bottom() <= frame.bottom(),
+            "{dir}: label {label:?} leaves the frame {frame:?}"
+        );
+        // The loop itself stays out of the neighbour's box.
+        let member = p.nodes[2];
+        for &(x, y) in &p.routes[2] {
+            assert!(
+                !(x > member.x && x < member.right() && y > member.y && y < member.bottom()),
+                "{dir}: loop point {x},{y} inside {member:?}"
+            );
+        }
+    }
+}
