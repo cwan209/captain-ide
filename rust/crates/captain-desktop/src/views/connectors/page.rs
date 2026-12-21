@@ -50,6 +50,8 @@ pub struct Page {
     pub pending: Option<Pending>,
     /// The last outcome; `true` = it failed.
     pub notice: Option<(String, bool)>,
+    /// The row whose whole allow-list is shown; the others show one line.
+    pub tools_open: Option<String>,
     /// The call in flight, to read its answer.
     sent: Option<Act>,
 }
@@ -59,6 +61,15 @@ impl Page {
     pub fn current(&self) -> Option<&Conn> {
         let name = self.selected.as_deref()?;
         self.items.iter().find(|c| c.name == name)
+    }
+
+    /// Shows `name`'s whole allow-list, or folds it back; one row open at a time.
+    pub fn toggle_tools(&mut self, name: &str) {
+        self.tools_open = if self.tools_open.as_deref() == Some(name) {
+            None
+        } else {
+            Some(name.to_owned())
+        };
     }
 
     /// A fresh list. A pending sign-in that is now connected is said once and dropped.
