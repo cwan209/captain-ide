@@ -588,6 +588,12 @@ async function smoke(startedAt: number): Promise<number> {
       claude: values.claude,
       model: values['verifier-model'],
       timeoutMs: 10 * 60_000,
+      env: {
+        ...(R().env['CLAUDE_CONFIG_DIR'] === undefined
+          ? {}
+          : { CLAUDE_CONFIG_DIR: R().env['CLAUDE_CONFIG_DIR'] }),
+        ...claudeTokenEnv(R()),
+      },
     });
   }
   const disputed = verdict.verdicts === null ? [] : disagreements(rec.results, verdict.verdicts);
