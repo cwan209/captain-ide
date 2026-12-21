@@ -207,3 +207,27 @@ fn checking_a_leaf_checks_its_parents_split(cx: &mut TestAppContext) {
     assert_eq!(check.len(), 1, "{check:?}");
     assert_eq!(check[0].params["id"], "t_0001");
 }
+
+#[gpui_kit::test]
+fn letters_typed_in_a_box_are_text_not_menu_keys(cx: &mut TestAppContext) {
+    let (h, _, store) = open_table(cx);
+    act(cx, h, |w, cx| w.click("table-title-t_0003", cx));
+    act(cx, h, |w, cx| {
+        for k in ["c", "m", "d", "a", "shift-s"] {
+            w.press(k, cx);
+        }
+        w.press("enter", cx);
+    });
+    let up = calls(cx, &store, "task.update");
+    assert_eq!(up.len(), 1, "{up:?}");
+    assert_eq!(up[0].params["patch"]["title"], "cmdaS");
+    act(cx, h, |w, cx| w.click("table-add", cx));
+    act(cx, h, |w, cx| {
+        for k in ["c", "s", "shift-c"] {
+            w.press(k, cx);
+        }
+        w.press("enter", cx);
+    });
+    assert_eq!(methods(cx, &store), ["task.update", "task.create"]);
+    assert_eq!(calls(cx, &store, "task.create")[0].params["title"], "csC");
+}

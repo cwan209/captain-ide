@@ -170,12 +170,17 @@ mod attach {
 
     pub trait MenuExt: InteractiveElement + ParentElement + Styled + Sized {
         /// Right-click opens `menu`; its one-key shortcuts work while it is open and while this
-        /// element (or something in it) has focus.
+        /// element (or something in it other than a text box) has focus.
         fn captain_menu(self, menu: Rc<Menu>, pick: Pick) -> ContextMenu<Self> {
             let (keys, keys_pick) = (Rc::clone(&menu), Rc::clone(&pick));
             self.on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 let m = &ev.keystroke.modifiers;
                 if m.control || m.alt || m.platform || m.function {
+                    return;
+                }
+                // A letter typed into a text box inside this element is text, not a shortcut
+                // (Mac mini 12/21: `c` in a task title opened the comment box, `d` asked to delete).
+                if window.context_stack().iter().any(|c| c.contains("Input")) {
                     return;
                 }
                 if let Some(item) = keys.by_key(&ev.keystroke.key) {
