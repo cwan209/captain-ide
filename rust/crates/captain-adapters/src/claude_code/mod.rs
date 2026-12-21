@@ -183,6 +183,17 @@ impl Adapter for ClaudeCode {
                 .is_some_and(gh_read::only_reads)
     }
 
+    fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
+        let input = payload.get("tool_input");
+        let tool = payload.get("tool_name")?.as_str()?;
+        if signal != "PermissionRequest" || !approval::is_outside_sandbox(tool, input) {
+            return None;
+        }
+        let command = input?.get("command")?.as_str()?;
+        let cwd = payload.get("cwd").and_then(|c| c.as_str()).unwrap_or("");
+        Some(format!("{cwd}\0{command}"))
+    }
+
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         // PermissionRequest decision control (code.claude.com/docs/en/hooks).
         let d = if decision.allow {

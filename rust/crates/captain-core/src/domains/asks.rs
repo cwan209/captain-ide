@@ -110,7 +110,21 @@ pub struct DecideParams {
     pub decision: Decision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Scope>,
 }
+
+/// How far an allow reaches (1.39.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    Once,
+    /// This exact command again, for the rest of the task.
+    Task,
+}
+
+/// The recorded answer of an allow with [`Scope::Task`].
+pub const ALLOWED_FOR_TASK: &str = "allow: this exact command, for the rest of the task";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -341,6 +355,7 @@ impl Core {
                 .hint("answer it with ask.answer"));
             }
             let text = match (p.decision, p.message.as_deref()) {
+                (Decision::Allow, _) if p.scope == Some(Scope::Task) => ALLOWED_FOR_TASK.to_owned(),
                 (Decision::Allow, _) => "allow".to_owned(),
                 (Decision::Deny, None | Some("")) => "deny".to_owned(),
                 (Decision::Deny, Some(m)) => format!("deny: {m}"),

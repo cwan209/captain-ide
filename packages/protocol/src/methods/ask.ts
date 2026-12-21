@@ -85,6 +85,11 @@ export const askMethods = defineMethods('ask', {
       decision: z.enum(['allow', 'deny']),
       /** Told to the agent with a denial. */
       message: z.string().max(2000).optional(),
+      /**
+       * With allow (1.39.0): `task` also allows this exact command, in the same directory, for the
+       * rest of the task. Only for a command that asks to leave the sandbox. Default `once`.
+       */
+      scope: z.enum(['once', 'task']).optional(),
     }),
     result: z.object({ ask: AskSchema }),
     mutates: true,
@@ -94,6 +99,7 @@ export const askMethods = defineMethods('ask', {
       positional: ['id'],
       examples: [
         'capi ask decide a_13ef --decision allow',
+        'capi ask decide a_13ef --decision allow --scope task',
         'capi ask decide a_13ef --decision deny --message "use the test database"',
       ],
     },

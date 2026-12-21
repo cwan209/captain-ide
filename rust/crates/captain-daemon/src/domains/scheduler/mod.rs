@@ -752,6 +752,7 @@ mod tests {
             id: ask,
             decision: captain_core::domains::asks::Decision::Deny,
             message: Some("not outside".into()),
+            scope: None,
         };
         h.store
             .command_as("user", |c, ctx| c.ask_decide(ctx, &d))
