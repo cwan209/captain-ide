@@ -1,5 +1,5 @@
 //! Headless test of light/dark: dark with no saved choice, the 显示 menu switches every window's
-//! theme and keeps the choice for the next start.
+//! theme (code colours included) and keeps the choice for the next start.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -17,12 +17,16 @@ fn dark_by_default_and_the_menu_switches_and_remembers(cx: &mut TestAppContext) 
         appearance::install(file.clone(), cx);
         shell::install(cx);
     });
-    cx.update(|cx| assert!(cx.theme().is_dark()));
+    cx.update(|cx| {
+        assert!(cx.theme().is_dark());
+        assert!(cx.theme().highlight_theme.appearance.is_dark());
+    });
 
     cx.update(|cx| cx.dispatch_action(&LightMode));
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(!cx.theme().is_dark());
+        assert!(!cx.theme().highlight_theme.appearance.is_dark());
         assert_eq!(appearance::current(cx), Appearance::Light);
     });
     assert_eq!(appearance::load(&file), Appearance::Light);
