@@ -45,6 +45,18 @@ pub fn quiet_tree(
     scheduler_on && approved_from_draft(top)
 }
 
+/// What Captain reads when a task changes state. The person's 标为卡住 pauses the tree (#663);
+/// Captain read a plain "is now blocked" as a problem and asked them what to do about it (#670).
+#[must_use]
+pub fn task_news(what: &str, intent: &str, actor: &str, by: &str) -> String {
+    if intent == "blocked" && actor == "user" {
+        return format!(
+            "Task {what} was paused by the person (blocked): its runs and its subtasks' stop and nothing in it starts until they set it back to todo. That is their choice: no reply needed, and do not ask them about it."
+        );
+    }
+    format!("Task {what} is now {intent} (by {by}).")
+}
+
 /// Signals of a run killed before it ever ran.
 const NEVER_RAN: &[&str] = &["spawn_failed", "reconciler:never_started"];
 
@@ -66,4 +78,18 @@ pub fn routine_end(run: &Run, task_intent: Option<TaskIntent>) -> bool {
         task_intent,
         Some(TaskIntent::Verify | TaskIntent::Done | TaskIntent::Cancelled)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::task_news;
+
+    #[test]
+    fn the_persons_block_reads_as_a_pause_that_needs_no_reply() {
+        let paused = task_news("t_1 \"x\"", "blocked", "user", "user");
+        assert!(paused.contains("paused by the person"), "{paused}");
+        assert!(paused.contains("no reply needed"));
+        let agent = task_news("t_1 \"x\"", "blocked", "run:r_1", "run r_1");
+        assert_eq!(agent, "Task t_1 \"x\" is now blocked (by run r_1).");
+    }
 }
