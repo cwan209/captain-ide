@@ -10,7 +10,7 @@ use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, KeyDownEvent, MouseUpEvent, Pixels, Point, SharedString,
+    Anchor, AnyElement, Bounds, Context, KeyDownEvent, MouseUpEvent, Pixels, Point, SharedString,
     TestSupportExt as _, Window, anchored, deferred, div, point, px,
 };
 
@@ -92,7 +92,11 @@ impl PlanPage {
         self.pop_at = at;
         self.drafting = d;
         self.notice = None;
-        self.pop_input.update(cx, |s, cx| s.focus(window, cx));
+        // After the click that opened it is done: the document takes focus on that same click,
+        // and typing or Esc went nowhere (Mac mini check of #728).
+        cx.defer_in(window, |p, window, cx| {
+            p.pop_input.update(cx, |s, cx| s.focus(window, cx));
+        });
         cx.notify();
     }
 
@@ -137,8 +141,9 @@ impl PlanPage {
         }
     }
 
-    /// Under the end of the words, so the box never covers what it is about.
-    fn pop_point(&self, cx: &Context<Self>) -> Point<Pixels> {
+    /// The row the words end on, to sit the box under (or over, near the window's bottom), so it
+    /// never covers what it is about; else where the click was.
+    fn pop_place(&self, cx: &Context<Self>) -> Result<Bounds<Pixels>, Point<Pixels>> {
         let end = match &self.pop {
             Some(Pop::New(r)) => Some(r.end),
             Some(Pop::Thread(id)) => cards(&self.data)
@@ -152,9 +157,10 @@ impl PlanPage {
         end.and_then(|e| {
             doc.bounds_for_source_offset(self.labels.to_shown(e), CaretAffinity::Upstream)
         })
-        .map(|b| point(b.left(), b.bottom() + px(6.)))
-        .or(self.pop_at)
-        .unwrap_or_else(|| doc.bounds().origin + point(px(24.), px(24.)))
+        .ok_or_else(|| {
+            self.pop_at
+                .unwrap_or_else(|| doc.bounds().origin + point(px(24.), px(24.)))
+        })
     }
 
     pub(super) fn popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -163,7 +169,7 @@ impl PlanPage {
             Pop::Thread(id) => Some(cards(&self.data).into_iter().find(|c| &c.id == id)?),
             Pop::New(_) => None,
         };
-        let at = self.pop_point(cx);
+        let place = self.pop_place(cx);
         let quote = match (&pop, &card) {
             (_, Some(c)) => c.quote.clone(),
             (Pop::New(r), None) => self
@@ -210,10 +216,16 @@ impl PlanPage {
             .children(self.notice_line(cx));
         Some(
             deferred(
-                anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(body),
+                match place {
+                    // Real user report: near the window's bottom the box was pushed up over
+                    // the commented line. Attached to the row, it flips above it instead.
+                    Ok(row) => anchored()
+                        .attach(row, Anchor::BottomLeft)
+                        .offset(point(px(0.), px(6.))),
+                    Err(at) => anchored().position(at),
+                }
+                .snap_to_window_with_margin(px(8.))
+                .child(body),
             )
             .with_priority(1)
             .into_any_element(),

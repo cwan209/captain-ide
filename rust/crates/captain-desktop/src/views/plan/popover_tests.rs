@@ -142,6 +142,10 @@ fn clicking_highlighted_words_opens_the_thread_with_replies(cx: &mut TestAppCont
             answer.bounds().top() > mine.top(),
             "Captain's reply sits under mine"
         );
+    })
+    .unwrap();
+    // The reply box takes focus once the click is done.
+    cx.update_window(handle.into(), |_, window, cx| {
         window.input("好，谢谢", cx);
         window.click("plan-pop-send", cx);
     })
@@ -168,6 +172,9 @@ fn escape_closes_and_resolve_resolves(cx: &mut TestAppContext) {
             window.find("plan-pop").visible(),
             "a card opens its thread too"
         );
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
         window.press("escape", cx);
     })
     .unwrap();
@@ -194,4 +201,86 @@ fn a_drag_over_highlighted_words_comments_instead_of_opening_the_thread(cx: &mut
     .unwrap();
     let pop = cx.update(|cx| page.read(cx).pop.clone());
     assert!(matches!(pop, Some(super::popover::Pop::New(_))), "{pop:?}");
+}
+
+#[gpui_kit::test]
+fn clicking_highlighted_words_puts_the_cursor_in_the_reply_box(cx: &mut TestAppContext) {
+    let (handle, page, _) = with_thread(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, to) = quote_points(&page, window, cx);
+        let mid = point((from.x + to.x) / 2., from.y);
+        window.pointer_down(mid, MouseButton::Left, cx);
+        window.pointer_up(mid, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let input = page.read(cx).pop_input.clone();
+        assert!(
+            gpui_kit::Focusable::focus_handle(input.read(cx), cx).is_focused(window),
+            "typing goes into the reply box right away"
+        );
+    })
+    .unwrap();
+}
+
+/// Mac mini check of #728: near the window's bottom the box was pushed up over the words.
+#[gpui_kit::test]
+fn near_the_bottom_the_box_opens_above_the_words(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let lead = "前面的话。\n\n".repeat(11);
+    let prose = format!("{lead}先做后端，重试三次再报错");
+    let mut d = plan();
+    let doc = d.doc.as_mut().unwrap();
+    doc.markdown = doc.markdown.replace("先做后端，重试三次再报错", &prose);
+    doc.plan.as_mut().unwrap().prose.clone_from(&prose);
+    let extra = lead.lines().count();
+    doc.sections[2].line += extra;
+    let start = lead.encode_utf16().count() + 5;
+    d.threads = vec![Thread {
+        id: "th_1".into(),
+        task_id: "t_0001".into(),
+        field: Field::PlanProse,
+        quote: MD_QUOTE.into(),
+        anchor: Some(Anchor {
+            start,
+            end: start + 4,
+        }),
+        label: None,
+        state: "open".into(),
+        comments: (0..4)
+            .map(|i| {
+                comment(
+                    &format!("c_{i}"),
+                    "user",
+                    "这一段要再想想，失败时到底怎么办",
+                )
+            })
+            .collect(),
+    }];
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, to) = quote_points(&page, window, cx);
+        let height = window.viewport_size().height;
+        assert!(
+            from.y > height * 0.6,
+            "the words sit low: {from:?} in {height:?}"
+        );
+        let mid = point((from.x + to.x) / 2., from.y);
+        window.pointer_down(mid, MouseButton::Left, cx);
+        window.pointer_up(mid, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, _) = quote_points(&page, window, cx);
+        let pop = window.find("plan-pop").bounds();
+        assert!(
+            pop.bottom() <= from.y - px(4.),
+            "the box {pop:?} is above the words at {from:?}, not over them"
+        );
+    })
+    .unwrap();
 }
