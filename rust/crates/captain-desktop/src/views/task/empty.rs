@@ -12,6 +12,7 @@ use serde_json::json;
 use super::menu::calls::Call;
 use crate::store::model::{Data, Node};
 use crate::ui::tone::Tone;
+use crate::views::captain::trust::trust_ask;
 use crate::views::captain::view::captain_run;
 
 /// What the column says.
@@ -43,7 +44,9 @@ pub fn plan_request(data: &Data, root: &Node) -> Call {
         "请给任务「{}」（{}）做计划：写进它的计划页，需要拆就拆成子任务，写好后交给我在「等你」里审。",
         root.title, root.id
     );
-    match captain_run(data) {
+    // Held at Claude's trust check, run.send to the held run was lost: captain.send keeps it.
+    let live = captain_run(data).filter(|_| trust_ask(data).is_none());
+    match live {
         Some(run) => Call::new(
             "run.send",
             json!({"id": run, "text": text}),
@@ -108,5 +111,46 @@ pub fn view(
             .text_color(muted)
             .child("还没有运行：右键任务 → 启动运行")
             .into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::model::{Ask, Run};
+
+    #[test]
+    fn a_plan_request_to_captain_held_at_trust_waits_for_it() {
+        let root = Node {
+            id: "t_1".into(),
+            title: "改 README".into(),
+            ..Node::default()
+        };
+        let mut d = Data::default();
+        d.runs.insert(
+            "r_cap".into(),
+            Run {
+                id: "r_cap".into(),
+                role: "captain".into(),
+                ..Run::default()
+            },
+        );
+        assert_eq!(plan_request(&d, &root).method, "run.send");
+        d.loose_asks.push(Ask {
+            id: "a_t".into(),
+            body: "Claude has not been trusted in the workspace /w, so Captain cannot start."
+                .into(),
+            state: "open".into(),
+            route_to: "user".into(),
+            ..Ask::default()
+        });
+        let call = plan_request(&d, &root);
+        assert_eq!(call.method, "captain.send");
+        assert!(
+            call.params["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("t_1")
+        );
     }
 }
