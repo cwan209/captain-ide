@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::menu::calls::{Call, Pick};
 use crate::store::model::{Data, Node};
+use crate::{t, tf};
 
 /// A task the picker lists; `refused` greys it and says why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,13 +58,19 @@ pub fn choices(d: &Data, n: &Node, pick: Pick) -> Vec<Choice> {
         .into_iter()
         .map(|(depth, c)| {
             let refused = match pick {
-                _ if c.id == n.id => Some("就是它自己"),
-                Pick::Move if is_under(d, &c.id, &n.id) => Some("不能移到它自己的子任务下面"),
+                _ if c.id == n.id => Some(t!("就是它自己", "that's the task itself")),
+                Pick::Move if is_under(d, &c.id, &n.id) => Some(t!(
+                    "不能移到它自己的子任务下面",
+                    "can't move under its own subtask"
+                )),
                 Pick::Move if n.parent_id.as_deref() == Some(c.id.as_str()) => {
-                    Some("已经在它下面了")
+                    Some(t!("已经在它下面了", "already under it"))
                 }
                 // Other deadlocks (§5.2) need the scheduler's view: the daemon refuses those.
-                Pick::Dep if is_under(d, &n.id, &c.id) => Some("不能等自己的上级：会卡死"),
+                Pick::Dep if is_under(d, &n.id, &c.id) => Some(t!(
+                    "不能等自己的上级：会卡死",
+                    "can't wait for its own parent: it would deadlock"
+                )),
                 _ => None,
             };
             Choice {
@@ -84,17 +91,32 @@ pub fn chosen(d: &Data, n: &Node, pick: Pick, target: &Node) -> Call {
         Pick::Move => Call::new(
             "task.move",
             json!({"id": n.id, "expectVersion": n.version, "newParentId": target.id}),
-            format!("已把「{}」移到「{}」下面", n.title, target.title),
+            tf!(
+                "已把「{}」移到「{}」下面",
+                "Moved “{}” under “{}”",
+                n.title,
+                target.title
+            ),
         ),
         Pick::Dep if waits_on(d, &n.id, &target.id) => Call::new(
             "task.removeDep",
             json!({"blockerId": target.id, "blockedId": n.id}),
-            format!("已去掉：「{}」不再等「{}」", n.title, target.title),
+            tf!(
+                "已去掉：「{}」不再等「{}」",
+                "Removed: “{}” no longer waits for “{}”",
+                n.title,
+                target.title
+            ),
         ),
         Pick::Dep => Call::new(
             "task.addDep",
             json!({"blockerId": target.id, "blockedId": n.id}),
-            format!("「{}」现在等「{}」做完", n.title, target.title),
+            tf!(
+                "「{}」现在等「{}」做完",
+                "“{}” now waits for “{}” to finish",
+                n.title,
+                target.title
+            ),
         ),
     }
 }
@@ -103,17 +125,26 @@ pub fn chosen(d: &Data, n: &Node, pick: Pick, target: &Node) -> Call {
 #[must_use]
 pub fn refusal(message: &str, pick: Pick) -> String {
     let verb = match pick {
-        Pick::Move => "移不了",
-        Pick::Dep => "加不了依赖",
+        Pick::Move => t!("移不了", "Can't move"),
+        Pick::Dep => t!("加不了依赖", "Can't add the dependency"),
     };
     if message.contains("deadlock") {
-        format!("{verb}：会卡死，上级要等子任务都做完，子任务就不能再等上级")
+        tf!(
+            "{verb}：会卡死，上级要等子任务都做完，子任务就不能再等上级",
+            "{verb}: it would deadlock; a parent waits for all its subtasks, so a subtask can't wait for its parent"
+        )
     } else if message.contains("cycle") {
-        format!("{verb}：依赖会绕成一圈，谁都开始不了")
+        tf!(
+            "{verb}：依赖会绕成一圈，谁都开始不了",
+            "{verb}: the dependencies would form a loop and nothing could start"
+        )
     } else if message.contains("under itself") || message.contains("own subtree") {
-        format!("{verb}：不能移到它自己或它的子任务下面")
+        tf!(
+            "{verb}：不能移到它自己或它的子任务下面",
+            "{verb}: can't move under itself or its own subtask"
+        )
     } else {
-        format!("{verb}：{message}")
+        tf!("{verb}：{message}", "{verb}: {message}")
     }
 }
 

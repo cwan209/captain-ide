@@ -62,3 +62,14 @@ fn needs_you_cards_speak_english(cx: &mut TestAppContext) {
     });
     set_for_this_thread(None);
 }
+
+#[test]
+fn task_menu_and_failures_speak_english() {
+    use captain_desktop::views::task::menu::Item;
+    set_for_this_thread(Some(true));
+    assert_eq!(Item::Start.label(), "Start run");
+    assert_eq!(Item::Reopen.label(), "Reopen");
+    set_for_this_thread(Some(false));
+    assert_eq!(Item::Start.label(), "启动运行");
+    set_for_this_thread(None);
+}

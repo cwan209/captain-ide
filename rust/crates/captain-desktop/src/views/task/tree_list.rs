@@ -16,6 +16,7 @@ use super::menu::Item;
 use super::menu::calls::ui_menu;
 use super::rows::{Row, rows, step};
 use crate::store::model::Data;
+use crate::t;
 use crate::ui::menu::MenuExt as _;
 use crate::ui::tone::Tone;
 
@@ -180,7 +181,11 @@ impl TreeList {
                 div()
                     .id(SharedString::from(format!("task-fold-{id}")))
                     .test_support()
-                    .aria_label(if r.folded { "展开" } else { "折叠" })
+                    .aria_label(if r.folded {
+                        t!("展开", "Expand")
+                    } else {
+                        t!("折叠", "Collapse")
+                    })
                     .w(px(12.))
                     .text_color(Tone::Muted.hsla(cx))
                     .child(fold)
