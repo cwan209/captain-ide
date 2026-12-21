@@ -720,9 +720,16 @@ impl Domain for Tasks {
         );
         sync_cmd!(reg, self, "comment.reopen", ThreadIdParams, comment_reopen);
         let me = Arc::clone(&self);
-        reg.sync("comment.list", move |p: CommentListParams, _: &Call| {
-            Ok(json!({ "threads": me.store.query(|c| c.comment_list(&p))? }))
-        })?;
+        reg.sync(
+            "comment.list",
+            move |mut p: CommentListParams, call: &Call| {
+                // #658: a leader ran `capi comment list` bare and got exit 7; an agent means its tree.
+                if p.root_id.is_none() && p.task_id.is_none() {
+                    p.root_id = call.caller.run.as_ref().and_then(|r| r.task_id.clone());
+                }
+                Ok(json!({ "threads": me.store.query(|c| c.comment_list(&p))? }))
+            },
+        )?;
         let me = Arc::clone(&self);
         reg.sync("verdict.list", move |p: TaskIdParam, _: &Call| {
             Ok(json!({ "items": me.store.query(|c| c.verdict_list(&p.task_id))? }))
