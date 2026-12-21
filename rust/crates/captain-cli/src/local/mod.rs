@@ -69,8 +69,14 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         run: tui::run,
     },
     LocalCommand {
+        path: &["upgrade"],
+        summary: "Upgrade this install to the newest (or a given) signed release, Captain.app included.",
+        usage: crate::upkeep::self_update::SELF_UPDATE_USAGE,
+        run: crate::upkeep::run_self_update,
+    },
+    LocalCommand {
         path: &["self-update"],
-        summary: "Update this install to the latest (or a given) signed release.",
+        summary: "Old name of `capi upgrade`.",
         usage: crate::upkeep::self_update::SELF_UPDATE_USAGE,
         run: crate::upkeep::run_self_update,
     },

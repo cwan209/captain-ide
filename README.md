@@ -29,7 +29,7 @@ less install.sh && sh install.sh --workspace ~/repos
 
 The installer checks the release signature, then puts everything under `~/.captain`,
 `~/.local/bin/capi` and, on macOS, `~/Applications/Captain.app` (no sudo, no Node). Open
-Captain.app; it starts the daemon if it isn't running. Upgrade later with `capi self-update`.
+Captain.app; it starts the daemon if it isn't running. Upgrade later with `capi upgrade`.
 
 > **The desktop app is not in a published release yet.** The latest release (v0.2.0) installs the
 > CLI and daemon only. Until the next release, build both from source on a Mac:
@@ -127,7 +127,8 @@ Slack has no dynamic client registration, so it needs a Slack app of your own:
 ### Upkeep
 
 - `capi doctor` checks the install, Captain.app included.
-- `capi self-update` moves you to the newest signed release (the app updates with it).
+- `capi upgrade` moves you to the newest signed release (the app updates with it). An install built
+  from a main commit is only replaced by a release that holds that commit.
 - `capi uninstall --yes` removes Captain and its app; add `--purge` to delete its data too.
 - Logs are in `~/.captain/logs/`. DB backups are in `~/.captain/backups/`.
 
