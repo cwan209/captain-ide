@@ -141,6 +141,9 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       expect(b?.verify.verdict).toBeNull();
       // The budget is split: each variant is capped at $1, and the spend adds up across variants.
       expect(view.spentUsd).toBeGreaterThan(1);
+      // The verifier is paid from the trial's money too: its $0.03 on top of the variants'.
+      const variantsUsd = view.variants.reduce((n, x) => n + (x.costUsd ?? 0), 0);
+      expect(view.spentUsd).toBeCloseTo(variantsUsd + 0.03, 2);
 
       // The worker ran headless, in its variant worktree, with the trial on its run.
       const worker = (
