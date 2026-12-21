@@ -13,6 +13,7 @@ pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
 /// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
 const EARLIER_DEFAULTS: &[&str] = &[
     "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
+    "3b0275e4818b2fa88f23a854ddc928aa6ea1c2f8f2d36a3bbfae20bfcf7a4bed",
     "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
     "55b357a14390ece821654e6a19ecd13b833e12b813ebe7708bc2e9b671c82c43",
     "7a96cb0be2f80da13a1d876e1bd9b712313a4141ec7ae6a8784ecd9cb98b9fbd",
@@ -159,6 +160,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// Today's default with the leader handing-over paragraph swapped back for Captain's own
+    /// planning steps (`testdata/task_sizing_complex_1221.md`, Luke 12/21).
+    fn old_with_own_plans() -> String {
+        let start = TASK_SIZING_SKILL
+            .find("Do: create the top-level task without `--phase`")
+            .unwrap();
+        let end = TASK_SIZING_SKILL
+            .find("### When the person split it themselves")
+            .unwrap();
+        format!(
+            "{}{}{}",
+            &TASK_SIZING_SKILL[..start],
+            include_str!("testdata/task_sizing_complex_1221.md"),
+            &TASK_SIZING_SKILL[end..]
+        )
+    }
+
     #[tokio::test]
     async fn an_untouched_earlier_default_is_brought_up_to_date() {
         assert!(
@@ -168,23 +186,26 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        // The default as shipped until 12/21, before Captain talked new work through first.
-        let talk = TASK_SIZING_SKILL.find("## Talk it through first").unwrap();
-        let talk_end = talk + TASK_SIZING_SKILL[talk..].find("## The person's").unwrap();
-        let no_talk = format!(
-            "{}{}",
-            &TASK_SIZING_SKILL[..talk],
-            &TASK_SIZING_SKILL[talk_end..]
-        )
-        .replace("started now),\n  with no talk first.", "started now).")
-        .replace(
-            "\"write the plan\": the complex",
-            "\"plan it\": the complex",
-        )
-        .replace(
-            " If the scope is still unclear, talk it through\n  first as above.",
-            "",
+        // The default as shipped until 12/21 07:00 UTC, when Captain built complex plans itself
+        // instead of handing them to the tree's leader.
+        let own = old_with_own_plans();
+        assert_eq!(
+            sha256_hex(own.as_bytes()),
+            "3b0275e4818b2fa88f23a854ddc928aa6ea1c2f8f2d36a3bbfae20bfcf7a4bed"
         );
+        // Before that, Captain did not talk new work through first.
+        let talk = own.find("## Talk it through first").unwrap();
+        let talk_end = talk + own[talk..].find("## The person's").unwrap();
+        let no_talk = format!("{}{}", &own[..talk], &own[talk_end..])
+            .replace("started now),\n  with no talk first.", "started now).")
+            .replace(
+                "\"write the plan\": the complex",
+                "\"plan it\": the complex",
+            )
+            .replace(
+                " If the scope is still unclear, talk it through\n  first as above.",
+                "",
+            );
         assert_eq!(
             sha256_hex(no_talk.as_bytes()),
             "7a96cb0be2f80da13a1d876e1bd9b712313a4141ec7ae6a8784ecd9cb98b9fbd"
