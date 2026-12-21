@@ -575,6 +575,9 @@ impl Core {
                 &task.id,
                 object(json!({ "task": task })),
             )?;
+            if task.phase == TaskPhase::Approved {
+                reopen_done_ancestors(tx, &task)?;
+            }
             Ok(TaskResult { task })
         })
     }
@@ -714,6 +717,9 @@ impl Core {
                 .collect();
             refuse_new_deadlock(conn, &tasks, &all_deps(conn)?, "this move")?;
             write_change(tx, "task.moved", &before, &after)?;
+            if is_open(after.intent) && after.phase == TaskPhase::Approved {
+                reopen_done_ancestors(tx, &after)?;
+            }
             Ok(TaskResult { task: after })
         })
     }
