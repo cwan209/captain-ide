@@ -1,0 +1,90 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Work added under a done task reopens it, as reopening a subtask does (#254): a ✅ task holding
+//! a running subtask looked finished while its tree still ran (live-tree black-box, 12/21).
+
+use captain_core::domains::tasks::{MoveParams, TaskCreateParams, TaskPatch, UpdateParams};
+use captain_core::{Core, Ctx, TaskIntent, TaskPhase};
+
+fn ctx() -> Ctx {
+    Ctx::new("user", "2026-12-21T02:00:00.000Z")
+}
+
+fn create(core: &mut Core, title: &str, parent: Option<&str>) -> String {
+    let p = TaskCreateParams {
+        title: title.into(),
+        parent_id: parent.map(str::to_owned),
+        ..TaskCreateParams::default()
+    };
+    core.task_create(&ctx(), &p).unwrap().result.task.id
+}
+
+fn set_intent(core: &mut Core, id: &str, intent: TaskIntent) {
+    let v = core.task_get(id).unwrap().task.task.version;
+    let p = UpdateParams {
+        id: id.into(),
+        expect_version: v,
+        patch: TaskPatch {
+            intent: Some(intent),
+            ..TaskPatch::default()
+        },
+    };
+    core.task_update(&ctx(), &p).unwrap();
+}
+
+fn intent(core: &Core, id: &str) -> TaskIntent {
+    core.task_get(id).unwrap().task.task.intent
+}
+
+#[test]
+fn a_subtask_added_under_done_work_reopens_it() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = create(&mut core, "root", None);
+    let a = create(&mut core, "a", Some(&root));
+    set_intent(&mut core, &a, TaskIntent::Done);
+    set_intent(&mut core, &root, TaskIntent::Done);
+
+    create(&mut core, "a1", Some(&a));
+    assert_eq!(intent(&core, &a), TaskIntent::Todo);
+    assert_eq!(intent(&core, &root), TaskIntent::Todo);
+}
+
+#[test]
+fn a_draft_under_done_work_leaves_it_done() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = create(&mut core, "root", None);
+    set_intent(&mut core, &root, TaskIntent::Done);
+    let p = TaskCreateParams {
+        title: "idea".into(),
+        parent_id: Some(root.clone()),
+        phase: Some(TaskPhase::Draft),
+        ..TaskCreateParams::default()
+    };
+    core.task_create(&ctx(), &p).unwrap();
+    assert_eq!(intent(&core, &root), TaskIntent::Done);
+}
+
+#[test]
+fn open_work_moved_under_done_work_reopens_it_finished_work_does_not() {
+    let mut core = Core::open_in_memory().unwrap();
+    let done = create(&mut core, "done", None);
+    set_intent(&mut core, &done, TaskIntent::Done);
+    let other = create(&mut core, "other", None);
+    let finished = create(&mut core, "finished", Some(&other));
+    let open = create(&mut core, "open", Some(&other));
+    set_intent(&mut core, &finished, TaskIntent::Done);
+
+    let mv = |core: &mut Core, id: &str| {
+        let v = core.task_get(id).unwrap().task.task.version;
+        let p = MoveParams {
+            id: id.into(),
+            expect_version: v,
+            new_parent_id: Some(done.clone()),
+            before: None,
+        };
+        core.task_move(&ctx(), &p).unwrap();
+    };
+    mv(&mut core, &finished);
+    assert_eq!(intent(&core, &done), TaskIntent::Done);
+    mv(&mut core, &open);
+    assert_eq!(intent(&core, &done), TaskIntent::Todo);
+}
