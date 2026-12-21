@@ -192,7 +192,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
           (m) => m.body,
         );
       await until('the trial news', async () =>
-        (await rows()).some((b) => b.includes(`Trial ${id}`) && b.includes('is done')),
+        (await rows()).some((b) => b.includes(`Eval ${id}`) && b.includes('is done')),
       );
       // The variant's worker and its verifier ended too: neither is news on its own.
       expect((await rows()).filter((b) => /^Run \S+ \((worker|verifier)/.test(b))).toEqual([]);
