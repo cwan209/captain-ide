@@ -42,7 +42,11 @@ fn start_or_stop_by_live_run_and_reopen_when_closed() {
     assert!(!done.contains(&Item::Start) && !done.contains(&Item::Done));
     assert!(done.contains(&Item::Reopen));
     d.nodes[3].intent = "blocked".into();
-    assert!(!items(&d, "t_3").contains(&Item::Blocked));
+    let paused = items(&d, "t_3");
+    assert!(!paused.contains(&Item::Blocked));
+    // #663: the app pauses a tree with 标为卡住, so it must be able to resume it too.
+    assert!(paused.contains(&Item::Reopen), "{paused:?}");
+    assert!(paused.contains(&Item::Done) && paused.contains(&Item::Cancel));
 }
 
 #[test]
