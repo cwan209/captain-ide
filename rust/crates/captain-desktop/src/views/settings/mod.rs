@@ -42,7 +42,7 @@ pub struct Settings {
 /// `(key, label, default)`, in page order. Defaults mirror the daemon's
 /// (`workspace_config.rs`, `browser/mod.rs`, `runs/agent_setup.rs`, `trials/budget.rs`).
 /// A function, not a const: the labels follow the app's language.
-fn keys() -> [(&'static str, &'static str, &'static str); 14] {
+fn keys() -> [(&'static str, &'static str, &'static str); 15] {
     [
         (
             "agents.permissionMode",
@@ -107,6 +107,14 @@ fn keys() -> [(&'static str, &'static str, &'static str); 14] {
             "5",
         ),
         (
+            "editor",
+            t!("打开代码用的编辑器", "Editor for task code"),
+            t!(
+                "自动（Cursor、Zed、VS Code、JetBrains… 找到的第一个）",
+                "auto (first found: Cursor, Zed, VS Code, JetBrains…)"
+            ),
+        ),
+        (
             "terminal.keyframeEveryMin",
             t!("回放关键帧间隔（分钟）", "Replay keyframe interval (min)"),
             t!("daemon 默认", "daemon default"),
@@ -120,9 +128,10 @@ fn keys() -> [(&'static str, &'static str, &'static str); 14] {
 }
 
 /// Sections the page shows (or names, for `mcp`); any other top-level key goes to `other`.
-const KNOWN: [&str; 9] = [
+const KNOWN: [&str; 10] = [
     "agents",
     "browser",
+    "editor",
     "git",
     "mcp",
     "replyStyle",

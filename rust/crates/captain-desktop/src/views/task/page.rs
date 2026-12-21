@@ -397,6 +397,20 @@ impl TaskPage {
         .detach();
     }
 
+    /// The task's code in the person's editor (`super::editor`); the notice says which one.
+    fn open_in_editor(&mut self, cx: &mut Context<Self>) {
+        let task = super::editor::open(&self.store, &self.selected(cx), None, None, cx);
+        cx.spawn(async move |this, cx| {
+            let (text, tone) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = Some((text.into(), tone));
+                cx.notify();
+                this.fade_notice(cx);
+            });
+        })
+        .detach();
+    }
+
     /// A success notice goes after a while: left up, it read as the task's state long after
     /// the fact (#631). A failure stays until the next action.
     fn fade_notice(&self, cx: &mut Context<Self>) {
@@ -556,6 +570,14 @@ impl TaskPage {
                             .text_color(tone.hsla(cx))
                             .child(text)
                     })),
+            )
+            .child(
+                crate::ui::parts::secondary("task-editor", t!("在编辑器打开", "Open in editor"))
+                    .tooltip(t!(
+                        "用你的编辑器或 IDE 打开这个任务的代码（config.json 的 editor）",
+                        "Open this task's code in your editor or IDE (editor in config.json)"
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
             )
             .child({
                 let id = sel.clone();

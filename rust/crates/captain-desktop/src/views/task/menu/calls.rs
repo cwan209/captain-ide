@@ -75,6 +75,8 @@ pub enum Action {
     OpenTrial,
     /// The task tree's Chrome (`views::settings::browser::open`).
     OpenBrowser,
+    /// The task's code in the editor (`views::task::editor::open`).
+    OpenEditor,
     Nothing,
 }
 
@@ -242,6 +244,7 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Edit => Action::Form(Form::Edit),
         Item::Eval => Action::OpenTrial,
         Item::Browser => Action::OpenBrowser,
+        Item::Editor => Action::OpenEditor,
         Item::Move => Action::Pick(Pick::Move),
         Item::Dep => Action::Pick(Pick::Dep),
         Item::Done => intent("done", t!("标为完成", "marked done")),
