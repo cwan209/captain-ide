@@ -327,6 +327,21 @@ impl CaptainPanel {
 fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
     let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
+    if rich::has_image(text) {
+        // gpui-kit keeps a block's first measured height; an image that loads later stayed cut
+        // in half with everything after it hidden (Mac mini 12/21). Measure again as it loads.
+        let weak = md.downgrade();
+        cx.spawn(async move |_, cx| {
+            for ms in [100, 400, 1200, 3000] {
+                cx.background_executor()
+                    .timer(Duration::from_millis(ms))
+                    .await;
+                let Some(md) = weak.upgrade() else { return };
+                md.update(cx, TextViewState::invalidate_inline_layout);
+            }
+        })
+        .detach();
+    }
     md
 }
 

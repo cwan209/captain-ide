@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::bubble::{Bubble, BubbleGroup, BubbleVariant};
+use gpui_kit::component::bubble::{Bubble, BubbleContent, BubbleGroup, BubbleVariant};
 use gpui_kit::component::message::MessageAlignment;
 use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::spinner::Spinner;
@@ -29,7 +29,7 @@ pub fn conversation(
 ) -> Vec<AnyElement> {
     let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
-        let bubble = message(i, line, md);
+        let bubble = message(i, line, md, cx);
         match groups.last_mut() {
             Some((who, items)) if *who == line.who => items.push(bubble),
             _ => groups.push((line.who, vec![bubble])),
@@ -73,11 +73,20 @@ fn group(who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn message(i: usize, line: &Line, md: &Entity<TextViewState>) -> AnyElement {
-    let variant = match line.who {
-        Who::You => BubbleVariant::Tinted,
-        Who::Captain => BubbleVariant::Secondary,
-    };
+/// The person's side tinted blue, Captain's an outlined card: the theme's own bubble colours
+/// were grey on grey in light mode and the panel's exact colour in dark mode (Mac mini 12/21).
+fn surface(who: Who, cx: &App) -> (BubbleVariant, BubbleContent) {
+    match who {
+        Who::You => (
+            BubbleVariant::Tinted,
+            BubbleContent::new().bg(Tone::Series(0).hsla(cx).opacity(0.16)),
+        ),
+        Who::Captain => (BubbleVariant::Outline, BubbleContent::new()),
+    }
+}
+
+fn message(i: usize, line: &Line, md: &Entity<TextViewState>, cx: &App) -> AnyElement {
+    let (variant, content) = surface(line.who, cx);
     div()
         .id(SharedString::from(format!("captain-msg-{i}")))
         .test_support()
@@ -94,6 +103,7 @@ fn message(i: usize, line: &Line, md: &Entity<TextViewState>) -> AnyElement {
             Bubble::new()
                 .alignment(align(line.who))
                 .with_variant(variant)
+                .content(content)
                 .child(
                     TextView::new(md)
                         .markdown_extensions(rich::extensions())
@@ -116,7 +126,7 @@ fn placeholder(cx: &App) -> AnyElement {
         .child(
             Bubble::new()
                 .alignment(MessageAlignment::Start)
-                .with_variant(BubbleVariant::Secondary)
+                .with_variant(BubbleVariant::Outline)
                 .child(
                     h_flex()
                         .gap_2()
