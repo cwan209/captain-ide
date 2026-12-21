@@ -17,7 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::bubbles;
-use super::chat::{self, Line, Who};
+use super::chat::{self, Line, Sent, Who};
+use super::recall::{self, OnRecall};
 use super::rich;
 use super::run_block::{OnRun, Run};
 use super::title::{State, empty_text, title};
@@ -57,6 +58,9 @@ pub struct CaptainPanel {
     /// The command the person last ran from a ▶ in the conversation.
     run: Option<Run>,
     on_run: OnRun,
+    on_recall: OnRecall,
+    /// The message being taken back, until the daemon answers.
+    recalling: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -101,6 +105,10 @@ impl CaptainPanel {
         let on_run: OnRun = Arc::new(move |cmd, _, cx| {
             let _ = me.update(cx, |this, cx| this.start_run(cmd, cx));
         });
+        let me = cx.weak_entity();
+        let on_recall: OnRecall = Arc::new(move |text, window, cx| {
+            let _ = me.update(cx, |this, cx| this.recall(text, window, cx));
+        });
         let mut this = Self {
             store,
             pane: None,
@@ -116,6 +124,8 @@ impl CaptainPanel {
             sent_at: None,
             run: None,
             on_run,
+            on_recall,
+            recalling: None,
             _subs: subs,
         };
         this.sync_pane(cx);
@@ -206,7 +216,15 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let bubbles = bubbles::conversation(&shown, thinking, &self.on_run, cx);
+        let bubbles = {
+            let lines: Vec<&Line> = shown.iter().map(|(l, _)| l).collect();
+            let back = recall::Recall {
+                at: chat::recallable(&lines, thinking),
+                busy: self.recalling.is_some(),
+                on: &self.on_recall,
+            };
+            bubbles::conversation(&shown, thinking, &back, &self.on_run, cx)
+        };
         v_flex()
             .id("captain-chat")
             .test_support()
@@ -316,6 +334,45 @@ impl CaptainPanel {
         Some(self.run.as_ref()?.render(close, cx))
     }
 
+    /// Takes the message back from Captain and puts its text in the input box, in front of what
+    /// the person has typed since.
+    fn recall(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recalling.is_some() {
+            return;
+        }
+        self.recalling = Some(text.clone());
+        cx.notify();
+        let task = self.store.read(cx).call(
+            "captain.recall",
+            &json!({"text": text}),
+            &CallOptions::default(),
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.recalling = None;
+                this.notice = match reply {
+                    Ok(_) => {
+                        this.sent_at = None;
+                        if this.pending.as_ref().is_some_and(|(p, _)| p.text == text) {
+                            this.pending = None;
+                        }
+                        this.input.update(cx, |s, cx| {
+                            let value = recall::back_in_box(&text, &s.value());
+                            s.set_value(value, window, cx);
+                            s.focus(window, cx);
+                        });
+                        None
+                    }
+                    Err(e) => Some((failed(t!("撤回", "Take back"), &e), true)),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The input box's message, whole, into Captain's terminal as the person's own words.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
@@ -330,6 +387,8 @@ impl CaptainPanel {
         let line = Line {
             who: Who::You,
             text: text.clone(),
+            sent: Sent::Plain,
+            turn: String::new(),
         };
         let md = markdown(&line.text, cx);
         self.pending = Some((line, md));

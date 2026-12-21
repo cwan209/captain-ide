@@ -190,6 +190,21 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
         assert!(!mine.contains(&mark.center()));
         assert!(mark.origin.y >= mine.origin.y + mine.size.height);
     });
+    // Not answered yet, so it can be taken back: gone from the chat, back in the input box.
+    app.window(cx, |w, cx| w.click("captain-recall", cx));
+    cx.run_until_parked();
+    let calls = app.calls(cx);
+    let last = calls.iter().rfind(|c| c.method == "captain.recall");
+    assert_eq!(last.expect("a call").params["text"], "再说一句");
+    app.window(cx, |w, _| {
+        assert!(w.try_find("captain-msg-2").is_none());
+        assert!(w.try_find("captain-recall").is_none());
+    });
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
+    });
     app.window(cx, |w, cx| w.click("captain-mode", cx));
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));
     app.window(cx, |w, cx| w.click("captain-mode", cx));
