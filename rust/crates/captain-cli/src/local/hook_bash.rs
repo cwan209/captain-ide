@@ -5,10 +5,12 @@
 
 use serde_json::{Value, json};
 
+/// `capi task set` has no file options, so single quotes come first (Mac mini 12/21: Captain tried
+/// `--acceptance-file` on a set and got "unknown option").
 const REFUSED: &str = "Refused: a backtick or $( outside single quotes makes the shell run what \
-is inside it. Text that quotes a command goes in single quotes ('…'), or into a file in your \
-drafts directory passed with the command's file option (--brief-file, --acceptance-file, \
---prose-file). Run it again that way.";
+is inside it. Run it again with that text in single quotes ('…'; write ' inside as '\\''). \
+Long text can also go in a file in your drafts directory: `capi task new` takes --brief-file and \
+--acceptance-file, `capi plan prose` --prose-file.";
 
 /// The decision for `payload`, or `None` to leave the call to Claude's own rules.
 #[must_use]
