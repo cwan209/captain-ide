@@ -42,6 +42,7 @@ impl Trials {
                     "verdict": v.verdict,
                     "passed": v.passed,
                     "total": v.total,
+                    "summary": v.verdict_summary,
                 })),
                 "costUsd": cost,
                 "capUsd": cap,
