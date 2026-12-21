@@ -25,7 +25,7 @@ pub fn trust_text(a: &Ask) -> String {
 #[must_use]
 pub fn says_trust(text: &str) -> bool {
     let a = text.trim().to_lowercase();
-    ["trust", "y", "yes", "信任", "是", "好", "ok"]
+    ["trust", "y", "yes", "信任", "是", "好", "ok"] // lang: as-is
         .contains(&a.trim_end_matches(['.', '。', '!', '！']))
 }
 

@@ -108,7 +108,7 @@ fn set_menus(cx: &mut App) {
         ]),
         // Each language named in itself, so a person who cannot read the other one finds theirs.
         Menu::new(t!("语言", "Language")).items([
-            MenuItem::action("中文", Chinese).checked(lang == Language::Chinese),
+            MenuItem::action("中文", Chinese).checked(lang == Language::Chinese), // lang: as-is
             MenuItem::action("English", English).checked(lang == Language::English),
             MenuItem::action(t!("跟随系统", "Follow System"), SystemLanguage)
                 .checked(lang == Language::System),
