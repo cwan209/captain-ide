@@ -126,9 +126,10 @@ impl Report {
             .iter()
             .map(|i| {
                 let (mut r, segs) = build_run(i, now, max);
-                r.context = self
-                    .context_of(&i.run)
-                    .map(|c| context::context_of(&c, &segs, &r.totals, i.run.cost_usd));
+                r.context = self.context_of(&i.run).map(|c| {
+                    let read = model::read_ratio(&r.model);
+                    context::context_of(&c, &segs, &r.totals, i.run.cost_usd, read)
+                });
                 (r, segs)
             })
             .collect();

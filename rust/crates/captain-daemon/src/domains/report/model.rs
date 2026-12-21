@@ -27,6 +27,21 @@ pub struct Tokens {
     pub cache_write_1h: u64,
 }
 
+/// What a cache read costs against plain input for a model: the one ratio that differs between
+/// Claude models (writes, output and input keep the same ratios). Mac mini check 12/21: with 0.1
+/// for sonnet the verifier's priced turns summed to $0.164 against $0.152 billed.
+#[must_use]
+pub fn read_ratio(model: &str) -> f64 {
+    let m = model.to_ascii_lowercase();
+    if m.contains("haiku") {
+        0.1
+    } else if m.contains("fable") {
+        0.025
+    } else {
+        0.05
+    }
+}
+
 impl Tokens {
     pub fn add(&mut self, o: &Self) {
         self.input += o.input;
@@ -36,17 +51,17 @@ impl Tokens {
         self.cache_write_1h += o.cache_write_1h;
     }
 
-    /// Price weight relative to plain input, the same for every Claude model so far: a run's
-    /// exact total shared out by it lands close to what each turn cost.
+    /// Price weight relative to plain input; `read` is the model's cache-read ratio
+    /// ([`read_ratio`]). A run's exact total shared out by it lands close to what each turn cost.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
-    pub fn weight(&self) -> f64 {
+    pub fn weight(&self, read: f64) -> f64 {
         let hour = self.cache_write_1h.min(self.cache_write);
         self.input as f64
             + self.output as f64 * 5.0
             + (self.cache_write - hour) as f64 * 1.25
             + hour as f64 * 2.0
-            + self.cache_read as f64 * 0.1
+            + self.cache_read as f64 * read
     }
 
     #[must_use]

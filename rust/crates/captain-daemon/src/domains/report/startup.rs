@@ -19,6 +19,7 @@ pub fn startup_of(
     segs: &[Seg],
     totals: &Totals,
     cost: Option<f64>,
+    read: f64,
 ) -> (Option<Startup>, Option<Rewarm>) {
     let calls: Vec<Tokens> = segs
         .iter()
@@ -28,7 +29,7 @@ pub fn startup_of(
     let Some(first) = calls.first() else {
         return (None, None);
     };
-    let whole = totals.tokens.weight();
+    let whole = totals.tokens.weight(read);
     let share = |w: f64| {
         cost.filter(|_| whole > 0.0)
             .map(|c| round_usd(c * w / whole))
@@ -39,7 +40,7 @@ pub fn startup_of(
     };
     let startup = Startup {
         tokens: prompt,
-        cost_usd: share(prompt.weight()),
+        cost_usd: share(prompt.weight(read)),
         warm: first.cache_read > first.cache_write,
     };
     let mut re = (0u64, 0u64, 0.0f64);
@@ -57,7 +58,7 @@ pub fn startup_of(
                 cache_write_1h: n.min(cur.cache_write_1h),
                 ..Tokens::default()
             }
-            .weight();
+            .weight(read);
         }
     }
     let rewarm = (re.0 > 0).then(|| Rewarm {
@@ -168,7 +169,7 @@ mod tests {
             llm(3, 33_000, 500, 100),
         ];
         let t = totals(&segs);
-        let (s, r) = startup_of(&segs, &t, Some(1.0));
+        let (s, r) = startup_of(&segs, &t, Some(1.0), 0.1);
         let s = s.unwrap();
         assert!(!s.warm);
         assert_eq!(s.tokens.cache_write, 30_000);
@@ -183,11 +184,14 @@ mod tests {
     #[test]
     fn a_shared_prefix_is_a_warm_start_and_a_run_without_calls_has_none() {
         let segs = vec![llm(3, 25_000, 4_000, 50)];
-        let (s, r) = startup_of(&segs, &totals(&segs), None);
+        let (s, r) = startup_of(&segs, &totals(&segs), None, 0.1);
         let s = s.unwrap();
         assert!(s.warm);
         assert_eq!(s.cost_usd, None);
         assert!(r.is_none());
-        assert_eq!(startup_of(&[], &Totals::default(), Some(1.0)), (None, None));
+        assert_eq!(
+            startup_of(&[], &Totals::default(), Some(1.0), 0.1),
+            (None, None)
+        );
     }
 }
