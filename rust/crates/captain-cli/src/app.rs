@@ -59,6 +59,7 @@ pub fn main(argv: &[String], ctx: &mut Ctx<'_>) -> i32 {
             return e.exit_code();
         }
     };
+    let words = eval_is_trial(&words).unwrap_or(words);
     match run(ctx, &globals, &words) {
         Ok(code) => code,
         Err(e) => {
@@ -78,6 +79,19 @@ fn local_infos() -> Vec<LocalCommandInfo> {
             usage: l.usage,
         }))
         .collect()
+}
+
+/// `capi eval …` is `capi trial …` (Luke 12/21: people call them evals; the protocol keeps
+/// `trial.*`). Also `capi help eval`.
+fn eval_is_trial(words: &[String]) -> Option<Vec<String>> {
+    let at = match words.first().map(String::as_str) {
+        Some("eval") => 0,
+        Some("help") if words.get(1).map(String::as_str) == Some("eval") => 1,
+        _ => return None,
+    };
+    let mut w = words.to_vec();
+    "trial".clone_into(&mut w[at]);
+    Some(w)
 }
 
 enum Target<'a> {
@@ -337,5 +351,24 @@ fn report_text(env: &Env, r: &crate::report::Report) -> String {
         crate::report::ansi(&lines)
     } else {
         crate::report::plain(&lines)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::eval_is_trial;
+
+    fn w(s: &str) -> Vec<String> {
+        s.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn eval_is_the_trial_command() {
+        assert_eq!(
+            eval_is_trial(&w("eval show tr_1")),
+            Some(w("trial show tr_1"))
+        );
+        assert_eq!(eval_is_trial(&w("help eval")), Some(w("help trial")));
+        assert_eq!(eval_is_trial(&w("task show eval")), None);
     }
 }

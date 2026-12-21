@@ -17,11 +17,15 @@ impl Worktrees {
     /// The admin name of a picked variant's worktree, now the task's: `<task>-try-<k>`.
     pub(super) fn picked_admin_name(&self, task_id: &str) -> Option<String> {
         let trials = self.store().query(|c| c.trials_of_task(task_id)).ok()?;
-        trials
+        // The directory's own name: a later trial numbers its worktrees past earlier ones.
+        let t = trials
             .iter()
-            .find(|t| t.trial.state == captain_core::TrialState::Picked)
-            .and_then(|t| t.trial.picked_variant)
-            .map(|k| format!("{task_id}-try-{k}"))
+            .find(|t| t.trial.state == captain_core::TrialState::Picked)?;
+        let k = t.trial.picked_variant?;
+        let row = t.variants.iter().find(|v| v.variant == k)?;
+        Path::new(&row.worktree_path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
     }
 
     /// The repository of the trial variant whose worktree `name` (`<task>-try-<k>`) is at `path`:
@@ -243,9 +247,12 @@ impl Worktrees {
         Ok(())
     }
 
-    /// Where every variant of a trial on `task_id` starts: the task worktree's HEAD when it has one
-    /// (its earlier commits are the task's work), else where its worktree would be cut. A task
-    /// worktree with uncommitted files is refused: the variants would silently start without them.
+    /// Where every variant of a trial on `task_id` starts: where the task itself started, so each
+    /// variant does the whole task (§21.2). A task worktree with no commits of its own starts them
+    /// at its HEAD (it may have taken in its parent's work since); one that holds the task's own
+    /// commits, or a task whose work already merged, starts them at its recorded base: from HEAD
+    /// they would find the task done, change nothing and pass. A task worktree with uncommitted
+    /// files is refused: the variants would silently start without them.
     pub async fn trial_base(&self, task_id: &str) -> Result<(String, String), CaptainError> {
         if self.is_plain(task_id)? {
             return Err(validation(format!(
@@ -263,8 +270,20 @@ impl Worktrees {
                     ),
                 ));
             }
-            let head = self.g(Path::new(&rec.path), &["rev-parse", "HEAD"]).await?;
+            let cwd = Path::new(&rec.path);
+            let head = self.g(cwd, &["rev-parse", "HEAD"]).await?;
+            let range = format!("{}..HEAD", rec.base_sha);
+            let own = self
+                .g(cwd, &["rev-list", "--count", "--no-merges", &range])
+                .await?;
+            if own.trim() != "0" || rec.merged_sha.is_some() {
+                return Ok((rec.repo, rec.base_sha));
+            }
             return Ok((rec.repo, head.trim().to_owned()));
+        }
+        if let Some(rec) = self.record_of(task_id)?.filter(|r| r.merged_sha.is_some()) {
+            // Merged and cleaned up: the parent's branch now holds the task's work.
+            return Ok((rec.repo, rec.base_sha));
         }
         let repo = self.repo_for(Some(task_id)).await?;
         let sha = self.cut_point(&repo, task_id).await?;

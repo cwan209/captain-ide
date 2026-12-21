@@ -21,7 +21,7 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::detail::detail;
-use super::detail_view::detail_view;
+use super::detail_view::DetailPanel;
 use super::empty;
 use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
 use super::links_view::{LinkEvent, LinksPanel};
@@ -102,6 +102,7 @@ pub struct TaskPage {
     /// The store has had the tree: a task just made may not be in it yet.
     seen: bool,
     focus: FocusHandle,
+    detail: Entity<DetailPanel>,
     links: Entity<LinksPanel>,
     pane: Option<Pane>,
     input: Entity<TermInput>,
@@ -130,6 +131,7 @@ impl TaskPage {
         let store = nav::store(cx);
         let root = store.read(cx).data().root_of(id).to_owned();
         let links = cx.new(|_| LinksPanel::default());
+        let detail = cx.new(|_| DetailPanel::new(store.clone()));
         let page = cx.weak_entity();
         let input = cx.new(|cx| {
             let on_send: OnSend = Box::new(move |text, _, cx| {
@@ -156,6 +158,7 @@ impl TaskPage {
             seen: false,
             tab,
             focus: cx.focus_handle(),
+            detail,
             links,
             pane: None,
             input,
@@ -210,6 +213,8 @@ impl TaskPage {
             return;
         }
         self.seen |= here;
+        let next = data.node(&self.opened).map(|n| detail(&data, n));
+        self.detail.update(cx, |p, cx| p.set(next, cx));
         self.follow_run(cx);
         let bump = data.bumps.get("task").copied().unwrap_or(0);
         if self.links_at != Some(bump) {
@@ -392,6 +397,20 @@ impl TaskPage {
         .detach();
     }
 
+    /// The task's code in the person's editor (`super::editor`); the notice says which one.
+    fn open_in_editor(&mut self, cx: &mut Context<Self>) {
+        let task = super::editor::open(&self.store, &self.selected(cx), None, None, cx);
+        cx.spawn(async move |this, cx| {
+            let (text, tone) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = Some((text.into(), tone));
+                cx.notify();
+                this.fade_notice(cx);
+            });
+        })
+        .detach();
+    }
+
     /// A success notice goes after a while: left up, it read as the task's state long after
     /// the fact (#631). A failure stays until the next action.
     fn fade_notice(&self, cx: &mut Context<Self>) {
@@ -552,6 +571,14 @@ impl TaskPage {
                             .child(text)
                     })),
             )
+            .child(
+                crate::ui::parts::secondary("task-editor", t!("在编辑器打开", "Open in editor"))
+                    .tooltip(t!(
+                        "用你的编辑器或 IDE 打开这个任务的代码（config.json 的 editor）",
+                        "Open this task's code in your editor or IDE (editor in config.json)"
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
+            )
             .child({
                 let id = sel.clone();
                 // A plain button, not a ghost: in the terminal every key goes to the agent, so
@@ -567,7 +594,6 @@ impl TaskPage {
         let data = self.store.read(cx).data().clone();
         let sel = self.selected(cx);
         let node = data.node(&sel);
-        let detail = node.map(|n| detail_view(&detail(&data, n), cx));
         let title = node.map_or_else(String::new, |n| terminal_title(&data, n));
         let queued = node
             .and_then(|n| data.run_of(n))
@@ -641,7 +667,7 @@ impl TaskPage {
                             .overflow_y_scroll()
                             .border_b_1()
                             .border_color(Tone::Border.hsla(cx))
-                            .children(detail)
+                            .child(self.detail.clone())
                             .test_support(),
                     )
                     .child(div().flex_1().min_h(px(120.)).child(self.links.clone())),

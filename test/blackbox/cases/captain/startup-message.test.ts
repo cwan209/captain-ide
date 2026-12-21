@@ -46,7 +46,8 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         const s = await w.capJson<{ run: Run | null }>`captain status`;
         return (s.run !== null && s.run.id !== first.runId) || false;
       });
-      await w.capJson`captain send ${'sent while starting'}`;
+      const sent = await w.capJson<{ outcome: string }>`captain send ${'sent while starting'}`;
+      expect(sent.outcome).toBe('queued');
       const got = await until('the message', () => input(w, 'sent while starting') ?? false);
       expect(got['via']).toBe('paste');
     });

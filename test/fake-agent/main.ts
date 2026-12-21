@@ -575,6 +575,9 @@ class FakeAgent {
     if (this.args.resume !== null && existsSync(this.costPath())) {
       this.costUsd = Number(readFileSync(this.costPath(), 'utf8')) || 0;
     }
+    if (this.script.session_start_delay_ms > 0) {
+      await new Promise((r) => setTimeout(r, this.script.session_start_delay_ms));
+    }
     if (this.script.auto_hooks) {
       await this.hook('SessionStart', {
         source: this.args.resume ? 'resume' : 'startup',

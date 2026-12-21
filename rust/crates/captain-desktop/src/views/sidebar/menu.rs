@@ -14,9 +14,11 @@ use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::t;
+use crate::ui::tone::Tone;
 use crate::views::failed;
 use crate::views::settings::browser::{self, Open};
 use crate::views::settings::{Settings, config_path};
+use crate::views::task::editor;
 use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{Action, Call, Form, action};
@@ -60,6 +62,15 @@ pub fn pick(
                 ),
                 Open::Headless(why) => say(why, false, cx),
             }
+        }
+        Action::OpenEditor => {
+            let task = editor::open(store, id, None, None, cx);
+            let say = say.clone();
+            cx.spawn(async move |cx| {
+                let (text, tone) = task.await;
+                cx.update(|cx| say(text, tone == Tone::NeedsYou, cx));
+            })
+            .detach();
         }
         Action::OpenTrial => nav::go(
             Route::Task {

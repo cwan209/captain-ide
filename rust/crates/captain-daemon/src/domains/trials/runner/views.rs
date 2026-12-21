@@ -42,6 +42,7 @@ impl Trials {
                     "verdict": v.verdict,
                     "passed": v.passed,
                     "total": v.total,
+                    "summary": v.verdict_summary,
                 })),
                 "costUsd": cost,
                 "capUsd": cap,
@@ -64,6 +65,11 @@ impl Trials {
                 "branch": v.branch,
             }));
         }
+        // The verifiers are paid from the same budget (Mac mini 12/21: $0.12 shown, ~$0.30 spent).
+        spent += self
+            .store
+            .query(|c| c.trial_verifier_cost(&full.trial.id))
+            .unwrap_or(0.0);
         Ok(json!({
             "trial": full.trial.id,
             "task": full.trial.task_id,

@@ -1,0 +1,128 @@
+use serde_json::{Value, json};
+
+use super::ledger::{Open, figures, rows, slowest, split, steps_caption, takeaway};
+use super::model::{Kind, Report};
+
+fn seg(kind: &str, ms: u64, label: &str) -> Value {
+    json!({"kind": kind, "start": "2026-12-21T07:00:00.000Z", "end": "2026-12-21T07:00:01.000Z",
+           "ms": ms, "label": label,
+           "ok": if label.contains("exit 127") { Some(false) } else { None },
+           "tool": if kind == "tool" { Some("Bash") } else { None },
+           "costUsd": if kind == "llm" { Some(0.004) } else { None }})
+}
+
+/// A root whose leader mostly waits on two subtasks; one subtask's worker had a failing command.
+fn report() -> Report {
+    let v = json!({
+        "rootId": "t_a", "generatedAt": "2026-12-21T07:10:00.000Z",
+        "tasks": [
+            {"id": "t_a", "depth": 0, "title": "根",
+             "own": {"llmMs": 20_000, "idleMs": 200_000, "costUsd": 0.03, "toolCalls": 2},
+             "subtree": {"wallMs": 292_000, "llmMs": 140_000, "toolMs": 60_000, "waitPersonMs": 30_000,
+                         "idleMs": 300_000, "costUsd": 0.11, "costIsEstimate": true, "runs": 3,
+                         "tokens": {"input": 3_300_000, "output": 35_600}}},
+            {"id": "t_b", "parentId": "t_a", "depth": 1, "title": "子一",
+             "subtree": {"llmMs": 70_000, "toolMs": 40_000, "costUsd": 0.05, "toolCalls": 9}},
+            {"id": "t_c", "parentId": "t_a", "depth": 1, "title": "子二",
+             "subtree": {"llmMs": 50_000, "toolMs": 20_000, "costUsd": 0.03, "toolCalls": 4}}
+        ],
+        "runs": [
+            {"runId": "r_l", "taskId": "t_a", "role": "leader", "model": "haiku",
+             "createdAt": "2026-12-21T07:00:00.000Z", "endedAt": "2026-12-21T07:05:00.000Z",
+             "totals": {"llmMs": 20_000, "idleMs": 200_000, "costUsd": 0.03},
+             "segments": [seg("llm", 20_000, "→ Read"), seg("idle", 200_000, "waiting for subtasks")]},
+            {"runId": "r_b", "taskId": "t_b", "role": "worker", "model": "haiku",
+             "createdAt": "2026-12-21T07:00:10.000Z", "endedAt": "2026-12-21T07:02:00.000Z",
+             "totals": {"llmMs": 70_000, "toolMs": 40_000, "costUsd": 0.05},
+             "segments": [seg("tool", 14_000, "pytest -q"), seg("llm", 11_000, "想"),
+                          seg("tool", 400, "capi task tree exit 127"), seg("idle", 9_000, "")]},
+            {"runId": "r_c", "taskId": "t_c", "role": "worker", "model": "haiku",
+             "createdAt": "2026-12-21T07:02:00.000Z", "endedAt": "2026-12-21T07:04:00.000Z",
+             "totals": {"llmMs": 50_000, "toolMs": 20_000, "costUsd": 0.03}, "segments": []}
+        ],
+        "hints": []
+    });
+    Report::parse(&v).unwrap_or_default()
+}
+
+#[test]
+fn takeaway_says_time_cost_and_what_the_work_was() {
+    let s = takeaway(&report());
+    assert!(s.starts_with("4m52s 跑完，花了 ~$0.11。"), "{s}");
+    // 230 s of work: 140 LLM (61%), 60 tool (26%).
+    assert!(
+        s.contains("干活的 3m50s 里，61% 是模型在想，26% 是在跑命令"),
+        "{s}"
+    );
+    // Idle (300 s) beats work and 200 s of it is the leader waiting: say it is normal.
+    assert!(
+        s.ends_with("负责人多数时间在等子任务，这是正常的等待。"),
+        "{s}"
+    );
+    assert_eq!(takeaway(&Report::default()), "");
+}
+
+#[test]
+fn figures_leave_idle_out_of_working_time() {
+    let f = figures(&report());
+    let vals: Vec<_> = f.iter().map(|x| x.value.as_str()).collect();
+    assert_eq!(vals, ["4m52s", "3m50s", "~$0.11", "3.3M→35.6k"]);
+    assert_eq!(f[1].sub, "另有空闲 5m00s（多是等子任务）");
+    assert_eq!(f[0].sub, "3 个运行");
+}
+
+#[test]
+fn split_drops_idle_unless_asked() {
+    let r = report();
+    let t = &r.tasks[0].subtree;
+    let kinds: Vec<_> = split(t, false).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(kinds, [Kind::Llm, Kind::Tool, Kind::WaitPerson]);
+    assert_eq!(split(t, true).last().map(|x| x.0), Some(Kind::Idle));
+}
+
+#[test]
+fn rows_unfold_root_first_then_on_request() {
+    let r = report();
+    let mut open = Open::default();
+    let titles = |o: &Open| -> Vec<String> {
+        rows(&r, o)
+            .into_iter()
+            .map(|x| format!("{}{}", "  ".repeat(x.depth), x.title))
+            .collect()
+    };
+    // Root open by default: its own leader run, then the two subtasks, closed.
+    assert_eq!(titles(&open), ["根", "  负责人", "  子一", "  子二"]);
+    open.toggle("t:t_b", false);
+    assert_eq!(
+        titles(&open),
+        ["根", "  负责人", "  子一", "    执行", "  子二"]
+    );
+    open.toggle("t:t_a", true);
+    assert_eq!(titles(&open), ["根"]);
+    let all = rows(&r, &Open::default());
+    // The root sums its subtree; a subtask its own runs.
+    assert_eq!(all[0].cost, "$0.11");
+    assert_eq!(all[0].failed, 1);
+    assert_eq!(all[0].caption, "3 个运行");
+    assert!((all[2].cost_frac - 0.05 / 0.11).abs() < 1e-9);
+    assert_eq!(all[2].failed, 1);
+    assert_eq!(all[3].failed, 0);
+    assert!((all[0].active_frac - 1.0).abs() < 1e-9);
+    assert_eq!(all[1].caption, "haiku");
+    assert!(all[1].run && !all[1].open);
+}
+
+#[test]
+fn slowest_steps_skip_idle_and_mark_failures() {
+    let r = report();
+    let run = &r.runs[1];
+    let s = slowest(run, 5);
+    let labels: Vec<_> = s.iter().map(|x| x.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Bash  pytest -q", "想", "Bash  capi task tree exit 127"]
+    );
+    assert!(s[2].failed && s[2].code && !s[1].code);
+    assert_eq!(s[1].cost, "<$0.01");
+    assert_eq!(steps_caption(run, s.len()), "最久的 3 步 · 共 3 步");
+}

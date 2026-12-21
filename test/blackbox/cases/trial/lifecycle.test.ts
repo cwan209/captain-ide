@@ -2,7 +2,7 @@
 // brief and commit, each headless in its own worktree and branch, each checked by the same verify
 // commands and verifier model; the task itself is untouched until a variant is picked (§21.2–§21.4).
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -38,6 +38,7 @@ interface VariantView {
     verdict: string | null;
     passed: number | null;
     total: number | null;
+    summary?: string | null;
   };
   costUsd: number | null;
   capUsd: number;
@@ -47,6 +48,13 @@ interface VariantView {
   asks: number | null;
   diff: { files: number | null; insertions: number | null; deletions: number | null };
   branch: string;
+}
+
+interface Baseline {
+  branch: string;
+  sha: string;
+  diff: { files: number; insertions: number; deletions: number };
+  verdict: { verdict: string; passed: number | null; total: number | null } | null;
 }
 
 interface TrialView {
@@ -133,6 +141,9 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       expect(b?.verify.verdict).toBeNull();
       // The budget is split: each variant is capped at $1, and the spend adds up across variants.
       expect(view.spentUsd).toBeGreaterThan(1);
+      // The verifier is paid from the trial's money too: its $0.03 on top of the variants'.
+      const variantsUsd = view.variants.reduce((n, x) => n + (x.costUsd ?? 0), 0);
+      expect(view.spentUsd).toBeCloseTo(variantsUsd + 0.03, 2);
 
       // The worker ran headless, in its variant worktree, with the trial on its run.
       const worker = (
@@ -184,7 +195,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
           (m) => m.body,
         );
       await until('the trial news', async () =>
-        (await rows()).some((b) => b.includes(`Trial ${id}`) && b.includes('is done')),
+        (await rows()).some((b) => b.includes(`Eval ${id}`) && b.includes('is done')),
       );
       // The variant's worker and its verifier ended too: neither is news on its own.
       expect((await rows()).filter((b) => /^Run \S+ \((worker|verifier)/.test(b))).toEqual([]);
@@ -333,6 +344,62 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         await w.cap`trial start ${task.id} --variants ${'haiku'} --budget ${'1'} --json`;
       expect(second.code).toBe(4);
       await w.capJson`trial stop ${first.trial?.id ?? ''}`;
+    });
+
+    test('a done task is tried from where it started, and a variant that changes nothing fails', async () => {
+      // Luke 12/21: an Eval on a finished task started every variant at the task's HEAD, which
+      // already held the work; sonnet found it done, changed nothing, and the verifier passed it.
+      const w = await world({
+        agents: { worker: 'commit-task', worker_sonnet: 'says-done', verifier: 'verify-pass' },
+        env: { CAPTAIN_AUTO_VERIFY: '1' },
+      });
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Add greeting'} --phase approved --brief ${'say hi'} --acceptance ${'hi.txt exists'}`;
+      await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await until('the task to be done', async () =>
+        Promise.resolve(
+          (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
+        ),
+      );
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet'} --budget ${'1'}`;
+      const id = started.trial?.id ?? '';
+      await until('the trial to end', async () => (await show(w, id)).state === 'done', 90_000);
+      const v = (await show(w, id)).variants[0];
+      // The variant's worktree is cut where the task began: the task's own file is not there.
+      const dir = join(w.home, 'worktrees', `${task.id}-try-1`);
+      expect(existsSync(join(dir, `${task.id}.txt`))).toBe(false);
+      expect(v).toMatchObject({
+        outcome: 'finished',
+        verify: { commands: 'none', verdict: 'fail', passed: null, total: null },
+        diff: { files: 0, insertions: 0, deletions: 0 },
+      });
+      expect(v?.verify.summary).toContain('changed nothing');
+
+      // The task's own work is the #0 baseline: its one file, and the verifier's pass.
+      const shown = await w.capJson<TrialView & { baseline: Baseline | null }>`trial show ${id}`;
+      expect(shown.baseline).toMatchObject({
+        branch: `captain/${task.id}`,
+        diff: { files: 1, insertions: 1, deletions: 0 },
+        verdict: { verdict: 'pass' },
+      });
+      const vsOriginal = await w.capJson<{
+        files: { path: string }[];
+      }>`trial diff ${id} --a ${'1'} --original`;
+      expect(vsOriginal.files.map((f) => f.path)).toEqual([`${task.id}.txt`]);
+
+      // Nobody picked it, so its branch and worktree stay; another trial numbers past them.
+      const again =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet'} --budget ${'1'}`;
+      const id2 = again.trial?.id ?? '';
+      await until(
+        'the second trial to end',
+        async () => (await show(w, id2)).state === 'done',
+        90_000,
+      );
+      expect((await show(w, id2)).variants[0]?.branch).toBe(`captain/${task.id}-try-2`);
+      expect((await checkInvariants(w)).violations).toEqual([]);
     });
   },
 );

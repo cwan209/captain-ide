@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::budget::{self, Resolved, VariantSpec};
-use super::{Live, Phase, Trials, variant_branch, variant_path};
+use super::{Live, Phase, Trials, last_try_number, variant_branch, variant_path};
 use crate::clock::iso_from_ms;
 use crate::domain::Call;
 use crate::run_control::{StartRunRequest, short_id};
@@ -277,10 +277,18 @@ impl Trials {
         self.refuse_busy(task_id)?;
         let (repo, base_sha) = self.worktrees.trial_base(task_id).await?;
         let snapshot = self.store.query(|c| c.task_brief(task_id))?.brief;
+        // An earlier trial nobody picked keeps its variants' branches and worktrees: number on
+        // past them, or a second trial on the task would trip over the first one's.
+        let used = self
+            .store
+            .query(|c| c.trials_of_task(task_id))
+            .map_or(0, |ts| {
+                last_try_number(ts.iter().flat_map(|t| &t.variants).map(|v| &v.branch))
+            });
         let mut made: Vec<(String, String)> = Vec::new();
         let mut variants = Vec::new();
         for (i, v) in r.variants.iter().enumerate() {
-            let k = i64::try_from(i).unwrap_or(0) + 1;
+            let k = used + i64::try_from(i).unwrap_or(0) + 1;
             let branch = variant_branch(task_id, k);
             let path = variant_path(&self.worktrees_dir, task_id, k)
                 .display()
@@ -428,10 +436,12 @@ impl Trials {
             .store
             .query(|c| c.trials_of_task(task_id))?
             .into_iter()
-            .find(|t| matches!(t.trial.state, TrialState::Running | TrialState::Done));
+            // A finished one does not block: trials mostly compare models on finished tasks, where
+            // nothing is picked, and its variants stay to look at under their own numbers.
+            .find(|t| t.trial.state == TrialState::Running);
         if let Some(t) = open {
             return Err(conflict(format!(
-                "task {} already has trial {} ({}): pick or stop it first",
+                "task {} already has trial {} ({}): wait for it or stop it first",
                 short_id(task_id),
                 short_id(&t.trial.id),
                 t.trial.state
@@ -478,5 +488,19 @@ mod tests {
         assert!(b.starts_with("# Add login"));
         assert!(b.contains("git commit"));
         assert!(b.contains("Do not push"));
+    }
+
+    #[test]
+    fn later_trials_number_past_earlier_branches() {
+        let b: Vec<String> = [
+            "captain/t_1-try-1",
+            "captain/t_1-try-3",
+            "captain/t_1-try-x",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        assert_eq!(last_try_number(b.iter()), 3);
+        assert_eq!(last_try_number(std::iter::empty()), 0);
     }
 }

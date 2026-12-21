@@ -65,6 +65,8 @@ export const TrialVariantViewSchema = TrialVariantSchema.extend({
       verdict: VerdictResultSchema.nullable(),
       passed: z.int().nonnegative().nullable(),
       total: z.int().nonnegative().nullable(),
+      /** The verdict's reason, e.g. a variant failed for changing nothing (1.32.0). */
+      summary: z.string().nullable().optional(),
     })
     .nullable(),
   costUsd: z.number().nonnegative().nullable(),
@@ -95,6 +97,29 @@ export const TrialViewSchema = z.object({
   pickedVariant: z.int().positive().nullable(),
   pickReason: z.string().nullable(),
   variants: z.array(TrialVariantViewSchema),
+  /**
+   * The task's own work, shown as #0 beside the variants (1.32.0): the variants redo the task from
+   * where it began, and this is what it shipped. null when the task has no work of its own.
+   */
+  baseline: z
+    .object({
+      branch: z.string(),
+      sha: z.string(),
+      diff: z.object({
+        files: z.int().nonnegative(),
+        insertions: z.int().nonnegative(),
+        deletions: z.int().nonnegative(),
+      }),
+      verdict: z
+        .object({
+          verdict: VerdictResultSchema,
+          passed: z.int().nonnegative().nullable(),
+          total: z.int().nonnegative().nullable(),
+        })
+        .nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type TrialView = z.infer<typeof TrialViewSchema>;
 

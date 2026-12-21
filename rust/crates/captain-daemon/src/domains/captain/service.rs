@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 mod answers;
+mod digest_note;
 mod structure;
 mod trust_ask;
 
@@ -194,6 +195,8 @@ struct State {
     run_id: Option<String>,
     mode: Mode,
     chat: Chat,
+    /// `<session>|<hash>`: the task list digest that Captain session was given last.
+    digest_seen: String,
     /// Agent and system input that arrived while the person had Captain in a terminal.
     backlog: Vec<Pending>,
     /// Between stopping one Captain process and starting the next (dock ⇄ terminal).
@@ -276,6 +279,7 @@ impl Captain {
                 run_id: None,
                 mode: Mode::Off,
                 chat: Chat::default(),
+                digest_seen: String::new(),
                 backlog: Vec::new(),
                 switching: false,
                 switched_out: HashSet::new(),
@@ -860,6 +864,11 @@ impl Captain {
             }
             live = None;
         }
+        let digest = if p.origin == Origin::User {
+            self.digest_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
+        } else {
+            None
+        };
         let live_session = live.as_ref().and_then(|r| r.session_ref.clone());
         // The person may have edited the task-sizing skill since this session got its
         // instructions; new work they bring should meet the current text.
@@ -876,6 +885,7 @@ impl Captain {
             .filter(|(s, _, _)| Some(s) == live_session.as_ref());
         let extra: Vec<&str> = [
             prompt.as_ref().map(|(_, _, note)| note.as_str()),
+            digest.as_ref().map(|(_, note)| note.as_str()),
             if p.origin == Origin::User {
                 language_nudge(&p.text)
             } else {
@@ -901,10 +911,12 @@ impl Captain {
                 write_seen(&self.opts.home, session, hash).await;
                 self.lock().prompt_pending = None;
             }
+            self.digest_given(digest.as_ref(), live.session_ref.as_deref());
             return Ok((turn_id, live.id, outcome));
         }
         // Not running: this message starts it (or resumes its session) as the first input.
         let run = self.launch(&wire, self.opts.terminal_default).await?;
+        self.digest_given(digest.as_ref(), run.session_ref.as_deref());
         self.record_logged(&run.id, &row);
         let outcome = if run.state == RunState::Queued {
             SendOutcome::Queued
@@ -1386,7 +1398,7 @@ impl Captain {
             return None;
         }
         Some(format!(
-            "Trial {trial} on task {} is done: compare with `capi trial show {trial}`.",
+            "Eval {trial} on task {} is done: compare with `capi eval show {trial}`.",
             self.task_ref(&task.task.id, &task.task.title)
         ))
     }
