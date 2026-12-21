@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::actions::{Action, action};
 use super::data::{PlanData, PlanNode};
+use crate::{t, tf};
 
 /// Which plan-time field a tree node menu changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,12 +18,12 @@ pub enum Setting {
 #[must_use]
 pub fn set(n: &PlanNode, what: Setting, value: Option<&str>) -> Action {
     let (key, name) = match what {
-        Setting::Model => ("model", "模型"),
+        Setting::Model => ("model", t!("模型", "model")),
         Setting::Effort => ("effort", "effort"),
     };
     action(
-        format!("改「{}」的{name}", n.title),
-        format!("{name} → {}", value.unwrap_or("默认")),
+        tf!("改「{}」的{name}", "Change {name} of “{}”", n.title),
+        format!("{name} → {}", value.unwrap_or(t!("默认", "default"))),
         "task.update",
         json!({"id": n.id, "expectVersion": n.version, "patch": {key: value}}),
     )
@@ -34,8 +35,8 @@ pub fn split(n: &PlanNode, title: &str) -> Option<Action> {
     let title = title.trim();
     (!title.is_empty()).then(|| {
         action(
-            format!("在「{}」下加子任务", n.title),
-            "子任务已加",
+            tf!("在「{}」下加子任务", "Add a subtask under “{}”", n.title),
+            t!("子任务已加", "Subtask added"),
             "task.create",
             json!({"title": title, "parentId": n.id}),
         )
@@ -48,15 +49,15 @@ pub fn split(n: &PlanNode, title: &str) -> Option<Action> {
 pub fn delete(n: &PlanNode) -> Action {
     let mut a = if n.phase == "draft" {
         action(
-            format!("删除「{}」", n.title),
-            "已删除",
+            tf!("删除「{}」", "Delete “{}”", n.title),
+            t!("已删除", "Deleted"),
             "task.delete",
             json!({"id": n.id}),
         )
     } else {
         action(
-            format!("归档「{}」", n.title),
-            "已归档",
+            tf!("归档「{}」", "Archive “{}”", n.title),
+            t!("已归档", "Archived"),
             "task.archive",
             json!({"id": n.id, "stopRuns": true}),
         )
@@ -68,20 +69,31 @@ pub fn delete(n: &PlanNode) -> Action {
 /// Dragging `moving` onto `onto` makes it `onto`'s child. `Err` says why not in words.
 pub fn reparent(d: &PlanData, moving: &PlanNode, onto: &PlanNode) -> Result<Action, String> {
     if moving.id == onto.id || under(d, &onto.id, &moving.id) {
-        return Err(format!("不能把「{}」移到它自己下面", moving.title));
+        return Err(tf!(
+            "不能把「{}」移到它自己下面",
+            "Can't move “{}” under itself",
+            moving.title
+        ));
     }
     if moving.parent_id.as_deref() == Some(onto.id.as_str()) {
-        return Err(format!(
+        return Err(tf!(
             "「{}」已经在「{}」下面了",
-            moving.title, onto.title
+            "“{}” is already under “{}”",
+            moving.title,
+            onto.title
         ));
     }
     if moving.parent_id.is_none() {
-        return Err("根任务不能移动".into());
+        return Err(t!("根任务不能移动", "The root task can't move").into());
     }
     Ok(action(
-        "移动",
-        format!("已把「{}」移到「{}」下面", moving.title, onto.title),
+        t!("移动", "Move"),
+        tf!(
+            "已把「{}」移到「{}」下面",
+            "Moved “{}” under “{}”",
+            moving.title,
+            onto.title
+        ),
         "task.move",
         json!({"id": moving.id, "expectVersion": moving.version, "newParentId": onto.id}),
     ))

@@ -117,7 +117,7 @@ impl Route {
         match self {
             Self::Home => {}
             Self::Archive => fixed(t!("归档", "Archive"), &mut out),
-            Self::Artifacts => fixed("Artifacts", &mut out),
+            Self::Artifacts => fixed(t!("产出", "Artifacts"), &mut out),
             Self::Connectors => fixed(t!("连接器", "Connectors"), &mut out),
             Self::NeedsYou => fixed(t!("等你处理", "Needs you"), &mut out),
             Self::NewTask => fixed(t!("新任务", "New task"), &mut out),

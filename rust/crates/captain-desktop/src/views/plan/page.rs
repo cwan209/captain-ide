@@ -24,6 +24,7 @@ use super::fetch::{apply, reads};
 use super::labels::{Shown, shown_plain};
 use crate::app::nav;
 use crate::store::Store;
+use crate::t;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 
@@ -64,8 +65,12 @@ impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
-        let draft =
-            cx.new(|cx| InputState::new(window, cx).placeholder("选中计划里的文字，写评论"));
+        let draft = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!(
+                "选中计划里的文字，写评论",
+                "Select plan text to comment"
+            ))
+        });
         // #658: Enter in the comment box did nothing; only the 发送 button sent.
         let enter = cx.subscribe_in(&draft, window, |p, _, ev: &InputEvent, window, cx| {
             // ⌘↵ stays the page's approve key.
@@ -248,15 +253,21 @@ impl PlanPage {
 
     fn document(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
-        let menu = Menu::new().item("comment", "评论选中文字", Some('c')).item(
-            "source",
-            if self.source {
-                "看渲染"
-            } else {
-                "看源码"
-            },
-            Some('s'),
-        );
+        let menu = Menu::new()
+            .item(
+                "comment",
+                t!("评论选中文字", "Comment on selection"),
+                Some('c'),
+            )
+            .item(
+                "source",
+                if self.source {
+                    t!("看渲染", "Rendered")
+                } else {
+                    t!("看源码", "Source")
+                },
+                Some('s'),
+            );
         let pick_this = this.clone();
         let body = if self.source {
             div()
@@ -284,7 +295,7 @@ impl PlanPage {
         div()
             .id("plan-doc")
             .test_support()
-            .aria_label("计划正文")
+            .aria_label(t!("计划正文", "Plan text"))
             .flex_1()
             // Long lines wrap inside the document instead of pushing the column off the window.
             .min_w_0()

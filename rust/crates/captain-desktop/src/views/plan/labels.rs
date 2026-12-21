@@ -1,6 +1,6 @@
 //! The headings and task facts `plan.get` writes are English: PLAN.md is also the agents' file and
 //! matches the TS daemon byte for byte. The rendered page is for the person, so it reads them in
-//! Chinese, as the TUI does (`captain-cli` `panel/task/markdown.rs` `shown`, #267); the source view
+//! Chinese, as the TUI does (in English it shows them as written) (`captain-cli` `panel/task/markdown.rs` `shown`, #267); the source view
 //! keeps the file as it is. Comments anchor to byte offsets in the file, so offsets are mapped
 //! across the swap.
 
@@ -90,8 +90,12 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
     out
 }
 
-/// The Chinese for a whole line `plan.get` writes, if it is one.
+/// The Chinese for a whole line `plan.get` writes, if it is one. In English the file's own words
+/// are what the page shows, so nothing is swapped.
 fn swap(line: &str) -> Option<String> {
+    if crate::ui::language::english() {
+        return None;
+    }
     LABELS
         .iter()
         .find(|(from, _)| *from == line)

@@ -225,7 +225,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
             } else {
                 ""
             };
-            tf!("批次 {}{crit}", "wave {}{crit}", w + 1)
+            tf!("批次 {}{crit}", "batch {}{crit}", w + 1)
         }),
         waits: d
             .deps

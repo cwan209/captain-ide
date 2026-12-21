@@ -162,7 +162,7 @@ impl Sidebar {
             ))
             .child(Self::entry(
                 "sidebar-artifacts",
-                "Artifacts",
+                t!("产出", "Artifacts"),
                 *route == Route::Artifacts,
                 Route::Artifacts,
                 0,

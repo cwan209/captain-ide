@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::anchor::Quote;
 use super::data::{PlanNode, ReviewAsk, Thread};
 use crate::views::{Call, failed};
+use crate::{t, tf};
 
 /// A plan Captain submitted carries this in its ask body (protocol `PLAN_REVIEW_SEND_BACK`); the
 /// person's own plan does not, and has nobody to send it back to.
@@ -41,28 +42,31 @@ pub(super) fn action(
 #[must_use]
 pub fn approve(root: &PlanNode) -> Action {
     action(
-        "批准并开始",
-        "已批准，开始按计划跑",
+        t!("批准并开始", "Approve and start"),
+        t!("已批准，开始按计划跑", "Approved; running the plan"),
         "plan.approve",
         json!({"id": root.id, "expectVersion": root.version}),
     )
 }
 
-/// Whether "要求修改" can go to anyone: only a plan Captain submitted.
+/// Whether t!("要求修改", "Request changes") can go to anyone: only a plan Captain submitted.
 #[must_use]
 pub fn can_send_back(ask: &ReviewAsk) -> bool {
     ask.body.contains(SEND_BACK)
 }
 
-/// "要求修改" with a note: the answer to the review, which the daemon sends to Captain. `None` for a
+/// t!("要求修改", "Request changes") with a note: the answer to the review, which the daemon sends to Captain. `None` for a
 /// blank note or a plan nobody submitted for review.
 #[must_use]
 pub fn send_back(ask: &ReviewAsk, note: &str) -> Option<Action> {
     let note = note.trim();
     (can_send_back(ask) && !note.is_empty()).then(|| {
         action(
-            "要求修改",
-            "已打回，备注发给了 Captain",
+            t!("要求修改", "Request changes"),
+            t!(
+                "已打回，备注发给了 Captain",
+                "Sent back; your note went to Captain"
+            ),
             "ask.answer",
             json!({"id": ask.id, "text": note}),
         )
@@ -74,8 +78,8 @@ pub fn send_back(ask: &ReviewAsk, note: &str) -> Option<Action> {
 pub fn pick(option: &PlanNode) -> Option<Action> {
     option.is_option.then(|| {
         action(
-            format!("选方案「{}」", option.title),
-            "已选这个方案",
+            tf!("选方案「{}」", "Pick option “{}”", option.title),
+            t!("已选这个方案", "Picked this option"),
             "plan.pick",
             json!({"id": option.id, "expectVersion": option.version}),
         )
@@ -86,8 +90,11 @@ pub fn pick(option: &PlanNode) -> Option<Action> {
 #[must_use]
 pub fn check(root: &PlanNode) -> Action {
     action(
-        "计划检查",
-        "计划检查开始了，意见会写成评论",
+        t!("计划检查", "Plan check"),
+        t!(
+            "计划检查开始了，意见会写成评论",
+            "Plan check started; findings arrive as comments"
+        ),
         "plan.check",
         json!({"id": root.id}),
     )
@@ -96,7 +103,14 @@ pub fn check(root: &PlanNode) -> Action {
 /// A comment on selected words. `None` when the body is blank.
 #[must_use]
 pub fn comment(q: &Quote, body: &str) -> Option<Action> {
-    (!body.trim().is_empty()).then(|| action("评论", "评论已加", "comment.add", q.params(body)))
+    (!body.trim().is_empty()).then(|| {
+        action(
+            t!("评论", "Comment"),
+            t!("评论已加", "Comment added"),
+            "comment.add",
+            q.params(body),
+        )
+    })
 }
 
 /// A comment on a whole plan tree node.
@@ -105,8 +119,8 @@ pub fn comment_node(task: &str, body: &str) -> Option<Action> {
     let body = body.trim();
     (!body.is_empty()).then(|| {
         action(
-            "评论",
-            "评论已加",
+            t!("评论", "Comment"),
+            t!("评论已加", "Comment added"),
             "comment.add",
             json!({"taskId": task, "field": "node", "body": body}),
         )
@@ -118,8 +132,8 @@ pub fn reply(thread: &Thread, body: &str) -> Option<Action> {
     let body = body.trim();
     (!body.is_empty()).then(|| {
         action(
-            "回复",
-            "已回复",
+            t!("回复", "Reply"),
+            t!("已回复", "Replied"),
             "comment.reply",
             json!({"threadId": thread.id, "body": body}),
         )
@@ -130,9 +144,17 @@ pub fn reply(thread: &Thread, body: &str) -> Option<Action> {
 #[must_use]
 pub fn toggle_resolved(thread: &Thread) -> Action {
     let (label, ok, method) = if thread.resolved() {
-        ("重新打开", "评论重新打开了", "comment.reopen")
+        (
+            t!("重新打开", "Reopen"),
+            t!("评论重新打开了", "Comment reopened"),
+            "comment.reopen",
+        )
     } else {
-        ("解决", "评论已解决", "comment.resolve")
+        (
+            t!("解决", "Resolve"),
+            t!("评论已解决", "Comment resolved"),
+            "comment.resolve",
+        )
     };
     action(label, ok, method, json!({"threadId": thread.id}))
 }
@@ -159,21 +181,31 @@ pub fn refusal(a: &Action, e: &CaptainError) -> String {
             let kind = p.get("problem").and_then(Value::as_str).unwrap_or("");
             let msg = p.get("message").and_then(Value::as_str).unwrap_or("");
             let what = match kind {
-                "no_brief" => "缺 brief",
-                "no_acceptance" => "缺完成条件",
-                "deadlock" => "依赖成环，永远开始不了",
-                "parent_is_draft" => "上级计划还是草稿",
-                "unpicked_options" => "还有没选的拆分方案",
+                "no_brief" => t!("缺 brief", "has no brief"),
+                "no_acceptance" => t!("缺完成条件", "has no done-when"),
+                "deadlock" => t!(
+                    "依赖成环，永远开始不了",
+                    "has a dependency loop and can never start"
+                ),
+                "parent_is_draft" => t!(
+                    "上级计划还是草稿",
+                    "has a parent plan that is still a draft"
+                ),
+                "unpicked_options" => t!("还有没选的拆分方案", "has split options not picked yet"),
                 k => k,
             };
             let title = msg
                 .strip_prefix('"')
                 .and_then(|m| m.split_once('"'))
                 .map(|(t, _)| t);
-            title.map_or_else(|| what.to_owned(), |t| format!("「{t}」{what}"))
+            title.map_or_else(|| what.to_owned(), |t| tf!("「{t}」{what}", "“{t}” {what}"))
         })
         .collect();
-    format!("批准被拒：{}", parts.join("；"))
+    tf!(
+        "批准被拒：{}",
+        "Approval refused: {}",
+        parts.join(t!("；", "; "))
+    )
 }
 
 /// A move or dependency the daemon refused because some task could never start (§5.2), in words:
@@ -184,14 +216,17 @@ fn deadlock(label: &str, message: &str) -> String {
         .skip(1)
         .step_by(2)
         .filter(|t| !t.is_empty())
-        .map(|t| format!("「{t}」"))
+        .map(|t| tf!("「{t}」", "“{t}”"))
         .collect();
     let who = if titles.is_empty() {
-        "有任务".to_owned()
+        t!("有任务", "A task").to_owned()
     } else {
         titles.join("")
     };
-    format!("{label}失败：会卡死，{who}永远开始不了（上级要等子任务都做完，子任务就不能再等上级）")
+    tf!(
+        "{label}失败：会卡死，{who}永远开始不了（上级要等子任务都做完，子任务就不能再等上级）",
+        "{label} failed: it would deadlock; {who} could never start (a parent waits for all its subtasks, so a subtask can't wait for its parent)"
+    )
 }
 
 #[cfg(test)]

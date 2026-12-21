@@ -127,6 +127,13 @@ mod choice {
 
     use super::{Language, apply, load, save};
 
+    /// Set again on every switch, so a view can `observe_global::<Switched>` and rebuild what it
+    /// built once in the old language (input placeholders, rendered plans, ended-run lines).
+    #[derive(Debug, Default)]
+    pub struct Switched;
+
+    impl Global for Switched {}
+
     /// The person's choice and where it is kept.
     struct Choice {
         current: Language,
@@ -149,8 +156,8 @@ mod choice {
             .map_or_else(Language::default, |c| c.current)
     }
 
-    /// Switches every window now and keeps the choice for the next start. Labels a page built
-    /// once (a loaded list's rows) follow when the page next loads.
+    /// Switches every window now and keeps the choice for the next start. The frame rebuilds its
+    /// pages on [`Switched`], so text a page built once follows too.
     pub fn set(language: Language, cx: &mut App) {
         if let Some(c) = cx.try_global::<Choice>() {
             save(&c.file, language);
@@ -159,12 +166,13 @@ mod choice {
             cx.global_mut::<Choice>().current = language;
         }
         apply(language);
+        cx.set_global(Switched);
         cx.refresh_windows();
     }
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub use choice::{current, install, set};
+pub use choice::{Switched, current, install, set};
 
 #[cfg(test)]
 mod tests {
