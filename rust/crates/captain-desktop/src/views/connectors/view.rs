@@ -200,16 +200,13 @@ impl ConnectorsPage {
             let has = c.roles.iter().any(|r| r == role);
             let n = name.clone();
             roles = roles.child(
-                {
-                    let id = SharedString::from(format!("role-{name}-{role}"));
-                    if has {
-                        parts::primary(id, role)
-                    } else {
-                        parts::secondary(id, role, cx)
-                    }
-                }
+                parts::choice(
+                    SharedString::from(format!("role-{name}-{role}")),
+                    role,
+                    has,
+                    cx,
+                )
                 .compact()
-                .aria_selected(has)
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.act(Act::ToggleRole(n.clone(), role), cx);
                 })),

@@ -34,6 +34,22 @@ pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &
     Button::new(id).custom(face).outline().label(label)
 }
 
+/// One option of a pick-one row (model, repo, a connector's roles): the chosen one filled, the
+/// others [`secondary`]. A variant set after `secondary` would only tint it.
+pub fn choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Button {
+    let b = if on {
+        primary(id, label)
+    } else {
+        secondary(id, label, cx)
+    };
+    b.aria_selected(on)
+}
+
 /// Not an action but a place: a tab or a breadcrumb, where the row itself says "click me". Never
 /// for something that does a thing; that is [`secondary`].
 pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {

@@ -2,7 +2,7 @@
 //! decides is in `form.rs` / `flow.rs`; this file only lays it out and runs the calls.
 
 use captain_client::CallOptions;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -218,14 +218,11 @@ impl NewTaskPage {
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Self) + 'static,
     ) -> Button {
-        parts::secondary(id.into(), label, cx)
-            .when(on, ButtonVariants::primary)
-            .aria_selected(on)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                pick(this);
-                this.errors.clear();
-                cx.notify();
-            }))
+        parts::choice(id.into(), label, on, cx).on_click(cx.listener(move |this, _, _, cx| {
+            pick(this);
+            this.errors.clear();
+            cx.notify();
+        }))
     }
 
     fn repo_row(&self, cx: &mut Context<Self>) -> AnyElement {
