@@ -6,9 +6,13 @@
 //! the trial measures whether the suggestions would have been worth acting on before a leader may.
 
 pub mod brief;
+pub mod signals;
+pub mod triggers;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod triggers_tests;
 
 pub use brief::ReshapeInput;
 

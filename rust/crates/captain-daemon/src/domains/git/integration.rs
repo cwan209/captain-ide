@@ -27,7 +27,7 @@ use crate::store::Store;
 /// Two: one fix, and one more for a sibling that landed while the first fix was being verified.
 pub const MAX_CONFLICT_FIXES: usize = 2;
 /// The task note that records each send-back; counting them bounds the retries across restarts.
-const CONFLICT_NOTE: &str = "merge conflict:";
+pub(crate) const CONFLICT_NOTE: &str = "merge conflict:";
 
 pub struct Integration {
     rt: Arc<Runtime>,
