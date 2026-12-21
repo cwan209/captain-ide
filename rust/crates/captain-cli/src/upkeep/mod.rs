@@ -139,20 +139,24 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
             std::fs::write(&plist, content).map_err(|e| {
                 CaptainError::new(ErrorCode::Internal, format!("{}: {e}", plist.display()))
             })?;
-            // bootout returns before the old job is gone, and bootstrap meanwhile fails with
-            // "5: Input/output error" (every quick re-install on the Mac mini): wait, then retry.
-            // "not loaded" is expected when nothing was installed.
+            // "not loaded" is expected when nothing was installed. Between this bootout and the
+            // bootstrap nothing serves the socket, and an open Captain.app runs `capi daemon start`,
+            // which loads this same (new) plist: [`launchd::bootstrap`] counts that as done, but
+            // only once the old job was seen gone.
             let _ = launchd::launchctl(&["bootout", &target]);
-            launchd::wait_until_unloaded(&target, 50, Duration::from_millis(100));
+            let gone = launchd::wait_until_unloaded(&target, 50, Duration::from_millis(100));
             let plist_s = plist.display().to_string();
-            let mut r = launchd::launchctl(&["bootstrap", &domain, &plist_s]);
-            for _ in 0..5 {
-                if r.0 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(500));
-                r = launchd::launchctl(&["bootstrap", &domain, &plist_s]);
-            }
+            let r = if gone {
+                launchd::bootstrap(
+                    &launchd::launchctl,
+                    &domain,
+                    &target,
+                    &plist_s,
+                    Duration::from_millis(500),
+                )
+            } else {
+                (false, format!("{target} is still loaded after bootout"))
+            };
             say(
                 ctx.out,
                 &if r.0 {
@@ -168,7 +172,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
             let _ = launchd::launchctl(&["bootout", &target]);
             // The daemon is still shutting down (stopping agents, writing captain-resume.json);
             // callers delete its home next, so wait until the job is gone.
-            launchd::wait_until_unloaded(&target, 150, Duration::from_millis(100));
+            let _ = launchd::wait_until_unloaded(&target, 150, Duration::from_millis(100));
             let _ = std::fs::remove_file(&plist);
             say(ctx.out, &format!("removed {label}"));
             Ok(0)
@@ -179,7 +183,20 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
                 args.push("-k");
             }
             args.push(&target);
-            let r = launchd::launchctl(&args);
+            let mut r = launchd::launchctl(&args);
+            // Installed but not loaded: mid `daemon install` (an upgrade), or a login that did not
+            // load it. Load it rather than report "Could not find service", which makes
+            // Captain.app run a daemon of its own, outside launchd and without its PATH and
+            // settings, which an upgrade's daemon then finds in place and exits for.
+            if !r.0 && plist.exists() && !launchd::launchctl(&["print", &target]).0 {
+                r = launchd::bootstrap(
+                    &launchd::launchctl,
+                    &domain,
+                    &target,
+                    &plist.display().to_string(),
+                    Duration::from_millis(500),
+                );
+            }
             say(
                 ctx.out,
                 &if r.0 {

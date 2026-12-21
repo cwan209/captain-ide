@@ -226,19 +226,74 @@ pub fn launchctl(args: &[&str]) -> (bool, String) {
     }
 }
 
-/// Polls `launchctl print` until the job is gone (bootout returns before it is).
-pub fn wait_until_unloaded(target: &str, tries: u32, every: Duration) {
+/// Polls `launchctl print` until the job is gone (bootout returns before it is); false when it
+/// is still loaded after `tries`.
+#[must_use]
+pub fn wait_until_unloaded(target: &str, tries: u32, every: Duration) -> bool {
     for _ in 0..tries {
         if !launchctl(&["print", target]).0 {
-            return;
+            return true;
         }
         std::thread::sleep(every);
     }
+    false
+}
+
+/// Loads the agent from `plist` (`RunAtLoad` starts the daemon). bootstrap fails with
+/// "5: Input/output error" while a bootout is still settling, so it is retried; and it fails too
+/// when someone else loaded the same plist meanwhile (Captain.app's `capi daemon start` during an
+/// upgrade's `daemon install`), which counts as loaded. `run` is `launchctl`; tests stand in.
+pub fn bootstrap(
+    run: &dyn Fn(&[&str]) -> (bool, String),
+    domain: &str,
+    target: &str,
+    plist: &str,
+    every: Duration,
+) -> (bool, String) {
+    let mut r = run(&["bootstrap", domain, plist]);
+    for _ in 0..5 {
+        if r.0 {
+            return r;
+        }
+        if run(&["print", target]).0 {
+            return (true, format!("{target} was loaded meanwhile"));
+        }
+        std::thread::sleep(every);
+        r = run(&["bootstrap", domain, plist]);
+    }
+    r
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bootstrap_retries_and_accepts_a_concurrent_load() {
+        use std::cell::RefCell;
+        let calls = RefCell::new(Vec::<String>::new());
+        let zero = Duration::ZERO;
+        // Fails twice while the bootout settles, then loads.
+        let flaky = |a: &[&str]| {
+            calls.borrow_mut().push(a[0].to_owned());
+            let boots = calls.borrow().iter().filter(|c| *c == "bootstrap").count();
+            (
+                a[0] == "bootstrap" && boots == 3,
+                "5: Input/output error".to_owned(),
+            )
+        };
+        assert!(bootstrap(&flaky, "gui/501", "gui/501/x", "/p", zero).0);
+        // Someone else loaded it: bootstrap keeps failing, print finds it.
+        let other = |a: &[&str]| (a[0] == "print", "37: already loaded".to_owned());
+        let r = bootstrap(&other, "gui/501", "gui/501/x", "/p", zero);
+        assert!(r.0 && r.1.contains("meanwhile"), "{r:?}");
+        // Never loads: the last error comes back.
+        let never = |_: &[&str]| (false, "5: Input/output error".to_owned());
+        assert_eq!(
+            bootstrap(&never, "gui/501", "gui/501/x", "/p", zero),
+            (false, "5: Input/output error".to_owned())
+        );
+    }
 
     #[test]
     fn plist_round_trips_env_and_program() {
