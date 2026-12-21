@@ -1,0 +1,173 @@
+//! What the verifier reads besides the brief: the worker's evidence, and what the person told the
+//! agents of the tree. A parent is judged on its children's work, so the person's words to any
+//! agent below it count too. #658: the person answered a child worker's question (`delete` asks
+//! y/N first), the parent's criterion still read "after delete 1 the item is gone", and the
+//! verifier, who never saw the answer, returned partial.
+
+use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
+use captain_core::{AskKind, AskListParams, AskState, Core};
+use captain_protocol::CaptainError;
+
+use crate::domains::policies::typed_input::TYPED_MARK;
+
+/// The task's own evidence lines, and the person's words to the agents of its tree.
+pub(super) struct Notes {
+    pub evidence: Vec<String>,
+    pub person: Vec<String>,
+}
+
+pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
+    let tree = c.task_tree(&TaskTreeParams {
+        root_id: Some(task_id.to_owned()),
+        depth: None,
+        include_archived: None,
+    })?;
+    let mut evidence = Vec::new();
+    let mut person = Vec::new();
+    for node in &tree.nodes {
+        let t = &node.task;
+        let own = t.id == task_id;
+        let on = if own {
+            String::new()
+        } else {
+            format!("On “{}”: ", t.title)
+        };
+        for text in logged(c, &t.id)? {
+            if let Some(e) = text.strip_prefix("evidence:").filter(|_| own) {
+                evidence.push(format!("- {}", e.trim()));
+            } else if let Some(n) = text.strip_prefix("note: ")
+                && n.starts_with(TYPED_MARK)
+            {
+                person.push(format!("- {on}{n}"));
+            }
+        }
+        person.extend(answers(c, &t.id)?.into_iter().map(|a| format!("- {on}{a}")));
+    }
+    Ok(Notes { evidence, person })
+}
+
+fn logged(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
+    Ok(c.task_history(&HistoryParams {
+        id: task_id.to_owned(),
+        limit: Some(200),
+        cursor: None,
+    })?
+    .items
+    .into_iter()
+    .filter(|i| i.kind == "task.logged")
+    .map(|i| i.text)
+    .collect())
+}
+
+/// Questions an agent asked that the person answered in words, oldest first. A leader's answer
+/// is the agents deciding among themselves, not the person, so it does not count.
+fn answers(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
+    let page = c.ask_list(&AskListParams {
+        state: Some(AskState::Answered),
+        task_id: Some(task_id.to_owned()),
+        limit: Some(100),
+        ..AskListParams::default()
+    })?;
+    Ok(page
+        .items
+        .into_iter()
+        .rev()
+        .filter(|a| matches!(a.kind, AskKind::Question | AskKind::Stuck))
+        .filter(|a| a.closed_by.as_deref() == Some("user"))
+        .filter_map(|a| {
+            let answer = a
+                .answer
+                .as_deref()
+                .map(one_line)
+                .filter(|s| !s.is_empty())?;
+            Some(format!(
+                "an agent asked: {} The person answered: {answer}",
+                one_line(&a.body)
+            ))
+        })
+        .collect())
+}
+
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::domains::policies::typed_input::TYPED_MARK;
+    use crate::testkit::Harness;
+    use serde_json::json;
+
+    async fn task(h: &Harness, parent: Option<&str>) -> String {
+        let mut p = json!({"title": "t", "brief": "do it", "acceptance": "1. it works"});
+        if let Some(parent) = parent {
+            p["parentId"] = json!(parent);
+            p["title"] = json!("child");
+        }
+        h.ok("task.create", p).await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn brief(h: &Harness, id: &str) -> String {
+        let task = h.store.query(|c| c.task_get(id)).unwrap().task.task;
+        h.domains.verify.brief(&task, Some("abc"), &[]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_brief_quotes_what_the_person_typed_in_a_terminal() {
+        let h = Harness::new(true).await;
+        let t = task(&h, None).await;
+        let typed = format!("{TYPED_MARK} worker r_1 (take-over): one example is enough");
+        h.ok("task.log", json!({"id": t, "kind": "note", "text": typed}))
+            .await;
+        h.ok(
+            "task.log",
+            json!({"id": t, "kind": "note", "text": "other note"}),
+        )
+        .await;
+        let b = brief(&h, &t);
+        assert!(
+            b.contains("## What the person told the agents directly"),
+            "{b}"
+        );
+        assert!(b.contains(&format!("- {typed}")), "{b}");
+        assert!(!b.contains("other note"), "{b}");
+        let plain = task(&h, None).await;
+        let b = brief(&h, &plain);
+        assert!(!b.contains("told the agents directly"), "{b}");
+        assert!(!b.contains("\n\n\n"), "{b}");
+    }
+
+    /// #658: the person's answer to a child worker's question reaches the parent's verifier.
+    #[tokio::test]
+    async fn the_parent_brief_quotes_the_persons_answer_to_a_child_worker() {
+        let h = Harness::new(true).await;
+        let root = task(&h, None).await;
+        let child = task(&h, Some(&root)).await;
+        let ask = h
+            .ok(
+                "ask.create",
+                json!({"taskId": child, "body": "Should delete\nconfirm y/N?"}),
+            )
+            .await["ask"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        h.ok("ask.answer", json!({"id": ask, "text": "yes, ask y/N"}))
+            .await;
+        let b = brief(&h, &root);
+        assert!(
+            b.contains("- On “child”: an agent asked: Should delete confirm y/N? The person answered: yes, ask y/N"),
+            "{b}"
+        );
+        let b = brief(&h, &child);
+        assert!(
+            b.contains(
+                "- an agent asked: Should delete confirm y/N? The person answered: yes, ask y/N"
+            ),
+            "{b}"
+        );
+    }
+}
