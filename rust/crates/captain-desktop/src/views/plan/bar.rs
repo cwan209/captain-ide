@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
 use super::comments::Draft;
 use super::model::bar;
 use super::page::PlanPage;
+use crate::t;
 use crate::ui::tone::Tone;
 
 impl PlanPage {
@@ -52,13 +53,13 @@ impl PlanPage {
                     Button::new("plan-approve")
                         .primary()
                         .flex_none()
-                        .label("批准并开始 ⌘↵")
+                        .label(t!("批准并开始 ⌘↵", "Approve and start ⌘↵"))
                         .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
                 )
                 .children(b.can_send_back.then(|| {
                     Button::new("plan-send-back")
                         .flex_none()
-                        .label("要求修改")
+                        .label(t!("要求修改", "Request changes"))
                         .on_click(cx.listener(move |p, _, window, cx| {
                             p.start(Draft::SendBack(ask.clone()), window, cx);
                         }))

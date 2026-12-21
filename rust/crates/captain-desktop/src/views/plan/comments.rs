@@ -17,6 +17,7 @@ use super::model::{Card, cards};
 use super::page::PlanPage;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 /// What the box under the comment column is typing: a new comment, a reply, or a send-back note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,8 +51,11 @@ impl PlanPage {
                         .and_then(|d| quote_at(&self.data, d, s))
                 });
                 match quote {
-                    None => Err("先在计划正文里选中要评论的文字（标题和任务信息行不能评论）"),
-                    Some(q) => comment(&q, &text).ok_or("评论是空的"),
+                    None => Err(t!(
+                        "先在计划正文里选中要评论的文字（标题和任务信息行不能评论）",
+                        "First select the text to comment on in the plan (headings and task fact lines can't be commented)"
+                    )),
+                    Some(q) => comment(&q, &text).ok_or(t!("评论是空的", "The comment is empty")),
                 }
             }
             Draft::Reply(id) => self
@@ -60,20 +64,25 @@ impl PlanPage {
                 .iter()
                 .find(|t| t.id == id)
                 .and_then(|t| reply(t, &text))
-                .ok_or("回复是空的"),
+                .ok_or(t!("回复是空的", "The reply is empty")),
             Draft::SendBack(ask) => self
                 .data
                 .reviews
                 .iter()
                 .find(|a| a.id == ask)
                 .and_then(|a| send_back(a, &text))
-                .ok_or("要求修改要写一句为什么"),
-            Draft::Node(task) => comment_node(&task, &text).ok_or("评论是空的"),
+                .ok_or(t!(
+                    "要求修改要写一句为什么",
+                    "Requesting changes needs a sentence on why"
+                )),
+            Draft::Node(task) => {
+                comment_node(&task, &text).ok_or(t!("评论是空的", "The comment is empty"))
+            }
             Draft::Split(task) => self
                 .data
                 .node(&task)
                 .and_then(|n| split(n, &text))
-                .ok_or("子任务要有个标题"),
+                .ok_or(t!("子任务要有个标题", "The subtask needs a title")),
         };
         match action {
             Err(why) => self.notice = Some((why.to_owned(), true)),
@@ -101,11 +110,14 @@ impl PlanPage {
     pub(super) fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
         let hint = match &self.drafting {
-            Draft::Comment => "评论选中的文字",
-            Draft::Reply(_) => "回复这条评论",
-            Draft::SendBack(_) => "要求修改：写给 Captain 的一句话，发送后它会改计划再交上来",
-            Draft::Node(_) => "评论整个节点",
-            Draft::Split(_) => "新子任务的标题",
+            Draft::Comment => t!("评论选中的文字", "Comment on the selected text"),
+            Draft::Reply(_) => t!("回复这条评论", "Reply to this comment"),
+            Draft::SendBack(_) => t!(
+                "要求修改：写给 Captain 的一句话，发送后它会改计划再交上来",
+                "Request changes: a sentence for Captain; it revises the plan and sends it back"
+            ),
+            Draft::Node(_) => t!("评论整个节点", "Comment on the whole node"),
+            Draft::Split(_) => t!("新子任务的标题", "New subtask's title"),
         };
         v_flex()
             .gap_2()
@@ -116,12 +128,12 @@ impl PlanPage {
                     .gap_2()
                     .child(
                         Button::new("plan-submit")
-                            .label("发送")
+                            .label(t!("发送", "Send"))
                             .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
                     )
                     .children(matches!(self.drafting, Draft::SendBack(_)).then(|| {
                         Button::new("plan-cancel")
-                            .label("取消")
+                            .label(t!("取消", "Cancel"))
                             .on_click(cx.listener(|p, _, _, cx| {
                                 p.drafting = Draft::Comment;
                                 cx.notify();
@@ -168,7 +180,7 @@ impl PlanPage {
                         div()
                             .text_sm()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(format!("评论 · {open} 条没解决")),
+                            .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
                     )
                     .children((!in_bar).then(|| self.composer(cx))),
             )
@@ -189,9 +201,13 @@ impl PlanPage {
     fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {
         let muted = Tone::Muted.hsla(cx);
         let thread = self.data.threads.iter().find(|t| t.id == c.id).cloned();
-        let label = if c.resolved { "重新打开" } else { "解决" };
+        let label = if c.resolved {
+            t!("重新打开", "Reopen")
+        } else {
+            t!("解决", "Resolve")
+        };
         let menu = Menu::new()
-            .item("reply", "回复", Some('r'))
+            .item("reply", t!("回复", "Reply"), Some('r'))
             .item("resolve", label, Some('x'));
         let (this, id, range) = (cx.entity().downgrade(), c.id.clone(), c.range.clone());
         let pick: crate::ui::menu::Pick = Rc::new(move |which, window, cx| {
@@ -210,8 +226,9 @@ impl PlanPage {
         v_flex()
             .id(SharedString::from(format!("plan-card-{}", c.id)))
             .test_support()
-            .aria_label(SharedString::from(format!(
+            .aria_label(SharedString::from(tf!(
                 "{}：{}",
+                "{}: {}",
                 c.quote,
                 c.comments.first().map_or("", |x| x.1.as_str())
             )))
@@ -227,21 +244,22 @@ impl PlanPage {
                     let _ = doc.update(cx, |s, cx| s.reveal_range(r, cx));
                 }
             })
-            .child(div().text_xs().text_color(muted).child(format!(
+            .child(div().text_xs().text_color(muted).child(tf!(
                 "{}「{}」",
+                "{} “{}”",
                 if c.orphaned {
-                    "原文找不到了 · "
+                    t!("原文找不到了 · ", "original text gone · ")
                 } else if c.resolved {
-                    "已解决 · "
+                    t!("已解决 · ", "resolved · ")
                 } else {
                     ""
                 },
                 c.quote
             )))
             .children(
-                c.comments
-                    .iter()
-                    .map(|(who, body)| div().text_sm().child(format!("{who}：{body}"))),
+                c.comments.iter().map(|(who, body)| {
+                    div().text_sm().child(tf!("{who}：{body}", "{who}: {body}"))
+                }),
             )
             .captain_menu(Rc::new(menu), pick)
             .into_any_element()

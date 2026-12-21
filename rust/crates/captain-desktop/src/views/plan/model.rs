@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::actions::{Action, approve, can_send_back};
 use super::anchor::{spans, thread_range};
 use super::data::{PlanData, Thread, plan_facts};
+use crate::{t, tf};
 
 /// The bar across the top while the tree waits for the person (TUI review card, #138).
 #[derive(Debug, Clone, PartialEq)]
@@ -21,9 +22,9 @@ pub struct Bar {
 fn note_author(author: &str) -> &'static str {
     match author {
         "captain" => "Captain",
-        "user" => "你",
+        "user" => t!("你", "You"),
         a if a.starts_with("run:") => "agent",
-        _ => "备注",
+        _ => t!("备注", "Note"),
     }
 }
 
@@ -36,30 +37,39 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     // Captain speaks of subtasks; counting the root too made the TUI card disagree with it.
     let kids = s.drafts.saturating_sub(usize::from(root.phase == "draft"));
     let mut lines = vec![if kids > 0 {
-        format!("计划等你批准 · {kids} 个子任务")
+        tf!(
+            "计划等你批准 · {kids} 个子任务",
+            "Plan awaits your approval · {kids} subtasks"
+        )
     } else {
-        "计划等你批准 · 1 个任务".to_owned()
+        t!(
+            "计划等你批准 · 1 个任务",
+            "Plan awaits your approval · 1 task"
+        )
+        .to_owned()
     }];
     if s.options > 0 {
-        lines.push(format!(
+        lines.push(tf!(
             "有 {} 个拆分方案没选：在计划树里右键方案选一个",
+            "{} split options not picked: right-click an option in the plan tree to pick one",
             s.options
         ));
     } else if !s.missing.is_empty() {
-        lines.push(format!(
+        lines.push(tf!(
             "{} 个缺 brief 或完成条件：{}",
+            "{} missing a brief or done-when: {}",
             s.missing.len(),
-            s.missing.join("、")
+            s.missing.join(t!("、", ", "))
         ));
     }
     let open = d.open_threads();
     if open > 0 {
-        lines.push(format!("{open} 条评论没解决"));
+        lines.push(tf!("{open} 条评论没解决", "{open} comments open"));
     }
     // plan.submit's note follows a "---" line in the ask body.
     let note = ask.body.split("\n---\n").nth(1).map_or("", str::trim);
     if !note.is_empty() {
-        lines.push(format!("{}：{note}", note_author(&ask.author)));
+        lines.push(tf!("{}：{note}", "{}: {note}", note_author(&ask.author)));
     }
     // Captain often answers the comments by editing the tree without submitting again: the note
     // above then describes a plan that has since moved (dogfood #604).
@@ -69,8 +79,8 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
         .filter(|n| !ask.created_at.is_empty() && n.updated_at > ask.created_at)
         .count();
     if changed > 0 {
-        lines.push(format!(
-            "提交审核后又改过 {changed} 个任务：上面的说明是提交时写的"
+        lines.push(tf!(
+            "提交审核后又改过 {changed} 个任务：上面的说明是提交时写的", "{changed} tasks changed after it was submitted for review: the notes above are from submission"
         ));
     }
     Some(Bar {
@@ -174,7 +184,7 @@ pub fn rows(d: &PlanData) -> Vec<Row> {
             let batch = match (n.wave, &n.parent_id) {
                 (Some(w), Some(_)) if last_batch[depth] != Some(w) => {
                     last_batch[depth] = Some(w);
-                    Some(format!("批次 {}", w + 1))
+                    Some(tf!("批次 {}", "batch {}", w + 1))
                 }
                 _ => None,
             };
