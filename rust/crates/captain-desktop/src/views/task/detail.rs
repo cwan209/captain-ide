@@ -195,40 +195,14 @@ fn cost_tile(n: &Node) -> Option<Tile> {
     })
 }
 
-/// The agent the terminal shows: its state big (`已结束`, `你已接管`, the status's word), its
-/// model small; a plan check says so, a worker or leader needs no word (the title says which).
-fn run_tile(d: &Data, n: &Node) -> Option<Tile> {
-    let r = d.run_of(n)?;
-    let value = if !is_live(r) {
-        t!("已结束", "ended").to_owned()
-    } else if r.taken_over {
-        // Taken over = keys go to its terminal, not to Captain (#250).
-        t!("你已接管", "you took over").to_owned()
-    } else {
-        Status::of(d, n).label().to_owned()
-    };
-    let label = if is_plan_check(r) {
-        tf!("计划检查 {}", "plan check {}", r.model)
-    } else {
-        r.model.clone()
-    };
-    Some(Tile {
-        id: "detail-tile-run",
-        value,
-        label,
-    })
-}
-
-fn tiles(d: &Data, n: &Node) -> Vec<Tile> {
+fn tiles(n: &Node) -> Vec<Tile> {
     let progress = (n.badges.total > 0).then(|| Tile {
         id: "detail-tile-progress",
         value: format!("{}/{}", n.badges.done, n.badges.total),
         label: t!("子任务完成", "subtasks done").to_owned(),
     });
-    [progress, cost_tile(n), run_tile(d, n)]
-        .into_iter()
-        .flatten()
-        .collect()
+    // No run tile: the terminal's head already says `opus · 已结束` (Mac check 12/21).
+    [progress, cost_tile(n)].into_iter().flatten().collect()
 }
 
 #[must_use]
@@ -278,7 +252,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
             .collect(),
         evidence,
         judged_by: judged,
-        tiles: tiles(d, n),
+        tiles: tiles(n),
         options: if n.phase == "draft" {
             d.children(&n.id).filter(|x| x.is_option).count()
         } else {
@@ -289,21 +263,30 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     }
 }
 
-/// Characters a line of the 280 px column holds, roughly (CJK; Latin fits more).
-const LINE_CHARS: usize = 18;
-
-/// A brief or done-when that is worth folding: more than `lines` lines, or long enough to wrap
-/// past them.
+/// Characters a line of a `width` px column holds, roughly (14 px CJK, 24 px padding; Latin fits
+/// more): 18 at the default 280, 44 at 640, so a wide column folds later (Mac check 12/21).
 #[must_use]
-pub fn is_long(text: &str, lines: usize) -> bool {
-    text.lines().count() > lines || text.chars().count() > lines * LINE_CHARS
+#[allow(clippy::cast_precision_loss)] // n stays under 200.
+pub fn line_chars(width: f32) -> usize {
+    let mut n = 12;
+    while (n + 1) as f32 * 14.0 + 24.0 <= width && n < 200 {
+        n += 1;
+    }
+    n
+}
+
+/// A brief or done-when that is worth folding: at least two lines past `lines` (by hard lines,
+/// or by wrapping at `chars` a line); folding away one line only adds a click (Mac check 12/21).
+#[must_use]
+pub fn is_long(text: &str, lines: usize, chars: usize) -> bool {
+    text.lines().count() > lines + 1 || text.chars().count() > (lines + 1) * chars
 }
 
 /// The first `lines` lines of `text`, cut to what fits in them, ending in `…`.
 #[must_use]
-pub fn folded(text: &str, lines: usize) -> String {
+pub fn folded(text: &str, lines: usize, chars: usize) -> String {
     let head = text.lines().take(lines).collect::<Vec<_>>().join("\n");
-    let mut out: String = head.chars().take(lines * LINE_CHARS).collect();
+    let mut out: String = head.chars().take(lines * chars).collect();
     out.push('…');
     out
 }

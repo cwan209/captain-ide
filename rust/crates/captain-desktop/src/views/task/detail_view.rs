@@ -2,7 +2,7 @@
 //! mark and the verdict take a colour; text is body or muted grey.
 //!
 //! Luke 12/21: design A. Title, then the verdict as a badge (who gave it beside it; a click opens
-//! the verdicts), then key-figure tiles (progress, cost, run), then one grey line of the rest;
+//! the verdicts), then key-figure tiles (progress, cost), then one grey line of the rest;
 //! tasks named here open their page on a click; the brief and done-when are sections that fold
 //! to a few lines with 展开. The page scrolls this panel; it only lays it out.
 
@@ -16,7 +16,7 @@ use gpui_kit::{
     Window, div,
 };
 
-use super::detail::{Detail, Evidence, TaskRef, folded, is_long};
+use super::detail::{Detail, Evidence, TaskRef, folded, is_long, line_chars};
 use super::detail_card::{pill, tiles};
 use super::verdicts::{self, VerdictRow};
 use crate::app::nav;
@@ -51,6 +51,8 @@ pub struct DetailPanel {
     verdicts: Option<Verdicts>,
     /// Where the title's right-click menu reports; no menu until the page sets it.
     say: Option<Say>,
+    /// How many characters a line of the column holds, from its width ([`line_chars`]).
+    chars: usize,
 }
 
 impl std::fmt::Debug for DetailPanel {
@@ -71,6 +73,16 @@ impl DetailPanel {
             done_open: false,
             verdicts: None,
             say: None,
+            chars: line_chars(super::side_width::DEFAULT),
+        }
+    }
+
+    /// The column's width, so a long text folds to what four lines hold at that width.
+    pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let chars = line_chars(width);
+        if chars != self.chars {
+            self.chars = chars;
+            cx.notify();
         }
     }
 
@@ -264,6 +276,7 @@ fn task_refs(
 impl DetailPanel {
     /// A heading and its text, folded to a few lines when long.
     fn section(
+        chars: usize,
         id: &'static str,
         head: &str,
         body: &str,
@@ -273,7 +286,7 @@ impl DetailPanel {
         if body.is_empty() {
             return None;
         }
-        let long = is_long(body, FOLDED_LINES);
+        let long = is_long(body, FOLDED_LINES, chars);
         let text = div()
             .id(id)
             .test_support()
@@ -282,7 +295,7 @@ impl DetailPanel {
             .text_color(Tone::Text.hsla(cx))
             .whitespace_normal()
             .child(if long && !open {
-                folded(body, FOLDED_LINES)
+                folded(body, FOLDED_LINES, chars)
             } else {
                 body.to_owned()
             });
@@ -440,11 +453,12 @@ impl Render for DetailPanel {
         let mut rows: Vec<AnyElement> = vec![
             h_flex()
                 .gap_1()
-                .child(
+                // The verdict badge under it carries its own mark: two ✓ stacked read twice.
+                .children(x.evidence.is_none().then(|| {
                     div()
                         .text_color(x.status.tone().hsla(cx))
-                        .child(x.status.shape()),
-                )
+                        .child(x.status.shape())
+                }))
                 .child(
                     self.with_menu(
                         div()
@@ -455,7 +469,7 @@ impl Render for DetailPanel {
                                 x.title,
                                 x.status.label()
                             )))
-                            .text_base()
+                            .text_lg()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .whitespace_normal()
                             .child(x.title.clone()),
@@ -505,6 +519,7 @@ impl Render for DetailPanel {
         }
         let (brief_open, done_open) = (self.brief_open, self.done_open);
         rows.extend(Self::section(
+            self.chars,
             "detail-brief",
             t!("任务说明", "Brief"),
             &x.brief,
@@ -512,6 +527,7 @@ impl Render for DetailPanel {
             cx,
         ));
         rows.extend(Self::section(
+            self.chars,
             "detail-acceptance",
             t!("完成条件", "Done when"),
             &x.acceptance,
