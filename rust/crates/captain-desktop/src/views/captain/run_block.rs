@@ -107,9 +107,10 @@ fn render(b: &Block, key: usize, on_run: &OnRun, cx: &App) -> AnyElement {
                         .child(b.lang.clone()),
                 )
                 .child(
-                    parts::quiet(
+                    parts::secondary(
                         SharedString::from(format!("run-block-{key}-copy")),
                         t!("复制", "Copy"),
+                        cx,
                     )
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
@@ -119,6 +120,7 @@ fn render(b: &Block, key: usize, on_run: &OnRun, cx: &App) -> AnyElement {
                     parts::secondary(
                         SharedString::from(format!("run-block-{key}-run")),
                         t!("▶ 运行", "▶ Run"),
+                        cx,
                     )
                     .on_click(move |_, window, cx| on_run(cmd.clone(), window, cx)),
                 ),

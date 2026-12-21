@@ -1,26 +1,89 @@
 //! Small building blocks so pages look alike: buttons by importance, cards, list rows, the empty
 //! state. (A task's status shape is line D's `views::status`.) Colours come from [`Tone`] only.
+//!
+//! Every button in `views/**` and `app/**` is made here (a test in `tests` below fails the build
+//! otherwise), so how a button looks is decided in one place. Luke 12/21: buttons must not read as
+//! text, and a button's shortcut shows when the pointer rests on it, not in its label.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, SharedString, Stateful, div};
+use gpui_kit::{App, Div, ElementId, Keystroke, SharedString, Stateful, div};
 
 use super::tone::Tone;
 
-/// The one main action of an area (批准并开始, 发送).
+/// The one main action of an area (批准并开始, 发送): filled.
 pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id).primary().label(label)
 }
 
-/// Everything else that is a button.
-pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id).outline().label(label)
+/// Every other action: a tinted face with an outline, on the background and on a card alike.
+/// (gpui-kit's outline button takes the card's own grey as its border and vanished on cards.)
+/// Built on gpui-kit's custom variant so disabled, hover and pressed still look like they should.
+pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let text = Tone::Text.hsla(cx);
+    // An outlined custom button fills with this at 20% and draws its border at 40%: a 15% face
+    // and a 30% outline of the text colour, which shows on white, a grey card and near-black.
+    let face = ButtonCustomVariant::new(cx)
+        .color(text.opacity(0.75))
+        .foreground(text)
+        .hover(text.opacity(0.22))
+        .active(text.opacity(0.3));
+    Button::new(id).custom(face).outline().label(label)
 }
 
-/// Toolbar and inline actions: no border until hovered.
+/// One option of a pick-one row (model, repo, a connector's roles): the chosen one filled, the
+/// others [`secondary`]. A variant set after `secondary` would only tint it.
+pub fn choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Button {
+    let b = if on {
+        primary(id, label)
+    } else {
+        secondary(id, label, cx)
+    };
+    b.aria_selected(on)
+}
+
+/// Not an action but a place: a tab or a breadcrumb, where the row itself says "click me". Never
+/// for something that does a thing; that is [`secondary`].
 pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id).ghost().label(label)
+}
+
+/// A key cap for [`with_keys`]: a GPUI keystroke such as `"cmd-n"` shows as the platform writes it
+/// (⌘N); anything else (`"A"`, `"A A"`) shows as it is.
+#[must_use]
+pub fn key(stroke: &'static str) -> Kbd {
+    match Keystroke::parse(stroke) {
+        Ok(k) if stroke.contains('-') => Kbd::new(k),
+        _ => Kbd::label(stroke),
+    }
+}
+
+/// `button`, with a tooltip saying what it does and its shortcut while the pointer rests on it.
+/// `id` names the wrapper; tests and scripts still click the button by its own id.
+pub fn with_keys(
+    id: impl Into<ElementId>,
+    button: Button,
+    tip: impl Into<SharedString>,
+    keys: Kbd,
+) -> Stateful<Div> {
+    let tip = tip.into();
+    div()
+        .id(id)
+        .flex_none()
+        .child(button)
+        .tooltip(move |window, cx| {
+            Tooltip::new(tip.clone())
+                .key_binding(Some(keys.clone()))
+                .build(window, cx)
+        })
 }
 
 /// A bordered block on the surface colour.
@@ -63,4 +126,67 @@ pub fn empty(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: 
                 .text_color(Tone::Muted.hsla(cx))
                 .child(hint.into()),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// Files that still make their own buttons. Only shrinks: views/asks is being changed by
+    /// another line (ask choices) and moves over after it lands; the rest follow in the next PR.
+    const NOT_YET: [&str; 8] = [
+        "views/archive/page.rs",
+        "views/asks/view.rs",
+        "views/captain/view.rs",
+        "views/task/forms_view.rs",
+        "views/task/links_view.rs",
+        "views/trial/cards.rs",
+        "views/trial/diffview.rs",
+        "views/trial/view.rs",
+    ];
+
+    fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                rust_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    #[test]
+    fn pages_make_buttons_through_parts_only() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&src.join("views"), &mut files);
+        rust_files(&src.join("app"), &mut files);
+        let mut bad = Vec::new();
+        for f in files {
+            let rel = f
+                .strip_prefix(&src)
+                .unwrap_or(&f)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if NOT_YET.contains(&rel.as_str()) || rel.ends_with("_tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&f).unwrap_or_default();
+            for (i, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains("Button::new(") {
+                    bad.push(format!("{rel}:{}", i + 1));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "make buttons with ui::parts::{{primary, secondary, quiet}} so they look alike:\n{}",
+            bad.join("\n")
+        );
+    }
 }

@@ -3,13 +3,13 @@
 //! reads the file at each use, so what is shown is what applies.
 
 use captain_client::Env;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::{Settings, config_path, open_in_editor};
 use crate::app::routes::Route;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -41,8 +41,7 @@ impl SettingsPage {
         h_flex()
             .gap_2()
             .child(
-                Button::new("settings-reload")
-                    .label(t!("重新读取", "Reload"))
+                parts::secondary("settings-reload", t!("重新读取", "Reload"), cx)
                     .on_click(cx.listener(|p, _, _, cx| {
                         p.settings = Settings::load(&p.settings.path)
                             .with_editor_env(&Env::from_process());
@@ -51,9 +50,7 @@ impl SettingsPage {
                     })),
             )
             .child(
-                Button::new("settings-open")
-                    .primary()
-                    .label(t!("在编辑器里打开", "Open in editor"))
+                parts::primary("settings-open", t!("在编辑器里打开", "Open in editor"))
                     .on_click(cx.listener(|p, _, _, cx| {
                         p.notice = Some(if open_in_editor(&p.settings.path) {
                             t!("已在编辑器里打开；保存后回来点“重新读取”。改动不用重启就生效。", "Opened in the editor; save, then come back and click “Reload”. Changes apply without a restart.")

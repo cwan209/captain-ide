@@ -53,7 +53,13 @@ mod pages {
             gpui_kit::platform::current_headless_renderer,
         );
         cx.update(gpui_kit::init);
-        cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
+        // Baselines are light; CAPTAIN_DESKTOP_SCREENS_DARK=1 renders dark ones to look at by eye.
+        let mode = if std::env::var_os("CAPTAIN_DESKTOP_SCREENS_DARK").is_some() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        cx.update(|cx| Theme::change(mode, None, cx));
         let mut run = Run {
             session: Session::new(),
             shots: Vec::new(),
@@ -120,6 +126,12 @@ mod pages {
         run.line(cx, "key escape");
         run.line(cx, "click id:captain-wide");
         run.shot(cx, "h-04-captain-wide");
+        // A button's shortcut shows when the pointer rests on it (Luke 12/21).
+        run.line(cx, "move id:sidebar-new");
+        // The harness answers `wait` without running timers; the tooltip's delay needs the clock.
+        cx.advance_clock(std::time::Duration::from_millis(800));
+        cx.run_until_parked();
+        run.shot(cx, "h-05-new-task-tooltip");
     }
 
     fn home_data() -> Data {

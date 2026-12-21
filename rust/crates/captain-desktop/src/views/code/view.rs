@@ -7,7 +7,6 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -21,6 +20,7 @@ use super::tree::language;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::Call;
 use crate::views::task::editor;
@@ -398,7 +398,7 @@ impl CodeView {
                     .child(text)
             }))
             .child(
-                crate::ui::parts::secondary("code-editor", t!("在编辑器打开此文件", "Open file in editor"))
+                parts::secondary("code-editor", t!("在编辑器打开此文件", "Open file in editor"), cx)
                     .tooltip(t!(
                         "在你的编辑器里打开这个文件：停在点过的行号那一行，没点就停在看到的位置",
                         "Open this file in your editor at the line number you clicked, else where you are"
@@ -407,9 +407,7 @@ impl CodeView {
             )
             .when(patch, |d| {
                 d.child(
-                    Button::new("code-mode")
-                        .ghost()
-                        .label(mode_label)
+                    parts::secondary("code-mode", mode_label, cx)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mode(cx))),
                 )
             })

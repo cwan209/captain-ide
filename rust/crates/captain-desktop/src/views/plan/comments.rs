@@ -5,7 +5,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -17,6 +16,7 @@ use super::model::{Card, cards};
 use super::page::PlanPage;
 use super::popover::Pop;
 use crate::ui::menu::{Menu, MenuExt as _};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -169,17 +169,16 @@ impl PlanPage {
                 h_flex()
                     .gap_2()
                     .child(
-                        Button::new("plan-submit")
-                            .label(t!("发送", "Send"))
+                        parts::secondary("plan-submit", t!("发送", "Send"), cx)
                             .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
                     )
                     .children(matches!(self.drafting, Draft::SendBack(_)).then(|| {
-                        Button::new("plan-cancel")
-                            .label(t!("取消", "Cancel"))
-                            .on_click(cx.listener(|p, _, _, cx| {
+                        parts::secondary("plan-cancel", t!("取消", "Cancel"), cx).on_click(
+                            cx.listener(|p, _, _, cx| {
                                 p.drafting = Draft::Comment;
                                 cx.notify();
-                            }))
+                            }),
+                        )
                     })),
             )
             .children(self.notice_line(cx))

@@ -6,7 +6,6 @@
 
 use std::time::Instant;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
@@ -14,6 +13,7 @@ use serde_json::json;
 
 use super::menu::calls::Call;
 use crate::store::model::{Data, Node, ago};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -175,9 +175,7 @@ pub fn review_bar(
                     .child(line),
             )
             .child(
-                Button::new("task-plan-review")
-                    .label(t!("审阅计划", "Review plan"))
-                    .primary()
+                parts::primary("task-plan-review", t!("审阅计划", "Review plan"))
                     .xsmall()
                     .on_click(move |_, _, cx| on_review(cx)),
             )
@@ -210,9 +208,7 @@ pub fn view(
                 Draft::Ready { subtasks, review } => (
                     ready_line(subtasks, review),
                     Some(
-                        Button::new("task-plan-review")
-                            .label(t!("审阅计划", "Review plan"))
-                            .primary()
+                        parts::primary("task-plan-review", t!("审阅计划", "Review plan"))
                             .on_click(move |_, _, cx| on_review(cx)),
                     ),
                 ),
@@ -224,9 +220,7 @@ pub fn view(
                     )
                     .to_string(),
                     Some(
-                        Button::new("task-plan-ask")
-                            .label(t!("让 leader 做计划", "Have the leader plan it"))
-                            .primary()
+                        parts::primary("task-plan-ask", t!("让 leader 做计划", "Have the leader plan it"))
                             .on_click(move |_, _, cx| on_plan(cx)),
                     ),
                 ),

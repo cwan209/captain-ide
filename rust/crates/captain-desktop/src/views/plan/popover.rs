@@ -318,7 +318,7 @@ impl PlanPage {
                 } else {
                     t!("解决", "Resolve")
                 };
-                parts::secondary("plan-pop-resolve", label).on_click(cx.listener(
+                parts::secondary("plan-pop-resolve", label, cx).on_click(cx.listener(
                     move |p, _, window, cx| {
                         p.run(toggle_resolved(&t), cx);
                         p.close_pop(window, cx);
@@ -326,7 +326,7 @@ impl PlanPage {
                 ))
             }))
             .child(
-                parts::secondary("plan-pop-close", t!("取消", "Cancel"))
+                parts::secondary("plan-pop-close", t!("取消", "Cancel"), cx)
                     .on_click(cx.listener(|p, _, window, cx| p.close_pop(window, cx))),
             )
     }
