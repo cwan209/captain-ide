@@ -186,6 +186,9 @@ impl PlanPage {
             )
         };
         if self.seen.as_ref() == Some(&(root.clone(), bumps)) {
+            // Nothing to read again, but a run may have started or ended: the bar shows whether
+            // a plan check still runs.
+            cx.notify();
             return;
         }
         if self.data.root_id != root {
@@ -395,7 +398,9 @@ impl PlanPage {
         }
         if let Some(b) = super::model::bar(&self.data) {
             cx.stop_propagation();
-            self.run(b.approve, cx);
+            if !self.checking(cx) {
+                self.run(b.approve, cx);
+            }
         }
     }
 

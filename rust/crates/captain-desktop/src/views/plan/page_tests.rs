@@ -199,6 +199,63 @@ fn cmd_enter_approves(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn approve_waits_while_a_plan_check_runs(cx: &mut TestAppContext) {
+    let (handle, _, store) = open(cx);
+    let with_check = |ended: Option<&str>| {
+        let mut d = Data::default();
+        d.runs.insert(
+            "r_c".into(),
+            crate::store::model::Run {
+                id: "r_c".into(),
+                task_id: Some("t_0001".into()),
+                state: "running".into(),
+                role: "verifier".into(),
+                purpose: Some("plan_check".into()),
+                ended_at: ended.map(str::to_owned),
+                ..crate::store::model::Run::default()
+            },
+        );
+        d
+    };
+    cx.update(|cx| store.update(cx, |s, cx| s.set_data(with_check(None), cx)));
+    cx.run_until_parked();
+    let key = if cfg!(target_os = "macos") {
+        "cmd-enter"
+    } else {
+        "ctrl-enter"
+    };
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("plan-bar");
+        assert!(
+            bar.label().is_some_and(|l| l.contains("计划检查进行中")),
+            "{:?}",
+            bar.label()
+        );
+        window.click("plan-approve", cx);
+        window.click("plan-doc", cx);
+        window.press(key, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // The daemon would refuse it (#806): nothing is sent while the check runs.
+    assert!(calls(cx, &store, "plan.approve").is_empty());
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            s.set_data(with_check(Some("2026-12-21T12:00:00Z")), cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-approve", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(calls(cx, &store, "plan.approve").len(), 1);
+}
+
+#[gpui_kit::test]
 fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
