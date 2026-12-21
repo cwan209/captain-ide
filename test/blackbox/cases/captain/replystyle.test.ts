@@ -44,7 +44,7 @@ describe.skipIf(!realDaemonAvailable())('captain reply style', { timeout: 90_000
     // Test mode keeps the check off unless config.json turns it on; read at each turn.
     writeFileSync(
       join(w.home, 'config.json'),
-      JSON.stringify({ replyStyle: { enabled: true, cooldownMin: 10 } }),
+      JSON.stringify({ replyStyle: { enabled: true, language: 'zh', cooldownMin: 10 } }),
     );
 
     await exchange(w, '你好', ZH_ANSWER, 1);
