@@ -112,7 +112,7 @@ fn render(b: &Block, key: usize, on_run: &OnRun, cx: &App) -> AnyElement {
                         t!("复制", "Copy"),
                     )
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                     }),
                 )
                 .child(
