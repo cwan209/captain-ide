@@ -3,6 +3,7 @@
 //! or for reading around a change.
 
 pub mod model;
+pub mod patches;
 pub mod state;
 pub mod tree;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
