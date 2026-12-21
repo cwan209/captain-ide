@@ -12,7 +12,7 @@ use std::sync::Arc;
 use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::SetLeaderParams;
-use captain_core::{Run, RunRole, RunState, Task, TaskIntent};
+use captain_core::{Run, RunRole, RunState, Task, TaskIntent, TaskPhase};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{Runs, conflict, lock, task_brief};
@@ -146,7 +146,9 @@ impl Runs {
         let task = self.store.query(|c| c.task_get(id))?.task.task;
         // A blocked task is paused by the person, one in verify is being judged: neither starts
         // an agent behind their back.
+        // A draft's leader plans: that is its own start (`run.start`), not this one.
         let open = task.archived_at.is_none()
+            && task.phase == TaskPhase::Approved
             && (finished(task.intent) || task.intent == TaskIntent::Todo);
         Ok(open.then_some(task))
     }
