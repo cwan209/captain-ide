@@ -158,6 +158,8 @@ fn cards_follow_the_document_with_orphans_last() {
     let md = d.doc.as_ref().map_or("", |x| x.markdown.as_str());
     assert_eq!(c[1].range.clone().map(|r| &md[r]), Some("三次"));
     assert!(c[3].orphaned && !c[2].orphaned && c[2].resolved);
+    d.threads[1].quote = "复用现有 `load` / **save**".into();
+    assert_eq!(cards(&d)[1].quote, "复用现有 load / save");
 }
 
 #[test]

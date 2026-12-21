@@ -119,7 +119,7 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                 quote: if t.quote.is_empty() {
                     title(t)
                 } else {
-                    t.quote.clone()
+                    as_read(&t.quote)
                 },
                 comments: t
                     .comments
@@ -140,6 +140,11 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         )
     });
     out
+}
+
+/// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).
+fn as_read(quote: &str) -> String {
+    quote.replace("**", "").replace('`', "")
 }
 
 /// One row of the plan tree beside the document.

@@ -7,7 +7,7 @@ use std::ops::Range;
 use captain_client::CallOptions;
 use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -48,6 +48,7 @@ pub struct PlanPage {
     focus: FocusHandle,
     store: Entity<Store>,
     _store: Subscription,
+    _enter: Subscription,
 }
 
 impl std::fmt::Debug for PlanPage {
@@ -63,6 +64,18 @@ impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
+        let draft =
+            cx.new(|cx| InputState::new(window, cx).placeholder("选中计划里的文字，写评论"));
+        // #658: Enter in the comment box did nothing; only the 发送 button sent.
+        let enter = cx.subscribe_in(&draft, window, |p, _, ev: &InputEvent, window, cx| {
+            // ⌘↵ stays the page's approve key.
+            if let InputEvent::PressEnter {
+                secondary: false, ..
+            } = ev
+            {
+                p.submit(window, cx);
+            }
+        });
         let mut page = Self {
             task: task.into(),
             data: PlanData::default(),
@@ -72,13 +85,14 @@ impl PlanPage {
             labels: Shown::default(),
             highlights_stale: false,
             pending: None,
-            draft: cx.new(|cx| InputState::new(window, cx).placeholder("选中计划里的文字，写评论")),
+            draft,
             drafting: Draft::Comment,
             notice: None,
             source: false,
             focus: cx.focus_handle(),
             store,
             _store: sub,
+            _enter: enter,
         };
         page.sync(cx);
         page

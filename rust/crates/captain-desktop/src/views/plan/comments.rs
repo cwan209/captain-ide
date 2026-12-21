@@ -148,26 +148,42 @@ impl PlanPage {
         let open = all.iter().filter(|c| !c.resolved).count();
         let in_bar =
             matches!(self.drafting, Draft::SendBack(_)) && super::model::bar(&self.data).is_some();
+        // #658: the box sat under every card, below the fold once a plan had a few comments, and
+        // the page did not scroll to it. It now stays at the top of the column; only the cards and
+        // the tree under it scroll.
         v_flex()
             .id("plan-column")
             .w(px(340.))
             .flex_none()
             .h_full()
-            .overflow_y_scroll()
-            .p_4()
-            .gap_3()
             .border_l_1()
             .border_color(Tone::Border.hsla(cx))
             .bg(Tone::Surface.hsla(cx))
             .child(
-                div()
-                    .text_sm()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(format!("评论 · {open} 条没解决")),
+                v_flex()
+                    .flex_none()
+                    .p_4()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(format!("评论 · {open} 条没解决")),
+                    )
+                    .children((!in_bar).then(|| self.composer(cx))),
             )
-            .children(all.iter().map(|c| self.card(c, cx)))
-            .children((!in_bar).then(|| self.composer(cx)))
-            .child(self.outline(cx))
+            .child(
+                v_flex()
+                    .id("plan-column-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .pb_4()
+                    .gap_3()
+                    .children(all.iter().map(|c| self.card(c, cx)))
+                    .child(self.outline(cx)),
+            )
     }
 
     fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {
