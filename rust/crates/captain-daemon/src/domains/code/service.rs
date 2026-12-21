@@ -582,6 +582,10 @@ impl Code {
             }
         };
         let mut pending = Vec::new();
+        // One file's patch needs only the whole branch: the subtasks' own diffs (pending,
+        // overlaps, who changed what) cost a full diff each, ~25 git runs per call on a
+        // five-subtask tree, and the desktop asks this for every file it fetches ahead.
+        let children = if path.is_some() { &[][..] } else { children };
         for child in children {
             let task = self.store.query(|c| c.task_get(&child.task_id))?.task.task;
             if let (Some(sha), false) = (&child.merged_sha, direct) {
@@ -1589,6 +1593,9 @@ mod tests {
             .ok("code.diff", json!({"taskId": root, "path": "shared.txt"}))
             .await;
         assert!(one["patch"].as_str().unwrap().contains("+a"));
+        // With a path only that patch is worked out: no subtask diffs.
+        assert_eq!(one["pending"], json!([]), "{one}");
+        assert_eq!(one["overlaps"], json!([]), "{one}");
         assert_eq!(
             err(&h, "code.diff", json!({"taskId": root, "path": "nope.txt"})).await,
             ErrorCode::NotFound
