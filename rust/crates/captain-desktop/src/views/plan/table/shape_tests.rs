@@ -16,6 +16,7 @@ fn split_moves_the_tail_into_a_new_sibling_after_it() {
         (Some("一（二）"), Some("t_000b"))
     );
     assert_eq!(p["acceptance"], "- a2");
+    assert_eq!(p["brief"], "从「一」拆出来：只做这里列的验收条。");
     assert_eq!(e.steps[1].call.params["patch"]["acceptance"], "- a1");
     assert!(e.ask.is_none());
     // 一 waits for nothing; 二 waits for 一, so 二 also waits for the new half.

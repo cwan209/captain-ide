@@ -3,7 +3,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, Context, MouseButton, SharedString, TestSupportExt as _, div, px};
 
 use super::super::edits::{Setting, set};
 use super::ops::{next_size, size, stop_waiting};
@@ -44,6 +44,16 @@ impl TaskTable {
             .text_sm()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
+            .when(self.menu_row.as_deref() == Some(r.id.as_str()), |d| {
+                d.bg(Tone::Selected.hsla(cx))
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let tid = r.id.clone();
+                cx.listener(move |t, _, _, cx| {
+                    t.menu_row = Some(tid.clone());
+                    cx.notify();
+                })
+            })
             .child(
                 h_flex()
                     .w_full()

@@ -8,8 +8,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, EventEmitter, KeyDownEvent, Pixels, Subscription, TestSupportExt as _, Window,
-    div, px,
+    Context, Entity, EventEmitter, KeyDownEvent, MouseButton, Pixels, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 
 use super::super::data::PlanData;
@@ -54,6 +54,9 @@ pub struct TaskTable {
     pub(super) editing: Option<Target>,
     pub(super) editor: Entity<InputState>,
     add: Entity<InputState>,
+    /// The row whose right-click menu is open, shaded so the menu reads as that row's (Mac mini
+    /// 12/21: a tall menu shifted to fit the window looked like it belonged to another row).
+    pub(in crate::views::plan) menu_row: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -99,6 +102,7 @@ impl TaskTable {
             editing: None,
             editor,
             add,
+            menu_row: None,
             _subs: subs,
         }
     }
@@ -216,6 +220,14 @@ impl Render for TaskTable {
             .test_support()
             .aria_label(t!("任务表", "Task table"))
             .on_key_down(cx.listener(Self::cancel))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|t, _, _, cx| {
+                    if t.menu_row.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .w_full()
             .gap_1()
             .child(

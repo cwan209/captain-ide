@@ -212,6 +212,8 @@ impl TaskTable {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.menu_row = None;
+        cx.notify();
         let d = &self.data;
         let edit: Result<Edit, String> = match which {
             "comment" => return cx.emit(TableEvent::Comment(n.id.clone())),
