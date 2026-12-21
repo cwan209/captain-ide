@@ -130,7 +130,13 @@ impl ReportTab {
         self.last = Some(Instant::now());
         let call = self.store.read(cx).call(
             "task.report",
-            &json!({"id": task}),
+            // The hints are prose the daemon writes (1.36.0); Chinese is its default, so only
+            // English is asked for.
+            &if crate::ui::language::english() {
+                json!({"id": task, "lang": "en"})
+            } else {
+                json!({"id": task})
+            },
             &CallOptions::default(),
             cx,
         );

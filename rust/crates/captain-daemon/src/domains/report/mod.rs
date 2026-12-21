@@ -4,6 +4,7 @@
 
 pub mod build;
 pub mod context;
+pub mod english;
 pub mod hints;
 pub mod model;
 pub mod startup;
@@ -23,7 +24,7 @@ use captain_protocol::CaptainError;
 use serde::Deserialize;
 
 use self::build::{DEFAULT_MAX_SEGMENTS, RunInput, TaskInput, build_run, build_tasks};
-use self::hints::{RunView, hints};
+use self::hints::{Lang, RunView, hints};
 use self::model::TaskReport;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -36,6 +37,7 @@ use crate::store::Store;
 pub struct ReportParams {
     pub id: String,
     pub max_segments_per_run: Option<usize>,
+    pub lang: Option<String>,
 }
 
 /// Where an ended run's steps are kept, so the report outlives the agent's own log cleanup.
@@ -122,10 +124,14 @@ impl Report {
         }
         inputs.sort_by(|a, b| a.run.created_at.cmp(&b.run.created_at));
         let max = p.max_segments_per_run.unwrap_or(DEFAULT_MAX_SEGMENTS);
+        let lang = Lang::parse(p.lang.as_deref());
         let built: Vec<_> = inputs
             .iter()
             .map(|i| {
                 let (mut r, segs) = build_run(i, now, max);
+                if lang == Lang::En {
+                    english::run(&mut r);
+                }
                 r.context = self.context_of(&i.run).map(|c| {
                     let read = model::read_ratio(&r.model);
                     context::context_of(&c, &segs, &r.totals, i.run.cost_usd, read)
@@ -147,9 +153,10 @@ impl Report {
                 segs,
                 task: r.task_id.as_deref().and_then(|id| by_id.get(id).copied()),
                 trial: i.run.trial_id.is_some(),
+                lang,
             })
             .collect();
-        let hints = hints(&views, report_tasks.first());
+        let hints = hints(&views, report_tasks.first(), lang);
         let checks: Vec<_> = checks.iter().map(|i| build_run(i, now, 0).0).collect();
         Ok(TaskReport {
             root_id,
