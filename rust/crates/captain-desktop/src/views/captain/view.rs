@@ -41,7 +41,8 @@ pub struct CaptainPanel {
     /// The store's count of Captain events the conversation was last read at.
     chat_at: Option<u64>,
     scroll: ScrollHandle,
-    /// Keep the newest message in view; off once the person scrolls up to read.
+    /// Keep the newest message in view; off once the person scrolls up to read, and a reply
+    /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
     follow: bool,
     /// The person's message from Enter until `captain.history` has it, so 🤔 sits on it at once.
     pending: Option<(Line, Entity<TextViewState>)>,
@@ -153,9 +154,6 @@ impl CaptainPanel {
                 }
                 // Not in the history yet: still shown until it is.
                 this.pending = pending;
-                if this.chat.len() > before {
-                    this.follow = true;
-                }
                 // Captain answered even if it never reported working.
                 if this.chat.len() > before
                     && this.chat.last().is_some_and(|(l, _)| l.who == Who::Captain)
