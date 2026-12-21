@@ -6,7 +6,8 @@ use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::{
-    AskKind, CreateAskParams, Run, RunRole, Task, TaskIntent, Verdict, VerdictResult, VerdictStage,
+    AskKind, CreateAskParams, Run, RunRole, RunState, Task, TaskIntent, Verdict, VerdictResult,
+    VerdictStage,
 };
 use captain_protocol::CaptainError;
 use std::collections::HashSet;
@@ -228,6 +229,7 @@ impl Verify {
         match self.store.query(|c| c.run_get(run_id)) {
             // A judging leader leads on; only verifier sessions end with their verdict.
             Ok(r) if r.run.state.is_live() && r.run.role == RunRole::Verifier => {
+                self.wind_down(run_id).await;
                 let opts = StopOptions {
                     finished: true,
                     ..StopOptions::default()
@@ -257,6 +259,46 @@ impl Verify {
             .items
             .into_iter()
             .find(|r| r.role == RunRole::Worker))
+    }
+}
+
+/// How long a verifier may take to end its turn by itself after its verdict (usually ~1.5 s),
+/// then how long an interrupted one gets to report, in 100 ms polls.
+const SETTLE_POLLS: u32 = 20;
+const INTERRUPT_POLLS: u32 = 30;
+
+impl Verify {
+    fn working(&self, run_id: &str) -> bool {
+        self.store
+            .query(|c| c.run_get(run_id))
+            .is_ok_and(|g| g.run.state == RunState::Working)
+    }
+
+    /// A headless verifier reports its cost only in the result that ends its turn; a stop that
+    /// closes stdin and SIGTERMs it 5 s later loses that cost for good (Mac mini 12/22: a verifier
+    /// still writing after its verdict was killed and its run stayed at no cost). Let it end the
+    /// turn, else interrupt it, which ends the turn with the cost, as trials do.
+    async fn wind_down(&self, run_id: &str) {
+        for _ in 0..SETTLE_POLLS {
+            if !self.working(run_id) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        match self.rt.run_control().interrupt_run(run_id).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(err) => {
+                tracing::warn!(run = run_id, error = %err, "could not interrupt a verifier");
+                return;
+            }
+        }
+        for _ in 0..INTERRUPT_POLLS {
+            if !self.working(run_id) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
     }
 }
 
