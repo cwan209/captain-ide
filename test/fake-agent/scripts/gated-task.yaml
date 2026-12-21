@@ -1,0 +1,16 @@
+# complete-task that holds its turn (stays "working") until the test opens its gate: the file
+# $FAKE_AGENT_LOG_DIR/../gates/<task id>. Lets a test change the tree while a worker is mid-run.
+# A worker stopped while it waits hands nothing over: being killed ends the wait, not the work.
+- print: 'Working on task…'
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    GATE="$FAKE_AGENT_LOG_DIR/../gates/$TASK"
+    i=0
+    while [ ! -e "$GATE" ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done
+    [ -e "$GATE" ] || exit 1
+    set -e
+    capi task log "$TASK" --kind evidence --text "fake agent: all checks pass" --json
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Done: evidence logged, task handed to verification.'
