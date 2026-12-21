@@ -42,6 +42,8 @@ use crate::ui::tone::Tone;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
+use crate::views::settings::browser;
+use crate::views::sidebar::menu::Say;
 use crate::views::trial::page::TrialPage;
 
 /// The page for a `Route::Task` (registered in `app/pages.rs`).
@@ -133,6 +135,11 @@ impl TaskPage {
         let links = cx.new(|_| LinksPanel::default());
         let detail = cx.new(|_| DetailPanel::new(store.clone()));
         let page = cx.weak_entity();
+        let say_to = page.clone();
+        let say: Say = Rc::new(move |text, failed, cx| {
+            let _ = say_to.update(cx, |p, cx| p.say(text, failed, cx));
+        });
+        detail.update(cx, |d, _| d.set_say(say));
         let input = cx.new(|cx| {
             let on_send: OnSend = Box::new(move |text, _, cx| {
                 let _ = page.update(cx, |p, cx| p.send_input(&text, cx));
@@ -411,12 +418,23 @@ impl TaskPage {
         .detach();
     }
 
+    /// How a pick on the detail title's menu went, on the notice line.
+    fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
+        let tone = if failed { Tone::NeedsYou } else { Tone::Muted };
+        self.notice = Some((text.into(), tone));
+        cx.notify();
+        self.fade_notice(cx);
+    }
+
     /// A success notice goes after a while: left up, it read as the task's state long after
     /// the fact (#631). A failure stays until the next action.
     fn fade_notice(&self, cx: &mut Context<Self>) {
         let Some((text, Tone::Muted)) = self.notice.clone() else {
             return;
         };
+        if browser::is_pending(&text) {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE_FOR).await;
             let _ = this.update(cx, |this, cx| {

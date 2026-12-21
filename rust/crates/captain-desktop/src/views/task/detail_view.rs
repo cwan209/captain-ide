@@ -5,6 +5,7 @@
 //! here (waits / waited on) open their page on a click; a long brief or done-when folds to a few
 //! lines with 展开. The page scrolls this panel; it only lays it out.
 
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -19,7 +20,11 @@ use super::verdicts::{self, VerdictRow};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::menu::{MenuExt, Pick};
 use crate::ui::tone::Tone;
+use crate::views::sidebar::menu::{self, Say};
+use crate::views::task::menu::Item;
+use crate::views::task::menu::calls::ui_menu;
 use crate::{t, tf};
 use captain_client::CallOptions;
 
@@ -42,6 +47,8 @@ pub struct DetailPanel {
     done_open: bool,
     /// Shown under the verdict line; `None` = folded.
     verdicts: Option<Verdicts>,
+    /// Where the title's right-click menu reports; no menu until the page sets it.
+    say: Option<Say>,
 }
 
 impl std::fmt::Debug for DetailPanel {
@@ -61,7 +68,36 @@ impl DetailPanel {
             brief_open: false,
             done_open: false,
             verdicts: None,
+            say: None,
         }
+    }
+
+    /// The title gets the task menu, as in the sidebar; picks report through `say`.
+    pub fn set_say(&mut self, say: Say) {
+        self.say = Some(say);
+    }
+
+    /// The task menu on the title (the sidebar's), when the page gave a `say`.
+    fn with_menu<E: MenuExt + IntoElement + 'static>(
+        &self,
+        title: E,
+        id: &str,
+        cx: &App,
+    ) -> AnyElement {
+        let menu = {
+            let d = self.store.read(cx).data();
+            d.node(id).map(|n| ui_menu(d, n))
+        };
+        let (Some(menu), Some(say)) = (menu, self.say.clone()) else {
+            return title.into_any_element();
+        };
+        let (store, id) = (self.store.clone(), id.to_owned());
+        let pick: Pick = Rc::new(move |picked, window, cx| {
+            if let Some(item) = Item::from_id(picked) {
+                menu::pick(&say, &store, &id, item, window, cx);
+            }
+        });
+        title.captain_menu(Rc::new(menu), pick).into_any_element()
     }
 
     /// The task's detail, redrawn from the store. A new verdict refreshes an open list.
@@ -376,18 +412,22 @@ impl Render for DetailPanel {
                         .child(x.status.shape()),
                 )
                 .child(
-                    div()
-                        .id("detail-title")
-                        .test_support()
-                        .aria_label(SharedString::from(format!(
-                            "{} {}",
-                            x.title,
-                            x.status.label()
-                        )))
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .whitespace_normal()
-                        .child(x.title.clone()),
+                    self.with_menu(
+                        div()
+                            .id("detail-title")
+                            .test_support()
+                            .aria_label(SharedString::from(format!(
+                                "{} {}",
+                                x.title,
+                                x.status.label()
+                            )))
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .whitespace_normal()
+                            .child(x.title.clone()),
+                        &x.id,
+                        cx,
+                    ),
                 )
                 .into_any_element(),
         ];

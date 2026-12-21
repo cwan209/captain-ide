@@ -20,6 +20,7 @@ use crate::ui::menu::{Menu, MenuExt as _, Pick};
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::captain::view::CaptainPanel;
+use crate::views::settings::browser;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
@@ -74,9 +75,24 @@ impl Home {
     }
 
     /// Shows how a menu pick went, under the task table's heading.
+    /// Shows how a menu pick went; a success goes after a while, as in the sidebar (it stayed up
+    /// until Home was left and read as the task's state). A failure stays until the next pick.
     pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
-        self.notice = Some((text, failed));
+        self.notice = Some((text.clone(), failed));
         cx.notify();
+        if failed || browser::is_pending(&text) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(t, _)| *t == text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn notice(&self, cx: &App) -> Option<impl IntoElement> {
@@ -200,6 +216,8 @@ impl Home {
 
 /// The right column: wide enough for a Needs-you card's buttons on one line.
 const SIDE_W: f32 = 420.;
+/// How long a success notice stays, as in the sidebar.
+const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 
 fn now_s() -> i64 {
     SystemTime::now()

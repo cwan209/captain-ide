@@ -271,3 +271,12 @@ fn a_pr_named_only_in_history_shows_with_its_buttons(cx: &mut TestAppContext) {
         "calls: {calls:?}"
     );
 }
+
+#[gpui_kit::test]
+fn the_detail_title_carries_the_task_menu(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_b");
+    app.window(cx, |w, cx| w.right_click("detail-title", cx));
+    app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
+    assert_eq!(app.route(cx), Route::task("t_b"));
+    support::assert_browser_opened(&app, "task-notice", "t_b", cx);
+}
