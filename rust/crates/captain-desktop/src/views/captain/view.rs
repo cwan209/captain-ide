@@ -10,8 +10,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window,
-    base::MarkdownExtensions, base::text::TextView, div,
+    AnyElement, Entity, ScrollEvent, ScrollHandle, SharedString, Subscription, TestSupportExt as _,
+    Window, base::MarkdownExtensions, base::text::TextView, div, px,
 };
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -41,6 +41,10 @@ pub struct CaptainPanel {
     /// The store's count of Captain events the conversation was last read at.
     chat_at: Option<u64>,
     scroll: ScrollHandle,
+    /// Keep the newest message in view; off once the person scrolls up to read.
+    follow: bool,
+    /// The person's message from Enter until `captain.history` has it, so 🤔 sits on it at once.
+    pending: Option<(Line, Entity<TextViewState>)>,
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
@@ -93,6 +97,8 @@ impl CaptainPanel {
             chat: Vec::new(),
             chat_at: None,
             scroll: ScrollHandle::new(),
+            follow: true,
+            pending: None,
             notice: None,
             sent_at: None,
             _subs: subs,
@@ -128,20 +134,34 @@ impl CaptainPanel {
             let Ok(page) = task.await else { return };
             let _ = this.update(cx, |this, cx| {
                 let before = this.chat.len();
-                this.chat = chat::lines(&page)
-                    .into_iter()
-                    .map(|l| {
-                        let md = cx.new(|cx| TextViewState::markdown(&l.text, cx));
-                        (l, md)
-                    })
-                    .collect();
+                let mut old = std::mem::take(&mut this.chat).into_iter();
+                let mut pending = this.pending.take();
+                // Unchanged messages keep their laid-out Markdown: new states start empty, and a
+                // list of empty states scrolled "to the bottom" ended up at the top.
+                for l in chat::lines(&page) {
+                    let md = match old.next() {
+                        Some((o, md)) if o == l => md,
+                        _ if pending.as_ref().is_some_and(|(p, _)| *p == l) => {
+                            match pending.take() {
+                                Some((_, md)) => md,
+                                None => markdown(&l.text, cx),
+                            }
+                        }
+                        _ => markdown(&l.text, cx),
+                    };
+                    this.chat.push((l, md));
+                }
+                // Not in the history yet: still shown until it is.
+                this.pending = pending;
+                if this.chat.len() > before {
+                    this.follow = true;
+                }
                 // Captain answered even if it never reported working.
                 if this.chat.len() > before
                     && this.chat.last().is_some_and(|(l, _)| l.who == Who::Captain)
                 {
                     this.sent_at = None;
                 }
-                this.scroll.scroll_to_bottom();
                 cx.notify();
             });
         })
@@ -155,7 +175,9 @@ impl CaptainPanel {
 
     fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
         let thinking = self.thinking(cx);
-        if self.chat.is_empty() {
+        let shown: Vec<&(Line, Entity<TextViewState>)> =
+            self.chat.iter().chain(self.pending.iter()).collect();
+        if shown.is_empty() {
             let text = if self.pane.is_some() {
                 t!("还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Terminal”.").to_owned()
             } else {
@@ -172,8 +194,8 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let last = self.chat.len() - 1;
-        let lines = self.chat.iter().enumerate().map(|(i, (l, md))| {
+        let last = shown.len() - 1;
+        let lines = shown.into_iter().enumerate().map(|(i, (l, md))| {
             let you = l.who == Who::You;
             // On the newest message, as a reaction would be, not on a line of its own.
             let mark = (thinking && i == last).then(|| {
@@ -221,6 +243,15 @@ impl CaptainPanel {
             .gap_3()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                let dy = ev.delta.pixel_delta(px(20.)).y;
+                if dy > px(0.) {
+                    this.follow = false;
+                } else if this.scroll.offset().y <= -this.scroll.max_offset().y + px(40.) {
+                    this.follow = true;
+                }
+                cx.notify();
+            }))
             .children(lines)
             .into_any_element()
     }
@@ -258,6 +289,13 @@ impl CaptainPanel {
         };
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.sent_at = Some(Instant::now());
+        let line = Line {
+            who: Who::You,
+            text: text.clone(),
+        };
+        let md = markdown(&line.text, cx);
+        self.pending = Some((line, md));
+        self.follow = true;
         // Clears the 🤔 of a Captain that never reports working.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SENT_GRACE).await;
@@ -273,6 +311,7 @@ impl CaptainPanel {
             let _ = this.update(cx, |this, cx| {
                 if reply.is_err() {
                     this.sent_at = None;
+                    this.pending = None;
                 }
                 this.notice = reply
                     .err()
@@ -282,6 +321,14 @@ impl CaptainPanel {
         })
         .detach();
     }
+}
+
+/// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
+/// newest message reaches the real end.
+fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
+    let md = cx.new(|cx| TextViewState::markdown(text, cx));
+    cx.observe(&md, |_, _, cx| cx.notify()).detach();
+    md
 }
 
 /// The button switches to the other view, so it names that one.
@@ -303,6 +350,10 @@ fn wide_label(wide: bool) -> &'static str {
 
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.follow && !self.terminal {
+            // Each frame, with this frame's layout: Markdown grows after it first lays out.
+            self.scroll.scroll_to_bottom();
+        }
         let t = title(self.store.read(cx).data().captain.as_ref());
         let state = match t.state {
             State::Busy => t!("◐ 在忙", "◐ Busy"),

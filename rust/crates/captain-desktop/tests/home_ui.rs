@@ -146,6 +146,16 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
     captain_status(cx, &app.store, "done");
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("captain-thinking").is_none()));
+    // Enter: the person's words show at once, with 🤔, before the history has them.
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    app.window(cx, |w, cx| w.input("再说一句", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
+        let mark = w.find("captain-thinking").bounds();
+        assert!(w.find("captain-msg-2").bounds().contains(&mark.center()));
+    });
     app.window(cx, |w, cx| w.click("captain-mode", cx));
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));
     app.window(cx, |w, cx| w.click("captain-mode", cx));
