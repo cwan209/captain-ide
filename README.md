@@ -4,7 +4,7 @@ Captain is a task-first agent IDE for one person. You tell Captain what you want
 work into a task tree, and you review the plan. Agents then do each task in its own git worktree.
 A background daemon owns every agent, so closing the app never stops the work.
 
-![Home: tasks on the left, what needs you in the middle, Captain on the right](docs/images/desktop-01-home.png)
+![Home: the task tree in the sidebar, Captain in the middle, what needs you and the task list on the right](docs/images/desktop-01-home.png)
 
 **Status:** early, personal tool, in daily use by its author. Agents are
 [Claude Code](https://docs.claude.com/en/docs/claude-code). The app is in Chinese by default; switch
@@ -49,17 +49,17 @@ to the tree. Select any text to comment on it. Edit the task table (split, merge
 subtask's model, size or done-when lines), then approve. A checker agent reviews the plan first,
 and its findings show up inline.
 
-![Plan review: a comment on the plan text, and the task tree](docs/images/desktop-02-plan.png)
+![Plan review: the plan text, with the plan check's comments and yours beside it, Captain's replies under them](docs/images/desktop-02-plan.png)
 
 **3. Agents work.** Each task gets a real Claude Code terminal in its own worktree. Click into the
 terminal to take it over, or type in the box under it (made for Chinese input).
 
-![A worker's live terminal under the task tree](docs/images/desktop-03-terminal.png)
+![A worker's live terminal, with the task's brief and done-when lines on the right](docs/images/desktop-03-terminal.png)
 
 **4. Answer what needs you.** Permission requests, questions and plans waiting for approval all
-land in **等你处理** (Needs you), in red. Answer them in place.
+land in **等你处理** (Needs you), in red. Answer them in place, often with one click.
 
-![A worker's question in Needs you, answered in place](docs/images/desktop-04-needs-you.png)
+![A worker's question in Needs you, with suggested answers as buttons](docs/images/desktop-04-needs-you.png)
 
 **5. Check the result.** A verifier checks each task against its acceptance criteria. Done
 subtasks merge into their parent. When a tree with a GitHub remote passes, you get a draft PR.
