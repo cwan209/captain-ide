@@ -4,7 +4,7 @@
 //! it on the right; t!("放大", "Enlarge") gives it the whole page.
 
 use captain_client::{CallOptions, ClientOptions, Env};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -38,7 +38,7 @@ pub struct CaptainPanel {
     store: Entity<Store>,
     /// Captain's live run and its terminal, rebuilt when Captain restarts as a new run.
     pane: Option<(String, Entity<TermPane>)>,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
@@ -81,10 +81,13 @@ impl CaptainPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!(
-                "在这里输入，发给 Captain（中文也行）：回车发送",
-                "Type here to send to Captain; Enter sends"
-            ))
+            TextareaState::new(window, cx)
+                .auto_grow(1, 6)
+                .submit_on_enter(true)
+                .placeholder(t!(
+                    "在这里输入，发给 Captain（中文也行）：回车发送，Shift+回车换行",
+                    "Type here to send to Captain; Enter sends, Shift+Enter starts a new line"
+                ))
         });
         let subs = vec![
             cx.observe(&store, |this, store, cx| {
@@ -96,7 +99,7 @@ impl CaptainPanel {
                 cx.notify();
             }),
             cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
                     this.send(window, cx);
                 }
             }),
@@ -220,6 +223,7 @@ impl CaptainPanel {
             let lines: Vec<&Line> = shown.iter().map(|(l, _)| l).collect();
             let back = recall::Recall {
                 at: chat::recallable(&lines, thinking),
+                shown: &lines,
                 busy: self.recalling.is_some(),
                 on: &self.on_recall,
             };
@@ -360,7 +364,10 @@ impl CaptainPanel {
                         }
                         this.input.update(cx, |s, cx| {
                             let value = recall::back_in_box(&text, &s.value());
+                            let end = value.len();
                             s.set_value(value, window, cx);
+                            // Setting it puts the cursor in front.
+                            s.set_selections(vec![(end..end, false)], cx);
                             s.focus(window, cx);
                         });
                         None
@@ -477,7 +484,8 @@ impl Render for CaptainPanel {
             // Each frame, with this frame's layout: Markdown grows after it first lays out.
             self.scroll.scroll_to_bottom();
         }
-        let t = title(self.store.read(cx).data().captain.as_ref());
+        let d = self.store.read(cx).data();
+        let t = title(d.captain.as_ref(), chat::reports_working(d));
         let held = trust::trust_ask(self.store.read(cx).data()).cloned();
         let heading = heading(t.state, held.is_some());
         let empty = empty_text(self.store.read(cx).data());
@@ -569,7 +577,7 @@ impl Render for CaptainPanel {
                     .test_support()
                     .aria_label(t!("跟 Captain 说", "Talk to Captain"))
                     .p_2()
-                    .child(Input::new(&self.input)),
+                    .child(Textarea::new(&self.input)),
             )
     }
 }

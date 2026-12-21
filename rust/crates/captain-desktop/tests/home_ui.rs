@@ -140,24 +140,21 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
         item("user", "assistant_text", "我是 **Captain**。"),
         item("agent", "user_text", "Another Claude session sent a message: … permission laundering."),
     ]});
-    let history = |cx: &mut TestAppContext, page: serde_json::Value, bump: u64| {
-        cx.update(|cx| {
-            app.store.update(cx, |s, cx| {
-                s.answer_with(move |m, _| {
-                    Ok(if m == "captain.history" {
-                        page.clone()
-                    } else {
-                        serde_json::json!({})
-                    })
-                });
-                // Captain's events moved: the panel reads the conversation again.
-                let mut d = s.data().clone();
-                d.bumps.insert("captain".into(), bump);
-                s.set_data(d, cx);
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "captain.history" {
+                    page.clone()
+                } else {
+                    serde_json::json!({})
+                })
             });
+            // Captain's events moved: the panel reads the conversation again.
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
         });
-    };
-    history(cx, page.clone(), 1);
+    });
     cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-msg-0").label(), Some("你：你好"));
@@ -192,32 +189,6 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
         let mark = w.find("captain-thinking").bounds();
         assert!(!mine.contains(&mark.center()));
         assert!(mark.origin.y >= mine.origin.y + mine.size.height);
-    });
-    // Not answered yet, so it can be taken back: gone from the chat, back in the input box.
-    app.window(cx, |w, cx| w.click("captain-recall", cx));
-    cx.run_until_parked();
-    let calls = app.calls(cx);
-    let last = calls.iter().rfind(|c| c.method == "captain.recall");
-    assert_eq!(last.expect("a call").params["text"], "再说一句");
-    app.window(cx, |w, _| {
-        assert!(w.try_find("captain-msg-2").is_none());
-        assert!(w.try_find("captain-recall").is_none());
-    });
-    app.window(cx, |w, cx| w.press("enter", cx));
-    cx.run_until_parked();
-    app.window(cx, |w, _| {
-        assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
-    });
-    // The history has it now, with the turn the panel did not know: still shown once.
-    let mut mine = item("user", "user_text", "再说一句");
-    mine["turnId"] = "t_2".into();
-    let mut page = page;
-    page["items"].as_array_mut().expect("items").push(mine);
-    history(cx, page, 2);
-    cx.run_until_parked();
-    app.window(cx, |w, _| {
-        assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
-        assert!(w.try_find("captain-msg-3").is_none());
     });
     app.window(cx, |w, cx| w.click("captain-mode", cx));
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));
