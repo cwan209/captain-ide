@@ -393,7 +393,7 @@ fn no_repo_note() -> String {
     .to_owned()
 }
 
-/// A file list row's label, meta line, the file it opens and the unmerged subtask it leads to.
+/// A file row's label and grey line, the file it opens, or the subtask it goes to.
 fn row_text(row: Row, plain: bool) -> (String, String, Option<String>, Option<String>) {
     match row {
         Row::File {
