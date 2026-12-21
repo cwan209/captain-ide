@@ -1,12 +1,14 @@
 //! Shared pieces every page uses: light or dark ([`appearance`]), Chinese or English
 //! ([`language`]), colour meanings ([`tone`]),
-//! right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
+//! code colours (`syntax`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
 
 pub mod appearance;
 pub mod language;
 pub mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod parts;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod syntax;
 pub mod tone;
 
 /// The monospace family for code and plain text files: the theme's, which gpui-kit checks is
