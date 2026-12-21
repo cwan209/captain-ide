@@ -131,7 +131,7 @@ impl TaskPage {
         let store = nav::store(cx);
         let root = store.read(cx).data().root_of(id).to_owned();
         let links = cx.new(|_| LinksPanel::default());
-        let detail = cx.new(|_| DetailPanel::default());
+        let detail = cx.new(|_| DetailPanel::new(store.clone()));
         let page = cx.weak_entity();
         let input = cx.new(|cx| {
             let on_send: OnSend = Box::new(move |text, _, cx| {

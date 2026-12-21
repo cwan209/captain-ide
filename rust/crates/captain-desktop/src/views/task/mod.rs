@@ -10,6 +10,7 @@ pub mod replay;
 pub mod rows;
 pub mod sequence;
 pub mod shipped;
+pub mod verdicts;
 
 #[cfg(test)]
 pub(crate) mod fixtures;

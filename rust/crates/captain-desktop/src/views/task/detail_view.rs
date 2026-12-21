@@ -1,45 +1,129 @@
 //! The task's detail beside its terminal, drawn from [`super::detail::Detail`]. Only the status
 //! mark and the verdict take a colour; text is body or muted grey.
 //!
-//! Luke 12/21: the verdict line says who gave it; tasks named here (waits / waited on) open their
-//! page on a click; a long brief or done-when folds to a few lines with 展开. The page scrolls this
-//! panel; it only lays it out.
+//! Luke 12/21: the verdict line says who gave it and opens the verdicts on a click; tasks named
+//! here (waits / waited on) open their page on a click; a long brief or done-when folds to a few
+//! lines with 展开. The page scrolls this panel; it only lays it out.
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, SharedString, TestSupportExt as _, Window, div,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, SharedString, TestSupportExt as _,
+    Window, div,
 };
 
 use super::detail::{Detail, Evidence, TaskRef, folded, is_long};
+use super::verdicts::{self, VerdictRow};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
+use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
+use captain_client::CallOptions;
 
 /// A folded brief or done-when shows this many lines.
 const FOLDED_LINES: usize = 4;
 
+/// The verdict list under the verdict line, once asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Verdicts {
+    Loading,
+    Rows(Vec<VerdictRow>),
+    Failed,
+}
+
 /// The detail block; `id`s are `detail-*` for the driver.
-#[derive(Debug, Default)]
 pub struct DetailPanel {
+    store: Entity<Store>,
     detail: Option<Detail>,
     brief_open: bool,
     done_open: bool,
+    /// Shown under the verdict line; `None` = folded.
+    verdicts: Option<Verdicts>,
+}
+
+impl std::fmt::Debug for DetailPanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DetailPanel")
+            .field("detail", &self.detail)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DetailPanel {
-    /// The task's detail, redrawn from the store. Another task starts folded.
+    #[must_use]
+    pub fn new(store: Entity<Store>) -> Self {
+        Self {
+            store,
+            detail: None,
+            brief_open: false,
+            done_open: false,
+            verdicts: None,
+        }
+    }
+
+    /// The task's detail, redrawn from the store. A new verdict refreshes an open list.
     pub fn set(&mut self, next: Option<Detail>, cx: &mut Context<Self>) {
-        if self.detail.as_ref().map(|d| &d.id) != next.as_ref().map(|d| &d.id) {
+        let same_task = self.detail.as_ref().map(|d| &d.id) == next.as_ref().map(|d| &d.id);
+        let new_verdict =
+            self.detail.as_ref().map(|d| &d.evidence) != next.as_ref().map(|d| &d.evidence);
+        if !same_task {
             self.brief_open = false;
             self.done_open = false;
+            self.verdicts = None;
         }
+        let refetch = same_task && new_verdict && self.verdicts.is_some();
         if self.detail != next {
             self.detail = next;
             cx.notify();
         }
+        if refetch {
+            self.fetch_verdicts(cx);
+        }
     }
+
+    fn toggle_verdicts(&mut self, cx: &mut Context<Self>) {
+        if self.verdicts.take().is_none() {
+            self.fetch_verdicts(cx);
+        }
+        cx.notify();
+    }
+
+    fn fetch_verdicts(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.detail.as_ref().map(|d| d.id.clone()) else {
+            return;
+        };
+        self.verdicts = Some(Verdicts::Loading);
+        let (method, params) = verdicts::fetch(&id);
+        let task = self
+            .store
+            .read(cx)
+            .call(method, &params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let got = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // Folded, or another task, while it loaded: drop the answer.
+                if this.verdicts.is_none() || this.detail.as_ref().map(|d| &d.id) != Some(&id) {
+                    return;
+                }
+                let data = this.store.read(cx).data().clone();
+                this.verdicts = Some(match got {
+                    Ok(v) => Verdicts::Rows(verdicts::rows(&v, &data, now_s())),
+                    Err(_) => Verdicts::Failed,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn now_s() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 fn line(id: &'static str, text: String, tone: Tone, cx: &App) -> AnyElement {
@@ -127,25 +211,6 @@ fn task_refs(
     row.into_any_element()
 }
 
-/// `验收 PASS 6/6（验收者 opus 判定）`: "Evidence PASS" read as if it came from nowhere.
-fn verdict(kind: Evidence, text: &str, by: Option<&str>, cx: &App) -> AnyElement {
-    let tone = match kind {
-        Evidence::Pass => Tone::Success,
-        Evidence::Bad => Tone::Caution,
-        Evidence::Checking => Tone::Muted,
-    };
-    if kind == Evidence::Checking {
-        return line("detail-evidence", text.to_owned(), tone, cx);
-    }
-    let by = by.map_or_else(String::new, |b| tf!("（{b} 判定）", " (by {b})"));
-    line(
-        "detail-evidence",
-        tf!("验收 {text}{by}", "Verified {text}{by}"),
-        tone,
-        cx,
-    )
-}
-
 impl DetailPanel {
     /// A heading and its text, folded to a few lines when long.
     fn section(
@@ -207,6 +272,94 @@ impl DetailPanel {
                 .into_any_element(),
         )
     }
+
+    /// `✓ 验收 PASS 6/6 · 验收者 · opus ▾`, and the verdicts under it once clicked.
+    fn verdict(
+        &self,
+        kind: Evidence,
+        text: &str,
+        by: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tone = match kind {
+            Evidence::Pass => Tone::Success,
+            Evidence::Bad => Tone::Caution,
+            Evidence::Checking => Tone::Muted,
+        };
+        if kind == Evidence::Checking {
+            return line("detail-evidence", text.to_owned(), tone, cx);
+        }
+        let mark = if self.verdicts.is_some() {
+            "▴"
+        } else {
+            "▾"
+        };
+        let by = by.map_or_else(String::new, |b| tf!("（{b} 判定）", " (by {b})"));
+        let head = clickable(
+            "detail-evidence",
+            tf!("验收 {text}{by} {mark}", "Verified {text}{by} {mark}"),
+            tone,
+            cx,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_verdicts(cx)),
+        );
+        let mut col = v_flex().gap_1().child(head);
+        match &self.verdicts {
+            None => {}
+            Some(Verdicts::Loading) => {
+                col = col.child(line(
+                    "detail-verdicts",
+                    t!("读取中…", "Loading…").into(),
+                    Tone::Muted,
+                    cx,
+                ));
+            }
+            Some(Verdicts::Failed) => {
+                col = col.child(line(
+                    "detail-verdicts",
+                    verdicts::none_text(true),
+                    Tone::Muted,
+                    cx,
+                ));
+            }
+            Some(Verdicts::Rows(rows)) if rows.is_empty() => {
+                col = col.child(line(
+                    "detail-verdicts",
+                    verdicts::none_text(false),
+                    Tone::Muted,
+                    cx,
+                ));
+            }
+            Some(Verdicts::Rows(rows)) => {
+                let items = rows.iter().enumerate().map(|(i, r)| {
+                    v_flex()
+                        .id(SharedString::from(format!("detail-verdict-{i}")))
+                        .test_support()
+                        .aria_label(SharedString::from(format!("{}\n{}", r.head, r.summary)))
+                        .gap_0p5()
+                        .pl_2()
+                        .border_l_1()
+                        .border_color(Tone::Border.hsla(cx))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(
+                                    if r.pass { Tone::Success } else { Tone::Caution }.hsla(cx),
+                                )
+                                .child(r.head.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Tone::Text.hsla(cx))
+                                .whitespace_normal()
+                                .child(r.summary.clone()),
+                        )
+                });
+                col = col.child(v_flex().id("detail-verdicts").gap_1().children(items));
+            }
+        }
+        col.into_any_element()
+    }
 }
 
 impl Render for DetailPanel {
@@ -260,7 +413,7 @@ impl Render for DetailPanel {
             ));
         }
         if let Some((kind, text)) = &x.evidence {
-            rows.push(verdict(*kind, text, x.judged_by.as_deref(), cx));
+            rows.push(self.verdict(*kind, text, x.judged_by.as_deref(), cx));
         }
         if let Some(r) = &x.run {
             rows.push(line("detail-run", r.clone(), Tone::Muted, cx));
