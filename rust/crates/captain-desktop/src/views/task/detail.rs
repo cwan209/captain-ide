@@ -4,6 +4,7 @@
 use super::menu::is_live;
 use crate::store::model::{Ask, Data, Node, Run, usd};
 use crate::views::status::Status;
+use crate::{t, tf};
 
 /// The void ask's marker (verify/service.rs; both wordings end like this).
 const VOID: &str = "verdict is void.";
@@ -69,9 +70,9 @@ fn checking(d: &Data, n: &Node, plan: bool) -> bool {
 #[must_use]
 pub fn role_name(role: &str) -> &str {
     match role {
-        "leader" => "负责人",
-        "worker" => "执行者",
-        "verifier" => "验收者",
+        "leader" => t!("负责人", "Leader"),
+        "worker" => t!("执行者", "Worker"),
+        "verifier" => t!("验收者", "Verifier"),
         "captain" => "Captain",
         other => other,
     }
@@ -80,7 +81,13 @@ pub fn role_name(role: &str) -> &str {
 /// `PASS 2/2`, `FAIL 1/3 检查`, or the void wording.
 fn verdict(d: &Data, n: &Node) -> Option<String> {
     if voided(d, &n.id) {
-        return Some("验收作废（验收时工作区变了）".into());
+        return Some(
+            t!(
+                "验收作废（验收时工作区变了）",
+                "Verification void (the worktree changed during the check)"
+            )
+            .into(),
+        );
     }
     let got = n.verdict.as_ref()?;
     let score = match (got.passed, got.total) {
@@ -88,7 +95,7 @@ fn verdict(d: &Data, n: &Node) -> Option<String> {
         _ => String::new(),
     };
     let stage = if got.stage == "commands" && got.result != "pass" {
-        " 检查"
+        t!(" 检查", " checks")
     } else {
         ""
     };
@@ -99,7 +106,11 @@ fn verdict(d: &Data, n: &Node) -> Option<String> {
 #[must_use]
 pub fn meta(d: &Data, n: &Node) -> String {
     if n.is_option {
-        return format!("方案 · {}", n.brief.lines().next().unwrap_or(""));
+        return tf!(
+            "方案 · {}",
+            "Option · {}",
+            n.brief.lines().next().unwrap_or("")
+        );
     }
     let mut parts: Vec<String> = Vec::new();
     // A running check is the status's word (验收中) and the evidence line's, not the meta's.
@@ -110,7 +121,7 @@ pub fn meta(d: &Data, n: &Node) -> String {
         parts.push(v);
     }
     if n.phase == "draft" {
-        parts.push("草稿".into());
+        parts.push(t!("草稿", "draft").into());
     }
     // With a run, the run line names its agent and model; without, the planned model.
     if d.run_of(n).is_none() {
@@ -118,7 +129,7 @@ pub fn meta(d: &Data, n: &Node) -> String {
     }
     parts.extend(n.effort.clone());
     if let Some(s) = &n.size {
-        parts.push(format!("大小 {s}"));
+        parts.push(tf!("大小 {s}", "size {s}"));
     }
     if n.badges.total > 0 {
         parts.push(format!("{}/{}", n.badges.done, n.badges.total));
@@ -129,9 +140,9 @@ pub fn meta(d: &Data, n: &Node) -> String {
     // Where a tree works, on its top-level task only: subtasks share it.
     if n.parent_id.is_none() {
         if n.no_repo {
-            parts.push("无仓库".into());
+            parts.push(t!("无仓库", "no repo").into());
         } else if let Some(r) = &n.repo {
-            parts.push(format!("仓库 {}", r.rsplit('/').next().unwrap_or(r)));
+            parts.push(tf!("仓库 {}", "repo {}", r.rsplit('/').next().unwrap_or(r)));
         }
     }
     parts.join(" · ")
@@ -146,12 +157,16 @@ pub fn cost(n: &Node) -> Option<String> {
     }
     let total = usd(b.cost_usd, b.cost_is_estimate);
     Some(if (b.own_cost_usd - b.cost_usd).abs() < 1e-9 {
-        format!("花费 {total}")
+        tf!("花费 {total}", "cost {total}")
     } else if b.own_cost_usd <= 0.0 {
-        format!("花费 {total}（全在子任务）")
+        tf!(
+            "花费 {total}（全在子任务）",
+            "cost {total} (all in subtasks)"
+        )
     } else {
-        format!(
+        tf!(
             "花费 {total}（本节点 {}，其余是子任务）",
+            "cost {total} ({} here, the rest in subtasks)",
             usd(b.own_cost_usd, b.cost_is_estimate)
         )
     })
@@ -162,11 +177,15 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     let title_of = |id: &str| d.node(id).map_or("?".to_owned(), |x| x.title.clone());
     // While a check runs the old verdict is hidden, so it is never read as the new one.
     let evidence = if checking(d, n, false) {
-        Some((Evidence::Checking, "验收中…".to_owned()))
+        Some((Evidence::Checking, t!("验收中…", "Verifying…").to_owned()))
     } else if checking(d, n, true) {
         Some((
             Evidence::Checking,
-            "计划检查中：意见会作为评论出现在各节点上".to_owned(),
+            t!(
+                "计划检查中：意见会作为评论出现在各节点上",
+                "Checking the plan: findings appear as comments on the nodes"
+            )
+            .to_owned(),
         ))
     } else {
         verdict(d, n).map(|v| {
@@ -175,15 +194,22 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         })
     };
     let run = d.run_of(n).map(|r| {
-        let state = if is_live(r) { "" } else { " · 已结束" };
+        let state = if is_live(r) {
+            ""
+        } else {
+            t!(" · 已结束", " · ended")
+        };
         // Taken over = keys go to its terminal, not to Captain (#250).
         let mine = if r.taken_over && is_live(r) {
-            " · 你已接管：按键直接发给它"
+            t!(
+                " · 你已接管：按键直接发给它",
+                " · you took over: keys go straight to it"
+            )
         } else {
             ""
         };
         let who = if is_plan_check(r) {
-            "计划检查"
+            t!("计划检查", "Plan check")
         } else {
             role_name(&r.role)
         };
@@ -194,8 +220,12 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         status: Status::of(d, n),
         meta: meta(d, n),
         wave: n.wave.filter(|_| n.parent_id.is_some()).map(|w| {
-            let crit = if n.on_critical_path { " · 关键" } else { "" };
-            format!("批次 {}{crit}", w + 1)
+            let crit = if n.on_critical_path {
+                t!(" · 关键", " · critical")
+            } else {
+                ""
+            };
+            tf!("批次 {}{crit}", "wave {}{crit}", w + 1)
         }),
         waits: d
             .deps
