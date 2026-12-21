@@ -1,0 +1,5 @@
+# Blocked on something no hook reports (OSC 7501 only), and stays there.
+- print: "\e]7501;state=working:app=claude-code\a"
+- print: "\e]7501;state=blocked:app=claude-code:kind=question\a"
+- sleep: 60s
+- stop: 'ok'
