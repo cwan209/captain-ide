@@ -1,5 +1,5 @@
 //! The sidebar's GPUI view: Home, Needs you with its red count, the main tasks (the current one
-//! unfolded, #418), "+ 新任务", and Wiki / 连接器 / 归档 at the bottom. A click on a task opens its
+//! unfolded, #418), t!("+ 新任务", "+ New task"), and Wiki / 连接器 / 归档 at the bottom. A click on a task opens its
 //! page; the triangle folds its tree. The selection follows the page shown, so going to a task
 //! from anywhere unfolds its tree here.
 
@@ -15,6 +15,7 @@ use super::unseen::Unseen;
 use crate::app::nav::{self, Nav};
 use crate::app::routes::Route;
 use crate::store::Store;
+use crate::t;
 use crate::ui::menu::MenuExt as _;
 use crate::ui::tone::Tone;
 use crate::views::status::Status;
@@ -169,7 +170,7 @@ impl Sidebar {
             ))
             .child(Self::entry(
                 "sidebar-connectors",
-                "连接器",
+                t!("连接器", "Connectors"),
                 *route == Route::Connectors,
                 Route::Connectors,
                 0,
@@ -177,7 +178,7 @@ impl Sidebar {
             ))
             .child(Self::entry(
                 "sidebar-archive",
-                "归档",
+                t!("归档", "Archive"),
                 *route == Route::Archive,
                 Route::Archive,
                 0,
@@ -185,7 +186,7 @@ impl Sidebar {
             ))
             .child(Self::entry(
                 "sidebar-settings",
-                "设置",
+                t!("设置", "Settings"),
                 *route == Route::Settings,
                 Route::Settings,
                 0,
@@ -231,7 +232,11 @@ impl Sidebar {
             let triangle = div()
                 .id(SharedString::from(format!("fold-{id}")))
                 .test_support()
-                .aria_label(if row.open { "收起" } else { "展开" })
+                .aria_label(if row.open {
+                    t!("收起", "Collapse")
+                } else {
+                    t!("展开", "Expand")
+                })
                 .w(px(12.))
                 .text_color(Tone::Muted.hsla(cx))
                 .when(row.has_children, |t| {
@@ -261,7 +266,7 @@ impl Sidebar {
                         .border_1()
                         .border_color(Tone::Border.hsla(cx))
                         .text_color(Tone::Muted.hsla(cx))
-                        .child("刚完成"),
+                        .child(t!("刚完成", "Just done")),
                 );
             }
             let menu = Rc::new(ui_menu(d, n));
@@ -305,7 +310,7 @@ impl Render for Sidebar {
             .bg(Tone::Surface.hsla(cx))
             .child(Self::entry(
                 "sidebar-home",
-                "主页",
+                t!("主页", "Home"),
                 home,
                 Route::Home,
                 0,
@@ -313,7 +318,7 @@ impl Render for Sidebar {
             ))
             .child(Self::entry(
                 "sidebar-needs-you",
-                "等你处理",
+                t!("等你处理", "Needs you"),
                 route == Route::NeedsYou,
                 Route::NeedsYou,
                 waiting,
@@ -325,16 +330,16 @@ impl Render for Sidebar {
                     .px_3()
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
-                    .child(div().flex_1().child("任务"))
+                    .child(div().flex_1().child(t!("任务", "Tasks")))
                     .child(
                         div()
                             .id("sidebar-new")
                             .test_support()
-                            .aria_label("新任务")
+                            .aria_label(t!("新任务", "New task"))
                             .cursor_pointer()
                             .hover(|s| s.text_color(Tone::Text.hsla(cx)))
                             .on_click(|_, _, cx| nav::go(Route::NewTask, cx))
-                            .child("+ 新任务"),
+                            .child(t!("+ 新任务", "+ New task")),
                     ),
             )
             .child(
@@ -350,7 +355,7 @@ impl Render for Sidebar {
                                 .px_3()
                                 .text_sm()
                                 .text_color(Tone::Muted.hsla(cx))
-                                .child("还没有任务"),
+                                .child(t!("还没有任务", "No tasks yet")),
                         )
                     }),
             )

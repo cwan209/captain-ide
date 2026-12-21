@@ -1,25 +1,44 @@
 //! The title bar's connection line. The store keeps the daemon's own words (`Data::error`) for the
-//! tooltip; the bar says what it means in a few Chinese words, without socket paths (dogfood #604:
+//! tooltip; the bar says what it means in a few words, without socket paths (dogfood #604:
 //! `未连接：captaind is not running (ENOENT at …/captaind.sock)`).
 
+use crate::t;
 /// What the bar shows while offline, and the detail behind it (for the tooltip), if any.
 #[must_use]
 pub fn offline(error: Option<&str>) -> (String, Option<String>) {
     let Some(e) = error else {
-        return ("正在连接 captaind…".to_owned(), None);
+        return (
+            t!("正在连接 captaind…", "Connecting to captaind…").to_owned(),
+            None,
+        );
     };
-    let short = if e.starts_with("正在启动") {
+    let short = if e.starts_with("正在启动") || e.starts_with("Starting captaind") {
         return (e.to_owned(), None);
-    } else if e.starts_with("capi daemon") || e.starts_with("无法") {
-        "未连接：captaind 启动失败"
+    } else if e.starts_with("capi daemon") || e.starts_with("无法") || e.starts_with("Cannot") {
+        t!(
+            "未连接：captaind 启动失败",
+            "Offline: captaind failed to start"
+        )
     } else if e.contains("not running") {
-        "未连接：captaind 没在运行"
+        t!(
+            "未连接：captaind 没在运行",
+            "Offline: captaind is not running"
+        )
     } else if e.contains("protocol") || e.contains("version") {
-        "未连接：captaind 版本不一致，请更新 Captain"
+        t!(
+            "未连接：captaind 版本不一致，请更新 Captain",
+            "Offline: captaind version mismatch, update Captain"
+        )
     } else if e.contains("permission") || e.contains("EACCES") {
-        "未连接：没有权限连 captaind"
+        t!(
+            "未连接：没有权限连 captaind",
+            "Offline: no permission to reach captaind"
+        )
     } else {
-        "未连接：和 captaind 的连接断了"
+        t!(
+            "未连接：和 captaind 的连接断了",
+            "Offline: lost the connection to captaind"
+        )
     };
     (short.to_owned(), Some(e.to_owned()))
 }

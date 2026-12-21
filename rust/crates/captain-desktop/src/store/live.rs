@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run, Spent};
+use crate::{t, tf};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
@@ -110,7 +111,12 @@ impl Live {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .ok_or_else(|| CaptainError::new(ErrorCode::DaemonUnavailable, "还没连上 captaind"))?;
+            .ok_or_else(|| {
+                CaptainError::new(
+                    ErrorCode::DaemonUnavailable,
+                    t!("还没连上 captaind", "Not connected to captaind yet"),
+                )
+            })?;
         conn.start_call(method, params, opts)
     }
 }
@@ -133,12 +139,12 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
                 }
                 let mut message = start_failed.as_ref().map_or_else(
                     || e.body.message.clone(),
-                    |why| format!("{why}（{}）", e.body.message),
+                    |why| tf!("{why}（{}）", "{why} ({})", e.body.message),
                 );
                 if !tried_start && super::start::should_start(env, &e) {
                     tried_start = true;
                     message = match super::start::start_daemon(env) {
-                        Ok(()) => "正在启动 captaind…".to_owned(),
+                        Ok(()) => t!("正在启动 captaind…", "Starting captaind…").to_owned(),
                         Err(why) => {
                             start_failed = Some(why.clone());
                             why
@@ -199,7 +205,10 @@ fn session(
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(conn.closed().unwrap_or_else(|| {
-                    CaptainError::new(ErrorCode::DaemonUnavailable, "和 captaind 的连接断了")
+                    CaptainError::new(
+                        ErrorCode::DaemonUnavailable,
+                        t!("和 captaind 的连接断了", "Lost the connection to captaind"),
+                    )
                 }));
             }
         }

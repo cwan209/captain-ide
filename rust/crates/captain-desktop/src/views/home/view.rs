@@ -23,6 +23,7 @@ use crate::views::captain::view::CaptainPanel;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
+use crate::{t, tf};
 
 /// The page for `Route::Home`.
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
@@ -182,7 +183,7 @@ impl Home {
                 div()
                     .id(SharedString::from(format!("home-tree-{id}")))
                     .test_support()
-                    .aria_label("看树图")
+                    .aria_label(t!("看树图", "Tree view"))
                     .text_sm()
                     .text_color(Tone::Muted.hsla(cx))
                     .hover(|s| s.text_color(Tone::Text.hsla(cx)))
@@ -190,7 +191,7 @@ impl Home {
                         cx.stop_propagation();
                         nav::go(Route::Tree { id: tree.clone() }, cx);
                     })
-                    .child("树图"),
+                    .child(t!("树图", "Tree")),
             );
         match self.menu_for(&id, cx) {
             Some((items, pick)) => line.captain_menu(items, pick).into_any_element(),
@@ -232,25 +233,29 @@ impl Render for Home {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(Self::heading(format!("等你处理 · {waiting}"), cx))
+                    .child(Self::heading(
+                        tf!("等你处理 · {waiting}", "Needs you · {waiting}"),
+                        cx,
+                    ))
                     .child(self.cards.clone()),
             )
             .child(
                 v_flex()
                     .id("home-tasks")
                     .test_support()
-                    .aria_label("任务")
+                    .aria_label(t!("任务", "Tasks"))
                     .gap_1()
-                    .child(Self::heading("任务（双击打开）".to_owned(), cx))
+                    .child(Self::heading(
+                        t!("任务（双击打开）", "Tasks (double-click to open)").to_owned(),
+                        cx,
+                    ))
                     .children(self.notice(cx))
                     .children(rows)
                     .when(empty, |l| {
-                        l.child(
-                            div()
-                                .text_sm()
-                                .text_color(Tone::Muted.hsla(cx))
-                                .child("还没有任务。点左边「+ 新任务」开始。"),
-                        )
+                        l.child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!(
+                            "还没有任务。点左边「+ 新任务」开始。",
+                            "No tasks yet. Click “+ New task” on the left to start."
+                        )))
                     }),
             );
         h_flex()

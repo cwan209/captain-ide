@@ -15,6 +15,7 @@ use super::pages;
 use super::routes::Route;
 use crate::store::Store;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 /// Page views kept alive for back/forward.
 const KEEP: usize = 8;
@@ -91,8 +92,8 @@ impl Frame {
             .child(
                 Button::new("home")
                     .ghost()
-                    .label("主页")
-                    .tooltip("主页 ⌘0")
+                    .label(t!("主页", "Home"))
+                    .tooltip(t!("主页 ⌘0", "Home ⌘0"))
                     .on_click(|_, _, cx| nav::go(Route::Home, cx)),
             );
         for (i, (label, to)) in crumbs.into_iter().enumerate().skip(1) {
@@ -131,7 +132,7 @@ impl Frame {
         }
         if waiting > 0 {
             // Red only here: it is the one thing on the bar that waits on the person.
-            let label = format!("等你处理 {waiting}");
+            let label = tf!("等你处理 {waiting}", "Needs you {waiting}");
             bar = bar.child(
                 div()
                     .id("needs-you")

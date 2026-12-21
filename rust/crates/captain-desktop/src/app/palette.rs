@@ -11,6 +11,7 @@ use gpui_kit::{
 use super::nav;
 use super::routes::Route;
 use super::search::{Hit, search};
+use crate::t;
 use crate::ui::tone::Tone;
 
 const LIMIT: usize = 12;
@@ -25,7 +26,9 @@ pub struct Palette {
 
 impl Palette {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务名"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("搜索任务名", "Search task names"))
+        });
         let sub = cx.subscribe_in(
             &input,
             window,
@@ -105,7 +108,7 @@ impl Render for Palette {
                 div()
                     .text_sm()
                     .text_color(Tone::Muted.hsla(cx))
-                    .child("没有找到"),
+                    .child(t!("没有找到", "Nothing found")),
             );
         }
         v_flex()

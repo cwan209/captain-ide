@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::live::{Live, Reply};
 use super::model::Data;
+use crate::t;
 
 /// Emitted after `data` changed (also notifies observers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +132,7 @@ impl Store {
                     rx.recv().unwrap_or_else(|_| {
                         Err(CaptainError::new(
                             ErrorCode::DaemonUnavailable,
-                            "和 captaind 的连接断了",
+                            t!("和 captaind 的连接断了", "Lost the connection to captaind"),
                         ))
                     })
                 }),

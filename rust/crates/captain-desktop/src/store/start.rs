@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::tf;
 use captain_client::Env;
 use captain_protocol::{CaptainError, ErrorCode};
 
@@ -51,7 +52,7 @@ pub fn start_daemon(env: &Env) -> Result<(), String> {
         .args(["daemon", "start"])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("无法运行 {}：{e}", capi.display()))?;
+        .map_err(|e| tf!("无法运行 {}：{e}", "Cannot run {}: {e}", capi.display()))?;
     if out.status.success() {
         return Ok(());
     }
@@ -68,7 +69,10 @@ pub fn start_daemon(env: &Env) -> Result<(), String> {
         .find(|l| !l.trim().is_empty())
         .unwrap_or("")
         .trim();
-    Err(format!("capi daemon start 失败：{first}"))
+    Err(tf!(
+        "capi daemon start 失败：{first}",
+        "capi daemon start failed: {first}"
+    ))
 }
 
 /// launchd's answer when this home has no agent to start.
@@ -88,10 +92,10 @@ fn run_detached(env: &Env, capi: &Path) -> Result<(), String> {
                 .append(true)
                 .open(logs.join("captaind.desktop.log"))
         })
-        .map_err(|e| format!("无法写 {}：{e}", logs.display()))?;
+        .map_err(|e| tf!("无法写 {}：{e}", "Cannot write {}: {e}", logs.display()))?;
     let err = log
         .try_clone()
-        .map_err(|e| format!("无法写 {}：{e}", logs.display()))?;
+        .map_err(|e| tf!("无法写 {}：{e}", "Cannot write {}: {e}", logs.display()))?;
     // Not waited on: the daemon outlives this call (and the app); the store sees it on the socket.
     Command::new(capi)
         .args(["daemon", "run"])
@@ -100,7 +104,12 @@ fn run_detached(env: &Env, capi: &Path) -> Result<(), String> {
         .stderr(err)
         .spawn()
         .map(drop)
-        .map_err(|e| format!("capi daemon run 启动失败：{e}"))
+        .map_err(|e| {
+            tf!(
+                "capi daemon run 启动失败：{e}",
+                "capi daemon run failed to start: {e}"
+            )
+        })
 }
 
 #[cfg(test)]

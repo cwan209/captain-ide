@@ -2,6 +2,7 @@
 //! anything in its tree last moved. Double-clicking a row opens the task page.
 
 use crate::store::model::{Data, Node, ago, unix_seconds, usd};
+use crate::tf;
 use crate::views::status::Status;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,13 +33,13 @@ fn row(d: &Data, n: &Node, now_s: i64) -> TaskRow {
     let b = &n.badges;
     let mut status = vec![state.label().to_owned()];
     if b.asks_for_user > 0 && state != Status::NeedsYou {
-        status.push(format!("{} 件等你", b.asks_for_user));
+        status.push(tf!("{} 件等你", "{} need you", b.asks_for_user));
     }
     if b.running > 0 {
-        status.push(format!("{} 个在跑", b.running));
+        status.push(tf!("{} 个在跑", "{} running", b.running));
     }
     if b.failed > 0 {
-        status.push(format!("{} 个失败", b.failed));
+        status.push(tf!("{} 个失败", "{} failed", b.failed));
     }
     let activity_at = latest(d, n);
     TaskRow {

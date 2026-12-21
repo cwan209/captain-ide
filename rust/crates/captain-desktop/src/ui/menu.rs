@@ -150,7 +150,7 @@ mod attach {
             alert
                 .confirm()
                 .ok_text(ok.clone())
-                .cancel_text("取消")
+                .cancel_text(crate::t!("取消", "Cancel"))
                 .title(SharedString::from(question.clone()))
                 .on_ok(move |_, window, cx| {
                     pick(id, window, cx);
