@@ -3,7 +3,9 @@
 //! tree's cost in the 12/21 benchmark; the leader's session is already open and its cache warm.
 //! Only an idle leader judges, one subtask at a time; when it is busy, gone, or ends its turn
 //! without a verdict, a fresh verifier does it as before. The tree's own task keeps a separate
-//! verifier.
+//! verifier. Opt-in (`CAPTAIN_LEADER_VERIFIES_LEAVES=1`): measured on the large benchmark it cost
+//! more per leaf than a fresh verifier, because the leader's whole context is read again on every
+//! reply; worth trying again once a leader's context is kept small.
 
 use captain_adapters::Origin;
 use captain_core::{Run, RunState, Task};

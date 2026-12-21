@@ -186,7 +186,7 @@ pub struct Verify {
     worktrees: Arc<Worktrees>,
     asks: Arc<Asks>,
     auto: bool,
-    /// A tree's live, idle leader judges a finished subtask instead of a fresh verifier.
+    /// A tree's live, idle leader judges a finished subtask instead of a fresh verifier (opt-in).
     leader_judges: bool,
     timeout: Duration,
     model: String,
@@ -205,7 +205,9 @@ impl Verify {
         asks: Arc<Asks>,
     ) -> Arc<Self> {
         let auto = rt.config.flag("CAPTAIN_AUTO_VERIFY");
-        let leader_judges = rt.config.flag("CAPTAIN_LEADER_VERIFIES_LEAVES");
+        // Off unless set to 1: on 12/21 a leader judged a leaf for $0.17 against a fresh
+        // verifier's $0.09-0.11, its context (77-119k) read again on every reply.
+        let leader_judges = rt.config.var("CAPTAIN_LEADER_VERIFIES_LEAVES") == Some("1");
         let timeout = Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let model = verifier_model(&rt.config);
         let saved = InFlightFile::new(&rt.config.home);
