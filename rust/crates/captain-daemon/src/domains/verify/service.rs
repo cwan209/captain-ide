@@ -106,6 +106,8 @@ pub struct RecordParams {
     pub passed: Option<i64>,
     pub total: Option<i64>,
     pub summary: String,
+    /// The subtask a tree's leader judges (1.33.0); a verifier judges its own task.
+    pub task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
