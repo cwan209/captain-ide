@@ -49,6 +49,12 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const w = await world({ agents: { captain: 'captain' } });
       const sent = await w.capJson<{ runId: string }>`captain send ${'hello'}`;
       await until('first input', () => inputsOf(w, sent.runId).length >= 1 || false);
+      // Claude keeps a session only once its first turn is under way: killed between the input and
+      // that, the resume finds no conversation. Wait for the turn to end.
+      await until('first turn done', async () => {
+        const st = await w.capJson<{ run: Run | null }>`captain status`;
+        return st.run?.state === 'idle';
+      });
       // A fresh session starts with the current instructions.
       expect(inputsOf(w, sent.runId).some((t) => t.includes(NOTE))).toBe(false);
       const state = join(w.home, 'captain-prompt.json');

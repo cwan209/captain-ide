@@ -246,7 +246,7 @@ mod tests {
         std::fs::create_dir_all(&h.rt.config.home).unwrap();
         std::fs::write(
             h.rt.config.home.join("config.json"),
-            json!({"replyStyle": {"enabled": true, "roles": ["captain", "worker"]}}).to_string(),
+            json!({"replyStyle": {"enabled": true, "roles": ["captain", "worker"], "language": "zh"}}).to_string(),
         )
         .unwrap();
         let t = h
