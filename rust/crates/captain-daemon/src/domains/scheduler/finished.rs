@@ -1,6 +1,11 @@
 //! A worker whose task is done or cancelled has nothing left to do, but Claude sits idle at its
 //! prompt for good (Mac mini, 12/16): stop it, whoever finished the task. Its session stays on
 //! disk, so reopening the task can resume it. Leaders and verifiers have their own lifecycles.
+//!
+//! A task the person marks blocked is paused (#663): `capi run stop` alone did not hold a tree,
+//! since its other leaves and its leader kept starting. Every worker and leader in its subtree
+//! stops, nothing below it starts (core holds its leaves back), and setting it back to todo
+//! resumes the tree.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -25,6 +30,51 @@ pub struct FinishedTasks {
 }
 
 impl FinishedTasks {
+    /// Stops every live worker and leader in `task_id`'s subtree: the person paused it.
+    async fn pause(&self, task_id: &str) -> Result<(), CaptainError> {
+        let runs = self.store.query(|c| {
+            let ids: Vec<String> = c
+                .task_tree(&TaskTreeParams {
+                    root_id: Some(task_id.to_owned()),
+                    ..TaskTreeParams::default()
+                })?
+                .nodes
+                .into_iter()
+                .map(|n| n.task.id)
+                .collect();
+            let mut runs = Vec::new();
+            for id in ids {
+                runs.extend(
+                    c.run_list(&RunListParams {
+                        task_id: Some(id),
+                        limit: Some(50),
+                        ..RunListParams::default()
+                    })?
+                    .items,
+                );
+            }
+            Ok(runs)
+        })?;
+        for run in runs.into_iter().filter(|r| {
+            matches!(r.role, RunRole::Worker | RunRole::Leader)
+                && r.trial_id.is_none()
+                && (r.state.is_live() || r.state == captain_core::RunState::Queued)
+        }) {
+            match self
+                .rt
+                .run_control()
+                .stop_run(&run.id, crate::run_control::StopOptions::default())
+                .await
+            {
+                Ok(_) => tracing::info!(task = task_id, run = run.id, "paused: run stopped"),
+                Err(err) => {
+                    tracing::warn!(run = run.id, error = %err, "could not stop a paused run");
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
         Arc::new(Self {
@@ -134,10 +184,27 @@ fn closes_with_task(ask: &Ask, own: bool) -> bool {
 
 /// Tasks a batch moved into done or cancelled.
 pub(crate) fn finished_tasks(batch: &Committed) -> Vec<String> {
+    moved_into(batch, &["done", "cancelled"], false)
+}
+
+/// Tasks the person (not the daemon, not an agent) moved into blocked.
+fn paused_tasks(batch: &Committed) -> Vec<String> {
+    moved_into(batch, &["blocked"], true)
+}
+
+fn moved_into(batch: &Committed, into: &[&str], by_person: bool) -> Vec<String> {
     batch
         .0
         .iter()
         .filter(|e| e.json.get("type").and_then(Value::as_str) == Some("task.updated"))
+        .filter(|e| {
+            let actor = e
+                .json
+                .get("actor")
+                .and_then(Value::as_str)
+                .unwrap_or("system");
+            !by_person || (actor != "system" && !actor.starts_with("run:"))
+        })
         .filter(|e| {
             let intent = |side: &str| {
                 e.json
@@ -147,7 +214,7 @@ pub(crate) fn finished_tasks(batch: &Committed) -> Vec<String> {
                     .and_then(Value::as_str)
             };
             let after = intent("after");
-            matches!(after, Some("done" | "cancelled")) && intent("before") != after
+            after.is_some_and(|a| into.contains(&a)) && intent("before") != after
         })
         .map(|e| e.entity_id.clone())
         .collect()
@@ -166,11 +233,17 @@ impl Domain for FinishedTasks {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |b: &Committed| {
             let ids = finished_tasks(b);
-            if ids.is_empty() {
+            let paused = paused_tasks(b);
+            if ids.is_empty() && paused.is_empty() {
                 return;
             }
             let me = Arc::clone(&me);
             tokio::spawn(async move {
+                for id in paused {
+                    if let Err(err) = me.pause(&id).await {
+                        tracing::warn!(task = id, error = %err, "could not pause a task");
+                    }
+                }
                 for id in ids {
                     if let Err(err) = me.close_asks(&id) {
                         tracing::warn!(task = id, error = %err, "could not close the asks of a finished task");
