@@ -121,7 +121,7 @@ fn the_ui_menu_has_separators_ids_and_confirms() {
     assert_eq!(Item::from_id("archive-force"), Some(Item::ArchiveForce));
     assert_eq!(Item::from_id("nope"), None);
     // Eval on a parent is greyed: its key picks nothing.
-    assert!(ui_menu(&d, get(&d, "t_1")).by_key("t").is_none());
+    assert!(ui_menu(&d, get(&d, "t_1")).by_key("p").is_none());
 }
 
 #[test]

@@ -73,8 +73,8 @@ fn eval_is_greyed_on_a_parent_and_its_key_does_nothing() {
     let parent = entries(&d, get(&d, "t_1"));
     let eval = parent.iter().find(|e| e.item == Item::Eval);
     assert!(eval.is_some_and(|e| e.disabled.is_some()));
-    assert_eq!(by_key(&d, get(&d, "t_1"), 't'), None);
-    assert_eq!(by_key(&d, get(&d, "t_3"), 't'), Some(Item::Eval));
+    assert_eq!(by_key(&d, get(&d, "t_1"), 'p'), None);
+    assert_eq!(by_key(&d, get(&d, "t_3"), 'p'), Some(Item::Eval));
 }
 
 #[test]
