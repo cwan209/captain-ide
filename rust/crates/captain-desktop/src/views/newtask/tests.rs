@@ -199,3 +199,11 @@ fn title_rules() {
     // An odd system.repos answer must not block the form.
     assert!(Repos::from_result(&json!({})).workspace_is_repo);
 }
+
+#[test]
+fn form_errors_speak_english_when_asked() {
+    crate::ui::language::set_for_this_thread(Some(true));
+    let errs = form(" ").check(&repos(true, &[])).err().unwrap_or_default();
+    assert_eq!(errs[0], (Field::Title, "Write a title".to_owned()));
+    crate::ui::language::set_for_this_thread(None);
+}

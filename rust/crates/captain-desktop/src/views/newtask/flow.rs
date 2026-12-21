@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::form::{Field, NewTask, RepoChoice};
 use crate::views::{Call, failed};
+use crate::{t, tf};
 
 /// What happens next.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,7 +110,7 @@ impl Flow {
             },
             Stage::Over => Step::Failed {
                 field: None,
-                message: "已经结束了".to_owned(),
+                message: t!("已经结束了", "Already ended").to_owned(),
                 task: self.id.clone(),
             },
         }
@@ -120,14 +121,21 @@ impl Flow {
             RepoChoice::New { name, .. } => name.clone(),
             _ => return,
         };
-        self.notes
-            .push(format!("已新建仓库 {name}（取消这个任务，仓库也会留着）"));
+        self.notes.push(tf!(
+            "已新建仓库 {name}（取消这个任务，仓库也会留着）",
+            "Created repo {name} (it stays even if you cancel this task)"
+        ));
         match v.pointer("/remote/state").and_then(Value::as_str) {
-            Some("asked") => self
-                .notes
-                .push("GitHub 远程要你在“等你处理”里同意后才建".to_owned()),
-            Some("failed") => self.notes.push(format!(
+            Some("asked") => self.notes.push(
+                t!(
+                    "GitHub 远程要你在“等你处理”里同意后才建",
+                    "The GitHub remote is created after you agree under “Needs you”"
+                )
+                .to_owned(),
+            ),
+            Some("failed") => self.notes.push(tf!(
                 "GitHub 远程没建成：{}（仓库本地可以用）",
+                "The GitHub remote was not created: {} (the repo works locally)",
                 str_at(v, "/remote/error")
             )),
             _ => {}
@@ -144,14 +152,21 @@ impl Flow {
                 };
                 (
                     Some(Field::Repo),
-                    format!("已经有 {name} 了：是仓库的话直接选它，否则换个名字"),
+                    tf!(
+                        "已经有 {name} 了：是仓库的话直接选它，否则换个名字",
+                        "{name} already exists: if it is a repo, pick it; otherwise choose another name"
+                    ),
                 )
             }
-            Stage::Repo => (Some(Field::Repo), failed("新建仓库", e)),
-            Stage::Create => (None, failed("新建", e)),
+            Stage::Repo => (Some(Field::Repo), failed(t!("新建仓库", "New repo"), e)),
+            Stage::Create => (None, failed(t!("新建", "Create"), e)),
             Stage::Get | Stage::Approve | Stage::Over => (
                 None,
-                format!("{}（草稿已建好，在计划页批准）", failed("批准", e)),
+                tf!(
+                    "{}（草稿已建好，在计划页批准）",
+                    "{} (draft created, approve it on the plan page)",
+                    failed(t!("批准", "Approve"), e)
+                ),
             ),
         };
         Step::Failed {
