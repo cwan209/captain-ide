@@ -35,7 +35,7 @@ use crate::store::Store;
 use crate::supervisor::keyframes;
 use crate::terminal::{Attached, TerminalHost, TerminalSink};
 
-/// Just under the PermissionRequest hook's own timeout (24 h), as in TS: while the hook is open the
+/// Just under the `PermissionRequest` hook's own timeout (24 h), as in TS: while the hook is open the
 /// card can be answered with a click. 5 min sent the card to the terminal while the person was away
 /// (Luke 12/21: workers sat for hours behind a "去终端回答" card).
 const DEFAULT_APPROVAL_WAIT_S: f64 = 24.0 * 60.0 * 60.0 - 60.0;
