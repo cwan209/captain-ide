@@ -41,6 +41,12 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const after = await sent(w, 'after the delete?');
       expect(after).toContain(HEAD);
       expect(after).not.toContain('KV cache');
+
+      // A restart resumes the same session, which already has this list: four lines more under
+      // a one-line message made Claude Code take it as a paste (Mac mini 12/21).
+      await w.daemon.kill9();
+      await w.daemon.start();
+      expect(await sent(w, 'after a restart?')).not.toContain(HEAD);
     });
   },
 );
