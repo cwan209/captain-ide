@@ -2,11 +2,9 @@
 //! on a fake store that records the calls.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use gpui_kit::component::text::CaretAffinity;
-use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, MouseButton, TestAppContext, WindowHandle, base::Root, point,
-    px, size,
+    AppContext as _, Context, Entity, TestAppContext, WindowHandle, base::Root, px, size,
 };
 
 use super::data::fixtures::node;
@@ -128,63 +126,19 @@ fn the_page_reads_its_tree_and_the_bar_approves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn selecting_words_and_commenting_sends_the_quote(cx: &mut TestAppContext) {
-    let (handle, page, store) = open(cx);
-    let at = MD.find("重试三次").unwrap();
-    let quote = at..at + "重试三次".len();
-    // The page reads "## Plan" as "## 计划": the pointer goes where the words are on the page.
-    let on_page = super::labels::shown(MD).range_to_shown(&quote);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        let text = page.read(cx).doc.clone();
-        let caret = |offset, affinity| {
-            text.read(cx)
-                .bounds_for_source_offset(offset, affinity)
-                .expect("the plan was painted")
-        };
-        let from = caret(on_page.start, CaretAffinity::Downstream);
-        let to = caret(on_page.end, CaretAffinity::Upstream);
-        let (from, to) = (
-            point(from.origin.x + px(1.), from.center().y),
-            point(to.origin.x - px(1.), to.center().y),
-        );
-        window.pointer_down(from, MouseButton::Left, cx);
-        window.pointer_move(to, Some(MouseButton::Left), cx);
-        window.pointer_up(to, MouseButton::Left, cx);
-        window.click("plan-draft", cx);
-        window.input("五次吧", cx);
-        window.click("plan-submit", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let add = calls(cx, &store, "comment.add");
-    assert_eq!(add.len(), 1, "{add:?}");
-    let p = &add[0].params;
-    assert_eq!(
-        (
-            p["taskId"].as_str(),
-            p["field"].as_str(),
-            p["quote"].as_str(),
-            p["body"].as_str()
-        ),
-        (
-            Some("t_0001"),
-            Some("plan_prose"),
-            Some("重试三次"),
-            Some("五次吧")
-        )
-    );
-    assert_eq!(p["prefix"], "先做后端，");
-}
-
-#[gpui_kit::test]
 fn commenting_with_nothing_selected_says_what_to_do(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("plan-draft", cx);
-        window.input("x", cx);
-        window.click("plan-submit", cx);
+        window.right_click("plan-doc", cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("c", cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let notice = window
             .find("plan-notice")
@@ -239,12 +193,22 @@ fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("plan-draft", cx);
+        window.right_click("plan-node-t_0002", cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("c", cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
         window.input("五次吧", cx);
-        window.click("plan-submit", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
+    assert_eq!(calls(cx, &store, "comment.add").len(), 1);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.press(
@@ -276,7 +240,7 @@ fn a_long_plan_wraps_and_keeps_the_column_in_the_window(cx: &mut TestAppContext)
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let column = window.find("plan-submit").bounds();
+        let column = window.find("plan-column").bounds();
         let send_back = window.find("plan-send-back").bounds();
         let width = window.viewport_size().width;
         assert!(column.right() <= width, "column {column:?} past {width:?}");
@@ -363,9 +327,7 @@ fn send_back_opens_its_box_in_the_bar(cx: &mut TestAppContext) {
         );
         window.click("plan-cancel", cx);
         window.render_frame(cx);
-        let bar = window.find("plan-bar").bounds();
-        let draft = window.find("plan-draft").bounds();
-        assert!(!bar.contains(&draft.center()), "cancel puts it back");
+        assert!(window.try_find("plan-draft").is_none(), "cancel closes it");
     })
     .unwrap();
     assert!(calls(cx, &store, "ask.answer").is_empty());
@@ -439,7 +401,7 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         page.update(cx, |p, cx| {
-            p.start(super::comments::Draft::Comment, window, cx);
+            p.start(super::comments::Draft::Node("t_0002".into()), window, cx);
         });
         window.render_frame(cx);
         let draft = window.find("plan-draft").bounds();

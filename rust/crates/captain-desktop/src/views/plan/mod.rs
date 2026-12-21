@@ -24,5 +24,9 @@ mod page;
 pub use page::PlanPage;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod page_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod popover;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod popover_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod tree_tests;
