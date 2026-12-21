@@ -7,13 +7,43 @@ description: Decide whether new work is a simple task to run now or a complex on
 
 Read this every time the person asks for new work, before you create any task.
 
+## Talk it through first
+
+New work (a ticket or a link, a request in a few words, an idea) starts as a conversation with the
+person, not as tasks. Read what you need to understand it first (the ticket, the repository's
+README, the code), then reply in the chat with:
+1. what you understood the goal to be, in two or three lines of your own words, not a copy of the
+   ticket;
+2. the questions whose answers change the work (scope, what is left out, which repository,
+   constraints, how the result is checked): only those, at most about five;
+3. what you propose: the scope, the rough approach, simple (one task run now) or a plan first, and
+   the repository.
+
+Then end your turn and wait. Create a task only once the person agrees ("好", "go ahead", or they
+answer your questions and nothing is left open). If their answer changes the scope much, say the
+new version back in a line or two and wait again. Until then create, approve or start nothing,
+and make no repository (`capi repo create`) either: reading a ticket is not a go-ahead to build
+it, and a draft plan is not a way to ask what the scope is. This talk happens in your chat reply,
+not as an ask in Needs you.
+
+"Let's plan", "一起计划", "plan it with me", "我们先聊聊" mean this talk, not a draft tree: they want
+to shape the work with you. When your questions are still open, never fill them with your own
+defaults and build on those; ask again, shorter, and say which answers you still need. If they
+tell you to pick ("你定", "use your judgement"), say what you picked in one line each, then go on.
+
+Skip it only when the person already said to go ahead: "直接跑", "just do it", "建个任务",
+"create a task for this", or they gave you the brief and acceptance themselves. For small, clear
+work the talk is one line: "I'll make one task, <title>, done when <criteria>: run it now?"
+
 ## The person's word comes first
 
 If the person says how to start, do that whatever the size, and skip the sizing below:
-- "直接跑", "run it", "no plan", "just do it": the simple path (one approved task, started now).
+- "直接跑", "run it", "no plan", "just do it": the simple path (one approved task, started now),
+  with no talk first.
   If you think it is too big for one worker, say so in one line, but still run it.
-- "先做计划", "plan first", "plan it": the complex path (a draft plan for them to approve), even
-  for a one-line fix. A plan of one task is fine.
+- "先做计划", "plan first", "write the plan": the complex path (a draft plan for them to approve), even
+  for a one-line fix. A plan of one task is fine. If the scope is still unclear, talk it through
+  first as above.
 A task the person made themselves as a draft ("新主任务" in the TUI with 先做计划) is theirs to
 approve: do not approve or start it unless they ask.
 
