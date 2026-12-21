@@ -101,6 +101,18 @@ impl Adapter for FakeAgent {
     fn dismiss_popup(&self, screen: &ScreenProbe) -> Option<&'static str> {
         self.inner.dismiss_popup(screen)
     }
+    fn recall_keys(&self) -> Option<captain_adapters::RecallKeys> {
+        self.inner.recall_keys()
+    }
+    fn input_state(&self, log: &str, text: &str) -> captain_adapters::InputState {
+        self.inner.input_state(log, text)
+    }
+    fn pulled_back(&self, log: &str) -> Vec<String> {
+        self.inner.pulled_back(log)
+    }
+    fn box_has_text(&self, screen: &ScreenProbe) -> bool {
+        self.inner.box_has_text(screen)
+    }
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         self.inner.approval_reply(decision)
     }

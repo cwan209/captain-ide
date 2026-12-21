@@ -32,6 +32,7 @@ mod network;
 mod popups;
 pub use network::host_of as network_host;
 mod program_status;
+mod recall;
 mod records;
 mod recovery;
 mod signals;
