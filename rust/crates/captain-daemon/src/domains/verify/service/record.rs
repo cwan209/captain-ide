@@ -26,10 +26,16 @@ impl Verify {
             trials.after_verdict(&run.id);
             return Ok(out);
         }
+        let named = p
+            .task_id
+            .as_ref()
+            .map(|t| self.store.query(|c| c.task_get(t)).map(|g| g.task.task.id))
+            .transpose()?;
         let Some(task_id) = run
             .task_id
             .clone()
             .filter(|_| run.role == RunRole::Verifier)
+            .filter(|own| named.as_ref().is_none_or(|t| t == own))
         else {
             return Err(CaptainError::new(
                 ErrorCode::Forbidden,

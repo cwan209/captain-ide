@@ -14,11 +14,17 @@ export const verdictMethods = defineMethods('verdict', {
       passed: z.int().nonnegative().optional(),
       total: z.int().nonnegative().optional(),
       summary: z.string().min(1),
+      /**
+       * The subtask a tree's leader is judging (1.33.0): leaders verify their own tree's leaves.
+       * A verifier leaves it out and judges its own task.
+       */
+      taskId: IdRefSchema.optional(),
     }),
     result: z.object({ verdict: VerdictSchema }),
     mutates: true,
-    // §10.4: only the verifier judges, and only the task it was started on (the run's own task).
-    perm: { verifier: 'own_run' },
+    // §10.4: only the verifier judges, and only the task it was started on (the run's own task);
+    // a leader judges a subtask of its tree that Captain asked it to check (1.33.0).
+    perm: { verifier: 'own_run', leader: 'subtree' },
     cli: {
       examples: [
         'capi verdict record --result partial --passed 2 --total 3 --summary "criterion 3: no test for empty input"',
