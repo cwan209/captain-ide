@@ -65,13 +65,19 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
     assert_eq!(Status::of(&d, &leaf), Status::NeedsYou);
     assert_eq!(Status::of(&d, &node("x", "draft", 0)), Status::Draft);
     assert_eq!(Status::of(&d, &node("x", "ready", 0)), Status::Todo);
+    // #670: marked blocked (a pause) reads apart from waiting on a blocker.
+    let mut paused = node("p", "blocked", 2);
+    assert_eq!(Status::of(&d, &paused), Status::Blocked);
+    paused.intent = "blocked".into();
+    assert_eq!(Status::of(&d, &paused), Status::Paused);
+    assert_eq!(Status::Paused.label(), "卡住");
 }
 
 #[test]
 fn only_needs_you_is_red_and_only_done_is_green() {
     use Status::*;
     let all = [
-        NeedsYou, Running, Idle, Verifying, PlanCheck, Failed, Blocked, Draft, Todo, Done,
+        NeedsYou, Running, Idle, Verifying, PlanCheck, Failed, Blocked, Paused, Draft, Todo, Done,
         Cancelled, Option, Archived,
     ];
     for s in all {

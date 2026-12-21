@@ -15,6 +15,8 @@ pub enum Status {
     PlanCheck,
     Failed,
     Blocked,
+    /// Marked 标为卡住: the tree is paused until someone sets it back to todo (#663).
+    Paused,
     Draft,
     Todo,
     Done,
@@ -59,6 +61,9 @@ impl Status {
             "running" => Self::Running,
             "draft" => Self::Draft,
             "failed" => Self::Failed,
+            // display_state "blocked" also covers a task that only waits on a blocker or a paused
+            // parent: the person could not tell their pause from a wait (#670).
+            "blocked" if n.intent == "blocked" => Self::Paused,
             "blocked" => Self::Blocked,
             "verify" => Self::Verifying,
             "done" => Self::Done,
@@ -90,6 +95,7 @@ impl Status {
             Self::PlanCheck => "◈",
             Self::Failed => "✕",
             Self::Blocked => "◷",
+            Self::Paused => "‖",
             Self::Draft => "◌",
             Self::Todo => "○",
             Self::Done => "✓",
@@ -111,6 +117,7 @@ impl Status {
             Self::PlanCheck => t!("计划检查中", "Checking plan"),
             Self::Failed => t!("失败", "Failed"),
             Self::Blocked => t!("等待中", "Waiting"),
+            Self::Paused => t!("卡住", "Paused"),
             Self::Draft => t!("草稿", "Draft"),
             Self::Todo => t!("待办", "To do"),
             Self::Done => t!("完成", "Done"),
