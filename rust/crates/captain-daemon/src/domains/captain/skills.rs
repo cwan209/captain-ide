@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
-    /// Today's default without the paragraph that sends look-only work straight to a task (Luke
+    /// Today's default that still asked before look-only work and small clear orders (Luke
     /// 12/22: Captain dug through a full disk itself).
     fn old_without_look_tasks() -> String {
         let start = TASK_SIZING_SKILL
@@ -182,6 +182,10 @@ mod tests {
             "{}{}",
             &TASK_SIZING_SKILL[..start],
             &TASK_SIZING_SKILL[end..]
+        )
+        .replace(
+            "A small,\nclear order in a repository (\"fix the typo in the README title\") is a go-ahead too: make the task,\nstart it and say so in one line. When they only mention it, or it deletes or changes something\noutside a repository, the talk is one line: \"I'll make one task, <title>, done when <criteria>:\nrun it now?\"\n",
+            "For small, clear\nwork the talk is one line: \"I'll make one task, <title>, done when <criteria>: run it now?\"\n",
         )
     }
 
