@@ -271,6 +271,7 @@ impl Runs {
                 req.role,
                 &token,
                 self.mcp_proxy.get(),
+                req.trial.is_some(),
             ),
             cap_path: self.opts.cap_path.clone(),
             sandbox,

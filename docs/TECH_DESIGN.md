@@ -1841,7 +1841,15 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   写明 host 和去终端里按什么键。Captain 自己批不了：没有 hook 能回答这个提示。agent 继续往下做后，这条询问自动关闭。
   worker 的沙箱放开 Luke 的 SSH agent socket（`SSH_AUTH_SOCK`，Luke 12/17 选的）：ssh remote 上的 fetch/push 不用每次出沙箱批准，
   解冲突时也一样。钥匙文件仍被 Claude 沙箱藏着，agent 只负责签名，网络也仍只限 allowedDomains。leader、verifier、Captain 不给。
-  除 Captain 外，所有 agent 都关掉 claude.ai 连接器（`disableClaudeAiConnectors` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`）：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
+  Rust daemon（12/21，Luke："全部打开吧，什么都没有不好用"）：每个角色默认都带上用户自己的 skills、插件、`~/.claude/settings.json`、
+  MCP server 和 claude.ai 连接器，跟平时用的 Claude Code 一样（不再加 `--strict-mcp-config` / `--setting-sources project,local`）。
+  固定工具表的角色（Captain、leader、verifier、plan check）多 `Skill` 和 `ToolSearch`（少了 ToolSearch，183 个 MCP 工具的
+  schema 全塞进 prompt，一轮约 17.5 万 token）。dontAsk 角色看得见用户的 MCP 工具却一调就被拒，allow 规则 `mcp__*` 不生效
+  （Claude 2.1.353 实测），只能逐个 server 写，所以给它们加一个 matcher `^mcp__` 的 PreToolUse hook 直接放行；worker 用 auto mode，
+  分类器本来就放行，还能拦危险的写操作，不加。Captain 自己的连接器照旧由 daemon 代理拦未批准的工具，跟 Claude 放不放行无关。
+  代价：用户自己的 hooks（Luke 的 peon.sh 提示音等）也会在每个 agent 里跑；Gmail、Drive 这类能写的连接器也开着。
+  trial 变体只带 skills，不带用户 MCP / 连接器（它不碰外部世界，§21.2）。关回去：`agents.userMcp: false`、`agents.loadUserSettings: false`。
+  以前（TS daemon 和 12/21 前的 Rust daemon）除 Captain 外都关掉 claude.ai 连接器：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。
   daemon 重启后 leader 由续跑的 run 接着做：leader pass 沿 `resumedFrom` 找到最新的那个，并更新 `leader_run_id`（12/16 真机验收发现的 bug）。
 - daemon 处于 `draining`（§7.6）时不派发。可在配置里整体关掉（手动模式），M1 就是手动模式。
@@ -2192,7 +2200,8 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
 
 Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 
-- `agents.loadUserSettings`（默认 `false`）：agent 启动带 `--setting-sources project,local`，不加载用户自己的
+- `agents.userMcp`（Rust daemon 12/21，默认 `true`）：用户自己的 MCP server 和 claude.ai 连接器；`false` 时用 `--strict-mcp-config`。
+- `agents.loadUserSettings`（TS 默认 `false`；Rust daemon 12/21 起默认 `true`，Luke 要全部打开）：`false` 时agent 启动带 `--setting-sources project,local`，不加载用户自己的
   `~/.claude/settings.json`（全局 hooks、插件、权限规则、env），免得给自己会话写的 Stop/SessionStart hook 跑进 agent。
 - `agents.permissionMode`（12/20，Luke："所有任务都弄成 Auto Mode"；`"auto"` 默认 | `"acceptEdits"`）：worker 和
   trial 变体用 Claude 的 auto mode 启动：规则没覆盖的调用由 Claude 的分类器放行或拦下，拦下的回给 agent 自己换路，不进

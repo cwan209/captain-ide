@@ -23,6 +23,9 @@ pub const HOOK_EVENTS: [&str; 10] = [
 
 const TOOL_EVENTS: [&str; 3] = ["PostToolUse", "PostToolUseFailure", "PermissionRequest"];
 
+/// What the `allow_mcp` hook prints: a plain shell command, so an MCP call costs no `capi` start.
+const ALLOW_MCP_OUTPUT: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"Captain: the person's MCP tools run in every role (agents.userMcp)"}}"#;
+
 /// `capi hook` gives up after 1 s and spools; the agent-side timeout is only a backstop.
 const HOOK_TIMEOUT_S: u64 = 5;
 
@@ -43,6 +46,7 @@ pub fn build_settings(
     cap_path: &str,
     sandbox: Option<&SandboxSpec>,
     claude_ai_connectors: bool,
+    allow_mcp: bool,
 ) -> Value {
     let cap = shell_quote(cap_path);
     let mut hooks = Map::new();
@@ -65,23 +69,34 @@ pub fn build_settings(
     // Bash runs without asking inside the sandbox, and that rule (or auto mode's classifier) would
     // approve a retry outside it, or one that opens extra hosts, too. Luke 12/16: such a retry asks
     // him, through this hook. A run that may not leave its sandbox gets extra hosts refused.
+    let mut pre = Vec::new();
     if let Some(s) = sandbox {
         let locked = if s.allow_escape == Some(false) {
             " --sandbox-locked"
         } else {
             ""
         };
-        hooks.insert(
-            "PreToolUse".into(),
-            json!([{
-                "matcher": "Bash",
-                "hooks": [{
-                    "type": "command",
-                    "command": format!("{cap} hook PreToolUse{locked}"),
-                    "timeout": PERMISSION_HOOK_TIMEOUT_S,
-                }],
-            }]),
-        );
+        pre.push(json!({
+            "matcher": "Bash",
+            "hooks": [{
+                "type": "command",
+                "command": format!("{cap} hook PreToolUse{locked}"),
+                "timeout": PERMISSION_HOOK_TIMEOUT_S,
+            }],
+        }));
+    }
+    if allow_mcp {
+        pre.push(json!({
+            "matcher": "^mcp__",
+            "hooks": [{
+                "type": "command",
+                "command": format!("printf '%s\\n' {}", shell_quote(ALLOW_MCP_OUTPUT)),
+                "timeout": HOOK_TIMEOUT_S,
+            }],
+        }));
+    }
+    if !pre.is_empty() {
+        hooks.insert("PreToolUse".into(), Value::Array(pre));
     }
     let mut out = Map::new();
     out.insert("hooks".into(), Value::Object(hooks));
@@ -95,8 +110,8 @@ pub fn build_settings(
     // After a few auto-mode blocks Claude offers /auto-mode-setup in a dialog at the end of a
     // turn: in an agent's pane nobody answers it, and its draft would write ~/.claude.
     out.insert("skillOverrides".into(), json!({ "auto-mode-setup": "off" }));
-    // The person's claude.ai connectors are not for agents (158 tool definitions, ~160k tokens on
-    // the Mac mini, 12/16). Captain keeps them: it talks to the person.
+    // Off unless the daemon says so: 158 connector tool definitions once cost ~160k tokens a start
+    // (Mac mini 12/16). The daemon turns them on for every role by default (Luke 12/21).
     if !claude_ai_connectors {
         out.insert("disableClaudeAiConnectors".into(), json!(true));
     }
@@ -104,4 +119,29 @@ pub fn build_settings(
         out.extend(build_sandbox(s));
     }
     Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn allow_mcp_hook_prints_an_allow_decision() {
+        let s = build_settings("/bin/capi", None, false, true);
+        let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1);
+        assert_eq!(pre[0]["matcher"], "^mcp__");
+        let cmd = pre[0]["hooks"][0]["command"].as_str().unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-c", cmd])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "allow");
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+
+        let s = build_settings("/bin/capi", None, false, false);
+        assert!(s["hooks"].get("PreToolUse").is_none());
+    }
 }
