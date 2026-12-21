@@ -24,6 +24,12 @@ fn frac(part: f64, whole: f64) -> f64 {
     }
 }
 
+/// `42%`.
+#[must_use]
+pub fn pct(f: f64) -> String {
+    format!("{:.0}%", f * 100.0)
+}
+
 fn sum(r: &Report, f: impl Fn(&Run) -> Option<f64>) -> f64 {
     r.runs.iter().filter_map(f).sum()
 }
@@ -46,11 +52,23 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
     let rewarm = sum(r, |x| x.rewarm.as_ref().and_then(|s| s.cost_usd));
     let plan = r.planning.as_ref().map_or(0.0, |p| p.cost_usd);
     let sessions = r.runs.iter().filter(|x| x.startup.is_some()).count();
-    let warm = r
+    // Of what the first requests read, the share another session had already cached.
+    let (hit, sent) = r
         .runs
         .iter()
-        .filter(|x| x.startup.as_ref().is_some_and(|s| s.warm))
-        .count();
+        .filter_map(|x| x.startup.as_ref())
+        .fold((0u64, 0u64), |(h, a), s| {
+            (h + s.tokens.cache_read, a + s.tokens.read())
+        });
+    #[allow(clippy::cast_precision_loss)]
+    let cached = pct(frac(hit as f64, sent as f64));
+    let again: f64 = r
+        .runs
+        .iter()
+        .filter_map(|x| x.context.as_ref())
+        .flat_map(|c| &c.parts)
+        .filter_map(|p| p.carry_usd)
+        .sum();
     let calls: u64 = r
         .runs
         .iter()
@@ -62,8 +80,8 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
         usd: startup,
         frac: frac(startup, whole),
         note: tf!(
-            "{sessions} 个会话的第一次请求，{warm} 个命中了别人写好的缓存",
-            "First request of {sessions} sessions; {warm} found a warm cache"
+            "{sessions} 个会话的第一次请求；其中 {cached} 的内容已在缓存里",
+            "First request of {sessions} sessions; {cached} of it was already cached"
         ),
     }];
     if rewarm > 0.0 {
@@ -85,14 +103,26 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
             note: t!("动工前检查计划", "Checking the plan before work").into(),
         });
     }
-    let rest = (whole - startup - rewarm - plan).max(0.0);
+    if again > 0.0 {
+        out.push(Slice {
+            label: t!("重读启动内容", "Opening prompt read again").into(),
+            usd: again,
+            frac: frac(again, whole),
+            note: t!(
+                "之后每次请求从缓存再读一遍启动时的上下文",
+                "Every later request reads the opening prompt again from the cache"
+            )
+            .into(),
+        });
+    }
+    let rest = (whole - startup - rewarm - plan - again).max(0.0);
     out.push(Slice {
         label: t!("干活和输出", "Work and output").into(),
         usd: rest,
         frac: frac(rest, whole),
         note: t!(
-            "读文件、命令输出、回复，以及之后每次请求重读它们和启动内容",
-            "Files, command output and replies, and reading them and the opening prompt again on every request"
+            "读文件、命令输出、回复，以及之后每次请求重读它们",
+            "Files, command output and replies, and reading them again on every request"
         )
         .into(),
     });
@@ -118,8 +148,11 @@ pub struct Unused {
     /// Sessions that carried it and did not use it, of the sessions that carried it.
     pub sessions: usize,
     pub of: usize,
+    /// Summed over those sessions, as `usd` is.
     pub tokens: u64,
     pub usd: f64,
+    /// Fewest and most skills listed, for a skill list.
+    pub skills: (usize, usize),
 }
 
 /// Tools never called and skill lists with no skill used, the costliest first.
@@ -128,34 +161,39 @@ pub fn unused(r: &Report) -> Vec<Unused> {
     let mut by: BTreeMap<(String, String), Unused> = BTreeMap::new();
     for c in r.runs.iter().filter_map(|x| x.context.as_ref()) {
         for p in c.parts.iter().filter(|p| p.used.is_some()) {
-            let what = if p.kind == "tool" {
-                t!("工具", "Tool").to_owned()
-            } else {
-                tf!(
-                    "skills 列表（{} 个）",
-                    "Skill list ({})",
-                    c.skills_listed.len()
-                )
-            };
+            let n = c.skills_listed.len();
             let e = by
                 .entry((p.kind.clone(), p.name.clone()))
                 .or_insert_with(|| Unused {
-                    name: p.name.clone(),
-                    what,
+                    name: part_name(&p.name).to_owned(),
+                    what: String::new(),
                     sessions: 0,
                     of: 0,
                     tokens: 0,
                     usd: 0.0,
+                    skills: (n, n),
                 });
             e.of += 1;
+            e.skills = (e.skills.0.min(n), e.skills.1.max(n));
             if p.used == Some(false) {
                 e.sessions += 1;
-                e.tokens = e.tokens.max(p.tokens);
+                e.tokens += p.tokens;
                 e.usd += p.start_usd.unwrap_or(0.0) + p.carry_usd.unwrap_or(0.0);
             }
         }
     }
-    let mut out: Vec<Unused> = by.into_values().filter(|u| u.sessions > 0).collect();
+    let mut out: Vec<Unused> = by
+        .into_iter()
+        .filter(|(_, u)| u.sessions > 0)
+        .map(|((kind, _), mut u)| {
+            u.what = match (kind.as_str(), u.skills) {
+                ("tool", _) => t!("没调用过的工具", "Tool never called").to_owned(),
+                (_, (a, b)) if a == b => tf!("列了 {a} 个，一个没用", "{a} listed, none used"),
+                (_, (a, b)) => tf!("列了 {a}–{b} 个，一个没用", "{a}–{b} listed, none used"),
+            };
+            u
+        })
+        .collect();
     out.sort_by(|a, b| b.usd.total_cmp(&a.usd));
     out
 }
@@ -240,6 +278,25 @@ pub fn part_kind(kind: &str) -> &'static str {
     }
 }
 
+/// A part's name in the app's words; tool names stay as Claude Code spells them.
+#[must_use]
+pub fn part_name(name: &str) -> &str {
+    match name {
+        "skill list" => t!("skills 列表", "Skill list"),
+        "sandbox rules" => t!("沙箱规则", "Sandbox rules"),
+        "subagent list" => t!("子 agent 列表", "Subagent list"),
+        "auto-mode rules" => t!("自动模式规则", "Auto-mode rules"),
+        "deferred tool names" => t!("延迟加载的工具名", "Deferred tool names"),
+        "MCP instructions" => t!("MCP 说明", "MCP instructions"),
+        "hook context" => t!("hook 注入", "Hook context"),
+        "Claude Code system prompt" => t!("Claude Code 系统提示", "Claude Code system prompt"),
+        "Captain role prompt" => t!("Captain 角色提示", "Captain role prompt"),
+        "brief" => t!("任务说明", "Brief"),
+        "other reminders" => t!("其它提醒", "Other reminders"),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,9 +332,11 @@ mod tests {
         let r = report();
         let b = breakdown(&r);
         let usd: Vec<f64> = b.iter().map(|s| s.usd).collect();
-        assert_eq!(b.len(), 4);
+        assert_eq!(b.len(), 5);
         assert!((usd[0] - 0.3).abs() < 1e-9 && (usd[1] - 0.1).abs() < 1e-9);
-        assert!((usd[2] - 0.5).abs() < 1e-9 && (usd[3] - 1.1).abs() < 1e-9);
+        // Each session read 0.04 of its opening prompt again from the cache.
+        assert!((usd[2] - 0.5).abs() < 1e-9 && (usd[3] - 0.08).abs() < 1e-9);
+        assert!((usd[4] - 1.02).abs() < 1e-9, "{usd:?}");
         assert!((b.iter().map(|s| s.frac).sum::<f64>() - 1.0).abs() < 1e-9);
         assert!(b[0].note.contains('2'), "{}", b[0].note);
     }
@@ -291,9 +350,14 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            [("skill list", 2, 2), ("NotebookEdit", 2, 2), ("Bash", 1, 2)]
+            [
+                (part_name("skill list"), 2, 2),
+                ("NotebookEdit", 2, 2),
+                ("Bash", 1, 2)
+            ]
         );
-        assert!((u[0].usd - 0.08).abs() < 1e-9);
+        assert!((u[0].usd - 0.08).abs() < 1e-9 && u[0].tokens == 2000);
+        assert!(u[0].what.contains('2'), "{}", u[0].what);
         let (usd, share) = unused_total(&report()).unwrap();
         assert!((usd - 0.1).abs() < 1e-9 && (share - 0.05).abs() < 1e-9);
     }

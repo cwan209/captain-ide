@@ -53,9 +53,14 @@ fn shows_where_the_money_went_and_each_sessions_opening_prompt(cx: &mut TestAppC
             window.find("report-money-0").label(),
             Some("冷启动 ~$0.25 · 25%")
         );
+        // Three parts read 0.01 each again from the cache, split out of the work.
         assert_eq!(
             window.find("report-money-1").label(),
-            Some("干活和输出 ~$0.75 · 75%")
+            Some("重读启动内容 ~$0.03 · 3%")
+        );
+        assert_eq!(
+            window.find("report-money-2").label(),
+            Some("干活和输出 ~$0.72 · 72%")
         );
         let row = window
             .find("ctx:r_1")

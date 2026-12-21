@@ -9,9 +9,10 @@ use gpui_kit::{
 };
 
 use super::costs::{
-    RoleRow, Slice, Unused, breakdown, part_kind, roles, run_contexts, unused, unused_total,
+    RoleRow, Slice, Unused, breakdown, part_kind, part_name, pct, roles, run_contexts, unused,
+    unused_total,
 };
-use super::fmt::{count, money};
+use super::fmt::{count, money, small_money};
 use super::ledger::Open;
 use super::model::Report;
 use super::page::ReportTab;
@@ -34,10 +35,6 @@ fn cell(w: f32, text: impl Into<SharedString>) -> gpui_kit::Div {
 
 fn series(i: usize) -> Tone {
     Tone::Series(u8::try_from(i % 6).unwrap_or(0))
-}
-
-fn pct(f: f64) -> String {
-    format!("{:.0}%", f * 100.0)
 }
 
 #[must_use]
@@ -66,7 +63,7 @@ fn money_bar(slices: &[Slice], cx: &App) -> AnyElement {
     let legend = v_flex()
         .gap_1()
         .children(slices.iter().enumerate().map(|(i, s)| {
-            let line = format!("{} {} · {}", s.label, money(s.usd, true), pct(s.frac));
+            let line = format!("{} {} · {}", s.label, small_money(s.usd), pct(s.frac));
             h_flex()
                 .id(SharedString::from(format!("report-money-{i}")))
                 .test_support()
@@ -101,15 +98,24 @@ fn role_table(rows: &[RoleRow], cx: &App) -> AnyElement {
                     NUM_W,
                     format!("{} · {}", money(r.usd, r.estimate), pct(r.frac)),
                 ))
-                .child(cell(NUM_W, money(r.startup, true)))
-                .child(cell(NUM_W, money(r.rewarm, true)))
+                .child(cell(NUM_W, small_money(r.startup)))
+                .child(cell(NUM_W, small_money(r.rewarm)))
         }))
         .into_any_element()
 }
 
 fn unused_table(rows: &[Unused], cx: &App) -> AnyElement {
+    let head = h_flex()
+        .gap_3()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(cell(NAME_W, t!("内容", "Part")).text_xs())
+        .child(cell(NAME_W, t!("情况", "Why")).text_xs())
+        .child(cell(NUM_W, t!("没用到的会话", "Sessions unused")).text_xs())
+        .child(cell(NUM_W, t!("tokens 合计", "Tokens, summed")).text_xs())
+        .child(cell(NUM_W, t!("花费合计", "Cost, summed")).text_xs());
     v_flex()
         .gap_1()
+        .child(head)
         .children(rows.iter().map(|u| {
             h_flex()
                 .gap_3()
@@ -119,8 +125,8 @@ fn unused_table(rows: &[Unused], cx: &App) -> AnyElement {
                     NUM_W,
                     tf!("{}/{} 个会话", "{}/{} sessions", u.sessions, u.of),
                 ))
-                .child(cell(NUM_W, format!("{} tokens", count(u.tokens))))
-                .child(cell(NUM_W, money(u.usd, true)))
+                .child(cell(NUM_W, count(u.tokens)))
+                .child(cell(NUM_W, small_money(u.usd)))
         }))
         .into_any_element()
 }
@@ -145,7 +151,7 @@ fn run_parts(r: &Report, run_id: &str, cx: &App) -> AnyElement {
             };
             h_flex()
                 .gap_3()
-                .child(cell(NAME_W, p.name.clone()).truncate())
+                .child(cell(NAME_W, part_name(&p.name).to_owned()).truncate())
                 .child(cell(NUM_W, part_kind(&p.kind)).text_color(Tone::Muted.hsla(cx)))
                 .child(cell(NUM_W, format!("{} tokens", count(p.tokens))))
                 .child(cell(
@@ -153,8 +159,8 @@ fn run_parts(r: &Report, run_id: &str, cx: &App) -> AnyElement {
                     tf!(
                         "启动 {} · 重读 {}",
                         "start {} · again {}",
-                        money(p.start_usd.unwrap_or(0.0), true),
-                        money(p.carry_usd.unwrap_or(0.0), true)
+                        small_money(p.start_usd.unwrap_or(0.0)),
+                        small_money(p.carry_usd.unwrap_or(0.0))
                     ),
                 ))
                 .child(cell(NUM_W, mark).when(p.used == Some(false), |d| {
@@ -183,8 +189,8 @@ fn sessions(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyEl
                 } else {
                     t!("冷启动", "cold")
                 },
-                money(c.start, true),
-                money(c.unused, true)
+                small_money(c.start),
+                small_money(c.unused)
             );
             v_flex()
                 .child(
@@ -225,9 +231,9 @@ pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Opti
             .child(heading(t!("带着但没用到的上下文", "Context carried and never used")))
             .child(muted(
                 tf!(
-                    "{}（占 {}）。没调用过的工具、一个 skill 都没用到的 skills 列表：每个会话启动时读一遍，之后每次请求再从缓存读一遍。按文字长度估算，总数是准的。",
-                    "{} ({}). Tools never called and skill lists with no skill used: read when each session starts, then again from the cache on every request. Estimated from text length; the total is exact.",
-                    money(usd, true),
+                    "{}（占总花费 {}）。没调用过的工具、一个 skill 都没用到的 skills 列表：每个会话启动时读一遍，之后每次请求再从缓存读一遍。各部分的 tokens 按文字长度估算，金额是从实际花费按价格比例分出来的，都是近似值。",
+                    "{} ({} of the cost). Tools never called and skill lists with no skill used: read when each session starts, then again from the cache on every request. Part tokens are estimated from text length and their cost is shared out of the real cost by price; both are approximate.",
+                    small_money(usd),
                     pct(share)
                 ),
                 cx,
