@@ -25,6 +25,7 @@ use super::labels::{Shown, shown_plain};
 use crate::app::nav;
 use crate::store::Store;
 use crate::t;
+use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 
@@ -278,7 +279,7 @@ impl PlanPage {
         } else {
             TextView::new(&self.doc)
                 // Task text is plain words, not HTML: `<name>` must show as written.
-                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
+                .markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
                 .selectable(true)
                 .on_selection_change(move |sel, _, cx| {
                     let range = sel

@@ -1,0 +1,347 @@
+//! Draws a Mermaid flowchart in a Markdown document: ```` ```mermaid ```` code blocks become a
+//! custom block whose text is still the code (so the page's text and comment offsets don't move
+//! and select-all copies the source). A block that does not parse stays a code block.
+
+use gpui_kit::base::text::{
+    MarkdownExtensions, MarkdownNode, MarkdownParseContext, markdown_ast as mdast,
+};
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Hsla, PathBuilder, Pixels, Point, SharedString, TextRun, Window, canvas, div,
+    point, px,
+};
+
+use super::compound::layout;
+use super::layout::{Placed, Rect};
+use super::parse::{Edge, Graph, Shape, Stroke, parse};
+use crate::ui::tone::Tone;
+
+const NAME: &str = "mermaid";
+const FONT: f32 = 12.;
+const LINE: f32 = 16.;
+const LABEL_FONT: f32 = 11.;
+const ARROW: f32 = 8.;
+
+/// Adds the diagram block to `ext`.
+#[must_use]
+pub fn with_diagrams(ext: MarkdownExtensions) -> MarkdownExtensions {
+    ext.block_parser(read).block_renderer(NAME, draw)
+}
+
+fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+    let mdast::Node::Code(code) = node else {
+        return None;
+    };
+    if !code.lang.as_deref()?.trim().eq_ignore_ascii_case(NAME) {
+        return None;
+    }
+    let graph = parse(&code.value).ok()?;
+    let source = cx.node_source(node).unwrap_or(&code.value).to_owned();
+    Some(
+        MarkdownNode::new(NAME, graph)
+            .text(code.value.clone())
+            .markdown(source),
+    )
+}
+
+fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
+    let Some(graph) = node.data::<Graph>() else {
+        return div().into_any_element();
+    };
+    let sizes: Vec<(f32, f32)> = graph
+        .nodes
+        .iter()
+        .map(|n| box_size(n.shape, &n.label, window))
+        .collect();
+    let labels: Vec<Option<(f32, f32)>> = graph
+        .edges
+        .iter()
+        .map(|e| {
+            e.label.as_ref().map(|l| {
+                let w = measure(l, LABEL_FONT, window);
+                (w + 8., LINE)
+            })
+        })
+        .collect();
+    let placed = layout(graph, &sizes, &labels);
+    let id = SharedString::from(format!(
+        "diagram-{}",
+        node.source_range().map_or(0, |r| r.start)
+    ));
+    let colours = Colours::of(cx);
+    let frames = graph
+        .groups
+        .iter()
+        .zip(&placed.groups)
+        .map(|(g, r)| frame(&g.title, *r, &colours).into_any_element());
+    let boxes = graph
+        .nodes
+        .iter()
+        .zip(&placed.nodes)
+        .map(|(n, r)| node_box(n.shape, &n.label, *r, &colours).into_any_element());
+    let tags =
+        graph.edges.iter().zip(&placed.labels).filter_map(|(e, r)| {
+            Some(tag(e.label.as_deref()?, (*r)?, &colours).into_any_element())
+        });
+    let lines = lines(graph, &placed, &colours);
+    div()
+        .id(id)
+        .w_full()
+        .overflow_x_scroll()
+        .py_2()
+        .child(
+            div()
+                .relative()
+                .w(px(placed.width))
+                .h(px(placed.height))
+                .children(frames)
+                .child(lines)
+                .children(boxes)
+                .children(tags),
+        )
+        .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+struct Colours {
+    text: Hsla,
+    muted: Hsla,
+    border: Hsla,
+    surface: Hsla,
+    background: Hsla,
+}
+
+impl Colours {
+    fn of(cx: &App) -> Self {
+        Self {
+            text: Tone::Text.hsla(cx),
+            muted: Tone::Muted.hsla(cx),
+            border: Tone::Muted.hsla(cx).opacity(0.6),
+            surface: Tone::Surface.hsla(cx),
+            background: Tone::Background.hsla(cx),
+        }
+    }
+}
+
+fn measure(text: &str, size: f32, window: &Window) -> f32 {
+    let font = window.text_style().font();
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let shaped = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(size),
+        &[run],
+        None,
+    );
+    f32::from(shaped.width).ceil()
+}
+
+/// Text plus padding; diamonds and hexagons need room for their slanted sides.
+fn box_size(shape: Shape, label: &[String], window: &Window) -> (f32, f32) {
+    let w = label
+        .iter()
+        .map(|l| measure(l, FONT, window))
+        .fold(0., f32::max);
+    let lines = u16::try_from(label.len().max(1)).map_or(1., f32::from);
+    let (w, h) = (w + 24., lines * LINE + 14.);
+    match shape {
+        Shape::Diamond => (w + h, h * 1.6),
+        Shape::Hexagon => (w + h * 0.6, h),
+        Shape::Circle => {
+            let d = w.max(h);
+            (d, d)
+        }
+        Shape::Cylinder => (w, h + 8.),
+        _ => (w, h),
+    }
+}
+
+fn place(r: Rect) -> gpui_kit::Div {
+    div()
+        .absolute()
+        .left(px(r.x))
+        .top(px(r.y))
+        .w(px(r.w))
+        .h(px(r.h))
+}
+
+fn frame(title: &str, r: Rect, c: &Colours) -> impl IntoElement {
+    place(r)
+        .rounded(px(8.))
+        .border_1()
+        .border_dashed()
+        .border_color(c.border)
+        .bg(c.surface.opacity(0.35))
+        .px_2()
+        .pt_0p5()
+        .text_size(px(LABEL_FONT))
+        .text_color(c.muted)
+        .child(SharedString::from(title.to_owned()))
+}
+
+fn node_box(shape: Shape, label: &[String], r: Rect, c: &Colours) -> impl IntoElement {
+    let text = v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .text_size(px(FONT))
+        .line_height(px(LINE))
+        .text_color(c.text)
+        .children(label.iter().map(|l| {
+            div()
+                .whitespace_nowrap()
+                .child(SharedString::from(l.clone()))
+        }));
+    // Diamonds and hexagons are painted with the lines; their box only holds the text.
+    if matches!(shape, Shape::Diamond | Shape::Hexagon) {
+        return place(r).child(text);
+    }
+    let radius = match shape {
+        Shape::Round => 10.,
+        Shape::Stadium | Shape::Circle => r.h / 2.,
+        Shape::Cylinder => 12.,
+        _ => 4.,
+    };
+    let b = place(r)
+        .rounded(px(radius))
+        .border_1()
+        .border_color(c.border)
+        .bg(c.surface);
+    let b = if shape == Shape::Cylinder {
+        b.border_t_4()
+    } else {
+        b
+    };
+    b.child(text)
+}
+
+fn tag(text: &str, r: Rect, c: &Colours) -> impl IntoElement {
+    place(r)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .bg(c.background)
+        .text_size(px(LABEL_FONT))
+        .text_color(c.muted)
+        .whitespace_nowrap()
+        .child(SharedString::from(text.to_owned()))
+}
+
+/// Edges, arrowheads and the outlines of diamonds and hexagons, in one canvas under the boxes.
+fn lines(graph: &Graph, placed: &Placed, c: &Colours) -> impl IntoElement {
+    let edges: Vec<(Edge, Vec<(f32, f32)>)> = graph
+        .edges
+        .iter()
+        .cloned()
+        .zip(placed.routes.iter().cloned())
+        .collect();
+    let polygons: Vec<Vec<(f32, f32)>> = graph
+        .nodes
+        .iter()
+        .zip(&placed.nodes)
+        .filter_map(|(n, r)| polygon(n.shape, *r))
+        .collect();
+    let c = *c;
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let at = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
+            for (e, pts) in &edges {
+                paint_edge(e, pts, &at, c.muted, window);
+            }
+            for poly in &polygons {
+                let pts: Vec<Point<Pixels>> = poly.iter().map(|p| at(*p)).collect();
+                let mut fill = PathBuilder::fill();
+                fill.add_polygon(&pts, true);
+                if let Ok(path) = fill.build() {
+                    window.paint_path(path, c.surface);
+                }
+                let mut line = PathBuilder::stroke(px(1.));
+                line.add_polygon(&pts, true);
+                if let Ok(path) = line.build() {
+                    window.paint_path(path, c.border);
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+fn polygon(shape: Shape, r: Rect) -> Option<Vec<(f32, f32)>> {
+    let (cx, cy) = (r.x + r.w / 2., r.y + r.h / 2.);
+    match shape {
+        Shape::Diamond => Some(vec![
+            (cx, r.y),
+            (r.right(), cy),
+            (cx, r.bottom()),
+            (r.x, cy),
+        ]),
+        Shape::Hexagon => {
+            let k = r.h * 0.3;
+            Some(vec![
+                (r.x + k, r.y),
+                (r.right() - k, r.y),
+                (r.right(), cy),
+                (r.right() - k, r.bottom()),
+                (r.x + k, r.bottom()),
+                (r.x, cy),
+            ])
+        }
+        _ => None,
+    }
+}
+
+fn paint_edge(
+    e: &Edge,
+    pts: &[(f32, f32)],
+    at: &dyn Fn((f32, f32)) -> Point<Pixels>,
+    colour: Hsla,
+    window: &mut Window,
+) {
+    let (Some(&end), Some(&before)) = (
+        pts.last(),
+        pts.len().checked_sub(2).and_then(|i| pts.get(i)),
+    ) else {
+        return;
+    };
+    let (dx, dy) = (end.0 - before.0, end.1 - before.1);
+    let len = dx.hypot(dy).max(0.001);
+    let (ux, uy) = (dx / len, dy / len);
+    // The line stops where the arrowhead starts, so it does not poke through the tip.
+    let tip_base = (end.0 - ux * ARROW, end.1 - uy * ARROW);
+    let width = if e.stroke == Stroke::Thick { 2.5 } else { 1.25 };
+    let mut b = PathBuilder::stroke(px(width));
+    if e.stroke == Stroke::Dotted {
+        b = b.dash_array(&[px(3.), px(3.)]);
+    }
+    b.move_to(at(pts[0]));
+    for &p in &pts[1..pts.len() - 1] {
+        b.line_to(at(p));
+    }
+    b.line_to(at(if e.arrow { tip_base } else { end }));
+    if let Ok(path) = b.build() {
+        window.paint_path(path, colour);
+    }
+    if e.arrow {
+        let half = ARROW / 2.;
+        let head = [
+            at(end),
+            at((tip_base.0 - uy * half, tip_base.1 + ux * half)),
+            at((tip_base.0 + uy * half, tip_base.1 - ux * half)),
+        ];
+        let mut f = PathBuilder::fill();
+        f.add_polygon(&head, true);
+        if let Ok(path) = f.build() {
+            window.paint_path(path, colour);
+        }
+    }
+}
