@@ -1,11 +1,13 @@
 //! The app around the frame: native menus (the Edit menu makes ⌘C/⌘V/⌘Z work in every text
-//! field, as macOS users expect), ⌘N, ⌘K, quit, the 显示 menu (dark, light or follow macOS), and
-//! the window keeping its place between runs.
+//! field, as macOS users expect), ⌘N, ⌘K, quit, the 显示 menu (dark, light or follow macOS), the
+//! 语言 menu (Chinese, English or follow macOS), and the window keeping its place between runs.
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
 
+use crate::t;
 use crate::ui::appearance::{self, Appearance};
+use crate::ui::language::{self, Language};
 
 use super::nav::{self, GoBack, GoForward, GoHome};
 use super::routes::Route;
@@ -13,7 +15,16 @@ use super::routes::Route;
 actions!(
     captain,
     [
-        NewTask, Search, Settings, Quit, DarkMode, LightMode, SystemMode
+        NewTask,
+        Search,
+        Settings,
+        Quit,
+        DarkMode,
+        LightMode,
+        SystemMode,
+        Chinese,
+        English,
+        SystemLanguage
     ]
 );
 
@@ -36,6 +47,9 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &DarkMode, cx| choose(Appearance::Dark, cx));
     cx.on_action(|_: &LightMode, cx| choose(Appearance::Light, cx));
     cx.on_action(|_: &SystemMode, cx| choose(Appearance::System, cx));
+    cx.on_action(|_: &Chinese, cx| speak(Language::Chinese, cx));
+    cx.on_action(|_: &English, cx| speak(Language::English, cx));
+    cx.on_action(|_: &SystemLanguage, cx| speak(Language::System, cx));
     cx.on_action(|_: &Search, cx| {
         // The front window; the first one when none is active (headless tests, a just-opened app).
         if let Some(handle) = cx.active_window().or_else(|| cx.windows().first().copied()) {
@@ -54,35 +68,50 @@ fn choose(a: Appearance, cx: &mut App) {
     set_menus(cx);
 }
 
+fn speak(l: Language, cx: &mut App) {
+    language::set(l, cx);
+    // The menus are in the language too, and the tick moves.
+    set_menus(cx);
+}
+
 fn set_menus(cx: &mut App) {
     let now = appearance::current(cx);
+    let lang = language::current(cx);
     cx.set_menus([
         Menu::new("Captain").items([
-            MenuItem::action("设置…", Settings),
+            MenuItem::action(t!("设置…", "Settings…"), Settings),
             MenuItem::separator(),
-            MenuItem::action("退出 Captain", Quit),
+            MenuItem::action(t!("退出 Captain", "Quit Captain"), Quit),
         ]),
-        Menu::new("编辑").items([
-            MenuItem::os_action("撤销", Undo, OsAction::Undo),
-            MenuItem::os_action("重做", Redo, OsAction::Redo),
+        Menu::new(t!("编辑", "Edit")).items([
+            MenuItem::os_action(t!("撤销", "Undo"), Undo, OsAction::Undo),
+            MenuItem::os_action(t!("重做", "Redo"), Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::os_action("剪切", Cut, OsAction::Cut),
-            MenuItem::os_action("复制", Copy, OsAction::Copy),
-            MenuItem::os_action("粘贴", Paste, OsAction::Paste),
-            MenuItem::os_action("全选", SelectAll, OsAction::SelectAll),
+            MenuItem::os_action(t!("剪切", "Cut"), Cut, OsAction::Cut),
+            MenuItem::os_action(t!("复制", "Copy"), Copy, OsAction::Copy),
+            MenuItem::os_action(t!("粘贴", "Paste"), Paste, OsAction::Paste),
+            MenuItem::os_action(t!("全选", "Select All"), SelectAll, OsAction::SelectAll),
         ]),
-        Menu::new("前往").items([
-            MenuItem::action("主页", GoHome),
-            MenuItem::action("后退", GoBack),
-            MenuItem::action("前进", GoForward),
+        Menu::new(t!("前往", "Go")).items([
+            MenuItem::action(t!("主页", "Home"), GoHome),
+            MenuItem::action(t!("后退", "Back"), GoBack),
+            MenuItem::action(t!("前进", "Forward"), GoForward),
             MenuItem::separator(),
-            MenuItem::action("搜索任务…", Search),
-            MenuItem::action("新任务…", NewTask),
+            MenuItem::action(t!("搜索任务…", "Search Tasks…"), Search),
+            MenuItem::action(t!("新任务…", "New Task…"), NewTask),
         ]),
-        Menu::new("显示").items([
-            MenuItem::action("深色", DarkMode).checked(now == Appearance::Dark),
-            MenuItem::action("浅色", LightMode).checked(now == Appearance::Light),
-            MenuItem::action("跟随系统", SystemMode).checked(now == Appearance::System),
+        Menu::new(t!("显示", "View")).items([
+            MenuItem::action(t!("深色", "Dark"), DarkMode).checked(now == Appearance::Dark),
+            MenuItem::action(t!("浅色", "Light"), LightMode).checked(now == Appearance::Light),
+            MenuItem::action(t!("跟随系统", "Follow System"), SystemMode)
+                .checked(now == Appearance::System),
+        ]),
+        // Each language named in itself, so a person who cannot read the other one finds theirs.
+        Menu::new(t!("语言", "Language")).items([
+            MenuItem::action("中文", Chinese).checked(lang == Language::Chinese),
+            MenuItem::action("English", English).checked(lang == Language::English),
+            MenuItem::action(t!("跟随系统", "Follow System"), SystemLanguage)
+                .checked(lang == Language::System),
         ]),
     ]);
 }

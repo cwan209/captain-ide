@@ -1,0 +1,39 @@
+//! Headless test of the 语言 menu: Chinese with no saved choice, the menu switches the app's
+//! words and keeps the choice for the next start. One test in its own binary: switching sets the
+//! app-wide flag, which other tests running in parallel would see.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use captain_desktop::app::shell::{self, Chinese, English, SystemLanguage};
+use captain_desktop::t;
+use captain_desktop::ui::language::{self, Language};
+use gpui_kit::TestAppContext;
+
+#[gpui_kit::test]
+fn chinese_by_default_and_the_menu_switches_and_remembers(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = language::path(home.path());
+    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        language::install(file.clone(), cx);
+        shell::install(cx);
+    });
+    assert!(!language::english());
+    assert_eq!(t!("新任务", "New task"), "新任务");
+
+    cx.update(|cx| cx.dispatch_action(&English));
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(language::current(cx), Language::English));
+    assert!(language::english());
+    assert_eq!(t!("新任务", "New task"), "New task");
+    assert_eq!(language::load(&file), Language::English);
+
+    cx.update(|cx| cx.dispatch_action(&SystemLanguage));
+    cx.run_until_parked();
+    assert_eq!(language::load(&file), Language::System);
+
+    cx.update(|cx| cx.dispatch_action(&Chinese));
+    cx.run_until_parked();
+    assert!(!language::english());
+    assert_eq!(language::load(&file), Language::Chinese);
+}
