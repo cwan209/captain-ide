@@ -7,6 +7,8 @@
 // Layout under <root> (default ~/.captain-runs):
 //   <id>/               CAPTAIN_HOME (so the launchd label, derived from its name, carries the id)
 //   <id>.x/             the run's own HOME, workspace repo and build output
+//   <id>.x/claude/      the run's own Claude config (CLAUDE_CONFIG_DIR), when a token is there
+//   claude-oauth-token  a `claude setup-token` token (mode 600) that signs those configs in
 //   reports/<id>/       kept after the run
 //   slots/slot-N.lock   (N = 1..6) {pid, id, port, …}; a lock whose pid is gone is stale and gets taken over
 import { execFile } from 'node:child_process';
@@ -76,8 +78,15 @@ export interface Run {
   port: number;
   /** The LaunchAgent label `capi daemon install` gives this home (captain-cli upkeep/launchd.rs). */
   label: string;
-  /** Environment for the run's daemon and CLI. */
+  /** Environment for the run's daemon and CLI. Never holds the Claude token: see `claudeEnv`. */
   env: Record<string, string>;
+  /**
+   * The Claude config agents read and write: the run's own `<side>/claude/.claude.json` when a
+   * token is set up, else the person's ~/.claude.json (old behaviour, swept at release).
+   */
+  claudeJson: string;
+  /** The file holding the token for `CLAUDE_CODE_OAUTH_TOKEN`, when the run has its own config. */
+  claudeTokenFile: string | undefined;
   /** Kill what was registered, remove the run's files (reports stay), clear trust, free the slot. */
   release: () => Promise<void>;
   /** Kill this process group when the run is released (e.g. a daemon started detached). */
@@ -199,6 +208,47 @@ async function pickPort(slot: number): Promise<number> {
   for (let p = base; p < base + PORTS_PER_SLOT - 1; p++)
     if ((await portFree(p)) && (await portFree(p + 1))) return p;
   throw new Error(`no two free ports in ${String(base)}–${String(base + PORTS_PER_SLOT - 1)}`);
+}
+
+/** Where a run looks for its Claude token: $CAPTAIN_RUNS_CLAUDE_TOKEN_FILE, else <root>/claude-oauth-token. */
+export function claudeTokenPath(root: string): string {
+  return process.env['CAPTAIN_RUNS_CLAUDE_TOKEN_FILE'] ?? join(root, 'claude-oauth-token');
+}
+
+/**
+ * The run's own Claude config, so its agents never add or drop entries in the person's
+ * ~/.claude.json (Claude records every directory it runs in there, and the daemon writes trust
+ * there). Claude Code reads its login from the keychain only for the default config directory,
+ * so a moved one needs a `claude setup-token` token; without one the run keeps the old behaviour.
+ */
+function claudeConfig(
+  root: string,
+  side: string,
+  log: (line: string) => void,
+): Pick<Run, 'claudeJson' | 'claudeTokenFile'> & { env: Record<string, string> } {
+  const tokenFile = claudeTokenPath(root);
+  const real = join(homedir(), '.claude.json');
+  if (!existsSync(tokenFile) || readFileSync(tokenFile, 'utf8').trim() === '') {
+    log(
+      `runs: no Claude token at ${tokenFile}: agents use (and add entries to) ${real}. ` +
+        'Run `claude setup-token` and save the token there (chmod 600) to keep runs out of it.',
+    );
+    return { claudeJson: real, claudeTokenFile: undefined, env: {} };
+  }
+  const dir = join(side, 'claude');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const claudeJson = join(dir, '.claude.json');
+  // Without it a fresh config opens on the theme and login screens.
+  writeFileSync(claudeJson, `${JSON.stringify({ hasCompletedOnboarding: true }, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  return { claudeJson, claudeTokenFile: tokenFile, env: { CLAUDE_CONFIG_DIR: dir } };
+}
+
+/** `CLAUDE_CODE_OAUTH_TOKEN` for a run with its own Claude config; nothing for one without. */
+export function claudeTokenEnv(r: Pick<Run, 'claudeTokenFile'>): Record<string, string> {
+  if (r.claudeTokenFile === undefined) return {};
+  return { CLAUDE_CODE_OAUTH_TOKEN: readFileSync(r.claudeTokenFile, 'utf8').trim() };
 }
 
 /** Remove the Claude trust entries under `prefix` that a daemon wrote into ~/.claude.json (§8.2). */
@@ -360,6 +410,7 @@ export async function acquireRun(opts: RunOptions): Promise<Run> {
     if (`${home}/runs/r_${'0'.repeat(32)}/inbox.sock`.length > 103)
       throw new Error(`${root} is too long for the agents' socket paths; pick a shorter root`);
 
+    const claude = claudeConfig(root, side, log);
     const label = launchdLabel(home);
     const own = new Set<number>();
     let released = false;
@@ -395,7 +446,10 @@ export async function acquireRun(opts: RunOptions): Promise<Run> {
         CAPTAIN_HOME: home,
         CAPTAIN_WEB_PORT: String(port),
         CAPTAIN_WORKSPACE: workspace,
+        ...claude.env,
       },
+      claudeJson: claude.claudeJson,
+      claudeTokenFile: claude.claudeTokenFile,
       release,
       ownProcess: (p) => own.add(p),
     };

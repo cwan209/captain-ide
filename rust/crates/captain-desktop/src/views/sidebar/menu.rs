@@ -50,16 +50,11 @@ pub fn pick(
         Action::OpenBrowser => {
             let settings = Settings::load(&config_path(&Env::from_process().captain_home()));
             match browser::open(&settings, id, "") {
-                Open::Call(c) => run(
-                    say.clone(),
-                    store.clone(),
-                    vec![Call::new(
-                        c.method,
-                        c.params,
-                        t!("浏览器已打开", "Browser opened"),
-                    )],
-                    cx,
-                ),
+                Open::Call(c) => {
+                    say(browser::opening().to_owned(), false, cx);
+                    let call = Call::new(c.method, c.params, browser::opened());
+                    run(say.clone(), store.clone(), vec![call], cx);
+                }
                 Open::Headless(why) => say(why, false, cx),
             }
         }

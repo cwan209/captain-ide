@@ -152,6 +152,42 @@ fn a_draft_with_its_plan_written_offers_review_not_another_plan(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_written_plan_is_reachable_over_its_leaders_live_terminal(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    for n in &mut data.nodes {
+        n.phase = "draft".into();
+    }
+    if let Some(n) = data.nodes.iter_mut().find(|n| n.id == "t_root") {
+        n.current_run_id = Some("r_lead".into());
+        n.leader_run_id = Some("r_lead".into());
+    }
+    data.runs.insert(
+        "r_lead".into(),
+        Run {
+            id: "r_lead".into(),
+            task_id: Some("t_root".into()),
+            state: "running".into(),
+            ..Run::default()
+        },
+    );
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_root"));
+    // The leader idles after submitting and its terminal fills the column (Mac mini 12/21).
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-pane").is_some());
+        assert!(w.try_find("term-draft-bar").is_some());
+    });
+    app.window(cx, |w, cx| w.click("task-plan-review", cx));
+    assert_eq!(
+        app.route(cx),
+        Route::Task {
+            id: "t_root".into(),
+            tab: TaskTab::Plan,
+        }
+    );
+}
+
+#[gpui_kit::test]
 fn draft_without_a_plan_starts_its_leader_to_write_it(cx: &mut TestAppContext) {
     let mut data = support::sample();
     data.nodes.retain(|n| n.parent_id.is_none());
@@ -270,4 +306,50 @@ fn a_pr_named_only_in_history_shows_with_its_buttons(cx: &mut TestAppContext) {
         calls.iter().any(|c| c.method == "task.history"),
         "calls: {calls:?}"
     );
+}
+
+#[gpui_kit::test]
+fn refreshing_an_untracked_pr_starts_following_it(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "artifact.list" => serde_json::json!({"items": [{
+                        "id": "af_1", "taskId": "t_root", "kind": "pr", "state": "final",
+                        "ref": "https://github.com/o/r/pull/7", "title": "o/r#7"}]}),
+                    "source.pr" => serde_json::json!({"found": false, "status": null}),
+                    _ => serde_json::json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_root"));
+    app.window(cx, |w, _| {
+        assert!(
+            w.find("pr-status-af_1")
+                .label()
+                .unwrap_or("")
+                .contains("刷新状态")
+        );
+    });
+    // Loading the page only reads; the click follows the PR and polls it.
+    assert!(!app.calls(cx).iter().any(|c| c.method == "source.add"));
+    app.window(cx, |w, cx| w.click("pr-refresh-af_1", cx));
+    let calls: Vec<_> = app.calls(cx).into_iter().map(|c| c.method).collect();
+    let at = |m: &str| calls.iter().position(|c| c == m);
+    assert!(at("source.add") < at("source.poll"), "calls: {calls:?}");
+    assert!(
+        at("source.add").is_some() && at("source.poll").is_some(),
+        "calls: {calls:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_detail_title_carries_the_task_menu(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_b");
+    app.window(cx, |w, cx| w.right_click("detail-title", cx));
+    app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
+    assert_eq!(app.route(cx), Route::task("t_b"));
+    support::assert_browser_opened(&app, "task-notice", "t_b", cx);
 }

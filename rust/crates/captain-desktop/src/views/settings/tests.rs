@@ -83,6 +83,12 @@ fn ensure_file_writes_an_empty_object_once() {
 }
 
 #[test]
+fn only_the_waiting_line_stays_up() {
+    assert!(super::browser::is_pending(super::browser::opening()));
+    assert!(!super::browser::is_pending(super::browser::opened()));
+}
+
+#[test]
 fn browser_entry_opens_only_a_visible_chrome() {
     let Open::Headless(why) = open(&parsed(r#"{"browser": {"headed": false}}"#), ID, "") else {
         panic!("headless must not start an invisible Chrome");

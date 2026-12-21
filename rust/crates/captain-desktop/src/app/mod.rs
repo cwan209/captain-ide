@@ -22,6 +22,7 @@ mod panes;
 pub mod search;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod shell;
+pub mod sidebar_width;
 pub mod window_state;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -53,6 +54,9 @@ fn open_main_window() {
             let place_file = window_state::path(&env.captain_home());
             crate::ui::appearance::install(crate::ui::appearance::path(&env.captain_home()), cx);
             crate::ui::language::install(crate::ui::language::path(&env.captain_home()), cx);
+            cx.set_global(sidebar_width::File(sidebar_width::path(
+                &env.captain_home(),
+            )));
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
             shell::install(cx);
             notify::start(cx);

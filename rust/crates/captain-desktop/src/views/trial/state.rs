@@ -65,14 +65,14 @@ pub struct TrialState {
 
 fn not_leaf() -> &'static str {
     t!(
-        "只能对叶子任务跑试验：有子任务的任务组合太多（§21.4）",
-        "Trials only run on leaf tasks: tasks with subtasks have too many combinations (§21.4)"
+        "只能对叶子任务跑评测：有子任务的任务组合太多（§21.4）",
+        "Evals only run on leaf tasks: tasks with subtasks have too many combinations (§21.4)"
     )
 }
 fn no_presets() -> &'static str {
     t!(
-        "没有配置试验预设（config.json 的 trials.presets）",
-        "No trial presets configured (trials.presets in config.json)"
+        "没有配置评测预设（config.json 的 trials.presets）",
+        "No eval presets configured (trials.presets in config.json)"
     )
 }
 
@@ -236,8 +236,9 @@ impl TrialState {
             .unwrap_or_default()
     }
 
-    /// Ticks or unticks a variant for comparing: one ticked diffs it against its base, two diff
-    /// each other; a third tick replaces the older of the two.
+    /// Ticks or unticks a card for comparing: one variant ticked diffs it against its base, two
+    /// diff each other, a variant with #0 (the task's own work) diffs it against that work; a
+    /// third tick replaces the older of the two. #0 alone has nothing to diff yet.
     pub fn compare(&mut self, variant: u32) -> Vec<Req> {
         let mut set = self.compared();
         if let Some(at) = set.iter().position(|v| *v == variant) {
@@ -249,7 +250,15 @@ impl TrialState {
             set.push(variant);
         }
         match set.as_slice() {
+            [0] => {
+                self.diff = Some(DiffView {
+                    a: 0,
+                    ..DiffView::default()
+                });
+                Vec::new()
+            }
             [a] => self.open_diff(*a, None),
+            [0, b] | [b, 0] => self.open_diff(*b, Some(0)),
             [a, b] => self.open_diff(*a, Some(*b)),
             _ => {
                 self.diff = None;
@@ -299,7 +308,7 @@ impl TrialState {
         let t = self
             .shown
             .as_ref()
-            .ok_or(t!("还没有试验", "No trials yet"))?;
+            .ok_or(t!("还没有评测", "No evals yet"))?;
         if t.state == "running" {
             return Err(t!(
                 "还有变体在跑：跑完（或停掉）再选",

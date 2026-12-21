@@ -130,7 +130,14 @@ fn commenting_with_nothing_selected_says_what_to_do(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.right_click("plan-doc", cx);
+        // On the prose at the top: the task table below has its own menu.
+        window.click_with_options(
+            "plan-doc",
+            gpui_kit::test::ClickOptions::new()
+                .with_offset(gpui_kit::point(gpui_kit::px(40.), gpui_kit::px(40.)))
+                .with_button(gpui_kit::MouseButton::Right),
+            cx,
+        );
     })
     .unwrap();
     cx.update_window(handle.into(), |_, window, cx| {
@@ -193,7 +200,7 @@ fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.right_click("plan-node-t_0002", cx);
+        window.right_click("table-row-t_0002", cx);
     })
     .unwrap();
     cx.update_window(handle.into(), |_, window, cx| {

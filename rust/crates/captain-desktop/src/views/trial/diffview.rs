@@ -84,7 +84,7 @@ fn muted(text: String, cx: &Context<TrialPage>) -> AnyElement {
 }
 
 pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<AnyElement> {
-    let d = page.state.diff.as_ref()?;
+    let d = page.state.diff.as_ref().filter(|d| d.a != 0)?;
     let ui = &page.diff_ui;
     let split = ui.mode.unwrap_or(DiffMode::Split) == DiffMode::Split;
     let head = h_flex()
@@ -133,6 +133,8 @@ pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<An
             ),
             cx,
         )
+    } else if d.files.is_empty() && d.b == Some(0) {
+        muted(t!("和原来的一样", "Same as the original").into(), cx)
     } else if d.files.is_empty() {
         muted(t!("没有改动", "No changes").into(), cx)
     } else if let Some(e) = &ui.error {

@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
 use serde_json::json;
@@ -143,6 +143,45 @@ pub fn plan_request(root: &Node) -> Call {
             "leader 已开始写计划：写好后在「计划」页和「等你」里审",
             "The leader is writing the plan: review it on the Plan page and in Needs you when it's done"
         ),
+    )
+}
+
+/// A one-line bar over a live terminal when the draft's plan is written: the leader that wrote
+/// it stays live, so its terminal is shown and the column's own Review plan button never is.
+pub fn review_bar(
+    empty: &Empty,
+    on_review: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    let Empty::Draft(Draft::Ready { subtasks, review }) = empty else {
+        return None;
+    };
+    let line = ready_line(*subtasks, *review);
+    Some(
+        h_flex()
+            .id("term-draft-bar")
+            .test_support()
+            .aria_label(SharedString::from(line.clone()))
+            .px_2()
+            .py_1()
+            .gap_2()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(line),
+            )
+            .child(
+                Button::new("task-plan-review")
+                    .label(t!("审阅计划", "Review plan"))
+                    .primary()
+                    .xsmall()
+                    .on_click(move |_, _, cx| on_review(cx)),
+            )
+            .into_any_element(),
     )
 }
 

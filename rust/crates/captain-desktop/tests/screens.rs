@@ -80,6 +80,9 @@ mod screens {
         run.line(&mut cx, "frame 2");
         run.shot(&mut cx, "03b-plan-thread");
         run.line(&mut cx, "key escape");
+        // The task table sits under the prose.
+        run.line(&mut cx, "scroll 300 400 0 -600");
+        run.shot(&mut cx, "03c-plan-table");
 
         run.line(&mut cx, "click id:tab-diff");
         run.line(&mut cx, "wait 300");

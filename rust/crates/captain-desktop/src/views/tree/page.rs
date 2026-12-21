@@ -9,7 +9,7 @@ use captain_client::Env;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, App, Context, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
-    WeakEntity, Window, div,
+    WeakEntity, Window, div, px,
 };
 
 use super::layout::Metrics;
@@ -25,6 +25,11 @@ use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, ope
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{self, Action, Call, Form};
 use crate::views::task::run;
+
+/// How long a success notice stays, as on Home.
+const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
+/// The notice line's height, kept when it is empty.
+const NOTICE_H: f32 = 28.;
 
 pub struct TreePage {
     view: Entity<TreeView>,
@@ -120,9 +125,26 @@ impl TreePage {
         &self.view
     }
 
+    /// A success goes after a while, as on Home and the task page; a failure or the browser's
+    /// waiting line stays until the next outcome.
     fn set_notice(&mut self, notice: (String, Tone), cx: &mut Context<Self>) {
+        let fades = notice.1 == Tone::Muted && !browser::is_pending(&notice.0);
+        let text = notice.0.clone();
         self.notice = Some(notice);
         cx.notify();
+        if !fades {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(t, _)| *t == text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -185,7 +207,12 @@ fn run_calls(page: &WeakEntity<TreePage>, calls: Vec<Call>, cx: &mut App) {
 fn open_browser(page: &WeakEntity<TreePage>, task: &str, cx: &mut App) {
     let home = Env::from_process().captain_home();
     match browser::open(&Settings::load(&config_path(&home)), task, "") {
-        browser::Open::Call(c) => run_calls(page, vec![Call::new(c.method, c.params, "")], cx),
+        browser::Open::Call(c) => {
+            let wait = (browser::opening().to_owned(), Tone::Muted);
+            let _ = page.update(cx, |p, cx| p.set_notice(wait, cx));
+            let call = Call::new(c.method, c.params, browser::opened());
+            run_calls(page, vec![call], cx);
+        }
         browser::Open::Headless(why) => {
             let _ = page.update(cx, |p, cx| p.set_notice((why, Tone::Muted), cx));
         }
@@ -194,6 +221,8 @@ fn open_browser(page: &WeakEntity<TreePage>, task: &str, cx: &mut App) {
 
 impl Render for TreePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The line keeps its height when empty, so the diagram doesn't jump when a notice comes
+        // and goes.
         let notice = self.notice.clone().map(|(text, tone)| {
             div()
                 .id("tree-notice")
@@ -209,7 +238,7 @@ impl Render for TreePage {
             .size_full()
             .flex()
             .flex_col()
-            .children(notice)
+            .child(div().h(px(NOTICE_H)).flex_none().children(notice))
             .child(div().flex_1().child(self.view.clone()))
     }
 }

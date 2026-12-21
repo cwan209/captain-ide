@@ -1,4 +1,4 @@
-//! Drawing the 试验 tab: header with the trial switcher and Eval, the launch card, the variants
+//! Drawing the 评测 tab: header with the trial switcher and Eval, the launch card, the variants
 //! side by side, the pick box and the diff. Only a passed verdict is green; partial, failed and
 //! over-cap read as caution; nothing here is the needs-you red.
 
@@ -44,8 +44,8 @@ impl TrialPage {
         };
         let spend = s.presets.as_ref().and_then(|p| {
             Some(tf!(
-                "24 小时内试验花了 {}，还剩 {}",
-                "Trials spent {} in 24 hours, {} left",
+                "24 小时内评测花了 {}，还剩 {}",
+                "Evals spent {} in 24 hours, {} left",
                 super::labels::usd(p.spent_today_usd?),
                 super::labels::usd(p.remaining_usd?)
             ))
@@ -56,7 +56,7 @@ impl TrialPage {
             .child(
                 div()
                     .text_lg()
-                    .child(tf!("试验 · {}", "Trial · {}", self.title)),
+                    .child(tf!("评测 · {}", "Eval · {}", self.title)),
             )
             .child(
                 Button::new("trial-prev")
@@ -180,7 +180,7 @@ impl TrialPage {
             .p_3()
             .rounded_md()
             .bg(Tone::Surface.hsla(cx))
-            .child(div().child(tf!("开始试验：{what}", "Start trial: {what}")))
+            .child(div().child(tf!("开始评测：{what}", "Start eval: {what}")))
             .child(muted(est, cx))
             .children(l.refused.clone().map(|r| {
                 div()
@@ -247,12 +247,12 @@ impl Render for TrialPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.state;
         let body: AnyElement = if let Some(e) = &s.failed {
-            muted(tf!("读不了试验：{e}", "Cannot read the trial: {e}"), cx).into_any_element()
+            muted(tf!("读不了评测：{e}", "Cannot read the eval: {e}"), cx).into_any_element()
         } else if !s.leaf {
             muted(
                 t!(
-                    "只能对叶子任务跑试验：在树里选一个没有子任务的任务。",
-                    "Trials only run on leaf tasks: pick a task without subtasks in the tree."
+                    "只能对叶子任务跑评测：在树里选一个没有子任务的任务。",
+                    "Evals only run on leaf tasks: pick a task without subtasks in the tree."
                 ),
                 cx,
             )
@@ -263,7 +263,7 @@ impl Render for TrialPage {
             div().into_any_element()
         } else if s.list.is_empty() && s.task.is_some() {
             muted(
-                t!("这个任务还没跑过试验。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。", "This task has no trials yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
+                t!("这个任务还没跑过评测。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。", "This task has no evals yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
                 cx,
             )
             .into_any_element()

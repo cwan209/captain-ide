@@ -64,7 +64,10 @@ fn pr_status_reads_in_words_and_only_stuck_is_red() {
     let merged = look(json!({"state": "MERGED", "draft": false, "checks": null,
         "review": null, "mergeable": "UNKNOWN", "headSha": "abc"}));
     assert_eq!(pr_line(&merged), Some(("已合并".into(), Tone::Success)));
-    assert_eq!(pr_line(&json!({"found": false, "status": null})), None);
+    let (untracked, tone) = pr_line(&json!({"found": false, "status": null})).expect("line");
+    assert!(untracked.contains("刷新状态"), "{untracked}");
+    assert_eq!(tone, Tone::Muted);
+    assert_eq!(pr_line(&json!("garbage")), None);
     assert_eq!(
         pr_fetch("https://x/pull/1").params,
         json!({"pr": "https://x/pull/1"})

@@ -20,6 +20,7 @@ use crate::ui::menu::{Menu, MenuExt as _, Pick};
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::captain::view::CaptainPanel;
+use crate::views::settings::browser;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
@@ -73,10 +74,24 @@ impl Home {
         div().text_sm().text_color(Tone::Muted.hsla(cx)).child(text)
     }
 
-    /// Shows how a menu pick went, under the task table's heading.
+    /// Shows how a menu pick went; a success goes after a while, as in the sidebar (it stayed up
+    /// until Home was left and read as the task's state). A failure stays until the next pick.
     pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
-        self.notice = Some((text, failed));
+        self.notice = Some((text.clone(), failed));
         cx.notify();
+        if failed || browser::is_pending(&text) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(t, _)| *t == text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn notice(&self, cx: &App) -> Option<impl IntoElement> {
@@ -85,6 +100,9 @@ impl Home {
                 .id("home-notice")
                 .test_support()
                 .aria_label(SharedString::from(text.clone()))
+                .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_sm()
                 .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
                 .child(text)
@@ -200,6 +218,8 @@ impl Home {
 
 /// The right column: wide enough for a Needs-you card's buttons on one line.
 const SIDE_W: f32 = 420.;
+/// How long a success notice stays, as in the sidebar.
+const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 
 fn now_s() -> i64 {
     SystemTime::now()
@@ -247,11 +267,17 @@ impl Render for Home {
                     .test_support()
                     .aria_label(t!("任务", "Tasks"))
                     .gap_1()
-                    .child(Self::heading(
-                        t!("任务（双击打开）", "Tasks (double-click to open)").to_owned(),
-                        cx,
-                    ))
-                    .children(self.notice(cx))
+                    // The notice sits beside the heading: a line of its own pushed the rows down
+                    // and back up when it went.
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(Self::heading(
+                                t!("任务（双击打开）", "Tasks (double-click to open)").to_owned(),
+                                cx,
+                            ))
+                            .children(self.notice(cx)),
+                    )
                     .children(rows)
                     .when(empty, |l| {
                         l.child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!(

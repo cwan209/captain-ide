@@ -10,7 +10,7 @@ import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '..
 
 afterEach(closeAllWorlds);
 
-const NOTE = '[system] Captain was updated and your instructions changed';
+const NOTE = '[system] Your instructions changed since this session started';
 const RULES = 'The chat panel renders Markdown';
 
 async function until<T>(

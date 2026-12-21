@@ -26,7 +26,7 @@ pub struct DiffFile {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiffView {
-    /// `#1 对比基线`, `#1 ↔ #2`.
+    /// `#1 对比基线`, `#1 ↔ #0 原来的`, `#1 ↔ #2`. `a` 0 is #0 ticked alone: nothing to read.
     pub title: String,
     pub a: u32,
     pub b: Option<u32>,
@@ -48,10 +48,11 @@ struct Answer {
 impl DiffView {
     #[must_use]
     pub fn title(a: u32, b: Option<u32>) -> String {
-        b.map_or_else(
-            || tf!("#{a} 对比基线", "#{a} vs baseline"),
-            |b| format!("#{a} ↔ #{b}"),
-        )
+        match b {
+            None => tf!("#{a} 对比基线", "#{a} vs baseline"),
+            Some(0) => tf!("#{a} ↔ #0 原来的", "#{a} ↔ #0 original"),
+            Some(b) => format!("#{a} ↔ #{b}"),
+        }
     }
 
     /// The list answer; returns the paths whose patches to read next.

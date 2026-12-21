@@ -15,7 +15,7 @@ pub enum State {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Title {
     pub state: State,
-    /// `opus · ctx 42% · $1.00 · 试验 24h $0.25`; empty while Captain is off.
+    /// `opus · ctx 42% · $1.00 · 评测 24h $0.25`; empty while Captain is off.
     pub detail: String,
 }
 
@@ -59,7 +59,7 @@ pub fn title(c: Option<&Captain>) -> Title {
         parts.push(usd(cost, est));
     }
     if let Some(trials) = c.trial_spent_usd.filter(|s| *s > 0.0) {
-        parts.push(tf!("试验 24h {}", "trials 24h {}", usd(trials, false)));
+        parts.push(tf!("评测 24h {}", "evals 24h {}", usd(trials, false)));
     }
     Title {
         state,
@@ -143,7 +143,7 @@ mod tests {
         let t = title(Some(&c));
         assert_eq!(
             (t.state, t.detail.as_str()),
-            (State::Idle, "opus · ctx 42% · $1.00 · 试验 24h $0.25")
+            (State::Idle, "opus · ctx 42% · $1.00 · 评测 24h $0.25")
         );
         // A resumed session's run counts only its own spend: all of Captain's runs are shown.
         let mut all = c.clone();

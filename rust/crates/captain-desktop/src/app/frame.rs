@@ -1,18 +1,21 @@
 //! The window frame every page sits in: a title bar (Home, breadcrumb, connection state, the red
 //! "等你处理 N"), the sidebar on the left and the current page. Page views are kept per slot so
 //! going back does not rebuild them (a task page keeps its terminals); the oldest go first.
+//! The edge between sidebar and page drags to resize the sidebar; the width is kept.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, Entity, MouseButton, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    AnyView, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString,
+    Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::nav::{self, Nav};
 use super::pages;
 use super::routes::Route;
+use super::sidebar_width;
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -27,6 +30,9 @@ pub struct Frame {
     sidebar: AnyView,
     /// Most recent last.
     pages: Vec<(String, AnyView)>,
+    sidebar_w: f32,
+    /// The sidebar's edge is being dragged.
+    resizing: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -47,6 +53,10 @@ impl Frame {
             nav,
             sidebar,
             pages: Vec::new(),
+            sidebar_w: cx
+                .try_global::<sidebar_width::File>()
+                .map_or(sidebar_width::DEFAULT, |f| sidebar_width::load(&f.0)),
+            resizing: false,
             _subs: subs,
         };
         this.show(window, cx);
@@ -170,6 +180,55 @@ impl Frame {
     }
 }
 
+impl Frame {
+    /// A grab strip over the sidebar's right border. Laid over it rather than beside it, so the
+    /// page keeps its place and width.
+    fn edge(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("sidebar-edge")
+            .test_support()
+            .aria_label(t!("拖动调整侧栏宽度", "Drag to resize the sidebar"))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(px(-3.))
+            .w(px(6.))
+            .cursor_col_resize()
+            .when(self.resizing, |d| d.bg(Tone::Focus.hsla(cx)))
+            .hover(|s| s.bg(Tone::Selected.hsla(cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.resizing = true;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+    }
+
+    fn drag_edge(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.resizing {
+            return;
+        }
+        // The sidebar starts at the window's left edge.
+        let w = sidebar_width::clamp(f32::from(ev.position.x));
+        if (w - self.sidebar_w).abs() >= 1.0 {
+            self.sidebar_w = w;
+            cx.notify();
+        }
+    }
+
+    fn drop_edge(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.resizing) {
+            return;
+        }
+        if let Some(f) = cx.try_global::<sidebar_width::File>() {
+            sidebar_width::save(&f.0, self.sidebar_w);
+        }
+        cx.notify();
+    }
+}
+
 impl Render for Frame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.pages.last().map(|(_, v)| v.clone());
@@ -181,16 +240,24 @@ impl Render for Frame {
             .child(self.title_bar(cx))
             .child(
                 h_flex()
+                    .id("frame-body")
                     .flex_1()
                     .min_h_0()
+                    // Window-wide while dragging, so the pointer can outrun the thin edge.
+                    .on_mouse_move(cx.listener(Self::drag_edge))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::drop_edge))
                     .child(
                         div()
                             .id("sidebar")
-                            .w(px(240.))
+                            .test_support()
+                            .relative()
+                            .w(px(self.sidebar_w))
+                            .flex_none()
                             .h_full()
                             .border_r_1()
                             .border_color(Tone::Border.hsla(cx))
-                            .child(self.sidebar.clone()),
+                            .child(self.sidebar.clone())
+                            .child(self.edge(cx)),
                     )
                     .child(div().id("page").flex_1().min_w_0().h_full().children(page)),
             )

@@ -161,32 +161,3 @@ fn cards_follow_the_document_with_orphans_last() {
     d.threads[1].quote = "复用现有 `load` / **save**".into();
     assert_eq!(cards(&d)[1].quote, "复用现有 load / save");
 }
-
-#[test]
-fn rows_are_in_batch_order_with_one_heading_per_batch() {
-    let mut d = data();
-    d.threads = vec![thread(
-        "ct_1",
-        Field::Brief,
-        Some(Anchor { start: 2, end: 4 }),
-        "open",
-    )];
-    let r = rows(&d);
-    let got: Vec<(&str, usize, Option<&str>)> = r
-        .iter()
-        .map(|r| (r.title.as_str(), r.depth, r.batch.as_deref()))
-        .collect();
-    assert_eq!(
-        got,
-        [
-            ("登录改版", 0, None),
-            ("后端", 1, Some("批次 1")),
-            ("接口", 2, Some("批次 1")),
-            ("前端", 1, None),
-            ("整合", 1, Some("批次 2")),
-        ]
-    );
-    assert_eq!(r[1].facts, "sonnet · 批次 1");
-    assert_eq!(r[1].open_comments, 1);
-    assert!(r[1].draft && !r[1].option);
-}
