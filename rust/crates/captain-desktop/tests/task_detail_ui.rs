@@ -50,6 +50,12 @@ fn pass_and_cost_are_said_once(cx: &mut TestAppContext) {
     let app = support::open(cx, data());
     app.go(cx, Route::task("t_b"));
     app.window(cx, |w, _| {
+        // Its own scroll area, in a right column the person can drag (220..640 px).
+        let side = w.find("task-detail-scroll").bounds().size.width;
+        assert!(
+            side >= gpui_kit::px(200.) && side <= gpui_kit::px(640.),
+            "{side:?}"
+        );
         assert_eq!(w.find("detail-meta").label(), Some("大小 S"));
         assert_eq!(
             w.find("detail-evidence").label(),

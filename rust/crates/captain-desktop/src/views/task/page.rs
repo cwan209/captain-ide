@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use captain_client::{CallOptions, ClientOptions, Env};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -31,6 +32,7 @@ use super::replay;
 use super::rows::terminal_title;
 use super::run::run;
 use super::shipped;
+use super::side_width;
 use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
 use crate::store::{Changed, Store};
@@ -106,6 +108,8 @@ pub struct TaskPage {
     seen: bool,
     focus: FocusHandle,
     detail: Entity<DetailPanel>,
+    /// The right column's saved width when the page opened ([`side_width`]).
+    side: f32,
     links: Entity<LinksPanel>,
     pane: Option<Pane>,
     input: Entity<TermInput>,
@@ -167,6 +171,7 @@ impl TaskPage {
             tab,
             focus: cx.focus_handle(),
             detail,
+            side: side_width::load(&side_width::path(&Env::from_process().captain_home())),
             links,
             pane: None,
             input,
@@ -671,51 +676,59 @@ impl TaskPage {
             };
             empty::view(state, on_plan, on_review, cx)
         };
-        h_flex()
+        let main = v_flex()
             .size_full()
+            .min_w_0()
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(
-                        div()
-                            .id("term-title")
-                            .test_support()
-                            .aria_label(SharedString::from(title.clone()))
-                            .px_2()
-                            .py_1()
-                            .text_sm()
-                            .border_b_1()
-                            .border_color(Tone::Border.hsla(cx))
-                            .child(title),
-                    )
-                    .children(review_bar)
-                    .child(div().flex_1().child(term))
-                    // Only a live run takes messages: no box under a replay or an empty column.
-                    .when(live, |c| c.child(div().p_1().child(self.input.clone()))),
-            )
-            .child(
-                v_flex()
-                    .w(px(280.))
-                    .h_full()
-                    .border_l_1()
+                div()
+                    .id("term-title")
+                    .test_support()
+                    .aria_label(SharedString::from(title.clone()))
+                    .px_2()
+                    .py_1()
+                    .text_sm()
+                    .border_b_1()
                     .border_color(Tone::Border.hsla(cx))
-                    // The detail takes what it needs and scrolls past that; the links keep a
-                    // floor below it (Luke 12/21: a long brief cut the panel off).
-                    .child(
-                        div()
-                            .id("task-detail-scroll")
-                            .flex_shrink(1.)
-                            .min_h(px(120.))
-                            .overflow_y_scroll()
-                            .border_b_1()
-                            .border_color(Tone::Border.hsla(cx))
-                            .child(self.detail.clone())
-                            .test_support(),
-                    )
-                    .child(div().flex_1().min_h(px(120.)).child(self.links.clone())),
+                    .child(title),
             )
+            .children(review_bar)
+            .child(div().flex_1().child(term))
+            // Only a live run takes messages: no box under a replay or an empty column.
+            .when(live, |c| c.child(div().p_1().child(self.input.clone())));
+        let right = v_flex()
+            .size_full()
+            .border_l_1()
+            .border_color(Tone::Border.hsla(cx))
+            // The detail takes what it needs and scrolls past that; the links keep a
+            // floor below it (Luke 12/21: a long brief cut the panel off).
+            .child(
+                div()
+                    .id("task-detail-scroll")
+                    .flex_shrink(1.)
+                    .min_h(px(120.))
+                    .overflow_y_scroll()
+                    .border_b_1()
+                    .border_color(Tone::Border.hsla(cx))
+                    .child(self.detail.clone())
+                    .test_support(),
+            )
+            .child(div().flex_1().min_h(px(120.)).child(self.links.clone()));
+        // The right column's edge drags; its width is kept for every task page (Luke 12/21).
+        h_resizable("task-work")
+            .child(resizable_panel().child(main))
+            .child(
+                resizable_panel()
+                    .size(px(self.side))
+                    .size_range(px(side_width::MIN)..px(side_width::MAX))
+                    .fixed()
+                    .child(right),
+            )
+            .on_resize(|state, _, cx| {
+                if let Some(w) = state.read(cx).sizes().get(1) {
+                    let file = side_width::path(&Env::from_process().captain_home());
+                    side_width::save(&file, f32::from(*w));
+                }
+            })
     }
 }
 
