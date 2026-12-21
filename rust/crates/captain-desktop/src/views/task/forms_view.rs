@@ -18,6 +18,7 @@ use super::menu::calls::{Call, Pick};
 use super::pick::{choices, chosen};
 use crate::store::model::{Data, Node};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 /// Where a dialog's calls go, in order.
 pub type Send = Rc<dyn Fn(Vec<Call>, &mut Window, &mut App)>;
@@ -36,7 +37,7 @@ fn footer(ok: &'static str, on_ok: impl Fn(&mut Window, &mut App) + 'static) -> 
         .gap_2()
         .child(
             Button::new("form-cancel")
-                .label("取消")
+                .label(t!("取消", "Cancel"))
                 .ghost()
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
@@ -87,17 +88,17 @@ pub fn open_rerun(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut 
     let (d, n, title) = (d.clone(), n.clone(), rerun_title(d, n));
     window.open_dialog(cx, move |dialog, _, cx| {
         let (model, d, n, send) = (model.clone(), d.clone(), n.clone(), Rc::clone(&send));
-        let hint = format!("常用：{}", MODELS.join(" / "));
+        let hint = tf!("常用：{}", "Common: {}", MODELS.join(" / "));
         dialog
             .title(title)
             .child(
                 v_flex()
                     .gap_1()
-                    .child(label("模型", cx))
+                    .child(label(t!("模型", "Model"), cx))
                     .child(Input::new(&model).id("form-model"))
                     .child(label(&hint, cx)),
             )
-            .footer(footer("重跑", move |window, cx| {
+            .footer(footer(t!("重跑", "Rerun"), move |window, cx| {
                 let calls = rerun(&d, &n, &model.read(cx).value());
                 if calls.is_empty() {
                     return;
@@ -110,15 +111,15 @@ pub fn open_rerun(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut 
 
 /// 加子任务…: the child's title.
 pub fn open_child(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
-    let title = input(window, cx, "", "子任务标题");
+    let title = input(window, cx, "", t!("子任务标题", "Subtask title"));
     let parent = n.clone();
-    let heading = format!("「{}」下加子任务", n.title);
+    let heading = tf!("「{}」下加子任务", "Add a subtask under “{}”", n.title);
     window.open_dialog(cx, move |dialog, _, _| {
         let (title, parent, send) = (title.clone(), parent.clone(), Rc::clone(&send));
         dialog
             .title(heading.clone())
             .child(Input::new(&title).id("form-title"))
-            .footer(footer("添加", move |window, cx| {
+            .footer(footer(t!("添加", "Add"), move |window, cx| {
                 if let Some(call) = child(&parent, &title.read(cx).value()) {
                     window.close_dialog(cx);
                     send(vec![call], window, cx);
@@ -152,28 +153,39 @@ impl EditFields {
 pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
     let e = Edit::of(n);
     let f = Rc::new(EditFields {
-        title: input(window, cx, &e.title, "标题"),
+        title: input(window, cx, &e.title, t!("标题", "Title")),
         brief: textarea(window, cx, &e.brief),
         acceptance: textarea(window, cx, &e.acceptance),
-        model: input(window, cx, &e.model, "空 = 默认（配置或上级的）"),
-        effort: input(window, cx, &e.effort, "空 = 默认"),
+        model: input(
+            window,
+            cx,
+            &e.model,
+            t!(
+                "空 = 默认（配置或上级的）",
+                "empty = default (config or parent's)"
+            ),
+        ),
+        effort: input(window, cx, &e.effort, t!("空 = 默认", "empty = default")),
     });
     let (node, opened) = (n.clone(), n.version);
-    let efforts = format!("effort：{}", EFFORTS.join(" / "));
+    let efforts = tf!("effort：{}", "effort: {}", EFFORTS.join(" / "));
     window.open_dialog(cx, move |dialog, _, cx| {
         let (f2, node, send) = (Rc::clone(&f), node.clone(), Rc::clone(&send));
         let now = f.read(cx);
         dialog
-            .title(format!("编辑「{}」", node.title))
+            .title(tf!("编辑「{}」", "Edit “{}”", node.title))
             .w(gpui_kit::px(560.))
             .child(
                 v_flex()
                     .gap_2()
-                    .child(label("标题", cx))
+                    .child(label(t!("标题", "Title"), cx))
                     .child(Input::new(&f.title).id("form-title"))
                     .child(label("brief", cx))
                     .child(div().id("form-brief").child(Textarea::new(&f.brief)))
-                    .child(label("完成条件（验收）", cx))
+                    .child(label(
+                        t!("完成条件（验收）", "Done when (verification)"),
+                        cx,
+                    ))
                     .child(
                         div()
                             .id("form-acceptance")
@@ -185,7 +197,7 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .child(label("模型", cx))
+                                    .child(label(t!("模型", "Model"), cx))
                                     .child(Input::new(&f.model).id("form-model")),
                             )
                             .child(
@@ -197,7 +209,7 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
                     )
                     .children(problem(edit_problem(&now), cx)),
             )
-            .footer(footer("保存", move |window, cx| {
+            .footer(footer(t!("保存", "Save"), move |window, cx| {
                 let e = f2.read(cx);
                 if edit_problem(&e).is_some() {
                     return;
@@ -215,9 +227,14 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
     let list = choices(d, n, pick);
     let (d, n) = (d.clone(), n.clone());
     let heading = match pick {
-        Pick::Move => format!("把「{}」移到哪个任务下面？", n.title),
-        Pick::Dep => format!(
+        Pick::Move => tf!(
+            "把「{}」移到哪个任务下面？",
+            "Move “{}” under which task?",
+            n.title
+        ),
+        Pick::Dep => tf!(
             "「{}」要等哪个任务先做完？（再选一次已等的 = 去掉）",
+            "Which task must finish before “{}”? (pick one it already waits for to remove it)",
             n.title
         ),
     };
@@ -228,7 +245,7 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
                 let (d, n, send) = (d.clone(), n.clone(), Rc::clone(&send));
                 let target = c.id.clone();
                 let text = match c.refused {
-                    Some(why) => format!("{}（{why}）", c.title),
+                    Some(why) => tf!("{}（{why}）", "{} ({why})", c.title),
                     None => c.title.clone(),
                 };
                 let indent = 12.0 * f32::from(u16::try_from(c.depth).unwrap_or(u16::MAX));
@@ -257,7 +274,7 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
             .footer(
                 h_flex().justify_end().child(
                     Button::new("form-cancel")
-                        .label("取消")
+                        .label(t!("取消", "Cancel"))
                         .ghost()
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
