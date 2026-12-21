@@ -15,6 +15,7 @@ use super::form::{EFFORTS, MODELS};
 use super::{Field, Flow, Form, Mode, RepoChoice, Repos, Step};
 use crate::app::nav;
 use crate::app::routes::Route;
+use crate::t;
 use crate::ui::tone::Tone;
 use crate::views::{Call, failed};
 
@@ -42,18 +43,27 @@ pub struct NewTaskPage {
 
 impl NewTaskPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("要做什么，一句话"));
+        let title = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("要做什么，一句话", "What to do, in one sentence"))
+        });
         let brief = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
-                .placeholder("brief：背景、范围、怎么做（先做计划时可以留空，交给 Captain 拆）")
+                .placeholder(t!("brief：背景、范围、怎么做（先做计划时可以留空，交给 Captain 拆）", "brief: background, scope, approach (may be left empty when planning first; Captain splits it)"))
         });
         let acceptance = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 8)
-                .placeholder("验收标准：怎样算完成")
+                .placeholder(t!(
+                    "验收标准：怎样算完成",
+                    "Acceptance: what counts as done"
+                ))
         });
-        let new_repo = cx.new(|cx| InputState::new(window, cx).placeholder("新仓库名，如 budget"));
+        let new_repo = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("新仓库名，如 budget", "New repo name, e.g. budget"))
+        });
         let page = Self {
             form: Form::default(),
             repos: None,
@@ -84,7 +94,7 @@ impl NewTaskPage {
             let _ = this.update(cx, |p, cx| {
                 match r {
                     Ok(v) => p.repos = Some(Repos::from_result(&v)),
-                    Err(e) => p.failure = Some(failed("查仓库", &e)),
+                    Err(e) => p.failure = Some(failed(t!("查仓库", "Search repos"), &e)),
                 }
                 cx.notify();
             });
@@ -222,7 +232,7 @@ impl NewTaskPage {
         let Some(repos) = self.repos.clone() else {
             return div()
                 .text_color(Tone::Muted.hsla(cx))
-                .child("查仓库…")
+                .child(t!("查仓库…", "Search repos…"))
                 .into_any_element();
         };
         let cur = self.form.repo.clone();
@@ -230,7 +240,7 @@ impl NewTaskPage {
         if repos.workspace_is_repo {
             row = row.child(Self::choice(
                 "repo-workspace",
-                "工作区",
+                t!("工作区", "Work"),
                 cur == RepoChoice::Unset,
                 cx,
                 |p| {
@@ -255,7 +265,7 @@ impl NewTaskPage {
         row = row
             .child(Self::choice(
                 "repo-new",
-                "+ 新建仓库",
+                t!("+ 新建仓库", "+ New repo"),
                 new_on,
                 cx,
                 |p| {
@@ -267,7 +277,7 @@ impl NewTaskPage {
             ))
             .child(Self::choice(
                 "repo-none",
-                "不用仓库",
+                t!("不用仓库", "No repo"),
                 cur == RepoChoice::None,
                 cx,
                 |p| {
@@ -286,7 +296,10 @@ impl NewTaskPage {
                     )
                     .child(
                         Checkbox::new("new-repo-github")
-                            .label("同时建 GitHub 远程（要你在“等你处理”里同意）")
+                            .label(t!(
+                                "同时建 GitHub 远程（要你在“等你处理”里同意）",
+                                "Also create a GitHub remote (you agree under “Needs you”)"
+                            ))
                             .checked(github)
                             .on_click(cx.listener(|this, on: &bool, _, cx| {
                                 if let RepoChoice::New { github, .. } = &mut this.form.repo {
@@ -299,21 +312,25 @@ impl NewTaskPage {
         }
         // Explains the no-repo option before a pick; after one it would read as about that pick.
         if !repos.workspace_is_repo && matches!(cur, RepoChoice::Unset) {
-            col = col.child(
-                div()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child("不用仓库 = 文件放在 workspace 的 Artifacts/"),
-            );
+            col = col.child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
+                "不用仓库 = 文件放在 workspace 的 Artifacts/",
+                "No repo = files go in the workspace's Artifacts/"
+            )));
         }
         col.children(self.error(Field::Repo, cx)).into_any_element()
     }
 
     fn texts(&self, run: bool, cx: &App) -> gpui_kit::Div {
         let (brief_hint, accept_hint) = if run {
-            ("brief（直接跑必须写）", "验收标准（直接跑必须写）")
+            (
+                t!("brief（直接跑必须写）", "brief (required for Run now)"),
+                t!(
+                    "验收标准（直接跑必须写）",
+                    "Acceptance (required for Run now)"
+                ),
+            )
         } else {
-            ("brief", "验收标准")
+            ("brief", t!("验收标准", "Acceptance"))
         };
         v_flex()
             .gap_3()
@@ -331,7 +348,7 @@ impl NewTaskPage {
                 div()
                     .id("new-task-acceptance")
                     .test_support()
-                    .aria_label("验收标准")
+                    .aria_label(t!("验收标准", "Acceptance"))
                     .child(Textarea::new(&self.acceptance)),
             )
             .children(self.error(Field::Acceptance, cx))
@@ -366,7 +383,7 @@ impl NewTaskPage {
     ) -> AnyElement {
         let mut row = h_flex().gap_1().child(Self::choice(
             format!("{prefix}-default"),
-            "默认",
+            t!("默认", "Default"),
             cur.is_none(),
             cx,
             move |p| set(&mut p.form, None),
@@ -405,7 +422,10 @@ impl Render for NewTaskPage {
             .gap_1()
             .child(Self::choice(
                 "mode-plan",
-                "先做计划（草稿，批准前不会跑）",
+                t!(
+                    "先做计划（草稿，批准前不会跑）",
+                    "Plan first (draft, nothing runs before you approve)"
+                ),
                 !run,
                 cx,
                 |p| {
@@ -414,7 +434,10 @@ impl Render for NewTaskPage {
             ))
             .child(Self::choice(
                 "mode-run",
-                "直接跑（马上批准，worker 开工）",
+                t!(
+                    "直接跑（马上批准，worker 开工）",
+                    "Run now (approved at once, a worker starts)"
+                ),
                 run,
                 cx,
                 |p| {
@@ -450,12 +473,16 @@ impl Render for NewTaskPage {
                         div()
                             .text_xl()
                             .text_color(Tone::Text.hsla(cx))
-                            .child("新任务"),
+                            .child(t!("新任务", "New task")),
                     )
                     .child(
                         Button::new("new-task-submit")
                             .primary()
-                            .label(if run { "建好并开始" } else { "建草稿" })
+                            .label(if run {
+                                t!("建好并开始", "Create and start")
+                            } else {
+                                t!("建草稿", "Create draft")
+                            })
                             .loading(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
@@ -464,15 +491,15 @@ impl Render for NewTaskPage {
             .when(!self.notes.is_empty() || self.failure.is_some(), |c| {
                 c.child(self.footer(cx))
             })
-            .child(label("标题", cx))
+            .child(label(t!("标题", "Title"), cx))
             .child(Input::new(&self.title).id("new-task-title"))
             .children(self.error(Field::Title, cx))
-            .child(label("怎么开始", cx))
+            .child(label(t!("怎么开始", "How to start"), cx))
             .child(mode)
-            .child(label("仓库", cx))
+            .child(label(t!("仓库", "Repo"), cx))
             .child(self.repo_row(cx))
             .child(self.texts(run, cx))
-            .child(label("模型", cx))
+            .child(label(t!("模型", "Model"), cx))
             .child(models)
             .child(label("effort", cx))
             .child(efforts)

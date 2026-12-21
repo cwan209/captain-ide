@@ -1,5 +1,6 @@
 //! The form's fields and what it takes for them to be sent.
 
+use crate::{t, tf};
 use serde_json::{Value, json};
 
 /// Models and efforts offered, as in the TUI tree (`panel/task/tree.rs`). Empty = the default.
@@ -109,13 +110,26 @@ impl Form {
         let mut errs = Vec::new();
         let title = self.title.trim();
         if title.is_empty() {
-            errs.push((Field::Title, "写个标题".to_owned()));
+            errs.push((Field::Title, t!("写个标题", "Write a title").to_owned()));
         } else if title.chars().count() > MAX_TITLE {
-            errs.push((Field::Title, format!("标题最多 {MAX_TITLE} 个字")));
+            errs.push((
+                Field::Title,
+                tf!(
+                    "标题最多 {MAX_TITLE} 个字",
+                    "Title is at most {MAX_TITLE} characters"
+                ),
+            ));
         }
         match &self.repo {
             RepoChoice::Unset if !repos.workspace_is_repo => {
-                errs.push((Field::Repo, "选一个仓库，或新建，或不用仓库".to_owned()));
+                errs.push((
+                    Field::Repo,
+                    t!(
+                        "选一个仓库，或新建，或不用仓库",
+                        "Pick a repo, create one, or go without a repo"
+                    )
+                    .to_owned(),
+                ));
             }
             RepoChoice::New { name, .. } => {
                 if let Some(e) = repo_name_problem(name.trim(), repos) {
@@ -130,7 +144,14 @@ impl Form {
             (Field::Acceptance, &self.acceptance),
         ] {
             if run && text.trim().is_empty() {
-                errs.push((field, "直接跑要马上批准，这一项不能空".to_owned()));
+                errs.push((
+                    field,
+                    t!(
+                        "直接跑要马上批准，这一项不能空",
+                        "Run now needs approval right away; this field cannot be empty"
+                    )
+                    .to_owned(),
+                ));
             }
         }
         if !errs.is_empty() {
@@ -159,7 +180,7 @@ impl Form {
 /// pick it instead of making it again).
 fn repo_name_problem(name: &str, repos: &Repos) -> Option<String> {
     if name.is_empty() {
-        return Some("新仓库要个名字".to_owned());
+        return Some(t!("新仓库要个名字", "The new repo needs a name").to_owned());
     }
     let ok_first = name
         .chars()
@@ -169,10 +190,19 @@ fn repo_name_problem(name: &str, repos: &Repos) -> Option<String> {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
     if !ok_first || !ok_rest || name.len() > MAX_REPO_NAME {
-        return Some("仓库名只能用英文字母、数字、. _ -，不能以 . 开头".to_owned());
+        return Some(
+            t!(
+                "仓库名只能用英文字母、数字、. _ -，不能以 . 开头",
+                "Repo names may only use English letters, digits, . _ - and cannot start with ."
+            )
+            .to_owned(),
+        );
     }
     if repos.names.iter().any(|n| n == name) {
-        return Some(format!("已经有 {name} 了：直接在列表里选它"));
+        return Some(tf!(
+            "已经有 {name} 了：直接在列表里选它",
+            "{name} already exists: pick it in the list"
+        ));
     }
     None
 }
