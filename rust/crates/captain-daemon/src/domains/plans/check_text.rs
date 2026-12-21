@@ -1,0 +1,277 @@
+//! The plan checker's texts (#109): its brief, with the split inline so it needs no tool to read
+//! the tree, and the checks and notes around its findings. Moved out of check.rs unchanged.
+
+use std::collections::HashMap;
+
+use captain_core::{CommentField, CommentListParams, CommentThreadState, Core, TaskDep, TaskNode};
+use captain_protocol::{CaptainError, ErrorCode};
+
+use super::check::EarlierFinding;
+use crate::run_control::short_id;
+
+/// A quote must be in its field exactly once: one that is not there would be an orphan from birth
+/// (#161); one that is there twice would point at either.
+pub(super) fn checked_quote(
+    task: &TaskNode,
+    field: CommentField,
+    quote: Option<&str>,
+) -> Result<String, CaptainError> {
+    let name = field.as_str();
+    let id = short_id(&task.task.id);
+    let quote = quote.map(str::trim).unwrap_or_default();
+    if quote.is_empty() {
+        return Err(CaptainError::new(
+            ErrorCode::Validation,
+            format!("--quote is required with --field {name}"),
+        )
+        .with_hint("copy the exact words from that field, or use --field node"));
+    }
+    let text = match field {
+        CommentField::Title => &task.task.title,
+        CommentField::Brief => &task.task.brief,
+        _ => &task.task.acceptance,
+    };
+    let n = text.matches(quote).count();
+    if n > 1 {
+        return Err(CaptainError::new(
+            ErrorCode::Validation,
+            format!("\"{quote}\" appears more than once in the {name} of {id}"),
+        )
+        .with_hint("quote a few more words so it is unique, or use --field node"));
+    }
+    if n == 0 {
+        return Err(CaptainError::new(
+            ErrorCode::Validation,
+            format!("the {name} of {id} does not contain \"{quote}\""),
+        )
+        .with_hint("copy a few words exactly as they appear, or use --field node"));
+    }
+    Ok(quote.to_owned())
+}
+
+/// Findings from earlier checks still open under the task: the next checker must not repeat them.
+pub(super) fn open_findings(c: &Core, task_id: &str) -> Result<Vec<EarlierFinding>, CaptainError> {
+    Ok(c.comment_list(&CommentListParams {
+        root_id: Some(task_id.to_owned()),
+        state: Some(CommentThreadState::Open),
+        ..CommentListParams::default()
+    })?
+    .into_iter()
+    .filter(|t| {
+        t.label.is_some()
+            && t.comments
+                .first()
+                .is_some_and(|c| c.author.starts_with("run:"))
+    })
+    .map(|t| EarlierFinding {
+        task_id: t.task_id,
+        kind: t.label.unwrap_or_default(),
+        body: t
+            .comments
+            .into_iter()
+            .next()
+            .map(|c| c.body)
+            .unwrap_or_default(),
+    })
+    .collect())
+}
+
+pub(super) fn findings_hint(task_id: &str) -> String {
+    format!(
+        "Read them: `capi comment list --root-id {task_id} --state open` (author = the checker run, label = kind)."
+    )
+}
+
+pub(super) fn count(n: u32) -> String {
+    if n == 1 {
+        "1 finding".into()
+    } else {
+        format!("{n} findings")
+    }
+}
+
+pub(super) fn retry_note(n: u32, task_id: &str) -> String {
+    let left = if n == 0 {
+        "It left no findings.".to_owned()
+    } else {
+        format!(
+            "It already left {} (`capi comment list --root-id {}` shows them): do not repeat those.",
+            count(n),
+            short_id(task_id)
+        )
+    };
+    format!(
+        "## Again\n\nAn earlier checker ended without running `capi plan checked`. {left} Finish the review and end with `capi plan checked`."
+    )
+}
+
+/// One node as the checker sees it: id, title, size, model, dependencies, brief, acceptance.
+fn node_block(n: &TaskNode, depth: usize, deps: &[TaskDep], title: &HashMap<&str, &str>) -> String {
+    let after: Vec<String> = deps
+        .iter()
+        .filter(|d| d.blocked_id == n.task.id)
+        .map(|d| {
+            format!(
+                "{} {}",
+                short_id(&d.blocker_id),
+                title
+                    .get(d.blocker_id.as_str())
+                    .copied()
+                    .unwrap_or_default()
+            )
+            .trim()
+            .to_owned()
+        })
+        .collect();
+    let mut facts = vec![n.task.size.map_or_else(
+        || "size: not set".to_owned(),
+        |s| format!("size: {}", s.as_str()),
+    )];
+    if let Some(m) = &n.task.model {
+        facts.push(format!("model: {m}"));
+    }
+    facts.push(if after.is_empty() {
+        "depends on: nothing".into()
+    } else {
+        format!("depends on: {}", after.join("; "))
+    });
+    let indent = "#".repeat((depth + 3).min(6));
+    let or_empty = |s: &str| {
+        let t = s.trim();
+        if t.is_empty() {
+            "(empty)".to_owned()
+        } else {
+            t.to_owned()
+        }
+    };
+    [
+        format!("{indent} {} {}", short_id(&n.task.id), n.task.title),
+        facts.join(" · "),
+        format!("Brief:\n{}", or_empty(&n.task.brief)),
+        format!("Acceptance:\n{}", or_empty(&n.task.acceptance)),
+    ]
+    .join("\n\n")
+}
+
+/// `s.replace(/\s+/g, ' ')`.
+fn squash_ws(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_ws = false;
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            if !in_ws {
+                out.push(' ');
+            }
+            in_ws = true;
+        } else {
+            out.push(ch);
+            in_ws = false;
+        }
+    }
+    out
+}
+
+/// The checker's whole brief: the split inline, so it needs no tool to read the tree.
+#[must_use]
+pub fn checker_brief(
+    root_id: &str,
+    nodes: &[TaskNode],
+    deps: &[TaskDep],
+    parent: Option<&TaskNode>,
+    plain: bool,
+    earlier: &[EarlierFinding],
+    prose: &str,
+) -> String {
+    let title: HashMap<&str, &str> = nodes
+        .iter()
+        .map(|n| (n.task.id.as_str(), n.task.title.as_str()))
+        .collect();
+    let mut depth: HashMap<&str, usize> = HashMap::new();
+    let blocks: Vec<String> = nodes
+        .iter()
+        .map(|n| {
+            let d = if n.task.id == root_id {
+                0
+            } else {
+                let p = n.task.parent_id.as_deref().unwrap_or(root_id);
+                depth.get(p).copied().unwrap_or(0) + 1
+            };
+            depth.insert(n.task.id.as_str(), d);
+            node_block(n, d, deps, &title)
+        })
+        .collect();
+    let root_title = nodes
+        .iter()
+        .find(|n| n.task.id == root_id)
+        .map_or_else(|| short_id(root_id), |n| n.task.title.clone());
+    let look = [
+        "## What to look for",
+        "- missing_work: something the top task needs that no subtask covers (tests, migrations, docs, wiring the pieces together, cleanup).",
+        "- dependency: a subtask that needs another one’s output but could start before it; or a dependency that is not needed and only slows the plan.",
+        "- granularity: a subtask far bigger than its siblings (should be split), or several tiny ones that are really one task.",
+        "- unverifiable: acceptance that is empty, or that nobody could check (\"works well\", \"clean code\"): say what to run or look at instead.",
+        "- parallel: subtasks chained by dependencies that could run at the same time.",
+        "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",
+        "- unclear, too: several numbered acceptance criteria on one line (\"1. … 2. … 3. …\"); ask for each on its own line.",
+        "- order: the prose or a brief says one part comes before another (\"first the API, then the page\", \"after the schema is in\"), but no \"depends on\" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.",
+        if plain {
+            "This work has no repository; you start in its shared folder, which may be empty. Judge the plan from what it says."
+        } else {
+            "You start in the repository the work will happen in. Read code to check the plan against it (what exists, what would also have to change); you cannot change anything here."
+        },
+        "Report only real problems, most important first; at most about ten. A sound split may get none.",
+    ]
+    .join("\n");
+    let report = [
+        "## How to report",
+        "For each problem, run once (the task id is the short id in the heading):",
+        "`capi plan finding <task id> --kind <missing_work|dependency|granularity|unverifiable|parallel|unclear|order> --body \"<what is wrong, and what to change>\"`",
+        "To point at specific words, add `--field <title|brief|acceptance> --quote \"<words copied exactly from that field>\"`. Missing work belongs on the task that should hold it, or on the top task.",
+        "When you are done, run exactly once, even if you found nothing:",
+        "`capi plan checked --summary \"<one or two sentences: is this split ready to run?>\"`",
+    ]
+    .join("\n\n");
+    let parts = [
+        format!("# Check the plan: {root_title}"),
+        "This task was split into subtasks, by a person or by Captain. Agents will run each leaf on its own, in dependency order, knowing only its own brief and acceptance (and a short summary of its parent). Review the split before it runs and leave findings where they apply. You do not change the plan; the person decides what to do with your findings.".to_owned(),
+        parent.map_or_else(String::new, |p| {
+            format!(
+                "## Context: the task above it\n\n{} {}\n\n{}",
+                short_id(&p.task.id),
+                p.task.title,
+                p.task.brief.trim()
+            )
+        }),
+        if prose.trim().is_empty() {
+            String::new()
+        } else {
+            format!(
+                "## The plan's prose\n\nWhat the planner wrote about the approach. It is context for the split, and a promise the split must keep: any order it describes must be a dependency below.\n\n{}",
+                prose.trim()
+            )
+        },
+        format!(
+            "## The split\n\nThe first section is the task being split; the ones below are its subtasks, nested by heading level.\n\n{}",
+            blocks.join("\n\n")
+        ),
+        look,
+        if earlier.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "## Already reported\n\nEarlier checks left these findings, still open (the person has not dealt with them yet). Do not report them again, even in other words; report only what they miss. If one no longer holds because the plan changed, say so in your summary.\n\n{}",
+                earlier
+                    .iter()
+                    .map(|f| format!("- {} [{}] {}", short_id(&f.task_id), f.kind, squash_ws(&f.body)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        },
+        report,
+    ];
+    parts
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
