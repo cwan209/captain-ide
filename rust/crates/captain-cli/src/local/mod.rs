@@ -5,6 +5,7 @@
 pub mod attach;
 pub mod daemon;
 pub mod hook;
+pub mod hook_mcp;
 pub mod mcp;
 pub mod open;
 pub mod tui;

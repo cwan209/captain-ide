@@ -85,6 +85,16 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         let _ = append_line(&dir.join(format!("{event}.jsonl")), &payload.to_string());
     }
     if event == "PreToolUse" {
+        if args.get(1).is_some_and(|a| a == "--user-mcp") {
+            let own: Vec<&str> = args
+                .get(2)
+                .map(|s| s.split(',').filter(|n| !n.is_empty()).collect())
+                .unwrap_or_default();
+            if let Some(out) = super::hook_mcp::output(&payload, &own) {
+                let _ = ctx.out.write_all(out.as_bytes());
+            }
+            return Ok(0);
+        }
         let locked = args.get(1).is_some_and(|a| a == "--sandbox-locked");
         if let Some(out) = pre_tool_use_output(&payload, locked) {
             let _ = ctx.out.write_all(out.as_bytes());

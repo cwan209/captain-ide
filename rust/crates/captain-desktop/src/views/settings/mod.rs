@@ -42,7 +42,7 @@ pub struct Settings {
 /// `(key, label, default)`, in page order. Defaults mirror the daemon's
 /// (`workspace_config.rs`, `browser/mod.rs`, `runs/agent_setup.rs`, `trials/budget.rs`).
 /// A function, not a const: the labels follow the app's language.
-fn keys() -> [(&'static str, &'static str, &'static str); 13] {
+fn keys() -> [(&'static str, &'static str, &'static str); 14] {
     [
         (
             "agents.permissionMode",
@@ -51,8 +51,16 @@ fn keys() -> [(&'static str, &'static str, &'static str); 13] {
         ),
         (
             "agents.loadUserSettings",
-            t!("读你的 Claude 全局设置", "Read your global Claude settings"),
-            t!("否", "No"),
+            t!(
+                "读你的 Claude 设置和 skills",
+                "Your Claude settings and skills"
+            ),
+            t!("是", "Yes"),
+        ),
+        (
+            "agents.userMcp",
+            t!("用你的 MCP 和连接器", "Use your MCP servers and connectors"),
+            t!("是", "Yes"),
         ),
         (
             "git.integration",

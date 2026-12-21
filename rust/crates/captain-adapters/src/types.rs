@@ -115,8 +115,13 @@ pub struct RunPolicy {
     /// MCP servers for this run, secrets filled in. Written to a file only this run reads.
     pub mcp_servers: Option<serde_json::Map<String, Value>>,
     pub mcp_auto_approve: Option<BTreeMap<String, AutoApprove>>,
-    /// Load `~/.claude/settings.json` (hooks, plugins). Off by default.
+    /// Load `~/.claude/settings.json` (hooks, plugins, skills). Off unless `Some(true)`.
     pub load_user_settings: Option<bool>,
+    /// The person's claude.ai connectors load. `None`: Captain only.
+    pub claude_ai_connectors: Option<bool>,
+    /// The person's MCP tools go through `capi hook PreToolUse --user-mcp`: lookups run, writes
+    /// are refused. For roles that never ask, where Claude would refuse every one of them.
+    pub gate_user_mcp: Option<bool>,
     pub max_budget_usd: Option<f64>,
     pub max_turns: Option<u32>,
 }
