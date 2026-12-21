@@ -119,9 +119,9 @@ pub struct RunPolicy {
     pub load_user_settings: Option<bool>,
     /// The person's claude.ai connectors load. `None`: Captain only.
     pub claude_ai_connectors: Option<bool>,
-    /// Every MCP tool runs without asking, through a `PreToolUse` hook: no allow rule matches all
-    /// servers (`mcp__*` matches none, Claude 2.1.353), and a dontAsk role refuses the rest.
-    pub allow_mcp: Option<bool>,
+    /// The person's MCP tools go through `capi hook PreToolUse --user-mcp`: lookups run, writes
+    /// are refused. For roles that never ask, where Claude would refuse every one of them.
+    pub gate_user_mcp: Option<bool>,
     pub max_budget_usd: Option<f64>,
     pub max_turns: Option<u32>,
 }

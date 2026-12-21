@@ -273,11 +273,11 @@ pub fn apply(
         policy.permission_mode = Some(cfg.mode.permission_mode());
     }
     // dontAsk refuses every MCP call no rule allows, so Captain, leaders and verifiers would see
-    // the person's tools and never run one. Connector tools stay gated by the daemon's proxy,
-    // which refuses unapproved tools whatever Claude allows. Auto mode's classifier already lets
-    // them through and keeps judging writes, so workers get no blanket allow.
+    // the person's tools and never run one. A hook lets their lookups through; a write (a mail,
+    // a Drive file) can't be taken back and nobody watches these roles, so it stays refused.
+    // Auto mode's classifier judges a worker's calls, writes included.
     if user_mcp && policy.permission_mode == Some(PermissionMode::DontAsk) {
-        policy.allow_mcp = Some(true);
+        policy.gate_user_mcp = Some(true);
     }
     policy
 }
@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(p.no_user_mcp, Some(false));
         assert_eq!(p.claude_ai_connectors, Some(true));
         assert_eq!(p.allowed_tools.unwrap(), ["Bash", "Skill", "ToolSearch"]);
-        assert_eq!(p.allow_mcp, Some(true));
+        assert_eq!(p.gate_user_mcp, Some(true));
 
         // Auto mode's classifier judges a worker's MCP calls: no blanket allow.
         let p = apply(
@@ -450,7 +450,7 @@ mod tests {
             false,
         );
         assert_eq!(p.no_user_mcp, Some(false));
-        assert_eq!(p.allow_mcp, None);
+        assert_eq!(p.gate_user_mcp, None);
 
         // A trial variant keeps the skills but not the tools that reach outside.
         let p = apply(
@@ -464,7 +464,7 @@ mod tests {
         );
         assert_eq!(p.no_user_mcp, Some(true));
         assert_eq!(p.claude_ai_connectors, Some(false));
-        assert_eq!(p.allow_mcp, None);
+        assert_eq!(p.gate_user_mcp, None);
 
         std::fs::write(
             home.path().join("config.json"),
@@ -486,6 +486,6 @@ mod tests {
         assert_eq!(p.no_user_mcp, Some(true));
         assert_eq!(p.claude_ai_connectors, Some(false));
         assert_eq!(p.allowed_tools.unwrap(), ["Bash"]);
-        assert_eq!(p.allow_mcp, None);
+        assert_eq!(p.gate_user_mcp, None);
     }
 }

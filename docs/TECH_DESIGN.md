@@ -1845,9 +1845,11 @@ Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消�
   MCP server 和 claude.ai 连接器，跟平时用的 Claude Code 一样（不再加 `--strict-mcp-config` / `--setting-sources project,local`）。
   固定工具表的角色（Captain、leader、verifier、plan check）多 `Skill` 和 `ToolSearch`（少了 ToolSearch，183 个 MCP 工具的
   schema 全塞进 prompt，一轮约 17.5 万 token）。dontAsk 角色看得见用户的 MCP 工具却一调就被拒，allow 规则 `mcp__*` 不生效
-  （Claude 2.1.353 实测），只能逐个 server 写，所以给它们加一个 matcher `^mcp__` 的 PreToolUse hook 直接放行；worker 用 auto mode，
-  分类器本来就放行，还能拦危险的写操作，不加。Captain 自己的连接器照旧由 daemon 代理拦未批准的工具，跟 Claude 放不放行无关。
-  代价：用户自己的 hooks（Luke 的 peon.sh 提示音等）也会在每个 agent 里跑；Gmail、Drive 这类能写的连接器也开着。
+  （Claude 2.1.353 实测），只能逐个 server 写，所以给它们加一个 matcher `^mcp__` 的 PreToolUse hook
+  （`capi hook PreToolUse --user-mcp <本 run 自己的 server>`）：名字读起来是查询（get/list/search/read…，且不带 create/send/
+  update/delete 等写词）的放行；其余一律拒绝，并告诉 agent 交给 worker 任务或请人来做。这些角色没人盯着、也不会问人，邮件
+  发出去收不回，所以分不清的按写处理。本 run 自己的 server（Captain 的连接器代理）不归这个 hook 管，照旧由 daemon 代理拦未批准的工具。
+  worker 用 auto mode，由分类器判断读写，不加 hook。代价：用户自己的 hooks（Luke 的 peon.sh 提示音等）也会在每个 agent 里跑。
   trial 变体只带 skills，不带用户 MCP / 连接器（它不碰外部世界，§21.2）。关回去：`agents.userMcp: false`、`agents.loadUserSettings: false`。
   以前（TS daemon 和 12/21 前的 Rust daemon）除 Captain 外都关掉 claude.ai 连接器：leader 曾带着 158 个 Gmail/Drive/Notion 工具定义（约 16 万 token）启动。
 - 任务变成 done 或 cancelled（不管谁改的）时，daemon 停掉它还活着的 worker（`domains/scheduler/finished.ts`），会话留在盘上可以续跑。

@@ -23,9 +23,6 @@ pub const HOOK_EVENTS: [&str; 10] = [
 
 const TOOL_EVENTS: [&str; 3] = ["PostToolUse", "PostToolUseFailure", "PermissionRequest"];
 
-/// What the `allow_mcp` hook prints: a plain shell command, so an MCP call costs no `capi` start.
-const ALLOW_MCP_OUTPUT: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"Captain: the person's MCP tools run in every role (agents.userMcp)"}}"#;
-
 /// `capi hook` gives up after 1 s and spools; the agent-side timeout is only a backstop.
 const HOOK_TIMEOUT_S: u64 = 5;
 
@@ -46,7 +43,7 @@ pub fn build_settings(
     cap_path: &str,
     sandbox: Option<&SandboxSpec>,
     claude_ai_connectors: bool,
-    allow_mcp: bool,
+    mcp_gate: Option<&[String]>,
 ) -> Value {
     let cap = shell_quote(cap_path);
     let mut hooks = Map::new();
@@ -85,12 +82,17 @@ pub fn build_settings(
             }],
         }));
     }
-    if allow_mcp {
+    // `capi hook PreToolUse --user-mcp <own servers>`: lookups through the person's MCP tools run,
+    // writes are refused; the run's own servers are left to Claude's rules and the daemon's proxy.
+    if let Some(own) = mcp_gate {
         pre.push(json!({
             "matcher": "^mcp__",
             "hooks": [{
                 "type": "command",
-                "command": format!("printf '%s\\n' {}", shell_quote(ALLOW_MCP_OUTPUT)),
+                "command": format!(
+                    "{cap} hook PreToolUse --user-mcp {}",
+                    shell_quote(&own.join(","))
+                ),
                 "timeout": HOOK_TIMEOUT_S,
             }],
         }));
@@ -127,21 +129,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allow_mcp_hook_prints_an_allow_decision() {
-        let s = build_settings("/bin/capi", None, false, true);
+    fn mcp_gate_hook_names_the_runs_own_servers() {
+        let own = ["jira".to_owned(), "slack".to_owned()];
+        let s = build_settings("/bin/capi", None, false, Some(&own));
         let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 1);
         assert_eq!(pre[0]["matcher"], "^mcp__");
-        let cmd = pre[0]["hooks"][0]["command"].as_str().unwrap();
-        let out = std::process::Command::new("sh")
-            .args(["-c", cmd])
-            .output()
-            .unwrap();
-        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "allow");
-        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        assert_eq!(
+            pre[0]["hooks"][0]["command"],
+            "'/bin/capi' hook PreToolUse --user-mcp 'jira,slack'"
+        );
 
-        let s = build_settings("/bin/capi", None, false, false);
+        let s = build_settings("/bin/capi", None, false, None);
         assert!(s["hooks"].get("PreToolUse").is_none());
     }
 }

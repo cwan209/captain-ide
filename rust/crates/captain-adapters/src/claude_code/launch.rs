@@ -256,11 +256,12 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         s
     });
 
+    let own: Vec<String> = mcp_servers.keys().cloned().collect();
     let settings = build_settings(
         &spec.cap_path,
         sandbox.as_ref(),
         claude_ai_connectors(spec),
-        p.allow_mcp == Some(true),
+        (p.gate_user_mcp == Some(true)).then_some(own.as_slice()),
     );
     let mut setup_files = vec![SetupFile {
         path: settings_path,
