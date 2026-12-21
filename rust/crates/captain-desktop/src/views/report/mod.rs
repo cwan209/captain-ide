@@ -4,6 +4,7 @@
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod chart;
+pub mod costs;
 pub mod fmt;
 pub mod ledger;
 pub mod model;

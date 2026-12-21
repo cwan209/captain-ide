@@ -91,6 +91,61 @@ pub struct Run {
     pub totals: Totals,
     pub segments: Vec<Segment>,
     pub segments_merged: u64,
+    /// 1.34.0: the session's first model call.
+    pub startup: Option<Startup>,
+    pub rewarm: Option<Rewarm>,
+    /// 1.35.0: the opening prompt in parts.
+    pub context: Option<Context>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Startup {
+    pub tokens: Tokens,
+    pub cost_usd: Option<f64>,
+    pub warm: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rewarm {
+    pub calls: u64,
+    pub tokens: u64,
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ContextPart {
+    pub kind: String,
+    pub name: String,
+    pub tokens: u64,
+    pub start_usd: Option<f64>,
+    pub carry_usd: Option<f64>,
+    pub used: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Context {
+    pub tokens: u64,
+    pub parts: Vec<ContextPart>,
+    pub unused_usd: Option<f64>,
+    pub skills_listed: Vec<String>,
+    pub skills_used: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoleCost {
+    pub role: String,
+    pub plan_check: bool,
+    pub runs: u64,
+    pub tokens: Tokens,
+    pub cost_usd: f64,
+    pub cost_is_estimate: bool,
+    pub startup_usd: f64,
+    pub rewarm_usd: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -128,6 +183,9 @@ pub struct Report {
     pub tasks: Vec<Task>,
     pub runs: Vec<Run>,
     pub hints: Vec<Hint>,
+    /// 1.34.0: the tree's plan checks, kept out of `runs`.
+    pub planning: Option<Totals>,
+    pub by_role: Vec<RoleCost>,
 }
 
 impl Report {
