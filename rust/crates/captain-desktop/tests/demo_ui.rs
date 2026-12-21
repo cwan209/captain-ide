@@ -56,9 +56,14 @@ fn selecting_plan_text_comments_and_highlights_it(cx: &mut TestAppContext) {
         window.pointer_move(to, Some(MouseButton::Left), cx);
         window.pointer_up(to, MouseButton::Left, cx);
         assert_eq!(text.read(cx).selected_source_range(), Some(quote.clone()));
-        window.click("plan-draft", cx);
+    })
+    .unwrap();
+    // The selection is reported after the frame; the comment box then opens at the words.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-pop-input", cx);
         window.input("为什么是 3 次？", cx);
-        window.click("plan-submit", cx);
+        window.click("plan-pop-send", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -80,9 +85,16 @@ fn commenting_without_a_selection_says_what_to_do(cx: &mut TestAppContext) {
     let (handle, _) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("plan-draft", cx);
-        window.input("x", cx);
-        window.click("plan-submit", cx);
+        window.right_click("plan-doc", cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("c", cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
         let notice = window
             .find("plan-notice")
             .label()

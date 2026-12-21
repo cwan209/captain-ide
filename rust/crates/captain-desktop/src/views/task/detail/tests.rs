@@ -119,3 +119,12 @@ fn deps_wave_run_cost_and_text() {
     d.nodes[0].wave = Some(0);
     assert!(!detail(&d, get(&d, "t_1")).meta.contains("批次"));
 }
+
+#[test]
+fn long_texts_fold() {
+    assert!(!is_long("做这个", 4));
+    assert!(is_long("a\nb\nc\nd\ne", 4));
+    assert!(is_long(&"字".repeat(80), 4));
+    assert_eq!(folded("a\nb\nc\nd\ne", 4), "a\nb\nc\nd…");
+    assert_eq!(folded(&"字".repeat(80), 4).chars().count(), 73);
+}

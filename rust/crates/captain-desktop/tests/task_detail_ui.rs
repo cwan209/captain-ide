@@ -1,5 +1,5 @@
 //! Headless tests of the task page's detail panel (Luke 12/21): one summary line, a verdict line
-//! that says who judged, and task names that open their page.
+//! that says who judged, task names that open their page, and a long brief folded behind 展开.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -74,4 +74,20 @@ fn a_task_it_waits_for_opens_on_a_click(cx: &mut TestAppContext) {
     // And back: t_a's panel names t_b as waiting on it.
     app.window(cx, |w, cx| w.click("detail-holds-t_b", cx));
     assert_eq!(app.route(cx), Route::task("t_b"));
+}
+
+#[gpui_kit::test]
+fn a_long_brief_folds(cx: &mut TestAppContext) {
+    let app = support::open(cx, data());
+    app.go(cx, Route::task("t_b"));
+    let folded = app.window(cx, |w, _| {
+        assert_eq!(w.find("detail-brief-toggle").label(), Some("展开 ▾"));
+        w.find("detail-brief").bounds().size.height
+    });
+    app.window(cx, |w, cx| w.click("detail-brief-toggle", cx));
+    let open = app.window(cx, |w, _| {
+        assert_eq!(w.find("detail-brief-toggle").label(), Some("收起 ▴"));
+        w.find("detail-brief").bounds().size.height
+    });
+    assert!(open > folded, "{open:?} > {folded:?}");
 }

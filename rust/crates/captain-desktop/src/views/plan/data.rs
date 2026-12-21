@@ -341,7 +341,12 @@ impl PlanData {
                     if r.purpose.as_deref() == Some("plan_check") {
                         t!("计划检查", "Plan check").into()
                     } else {
-                        r.role.clone()
+                        match r.role.as_str() {
+                            // The tree's leader plans drafts and answers their comments.
+                            "leader" => t!("负责人", "Leader").into(),
+                            "worker" => t!("执行者", "Worker").into(),
+                            other => other.to_owned(),
+                        }
                     }
                 },
             );

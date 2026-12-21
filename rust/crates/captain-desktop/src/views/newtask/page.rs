@@ -50,7 +50,7 @@ impl NewTaskPage {
         let brief = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
-                .placeholder(t!("brief：背景、范围、怎么做（先做计划时可以留空，交给 Captain 拆）", "brief: background, scope, approach (may be left empty when planning first; Captain splits it)"))
+                .placeholder(t!("brief：背景、范围、怎么做（先做计划时可以留空，交给 leader 拆）", "brief: background, scope, approach (may be left empty when planning first; the leader splits it)"))
         });
         let acceptance = cx.new(|cx| {
             TextareaState::new(window, cx)
