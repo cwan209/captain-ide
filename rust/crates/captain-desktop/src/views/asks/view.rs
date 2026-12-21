@@ -312,23 +312,16 @@ impl Cards {
                 h_flex()
                     .gap_2()
                     .child(div().text_color(edge.hsla(cx)).child(c.kind.label()))
+                    // #658: a long path pushed the key hint past the card's edge at 1440 px.
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_color(Tone::Muted.hsla(cx))
                             .child(path.join(" › ")),
                     )
-                    .when(current && keys, |h| {
-                        h.child(
-                            div()
-                                .id(SharedString::from(format!("ask-{id}-current")))
-                                .test_support()
-                                .aria_label("按键作用在这张卡")
-                                .text_xs()
-                                .text_color(Tone::Muted.hsla(cx))
-                                .child("⌨ 按键作用在这张卡 · ] 换下一张"),
-                        )
-                    }),
+                    .when(current && keys, |h| h.child(key_hint(&id, cx))),
             )
             .child(
                 v_flex()
@@ -393,4 +386,16 @@ impl Focusable for Cards {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// Says the keys act on this card. It keeps its width; the path beside it gives way.
+fn key_hint(id: &str, cx: &mut Context<Cards>) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!("ask-{id}-current")))
+        .test_support()
+        .aria_label("按键作用在这张卡")
+        .flex_none()
+        .text_xs()
+        .text_color(Tone::Muted.hsla(cx))
+        .child("⌨ 按键作用在这张卡 · ] 换下一张")
 }

@@ -11,7 +11,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Entity, ScrollHandle, SharedString, Subscription, TestSupportExt as _, Window,
-    base::text::TextView, div,
+    base::MarkdownExtensions, base::text::TextView, div,
 };
 use serde_json::json;
 
@@ -162,7 +162,11 @@ impl CaptainPanel {
                     div()
                         .text_sm()
                         .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
-                        .child(TextView::new(md)),
+                        // Chat is plain words, not HTML: `<n>` must show as written (#658).
+                        .child(
+                            TextView::new(md)
+                                .markdown_extensions(MarkdownExtensions::default().raw_html(false)),
+                        ),
                 )
         });
         v_flex()
