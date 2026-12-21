@@ -37,6 +37,8 @@ pub struct Sidebar {
     unseen: Unseen,
     /// How the last menu pick went: the text, and whether it failed.
     notice: Option<(String, bool)>,
+    /// The task row under the pointer: only it shows its cost.
+    hovered: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -64,6 +66,7 @@ impl Sidebar {
             rows: Rows::default(),
             unseen,
             notice: None,
+            hovered: None,
             _subs: subs,
         }
     }
@@ -191,8 +194,8 @@ impl Sidebar {
     }
 
     /// What the task page's own tree list used to show after a title (Luke 12/21: one tree, here).
-    fn meta(d: &Data, n: &Node, cx: &App) -> Option<AnyElement> {
-        let meta = rows::meta(d, n);
+    fn meta(d: &Data, n: &Node, hovered: bool, cx: &App) -> Option<AnyElement> {
+        let meta = rows::meta(d, n, hovered);
         (!meta.is_empty()).then(|| {
             let text = meta.join(" · ");
             div()
@@ -207,6 +210,31 @@ impl Sidebar {
         })
     }
 
+    /// The disclosure triangle: folds the task's tree without leaving the page.
+    fn triangle(id: &str, open: bool, kids: bool, cx: &Context<Self>) -> impl IntoElement {
+        let fold_id = id.to_owned();
+        div()
+            .id(SharedString::from(format!("fold-{id}")))
+            .test_support()
+            .aria_label(if open {
+                t!("收起", "Collapse")
+            } else {
+                t!("展开", "Expand")
+            })
+            .w(px(12.))
+            .text_color(Tone::Muted.hsla(cx))
+            .when(kids, |t| {
+                t.child(if open { "▾" } else { "▸" }).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let store = this.store.read(cx);
+                        this.rows.toggle(store.data(), &fold_id);
+                        cx.notify();
+                    },
+                ))
+            })
+    }
+
     fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let store = self.store.read(cx);
         let d = store.data();
@@ -215,7 +243,6 @@ impl Sidebar {
             let n = row.node;
             let status = Status::of(d, n);
             let id = n.id.clone();
-            let fold_id = id.clone();
             let open_id = id.clone();
             let mut line = h_flex()
                 .id(SharedString::from(format!("task-{id}")))
@@ -242,25 +269,7 @@ impl Sidebar {
             if current == Some(id.as_str()) {
                 line = line.bg(Tone::Selected.hsla(cx));
             }
-            let triangle = div()
-                .id(SharedString::from(format!("fold-{id}")))
-                .test_support()
-                .aria_label(if row.open {
-                    t!("收起", "Collapse")
-                } else {
-                    t!("展开", "Expand")
-                })
-                .w(px(12.))
-                .text_color(Tone::Muted.hsla(cx))
-                .when(row.has_children, |t| {
-                    t.child(if row.open { "▾" } else { "▸" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            let store = this.store.read(cx);
-                            this.rows.toggle(store.data(), &fold_id);
-                            cx.notify();
-                        }))
-                });
+            let triangle = Self::triangle(&id, row.open, row.has_children, cx);
             line = line
                 .child(triangle)
                 .child(
@@ -270,7 +279,18 @@ impl Sidebar {
                         .child(status.shape()),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(n.title.clone()));
-            line = line.children(Self::meta(d, n, cx));
+            let hovered = self.hovered.as_deref() == Some(id.as_str());
+            let hover_id = id.clone();
+            line = line
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if *over {
+                        this.hovered = Some(hover_id.clone());
+                    } else if this.hovered.as_deref() == Some(hover_id.as_str()) {
+                        this.hovered = None;
+                    }
+                    cx.notify();
+                }))
+                .children(Self::meta(d, n, hovered, cx));
             if self.unseen.is_new(&id) {
                 line = line.child(
                     div()
