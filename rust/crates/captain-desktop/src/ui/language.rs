@@ -94,6 +94,16 @@ pub fn save(file: &Path, language: Language) {
     }
 }
 
+/// "3 个文件" / "3 files" / "1 file".
+#[must_use]
+pub fn files(n: u64) -> String {
+    if n == 1 {
+        crate::tf!("{n} 个文件", "{n} file")
+    } else {
+        crate::tf!("{n} 个文件", "{n} files")
+    }
+}
+
 /// The app's own words in both languages: `t!("新任务", "New task")` is a `&'static str`.
 #[macro_export]
 macro_rules! t {
