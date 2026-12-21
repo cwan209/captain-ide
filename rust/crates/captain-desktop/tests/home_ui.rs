@@ -313,3 +313,60 @@ fn a_long_captain_message_gets_its_whole_height(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn captain_news_during_a_history_read_is_read_again(cx: &mut TestAppContext) {
+    // #844: two reads in flight could land out of order and hide Captain's newest reply.
+    let app = support::open(cx, support::sample());
+    let item = |kind: &str, body: &str| {
+        serde_json::json!({"id": "m_1", "runId": "r_1", "turnId": "t", "origin": "user",
+            "kind": kind, "body": body, "ok": null, "createdAt": "2026-12-20T00:00:00Z"})
+    };
+    let before = serde_json::json!({"nextCursor": null, "items": [item("user_text", "在吗")]});
+    let after = serde_json::json!({"nextCursor": null, "items": [
+        item("user_text", "在吗"),
+        item("assistant_text", "在，刚看完。"),
+    ]});
+    let mut reads = 0;
+    let history = |cx: &mut TestAppContext| {
+        app.calls(cx)
+            .iter()
+            .filter(|c| c.method == "captain.history")
+            .count()
+    };
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                if m != "captain.history" {
+                    return Ok(serde_json::json!({}));
+                }
+                reads += 1;
+                Ok(if reads == 1 {
+                    before.clone()
+                } else {
+                    after.clone()
+                })
+            });
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    // More news before the first read has landed.
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 2);
+            s.set_data(d, cx);
+        });
+    });
+    assert_eq!(history(cx), 1, "one read at a time");
+    cx.run_until_parked();
+    assert_eq!(history(cx), 2, "the news during the read is read again");
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("captain-msg-1").label(),
+            Some("Captain：在，刚看完。")
+        );
+    });
+}

@@ -45,6 +45,9 @@ pub struct CaptainPanel {
     chat: Vec<(Line, Entity<TextViewState>)>,
     /// The store's count of Captain events the conversation was last read at.
     chat_at: Option<u64>,
+    /// The news count a `captain.history` read on its way was asked at; news meanwhile is read
+    /// again after it (#844).
+    chat_reading: Option<u64>,
     scroll: ScrollHandle,
     /// Keep the newest message in view; off once the person scrolls up to read, and a reply
     /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
@@ -109,6 +112,7 @@ impl CaptainPanel {
             terminal: false,
             chat: Vec::new(),
             chat_at: None,
+            chat_reading: None,
             scroll: ScrollHandle::new(),
             follow: true,
             pending: None,
@@ -139,15 +143,29 @@ impl CaptainPanel {
             return;
         }
         self.chat_at = Some(at);
+        // One read at a time: two in flight could land out of order, and an older page without
+        // Captain's newest reply then replaced the newer one until the next news (#844). A read
+        // that ends sees `chat_at` moved and reads again.
+        if self.chat_reading.is_some() {
+            return;
+        }
+        self.chat_reading = Some(at);
         let params = json!({"limit": 100});
         let task =
             self.store
                 .read(cx)
                 .call("captain.history", &params, &CallOptions::default(), cx);
         cx.spawn(async move |this, cx| {
-            // A failed read keeps the last conversation: the terminal view has it all anyway.
-            let Ok(page) = task.await else { return };
+            let reply = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.chat_reading = None;
+                // News arrived during the read: this page may predate it.
+                if this.chat_at != Some(at) {
+                    this.chat_at = None;
+                    this.sync_chat(cx);
+                }
+                // A failed read keeps the last conversation: the terminal view has it all anyway.
+                let Ok(page) = reply else { return };
                 let before = this.chat.len();
                 let mut old = std::mem::take(&mut this.chat).into_iter();
                 let mut pending = this.pending.take();
