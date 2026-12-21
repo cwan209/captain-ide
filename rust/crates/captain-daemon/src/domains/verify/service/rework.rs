@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use captain_adapters::Origin;
-use captain_core::{RunState, TaskIntent};
+use captain_core::{ReadEventsParams, RunState, TaskIntent};
 use captain_protocol::CaptainError;
 
-use super::{Flight, Verify};
+use super::{Flight, Panel, Verify};
 use crate::run_control::short_id;
 
 impl Verify {
@@ -52,16 +52,21 @@ impl Verify {
     /// typed a line just as the worker ran `capi task set --intent verify`; the line was noted
     /// while the task was still todo, the worker acted on it during the check, and the verdict
     /// was voided with a card to the person.
+    ///
+    /// Also when the worker had a turn during the check (#670): someone gave it more work (a new
+    /// brief, a message from its leader), it committed while the verifier ran, then went idle again
+    /// before the verdict came.
     pub(super) async fn worker_still_working(
         &self,
         task_id: &str,
-        started: Instant,
+        flight: &Panel,
     ) -> Result<bool, CaptainError> {
         let spoke = self.lock().spoke.get(task_id).copied();
-        let busy = self
-            .worker_of(task_id)?
-            .is_some_and(|w| matches!(w.state, RunState::Working | RunState::WaitingPermission))
-            || spoke.is_some_and(|t| spoke_near(t, started));
+        let worker = self.worker_of(task_id)?;
+        let busy = worker.as_ref().is_some_and(|w| {
+            matches!(w.state, RunState::Working | RunState::WaitingPermission)
+                || self.turned_since(&w.id, flight.seq)
+        }) || spoke.is_some_and(|t| spoke_near(t, flight.started));
         if busy {
             self.back_to_worker(
                 task_id,
@@ -70,6 +75,34 @@ impl Verify {
             .await?;
         }
         Ok(busy)
+    }
+
+    /// The event log's head, kept when a check starts.
+    pub(super) fn log_head(&self) -> i64 {
+        self.store
+            .query(captain_core::Core::last_seq)
+            .unwrap_or(i64::MAX)
+    }
+
+    /// Whether `run` started a turn after event `seq` (the end of the turn that handed the task
+    /// over is no new turn).
+    fn turned_since(&self, run: &str, seq: i64) -> bool {
+        let p = ReadEventsParams {
+            since: seq,
+            limit: Some(1000),
+            entity: Some("run".into()),
+            entity_id: Some(run.to_owned()),
+            ..ReadEventsParams::default()
+        };
+        self.store.query(|c| c.read_events(&p)).is_ok_and(|evs| {
+            evs.iter().any(|e| {
+                e.payload
+                    .get("after")
+                    .and_then(|a| a.get("state"))
+                    .and_then(|s| s.as_str())
+                    == Some("working")
+            })
+        })
     }
 
     async fn back_to_worker(&self, task_id: &str, why: &str) -> Result<(), CaptainError> {
@@ -110,6 +143,45 @@ fn spoke_near(spoke: Instant, started: Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{Harness, live_run};
+    use captain_core::RunRole;
+
+    /// #670: the worker took a new brief, committed during the check and went idle before the
+    /// verdict; only its new turn tells its change from the verifier's.
+    #[tokio::test]
+    async fn a_new_worker_turn_during_the_check_is_seen_but_the_handover_turn_end_is_not() {
+        let h = Harness::new(true).await;
+        let task = h
+            .ok(
+                "task.create",
+                serde_json::json!({"title": "t", "brief": "b"}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let run = live_run(&h.store, Some(&task), RunRole::Worker).id;
+        let to = |state: &str| {
+            let p: captain_core::domains::runs::TransitionParams = serde_json::from_value(
+                serde_json::json!({"id": run, "to": state, "confidence": "certain", "signal": "hook"}),
+            )
+            .unwrap();
+            h.store
+                .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+                .unwrap();
+        };
+        to("working");
+        let v = &h.domains.verify;
+        let seq = h.store.query(captain_core::Core::last_seq).unwrap();
+        to("idle");
+        assert!(
+            !v.turned_since(&run, seq),
+            "the handover turn ending is no new turn"
+        );
+        to("working");
+        to("idle");
+        assert!(v.turned_since(&run, seq));
+    }
 
     #[test]
     fn words_just_before_or_during_the_check_count() {
