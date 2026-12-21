@@ -1,0 +1,288 @@
+//! The comment popover. Selecting words in the plan opens a comment box right at the words, and
+//! clicking highlighted words opens their thread there, with Captain's replies under the person's
+//! comment (Luke 12/21: "select, then the comment box pops up, not commenting at the side; the
+//! agent's answers go under mine, like a thread").
+
+use std::ops::Range;
+
+use gpui_kit::component::input::Input;
+use gpui_kit::component::text::CaretAffinity;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, Context, KeyDownEvent, MouseUpEvent, Pixels, Point, SharedString,
+    TestSupportExt as _, Window, anchored, deferred, div, point, px,
+};
+
+use super::actions::toggle_resolved;
+use super::anchor::{highlights, quote_at};
+use super::comments::Draft;
+use super::model::{Card, cards};
+use super::page::PlanPage;
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// What the popover shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pop {
+    /// A new comment on these PLAN.md source bytes.
+    New(Range<usize>),
+    /// A thread: its comments in order and a reply box.
+    Thread(String),
+}
+
+/// A press that moved less than this is a click, not a drag that selects.
+const CLICK_SLOP: f32 = 4.;
+
+impl PlanPage {
+    /// Opens the comment box at the selected words (`range` in source bytes), or says why it can't.
+    pub(super) fn open_new(
+        &mut self,
+        range: Range<usize>,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let can = self
+            .data
+            .doc
+            .as_ref()
+            .is_some_and(|d| quote_at(&self.data, d, range.clone()).is_some());
+        if !can {
+            self.notice = Some((
+                t!(
+                    "标题和任务信息行不能评论，选计划正文或任务说明里的文字",
+                    "Headings and task fact lines can't be commented; select words in the plan or a task's text"
+                )
+                .to_owned(),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
+        self.pending = Some(range.clone());
+        self.show_pop(Pop::New(range), Draft::Comment, at, window, cx);
+    }
+
+    /// Opens a thread where its words are, or at `at` when they are not on screen.
+    pub(super) fn open_thread(
+        &mut self,
+        id: String,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_pop(Pop::Thread(id.clone()), Draft::Reply(id), at, window, cx);
+    }
+
+    fn show_pop(
+        &mut self,
+        pop: Pop,
+        d: Draft,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pop.as_ref() != Some(&pop) {
+            self.pop_input
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.pop = Some(pop);
+        self.pop_at = at;
+        self.drafting = d;
+        self.notice = None;
+        self.pop_input.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn close_pop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pop.take().is_some() {
+            self.drafting = Draft::Comment;
+            self.pop_input
+                .update(cx, |s, cx| s.set_value("", window, cx));
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// The open thread whose highlighted words hold this source offset.
+    fn thread_at(&self, offset: usize) -> Option<String> {
+        let doc = self.data.doc.as_ref()?;
+        highlights(&self.data, doc)
+            .into_iter()
+            .find(|(_, r)| r.start <= offset && offset <= r.end)
+            .map(|(id, _)| id)
+    }
+
+    /// A plain click (no drag, not a double click) on highlighted words opens their thread.
+    pub(super) fn doc_up(
+        &mut self,
+        ev: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pressed = self.down_at.take();
+        let moved = pressed.is_none_or(|p| {
+            let (dx, dy) = (p.x - ev.position.x, p.y - ev.position.y);
+            dx.abs() > px(CLICK_SLOP) || dy.abs() > px(CLICK_SLOP)
+        });
+        if moved || ev.click_count > 1 {
+            return;
+        }
+        let hit = self.doc.read(cx).source_offset_for_point(ev.position);
+        let thread = hit.and_then(|h| self.thread_at(self.labels.to_source(h.offset())));
+        if let Some(id) = thread {
+            self.open_thread(id, Some(ev.position), window, cx);
+        }
+    }
+
+    /// Under the end of the words, so the box never covers what it is about.
+    fn pop_point(&self, cx: &Context<Self>) -> Point<Pixels> {
+        let end = match &self.pop {
+            Some(Pop::New(r)) => Some(r.end),
+            Some(Pop::Thread(id)) => cards(&self.data)
+                .into_iter()
+                .find(|c| &c.id == id)
+                .and_then(|c| c.range)
+                .map(|r| r.end),
+            None => None,
+        };
+        let doc = self.doc.read(cx);
+        end.and_then(|e| {
+            doc.bounds_for_source_offset(self.labels.to_shown(e), CaretAffinity::Upstream)
+        })
+        .map(|b| point(b.left(), b.bottom() + px(6.)))
+        .or(self.pop_at)
+        .unwrap_or_else(|| doc.bounds().origin + point(px(24.), px(24.)))
+    }
+
+    pub(super) fn popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pop = self.pop.clone()?;
+        let card = match &pop {
+            Pop::Thread(id) => Some(cards(&self.data).into_iter().find(|c| &c.id == id)?),
+            Pop::New(_) => None,
+        };
+        let at = self.pop_point(cx);
+        let quote = match (&pop, &card) {
+            (_, Some(c)) => c.quote.clone(),
+            (Pop::New(r), None) => self
+                .data
+                .doc
+                .as_ref()
+                .and_then(|d| d.markdown.get(r.clone()))
+                .unwrap_or_default()
+                .to_owned(),
+            _ => String::new(),
+        };
+        let body = v_flex()
+            .id("plan-pop")
+            .test_support()
+            .aria_label(t!("评论", "Comment"))
+            .occlude()
+            .w(px(360.))
+            .max_h(px(420.))
+            .p_3()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(Tone::Border.hsla(cx))
+            .bg(Tone::Surface.hsla(cx))
+            .shadow_lg()
+            .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    p.close_pop(window, cx);
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|p, _, window, cx| p.close_pop(window, cx)))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .line_clamp(2)
+                    .child(tf!("「{}」", "“{}”", quote.trim())),
+            )
+            .children(card.as_ref().map(|c| Self::comments(c, cx)))
+            .child(Input::new(&self.pop_input).id("plan-pop-input"))
+            .child(self.pop_buttons(card.as_ref(), cx))
+            .children(self.notice_line(cx));
+        Some(
+            deferred(
+                anchored()
+                    .position(at)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(body),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+
+    /// The thread's comments, oldest first: the person's, then Captain's and the agents' replies.
+    fn comments(c: &Card, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = Tone::Muted.hsla(cx);
+        v_flex()
+            .id("plan-pop-thread")
+            .flex_shrink(1.)
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_2()
+            .when(c.resolved, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(t!("已解决", "Resolved")),
+                )
+            })
+            .children(c.comments.iter().enumerate().map(|(i, (who, text))| {
+                v_flex()
+                    .id(SharedString::from(format!("plan-pop-comment-{i}")))
+                    .test_support()
+                    .aria_label(SharedString::from(tf!("{who}：{text}", "{who}: {text}")))
+                    .when(i > 0, |d| {
+                        d.pl_3().border_l_2().border_color(Tone::Border.hsla(cx))
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(who.clone()),
+                    )
+                    .child(div().text_sm().child(text.clone()))
+            }))
+    }
+
+    fn pop_buttons(&self, card: Option<&Card>, cx: &mut Context<Self>) -> impl IntoElement {
+        let send = if card.is_some() {
+            t!("回复", "Reply")
+        } else {
+            t!("评论", "Comment")
+        };
+        let thread = card.and_then(|c| self.data.threads.iter().find(|t| t.id == c.id).cloned());
+        h_flex()
+            .gap_2()
+            .child(
+                parts::primary("plan-pop-send", send)
+                    .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
+            )
+            .children(thread.map(|t| {
+                let label = if t.resolved() {
+                    t!("重新打开", "Reopen")
+                } else {
+                    t!("解决", "Resolve")
+                };
+                parts::secondary("plan-pop-resolve", label).on_click(cx.listener(
+                    move |p, _, window, cx| {
+                        p.run(toggle_resolved(&t), cx);
+                        p.close_pop(window, cx);
+                    },
+                ))
+            }))
+            .child(
+                parts::secondary("plan-pop-close", t!("取消", "Cancel"))
+                    .on_click(cx.listener(|p, _, window, cx| p.close_pop(window, cx))),
+            )
+    }
+}
