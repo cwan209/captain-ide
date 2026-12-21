@@ -22,6 +22,7 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::Call;
+use crate::{t, tf};
 use captain_client::CallOptions;
 
 /// What the right side shows.
@@ -152,7 +153,13 @@ impl CodeView {
                         state: cx.new(|cx| DiffState::new(files, cx).with_mode(mode)),
                     },
                     Ok(Err(e)) => Shown::Error(
-                        format!("diff 读不懂：第 {} 行 {}", e.line(), e.message()).into(),
+                        tf!(
+                            "diff 读不懂：第 {} 行 {}",
+                            "Could not read the diff: line {} {}",
+                            e.line(),
+                            e.message()
+                        )
+                        .into(),
                     ),
                     Err(e) => Shown::Error(e.body.message.into()),
                 };
@@ -219,7 +226,10 @@ impl CodeView {
                             format!("{} ", status.letter())
                         };
                         let meta = if overlap {
-                            format!("{counts} · 两个子任务都改了")
+                            tf!(
+                                "{counts} · 两个子任务都改了",
+                                "{counts} · both subtasks changed it"
+                            )
                         } else {
                             counts
                         };
@@ -231,7 +241,10 @@ impl CodeView {
                         files,
                     } => (
                         format!("⏳ {title}"),
-                        format!("还没合并 · {files} 个文件"),
+                        tf!(
+                            "还没合并 · {files} 个文件",
+                            "Not merged yet · {files} files"
+                        ),
                         None,
                         Some(task_id),
                     ),
@@ -272,7 +285,7 @@ impl CodeView {
         });
         let note = match self.state.error(&self.task_id) {
             Some(e) => Some(e.to_owned()),
-            None if plain => Some("这个任务不用仓库，没有 diff：下面是它目录里的文件".to_owned()),
+            None if plain => Some(no_repo_note()),
             None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
         };
         v_flex()
@@ -318,7 +331,7 @@ impl CodeView {
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
-                .child("在左边选一个文件")
+                .child(t!("在左边选一个文件", "Pick a file on the left"))
                 .into_any_element(),
             Shown::Error(e) => div()
                 .p_6()
@@ -340,7 +353,7 @@ impl CodeView {
             } => div()
                 .id("code-text")
                 .test_support()
-                .aria_label("文件内容")
+                .aria_label(t!("文件内容", "File content"))
                 .size_full()
                 .font_family(crate::ui::mono(cx))
                 .text_sm()
@@ -367,9 +380,9 @@ impl CodeView {
                 .into_any_element(),
         };
         let label = if self.mode == DiffMode::Split {
-            "统一视图"
+            t!("统一视图", "Unified")
         } else {
-            "并排视图"
+            t!("并排视图", "Side by side")
         };
         v_flex()
             .flex_1()
@@ -405,4 +418,12 @@ impl Render for CodeView {
             .child(self.list(cx))
             .child(self.detail(cx))
     }
+}
+
+fn no_repo_note() -> String {
+    t!(
+        "这个任务不用仓库，没有 diff：下面是它目录里的文件",
+        "This task has no repo and no diff: below are the files in its folder"
+    )
+    .to_owned()
 }

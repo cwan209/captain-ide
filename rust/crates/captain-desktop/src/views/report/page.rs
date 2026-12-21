@@ -16,6 +16,7 @@ use super::timeline::layout;
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::trial::page::moves;
+use crate::{t, tf};
 
 /// The shortest time between two reads while events arrive.
 const EVERY: Duration = Duration::from_secs(5);
@@ -152,8 +153,8 @@ impl Render for ReportTab {
                 .into_any_element()
         };
         match &self.report {
-            None => note("读取报告中…".into()),
-            Some(Err(e)) => note(format!("读不了报告：{e}")),
+            None => note(t!("读取报告中…", "Loading report…").into()),
+            Some(Err(e)) => note(tf!("读不了报告：{e}", "Cannot read the report: {e}")),
             Some(Ok(r)) => {
                 // A live run's lane runs to the report's time, else to now.
                 let now = epoch_ms(&r.generated_at).unwrap_or_else(now_ms);

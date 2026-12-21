@@ -15,6 +15,7 @@ use super::model::{Kind, Report};
 use super::summary::{detail, headline, hints, shares};
 use super::timeline::{Lane, Timeline};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 /// Width of the captions left of the lanes.
 const CAPTION_W: f32 = 220.0;
@@ -126,7 +127,7 @@ fn lane(r: &Report, i: usize, l: &Lane, same_task: bool, cx: &App) -> impl IntoE
     #[allow(clippy::cast_precision_loss)]
     let indent = l.depth as f32 * 12.0;
     let title = if l.task_title.is_empty() {
-        "其他运行".to_owned()
+        t!("其他运行", "Other runs").to_owned()
     } else {
         l.task_title.clone()
     };
@@ -184,7 +185,15 @@ fn lane(r: &Report, i: usize, l: &Lane, same_task: bool, cx: &App) -> impl IntoE
                     d.child(div().text_sm().truncate().child(title.clone()))
                 })
                 .child(muted(
-                    format!("{}{}", l.caption, if l.live { " · 进行中" } else { "" }),
+                    format!(
+                        "{}{}",
+                        l.caption,
+                        if l.live {
+                            t!(" · 进行中", " · in progress")
+                        } else {
+                            ""
+                        }
+                    ),
                     cx,
                 )),
         )
@@ -236,7 +245,7 @@ impl RenderOnce for ReportChart {
                 )
                 // Long hints wrap instead of running off the page.
                 .child(div().flex_1().min_w(px(0.0)).text_sm().child(h.text))
-                .children(h.saving.map(|s| muted(format!("（{s}）"), cx)))
+                .children(h.saving.map(|s| muted(tf!("（{s}）", "({s})"), cx)))
         }));
         v_flex()
             .id("report")
@@ -247,7 +256,7 @@ impl RenderOnce for ReportChart {
             .children(head)
             .child(share_bar(r, cx))
             .child(if rows.is_empty() {
-                muted("还没有运行记录", cx).into_any_element()
+                muted(t!("还没有运行记录", "No runs yet"), cx).into_any_element()
             } else {
                 v_flex()
                     .gap_1()
@@ -256,9 +265,12 @@ impl RenderOnce for ReportChart {
                     .into_any_element()
             })
             .child(div().text_sm().child(if r.hints.is_empty() {
-                "💡 没看出明显可以优化的地方"
+                t!(
+                    "💡 没看出明显可以优化的地方",
+                    "💡 Nothing obvious to optimise"
+                )
             } else {
-                "💡 可以优化的地方"
+                t!("💡 可以优化的地方", "💡 Could be optimised")
             }))
             .child(hint_list)
     }

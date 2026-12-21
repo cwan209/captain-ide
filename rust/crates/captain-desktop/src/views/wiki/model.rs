@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::views::Call;
+use crate::{t, tf};
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -24,16 +25,16 @@ pub enum Kind {
 
 impl Kind {
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Spec => "规格",
-            Self::Plan => "计划",
-            Self::Decision => "决定",
-            Self::Evidence => "证据",
-            Self::Research => "调研",
-            Self::Digest => "摘要",
-            Self::Design => "设计",
-            Self::Other => "其他",
+            Self::Spec => t!("规格", "Spec"),
+            Self::Plan => t!("计划", "Plan"),
+            Self::Decision => t!("决定", "Decision"),
+            Self::Evidence => t!("证据", "Evidence"),
+            Self::Research => t!("调研", "Research"),
+            Self::Digest => t!("摘要", "Summary"),
+            Self::Design => t!("设计", "Design"),
+            Self::Other => t!("其他", "Other"),
         }
     }
 }
@@ -67,14 +68,14 @@ impl Summary {
 #[must_use]
 pub fn author_label(author: &str) -> &'static str {
     match author {
-        "user" => "你",
+        "user" => t!("你", "You"),
         "captain" => "Captain",
-        "system" => "系统",
-        "external" => "外部",
+        "system" => t!("系统", "System"),
+        "external" => t!("外部", "External"),
         a if a.starts_with("run:") => "agent",
-        a if a.starts_with("token:") => "外部客户端",
-        a if a.starts_with("source:") => "来源",
-        _ => "未知",
+        a if a.starts_with("token:") => t!("外部客户端", "External client"),
+        a if a.starts_with("source:") => t!("来源", "Source"),
+        _ => t!("未知", "Unknown"),
     }
 }
 
@@ -132,7 +133,13 @@ struct Found {
 
 fn parse<T: DeserializeOwned>(method: &str, v: Value) -> Result<T, CaptainError> {
     serde_json::from_value(v).map_err(|e| {
-        CaptainError::new(ErrorCode::Validation, format!("{method} 的结果读不懂：{e}"))
+        CaptainError::new(
+            ErrorCode::Validation,
+            tf!(
+                "{method} 的结果读不懂：{e}",
+                "Could not read the {method} result: {e}"
+            ),
+        )
     })
 }
 
@@ -206,15 +213,15 @@ pub struct LinkRow {
 
 fn role_label(l: &Link) -> String {
     let role = match l.role.as_str() {
-        "source" => "来源",
-        "uses" => "用到",
-        "supersedes" => "取代",
-        _ => "相关",
+        "source" => t!("来源", "Source"),
+        "uses" => t!("用到", "Uses"),
+        "supersedes" => t!("取代", "Supersedes"),
+        _ => t!("相关", "Related"),
     };
     let dir = if l.direction == "in" {
-        "被引用"
+        t!("被引用", "Cited by")
     } else {
-        "引用了"
+        t!("引用了", "Cites")
     };
     format!("{role} · {dir}")
 }
@@ -227,9 +234,15 @@ pub fn link_groups(links: &[Link]) -> Vec<(&'static str, Vec<LinkRow>)> {
             .iter()
             .filter(|l| l.kind == kind)
             .map(|l| {
-                let title = l.title.clone().unwrap_or_else(|| "（没有标题）".into());
+                let title = l
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| t!("（没有标题）", "(no title)").into());
                 let (label, target) = match l.kind.as_str() {
-                    "task" if l.deleted => (format!("已删除的任务（{title}）"), Target::Gone),
+                    "task" if l.deleted => (
+                        tf!("已删除的任务（{title}）", "Deleted task ({title})"),
+                        Target::Gone,
+                    ),
                     "task" => (title, Target::Task(l.id.clone())),
                     "wiki" => (title, Target::Wiki(l.id.clone())),
                     _ => (title, Target::Artifact(l.id.clone())),
@@ -242,11 +255,15 @@ pub fn link_groups(links: &[Link]) -> Vec<(&'static str, Vec<LinkRow>)> {
             })
             .collect()
     };
-    [("任务", "task"), ("Wiki", "wiki"), ("产出", "artifact")]
-        .into_iter()
-        .map(|(name, kind)| (name, group(kind)))
-        .filter(|(_, rows)| !rows.is_empty())
-        .collect()
+    [
+        (t!("任务", "Task"), "task"),
+        ("Wiki", "wiki"),
+        (t!("产出", "Output"), "artifact"),
+    ]
+    .into_iter()
+    .map(|(name, kind)| (name, group(kind)))
+    .filter(|(_, rows)| !rows.is_empty())
+    .collect()
 }
 
 /// The banner over a superseded page: why, and the page that replaced it.
@@ -256,8 +273,8 @@ pub fn superseded_banner(p: &Summary) -> Option<(String, Option<String>)> {
         return None;
     }
     let why = p.superseded_reason.as_deref().map_or_else(
-        || "这页已被取代".to_owned(),
-        |r| format!("这页已被取代：{r}"),
+        || t!("这页已被取代", "This page has been superseded").to_owned(),
+        |r| tf!("这页已被取代：{r}", "This page has been superseded: {r}"),
     );
     Some((why, p.superseded_by.clone()))
 }
@@ -269,9 +286,9 @@ pub fn readable_body(body: &str) -> String {
     body.lines()
         .map(|l| {
             if l.starts_with("**Question** (") && l.ends_with("):") {
-                "**问题**"
+                t!("**问题**", "**Question**")
             } else if l.starts_with("**Answer** (") && l.ends_with("):") {
-                "**回答**"
+                t!("**回答**", "**Answer**")
             } else {
                 l
             }

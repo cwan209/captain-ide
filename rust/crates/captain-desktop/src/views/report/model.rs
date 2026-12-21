@@ -1,6 +1,7 @@
 //! `task.report`'s answer (TECH_DESIGN §22, protocol 1.20.0), parsed leniently: the same shape the
 //! TUI's report reads, kept here because the desktop links only the protocol and client crates.
 
+use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -202,11 +203,11 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Llm => "LLM",
-            Self::Tool => "脚本·工具",
-            Self::Subagent => "子 agent",
-            Self::WaitPerson => "等人",
+            Self::Tool => t!("脚本·工具", "Scripts·tools"),
+            Self::Subagent => t!("子 agent", "Subagents"),
+            Self::WaitPerson => t!("等人", "Waiting for people"),
             Self::Captain => "Captain",
-            Self::Idle => "空闲",
+            Self::Idle => t!("空闲", "Idle"),
         }
     }
 }
@@ -215,19 +216,19 @@ impl Kind {
 #[must_use]
 pub fn local_label(label: &str) -> String {
     if label == "waiting for input" {
-        return "等输入".into();
+        return t!("等输入", "Waiting for input").into();
     }
     if label == "waiting for subtasks" {
-        return "等子任务".into();
+        return t!("等子任务", "Waiting for subtasks").into();
     }
     if let Some(text) = label.strip_prefix("reply: ") {
-        return format!("回复：{text}");
+        return tf!("回复：{text}", "Reply: {text}");
     }
     if let Some(why) = label.strip_prefix("API error: ") {
-        return format!("API 出错：{why}");
+        return tf!("API 出错：{why}", "API error: {why}");
     }
     if let Some(tools) = label.strip_prefix("→ ") {
-        return format!("调用 {tools}");
+        return tf!("调用 {tools}", "Calls {tools}");
     }
     label.to_owned()
 }
@@ -235,16 +236,16 @@ pub fn local_label(label: &str) -> String {
 #[must_use]
 pub fn state_name(s: &str) -> &str {
     match s {
-        "queued" => "排队中",
-        "starting" => "启动中",
-        "working" => "工作中",
-        "idle" => "空闲",
-        "waiting_permission" => "等授权",
-        "errored" => "出错",
-        "stuck" => "卡住",
-        "exited" => "已结束",
-        "killed" => "被停止",
-        "interrupted" => "被中断",
+        "queued" => t!("排队中", "Queued"),
+        "starting" => t!("启动中", "Starting"),
+        "working" => t!("工作中", "Working"),
+        "idle" => t!("空闲", "Idle"),
+        "waiting_permission" => t!("等授权", "Awaiting permission"),
+        "errored" => t!("出错", "Error"),
+        "stuck" => t!("卡住", "Stuck"),
+        "exited" => t!("已结束", "Ended"),
+        "killed" => t!("被停止", "Stopped"),
+        "interrupted" => t!("被中断", "Interrupted"),
         other => other,
     }
 }
@@ -254,9 +255,9 @@ pub fn state_name(s: &str) -> &str {
 pub fn role_name(s: &str) -> &str {
     match s {
         "captain" => "Captain",
-        "leader" => "负责人",
-        "worker" => "执行",
-        "verifier" => "验收",
+        "leader" => t!("负责人", "Leader"),
+        "worker" => t!("执行", "Worker"),
+        "verifier" => t!("验收", "Verifier"),
         other => other,
     }
 }

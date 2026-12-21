@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::views::Call;
+use crate::{t, tf};
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -127,12 +128,16 @@ impl ReadResult {
     #[must_use]
     pub fn body(&self) -> Body {
         match &self.content {
-            _ if self.binary => Body::Note("二进制文件，不显示内容".into()),
-            _ if self.too_large => {
-                Body::Note(format!("文件太大（{}），不显示内容", size(self.size)))
+            _ if self.binary => {
+                Body::Note(t!("二进制文件，不显示内容", "Binary file, content not shown").into())
             }
+            _ if self.too_large => Body::Note(tf!(
+                "文件太大（{}），不显示内容",
+                "File too large ({}), content not shown",
+                size(self.size)
+            )),
             Some(text) => Body::Text(text.clone()),
-            None => Body::Note("读不到这个文件".into()),
+            None => Body::Note(t!("读不到这个文件", "Cannot read this file").into()),
         }
     }
 }
@@ -174,7 +179,7 @@ pub enum Row {
 
 fn counts(f: &ChangedFile) -> String {
     if f.binary {
-        return "二进制".into();
+        return t!("二进制", "binary").into();
     }
     format!(
         "+{} −{}",
@@ -229,6 +234,12 @@ pub fn read_call(task_id: &str, path: &str) -> Call {
 /// A daemon result is external data: parse it, and say what was wrong if it doesn't fit.
 pub fn parse<T: DeserializeOwned>(method: &str, v: Value) -> Result<T, CaptainError> {
     serde_json::from_value(v).map_err(|e| {
-        CaptainError::new(ErrorCode::Validation, format!("{method} 的结果读不懂：{e}"))
+        CaptainError::new(
+            ErrorCode::Validation,
+            tf!(
+                "{method} 的结果读不懂：{e}",
+                "Could not read the {method} result: {e}"
+            ),
+        )
     })
 }
