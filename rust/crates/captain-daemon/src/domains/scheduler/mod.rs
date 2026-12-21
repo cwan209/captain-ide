@@ -608,6 +608,41 @@ mod tests {
         assert_eq!(starts(&h).len(), 4, "resumed once");
     }
 
+    /// #663: cancelling a tree's root stops every worker and leader in it, not only its own.
+    #[tokio::test]
+    async fn cancelling_the_root_stops_every_run_in_its_tree() {
+        let h = Harness::new(true).await;
+        let (root, _, _) = plan(&h).await;
+        scheduler(&h, 2).pass().await;
+        let live: Vec<String> = h
+            .store
+            .query(captain_core::Core::runs_active)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.run.id)
+            .collect();
+        assert!(live.len() >= 2, "{live:?}");
+        let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+        h.ok(
+            "task.update",
+            json!({"id": root, "expectVersion": v, "patch": {"intent": "cancelled"}}),
+        )
+        .await;
+        for _ in 0..50 {
+            settle().await;
+            if live
+                .iter()
+                .all(|id| h.runs.calls().contains(&RunCall::Stop(id.clone())))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for id in &live {
+            assert!(h.runs.calls().contains(&RunCall::Stop(id.clone())), "{id}");
+        }
+    }
+
     #[tokio::test]
     async fn a_quiet_worker_is_reminded_once_then_reported() {
         let h = Harness::new(true).await;

@@ -5,7 +5,8 @@
 //! A task the person marks blocked is paused (#663): `capi run stop` alone did not hold a tree,
 //! since its other leaves and its leader kept starting. Every worker and leader in its subtree
 //! stops, nothing below it starts (core holds its leaves back), and setting it back to todo
-//! resumes the tree.
+//! resumes the tree. Cancelling a task, by anyone, stops its subtree the same way: below it there
+//! is nothing left to do either.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -187,9 +188,12 @@ pub(crate) fn finished_tasks(batch: &Committed) -> Vec<String> {
     moved_into(batch, &["done", "cancelled"], false)
 }
 
-/// Tasks the person (not the daemon, not an agent) moved into blocked.
+/// Tasks whose subtree must stop: the person (not the daemon, not an agent) moved them into
+/// blocked, or anyone cancelled them.
 fn paused_tasks(batch: &Committed) -> Vec<String> {
-    moved_into(batch, &["blocked"], true)
+    let mut ids = moved_into(batch, &["blocked"], true);
+    ids.extend(moved_into(batch, &["cancelled"], false));
+    ids
 }
 
 fn moved_into(batch: &Committed, into: &[&str], by_person: bool) -> Vec<String> {
@@ -239,17 +243,18 @@ impl Domain for FinishedTasks {
             }
             let me = Arc::clone(&me);
             tokio::spawn(async move {
-                for id in paused {
-                    if let Err(err) = me.pause(&id).await {
-                        tracing::warn!(task = id, error = %err, "could not pause a task");
-                    }
-                }
                 for id in ids {
                     if let Err(err) = me.close_asks(&id) {
                         tracing::warn!(task = id, error = %err, "could not close the asks of a finished task");
                     }
                     if let Err(err) = me.stop_workers(&id).await {
                         tracing::warn!(task = id, error = %err, "could not stop the workers of a finished task");
+                    }
+                }
+                // After the finished loop: a cancelled task's own worker ends as finished, not killed.
+                for id in paused {
+                    if let Err(err) = me.pause(&id).await {
+                        tracing::warn!(task = id, error = %err, "could not pause a task");
                     }
                 }
             });
