@@ -1,0 +1,7 @@
+# A plan checker that reports only when told to: the person tries to approve meanwhile (12/21).
+- print: 'Reading the split…'
+- wait_input: { contains: 'finish the check', timeout: 60s }
+- sh: |
+    set -e
+    capi plan checked --summary "Looks fine." --json
+- stop: 'Check recorded.'
