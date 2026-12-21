@@ -181,6 +181,28 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     expect(asks.items.map((a) => a.kind)).toContain('plan_review');
   });
 
+  // Rust only (the TS daemon is frozen): before, only a daemon log line said it (Mac mini 12/21).
+  test.skipIf(IMPL !== 'rust')('a plan kept whole says on its task that no check ran', async () => {
+    const w = await world({
+      agents: { captain: 'captain-plan-whole' },
+      env: { CAPTAIN_PLAN_CHECK_ON_SUBMIT: '1' },
+    });
+    await w.capJson`captain send ${'fix the typo'}`;
+    const root = async () =>
+      (await w.capJson<{ nodes: { id: string; title: string }[] }>`task tree`).nodes.find(
+        (n) => n.title === 'Typo',
+      );
+    await until('the skipped check to be noted', async () => {
+      const r = await root();
+      return (
+        r !== undefined &&
+        (await notes(w, r.id)).some((n) =>
+          n.text.startsWith('plan submitted without a plan check:'),
+        )
+      );
+    });
+  });
+
   test('a plan the person submits is not checked on its own', async () => {
     const w = await world({
       agents: { verifier: 'plan-check-order' },
