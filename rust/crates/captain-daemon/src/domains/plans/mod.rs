@@ -19,6 +19,7 @@ use captain_protocol::CaptainError;
 
 pub use check::PlanCheck;
 pub use comments::CommentRouting;
+pub use reshape::Reshape;
 pub use reviews::PlanReviews;
 
 /// The card text that names a review's "send back" action; the TUI matches it.
