@@ -46,6 +46,10 @@ pub(super) const PAD: f32 = 12.;
 pub(super) const TITLE: f32 = 20.;
 pub(super) const MARGIN: f32 = 4.;
 const SWEEPS: usize = 8;
+/// How far a self-loop sticks out of its box.
+const LOOP: f32 = 14.;
+/// Between a self-loop and its label.
+pub(super) const LABEL_GAP: f32 = 4.;
 
 fn f(n: usize) -> f32 {
     u16::try_from(n).map_or(f32::from(u16::MAX), f32::from)
@@ -57,6 +61,8 @@ struct V {
     rank: usize,
     /// Diamonds, circles and hexagons: edges meet at the middle of a side, not spread along it.
     pointy: bool,
+    /// Room kept on the right (top-down) for self-loops and their labels.
+    reserve: f32,
 }
 
 /// `node_sizes` and `label_sizes` are (width, height) as drawn; `label_sizes` has one entry per
@@ -80,9 +86,22 @@ pub(super) fn flat(
                 h,
                 rank: 0,
                 pointy: matches!(n.shape, Shape::Diamond | Shape::Circle | Shape::Hexagon),
+                reserve: 0.,
             }
         })
         .collect();
+    for (e, size) in g
+        .edges
+        .iter()
+        .zip(label_sizes.iter().chain(std::iter::repeat(&None)))
+    {
+        if e.from == e.to
+            && let Some(v) = vs.get_mut(e.from)
+        {
+            let label = size.map_or(0., |s| turn(s).0 + LABEL_GAP);
+            v.reserve = v.reserve.max(LOOP + label);
+        }
+    }
     let n = vs.len();
     let flipped = back_edges(g, n);
     let dag: Vec<(usize, usize)> = g
@@ -161,6 +180,7 @@ fn bend(vs: &mut Vec<V>, dag: &[(usize, usize)]) -> Vec<Vec<usize>> {
                     h: 0.,
                     rank: r,
                     pointy: true,
+                    reserve: 0.,
                 });
                 c.push(vs.len() - 1);
             }
@@ -295,7 +315,7 @@ fn crossings(layers: &[Vec<usize>], down: &[Vec<usize>], pos: &[f32]) -> usize {
 /// while keeping order and gaps (the mean of a left-packed and a right-packed placement keeps
 /// both's gaps).
 fn across(layers: &[Vec<usize>], up: &[Vec<usize>], down: &[Vec<usize>], vs: &[V]) -> Vec<f32> {
-    let sep = |a: usize, b: usize| vs[a].w / 2. + vs[b].w / 2. + NODE_GAP;
+    let sep = |a: usize, b: usize| vs[a].w / 2. + vs[a].reserve + vs[b].w / 2. + NODE_GAP;
     let mut xs = vec![0.; vs.len()];
     for l in layers {
         let mut x = 0.;
@@ -351,8 +371,8 @@ fn route(
         let (r, m) = (first.right(), first.y + first.h / 2.);
         return vec![
             (r, m - 6.),
-            (r + 14., m - 6.),
-            (r + 14., m + 6.),
+            (r + LOOP, m - 6.),
+            (r + LOOP, m + 6.),
             (r, m + 6.),
         ];
     }

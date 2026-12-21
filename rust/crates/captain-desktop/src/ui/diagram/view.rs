@@ -8,8 +8,8 @@ use gpui_kit::base::text::{
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Hsla, PathBuilder, Pixels, Point, SharedString, TextRun, Window, canvas, div,
-    point, px,
+    AnyElement, App, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, TextRun,
+    Window, canvas, div, point, px,
 };
 
 use super::compound::layout;
@@ -85,14 +85,29 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
             Some(tag(e.label.as_deref()?, (*r)?, &colours).into_any_element())
         });
     let lines = lines(graph, &placed, &colours);
+    // Wheel scrolling stays vertical for the page; only a sideways swipe moves a wide diagram,
+    // and it does not also scroll the page.
     div()
         .id(id)
+        .test_support()
         .w_full()
+        .flex()
         .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .on_scroll(|ev, _, cx| {
+            let d = ev.delta.pixel_delta(px(LINE));
+            if d.x.abs() > d.y.abs() {
+                cx.stop_propagation();
+            }
+        })
         .py_2()
         .child(
             div()
+                .id("diagram-canvas")
+                .test_support()
                 .relative()
+                .flex_none()
+                .mx_auto()
                 .w(px(placed.width))
                 .h(px(placed.height))
                 .children(frames)
