@@ -132,19 +132,6 @@ pub fn empty(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: 
 mod tests {
     use std::path::Path;
 
-    /// Files that still make their own buttons. Only shrinks: views/asks is being changed by
-    /// another line (ask choices) and moves over after it lands; the rest follow in the next PR.
-    const NOT_YET: [&str; 8] = [
-        "views/archive/page.rs",
-        "views/asks/view.rs",
-        "views/captain/view.rs",
-        "views/task/forms_view.rs",
-        "views/task/links_view.rs",
-        "views/trial/cards.rs",
-        "views/trial/diffview.rs",
-        "views/trial/view.rs",
-    ];
-
     fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -172,7 +159,7 @@ mod tests {
                 .unwrap_or(&f)
                 .to_string_lossy()
                 .replace('\\', "/");
-            if NOT_YET.contains(&rel.as_str()) || rel.ends_with("_tests.rs") {
+            if rel.ends_with("_tests.rs") {
                 continue;
             }
             let text = std::fs::read_to_string(&f).unwrap_or_default();

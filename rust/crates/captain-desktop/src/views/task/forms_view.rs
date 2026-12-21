@@ -5,7 +5,6 @@
 use std::rc::Rc;
 
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -17,6 +16,7 @@ use super::forms::{
 use super::menu::calls::{Call, Pick};
 use super::pick::{choices, chosen};
 use crate::store::model::{Data, Node};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -31,22 +31,19 @@ fn label(text: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn footer(ok: &'static str, on_ok: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+fn footer(
+    ok: &'static str,
+    cx: &App,
+    on_ok: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     h_flex()
         .justify_end()
         .gap_2()
         .child(
-            Button::new("form-cancel")
-                .label(t!("取消", "Cancel"))
-                .ghost()
+            parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
-        .child(
-            Button::new("form-ok")
-                .label(ok)
-                .primary()
-                .on_click(move |_, window, cx| on_ok(window, cx)),
-        )
+        .child(parts::primary("form-ok", ok).on_click(move |_, window, cx| on_ok(window, cx)))
         .into_any_element()
 }
 
@@ -98,7 +95,7 @@ pub fn open_rerun(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut 
                     .child(Input::new(&model).id("form-model"))
                     .child(label(&hint, cx)),
             )
-            .footer(footer(t!("重跑", "Rerun"), move |window, cx| {
+            .footer(footer(t!("重跑", "Rerun"), cx, move |window, cx| {
                 let calls = rerun(&d, &n, &model.read(cx).value());
                 if calls.is_empty() {
                     return;
@@ -114,12 +111,12 @@ pub fn open_child(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
     let title = input(window, cx, "", t!("子任务标题", "Subtask title"));
     let parent = n.clone();
     let heading = tf!("「{}」下加子任务", "Add a subtask under “{}”", n.title);
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let (title, parent, send) = (title.clone(), parent.clone(), Rc::clone(&send));
         dialog
             .title(heading.clone())
             .child(Input::new(&title).id("form-title"))
-            .footer(footer(t!("添加", "Add"), move |window, cx| {
+            .footer(footer(t!("添加", "Add"), cx, move |window, cx| {
                 if let Some(call) = child(&parent, &title.read(cx).value()) {
                     window.close_dialog(cx);
                     send(vec![call], window, cx);
@@ -209,7 +206,7 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
                     )
                     .children(problem(edit_problem(&now), cx)),
             )
-            .footer(footer(t!("保存", "Save"), move |window, cx| {
+            .footer(footer(t!("保存", "Save"), cx, move |window, cx| {
                 let e = f2.read(cx);
                 if edit_problem(&e).is_some() {
                     return;
@@ -238,7 +235,7 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
             n.title
         ),
     };
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let rows: Vec<AnyElement> = list
             .iter()
             .map(|c| {
@@ -252,9 +249,7 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
                 div()
                     .pl(gpui_kit::px(indent))
                     .child(
-                        Button::new(SharedString::from(format!("pick-{}", c.id)))
-                            .label(text)
-                            .ghost()
+                        parts::secondary(SharedString::from(format!("pick-{}", c.id)), text, cx)
                             .disabled(c.refused.is_some())
                             .on_click(move |_, window, cx| {
                                 let Some(t) = d.node(&target) else {
@@ -273,9 +268,7 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
             .child(v_flex().gap_0p5().children(rows))
             .footer(
                 h_flex().justify_end().child(
-                    Button::new("form-cancel")
-                        .label(t!("取消", "Cancel"))
-                        .ghost()
+                    parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
             )

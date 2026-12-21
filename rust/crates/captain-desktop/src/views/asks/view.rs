@@ -3,13 +3,13 @@
 //! went. Home shows every card; a task page can show the ones of its tree (`only_root`).
 
 use captain_client::CallOptions;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString, Subscription,
-    TestSupportExt as _, Window, div, px,
+    AnyElement, App, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString, Stateful,
+    Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::card::{self, Act, Card, Kind, Send, TextKind};
@@ -17,6 +17,7 @@ use super::keys::{self, Press};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::failed;
 use crate::{t, tf};
@@ -244,6 +245,41 @@ impl Cards {
         cx.notify();
     }
 
+    /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21).
+    fn button(c: &Card, i: usize, b: &card::Button, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = &c.ask_id;
+        let (card, act) = (c.clone(), b.act.clone());
+        // A `twice` key says so.
+        let key = b.key.to_ascii_uppercase();
+        let (tip, cap) = if b.twice {
+            (
+                t!(
+                    "这张卡片选中时，连按两次",
+                    "Press twice while this card is selected"
+                ),
+                format!("{key} {key}"),
+            )
+        } else {
+            (
+                t!("这张卡片选中时按", "Press while this card is selected"),
+                key.to_string(),
+            )
+        };
+        parts::with_keys(
+            SharedString::from(format!("ask-{id}-{i}-keys")),
+            parts::secondary(
+                SharedString::from(format!("ask-{id}-{i}")),
+                b.label.clone(),
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.act(&card, &act, window, cx);
+            })),
+            tip,
+            Kbd::label(cap),
+        )
+    }
+
     /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
     fn card_element(
         &self,
@@ -258,16 +294,7 @@ impl Cards {
         path.push(c.title.clone());
         let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
         for (i, b) in c.buttons.iter().enumerate() {
-            let label = format!("{} {}", b.label, b.key.to_ascii_uppercase());
-            let (card, act) = (c.clone(), b.act.clone());
-            buttons = buttons.child(
-                Button::new(SharedString::from(format!("ask-{id}-{i}")))
-                    .outline()
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.act(&card, &act, window, cx);
-                    })),
-            );
+            buttons = buttons.child(Self::button(&c, i, b, cx));
         }
         let typing = self.typing.as_ref().filter(|t| t.ask_id == id).map(|t| {
             h_flex()
@@ -285,10 +312,12 @@ impl Cards {
                         .child(Input::new(&t.state)),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("ask-{id}-cancel")))
-                        .ghost()
-                        .label(t!("取消", "Cancel"))
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    parts::secondary(
+                        SharedString::from(format!("ask-{id}-cancel")),
+                        t!("取消", "Cancel"),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 )
         });
         let edge = if c.kind == Kind::Note {

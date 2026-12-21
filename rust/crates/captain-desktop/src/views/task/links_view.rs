@@ -5,13 +5,13 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClickEvent, Context, EventEmitter, SharedString, TestSupportExt as _, Window, div};
 
 use super::links::{Group, Link, Open};
 use crate::t;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,20 +100,24 @@ impl LinksPanel {
                 h_flex()
                     .gap_1()
                     .child(
-                        Button::new(SharedString::from(format!("pr-open-{}", l.id)))
-                            .label(t!("打开", "Open"))
-                            .ghost()
-                            .xsmall()
-                            .on_click(move |_, _, cx| cx.open_url(&open_url)),
+                        parts::secondary(
+                            SharedString::from(format!("pr-open-{}", l.id)),
+                            t!("打开", "Open"),
+                            cx,
+                        )
+                        .xsmall()
+                        .on_click(move |_, _, cx| cx.open_url(&open_url)),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("pr-refresh-{}", l.id)))
-                            .label(t!("刷新状态", "Refresh status"))
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(LinkEvent::RefreshPr(refresh.clone()));
-                            })),
+                        parts::secondary(
+                            SharedString::from(format!("pr-refresh-{}", l.id)),
+                            t!("刷新状态", "Refresh status"),
+                            cx,
+                        )
+                        .xsmall()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(LinkEvent::RefreshPr(refresh.clone()));
+                        })),
                     ),
             );
         }
