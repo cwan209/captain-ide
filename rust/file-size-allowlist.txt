@@ -15,7 +15,7 @@ crates/captain-daemon/src/domains/plans/check.rs 1300
 crates/captain-daemon/src/domains/plans/reviews.rs 1038
 crates/captain-daemon/src/domains/runs/service.rs 2397
 crates/captain-daemon/src/domains/subscriptions/service.rs 1248
-crates/captain-daemon/src/domains/verify/service.rs 1642
+crates/captain-daemon/src/domains/verify/service.rs 1591
 crates/captain-daemon/src/supervisor/mod.rs 1144
 crates/captain-mux/src/screen.rs 1146
 crates/captain-mux/src/server.rs 1965

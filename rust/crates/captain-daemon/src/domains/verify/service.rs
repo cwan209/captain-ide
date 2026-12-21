@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use captain_adapters::{Origin, PermissionMode, RunPolicy};
 use captain_core::domains::asks::DismissParams;
 use captain_core::domains::runs::RunListParams;
-use captain_core::domains::tasks::{HistoryParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::{
     AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, RunState, Task, TaskIntent,
@@ -23,6 +23,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod person;
 mod rework;
 
 use super::in_flight::{InFlightFile, Saved};
@@ -34,7 +35,6 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
-use crate::domains::policies::typed_input::TYPED_MARK;
 use crate::domains::workspace_config;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, StartRunRequest, StopOptions, short_id};
@@ -1171,33 +1171,9 @@ impl Verify {
         base_sha: Option<&str>,
         commands: &[String],
     ) -> Result<String, CaptainError> {
-        let (evidence, typed, task_brief) = self.store.query(|c| {
-            let history = c.task_history(&HistoryParams {
-                id: task.id.clone(),
-                limit: Some(200),
-                cursor: None,
-            })?;
-            let logged: Vec<String> = history
-                .items
-                .into_iter()
-                .filter(|i| i.kind == "task.logged")
-                .map(|i| i.text)
-                .collect();
-            let evidence: Vec<String> = logged
-                .iter()
-                .filter_map(|t| {
-                    t.strip_prefix("evidence:")
-                        .map(|e| format!("- {}", e.trim()))
-                })
-                .collect();
-            let typed: Vec<String> = logged
-                .iter()
-                .filter_map(|t| t.strip_prefix("note: "))
-                .filter(|t| t.starts_with(TYPED_MARK))
-                .map(|t| format!("- {t}"))
-                .collect();
-            Ok((evidence, typed, c.task_brief(&task.id)?.brief))
-        })?;
+        let (person::Notes { evidence, person }, task_brief) = self
+            .store
+            .query(|c| Ok((person::notes(c, &task.id)?, c.task_brief(&task.id)?.brief)))?;
         let check = [
             "## How to check".to_owned(),
             base_sha.map_or_else(
@@ -1245,12 +1221,12 @@ impl Verify {
             format!("## The task as the worker got it\n\n{task_brief}"),
             // Dogfood #302: the person told the worker in its terminal to drop an example; the
             // verifier never saw it and returned partial for the missing example.
-            if typed.is_empty() {
+            if person.is_empty() {
                 String::new()
             } else {
                 format!(
-                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal while working on the task. Where it narrows or changes the brief or a criterion, judge against the person's words.\n{}",
-                    typed.join("\n")
+                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal, or answered an agent's question, while the task or one of its subtasks was being worked on. Where it narrows or changes the brief or a criterion, judge against the person's words.\n{}",
+                    person.join("\n")
                 )
             },
             check,
@@ -1606,36 +1582,5 @@ mod tests {
             ["haiku", "sonnet", "opus"]
         );
         assert!(verifier_models(Some("a"), Some(&list), "x").is_err());
-    }
-
-    #[tokio::test]
-    async fn the_brief_quotes_what_the_person_typed_in_a_terminal() {
-        let h = Harness::new(true).await;
-        let t = task(&h).await;
-        let typed = format!("{TYPED_MARK} worker r_1 (take-over): one example is enough");
-        h.ok("task.log", json!({"id": t, "kind": "note", "text": typed}))
-            .await;
-        h.ok(
-            "task.log",
-            json!({"id": t, "kind": "note", "text": "other note"}),
-        )
-        .await;
-        let task = h.store.query(|c| c.task_get(&t)).unwrap().task.task;
-        let brief = h.domains.verify.brief(&task, Some("abc"), &[]).unwrap();
-        assert!(
-            brief.contains("## What the person told the agents directly"),
-            "{brief}"
-        );
-        assert!(brief.contains(&format!("- {typed}")), "{brief}");
-        assert!(!brief.contains("other note"), "{brief}");
-        let plain = task_without_notes(&h).await;
-        let brief = h.domains.verify.brief(&plain, Some("abc"), &[]).unwrap();
-        assert!(!brief.contains("told the agents directly"), "{brief}");
-        assert!(!brief.contains("\n\n\n"), "{brief}");
-    }
-
-    async fn task_without_notes(h: &Harness) -> Task {
-        let t = task(h).await;
-        h.store.query(|c| c.task_get(&t)).unwrap().task.task
     }
 }
